@@ -444,7 +444,9 @@ for (const name of ["sources", "networks"] as const) {
     await expect(visibleIds()).toHaveCount(1);
     expect(await readIds()).toEqual(second);
     for (const [key, value] of params) {
-      expect(new URL(page.url()).searchParams.get(key) ?? (key === "size" ? "25" : null)).toBe(value);
+      const defaults = { size: "25", order: "desc" } as const;
+      const defaultValue = key === "size" || key === "order" ? defaults[key] : null;
+      expect(new URL(page.url()).searchParams.get(key) ?? defaultValue).toBe(value);
     }
     await table.locator("tbody tr").first().getByRole("checkbox").check();
     await page.getByTestId(`${name}-bulk-select-all`).click();

@@ -1986,6 +1986,83 @@ describe("Sources and Networks workbench metrics", () => {
     });
   });
 
+  it("rejects invalid windows and leaves metric sorting unavailable to other entity types", async () => {
+    const query = vi.fn();
+    const range = workbenchParams();
+    for (const path of [
+      "/api/admin/sources?sort=clicks&since_iso=invalid",
+      "/api/admin/networks?sort=clicks&since_iso=2026-11-02T00%3A00%3A00Z&until_iso=2026-11-01T00%3A00%3A00Z",
+      "/api/admin/networks?sort=clicks&since_iso=2026-02-30T00%3A00%3A00Z",
+      "/api/report/over?entity_scope=sources&dim=country&metrics=1",
+      "/api/report/networks?entity_scope=sources",
+      `/api/admin/campaigns?sort=clicks&${range}`,
+    ]) {
+      expect((await workbenchRequest(path, { query })).status, path).toBe(400);
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("rechecks D1 membership with cached clicks and bypasses that cache on fresh requests", async () => {
+    DB.raw.exec(`
+      INSERT INTO networks(id,name,group_name) VALUES (1,'First','Paid'),(2,'Second','Paid'),(3,'Third','Other');
+      INSERT INTO offers(id,name,url,network_id) VALUES (10,'Offer','https://workbench.test/','1');
+    `);
+    const query = vi.fn(async () => ({ data: [{ blob2: "10", clicks: 7 }] }));
+    const range = workbenchParams();
+    const list = `/api/admin/networks?sort=clicks&group=Paid&${range}`;
+    const report = `/api/report/networks?entity_scope=networks&group=Paid&${range}`;
+    const read = async (path: string) => {
+      const res = await workbenchRequest(path, { query });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { rows: { id?: string; networkId?: string; clicks?: number }[]; total?: number };
+    };
+    expect((await read(list)).rows.map((row) => row.id)).toEqual(["1", "2"]);
+    expect((await read(report)).rows).toContainEqual(expect.objectContaining({ networkId: "1", clicks: 7 }));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(KV.put).toHaveBeenCalledWith(expect.any(String), expect.any(String), { expirationTtl: 60 });
+
+    DB.raw.exec("UPDATE offers SET network_id='2' WHERE id=10; UPDATE networks SET group_name='Other' WHERE id=1");
+    const changed = await read(list);
+    expect(changed.total).toBe(1);
+    expect(changed.rows.map((row) => row.id)).toEqual(["2"]);
+    expect((await read(report)).rows).toEqual([expect.objectContaining({ networkId: "2", clicks: 7 })]);
+    expect(query).toHaveBeenCalledTimes(1);
+
+    query.mockResolvedValue({ data: [{ blob2: "10", clicks: 13 }] });
+    expect((await read(`${report}&fresh=1`)).rows).toEqual([expect.objectContaining({ networkId: "2", clicks: 13 })]);
+    expect(query).toHaveBeenCalledTimes(2);
+    await read(`${list}&fresh=1`);
+    expect(query).toHaveBeenCalledTimes(3);
+    await read(list.replace("2026-11-02", "2026-11-03"));
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects oversized matching sets before querying analytics", async () => {
+    DB.raw.exec(`WITH RECURSIVE counter(n) AS (
+      SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n < 20001
+    ) INSERT INTO sources(id,name) SELECT n,'Bulk ' || n FROM counter`);
+    const query = vi.fn();
+    const response = await workbenchRequest("/api/admin/sources?sort=clicks", { query });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ error: "more than 20000 matching entities; narrow the filters" });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("returns a fixed error for upstream failures on workbench sort and report paths", async () => {
+    DB.raw.exec("INSERT INTO sources(id,name) VALUES (1,'Source'); INSERT INTO networks(id,name) VALUES (1,'Network')");
+    const query = vi.fn().mockRejectedValue(new Error("private upstream error details"));
+    for (const path of [
+      "/api/admin/sources?sort=clicks",
+      "/api/admin/networks?sort=clicks",
+      "/api/report/over?entity_scope=sources&dim=sourceId&metrics=1",
+      "/api/report/networks?entity_scope=networks",
+    ]) {
+      const res = await workbenchRequest(path, { query });
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ error: "workbench metrics unavailable; retry" });
+    }
+  });
+
   it("uses the same window, conversion status and adjusted source costs for reporting and sorting", async () => {
     const settings = defaultRuntimeSettings();
     await KV.put(

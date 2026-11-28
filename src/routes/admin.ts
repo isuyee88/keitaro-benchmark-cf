@@ -20,6 +20,8 @@ import {
   serializeEntityRows,
   sortableColumns,
   updateEntity,
+  workbenchEntityFilter,
+  workbenchEntityRows,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/offer-config";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
@@ -58,6 +60,9 @@ import {
   guardIndependentOfferLifecycle,
   independentOfferIsReferenced,
 } from "../lib/independent-offer-targets";
+
+import { sortWorkbenchIds, workbenchMetricSort } from "../lib/entity-metric-sort";
+import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWindow } from "../lib/report-object";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -181,16 +186,16 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     // #24：白名单排序 + 搜索/状态过滤；未知列/方向直接 400，不拼接任意标识符。
     const sort = c.req.query("sort") || "created_at";
-    if (!sortableColumns(def).includes(sort)) {
+    const workbenchName = name === "sources" || name === "networks" ? name : undefined;
+    const metricSort = workbenchName ? workbenchMetricSort(workbenchName, sort) : undefined;
+    if (!metricSort && !sortableColumns(def).includes(sort)) {
       return c.json({ ok: false, status: 400, error: `bad ?sort=, allowed: ${sortableColumns(def).join(",")}` }, 400);
     }
     const rawOrder = (c.req.query("order") || "desc").toLowerCase();
     if (rawOrder !== "asc" && rawOrder !== "desc") {
       return c.json({ ok: false, status: 400, error: "bad ?order=, asc|desc" }, 400);
     }
-    const search = (c.req.query("q") ?? "").trim().slice(0, 100) || undefined;
-    const state = (c.req.query("state") ?? "").trim().slice(0, 50) || undefined;
-    const group = (c.req.query("group") ?? "").trim().slice(0, 200) || undefined;
+    const listFilters = workbenchEntityFilter((key) => c.req.query(key));
     const source = (c.req.query("source") ?? "").trim().slice(0, 128) || undefined;
     const network = (c.req.query("network") ?? "").trim().slice(0, 128) || undefined;
     const campaignId = c.req.query("campaign_id");
@@ -204,20 +209,52 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (rawFavourite !== undefined && (name !== "flows" || !["0", "1"].includes(rawFavourite)))
       return c.json({ ok: false, status: 400, error: "bad ?favourite=, 0|1 (Flows only)" }, 400);
     const favourite = rawFavourite === undefined ? undefined : rawFavourite === "1";
-    const filter = { search, state, group, source, network, campaignId, favourite };
-    const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
-    const cq = countEntityFiltered(def, filter);
-    // 列表 + COUNT 同一次 batch（一次网络往返）；默认走就近副本，写后/回退模式走主库。
+    const filter = { ...listFilters, source, network, campaignId, favourite };
+    // Use the same D1 session for membership, metrics and the current page.
     const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
-    const [listResult, countResult] = await db.batch([
-      db.prepare(q.sql).bind(...q.params),
-      db.prepare(cq.sql).bind(...cq.params),
-    ]);
-    const res = listResult as { results?: Record<string, unknown>[] };
-    const countRow = (countResult as { results?: Array<{ n: number }> }).results?.[0];
-    const rows = serializeEntityRows((res.results ?? []) as Record<string, unknown>[]).map((row) =>
-      name === "flows" ? withFlowMembership(row) : row,
-    );
+    let listRows: Record<string, unknown>[];
+    let total: number;
+    if (workbenchName && metricSort) {
+      const window = workbenchWindow(c.req.query("since_iso"), c.req.query("until_iso"));
+      if (!window) return c.json({ ok: false, status: 400, error: "invalid workbench date range" }, 400);
+      try {
+        const ids = await readWorkbenchIds(db, workbenchName, filter);
+        total = ids.length;
+        const metrics = offset < total ? await readWorkbenchMetrics(c.env, db, workbenchName, ids, window, fresh) : [];
+        const dimension = workbenchName === "sources" ? "sourceId" : "networkId";
+        const pageIds =
+          offset < total
+            ? sortWorkbenchIds(ids, metrics, dimension, metricSort, rawOrder).slice(offset, offset + limit)
+            : [];
+        if (!pageIds.length) {
+          listRows = [];
+        } else {
+          const page = workbenchEntityRows(workbenchName, filter, pageIds);
+          const { results } = await db
+            .prepare(page.sql)
+            .bind(...page.params)
+            .all<Record<string, unknown>>();
+          const byId = new Map(results.map((row) => [String(row.id), row]));
+          listRows = pageIds.flatMap((id) => {
+            const row = byId.get(id);
+            return row ? [row] : [];
+          });
+        }
+      } catch (error) {
+        return c.json({ ok: false, status: 502, error: workbenchReadError(error) }, 502);
+      }
+    } else {
+      const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
+      const cq = countEntityFiltered(def, filter);
+      // List and COUNT share one D1 batch for database column sorts.
+      const [listResult, countResult] = await db.batch([
+        db.prepare(q.sql).bind(...q.params),
+        db.prepare(cq.sql).bind(...cq.params),
+      ]);
+      listRows = (listResult.results ?? []) as Record<string, unknown>[];
+      total = Number((countResult.results?.[0] as { n?: number } | undefined)?.n ?? 0);
+    }
+    const rows = serializeEntityRows(listRows).map((row) => (name === "flows" ? withFlowMembership(row) : row));
     let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;
     if (includeCapacity === "1") {
       try {
@@ -255,7 +292,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       ok: true,
       limit,
       offset,
-      total: Number(countRow?.n ?? 0),
+      total,
       // #60：INTEGER 自增 id 出 API 统一序列化为字符串（前端 EntityRow.id: string 契约）。
       rows: payloadRows,
     });

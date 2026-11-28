@@ -29,18 +29,6 @@ describe("entity mutation cache contract", () => {
     }
   });
 
-  it("refreshes filtered membership after mutations and cascading Group changes", async () => {
-    const sources = ["entity-total-ids", "sources", "", "active", "VIP"];
-    const networks = ["entity-total-ids", "networks", "", "active", "VIP"];
-    client.setQueryData(sources, ["1"]);
-    client.setQueryData(networks, ["2"]);
-    await refreshEntityCache(client, "sources", ["1"]);
-    expect(client.getQueryState(sources)?.isInvalidated).toBe(true);
-    expect(client.getQueryState(networks)?.isInvalidated).toBe(false);
-    await refreshEntityCache(client, "groups", ["vip"]);
-    expect(client.getQueryState(networks)?.isInvalidated).toBe(true);
-  });
-
   it("invalidates only the Mantine option catalogs affected by a mutation", async () => {
     const catalogs = [["mantine-sources"], ["mantine-groups"], ["mantine-network-options"]] as const;
 

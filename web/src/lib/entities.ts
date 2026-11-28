@@ -520,6 +520,8 @@ export interface EntityListQuery {
   fresh?: boolean;
   sort?: string;
   order?: "asc" | "desc";
+  sinceIso?: string;
+  untilIso?: string;
 }
 
 export interface EntityListPage {
@@ -544,6 +546,8 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.fresh ?? isFreshReadWindow()) qs.set("fresh", "1");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
+  if (params.sinceIso) qs.set("since_iso", params.sinceIso);
+  if (params.untilIso) qs.set("until_iso", params.untilIso);
   const data = await apiFetch<ListResponse>(`/api/admin/${name}?${qs.toString()}`, { signal: params.signal });
   const rows = data.rows ?? [];
   return { rows, total: Number(data.total ?? rows.length) };

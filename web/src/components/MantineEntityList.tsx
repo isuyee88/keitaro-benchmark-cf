@@ -65,6 +65,23 @@ import { RANGES, fetchDimensionReport, fetchNetworkReport, presetRange, type Dim
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"] as const;
+const METRIC_SORT_COLUMNS = new Set([
+  "sales",
+  "leads",
+  "rejected",
+  "cpc",
+  "clicks",
+  "uniques",
+  "conversions",
+  "cr",
+  "revenue",
+  "reportPayout",
+  "cost",
+  "profit",
+  "roi",
+  "epc",
+  "offers",
+]);
 const REPORT_DIM: Partial<Record<EntityName, Dim>> = {
   campaigns: "campaignId",
   offers: "offerId",
@@ -178,10 +195,20 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
+  const scopedTotals = name === "sources" || name === "networks";
   const fallbackVisible = defaultVisibleKeys(name);
   const sortableKeys = useMemo(
-    () => new Set<string>([...AUDIT_SORT_COLUMNS, ...config.fields.map((field) => field.key)]),
-    [config],
+    () =>
+      new Set<string>([
+        ...AUDIT_SORT_COLUMNS,
+        ...config.fields.map((field) => field.key),
+        ...(scopedTotals
+          ? ui.columns
+              .filter((column) => column.metric && METRIC_SORT_COLUMNS.has(column.key))
+              .map((column) => column.key)
+          : []),
+      ]),
+    [config, scopedTotals, ui],
   );
   const stateOptions = ui.filters.find((filter) => filter.key === "state")?.options ?? [];
   const qc = useQueryClient();
@@ -250,6 +277,8 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     saveMantineColumnState(localStorage, columnStorageKey(name), { order: columnOrder, visible: visibleKeys, widths });
   }, [name, columnOrder, visibleKeys, widths]);
 
+  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
+
   useEffect(() => {
     const custom = dateValue.kind === "custom" ? customRangeToQueryValues(dateValue.range) : { since: "", until: "" };
     setParams(
@@ -292,25 +321,28 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     setParams,
   ]);
 
+  const listFilters = {
+    search: deferredSearch.trim() || undefined,
+    state: state || undefined,
+    group: group || undefined,
+    source: source || undefined,
+    network: network || undefined,
+  };
+  const sortOptions = {
+    sort,
+    order,
+    sinceIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? since : undefined,
+    untilIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? until : undefined,
+  };
   const listQ = useQuery({
-    queryKey: [
-      "entities",
-      name,
-      "mantine",
-      { deferredSearch, state, group, source, network, page, pageSize, sort, order },
-    ],
+    queryKey: ["entities", name, "mantine", { ...listFilters, ...sortOptions, page, pageSize }],
     queryFn: ({ signal }) =>
       listEntitiesPage(name, {
         limit: pageSize,
         offset: page * pageSize,
-        search: deferredSearch.trim() || undefined,
-        state: state || undefined,
-        group: group || undefined,
-        source: source || undefined,
-        network: network || undefined,
+        ...listFilters,
         includeCapacity: name === "offers" ? true : undefined,
-        sort,
-        order,
+        ...sortOptions,
         signal,
       }),
     placeholderData: (prev) => prev,
@@ -320,11 +352,14 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const sourcesQ = useQuery({
     queryKey: ["mantine-sources"],
     queryFn: () => listAllEntities("sources", {}, { maxRows: 10_000 }),
+    enabled: name === "campaigns",
     staleTime: 60_000,
   });
   const groupsQ = useQuery({
     queryKey: ["mantine-groups"],
     queryFn: () => listAllEntities("groups", {}, { maxRows: 10_000 }),
+    enabled:
+      ui.filters.some((filter) => filter.enabled && filter.key === "group") || (supportsGroup && selected.length > 0),
     staleTime: 60_000,
   });
   const flowsQ = useQuery({
@@ -336,17 +371,23 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   const networksQ = useQuery({
     queryKey: ["mantine-network-options"],
     queryFn: () => listAllEntities("networks", {}, { maxRows: 10_000 }),
+    enabled: ui.filters.some((filter) => filter.enabled && filter.key === "network"),
     staleTime: 60_000,
   });
 
-  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const hasMetrics = !!ui.dim || name === "networks";
+  const entityFilter = scopedTotals ? listFilters : undefined;
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until],
+    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter],
     queryFn: () =>
       name === "networks"
-        ? fetchNetworkReport(since, until)
-        : fetchDimensionReport(ui.dim!, since, { metrics: true, untilIso: until }),
+        ? fetchNetworkReport(since, until, entityFilter)
+        : fetchDimensionReport(ui.dim!, since, {
+            metrics: true,
+            untilIso: until,
+            entityScope: name === "sources" ? "sources" : undefined,
+            entityFilter,
+          }),
     enabled: hasMetrics,
     staleTime: 30_000,
     retry: false,
@@ -356,6 +397,9 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     for (const row of statsQ.data ?? []) map.set(row.name, row);
     return map;
   }, [statsQ.data]);
+
+  const totals = statsQ.data ?? [];
+  const totalsReady = statsQ.isSuccess;
 
   const sourceNames = useMemo(
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
@@ -467,13 +511,8 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         const data = await listEntitiesPage(name, {
           limit: EXPORT_PAGE_SIZE,
           offset,
-          search: deferredSearch.trim() || undefined,
-          state: state || undefined,
-          group: group || undefined,
-          source: source || undefined,
-          network: network || undefined,
-          sort,
-          order,
+          ...listFilters,
+          ...sortOptions,
         });
         ids.push(...data.rows.map((row) => String(row.id)));
         if (data.rows.length === 0) break;
@@ -514,7 +553,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
     }
     setSelected(failed.map((failure) => failure.id));
     if (failed.length === 0) setBulkGroup("");
-    if (succeeded.length) await qc.invalidateQueries({ queryKey: ["entities", name] });
+    if (succeeded.length) await refreshEntityCache(qc, name, succeeded);
   };
 
   const replaceHost = (url: string, host: string): string | null => {
@@ -551,14 +590,9 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         const data = await listEntitiesPage("offers", {
           limit: EXPORT_PAGE_SIZE,
           offset,
-          search: deferredSearch.trim() || undefined,
-          state: state || undefined,
-          group: group || undefined,
-          source: source || undefined,
-          network: network || undefined,
+          ...listFilters,
           includeCapacity: true,
-          sort,
-          order,
+          ...sortOptions,
         });
         for (const row of data.rows) {
           const id = String(row.id);
@@ -636,14 +670,9 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
       const all = await listAllEntities(
         name,
         {
-          search: deferredSearch.trim() || undefined,
-          state: state || undefined,
-          group: group || undefined,
-          source: source || undefined,
-          network: network || undefined,
+          ...listFilters,
           includeCapacity: name === "offers" ? true : undefined,
-          sort,
-          order,
+          ...sortOptions,
         },
         { maxRows: EXPORT_MAX_ROWS },
       );
@@ -898,7 +927,6 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   }));
 
   const metricColumns = visibleColumns.filter((column) => column.metric);
-  const totals = statsQ.data ?? [];
   const columnsWithActions: DataTableColumn<EntityRow>[] = [
     ...columns,
     {
@@ -1374,14 +1402,14 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           />
         </Group>
 
-        <Group gap="md" wrap="wrap" data-testid={`${name}-totals`}>
+        <Group gap="md" wrap="wrap" data-testid={`${name}-totals`} aria-busy={statsQ.isLoading}>
           <Text size="xs" fw={700}>
             Σ
           </Text>
           {metricColumns.map((column) => (
             <Text size="xs" key={column.key}>
               <Text span>{L(column.label)}: </Text>
-              {column.metric && totals.length > 0 ? (totalsText(column.metric, totals) ?? "—") : "—"}
+              {column.metric && totalsReady ? (totalsText(column.metric, totals) ?? "—") : "—"}
             </Text>
           ))}
         </Group>

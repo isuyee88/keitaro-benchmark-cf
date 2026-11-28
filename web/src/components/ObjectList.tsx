@@ -45,7 +45,7 @@ import { L } from "../lib/ui-label";
 import { useTranslation } from "react-i18next";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
-const PAGE_SIZE_OPTIONS = [25, 100, 250];
+const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 
 function useFilterOptions(name: EntityName, enabled: boolean) {
   return useInfiniteQuery({
@@ -366,12 +366,21 @@ export default function ObjectList({ name }: { name: EntityName }) {
   // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const hasMetrics = !!ui.dim || name === "networks";
+  const entityFilter =
+    name === "sources" || name === "networks"
+      ? { search: search.trim() || undefined, state: stateFilter || undefined, group: groupFilter || undefined }
+      : undefined;
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until],
+    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter],
     queryFn: () =>
       name === "networks"
-        ? fetchNetworkReport(since, until)
-        : fetchDimensionReport(ui.dim!, since, { metrics: true, untilIso: until }),
+        ? fetchNetworkReport(since, until, entityFilter)
+        : fetchDimensionReport(ui.dim!, since, {
+            metrics: true,
+            untilIso: until,
+            entityScope: name === "sources" ? "sources" : undefined,
+            entityFilter,
+          }),
     enabled: hasMetrics,
     retry: false,
   });
@@ -381,39 +390,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     return m;
   }, [statsQ.data]);
 
-  const scopedTotals = name === "sources" || name === "networks";
-  const totalIdsQ = useQuery({
-    queryKey: ["entity-total-ids", name, search.trim(), stateFilter, groupFilter, sourceFilter, networkFilter],
-    enabled: scopedTotals,
-    retry: false,
-    queryFn: async () => {
-      const ids: string[] = [];
-      for (let offset = 0; offset < EXPORT_MAX_ROWS; offset += EXPORT_PAGE_SIZE) {
-        const result = await listEntitiesPage(name, {
-          limit: EXPORT_PAGE_SIZE,
-          offset,
-          search: search.trim() || undefined,
-          state: stateFilter || undefined,
-          group: groupFilter || undefined,
-          source: sourceFilter || undefined,
-          network: networkFilter || undefined,
-          sort: "id",
-          order: "asc",
-        });
-        if (result.total > EXPORT_MAX_ROWS) throw new Error("Totals exceed 5000 objects; narrow the filters");
-        ids.push(...result.rows.map((row) => String(row.id)));
-        if (offset + result.rows.length >= result.total) return ids;
-        if (result.rows.length === 0) throw new Error("Object list changed; refresh totals");
-      }
-      return ids;
-    },
-  });
-  const totalRows = useMemo(() => {
-    if (!scopedTotals) return Array.from(stats.values());
-    if (!totalIdsQ.data) return [];
-    const ids = new Set(totalIdsQ.data);
-    return Array.from(stats.values()).filter((row) => ids.has(row.name));
-  }, [stats, scopedTotals, totalIdsQ.data]);
+  const totalRows = statsQ.data ?? [];
 
   // Campaign 列表的 Flows 列来自 flows 表（参考为每 campaign 的 flow 数）。
   // 归属以服务端派生的 campaign_ids（campaign_flows 关联）为准，不读派生镜像 flows.campaign_id。
@@ -873,7 +850,6 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["entities", name] });
     if (hasMetrics) void qc.invalidateQueries({ queryKey: ["entity-stats", name, ui.dim] });
-    if (scopedTotals) void qc.invalidateQueries({ queryKey: ["entity-total-ids", name] });
     if (name === "campaigns") void qc.invalidateQueries({ queryKey: ["entities", "flows"] });
   };
 
@@ -1183,11 +1159,6 @@ export default function ObjectList({ name }: { name: EntityName }) {
           Load failed: {(q.error as Error).message}
         </p>
       )}
-      {totalIdsQ.error && (
-        <p role="alert" className="mt-2 text-sm text-[var(--tc-warning-text)]">
-          Totals failed: {(totalIdsQ.error as Error).message}
-        </p>
-      )}
       {flowsQ.error && name === "campaigns" && (
         <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           Flow counts unavailable: {(flowsQ.error as Error).message}
@@ -1478,7 +1449,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
               )}
               {/* #46：参考网格的 Σ 聚合尾行——基于当前过滤下 dimension report 全行；无指标列时不渲染。 */}
               {hasMetrics && visibleColumns.some((c) => c.metric) && (
-                <tr data-testid="entity-totals">
+                <tr data-testid="entity-totals" aria-busy={statsQ.isLoading}>
                   <td>
                     <span className="sr-only">Totals</span>
                   </td>
@@ -1488,9 +1459,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
                       className={c.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
                     >
                       {c.metric
-                        ? statsQ.error
-                          ? "—"
-                          : (totalsText(c.metric, totalRows) ?? "—")
+                        ? statsQ.isSuccess
+                          ? (totalsText(c.metric, totalRows) ?? "—")
+                          : "—"
                         : c.kind === "name"
                           ? "Σ"
                           : ""}

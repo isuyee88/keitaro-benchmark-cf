@@ -22,7 +22,7 @@ describe("listEntitiesPage fresh 参数", () => {
   });
 
   it("传递指标排序时间窗给服务端列表", async () => {
-    await listEntitiesPage("campaigns", {
+    await listEntitiesPage("sources", {
       limit: 25,
       sort: "clicks",
       order: "desc",
