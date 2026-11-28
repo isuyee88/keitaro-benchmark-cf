@@ -1,6 +1,6 @@
 // prod-verify.mjs —— 健康/SPA/鉴权验收，以及显式配置的一次真实测试点击。
 // 用法：node ops/scripts/dev/prod-verify.mjs [base]
-//  - base 默认 https://p.isuyee.com；大陆直连被拦 → 走代理（PROXY_URL，默认 127.0.0.1:7897）。
+//  - base 默认 https://p.isuyee.com；默认直连；可通过 PROXY_URL 指定代理。
 //  - AUTH_VARS_FILE（默认 .dev.vars）提供管理员凭据，不打印值；缺失按项 SKIP/strict FAIL。
 //  - SMOKE_CLICK_FIXTURE_FILE 指向保留的测试对象配置；无自动 seed/删除，不依赖本地签名密钥。
 // 只读管理查询和链接签发；/c 一次点击会写 AE/访客状态，不跟随外部跳转。
@@ -15,9 +15,7 @@ import {
 } from "./release-verification-profile.mjs";
 
 const BASE = process.argv[2] || process.env.CLICK_BASE || "https://p.isuyee.com";
-// PROXY_URL 语义修正（CI-5 绿路径三轮 fetch failed 实证）：空串 = 显式禁用代理（GHA runner
-// 无本机代理），只有 unset 才回落默认 127.0.0.1:7897——`||` 会把空串当 falsy 吞掉，须用 in 检查。
-const PROXY = process.env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : process.env.PROXY_URL;
+const PROXY = process.env.PROXY_URL;
 const dispatcher = PROXY ? new ProxyAgent(PROXY) : undefined;
 const TXT = dispatcher ? { dispatcher } : {};
 const EXPECTED_RELEASE =

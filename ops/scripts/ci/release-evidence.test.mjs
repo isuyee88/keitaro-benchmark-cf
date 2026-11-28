@@ -428,3 +428,37 @@ test("invalid inputs fail before issuing REST requests", () => {
     assert.throws(() => readReleaseEvidence(badRepo, badSha, () => assert.fail("API called")), /Expected/);
   }
 });
+
+test("release evidence falls back once to HTTP/1.1 on the observed GET transport failures", () => {
+  const endpoint = "repos/owner/repo/pulls?state=closed&base=main";
+  for (const stderr of ["unexpected EOF", "stream error: stream ID 1; CANCEL; received from peer"]) {
+    const calls = [];
+    const invoke = (program, args, options) => {
+      calls.push({ program, args, options });
+      return calls.length === 1 ? { status: 1, stderr } : { status: 0, stdout: "[[]]" };
+    };
+    assert.deepEqual(ghApi(endpoint, { paginate: true }, invoke), [[]]);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0].args, ["api", "--method", "GET", "--paginate", "--slurp", endpoint]);
+    assert.deepEqual(calls[1].args, calls[0].args);
+    assert.equal(calls[1].program, "gh");
+    assert.equal(calls[1].options.env.GODEBUG.split(",").at(-1), "http2client=0");
+  }
+});
+
+test("release evidence does not retry HTTP errors, invalid JSON or a failed HTTP/1.1 fallback", () => {
+  for (const [failure, expectedCalls] of [
+    [{ status: 1, stderr: "gh: HTTP 403: unexpected EOF" }, 1],
+    [{ status: 0, stdout: "invalid JSON" }, 1],
+    [{ status: 1, stderr: "unexpected EOF" }, 2],
+  ]) {
+    let calls = 0;
+    assert.throws(() =>
+      ghApi("repos/owner/repo/commits", {}, () => {
+        calls++;
+        return failure;
+      }),
+    );
+    assert.equal(calls, expectedCalls);
+  }
+});

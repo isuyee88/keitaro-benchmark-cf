@@ -9,6 +9,7 @@
     "fixture:local": "node ops/scripts/dev/local-fixture.mjs",
     "contract:remote": "node ops/scripts/dev/remote-contract.mjs",
     "dev:remote": "vite dev --mode remote",
+    "dev:domain": "vite dev --config vite.domain.config.ts",
     "doctor:cloudflare": "node ops/scripts/dev/cloudflare-doctor.mjs",
     "test:cloudflare": "node --test ops/scripts/dev/cloudflare-dev.test.mjs ops/scripts/dev/cloudflare-doctor.test.mjs",
     "build": "vite build",

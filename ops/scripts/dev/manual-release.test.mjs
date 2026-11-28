@@ -98,7 +98,7 @@ test("bypass release skips evidence, keeps standard provenance and passes bypass
   const result = await release.manualRelease({
     ...f.options,
     bypass: true,
-    artifactSha256: "a".repeat(64),
+    buildArtifact: () => "a".repeat(64),
     bypassReasons: reasons,
   });
   assert.equal(result.releaseId, releaseId);
@@ -119,7 +119,7 @@ test("bypass release still requires a merged PR, matching tree and artifact hash
   const missingPrApi = missingPr.options.api;
   missingPr.options.api = (path) => (path.includes("/pulls?") ? [] : missingPrApi(path));
   await assert.rejects(
-    release.manualRelease({ ...missingPr.options, bypass: true, artifactSha256: "a".repeat(64) }),
+    release.manualRelease({ ...missingPr.options, bypass: true, buildArtifact: () => "a".repeat(64) }),
     /merged PR/,
   );
   const missingArtifact = fixture();
@@ -130,7 +130,11 @@ test("bypass release still requires a merged PR, matching tree and artifact hash
   wrongTree.options.api = (path) =>
     path.endsWith(`/git/commits/${head}`) ? { sha: head, tree: { sha: sha } } : wrongTreeApi(path);
   await assert.rejects(
-    release.manualRelease({ ...wrongTree.options, bypass: true, artifactSha256: "a".repeat(64) }),
+    release.manualRelease({
+      ...wrongTree.options,
+      bypass: true,
+      buildArtifact: () => assert.fail("built with a mismatched PR tree"),
+    }),
     /tree differs/,
   );
   assert.ok(!wrongTree.calls.some((c) => c[0] === "deploy"));
@@ -185,4 +189,82 @@ test("preview migration retains its isolated configuration", () => {
   assert.deepEqual(calls, [
     ["d1", "migrations", "apply", "--remote", "PREVIEW_DB", "--config", "wrangler.preview-migrations.jsonc"],
   ]);
+});
+
+test("bypass resolves the merged PR and trees before starting the build", async () => {
+  const f = fixture();
+  const api = f.options.api;
+  const events = [];
+  await release.manualRelease({
+    ...f.options,
+    bypass: true,
+    api: (path) => {
+      events.push(path);
+      return api(path);
+    },
+    buildArtifact: () => {
+      events.push("build");
+      return "a".repeat(64);
+    },
+  });
+  assert.ok(events.findIndex((event) => event.includes("/pulls?")) < events.indexOf("build"));
+  assert.ok(events.findIndex((event) => event.endsWith(`/git/commits/${head}`)) < events.indexOf("build"));
+  assert.ok(events.findIndex((event) => event.endsWith(`/git/commits/${sha}`)) < events.indexOf("build"));
+  assert.ok(events.slice(events.indexOf("build") + 1).some((event) => event.endsWith("/git/ref/heads/main")));
+});
+
+test("bypass skips build on failed PR reads and blocks a main advance after building", async () => {
+  const failedPr = fixture();
+  const api = failedPr.options.api;
+  await assert.rejects(
+    release.manualRelease({
+      ...failedPr.options,
+      bypass: true,
+      api: (path) => {
+        if (path.includes("/pulls?")) throw new Error("transport unavailable");
+        return api(path);
+      },
+      buildArtifact: () => assert.fail("built without PR evidence"),
+    }),
+    /transport unavailable/,
+  );
+  const changed = fixture();
+  let built = false;
+  await assert.rejects(
+    release.manualRelease({
+      ...changed.options,
+      bypass: true,
+      api: (path) =>
+        built && path.endsWith("/git/ref/heads/main") ? { object: { sha: head } } : changed.options.api(path),
+      buildArtifact: () => {
+        built = true;
+        return "a".repeat(64);
+      },
+    }),
+    /remote main/,
+  );
+  assert.equal(built, true);
+  assert.ok(!changed.calls.some(([operation]) => operation === "deploy"));
+});
+
+test("bypass rejects a different local checkout after building", async () => {
+  const changed = fixture();
+  let built = false;
+  await assert.rejects(
+    release.manualRelease({
+      ...changed.options,
+      bypass: true,
+      invoke: (cmd, args) =>
+        built && args[0] === "rev-parse" && args[1] === "HEAD"
+          ? { status: 0, stdout: head }
+          : changed.options.invoke(cmd, args),
+      buildArtifact: () => {
+        built = true;
+        return "a".repeat(64);
+      },
+    }),
+    /checkout changed during build/,
+  );
+  assert.equal(built, true);
+  assert.ok(!changed.calls.some(([operation]) => operation === "deploy"));
 });
