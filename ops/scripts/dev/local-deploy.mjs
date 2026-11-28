@@ -127,6 +127,7 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       mode: "local",
       status: "success",
       evidenceMode: io.bypass === true ? "bypass" : "strict",
+      ...(proof?.stage?.mode ? { stageMode: proof.stage.mode } : {}),
       ...(io.bypass === true ? { bypassReasons: identity.bypassReasons ?? [] } : {}),
       sha: identity.sha,
       tree: identity.tree,

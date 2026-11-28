@@ -94,6 +94,13 @@ test("local deployment preserves ordered guards and uploads exactly once", async
     "unlock",
   ]);
 });
+
+test("release identity retains the selected stage mode independently of attachments", async () => {
+  const f = fixture();
+  const result = await local.executeLocalDeploy({ identity, proof: { stage: { mode: "remote-preview" } } }, f.io);
+  assert.equal(result.stageMode, "remote-preview");
+  assert.equal(f.records.at(-1).stageMode, "remote-preview");
+});
 test("rejects a release identity whose message is not valid provenance before touching IO", async () => {
   const f = fixture();
   await assert.rejects(
@@ -942,6 +949,9 @@ test("default deployment smoke skips auth/click and its exact source archive bec
   assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor verification is incomplete/);
   rmSync(sourcePath);
   assert.match(floor(plan, verification.target, sourceProtocol()), /^[a-f0-9]{64}$/);
+  writeFileSync(releasePath, JSON.stringify({ ...strictRelease, stageMode: "remote-preview" }));
+  assert.throws(() => floor(plan, verification.target, sourceProtocol()), /reader floor verification is incomplete/);
+  writeFileSync(releasePath, JSON.stringify(strictRelease));
   writeFileSync(sourcePath, JSON.stringify(source));
   const bad = structuredClone(verification);
   bad.source.stageHead = "0".repeat(40);

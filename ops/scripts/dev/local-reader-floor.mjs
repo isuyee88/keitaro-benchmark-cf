@@ -123,7 +123,11 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
         const proof = existsSync(join(releaseDirectory, "local-source-evidence.json"))
           ? archive("local-source-evidence.json")
           : undefined;
-        if (proof?.stage?.mode === BOT_PREVIEW_MODE || existsSync(join(releaseDirectory, BOT_PREVIEW_ARCHIVE))) {
+        if (
+          release.stageMode === BOT_PREVIEW_MODE ||
+          proof?.stage?.mode === BOT_PREVIEW_MODE ||
+          existsSync(join(releaseDirectory, BOT_PREVIEW_ARCHIVE))
+        ) {
           assert(
             localReleaseGatePasses(proof, plan.baseSha) &&
               proof.trees.merge === plan.baseTree &&

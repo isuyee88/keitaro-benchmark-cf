@@ -80,7 +80,8 @@ describe("editable Bot UA catalog API", () => {
     const newer = [{ ...rules[0], enabled: false }];
     const prepare = DB.prepare.bind(DB);
     let changed = false;
-    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new TypeError("SQL must be a string");
       if (!changed && sql.includes("INSERT INTO app_settings (key, value)")) {
         changed = true;
         DB.raw.prepare("UPDATE app_settings SET value=? WHERE key='bots'").run(JSON.stringify({ uaRules: newer }));
@@ -98,7 +99,8 @@ describe("editable Bot UA catalog API", () => {
     const revision = await readRevision();
     const prepare = DB.prepare.bind(DB);
     let inserted = false;
-    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new TypeError("SQL must be a string");
       if (!inserted && sql.includes("INSERT INTO app_settings (key, value)")) {
         inserted = true;
         DB.raw.prepare("INSERT INTO app_settings(key,value) VALUES('bots',?)").run(JSON.stringify({ uaRules: rules }));
@@ -118,7 +120,8 @@ describe("editable Bot UA catalog API", () => {
     const revision = await readRevision();
     const prepare = DB.prepare.bind(DB);
     let removed = false;
-    vi.spyOn(DB, "prepare").mockImplementation((sql: string) => {
+    vi.spyOn(DB, "prepare").mockImplementation((sql: unknown) => {
+      if (typeof sql !== "string") throw new TypeError("SQL must be a string");
       if (!removed && sql.includes("INSERT INTO app_settings (key, value)")) {
         removed = true;
         DB.raw.prepare("DELETE FROM app_settings WHERE key='bots'").run();

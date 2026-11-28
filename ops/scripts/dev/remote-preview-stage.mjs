@@ -38,6 +38,7 @@ const RUNTIME_PATHS = [
   "public",
   "wrangler.jsonc",
   "vite.config.ts",
+  "index.html",
   "package.json",
   "package-lock.json",
   "worker-configuration.d.ts",

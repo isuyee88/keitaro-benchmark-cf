@@ -68,6 +68,7 @@ test("preview profile admits only the Bot UA runtime diff", () => {
     "migrations/0080.sql",
     "wrangler.jsonc",
     "vite.config.ts",
+    "index.html",
     "package-lock.json",
     "web/src/app.tsx",
   ])
@@ -248,7 +249,10 @@ test("release rechecks preview bytes, business script and installed source scope
     previewSha256: hash(archive.preview),
   };
   const git = (args) => {
-    if (args[0] === "diff") return "shared/bot-ua.ts\0";
+    if (args[0] === "diff") {
+      assert.ok(args.includes("index.html"), "build entry must be in the actual Git scope query");
+      return "shared/bot-ua.ts\0";
+    }
     if (args[0] === "rev-parse") return installedTree;
     if (args[1].endsWith(":wrangler.jsonc"))
       return JSON.stringify({ ...production, migrations: [{ tag: "v4-global-unique" }] });

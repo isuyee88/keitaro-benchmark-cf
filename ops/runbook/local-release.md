@@ -119,6 +119,8 @@ Bot UA 模块可使用固定脚本 `ops/scripts/dev/bot-ua-stage.mjs` 和 `--mod
 
 该 profile 对照安装版本的 Git 来源和当前候选范围；DO、迁移、协议、依赖锁文件及其他模块变化拒绝认证。`remote-preview.json` 与业务原始字节分别由 stage 摘要绑定，发布重新校验资源身份、安装版本来源及业务脚本。业务报告保留 `environment=remote/remoteBindings=true`，表示真实远端绑定；stage 的 `mode=remote-preview` 及独立预览档案说明实际执行位置。健康检查和空版本 metadata 不能单独证明候选身份；还需运行器拥有的生命周期、产物、配置和实际业务结果。
 
+新成功发布的 `release.json` 固定保存 `stageMode`。若为 `remote-preview`，Reader floor 在任何验收 profile 下都要求来源证据和预览附件，二者缺失不能降级为历史 strict-eight。没有该字段的旧归档维持原兼容规则。源码范围检查包含 Vite 根入口 `index.html`，其变更不属于 Bot UA 范围。
+
 原 v1 local-remote 与 v2 fixture 收据保持原验证语义。这个 profile 不放宽 strict 发布的 reader-floor 条件；已部署 bypass 版本仍须具备其精确部署对应的独立 authority。
 
 ## 4. 正常 PR 合并
