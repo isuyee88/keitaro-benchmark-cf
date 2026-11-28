@@ -183,6 +183,30 @@ async function auth() {
   return { headers: { authorization: `Bearer ${(await signJwt("admin", SECRET)).token}` } };
 }
 describe("admin conversion history endpoint", () => {
+  it("distinguishes unknown legacy history from an unavailable audit database", async () => {
+    const db = await database();
+    await db.prepare("INSERT INTO conversions(conversion_id,click_id) VALUES('legacy-no-history','old')").run();
+    const { id } = await db.prepare("SELECT id FROM conversions WHERE conversion_id='legacy-no-history'").first();
+    const path = `/api/admin/conversions/${id}/history`;
+    const response = await app.request(path, await auth(), environment(db));
+    expect(await response.json()).toEqual({
+      ok: true,
+      conversionId: "legacy-no-history",
+      rows: [],
+      nextBeforeId: null,
+    });
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const unavailable = {
+      ...db,
+      batch: async () => {
+        throw new Error("private SQL and connection details");
+      },
+    };
+    const failure = await app.request(path, await auth(), environment(unavailable));
+    expect(failure.status).toBe(502);
+    expect(await failure.json()).toEqual({ ok: false, error: "conversion history unavailable" });
+  });
+
   it("requires admin and validates row ids and bounded keyset parameters", async () => {
     const db = await database();
     const noAuth = await app.request("/api/admin/conversions/1/history", {}, environment(db));

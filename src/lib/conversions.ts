@@ -26,6 +26,7 @@ export interface ConversionRecord {
   status?: string; // 原始 status，入库前归一
   statusRaw?: string; // Unmodified partner status for audit/display.
   createdAt?: string; // Optional externally reported conversion timestamp (normalized ISO-8601).
+  clickDatetime?: string; // Original issuedAt from a verified click credential; never callback time.
 }
 
 export interface WriteResult {
@@ -93,8 +94,8 @@ export function conversionInsertStatement(
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, audit_write_token)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'import', ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO NOTHING`,
     )
@@ -118,6 +119,7 @@ export function conversionInsertStatement(
       offerCapacityEffect(mappedStatus === "approved" ? "approved" : conversion_type, conversionTypes) === "increase"
         ? 1
         : 0,
+      crypto.randomUUID(),
       ...conflict.bindings,
     );
 }
@@ -190,7 +192,8 @@ export async function insertConversion(
   conversionTypes: ConversionType[] = [],
 ): Promise<WriteResult> {
   const res = await conversionInsertStatement(db, rec, conversionTypes).run();
-  const changes = Number(res?.meta?.changes ?? 0);
+  // A statement targets at most one conversion. D1 metadata also counts its audit trigger.
+  const changes = Number(res?.meta?.changes ?? 0) > 0 ? 1 : 0;
   return { inserted: changes === 1, changes, attribution: "skipped" };
 }
 
@@ -259,7 +262,7 @@ export async function writeConversion(
   const batch = await db.batch(statements);
   const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
   if (persisted?.attribution_conflict) throw new AttributionConflictError();
-  const changes = Number(batch[0]?.meta?.changes ?? 0);
+  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
   return {
     inserted: changes === 1,
     changes,
@@ -309,8 +312,8 @@ function postbackConversionUpsertStatement(
     .prepare(
       `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = conversions.click_id,
@@ -321,6 +324,9 @@ function postbackConversionUpsertStatement(
          source_id = COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id),
          status = excluded.status,
          status_raw = excluded.status_raw,
+         audit_source = 'postback',
+         audit_write_token = excluded.audit_write_token,
+         click_datetime = COALESCE(conversions.click_datetime, excluded.click_datetime),
          revenue = excluded.revenue,
          payout = excluded.payout,
          cost = excluded.cost,
@@ -367,6 +373,8 @@ function postbackConversionUpsertStatement(
       conversion_type,
       createdAt,
       capacityEffect === "increase" ? 1 : 0,
+      rec.clickDatetime ?? null,
+      crypto.randomUUID(),
       ...conflict.bindings,
       capacityEffect,
       createdAt,
@@ -397,7 +405,7 @@ export async function writePostbackConversion(
   statements.push(persistedStatement(db, rec));
 
   const batch = await db.batch(statements);
-  const changes = Number(batch[0]?.meta?.changes ?? 0);
+  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
   const persisted = batch.at(-1)?.results?.[0] as
     { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
   if (persisted?.attribution_conflict) throw new AttributionConflictError();
