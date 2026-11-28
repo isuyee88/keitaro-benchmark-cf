@@ -132,7 +132,11 @@ export async function executeStageVerification({ base, check, mode, contract }, 
     !preview &&
     // These checks consume selected external reports or sample manifests.
     // Re-run their read-only checks so changed inputs cannot hide behind a source-only cache.
-    !["ops/scripts/dev/reader-floor-stage.mjs", "ops/scripts/dev/workbench-stage.mjs"].includes(scriptPath) &&
+    ![
+      "ops/scripts/dev/reader-floor-stage.mjs",
+      "ops/scripts/dev/workbench-stage.mjs",
+      "ops/scripts/dev/conversion-history-stage.mjs",
+    ].includes(scriptPath) &&
     cached?.stage?.version === 1 &&
     cached.stage.mode === "local-remote" &&
     validLocalStage(cached?.stage, source.head, source.tree) &&

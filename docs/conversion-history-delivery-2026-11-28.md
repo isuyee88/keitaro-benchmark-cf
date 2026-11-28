@@ -43,4 +43,4 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8817 --check ops/s
 
 样本结构为 `{campaignId, flowId, offerId, expectedLocationOrigin, tokenParam}`：三个正整数 ID 使用字符串，目标是无凭据的 HTTPS origin，`tokenParam` 为该已存在独有测试 Campaign 的点击引用参数名（通常 `subid`）。不自动创建或修改 Campaign、Flow 或 Offer。入口请求一次实际点击，只接收 302、不访问目标域；然后使用实际点击引用发送 lead、sale 和一次精确 sale 重放。逐一检查 HTTP 响应、变更计数、精确归因、两条有来源/观察时间的历史、可信点击时间；额外导入一条无点击凭据记录并证明它的时间仍缺失。候选浏览器只读打开本轮交易详情并核对历史与点击时间。AE 事件摄取、云端 DO 执行不在本 stage 认证范围。
 
-每次点击、回传和导入前，在 Git common directory 的 `conversion-history-stage-runs/<run UUID>/` 用现有 durable journal 排他写入 pending，明确成功后才写 done。业务写入不重试；任何未完成 pending 阻止后续 run，必须人工只读对账，不能改名或删除绕过。发生健康/网络失败时不发布成功证据；浏览器、Vite 和 journal 关闭成功后才写完整证据。stage 缓存复用仅证明原归档样本，不代表新 UUID 或新样本执行过；更换样本需要使原 stage 失效并执行新的真实旅程。
+每次点击、回传和导入前，在 Git common directory 的 `conversion-history-stage-runs/<run UUID>/` 用现有 durable journal 排他写入 pending，明确成功后才写 done。业务写入不重试；任何未完成 pending 阻止后续 run，必须人工只读对账，不能改名或删除绕过。发生健康/网络失败时不发布成功证据；浏览器、Vite 和 journal 关闭成功后才写完整证据。本固定入口禁用 stage 缓存复用，每次调用都执行选定的新 UUID 与样本旅程。生成绑定配置在启动后验证并记录 SHA-256，在旅程结束和证据发布前重验字节不变。浏览器禁止 Service Worker，只允许本轮交易筛选与精确行历史读取，详情必须匹配本轮交易与点击 UUID。

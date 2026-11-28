@@ -35,14 +35,15 @@ const observation = (id: number, raw: string) => ({
   observedAt: "2026-11-28T01:00:00Z",
 });
 
-async function setup(page: Page, options: { fail?: boolean; empty?: boolean } = {}) {
-  let failed = options.fail === true;
+async function setup(page: Page, options: { fail?: boolean; failEarlier?: boolean; empty?: boolean } = {}) {
+  let failed = options.fail === true || options.failEarlier === true;
   const histories: URL[] = [];
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/admin/conversions/495/history") {
       histories.push(url);
-      if (failed) return route.fulfill({ status: 502, json: { ok: false, error: "private-storage-details" } });
+      if (failed && (!options.failEarlier || url.searchParams.has("before_id")))
+        return route.fulfill({ status: 502, json: { ok: false, error: "private-storage-details" } });
       return route.fulfill({
         json: {
           ok: true,
@@ -103,4 +104,20 @@ test("legacy empty history is distinct from a failed lookup", async ({ page }) =
   const history = page.getByTestId("conversion-status-history");
   await expect(history).toContainText("No recorded status history.");
   await expect(history.getByRole("alert")).toHaveCount(0);
+});
+
+test("earlier page failure preserves loaded rows and retries the same cursor", async ({ page }) => {
+  const { histories, recover } = await setup(page, { failEarlier: true });
+  const history = page.getByTestId("conversion-status-history");
+  await expect(history.locator("li")).toHaveCount(1);
+  await history.getByRole("button", { name: "Load earlier history" }).click();
+  await expect(history.getByRole("alert")).toHaveText("Status history could not be loaded.");
+  await expect(history.locator("li")).toHaveCount(1);
+  await expect(history).not.toContainText("private-storage-details");
+  expect(histories.at(-1)?.searchParams.get("before_id")).toBe("2");
+  recover();
+  await history.getByRole("button", { name: "Retry history" }).click();
+  await expect(history.locator("li")).toHaveCount(2);
+  await expect(history.getByRole("alert")).toHaveCount(0);
+  expect(histories.slice(-2).map((url) => url.searchParams.get("before_id"))).toEqual(["2", "2"]);
 });

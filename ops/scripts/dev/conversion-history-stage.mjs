@@ -56,6 +56,104 @@ export function verifyHistory(value, transactionId) {
   );
   return true;
 }
+export function verifyRedirect(location, fixture) {
+  const target = new URL(location);
+  need(target.origin === fixture.expectedLocationOrigin && !target.username && !target.password);
+  const credentials = target.searchParams.getAll(fixture.tokenParam);
+  need(credentials.length === 1 && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(credentials[0]));
+  return credentials[0];
+}
+export function bindingSnapshot(config, bytes) {
+  const remote = JSON.parse(bytes);
+  verifyBindings(config, remote);
+  return {
+    sha256: digest(bytes),
+    name: remote.name,
+    environment: remote.vars.ENVIRONMENT,
+    resources: Object.fromEntries(
+      [
+        ["d1_databases", "database_id"],
+        ["kv_namespaces", "id"],
+        ["analytics_engine_datasets", "dataset"],
+      ].map(([collection, key]) => [
+        collection,
+        remote[collection].map((entry) => ({ binding: entry.binding, [key]: entry[key], remote: entry.remote })),
+      ]),
+    ),
+  };
+}
+export function verifyBindingSnapshot(snapshot, bytes) {
+  need(snapshot.sha256 === digest(bytes));
+}
+export function verifyImport(row, history, runId) {
+  const transactionId = `history-import-${runId}`;
+  need(
+    row.conversionId === transactionId &&
+      row.clickId === `unlinked-${runId}` &&
+      row.status === "approved" &&
+      row.conversionType === "lead" &&
+      row.statusRaw === "lead" &&
+      row.clickDatetime === null,
+  );
+  need(
+    history.ok === true &&
+      history.conversionId === transactionId &&
+      history.rows?.length === 1 &&
+      history.nextBeforeId === null,
+  );
+  const observation = history.rows[0];
+  need(
+    Number.isSafeInteger(observation.id) &&
+      observation.id > 0 &&
+      observation.source === "import" &&
+      observation.fromStatus === null &&
+      observation.fromConversionType === null &&
+      observation.fromStatusRaw === null &&
+      observation.toStatus === "approved" &&
+      observation.toConversionType === "lead" &&
+      observation.toStatusRaw === "lead" &&
+      Number.isFinite(Date.parse(observation.observedAt)),
+  );
+}
+const transactionFilters = (transactionId) =>
+  JSON.stringify([{ field: "conversionId", operator: "EQUALS", values: [transactionId] }]);
+export function allowedHistoryRequest(base, request, scope) {
+  const url = new URL(request.url());
+  if (url.origin !== base || url.username || url.password || request.method() !== "GET") return false;
+  const keys = [...url.searchParams.keys()];
+  if (new Set(keys).size !== keys.length) return false;
+  if (request.resourceType() === "document") {
+    return (
+      url.pathname === "/reports/conversions" &&
+      keys.every((key) => ["range", "filters"].includes(key)) &&
+      url.searchParams.get("range") === "7d" &&
+      url.searchParams.get("filters") === transactionFilters(scope.transactionId)
+    );
+  }
+  if (url.pathname === "/api/admin/conversions") {
+    return (
+      ["fetch", "xhr"].includes(request.resourceType()) &&
+      keys.every((key) => ["since_iso", "until_iso", "filters", "limit", "context_snapshot_iso"].includes(key)) &&
+      url.searchParams.get("filters") === transactionFilters(scope.transactionId) &&
+      Number.isFinite(Date.parse(url.searchParams.get("since_iso"))) &&
+      /^[1-9]\d?$|^100$/.test(url.searchParams.get("limit") ?? "")
+    );
+  }
+  if (/^\/api\/admin\/(?:conversions|clicks)(?:\/|$)/.test(url.pathname)) {
+    return (
+      ["fetch", "xhr"].includes(request.resourceType()) &&
+      url.pathname === `/api/admin/conversions/${scope.conversionId}/history` &&
+      url.search === "?limit=50"
+    );
+  }
+  if (request.resourceType() === "image" && /^\/icons\/flags\/[a-z]{2}\.svg$/.test(url.pathname) && !url.search)
+    return true;
+  return allowedBrowserRequest(base, request);
+}
+export async function verifyBrowserDetail(page, { transactionId, clickId }) {
+  need((await page.getByTestId("detail-conversionId").locator("dd").textContent())?.trim() === transactionId);
+  need((await page.getByTestId("detail-clickId").locator("dd").textContent())?.trim() === clickId);
+}
 const bounded = async (action, ms) => {
   let timer;
   try {
@@ -69,6 +167,31 @@ const bounded = async (action, ms) => {
     clearTimeout(timer);
   }
 };
+export async function completeStage({ failure, failedPhase, close, verify, publish, onFailure, progress }) {
+  for (const [name, action] of close) {
+    progress(name);
+    try {
+      await bounded(Promise.resolve().then(action), 20000);
+    } catch (error) {
+      failure ??= error;
+      failedPhase ??= name;
+    }
+  }
+  if (!failure) {
+    try {
+      verify();
+      await publish();
+    } catch (error) {
+      failure = error;
+      failedPhase = "publish";
+    }
+  }
+  if (failure) {
+    onFailure(failedPhase);
+    throw new Error("history_stage_unavailable");
+  }
+  progress("complete");
+}
 function git(...args) {
   return execFileSync("git", args, {
     cwd: root,
@@ -127,7 +250,9 @@ async function main() {
     kind: "conversion-history",
   });
   const deadline = AbortSignal.timeout(220000);
-  let server, browser, failure, report;
+  let server, browser, failure, report, bindings;
+  const generatedConfig = resolve(root, ".wrangler.dev-remote.jsonc");
+  const unchangedBindings = () => verifyBindingSnapshot(bindings, readSafeBytes(generatedConfig));
   let phase = "startup";
   let failedPhase;
   const progress = (value) => {
@@ -165,7 +290,7 @@ async function main() {
       80000,
     );
     await bounded(server.listen(), 10000);
-    verifyBindings(config.config, JSON.parse(readSafeBytes(resolve(root, ".wrangler.dev-remote.jsonc"))));
+    bindings = bindingSnapshot(config.config, readSafeBytes(generatedConfig));
     progress("health");
     const healthResponse = await request("/api/health");
     need(healthResponse.status === 200);
@@ -205,10 +330,7 @@ async function main() {
           headers: { "user-agent": "ConversionHistoryStage/1.0" },
         });
         need(response.status === 302);
-        const target = new URL(response.headers.get("location"));
-        need(target.origin === fixture.expectedLocationOrigin);
-        credential = target.searchParams.get(fixture.tokenParam);
-        need(typeof credential === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(credential));
+        credential = verifyRedirect(response.headers.get("location"), fixture);
         const clickId = response.headers
           .getSetCookie()
           .map((cookie) => /^ct=([^;]+);/.exec(cookie)?.[1])
@@ -278,39 +400,19 @@ async function main() {
       { transactionId: importId },
     );
     const imported = await lookup(importId);
-    need(imported.clickDatetime === null);
     const importedHistory = await api(`/api/admin/conversions/${imported.id}/history`);
-    need(
-      importedHistory.conversionId === importId &&
-        importedHistory.rows.length === 1 &&
-        importedHistory.rows[0].source === "import" &&
-        importedHistory.rows[0].fromStatus === null &&
-        importedHistory.rows[0].toConversionType === "lead" &&
-        importedHistory.nextBeforeId === null &&
-        Number.isFinite(Date.parse(importedHistory.rows[0].observedAt)),
-    );
+    verifyImport(imported, importedHistory, runId);
     progress("browser");
     const { chromium } = await import("playwright");
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
+      serviceWorkers: "block",
       storageState: { cookies: [], origins: [{ origin: base, localStorage: [{ name: "admin.token", value: token }] }] },
     });
     let denied = false;
     await context.route("**/*", async (route) => {
       const req = route.request();
-      const url = new URL(req.url());
-      const historyRead =
-        req.method() === "GET" &&
-        url.origin === base &&
-        url.pathname === `/api/admin/conversions/${conversion.id}/history` &&
-        [...url.searchParams.keys()].every((key) => ["limit", "before_id"].includes(key));
-      const flag =
-        req.method() === "GET" &&
-        req.resourceType() === "image" &&
-        url.origin === base &&
-        /^\/icons\/flags\/[a-z]{2}\.svg$/.test(url.pathname) &&
-        !url.search;
-      if (!historyRead && !flag && !allowedBrowserRequest(base, req)) {
+      if (!allowedHistoryRequest(base, req, { transactionId, conversionId: conversion.id })) {
         denied = true;
         return route.abort();
       }
@@ -320,7 +422,7 @@ async function main() {
     page.setDefaultTimeout(20000);
     const query = new URLSearchParams({
       range: "7d",
-      filters: JSON.stringify([{ field: "conversionId", operator: "EQUALS", values: [transactionId] }]),
+      filters: transactionFilters(transactionId),
     });
     await page.goto(`${base}/reports/conversions?${query}`, { timeout: 30000, waitUntil: "domcontentloaded" });
     const button = page.getByTestId("conversion-table").getByRole("button", { name: /View .* details/ });
@@ -328,6 +430,7 @@ async function main() {
     need((await button.count()) === 1);
     await button.click();
     await page.getByTestId("conversion-status-history").getByText("Postback").first().waitFor();
+    await verifyBrowserDetail(page, { transactionId, clickId: click.clickId });
     need((await page.getByTestId("conversion-status-history").locator("li").count()) === 2 && !denied);
     need(
       (await page.getByTestId("detail-clickDatetime").textContent()).includes(
@@ -335,18 +438,25 @@ async function main() {
       ),
     );
     source();
+    unchangedBindings();
     report = {
       base,
       environment: "remote",
       sourceTree: tree,
       remoteBindings: true,
       mocked: false,
+      bindings,
       checks: [
+        "unchanged-native-remote-bindings",
         "native-d1-history-transition-replay",
         "trusted-click-time",
         "import-history-missing-click-time",
         "candidate-history-browser",
-      ].map((name) => ({ name, status: 0 })),
+      ].map((name) => ({
+        name,
+        status: 0,
+        ...(name === "unchanged-native-remote-bindings" ? { configSha256: bindings.sha256 } : {}),
+      })),
       runId,
       fixtureSha256: digest(fixtureBytes),
       conversion: {
@@ -364,27 +474,24 @@ async function main() {
     failure = error;
     failedPhase = phase;
   }
-  for (const [name, action] of [
-    ["browser-close", () => browser?.close()],
-    ["server-close", () => server?.close()],
-    ["journal-close", () => journal.close()],
-  ]) {
-    progress(name);
-    try {
-      await bounded(Promise.resolve().then(action), 20000);
-    } catch (error) {
-      failure ??= error;
-      failedPhase ??= name;
-    }
-  }
-  if (failure) {
-    durableJson(join(journalRoot, runId, "failure.json"), { phase: failedPhase, code: "history_stage_unavailable" });
-    throw new Error("history_stage_unavailable");
-  }
-  source();
-  need(report);
-  durableJson(evidence, report);
-  progress("complete");
+  await completeStage({
+    failure,
+    failedPhase,
+    close: [
+      ["browser-close", () => browser?.close()],
+      ["server-close", () => server?.close()],
+      ["journal-close", () => journal.close()],
+    ],
+    progress,
+    verify: () => {
+      source();
+      unchangedBindings();
+      need(report);
+    },
+    publish: () => durableJson(evidence, report),
+    onFailure: (phase) =>
+      durableJson(join(journalRoot, runId, "failure.json"), { phase, code: "history_stage_unavailable" }),
+  });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().then(
