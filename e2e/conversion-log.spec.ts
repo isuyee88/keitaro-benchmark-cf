@@ -163,7 +163,7 @@ test("renders the 10 default columns with Click UUID and visitor context status"
   await page.goto("/reports/conversions");
   await expect(page.getByRole("heading", { name: "Conversions log", exact: true })).toBeVisible();
   expect(await headerLabels(page)).toEqual([
-    "Event id",
+    "Transaction ID (tid)",
     "Click UUID",
     "Campaign",
     "Landing page",
@@ -174,7 +174,7 @@ test("renders the 10 default columns with Click UUID and visitor context status"
     "Conversion type",
     "Visitor context",
   ]);
-  // Click UUID 显示原始点击标识，与转化自身的 Event id 区分。
+  // Click UUID 显示原始点击标识，与联盟交易 tid 区分。
   const first = page.getByTestId("conversion-table").locator("tbody tr").first();
   await expect(first.locator("td").nth(1)).toHaveText(ROWS[0].clickId);
   const eventId = first.getByRole("button", { name: "View conversion details cv5", exact: true });

@@ -67,6 +67,8 @@ async function mock(
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
+    if (url.pathname === "/api/admin/conversions/1/history")
+      return route.fulfill({ json: { ok: true, conversionId: conversion.conversionId, rows: [], nextBeforeId: null } });
     if (url.pathname === "/api/admin/exports" && route.request().method() === "POST")
       return route.fulfill({ json: { ok: true, row: { id: "fixture-export" } } });
     if (url.pathname === "/api/admin/" + kind) {
@@ -202,6 +204,7 @@ for (const kind of ["clicks", "conversions"] as const) {
       "Finance",
       "Calendar",
       "Metrics",
+      ...(kind === "conversions" ? ["Status history"] : []),
     ]);
     await expect(dialog.getByRole("region", { name: "IDs", exact: true }).getByTestId("detail-clickId")).toBeVisible();
     await expect(

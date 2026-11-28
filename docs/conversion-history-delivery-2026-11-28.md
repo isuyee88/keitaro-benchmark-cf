@@ -29,3 +29,18 @@ D1 的语句 metadata 包含触发器写入计数，新写器把至多一行 con
 迁移必须先经独立只读审查、真实 drift 和 expand-only 守卫，再由 `node ops/run.mjs d1 migrate prod` 应用，才能运行依赖新表的候选远程旅程。测试只新增和更新本轮独有的模拟业务记录，不自动删除远端数据。远程不通属于环境失败，不签成功收据。
 
 最终冻结 clean HEAD 后执行一次完整 preflight，通过独立审查、正常 PR 合并，再从 clean exact-main 使用唯一 guarded 发布入口。发布仅作真实版本、健康、资源和 DO 连续性的最小只读核验。严格证据与 bypass 授权按发布手册实记，不把域名转发或安装版本观测冒充候选后端执行。实际 PR、源码、验收及版本身份回填 #495 和交付总账 #589。
+
+## 固定候选远程验收入口
+
+`ops/scripts/dev/conversion-history-stage.mjs` 启动自己拥有的 Vite `mode=remote` 回环服务器，检查干净 HEAD/tree、生成配置的真实 D1/KV/AE 绑定与数据库健康。输入使用本地受限文件，不把密码、回传密钥或完整下游 URL 放进日志：
+
+```powershell
+$env:CONVERSION_HISTORY_STAGE_CREDENTIAL_FILE = '<本地凭据 env 文件>'
+$env:CONVERSION_HISTORY_STAGE_FIXTURE_FILE = '<只含授权样本标识的 JSON 文件>'
+$env:CONVERSION_HISTORY_STAGE_RUN_ID = '<本次新 UUID>'
+node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8817 --check ops/scripts/dev/conversion-history-stage.mjs
+```
+
+样本结构为 `{campaignId, flowId, offerId, expectedLocationOrigin, tokenParam}`：三个正整数 ID 使用字符串，目标是无凭据的 HTTPS origin，`tokenParam` 为该已存在独有测试 Campaign 的点击引用参数名（通常 `subid`）。不自动创建或修改 Campaign、Flow 或 Offer。入口请求一次实际点击，只接收 302、不访问目标域；然后使用实际点击引用发送 lead、sale 和一次精确 sale 重放。逐一检查 HTTP 响应、变更计数、精确归因、两条有来源/观察时间的历史、可信点击时间；额外导入一条无点击凭据记录并证明它的时间仍缺失。候选浏览器只读打开本轮交易详情并核对历史与点击时间。AE 事件摄取、云端 DO 执行不在本 stage 认证范围。
+
+每次点击、回传和导入前，在 Git common directory 的 `conversion-history-stage-runs/<run UUID>/` 用现有 durable journal 排他写入 pending，明确成功后才写 done。业务写入不重试；任何未完成 pending 阻止后续 run，必须人工只读对账，不能改名或删除绕过。发生健康/网络失败时不发布成功证据；浏览器、Vite 和 journal 关闭成功后才写完整证据。stage 缓存复用仅证明原归档样本，不代表新 UUID 或新样本执行过；更换样本需要使原 stage 失效并执行新的真实旅程。
