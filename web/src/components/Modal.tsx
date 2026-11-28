@@ -38,7 +38,7 @@ export default function Modal({
           <header className="flex items-center justify-between border-b border-[var(--tc-border)] px-6 py-4">
             <h2 className="text-lg font-medium text-[var(--tc-text)]">{title}</h2>
             <div className="flex items-center gap-4">
-              <span className="text-sm text-[var(--tc-link)]">Documentation</span>
+              <span className="text-sm text-[var(--tc-text)]">Documentation</span>
               <button
                 ref={closeRef}
                 type="button"
