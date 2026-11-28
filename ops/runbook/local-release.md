@@ -143,6 +143,8 @@ node ops/run.mjs deploy prod --yes
 
 ### 5.1 双模式部署入口
 
+2026-11-28 用户已书面授权当前项目模块迭代遇到同类证据门禁阻塞时使用现有 guarded bypass，无需逐批重复确认。仍先完成适当测试和独立审查，保留真实失败记录；授权范围和安全步骤见根 `AGENTS.md`。本次授权不修改 strict 判据或收据，不把 bypass 发布变成 reader-floor authority。
+
 - **strict（默认）**：`node ops/run.mjs deploy prod --yes`。要求 local/preflight、PR head 本地 stage/business 归档、reader floor 与精确 main/tree，全部通过才上传。
 - **bypass（显式）**：`node ops/run.mjs deploy prod --yes --bypass`。仅限用户书面授权的事故/阻塞场景；跳过 preflight/stage/floor 证据门禁，但仍要求：
   - 干净 checkout 的 HEAD 等于远端 main；

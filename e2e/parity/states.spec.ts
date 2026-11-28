@@ -55,7 +55,7 @@ test.describe("M6.5 PA-7 六态", () => {
       release();
     });
 
-    test(`错误态：${name} 500 显示 Load failed 与 role=alert`, async ({ page }) => {
+    test(`错误态：${name} 500 显示本地化提示与重试`, async ({ page }) => {
       await mockParityApi(page);
       await page.route(collection(name), (r) =>
         r.fulfill({
@@ -67,9 +67,11 @@ test.describe("M6.5 PA-7 六态", () => {
       await stabilize(page);
       await page.goto(`/${name}`);
       await hideMotion(page);
-      const alert = page.getByRole("alert").filter({ hasText: /Load failed|加载失败/ });
+      const alert = page.getByTestId("query-error-list");
       await expect(alert).toBeVisible();
-      await expect(alert).toContainText("d1 unavailable");
+      await expect(alert).toContainText("列表加载失败");
+      await expect(alert).not.toContainText("d1 unavailable");
+      await expect(alert.getByRole("button", { name: "重试", exact: true })).toBeVisible();
       if (!REMOTE) await expect(page).toHaveScreenshot(`state-error-${name}.png`, { ...SHOT, fullPage: true });
     });
   }

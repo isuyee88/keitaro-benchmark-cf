@@ -293,5 +293,16 @@
   "ui.State": "状态",
   "ui.Refresh": "刷新",
   "ui.Move left": "左移",
-  "ui.Move right": "右移"
+  "ui.Move right": "右移",
+  "queryError.list": "列表加载失败",
+  "queryError.metrics": "统计加载失败",
+  "queryError.flows": "Flow 数量加载失败",
+  "queryError.report": "报表加载失败",
+  "queryError.log": "日志加载失败",
+  "queryError.temporary": "暂时无法加载，请重试。当前筛选和分页已保留。",
+  "queryError.forbidden": "没有权限访问这些数据，请联系管理员。",
+  "queryError.request": "无法完成此查询，请检查筛选条件后重试。",
+  "queryError.session": "登录已过期，请重新登录。",
+  "queryError.retry": "重试",
+  "queryError.retrying": "正在重试…"
 }

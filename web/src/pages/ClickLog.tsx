@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
 import { clickDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
@@ -256,9 +257,17 @@ function ClickLogView({
           </div>
         </div>
 
-        {(log.error || query.error) && (
+        {!log.error && (
+          <QueryErrorNotice
+            scope="log"
+            error={query.error}
+            fetching={query.isFetching}
+            onRetry={() => query.refetch()}
+          />
+        )}
+        {log.error && (
           <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-            Clicks failed: {log.error ?? (query.error as Error).message}
+            Clicks failed: {log.error}
             {log.error && (
               <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
                 Reset query

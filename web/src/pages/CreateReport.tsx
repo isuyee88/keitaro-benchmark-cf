@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import QueryErrorNotice from "../components/QueryErrorNotice";
 
 import ColumnPicker from "../components/ColumnPicker";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
@@ -695,11 +696,12 @@ export default function CreateReport() {
         </div>
 
         <div className="mt-[16px]">
-          {query.error && (
-            <p className="mb-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-              Report failed: {(query.error as Error).message}
-            </p>
-          )}
+          <QueryErrorNotice
+            scope="report"
+            error={query.error}
+            fetching={query.isFetching}
+            onRetry={() => query.refetch()}
+          />
           {query.data?.truncated && (
             <p
               role="status"

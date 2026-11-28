@@ -143,20 +143,83 @@ test("grouped report can recover without recreating its applied query", async ({
   const lastRequest = requests.at(-1);
   blocked = false;
   await alert.getByRole("button", { name: "重试", exact: true }).click();
-  await expect(page.getByRole("cell", { name: "recovered-offer", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "#recovered-offer", exact: true })).toBeVisible();
   expect(page.url()).toBe(before);
   expect(requests.at(-1)).toBe(lastRequest);
 });
 
 test("401 returns to login without an automatic retry", async ({ page }) => {
   await prepare(page);
-  let reads = 0;
+  const requests: string[] = [];
   await page.route("**/api/admin/campaigns?**", (route) => {
-    reads += 1;
+    requests.push(route.request().url());
     return route.fulfill({ status: 401, json: { ok: false, error: "expired" } });
   });
   await page.goto("/campaigns?q=Recovery");
   await expect(page).toHaveURL(/\/login\?next=/);
-  expect(reads).toBe(1);
+  expect(requests.length).toBeGreaterThan(0);
+  // Dev StrictMode may cancel and remount the initial query. No request may follow the auth redirect.
+  const readsAtLogin = requests.length;
+  await page.waitForTimeout(1200);
+  expect(requests.length).toBe(readsAtLogin);
   expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();
 });
+
+test("retry is disabled while a failed list request is in flight", async ({ page }) => {
+  await prepare(page);
+  let recovered = false;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/admin/campaigns?**", async (route) => {
+    if (!recovered) return route.fulfill({ status: 400, json: { ok: false, error: "private validation detail" } });
+    await gate;
+    return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
+  });
+  await page.goto("/campaigns");
+  const alert = page.getByTestId("query-error-list");
+  await expect(alert).toContainText("检查筛选条件");
+  recovered = true;
+  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(alert.getByRole("button", { name: "正在重试…", exact: true })).toBeDisabled();
+  release!();
+  await expect(alert).toHaveCount(0);
+});
+
+test("Trends retries its current segment without resetting the report", async ({ page }) => {
+  await prepare(page);
+  let blocked = true;
+  await page.route("**/api/report/over**", (route) =>
+    blocked
+      ? route.fulfill({ status: 502, json: { ok: false, error: "private trends detail" } })
+      : route.fulfill({ json: { ok: true, rows: [{ bucket: "2026-11-28 00:00:00", clicks: 3 }] } }),
+  );
+  await page.goto("/trends");
+  const alert = page.getByTestId("query-error-report");
+  await expect(alert).toBeVisible();
+  const before = page.url();
+  blocked = false;
+  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  expect(page.url()).toBe(before);
+});
+
+for (const mode of ["mantine", "legacy"] as const) {
+  test(`${mode}: Flow counts retry separately from the Campaign list`, async ({ page }) => {
+    await prepare(page);
+    await page.addInitScript((value) => localStorage.setItem("campaigns.ui", value), mode);
+    let blocked = true;
+    await page.route("**/api/admin/flows?**", (route) =>
+      blocked
+        ? route.fulfill({ status: 503, json: { ok: false, error: "private Flow detail" } })
+        : route.fulfill({ json: { ok: true, rows: [], total: 0 } }),
+    );
+    await page.goto("/campaigns");
+    const alert = page.getByTestId("query-error-flows");
+    await expect(alert).toContainText("Flow 数量加载失败");
+    blocked = false;
+    await alert.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+  });
+}
