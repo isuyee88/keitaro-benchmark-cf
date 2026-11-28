@@ -145,10 +145,12 @@ describe("immutable click context", () => {
     const { instance, values, storage } = shard(true);
     const first = await sample();
     const conflict = await buildClickContext({ ...first, network: { ip: "2001:db8::2" } });
-    expect(await Promise.all([instance.putContext(first), instance.putContext(conflict)])).toEqual([
-      { status: "captured" },
-      { status: "conflict" },
-    ]);
+    // Hash validation precedes the transaction: either concurrent caller may reach storage first.
+    const results = await Promise.all([instance.putContext(first), instance.putContext(conflict)]);
+    expect(results.map((result) => result.status).sort()).toEqual(["captured", "conflict"]);
+    const winner = results[0].status === "captured" ? first : conflict;
+    expect(await instance.getContext(first.clickId, "1")).toEqual({ status: "captured", context: winner });
+    expect(values.get("meta:count")).toBe(1);
     for (let i = 1; i < 65; i++)
       await instance.putContext(await buildClickContext({ ...first, clickId: `expired-${i}` }));
     const future = await buildClickContext({
