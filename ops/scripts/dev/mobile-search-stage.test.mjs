@@ -84,6 +84,26 @@ test("denies before forwarding and refuses a redirect from an approved path", as
   }
 });
 
+test("matches the default today report window instead of an unbounded report query", () => {
+  const now = Date.parse("2026-11-28T11:16:00.000Z");
+  const params = new URLSearchParams({
+    dim: "campaignId",
+    since_iso: "2026-11-27T16:00:00.000Z",
+    metrics: "1",
+    until_iso: "2026-11-28T11:15:00.000Z",
+  });
+  const check = () => allowBrowserRequest(base, request(`/api/report/over?${params}`), sample, now);
+  assert.equal(check(), true);
+  params.set("since_iso", "2026-11-26T16:00:00.000Z");
+  assert.equal(check(), false);
+  params.set("since_iso", "2026-11-27T16:00:00.000Z");
+  params.set("until_iso", "2026-11-28T10:00:00.000Z");
+  assert.equal(check(), false);
+  params.set("until_iso", "2026-11-28T11:15:00.000Z");
+  params.set("campaign_id", "548");
+  assert.equal(check(), false);
+});
+
 test("requires the exact Campaign and a valid total", () => {
   const row = { id: 548, name: sample.name };
   assert.equal(verifyCampaignResponse({ ok: true, rows: [row], total: 1 }, sample, 5), 1);
