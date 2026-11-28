@@ -136,6 +136,7 @@ export async function executeStageVerification({ base, check, mode, contract }, 
       "ops/scripts/dev/reader-floor-stage.mjs",
       "ops/scripts/dev/workbench-stage.mjs",
       "ops/scripts/dev/conversion-history-stage.mjs",
+      "ops/scripts/dev/mobile-search-stage.mjs",
     ].includes(scriptPath) &&
     cached?.stage?.version === 1 &&
     cached.stage.mode === "local-remote" &&

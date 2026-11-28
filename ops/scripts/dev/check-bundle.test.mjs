@@ -84,3 +84,21 @@ test("bundle gate does not mistake data-type for module type", () => {
   });
   assert.equal(result.status, 2, result.stdout + result.stderr);
 });
+
+test("bundle copy guard ignores minified function arguments and comments", () => {
+  const result = check('<script type="module" src="/assets/app.js"></script>', {
+    "app.js": 'this.addDetector(F3); /* "(F1)" */ const label="Search";',
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+for (const code of [
+  'const label="Missing (F3)";',
+  'const label="issue \\u0023531";',
+  "const label=`Search ${value} in this milestone`;",
+]) {
+  test(`bundle copy guard rejects actual string annotation: ${code}`, () => {
+    const result = check('<script type="module" src="/assets/app.js"></script>', { "app.js": code });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+  });
+}
