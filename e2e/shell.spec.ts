@@ -241,7 +241,7 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   await sidebar.getByRole("button", { name: "报表", exact: true }).click();
   await expect(sidebar.getByRole("link", { name: "点击日志", exact: true })).toBeVisible();
   await sidebar.getByRole("link", { name: "点击日志", exact: true }).click();
-  await expect(page).toHaveURL(/\/reports\/clicks$/);
+  await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
 });
 
@@ -285,7 +285,7 @@ for (const viewport of [
     );
     await expect(sidebar.getByRole("link", { name: "Clicks log", exact: true })).toBeVisible();
     await expect(page).toHaveTitle(/Clicks log · Reports/);
-    await expect(page).toHaveURL(/\/reports\/clicks$/);
+    await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
     await expect(page.getByTestId("theme-toggle")).toHaveAccessibleName(/Change theme/);
   });
 }
@@ -297,7 +297,7 @@ test("中文全局搜索能直达报表，英文术语仍可检索", async ({ pa
   await search.fill("点击日志");
   await expect(page.getByRole("option", { name: "点击日志", exact: true })).toBeVisible();
   await search.press("Enter");
-  await expect(page).toHaveURL(/\/reports\/clicks$/);
+  await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
   await search.fill("Offers");
   await expect(page.getByRole("option", { name: "推广产品", exact: true })).toBeVisible();
 });

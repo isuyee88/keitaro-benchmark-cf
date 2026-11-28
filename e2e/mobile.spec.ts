@@ -34,11 +34,11 @@ test.describe("Mobile viewport (375×667)", () => {
     expect(transform).toContain("matrix"); // 恢复隐藏
   });
 
-  test("global search hidden on mobile", async ({ page }) => {
+  test("global search opens on mobile", async ({ page }) => {
     await page.goto("/");
-    const search = page.locator('[role="search"]');
-    // AppShell.tsx:355 — 搜索框用 md:block 在移动端隐藏
-    await expect(search).toBeHidden();
+    await page.getByRole("button", { name: "打开搜索", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "全局搜索" })).toBeFocused();
   });
 
   // TODO: 表格响应式策略待定（横滚 vs 隐藏列 vs 卡片视图）
