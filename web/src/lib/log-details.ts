@@ -10,6 +10,121 @@ export interface LogDetailField {
   state: "available" | "empty" | "not_collected" | "unavailable";
 }
 
+const DETAIL_GROUPS = [
+  {
+    key: "ids",
+    label: "IDs",
+    keys: [
+      "clickId",
+      "conversionId",
+      "visitorCode",
+      "campaignId",
+      "flowId",
+      "landingId",
+      "offerId",
+      "sourceId",
+      "campaignEntityId",
+      "flowEntityId",
+      "campaignGroupId",
+      "offerGroupId",
+      "landingGroupId",
+      "landingPageId",
+      "offerEntityId",
+      "affiliateNetworkId",
+      "trafficSourceId",
+      "adCampaignId",
+      "externalId",
+      "domainGroupId",
+    ],
+  },
+  {
+    key: "data",
+    label: "Data",
+    keys: [
+      "eventType",
+      "campaignName",
+      "campaignGroup",
+      "landingGroup",
+      "offerGroup",
+      "flowName",
+      "site",
+      "domain",
+      "domainGroup",
+      "referrer",
+      "searchEngine",
+      "keyword",
+      "status",
+      "statusRaw",
+      "contextState",
+    ],
+  },
+  {
+    key: "device",
+    label: "Device",
+    keys: [
+      "device",
+      "deviceModel",
+      "os",
+      "operatingSystem",
+      "osVersion",
+      "browser",
+      "browserName",
+      "browserLogo",
+      "browserVersion",
+      "language",
+      "userAgent",
+    ],
+  },
+  {
+    key: "geo",
+    label: "GEO",
+    keys: ["country", "countryName", "state", "city", "timezone", "continent", "postalCode"],
+  },
+  {
+    key: "connection",
+    label: "Connection & IP",
+    keys: [
+      "ip",
+      "mobileOperator",
+      "isp",
+      "asn",
+      "asOrganization",
+      "colo",
+      "httpProtocol",
+      "tlsVersion",
+      "tlsCipher",
+      "clientTcpRtt",
+      "clientQuicRtt",
+      "edgeDeliveryRate",
+      "requestedWith",
+      "secFetchMode",
+      "secFetchDest",
+      "secFetchSite",
+    ],
+  },
+  { key: "parameters", label: "Parameters", keys: Array.from({ length: 10 }, (_, index) => "subId" + (index + 1)) },
+  { key: "finance", label: "Finance", keys: ["revenue", "payout", "cost", "currency"] },
+  {
+    key: "calendar",
+    label: "Calendar",
+    keys: ["ts", "createdAt", "contextCapturedAt", "year", "month", "day", "hour"],
+  },
+  { key: "metrics", label: "Metrics", keys: ["isBot", "isUnique", "unique", "attributed"] },
+] as const;
+
+/** Group only the explicit display fields; unknown future fields remain visible. */
+export function groupLogDetails(fields: readonly LogDetailField[]) {
+  const known = new Set<string>(DETAIL_GROUPS.flatMap((group) => [...group.keys]));
+  return [
+    ...DETAIL_GROUPS.map((group) => ({
+      key: group.key,
+      label: group.label,
+      fields: fields.filter((field) => (group.keys as readonly string[]).includes(field.key)),
+    })),
+    { key: "other", label: "Other details", fields: fields.filter((field) => !known.has(field.key)) },
+  ].filter((group) => group.fields.length > 0);
+}
+
 // These fields belong to the event itself, not its original visitor context.
 const EVENT_KEYS = new Set([
   "clickId",

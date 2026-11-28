@@ -224,9 +224,9 @@ for (const kind of ["clicks", "conversions"] as const) {
       await page.keyboard.press("Space");
       await expect(dialog.getByRole("status")).toHaveText("Copied " + label + ".");
     }
-    expect(await page.evaluate(() => (window as Window & { copiedDetailValues: string[] }).copiedDetailValues)).toEqual(
-      ["click-1", "203.0.113.10", kind === "clicks" ? click.context!.userAgent : "fixture-agent"],
-    );
+    expect(
+      await page.evaluate(() => (window as unknown as { copiedDetailValues: string[] }).copiedDetailValues),
+    ).toEqual(["click-1", "203.0.113.10", kind === "clicks" ? click.context!.userAgent : "fixture-agent"]);
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
   });
