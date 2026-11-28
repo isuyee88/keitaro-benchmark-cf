@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { CSV_BOM, CSV_EXPORT_MAX_BYTES, fitCsvToByteLimit } from "../../web/src/lib/csv";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 let AUTH: { headers: { authorization: string } };
@@ -51,6 +52,27 @@ describe("GET /api/admin/exports", () => {
 });
 
 describe("POST /api/admin/exports", () => {
+  it("stores and redownloads the frontend's fitted BOM bytes at exactly the server limit", async () => {
+    const rows = ["x".repeat(CSV_EXPORT_MAX_BYTES - 6), "overflow"];
+    const fitted = fitCsvToByteLimit(rows, (items) => ["h", ...items].join("\r\n"));
+    expect(fitted.trimmed).toBe(true);
+    expect(fitted.rows).toHaveLength(1);
+    const content = CSV_BOM + fitted.csv;
+    const original = new TextEncoder().encode(content);
+    expect(original.byteLength).toBe(CSV_EXPORT_MAX_BYTES);
+    const created = await call("POST", "/api/admin/exports", { fileName: "boundary.csv", format: "csv", content });
+    expect(created.status).toBe(201);
+    const { row } = (await created.json()) as { row: { id: string; size_bytes: number } };
+    expect(row.size_bytes).toBe(CSV_EXPORT_MAX_BYTES);
+    const downloaded = await call("GET", `/api/admin/exports/${row.id}/download`);
+    expect(downloaded.status).toBe(200);
+    expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(original);
+    expect(
+      (await call("POST", "/api/admin/exports", { fileName: "over.csv", format: "csv", content: content + "x" }))
+        .status,
+    ).toBe(413);
+  });
+
   it("记录一条导出，列表最新在前、不含 content", async () => {
     const created = await call("POST", "/api/admin/exports", {
       fileName: "clicks.csv",
