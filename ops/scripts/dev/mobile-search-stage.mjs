@@ -47,7 +47,7 @@ function listParams(entity, q) {
   };
 }
 
-export function allowBrowserRequest(base, request, sample) {
+export function allowBrowserRequest(base, request, sample, now = Date.now()) {
   let url;
   try {
     url = new URL(request.url());
@@ -62,15 +62,19 @@ export function allowBrowserRequest(base, request, sample) {
   if (shellReads.has(pathname)) return !url.search;
   if ([...params.keys()].some((key) => params.getAll(key).length !== 1)) return false;
   if (pathname === "/api/report/over") {
-    const since = params.get("since_iso") ?? "";
-    const age = Date.now() - Date.parse(since);
+    const today = Math.floor((now + 8 * 3600_000) / 86400_000) * 86400_000 - 8 * 3600_000;
+    const until = params.get("until_iso") ?? "";
+    const end = Date.parse(until);
     return (
-      params.size === 3 &&
+      params.size === 4 &&
       ["campaignId", "offerId"].includes(params.get("dim")) &&
       params.get("metrics") === "1" &&
-      /^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/u.test(since) &&
-      age >= 86_340_000 &&
-      age <= 87_000_000
+      params.get("since_iso") === new Date(today).toISOString() &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/u.test(until) &&
+      end % 300_000 === 0 &&
+      end > today &&
+      end <= now &&
+      now - end < 600_000
     );
   }
   const entity = /^\/api\/admin\/([a-z]+)$/u.exec(pathname)?.[1];
