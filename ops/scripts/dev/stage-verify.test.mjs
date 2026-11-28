@@ -114,6 +114,18 @@ test("reader floor stage always rechecks selected report and installed artifact 
   assert.ok(second.calls.includes("check"));
 });
 
+test("workbench stage rechecks external samples instead of reusing a source-only cache", async () => {
+  const selected = { base, check: "ops/scripts/dev/workbench-stage.mjs" };
+  const first = fixture();
+  first.io.checkPath = () => selected.check;
+  await verify.executeStageVerification(selected, first.io);
+  const second = fixture({ cached: first.saved(), checkError: true });
+  second.io.checkPath = () => selected.check;
+  await assert.rejects(verify.executeStageVerification(selected, second.io), /check failed/);
+  assert.equal(second.saved(), null);
+  assert.ok(second.calls.includes("check"));
+});
+
 test("cache invalidates on script, artifact, base, source or business digest changes", async () => {
   assert.equal(typeof verify.executeStageVerification, "function");
   const original = fixture();

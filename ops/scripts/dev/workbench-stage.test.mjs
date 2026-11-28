@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { runApiJourney } from "./workbench-stage-journey.mjs";
-import { finishWorkbenchStage } from "./workbench-stage.mjs";
+import { finishWorkbenchStage, guardWorkbenchRoute } from "./workbench-stage.mjs";
 import {
   allowedBrowserRequest,
   assertListPage,
@@ -31,6 +31,29 @@ const request = (path, method = "GET", type = "fetch") => ({
   url: () => new URL(path, base).href,
   method: () => method,
   resourceType: () => type,
+});
+
+test("browser forwarding refuses redirects and transport errors without following a target", async () => {
+  for (const status of [200, 301, 302, 307, 308, "network-error", "denied"]) {
+    const calls = [];
+    const route = {
+      request: () => request(status === "denied" ? "/api/admin/sources/1" : "/api/admin/sources?limit=25"),
+      fetch: async (options) => {
+        calls.push("fetch");
+        assert.deepEqual(options, { maxRedirects: 0, maxRetries: 0, timeout: 30_000 });
+        if (status === "network-error") throw Error("sensitive transport diagnostics");
+        return { status: () => status };
+      },
+      fulfill: async () => calls.push("fulfill"),
+      abort: async () => calls.push("abort"),
+    };
+    let denied = false;
+    await guardWorkbenchRoute(route, base, () => {
+      denied = true;
+    });
+    assert.equal(denied, status !== 200);
+    assert.deepEqual(calls, status === "denied" ? ["abort"] : ["fetch", status === 200 ? "fulfill" : "abort"]);
+  }
 });
 
 test("stage accepts only an explicit loopback HTTP port", () => {
