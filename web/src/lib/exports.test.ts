@@ -3,6 +3,7 @@ import { apiFetch } from "./api";
 import { queryClient } from "./query";
 import {
   csvBlob,
+  beginCsvExport,
   deleteExport,
   downloadCsvAndRecord,
   downloadRowsCsvAndRecord,
@@ -64,7 +65,7 @@ it("keeps the local download and explicitly reports a failed history record with
   expect(anchor.click).toHaveBeenCalledOnce();
   await vi.waitFor(() =>
     expect(onNotice).toHaveBeenLastCalledWith(
-      "Exported 1 matching row(s). Export history record failed. The file was downloaded; it was not saved to export history.",
+      "Exported 1 matching row(s). Export history record could not be confirmed. The file was downloaded; check export history before exporting again.",
     ),
   );
 });
@@ -107,6 +108,24 @@ it("does not let an earlier history failure replace a newer export's notice", as
   rejectFirst(new Error("late failure"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(onNotice).toHaveBeenLastCalledWith("Exported 2 matching row(s).");
+});
+
+it("invalidates earlier history results before a new asynchronous collection can fail", async () => {
+  mockDownload();
+  const onNotice = vi.fn();
+  let rejectHistory!: (error: Error) => void;
+  vi.mocked(apiFetch).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectHistory = reject;
+      }),
+  );
+  downloadRowsCsvAndRecord("first.csv", ["a"], (rows) => ["id", ...rows].join("\r\n"), { onNotice });
+  const notifySecond = beginCsvExport(onNotice);
+  notifySecond("Export failed: collection unavailable. No file was downloaded.");
+  rejectHistory(new Error("old history failed"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onNotice).toHaveBeenLastCalledWith("Export failed: collection unavailable. No file was downloaded.");
 });
 
 it("does not claim unseen rows exist when collection stops at its row limit", () => {
