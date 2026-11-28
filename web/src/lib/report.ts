@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { isFreshReadWindow } from "./admin-fresh-read";
 import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency } from "./display-currency";
 // #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
@@ -193,6 +194,7 @@ export async function fetchDimensionReport(
     metrics: opts.metrics ? "1" : undefined,
     until_iso: opts.untilIso,
     entity_scope: opts.entityScope,
+    fresh: opts.entityScope === "sources" && isFreshReadWindow() ? "1" : undefined,
     q: opts.entityFilter?.search?.trim() || undefined,
     state: opts.entityFilter?.state,
     group: opts.entityFilter?.group,
@@ -620,6 +622,7 @@ export async function fetchNetworkReport(
     since_iso: sinceIso,
     until_iso: untilIso,
     entity_scope: entityFilter ? "networks" : undefined,
+    fresh: entityFilter && isFreshReadWindow() ? "1" : undefined,
     q: entityFilter?.search?.trim() || undefined,
     state: entityFilter?.state,
     group: entityFilter?.group,

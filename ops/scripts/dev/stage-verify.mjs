@@ -118,9 +118,9 @@ export async function executeStageVerification({ base, check, mode, contract }, 
   }
   const cached = await io.cached(source.head);
   if (
-    // This recovery check consumes external installed artifacts and a selected report.
-    // Re-run its read-only check so neither external input can hide behind a source-only cache.
-    scriptPath !== "ops/scripts/dev/reader-floor-stage.mjs" &&
+    // These checks consume selected external reports or sample manifests.
+    // Re-run their read-only checks so changed inputs cannot hide behind a source-only cache.
+    !["ops/scripts/dev/reader-floor-stage.mjs", "ops/scripts/dev/workbench-stage.mjs"].includes(scriptPath) &&
     cached?.stage?.version === 1 &&
     cached.stage.mode === "local-remote" &&
     validLocalStage(cached?.stage, source.head, source.tree) &&

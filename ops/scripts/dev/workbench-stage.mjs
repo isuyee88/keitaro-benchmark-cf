@@ -48,6 +48,19 @@ export async function finishWorkbenchStage({ run, closes, publish }) {
   await publish(record);
 }
 
+/** Redirects must be rejected before the browser can forward outside the read allowlist. */
+export async function guardWorkbenchRoute(route, base, onDenied) {
+  try {
+    requireCheck(allowedBrowserRequest(base, route.request()));
+    const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 30_000 });
+    requireCheck(response.status() < 300 || response.status() >= 400);
+    await route.fulfill({ response });
+  } catch {
+    onDenied();
+    await route.abort();
+  }
+}
+
 async function main() {
   const started = performance.now();
   let phase = "inputs",
@@ -204,11 +217,11 @@ async function main() {
         );
         let denied = false,
           failedResponse = false;
-        await context.route("**/*", (route) => {
-          if (allowedBrowserRequest(base, route.request())) return route.continue();
-          denied = true;
-          return route.abort();
-        });
+        await context.route("**/*", (route) =>
+          guardWorkbenchRoute(route, base, () => {
+            denied = true;
+          }),
+        );
         const page = await context.newPage();
         page.on("response", (response) => {
           const url = new URL(response.url());

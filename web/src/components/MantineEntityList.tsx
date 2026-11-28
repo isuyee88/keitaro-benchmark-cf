@@ -1102,8 +1102,8 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           <Button
             variant="default"
             data-testid={`${name}-refresh`}
-            loading={listQ.isFetching}
-            onClick={() => void listQ.refetch()}
+            loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
+            onClick={() => void Promise.all([listQ.refetch(), ...(scopedTotals ? [statsQ.refetch()] : [])])}
           >
             {L("Refresh")}
           </Button>
