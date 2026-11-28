@@ -15,7 +15,7 @@ import DashboardChart from "../components/DashboardChart";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
-import { downloadCsvAndRecord } from "../lib/exports";
+import { downloadRowsCsvAndRecord } from "../lib/exports";
 import {
   bucketLabel,
   fetchTimeSeriesReportPage,
@@ -172,6 +172,7 @@ export default function Trends() {
     render: (row: TimeSeriesPoint) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
   }));
 
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = () => {
     const catalog = [
       { key: "day", label: "Day", render: (row: TimeSeriesPoint) => bucketLabel(row.bucket, conf.bucket) },
@@ -186,8 +187,15 @@ export default function Trends() {
       ),
     );
     const head = columns.map((column) => csvCell(column.label)).join(",");
-    const body = data.map((row) => columns.map((column) => csvCell(String(column.render(row)))).join(","));
-    downloadCsvAndRecord(`trends-${segmentKey.toLowerCase()}.csv`, [head, ...body].join("\r\n"));
+    downloadRowsCsvAndRecord(
+      `trends-${segmentKey.toLowerCase()}.csv`,
+      data,
+      (rows) =>
+        [head, ...rows.map((row) => columns.map((column) => csvCell(String(column.render(row)))).join(","))].join(
+          "\r\n",
+        ),
+      { onNotice: setExportNote },
+    );
   };
 
   return (
@@ -317,6 +325,11 @@ export default function Trends() {
           )}
         </div>
 
+        {exportNote && (
+          <p role="status" data-testid="export-note" className="mt-3 text-sm">
+            {exportNote}
+          </p>
+        )}
         <MantinePager
           pageSize={pageSize}
           onPageSize={(n) => {

@@ -1,5 +1,39 @@
 // csv.ts —— CSV 解析/转义（RFC 4180）+ 公式注入防护。
 // Excel/Sheets 会把 = + - @ 开头的单元格当公式执行；导出用户可控字段时必须加前导单引号。
+export const CSV_BOM = "\uFEFF";
+/** Stored content, including its UTF-8 BOM, must fit the history API's 2 MiB limit. */
+export const CSV_EXPORT_MAX_BYTES = 2 * 1024 * 1024;
+export const CSV_EXPORT_MAX_ROWS = 5000;
+
+/** Keep the longest prefix of complete rows; never split an escaped cell or UTF-8 character. */
+export function fitCsvToByteLimit<T>(
+  rows: T[],
+  build: (rows: T[]) => string,
+  maxBytes = CSV_EXPORT_MAX_BYTES,
+): { rows: T[]; csv: string; trimmed: boolean } {
+  const bytes = (csv: string) => new TextEncoder().encode(CSV_BOM + csv).byteLength;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 3) throw new Error("Invalid CSV byte limit.");
+  const full = build(rows);
+  if (bytes(full) <= maxBytes) return { rows, csv: full, trimmed: false };
+  if (bytes(build([])) > maxBytes) throw new Error("CSV header exceeds the export byte limit.");
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (bytes(build(rows.slice(0, mid))) <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  const fitted = rows.slice(0, lo);
+  return { rows: fitted, csv: build(fitted), trimmed: true };
+}
+
+export function csvExportNote(rowCount: number, limited: boolean): string {
+  if (limited) {
+    return `Exported ${rowCount.toLocaleString()} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
+  }
+  return `Exported ${rowCount.toLocaleString()} matching row(s).`;
+}
+
 export function csvCell(v: string | number): string {
   let s = String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;

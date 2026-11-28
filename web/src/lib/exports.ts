@@ -2,6 +2,7 @@
 // BOM + CRLF 在此统一：Excel 打开中文不乱码、跨平台换行稳定；记录条目供 Exported reports 页重下载/删除。
 import { apiFetch } from "./api";
 import { queryClient } from "./query";
+import { CSV_BOM, csvExportNote, fitCsvToByteLimit } from "./csv";
 
 export interface ExportRecord {
   id: string;
@@ -30,7 +31,7 @@ export interface ExportPage {
 
 /** RFC 4180 + BOM：供所有导出点复用，避免各自 Blob/BOM。 */
 export function csvBlob(csv: string): Blob {
-  return new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" });
+  return new Blob([CSV_BOM + csv], { type: "text/csv;charset=utf-8" });
 }
 
 /** 触发浏览器下载一个文本文件。 */
@@ -50,10 +51,43 @@ export function downloadCsvAndRecord(
   csv: string,
   opts?: { onRecordError?: (error: Error) => void },
 ): void {
-  const content = `﻿${csv}`;
+  const content = CSV_BOM + csv;
   downloadText(filename, content);
   // 记录失败（如内容超过服务端 2 MB → 413）不能被静默吞掉：文件已下载，但历史里没有这条。
   recordExport(filename, content).catch((error: unknown) => opts?.onRecordError?.(error as Error));
+}
+
+/** All page exports share the stored-byte limit and an explicit history outcome. */
+const currentExportNotices = new WeakMap<(message: string) => void, object>();
+export function beginCsvExport(onNotice: (message: string) => void): (message: string) => void {
+  const request = {};
+  currentExportNotices.set(onNotice, request);
+  return (message: string) => {
+    if (currentExportNotices.get(onNotice) === request) onNotice(message);
+  };
+}
+
+export function downloadRowsCsvAndRecord<T>(
+  filename: string,
+  rows: T[],
+  build: (rows: T[]) => string,
+  opts: { onNotice: (message: string) => void; rowLimitReached?: boolean },
+): void {
+  const notify = beginCsvExport(opts.onNotice);
+  try {
+    const fitted = fitCsvToByteLimit(rows, build);
+    if (rows.length && !fitted.rows.length) throw new Error("No complete data row fits.");
+    const note = csvExportNote(fitted.rows.length, fitted.trimmed || Boolean(opts.rowLimitReached));
+    downloadCsvAndRecord(filename, fitted.csv, {
+      onRecordError: () =>
+        notify(
+          `${note} Export history record could not be confirmed. The file was downloaded; check export history before exporting again.`,
+        ),
+    });
+    notify(note);
+  } catch {
+    notify("Export failed: the CSV could not be prepared or downloaded. No history record was saved.");
+  }
 }
 
 export async function recordExport(fileName: string, content: string): Promise<ExportRecord> {

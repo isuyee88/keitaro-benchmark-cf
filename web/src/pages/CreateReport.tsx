@@ -18,7 +18,7 @@ import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { entityLabel } from "../lib/entity-label";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
-import { downloadCsvAndRecord } from "../lib/exports";
+import { downloadRowsCsvAndRecord } from "../lib/exports";
 import {
   compileMetrics,
   fetchCustomMetrics,
@@ -457,11 +457,14 @@ export default function CreateReport() {
     setOpenChip(null);
   };
 
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = () => {
     if (query.data?.truncated || query.isFetching || query.error) return;
-    downloadCsvAndRecord(
+    downloadRowsCsvAndRecord(
       `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
-      toCsv(rows, applied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}),
+      rows,
+      (items) => toCsv(items, applied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}),
+      { onNotice: setExportNote },
     );
   };
 
@@ -696,6 +699,11 @@ export default function CreateReport() {
         </div>
 
         <div className="mt-[16px]">
+          {exportNote && (
+            <p role="status" data-testid="export-note" className="mb-3 text-sm">
+              {exportNote}
+            </p>
+          )}
           <QueryErrorNotice
             scope="report"
             error={query.error}

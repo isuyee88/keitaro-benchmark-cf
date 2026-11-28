@@ -4,16 +4,15 @@
 import type { FilterRule } from "../../../shared/table-filters";
 import { fetchClicks, type ClickCursor, type ClickRow } from "./clicks";
 import { fetchConversions, type ConversionCursor, type ConversionRow } from "./conversions";
+import { CSV_EXPORT_MAX_ROWS } from "./csv";
 
 /** 单次导出的行数上限（跨页累计）。 */
-export const LOG_EXPORT_MAX_ROWS = 5000;
-/** 与服务端 src/routes/exports.ts 的 MAX_CONTENT_BYTES 一致（2 MiB，按 UTF-8 字节）。 */
-export const LOG_EXPORT_MAX_BYTES = 2 * 1024 * 1024;
+export const LOG_EXPORT_MAX_ROWS = CSV_EXPORT_MAX_ROWS;
 const LOG_EXPORT_PAGE_SIZE = 200;
 
 export interface LogExportResult<T> {
   rows: T[];
-  /** 命中行数超过上限，只导出了前 N 行。 */
+  /** 达到行数上限；未额外查询以断言还有更多行。 */
   truncated: boolean;
 }
 
@@ -77,37 +76,4 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
     if (!page.nextBefore) return { rows, truncated: false };
     cursor = { before: page.nextBefore, beforeId: page.nextBeforeId ?? undefined };
   }
-}
-
-function utf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).byteLength;
-}
-
-/**
- * 把已取回的行裁到服务端可接受的内容大小：按完整 CSV（含表头/引号转义）的 UTF-8 字节二分，
- * 保留能放下的最长前缀。返回与实际写盘内容一致的 rows 与 csv，避免"下载成功但历史记录 413"。
- */
-export function fitCsvToByteLimit<T>(
-  rows: T[],
-  build: (rows: T[]) => string,
-  maxBytes = LOG_EXPORT_MAX_BYTES,
-): { rows: T[]; csv: string; trimmed: boolean } {
-  const full = build(rows);
-  if (utf8Bytes(full) <= maxBytes) return { rows, csv: full, trimmed: false };
-  let lo = 0;
-  let hi = rows.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (utf8Bytes(build(rows.slice(0, mid))) <= maxBytes) lo = mid;
-    else hi = mid - 1;
-  }
-  return { rows: rows.slice(0, lo), csv: build(rows.slice(0, lo)), trimmed: true };
-}
-
-/** 导出结果的用户可见说明：截断必须说清楚（行数或字节上限），不能让人以为拿到了全部。 */
-export function exportNote(result: LogExportResult<unknown>): string {
-  if (result.truncated) {
-    return `Exported ${result.rows.length.toLocaleString()} matching rows; the export stops at ${LOG_EXPORT_MAX_ROWS.toLocaleString()} rows or 2 MB. Narrow the date range or filters to export the rest.`;
-  }
-  return `Exported ${result.rows.length.toLocaleString()} matching row(s).`;
 }

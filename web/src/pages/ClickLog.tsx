@@ -18,8 +18,8 @@ import MantineLogTable, { type MantineLogColumn } from "../components/MantineLog
 import MantinePager from "../components/MantinePager";
 import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
-import { downloadCsvAndRecord } from "../lib/exports";
-import { collectClicksForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
+import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
+import { collectClicksForExport } from "../lib/log-export";
 import { useDisplayCurrency } from "../lib/display-currency";
 import {
   ALL_COLUMN_KEYS,
@@ -168,6 +168,7 @@ function ClickLogView({
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = async () => {
+    const notify = beginCsvExport(setExportNote);
     setExporting(true);
     setExportNote(null);
     try {
@@ -177,18 +178,14 @@ function ClickLogView({
         filters,
         ...(sort ? { sort: sort.key, order: sort.dir } : {}),
       });
-      // 行数上限之外再按服务端 2 MB 内容上限裁剪：裁掉的行不能算进"已导出"。
-      const fitted = fitCsvToByteLimit(result.rows, (rows) => clicksToCsv(rows, visibleColumns));
-      downloadCsvAndRecord(`clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`, fitted.csv, {
-        onRecordError: (error) =>
-          setExportNote((current) =>
-            [current, `Export history record failed: ${error.message}`].filter(Boolean).join(" "),
-          ),
-      });
-      const note = logExportNote({ rows: fitted.rows, truncated: result.truncated || fitted.trimmed });
-      setExportNote((current) => [current, note].filter(Boolean).join(" "));
+      downloadRowsCsvAndRecord(
+        `clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
+        result.rows,
+        (rows) => clicksToCsv(rows, visibleColumns),
+        { onNotice: notify, rowLimitReached: result.truncated },
+      );
     } catch (e) {
-      setExportNote(`Export failed: ${(e as Error).message}`);
+      notify(`Export failed: ${(e as Error).message}`);
     } finally {
       setExporting(false);
     }
