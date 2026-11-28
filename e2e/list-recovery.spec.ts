@@ -1,0 +1,162 @@
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
+
+async function prepare(page: Page) {
+  await mockDashboardApi(page);
+  await mockSettingsApi(page);
+  await mockBrandingApi(page);
+  await mockEntityApi(page);
+  await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
+}
+
+for (const mode of ["mantine", "legacy"] as const) {
+  for (const width of [390, 1440]) {
+    test(`${mode} ${width}: list retry keeps the current filters, page and columns`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await prepare(page);
+      await page.addInitScript((value) => localStorage.setItem("campaigns.ui", value), mode);
+      let blocked = true;
+      const requests: string[] = [];
+      await page.route("**/api/admin/campaigns?**", (route) => {
+        requests.push(route.request().url());
+        if (blocked) return route.abort("failed");
+        return route.fulfill({
+          json: {
+            ok: true,
+            rows: [{ id: "550", name: "Recovery campaign", state: "active", created_at: "2026-11-28T00:00:00Z" }],
+            total: 51,
+          },
+        });
+      });
+      await page.goto("/campaigns?q=Recovery&state=active&size=25&page=1&cols=id,name");
+      const alert = page.getByTestId("query-error-list");
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText("列表加载失败");
+      await expect(alert).not.toContainText("Failed to fetch");
+      const before = page.url();
+      const lastRequest = requests.at(-1);
+      expect(new URL(lastRequest!).searchParams.get("offset")).toBe("25");
+      blocked = false;
+      await alert.getByRole("button", { name: "重试", exact: true }).click();
+      await expect(page.getByRole("link", { name: "Recovery campaign", exact: true })).toBeVisible();
+      await expect(alert).toHaveCount(0);
+      expect(page.url()).toBe(before);
+      expect(requests.at(-1)).toBe(lastRequest);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
+  }
+}
+
+test("metrics failure retries only metrics and keeps a successful list visible", async ({ page }) => {
+  await prepare(page);
+  let listReads = 0;
+  let blocked = true;
+  await page.route("**/api/admin/campaigns?**", (route) => {
+    listReads += 1;
+    return route.fulfill({
+      json: { ok: true, rows: [{ id: "550", name: "Metrics recovery", state: "active" }], total: 1 },
+    });
+  });
+  await page.route("**/api/report/over**", (route) =>
+    blocked
+      ? route.fulfill({ status: 503, json: { ok: false, error: "private upstream detail" } })
+      : route.fulfill({ json: { ok: true, rows: [{ campaignId: "550", clicks: 7, uniques: 5, conversions: 1 }] } }),
+  );
+  await page.goto("/campaigns");
+  await expect(page.getByRole("link", { name: "Metrics recovery", exact: true })).toBeVisible();
+  const alert = page.getByTestId("query-error-metrics");
+  await expect(alert).toContainText("统计加载失败");
+  await expect(alert).not.toContainText("private upstream detail");
+  const reads = listReads;
+  blocked = false;
+  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+  expect(listReads).toBe(reads);
+});
+
+test("403 shows a safe localized reason, does not retry automatically, and offers manual recovery", async ({
+  page,
+}) => {
+  await prepare(page);
+  let reads = 0;
+  await page.route("**/api/admin/campaigns?**", (route) => {
+    reads += 1;
+    return route.fulfill({ status: 403, json: { ok: false, error: "private permission detail" } });
+  });
+  await page.goto("/campaigns");
+  const alert = page.getByTestId("query-error-list");
+  await expect(alert).toContainText("没有权限");
+  await expect(alert).not.toContainText("private permission detail");
+  const firstReads = reads;
+  await page.waitForTimeout(1200);
+  expect(reads).toBe(firstReads);
+  await page.getByTestId("language-switcher").click();
+  await expect(alert).toContainText("You do not have permission");
+  await expect(alert.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  const result = await new AxeBuilder({ page }).include('[data-testid="query-error-list"]').analyze();
+  expect(result.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+});
+
+for (const kind of ["clicks", "conversions"] as const) {
+  test(`${kind} retry preserves the log observation and selected columns`, async ({ page }) => {
+    await prepare(page);
+    let blocked = true;
+    const requests: string[] = [];
+    await page.route(`**/api/admin/${kind}**`, (route) => {
+      requests.push(route.request().url());
+      return blocked
+        ? route.fulfill({ status: 502, json: { ok: false, error: "private log detail" } })
+        : route.fulfill({ json: { ok: true, rows: [], hasMore: false, next_before: null } });
+    });
+    await page.goto(`/reports/${kind}?size=25&cols=clickId,campaignId`);
+    const alert = page.getByTestId("query-error-log");
+    await expect(alert).toBeVisible();
+    const before = page.url();
+    const lastRequest = requests.at(-1);
+    blocked = false;
+    await alert.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    expect(page.url()).toBe(before);
+    expect(requests.at(-1)).toBe(lastRequest);
+  });
+}
+
+test("grouped report can recover without recreating its applied query", async ({ page }) => {
+  await prepare(page);
+  let blocked = true;
+  const requests: string[] = [];
+  await page.route("**/api/report/group**", (route) => {
+    requests.push(route.request().url());
+    return blocked
+      ? route.fulfill({ status: 503, json: { ok: false, error: "private report detail" } })
+      : route.fulfill({
+          json: { ok: true, dims: ["offerId"], rows: [{ values: ["recovered-offer"], clicks: 3 }], has_more: false },
+        });
+  });
+  await page.goto("/reports/create");
+  await page.getByLabel("Grouping 1").selectOption("offerId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const alert = page.getByTestId("query-error-report");
+  await expect(alert).toBeVisible();
+  const before = page.url();
+  const lastRequest = requests.at(-1);
+  blocked = false;
+  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "recovered-offer", exact: true })).toBeVisible();
+  expect(page.url()).toBe(before);
+  expect(requests.at(-1)).toBe(lastRequest);
+});
+
+test("401 returns to login without an automatic retry", async ({ page }) => {
+  await prepare(page);
+  let reads = 0;
+  await page.route("**/api/admin/campaigns?**", (route) => {
+    reads += 1;
+    return route.fulfill({ status: 401, json: { ok: false, error: "expired" } });
+  });
+  await page.goto("/campaigns?q=Recovery");
+  await expect(page).toHaveURL(/\/login\?next=/);
+  expect(reads).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBeNull();
+});
