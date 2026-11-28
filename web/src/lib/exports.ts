@@ -58,24 +58,29 @@ export function downloadCsvAndRecord(
 }
 
 /** All page exports share the stored-byte limit and an explicit history outcome. */
+const currentExportNotices = new WeakMap<(message: string) => void, object>();
 export function downloadRowsCsvAndRecord<T>(
   filename: string,
   rows: T[],
   build: (rows: T[]) => string,
   opts: { onNotice: (message: string) => void; rowLimitReached?: boolean },
 ): void {
+  const request = {};
+  currentExportNotices.set(opts.onNotice, request);
+  const notify = (message: string) => {
+    if (currentExportNotices.get(opts.onNotice) === request) opts.onNotice(message);
+  };
   try {
     const fitted = fitCsvToByteLimit(rows, build);
+    if (rows.length && !fitted.rows.length) throw new Error("No complete data row fits.");
     const note = csvExportNote(fitted.rows.length, fitted.trimmed || Boolean(opts.rowLimitReached));
     downloadCsvAndRecord(filename, fitted.csv, {
       onRecordError: () =>
-        opts.onNotice(
-          `${note} Export history record failed. The file was downloaded; it was not saved to export history.`,
-        ),
+        notify(`${note} Export history record failed. The file was downloaded; it was not saved to export history.`),
     });
-    opts.onNotice(note);
+    notify(note);
   } catch {
-    opts.onNotice("Export failed: the CSV could not be prepared or downloaded. No history record was saved.");
+    notify("Export failed: the CSV could not be prepared or downloaded. No history record was saved.");
   }
 }
 
