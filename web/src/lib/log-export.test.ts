@@ -129,7 +129,7 @@ describe("exportNote", () => {
   it("states the exact count, and says so when the cap truncated the export", () => {
     expect(exportNote({ rows: [1, 2], truncated: false })).toBe("Exported 2 matching row(s).");
     expect(exportNote({ rows: Array(LOG_EXPORT_MAX_ROWS), truncated: true })).toBe(
-      "Exported 5,000 matching rows; the export stops at 5,000 rows or 2 MB. Narrow the date range or filters to export the rest.",
+      "Exported 5,000 matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.",
     );
   });
 });
@@ -154,5 +154,17 @@ describe("#494 fitCsvToByteLimit", () => {
 
   it("defaults to the 2 MiB budget that /api/admin/exports enforces", () => {
     expect(LOG_EXPORT_MAX_BYTES).toBe(2 * 1024 * 1024);
+  });
+
+  it("includes the UTF-8 BOM when finding the longest complete prefix", () => {
+    const rows = ["报告", "a"];
+    const render = (items: string[]) => ["id", ...items].join("\r\n");
+    const fitted = fitCsvToByteLimit(rows, render, 13);
+    expect(fitted).toEqual({ rows: ["报告"], csv: "id\r\n报告", trimmed: true });
+    expect(new TextEncoder().encode(`\uFEFF${fitted.csv}`).byteLength).toBe(13);
+  });
+
+  it("refuses an oversized header instead of returning a still-oversized empty export", () => {
+    expect(() => fitCsvToByteLimit(["a"], () => "header too wide", 8)).toThrow(/header|limit/i);
   });
 });
