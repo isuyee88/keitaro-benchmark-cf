@@ -50,7 +50,7 @@ import { metricText, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { offerCapacityText } from "../lib/offer-capacity";
-import { downloadRowsCsvAndRecord } from "../lib/exports";
+import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
 import {
   bulkAssignGroup,
   createEntity,
@@ -666,6 +666,7 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
   };
 
   const exportCsv = async () => {
+    const notify = beginCsvExport(setExportError);
     setExportBusy(true);
     setExportError(null);
     try {
@@ -688,10 +689,10 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
             head,
             ...rows.map((row) => visibleColumns.map((column) => csvCell(entityCellText(column, row))).join(",")),
           ].join("\r\n"),
-        { onNotice: setExportError },
+        { onNotice: notify },
       );
     } catch (error) {
-      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+      notify(`Export failed: ${(error as Error).message}. No file was downloaded.`);
     } finally {
       setExportBusy(false);
     }

@@ -18,7 +18,7 @@ import MantineLogTable, { type MantineLogColumn } from "../components/MantineLog
 import MantinePager from "../components/MantinePager";
 import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
-import { downloadRowsCsvAndRecord } from "../lib/exports";
+import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
 import { collectClicksForExport } from "../lib/log-export";
 import { useDisplayCurrency } from "../lib/display-currency";
 import {
@@ -168,6 +168,7 @@ function ClickLogView({
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = async () => {
+    const notify = beginCsvExport(setExportNote);
     setExporting(true);
     setExportNote(null);
     try {
@@ -181,10 +182,10 @@ function ClickLogView({
         `clicks-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
         result.rows,
         (rows) => clicksToCsv(rows, visibleColumns),
-        { onNotice: setExportNote, rowLimitReached: result.truncated },
+        { onNotice: notify, rowLimitReached: result.truncated },
       );
     } catch (e) {
-      setExportNote(`Export failed: ${(e as Error).message}`);
+      notify(`Export failed: ${(e as Error).message}`);
     } finally {
       setExporting(false);
     }

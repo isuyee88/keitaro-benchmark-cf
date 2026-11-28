@@ -18,7 +18,7 @@ import FlowFavouriteFilter from "./FlowFavouriteFilter";
 import { offerCapacityText } from "../lib/offer-capacity";
 import { csvCell } from "../lib/csv";
 import { apiFetch } from "../lib/api";
-import { downloadRowsCsvAndRecord } from "../lib/exports";
+import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
 import { cloneFlow } from "../lib/flow-clone";
 import { refreshEntityCache } from "../lib/entity-cache";
 import {
@@ -554,6 +554,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const exportCsv = async () => {
+    const notify = beginCsvExport(setExportError);
     setExportBusy(true);
     setExportError(null);
     try {
@@ -577,10 +578,10 @@ export default function ObjectList({ name }: { name: EntityName }) {
         `${name}-${range}.csv`,
         all,
         (rows) => [head, ...rows.map((r) => visibleColumns.map((c) => csvCell(cellText(c, r))).join(","))].join("\r\n"),
-        { onNotice: setExportError },
+        { onNotice: notify },
       );
     } catch (error) {
-      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+      notify(`Export failed: ${(error as Error).message}. No file was downloaded.`);
     } finally {
       setExportBusy(false);
     }

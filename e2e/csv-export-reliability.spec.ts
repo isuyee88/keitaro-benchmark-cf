@@ -6,7 +6,8 @@ import type { ConversionRow } from "../web/src/lib/conversions";
 import { mockBrandingApi, mockEntityApi } from "./helpers";
 
 const HISTORY_LIMIT = 2 * 1024 * 1024;
-const HISTORY_FAILURE = "Export history record failed. The file was downloaded; it was not saved to export history.";
+const HISTORY_FAILURE =
+  "Export history record could not be confirmed. The file was downloaded; check export history before exporting again.";
 const CAMPAIGN = { id: "1", name: 'Campaign, "报告"', state: "active" };
 const METRICS = { clicks: 5, uniques: 3, conversions: 1, revenue: 2, cost: 1, payout: 1, profit: 1, roi: 1 };
 const TIMESTAMP = "2026-11-03T10:00:00.000Z";
