@@ -50,7 +50,7 @@ import { metricText, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { offerCapacityText } from "../lib/offer-capacity";
-import { downloadCsvAndRecord } from "../lib/exports";
+import { downloadRowsCsvAndRecord } from "../lib/exports";
 import {
   bulkAssignGroup,
   createEntity,
@@ -679,11 +679,17 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
         { maxRows: EXPORT_MAX_ROWS },
       );
       const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
-      const body = all
-        .map((row) => visibleColumns.map((column) => csvCell(entityCellText(column, row))).join(","))
-        .join("\r\n");
       const rangeKey = dateValue.kind === "preset" ? dateValue.key : init.range;
-      downloadCsvAndRecord(`${name}-${rangeKey}.csv`, [head, body].join("\r\n"));
+      downloadRowsCsvAndRecord(
+        `${name}-${rangeKey}.csv`,
+        all,
+        (rows) =>
+          [
+            head,
+            ...rows.map((row) => visibleColumns.map((column) => csvCell(entityCellText(column, row))).join(",")),
+          ].join("\r\n"),
+        { onNotice: setExportError },
+      );
     } catch (error) {
       setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
     } finally {
@@ -817,8 +823,15 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
 
   const exportRow = (row: EntityRow) => {
     const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
-    const body = visibleColumns.map((column) => csvCell(entityCellText(column, row))).join(",");
-    downloadCsvAndRecord(`${name}-${row.id}.csv`, [head, body].join("\r\n"));
+    downloadRowsCsvAndRecord(
+      `${name}-${row.id}.csv`,
+      [row],
+      (rows) =>
+        [head, ...rows.map((r) => visibleColumns.map((column) => csvCell(entityCellText(column, r))).join(","))].join(
+          "\r\n",
+        ),
+      { onNotice: setExportError },
+    );
   };
 
   const columns: DataTableColumn<EntityRow>[] = visibleColumns.map((column, index) => ({
@@ -1339,8 +1352,13 @@ export default function MantineEntityList({ name }: { name: EntityName }) {
           </Alert>
         )}
         {exportError && (
-          <Alert color="red" data-testid={`${name}-export-error`} withCloseButton onClose={() => setExportError(null)}>
-            {exportError}
+          <Alert
+            color={exportError.includes("failed") ? "red" : "blue"}
+            data-testid={`${name}-export-error`}
+            withCloseButton
+            onClose={() => setExportError(null)}
+          >
+            <span data-testid="export-note">{exportError}</span>
           </Alert>
         )}
         {cfError && (

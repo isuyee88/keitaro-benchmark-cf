@@ -4,13 +4,10 @@
 import type { FilterRule } from "../../../shared/table-filters";
 import { fetchClicks, type ClickCursor, type ClickRow } from "./clicks";
 import { fetchConversions, type ConversionCursor, type ConversionRow } from "./conversions";
-import { CSV_EXPORT_MAX_BYTES, CSV_EXPORT_MAX_ROWS, csvExportNote } from "./csv";
-export { fitCsvToByteLimit } from "./csv";
+import { CSV_EXPORT_MAX_ROWS } from "./csv";
 
 /** 单次导出的行数上限（跨页累计）。 */
 export const LOG_EXPORT_MAX_ROWS = CSV_EXPORT_MAX_ROWS;
-/** 与服务端 src/routes/exports.ts 的 MAX_CONTENT_BYTES 一致（2 MiB，按 UTF-8 字节）。 */
-export const LOG_EXPORT_MAX_BYTES = CSV_EXPORT_MAX_BYTES;
 const LOG_EXPORT_PAGE_SIZE = 200;
 
 export interface LogExportResult<T> {
@@ -79,9 +76,4 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
     if (!page.nextBefore) return { rows, truncated: false };
     cursor = { before: page.nextBefore, beforeId: page.nextBeforeId ?? undefined };
   }
-}
-
-/** 导出结果的用户可见说明：截断必须说清楚（行数或字节上限），不能让人以为拿到了全部。 */
-export function exportNote(result: LogExportResult<unknown>): string {
-  return csvExportNote(result.rows.length, result.truncated);
 }

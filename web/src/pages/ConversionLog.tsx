@@ -17,8 +17,8 @@ import MantineLogTable, { type MantineLogColumn } from "../components/MantineLog
 import MantinePager from "../components/MantinePager";
 import TcMantineProvider from "../components/TcMantineProvider";
 import { Icon } from "../components/icons";
-import { downloadCsvAndRecord } from "../lib/exports";
-import { collectConversionsForExport, exportNote as logExportNote, fitCsvToByteLimit } from "../lib/log-export";
+import { downloadRowsCsvAndRecord } from "../lib/exports";
+import { collectConversionsForExport } from "../lib/log-export";
 import {
   ALL_CONVERSION_COLUMN_KEYS,
   CONVERSION_COLUMNS,
@@ -183,20 +183,12 @@ function ConversionLogView({
         // 必须与页面查询走同一映射，否则 unique 导出 400、status 导出顺序与屏幕不一致。
         ...(sort ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir } : {}),
       });
-      // 行数上限之外再按服务端 2 MB 内容上限裁剪：裁掉的行不能算进"已导出"。
-      const fitted = fitCsvToByteLimit(result.rows, (rows) => conversionsToCsv(rows, visibleColumns));
-      downloadCsvAndRecord(
+      downloadRowsCsvAndRecord(
         `conversions-log-${dateRange.kind === "preset" ? dateRange.key : "custom"}.csv`,
-        fitted.csv,
-        {
-          onRecordError: (error) =>
-            setExportNote((current) =>
-              [current, `Export history record failed: ${error.message}`].filter(Boolean).join(" "),
-            ),
-        },
+        result.rows,
+        (rows) => conversionsToCsv(rows, visibleColumns),
+        { onNotice: setExportNote, rowLimitReached: result.truncated },
       );
-      const note = logExportNote({ rows: fitted.rows, truncated: result.truncated || fitted.trimmed });
-      setExportNote((current) => [current, note].filter(Boolean).join(" "));
     } catch (e) {
       setExportNote(`Export failed: ${(e as Error).message}`);
     } finally {

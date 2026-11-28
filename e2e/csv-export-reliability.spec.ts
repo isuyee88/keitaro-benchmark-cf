@@ -169,7 +169,7 @@ test("Create report keeps the downloaded report and explains a history failure",
   const { name, rows } = await downloadAndRead(page, page.getByTestId("export"), 503);
   expect(name).toBe("report-offerId.csv");
   expect(rows).toHaveLength(2);
-  expect(rows[1]).toContain("offer-x");
+  expect(rows[1]).toContain("#offer-x");
   await expectHistoryFailure(page);
 });
 
