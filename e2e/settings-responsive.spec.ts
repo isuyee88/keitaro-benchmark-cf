@@ -34,15 +34,19 @@ async function openSettings(page: Page, baseURL: string, section: SettingsSectio
       etag: '"0123456789abcdef0123456789abcdef"',
       updatedAt: "2026-11-28T01:00:00.000Z",
     };
-    await page.route("**/api/admin/branding", (r) =>
-      r.fulfill({ json: { ok: true, assets: { logo, favicon: null } } }),
-    );
-    await page.route("**/api/branding/logo?*", (r) =>
-      r.fulfill({
-        contentType: "image/svg+xml",
-        body: '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="80"><rect width="440" height="80"/></svg>',
-      }),
-    );
+    const favicon = { ...logo, kind: "favicon", url: "/api/branding/favicon", size: 1024 };
+    await page.route("**/api/admin/branding", (r) => r.fulfill({ json: { ok: true, assets: { logo, favicon } } }));
+    for (const { asset, width, height } of [
+      { asset: logo, width: 440, height: 80 },
+      { asset: favicon, width: 16, height: 16 },
+    ]) {
+      await page.route(`**${asset.url}?*`, (r) =>
+        r.fulfill({
+          contentType: asset.mime,
+          body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}"/></svg>`,
+        }),
+      );
+    }
   }
 
   await page.goto(`/settings/${section.path}`);
@@ -52,9 +56,14 @@ async function openSettings(page: Page, baseURL: string, section: SettingsSectio
   await expect(label).toBeVisible();
   await expect(control).toBeVisible();
   if (section.path === "branding") {
-    const preview = panel.getByTestId("branding-logo-preview");
-    await expect(preview).toBeVisible();
-    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(440);
+    for (const [kind, width] of [
+      ["logo", 440],
+      ["favicon", 16],
+    ] as const) {
+      const preview = panel.getByTestId(`branding-${kind}-preview`);
+      await expect(preview).toBeVisible();
+      await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(width);
+    }
   }
   return { panel, label, control, state };
 }
@@ -98,11 +107,14 @@ test.describe("Settings mobile layout", () => {
       if (section.path === "branding") {
         await expectWithinMobileWidth(panel.getByTestId("branding-logo-preview"));
         await expectWithinMobileWidth(panel.getByText(/image\/svg\+xml.*512\.0 KB/));
+        await expectWithinMobileWidth(panel.getByTestId("branding-favicon-preview"));
+        await expectWithinMobileWidth(panel.getByText(/image\/svg\+xml.*1\.0 KB/));
       } else {
         await expectWithinMobileWidth(panel.getByTestId("settings-help"));
         const save = panel.getByTestId("settings-save");
         await expectWithinMobileWidth(save);
-        await control.fill(section.path === "main" ? "landing-mobile" : "14");
+        const savedValue = section.path === "main" ? "landing-mobile" : "14";
+        await control.fill(savedValue);
         await save.click();
         await expect(panel.getByText("Saved", { exact: true })).toBeVisible();
         expect(state.saves).toEqual([
@@ -113,6 +125,10 @@ test.describe("Settings mobile layout", () => {
             ),
           },
         ]);
+        await expectNoHorizontalOverflow(page);
+        await page.reload();
+        await expect(control).toHaveValue(savedValue);
+        await expectWithinMobileWidth(control);
         await expectNoHorizontalOverflow(page);
       }
     });
