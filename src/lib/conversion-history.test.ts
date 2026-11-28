@@ -110,6 +110,43 @@ describe("durable conversion status audit", () => {
     expect(await history(db)).toHaveLength(1);
   });
 
+  it("does not turn timestamp enrichment of a legacy replay into an outbound business update", async () => {
+    const db = await database();
+    const outbox = [{ method: "GET" as const, url: "https://example.test/pb" }];
+    await writePostbackConversion(db, record, outbox);
+    const before = await db.prepare("SELECT outbound_version,click_datetime FROM conversions").first();
+    const replay = await writePostbackConversion(db, { ...record, clickDatetime: "2026-11-28T00:00:00.000Z" }, outbox);
+    expect(replay.changes).toBe(0);
+    expect(await db.prepare("SELECT outbound_version,click_datetime FROM conversions").first()).toEqual(before);
+    expect((await db.prepare("SELECT count(*) n FROM postback_outbox").first()).n).toBe(1);
+    expect(await history(db)).toHaveLength(1);
+  });
+
+  it("captures the real previous state when a concurrent update commits before the pending batch", async () => {
+    const db = await database();
+    await writePostbackConversion(db, record);
+    let queued: any[] = [];
+    let complete: ((value: any) => void) | undefined;
+    const delayed = {
+      prepare: db.prepare,
+      batch: (statements: any[]) => {
+        queued = statements;
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      },
+    };
+    const pending = writePostbackConversion(delayed as any, { ...record, status: "rejected" });
+    await writePostbackConversion(db, { ...record, status: "lead" });
+    complete!(await db.batch(queued));
+    await pending;
+    expect((await history(db)).map((row: any) => [row.from_conversion_type, row.to_conversion_type])).toEqual([
+      [null, "sale"],
+      ["sale", "lead"],
+      ["lead", "rejected"],
+    ]);
+  });
+
   it.each([insertConversion, writeConversion, writePostbackConversion])(
     "reports one changed conversion even when D1 metadata counts trigger writes (%s)",
     async (write) => {
