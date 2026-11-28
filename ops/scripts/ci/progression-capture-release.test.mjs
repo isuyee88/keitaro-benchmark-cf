@@ -296,10 +296,11 @@ describe("progression release registry lifecycle", () => {
     const originalFetch = globalThis.fetch;
     const originalProxy = process.env.PROXY_URL;
     try {
-      for (const state of ["direct", "proxy", "bad_status", "bad_json"]) {
+      for (const state of ["default", "direct", "proxy", "bad_status", "bad_json"]) {
         const f = fixture();
         const requests = [];
-        process.env.PROXY_URL = state === "proxy" ? "http://127.0.0.1:7897" : "";
+        if (state === "default") delete process.env.PROXY_URL;
+        else process.env.PROXY_URL = state === "proxy" ? "http://127.0.0.1:7897" : "";
         globalThis.fetch = async (url, init) => {
           requests.push({ url, init });
           return {

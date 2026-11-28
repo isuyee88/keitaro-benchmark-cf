@@ -19,7 +19,24 @@ function blocked(reason, endpoint) {
 }
 export function ghApi(endpoint, { paginate = false } = {}, invoke = spawnSync) {
   const args = ["api", "--method", "GET", ...(paginate ? ["--paginate", "--slurp"] : []), endpoint];
-  const result = invoke("gh", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const options = { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 };
+  let result = invoke("gh", args, options);
+  // Retry only the transport failures seen while reading repository evidence.
+  const transportError =
+    /^(?:Get "https:\/\/api\.github\.com\/[^"\r\n]+": )?(?:unexpected EOF|stream error: stream ID \d+; CANCEL; received from peer)$/;
+  if (
+    result.status === 1 &&
+    !result.error &&
+    /^repos\/[\w.-]+\/[\w.-]+\//.test(endpoint) &&
+    transportError.test(String(result.stderr ?? "").trim())
+  ) {
+    const godebug =
+      process.env.GODEBUG?.split(",").filter((setting) => setting && !setting.startsWith("http2client=")) ?? [];
+    result = invoke("gh", args, {
+      ...options,
+      env: { ...process.env, GODEBUG: [...godebug, "http2client=0"].join(",") },
+    });
+  }
   if (result.status !== 0) {
     const detail = result.error ? String(result.error.code ?? "") + " " + result.error.message : result.stderr;
     throw new Error(

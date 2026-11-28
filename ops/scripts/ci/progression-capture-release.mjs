@@ -248,7 +248,7 @@ function assertBase(base) {
 
 async function readHealth(base) {
   assertBase(base);
-  const proxy = process.env.PROXY_URL === undefined ? "http://127.0.0.1:7897" : process.env.PROXY_URL;
+  const proxy = process.env.PROXY_URL;
   let dispatcher;
   try {
     if (proxy) {
