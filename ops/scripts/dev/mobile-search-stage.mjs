@@ -80,7 +80,12 @@ export function allowBrowserRequest(base, request, sample) {
     return true;
   const offset = params.get("offset") ?? "";
   if (!/^(?:0|[1-9]\d{0,5})$/u.test(offset) || Number(offset) > 100_000) return false;
-  if (filters.has(entity)) return Number(offset) % 200 === 0 && sameParams(params, { limit: "200", offset });
+  if (filters.has(entity)) {
+    return (
+      (Number(offset) % 200 === 0 && sameParams(params, { limit: "200", offset })) ||
+      (Number(offset) % 250 === 0 && sameParams(params, { limit: "250", offset, sort: "id", order: "asc" }))
+    );
+  }
   return (
     entity === "flows" &&
     Number(offset) % 250 === 0 &&
@@ -224,7 +229,11 @@ async function journey({ browser, expect, base, token, sample, mobile, onDenied 
     .getByRole("link", { name: sample.name, exact: true })
     .and(table.locator(`a[href="/campaigns/${sample.id}"]`));
   await expect(link).toBeVisible();
-  await expect(table.getByTestId("page-range")).toHaveText(`1 - ${Math.min(25, listTotal)} of ${listTotal}`);
+  const labels = JSON.parse(readSafeBytes(resolve(root, "web/src/locales/zh-CN.json")));
+  requireCheck(typeof labels["ui.of"] === "string" && labels["ui.of"].length > 0);
+  await expect(table.getByTestId("campaigns-pagination").locator("p").first()).toHaveText(
+    `1 - ${Math.min(25, listTotal)} ${labels["ui.of"]} ${listTotal}`,
+  );
   await context.close();
   return {
     name: mobile ? "mobile-search-focus-result-and-filter" : "desktop-search-enter-filter-and-count",
