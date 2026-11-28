@@ -79,6 +79,7 @@ export const CLICK_SORT_COLUMNS = {
 export type ClickSortKey = keyof typeof CLICK_SORT_COLUMNS;
 
 export interface ClickDetailOptions {
+  idSearch?: string;
   sinceISO: string;
   beforeISO?: string;
   beforeId?: string;
@@ -137,6 +138,10 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     params.subId = o.subId;
   }
   const compiled = clickFilterSql(o.filters ?? [], o.networkFilters);
+  if (o.idSearch) {
+    where.push("position(lower(blob1), lower($idSearch)) > 0");
+    params.idSearch = o.idSearch;
+  }
   where.push(...compiled.where);
   Object.assign(params, compiled.params);
   // #35：排序模式用白名单列 + 同方向 (timestamp, blob1) 兜底，构成全序（clickId 唯一），

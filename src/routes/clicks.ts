@@ -14,6 +14,7 @@ import { isValidSince, sinceFromQuery } from "../lib/time";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
 import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
+import { parseLogSearch } from "../lib/log-search";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
@@ -22,6 +23,12 @@ const DEFAULT_LIMIT = 50;
 const MAX_OFFSET = 1_000_000;
 
 clicks.get("/", async (c) => {
+  let idSearch: string | undefined;
+  try {
+    idSearch = parseLogSearch(c.req.queries("q"));
+  } catch (error) {
+    return c.json({ ok: false, error: (error as Error).message }, 400);
+  }
   const rawLimit = c.req.query("limit");
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
@@ -88,6 +95,7 @@ clicks.get("/", async (c) => {
         offerId,
         country,
         subId,
+        idSearch,
         filters,
         networkFilters,
         limit,

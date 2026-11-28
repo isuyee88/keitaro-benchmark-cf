@@ -56,6 +56,8 @@ export interface ClickPage {
 }
 
 export interface ClickQueryArgs {
+  /** Maintenance ID search; independent of saved report filter semantics. */
+  idSearch?: string;
   filters?: FilterRule[];
   sinceIso: string;
   cursor?: ClickCursor;
@@ -83,6 +85,7 @@ interface RawClickPage {
 
 export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   const qs = new URLSearchParams({ since_iso: args.sinceIso });
+  if (args.idSearch) qs.set("q", args.idSearch);
   if (args.filters?.length) qs.set("filters", JSON.stringify(args.filters));
   if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.cursor?.before) qs.set("before", args.cursor.before);
