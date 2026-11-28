@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useDialogLayer } from "../lib/dialog-layer";
 import { Icon } from "./icons";
@@ -7,6 +7,7 @@ import type { ObjectHit } from "./SearchObjectHits";
 
 const SearchObjectHits = lazy(() => import("./SearchObjectHits"));
 type SearchAction = { key: string; label: string; run: () => void };
+type CloseSearch = (afterClose?: () => void) => void;
 
 function SearchForm({
   actions,
@@ -16,7 +17,7 @@ function SearchForm({
 }: {
   actions: SearchAction[];
   mobile?: boolean;
-  onClose?: () => void;
+  onClose?: CloseSearch;
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const { t } = useTranslation();
@@ -40,14 +41,14 @@ function SearchForm({
   const results = term
     ? actions.filter(({ key, label }) => label.toLowerCase().includes(term) || key.toLowerCase().includes(term))
     : [];
-  const close = () => {
+  const close = (afterClose?: () => void) => {
     setOpen(false);
     setQuery("");
-    onClose?.();
+    if (onClose) onClose(afterClose);
+    else afterClose?.();
   };
   const gotoObject = (path: string, q: string) => {
-    navigate(`${path}?q=${encodeURIComponent(q)}`);
-    close();
+    close(() => navigate(`${path}?q=${encodeURIComponent(q)}`));
   };
 
   useEffect(() => {
@@ -68,8 +69,7 @@ function SearchForm({
           if (firstHit) return gotoObject(firstHit.path, trimmed);
           const first = results[0];
           if (!first) return;
-          first.run();
-          close();
+          close(first.run);
         }}
       >
         <Icon
@@ -117,8 +117,7 @@ function SearchForm({
               aria-selected={false}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                result.run();
-                close();
+                close(result.run);
               }}
               className="block min-h-10 w-full px-3 py-2 text-left hover:bg-[var(--tc-active)]"
             >
@@ -134,7 +133,7 @@ function SearchForm({
   );
 }
 
-function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: () => void }) {
+function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: CloseSearch }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -158,7 +157,7 @@ function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: 
           <button
             type="button"
             aria-label={t("shell.search.close")}
-            onClick={onClose}
+            onClick={() => onClose()}
             className="grid h-10 w-10 place-items-center rounded hover:bg-[var(--tc-active)]"
           >
             <Icon name="close" width={20} height={20} />
@@ -173,17 +172,37 @@ function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: 
 /** One active search form, shared by desktop and the mobile dialog. */
 export default function GlobalSearch({ actions, onMobileOpen }: { actions: SearchAction[]; onMobileOpen: () => void }) {
   const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 768px)").matches);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileOpen = location.state?.mobileGlobalSearch === true;
+  const afterClose = useRef<(() => void) | undefined>(undefined);
+  const closeMobile = useCallback<CloseSearch>(
+    (next) => {
+      afterClose.current = next;
+      if (mobileOpen) void navigate(-1);
+      else {
+        afterClose.current = undefined;
+        next?.();
+      }
+    },
+    [mobileOpen, navigate],
+  );
+  useEffect(() => {
+    if (mobileOpen) return;
+    const next = afterClose.current;
+    afterClose.current = undefined;
+    next?.();
+  }, [mobileOpen]);
   useEffect(() => {
     const media = window.matchMedia("(min-width: 768px)");
     const onChange = () => {
       setDesktop(media.matches);
-      setMobileOpen(false);
+      if (media.matches) closeMobile();
     };
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
-  }, []);
+  }, [closeMobile]);
   if (desktop)
     return (
       <div className="absolute w-[384px]" style={{ left: "calc(50% - 176.5px)" }}>
@@ -199,13 +218,16 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
         aria-expanded={mobileOpen}
         onClick={() => {
           onMobileOpen();
-          setMobileOpen(true);
+          void navigate(location.pathname + location.search + location.hash, {
+            state: { ...location.state, mobileGlobalSearch: true },
+            preventScrollReset: true,
+          });
         }}
         className="grid h-10 w-10 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name="search" width={20} height={20} />
       </button>
-      {mobileOpen && <MobileSearch actions={actions} onClose={() => setMobileOpen(false)} />}
+      {mobileOpen && <MobileSearch actions={actions} onClose={closeMobile} />}
     </>
   );
 }

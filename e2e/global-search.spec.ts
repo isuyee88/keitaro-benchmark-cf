@@ -45,6 +45,9 @@ test.describe("Mobile global search", () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
     await expect(page.getByRole("link", { name: "Camp Mobile", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/offers$/);
+    await expect(dialog).toHaveCount(0);
   });
 
   test("keyboard opens, traps focus, Escape closes and restores the trigger", async ({ page }) => {
