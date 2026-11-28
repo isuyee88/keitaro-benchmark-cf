@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { app } from "../app";
 import { signJwt } from "./jwt";
 import { createTestD1 } from "./testing/sqlite-d1";
-import { writeConversion, writePostbackConversion } from "./conversions";
+import { insertConversion, writeConversion, writePostbackConversion } from "./conversions";
 import { defaultRuntimeSettings } from "./runtime-settings";
 
 const record = { conversionId: "audit-tid", clickId: "audit-click", status: "sale", revenue: 10 };
@@ -86,7 +86,7 @@ describe("durable conversion status audit", () => {
     expect(await history(db)).toHaveLength(1);
   });
 
-  it("records old-worker writes honestly and takes previous values at transaction execution time", async () => {
+  it("keeps old-worker writes compatible and never invents their missing history", async () => {
     const db = await database();
     await db
       .prepare(
@@ -96,14 +96,48 @@ describe("durable conversion status audit", () => {
     await db
       .prepare("UPDATE conversions SET conversion_type='sale',status_raw='paid' WHERE conversion_id='legacy'")
       .run();
+    expect(await history(db)).toEqual([]);
+    await writePostbackConversion(db, { conversionId: "legacy", clickId: "old-click", status: "rejected" });
     const rows = await history(db);
-    expect(rows.map((row: any) => row.source)).toEqual(["legacy_writer", "legacy_writer"]);
-    expect(rows[1]).toMatchObject({
-      from_conversion_type: "lead",
-      from_status_raw: "pending",
-      to_conversion_type: "sale",
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      from_conversion_type: "sale",
+      from_status_raw: "paid",
+      to_conversion_type: "rejected",
+      source: "postback",
     });
+    await db.prepare("UPDATE conversions SET conversion_type='sale' WHERE conversion_id='legacy'").run();
+    expect(await history(db)).toHaveLength(1);
   });
+
+  it.each([insertConversion, writeConversion, writePostbackConversion])(
+    "reports one changed conversion even when D1 metadata counts trigger writes (%s)",
+    async (write) => {
+      const db = await database();
+      const inflate = (result: any) => ({
+        ...result,
+        meta: { ...result.meta, changes: (result.meta?.changes ?? 0) * 2 },
+      });
+      const binding = {
+        prepare(sql: string) {
+          const statement = db.prepare(sql);
+          const wrap = (target: any): any =>
+            new Proxy(target, {
+              get(object, key) {
+                if (key === "bind") return (...values: unknown[]) => wrap(object.bind(...values));
+                if (key === "run") return async () => inflate(await object.run());
+                const value = object[key];
+                return typeof value === "function" ? value.bind(object) : value;
+              },
+            });
+          return wrap(statement);
+        },
+        batch: (statements: any[]) => db.batch(statements),
+      };
+      const result = await write(binding as any, record);
+      expect(result).toMatchObject({ changes: 1, inserted: true });
+    },
+  );
 });
 
 const SECRET = "conversion-history-test-secret-0123456789";
