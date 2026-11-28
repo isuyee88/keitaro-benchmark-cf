@@ -20,6 +20,7 @@ export interface MainSettings {
 }
 
 export interface BotSettings {
+  uaRules?: import("../../../shared/bot-ua").BotUaRule[];
   enableUserAgentList: boolean;
   enableIpList: boolean;
   emptyUaAsBot: boolean;

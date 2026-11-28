@@ -1,0 +1,4557 @@
+{
+  "version": "2026-11-28",
+  "sources": [
+    {
+      "id": "arcjet",
+      "name": "Arcjet well-known-bots",
+      "url": "https://github.com/arcjet/well-known-bots",
+      "license": "MIT",
+      "sha256": "aa2899e93e44b12b7b2c64eb249458bd2e4925c9fbbd2e1df5e91e352220f8d9"
+    },
+    {
+      "id": "bad-bot-blocker",
+      "name": "NGINX Ultimate Bad Bot Blocker (selected scanner identities)",
+      "url": "https://github.com/mitchellkrogza/nginx-ultimate-bad-bot-blocker",
+      "license": "MIT",
+      "sha256": "2f6ea2661c561caed92d4eb556e23f783b43e15fbbac0f8072cd0c9cd07828e1"
+    }
+  ],
+  "rules": [
+    {
+      "id": "arcjet:google-crawler:0",
+      "match": "contains",
+      "pattern": "Googlebot/",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-mobile:0",
+      "match": "contains",
+      "pattern": "Googlebot-Mobile",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-image:0",
+      "match": "contains",
+      "pattern": "Googlebot-Image",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-news:0",
+      "match": "contains",
+      "pattern": "Googlebot-News",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-video:0",
+      "match": "contains",
+      "pattern": "Googlebot-Video",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-adsbot-mobile:0",
+      "match": "contains",
+      "pattern": "AdsBot-Google-Mobile",
+      "enabled": true,
+      "category": "google, advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-ads-conversions:0",
+      "match": "contains",
+      "pattern": "Google-Ads-Conversions",
+      "enabled": false,
+      "category": "google, advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Feedfetcher-Google",
+      "enabled": false,
+      "category": "google, feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-adsense:0",
+      "match": "contains",
+      "pattern": "Mediapartners-Google",
+      "enabled": false,
+      "category": "google, advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-adsense-googlebot:0",
+      "match": "contains",
+      "pattern": "Mediapartners (Googlebot)",
+      "enabled": true,
+      "category": "google, advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-push-notifications:0",
+      "match": "contains",
+      "pattern": "APIs-Google",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-inspection-tool:0",
+      "match": "contains",
+      "pattern": "Google-InspectionTool",
+      "enabled": false,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-crawler-store:0",
+      "match": "contains",
+      "pattern": "Storebot-Google",
+      "enabled": true,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-other:0",
+      "match": "contains",
+      "pattern": "GoogleOther",
+      "enabled": false,
+      "category": "google, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:bing-crawler:0",
+      "match": "contains",
+      "pattern": "bingbot/",
+      "enabled": true,
+      "category": "microsoft, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:yahoo-crawler:0",
+      "match": "contains",
+      "pattern": "Slurp",
+      "enabled": false,
+      "category": "yahoo, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:linkedin-crawler:0",
+      "match": "contains",
+      "pattern": "LinkedInBot",
+      "enabled": true,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-urllib:0",
+      "match": "contains",
+      "pattern": "Python-urllib",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-requests:0",
+      "match": "contains",
+      "pattern": "python-requests",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-aiohttp:0",
+      "match": "contains",
+      "pattern": "aiohttp",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-httpx:0",
+      "match": "contains",
+      "pattern": "httpx",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:java-httpunit:0",
+      "match": "contains",
+      "pattern": "httpunit",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:php-phpcrawl:0",
+      "match": "contains",
+      "pattern": "phpcrawl",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ask-crawler:0",
+      "match": "contains",
+      "pattern": "Teoma",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:gigablast-crawler-oss:0",
+      "match": "contains",
+      "pattern": "Gigablast",
+      "enabled": false,
+      "category": "tool, programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-alexa-crawler:0",
+      "match": "contains",
+      "pattern": "exabot",
+      "enabled": true,
+      "category": "amazon",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:entireweb-crawler:0",
+      "match": "contains",
+      "pattern": "speedy",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:leipzig-findlinks:0",
+      "match": "contains",
+      "pattern": "findlink",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:microsoft-research-crawler:0",
+      "match": "contains",
+      "pattern": "msrbot",
+      "enabled": true,
+      "category": "microsoft",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:yacy-crawler:0",
+      "match": "contains",
+      "pattern": "yacybot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ai-search-bot:0",
+      "match": "contains",
+      "pattern": "AISearchBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:majestic-crawler:0",
+      "match": "contains",
+      "pattern": "MJ12bot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:linguee-crawler:0",
+      "match": "contains",
+      "pattern": "Linguee Bot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:turnitin-crawler:0",
+      "match": "contains",
+      "pattern": "Turnitin",
+      "enabled": false,
+      "category": "academic, ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ahrefs-crawler:0",
+      "match": "contains",
+      "pattern": "AhrefsBot/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:leadcrunch-crawler:0",
+      "match": "contains",
+      "pattern": "CrunchBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:commoncrawl-crawler:0",
+      "match": "contains",
+      "pattern": "CCBot/",
+      "enabled": true,
+      "category": "academic, ai, archive",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:aihit-crawler:0",
+      "match": "contains",
+      "pattern": "aiHitBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:duckduckgo-crawler:0",
+      "match": "contains",
+      "pattern": "DuckDuckBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:webarchive-crawler:0",
+      "match": "contains",
+      "pattern": "web-archive-net.com.bot",
+      "enabled": true,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:changedetection-crawler:0",
+      "match": "contains",
+      "pattern": "changedetection",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:moz-site-audit:0",
+      "match": "contains",
+      "pattern": "rogerbot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:semanticscholar-crawler:0",
+      "match": "contains",
+      "pattern": "SemanticScholarBot",
+      "enabled": true,
+      "category": "ai, academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:law-unimi-crawler:0",
+      "match": "contains",
+      "pattern": "BUbiNG",
+      "enabled": false,
+      "category": "academic, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:archiveorg-archiver:0",
+      "match": "contains",
+      "pattern": "archive.org_bot",
+      "enabled": true,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:apple-crawler:0",
+      "match": "contains",
+      "pattern": "Applebot",
+      "enabled": true,
+      "category": "apple, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:java-crawler4j:0",
+      "match": "contains",
+      "pattern": "crawler4j",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:screamingfrog-crawler:0",
+      "match": "contains",
+      "pattern": "Screaming Frog SEO Spider",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-scrapy:0",
+      "match": "contains",
+      "pattern": "Scrapy",
+      "enabled": true,
+      "category": "ai, programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:infegy-crawler:0",
+      "match": "contains",
+      "pattern": "collection@infegy.com",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:mojeek-crawler:0",
+      "match": "contains",
+      "pattern": "MojeekBot/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:netestate-crawler:0",
+      "match": "contains",
+      "pattern": "netEstate NE Crawler",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:avira-crawler:0",
+      "match": "contains",
+      "pattern": "SafeSearch microdata crawler",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:glutenfreepleasure-crawler:0",
+      "match": "contains",
+      "pattern": "Gluten Free Crawler/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:yamanalab-crawler:0",
+      "match": "contains",
+      "pattern": "Sonic",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:deadlinkchecker:0",
+      "match": "contains",
+      "pattern": "deadlinkchecker",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:slack-image-proxy:0",
+      "match": "contains",
+      "pattern": "Slack-ImgProxy",
+      "enabled": false,
+      "category": "slack, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:embedly-crawler:0",
+      "match": "contains",
+      "pattern": "Embedly",
+      "enabled": false,
+      "category": "preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:safedns-crawler:0",
+      "match": "contains",
+      "pattern": "SafeDNSBot",
+      "enabled": true,
+      "category": "ai, monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:skype-preview:0",
+      "match": "contains",
+      "pattern": "SkypeUriPreview",
+      "enabled": false,
+      "category": "microsoft, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:slack-crawler:0",
+      "match": "contains",
+      "pattern": "Slackbot",
+      "enabled": true,
+      "category": "slack",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:reddit-crawler:0",
+      "match": "contains",
+      "pattern": "redditbot",
+      "enabled": true,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-adwords:0",
+      "match": "contains",
+      "pattern": "Google-Adwords-Instant",
+      "enabled": false,
+      "category": "advertising, google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:whatsapp-crawler:0",
+      "match": "contains",
+      "pattern": "WhatsApp",
+      "enabled": false,
+      "category": "meta, preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:bing-preview:0",
+      "match": "contains",
+      "pattern": "BingPreview/",
+      "enabled": false,
+      "category": "microsoft, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:yahoo-preview:0",
+      "match": "contains",
+      "pattern": "Yahoo Link Preview",
+      "enabled": false,
+      "category": "yahoo, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:xenu-crawler:0",
+      "match": "contains",
+      "pattern": "Xenu Link Sleuth",
+      "enabled": false,
+      "category": "monitor, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:perl-pcore:0",
+      "match": "contains",
+      "pattern": "Pcore-HTTP",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:moat-crawler:0",
+      "match": "contains",
+      "pattern": "moatbot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:azure-app-insights:0",
+      "match": "contains",
+      "pattern": "AppInsights",
+      "enabled": false,
+      "category": "microsoft, monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:javascript-phantom:0",
+      "match": "contains",
+      "pattern": "PhantomJS",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:gowiki-crawler:0",
+      "match": "contains",
+      "pattern": "Gowikibot",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:pipl-crawler:0",
+      "match": "contains",
+      "pattern": "PiplBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:discord-crawler:0",
+      "match": "contains",
+      "pattern": "Discordbot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:telegram-crawler:0",
+      "match": "contains",
+      "pattern": "TelegramBot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:primal-crawler:0",
+      "match": "contains",
+      "pattern": "Primalbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:duckduckgo-crawler-favicons:0",
+      "match": "contains",
+      "pattern": "DuckDuckGo-Favicons-Bot",
+      "enabled": true,
+      "category": "preview, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:linkarchiver:0",
+      "match": "contains",
+      "pattern": "LinkArchiver",
+      "enabled": false,
+      "category": "archive, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:digg-crawler:0",
+      "match": "contains",
+      "pattern": "Digg Deeper",
+      "enabled": false,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:dcrawl:0",
+      "match": "contains",
+      "pattern": "dcrawl",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:java-snacktory:0",
+      "match": "contains",
+      "pattern": "Snacktory",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:everyonesocial-crawler:0",
+      "match": "contains",
+      "pattern": "EveryoneSocialBot",
+      "enabled": true,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:mediatoolkit-crawler:0",
+      "match": "contains",
+      "pattern": "Mediatoolkitbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:java-okhttp:0",
+      "match": "contains",
+      "pattern": "okhttp",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:omgili-crawler:0",
+      "match": "contains",
+      "pattern": "omgili",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:pocket-crawler:0",
+      "match": "contains",
+      "pattern": "PocketParser",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:java-apache-httpclient:0",
+      "match": "prefix",
+      "pattern": "Apache-HttpClient",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:java-jetty:0",
+      "match": "contains",
+      "pattern": "Jetty",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:mastodon-crawler:0",
+      "match": "contains",
+      "pattern": "Mastodon",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:http-get:0",
+      "match": "contains",
+      "pattern": "http_get",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:botify-crawler:0",
+      "match": "contains",
+      "pattern": "botify",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:brandverity-crawler:0",
+      "match": "contains",
+      "pattern": "BrandVerity",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:nagios-check-http:0",
+      "match": "contains",
+      "pattern": "check_http",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:nict-crawler:0",
+      "match": "contains",
+      "pattern": "ICC-Crawler",
+      "enabled": true,
+      "category": "academic, ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:irc-archivebot:0",
+      "match": "contains",
+      "pattern": "ArchiveBot",
+      "enabled": true,
+      "category": "archive, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:storygize-crawler:0",
+      "match": "contains",
+      "pattern": "StorygizeBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:uptimerobot-monitor:0",
+      "match": "contains",
+      "pattern": "UptimeRobot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-preview:0",
+      "match": "contains",
+      "pattern": "Google Web Preview",
+      "enabled": false,
+      "category": "google, preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:integralads-crawler:0",
+      "match": "contains",
+      "pattern": "IAS crawler",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:bitly-crawler:0",
+      "match": "contains",
+      "pattern": "bitlybot",
+      "enabled": true,
+      "category": "preview",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:disqus-crawler:0",
+      "match": "contains",
+      "pattern": "Disqus",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:feedly-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Feedly",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:flipboard-proxy:0",
+      "match": "contains",
+      "pattern": "FlipboardProxy",
+      "enabled": false,
+      "category": "monitor, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:g2reader-crawler:0",
+      "match": "contains",
+      "pattern": "g2reader-bot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:siteimprove-crawler:0",
+      "match": "contains",
+      "pattern": "Siteimprove.com",
+      "enabled": false,
+      "category": "optimizer, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:dareboost-crawler:0",
+      "match": "contains",
+      "pattern": "DareBoost",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:miniflux-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Miniflux/",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:feedspot-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Feedspot",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:diffbot-crawler:0",
+      "match": "contains",
+      "pattern": "Diffbot/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:zgrab:0",
+      "match": "contains",
+      "pattern": "zgrab",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:zabbix-monitor:0",
+      "match": "contains",
+      "pattern": "Zabbix",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-xrawler:0",
+      "match": "contains",
+      "pattern": "google-xrawler",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:javascript-axios:0",
+      "match": "contains",
+      "pattern": "axios",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-cloudfront:0",
+      "match": "contains",
+      "pattern": "Amazon CloudFront",
+      "enabled": false,
+      "category": "amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-archiver:0",
+      "match": "contains",
+      "pattern": "CloudFlare-AlwaysOnline",
+      "enabled": false,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-structured-data-testing-tool:0",
+      "match": "contains",
+      "pattern": "Google-Structured-Data-Testing-Tool",
+      "enabled": false,
+      "category": "google, monitor, optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:java-jersey:0",
+      "match": "contains",
+      "pattern": "HttpUrlConnection",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:velen-crawler:0",
+      "match": "contains",
+      "pattern": "VelenPublicWebCrawler",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:outbrain-link-checker:0",
+      "match": "contains",
+      "pattern": "outbrain",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-html:0",
+      "match": "contains",
+      "pattern": "W3C_Validator",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-html-nu:0",
+      "match": "contains",
+      "pattern": "Validator.nu",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-links:0",
+      "match": "contains",
+      "pattern": "W3C-checklink",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-mobile:0",
+      "match": "contains",
+      "pattern": "W3C-mobileOK",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-i18n:0",
+      "match": "contains",
+      "pattern": "W3C_I18n-Checker",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-feed:0",
+      "match": "contains",
+      "pattern": "FeedValidator",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-css:0",
+      "match": "contains",
+      "pattern": "W3C_CSS_Validator",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:w3c-validator-unified:0",
+      "match": "contains",
+      "pattern": "W3C_Unicorn",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-physical-web:0",
+      "match": "contains",
+      "pattern": "Google-PhysicalWeb",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:blackboard-crawler:0",
+      "match": "contains",
+      "pattern": "Blackboard",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:bazqux-feedfetcher:0",
+      "match": "contains",
+      "pattern": "BazQux",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:theoldreader-crawler:0",
+      "match": "contains",
+      "pattern": "theoldreader.com",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:uptimebot-monitor:0",
+      "match": "contains",
+      "pattern": "Uptimebot.org",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:nmap:0",
+      "match": "contains",
+      "pattern": "Nmap Scripting Engine",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:conductor-crawler:0",
+      "match": "contains",
+      "pattern": "Caliperbot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:monitorbacklinks-crawler:0",
+      "match": "contains",
+      "pattern": "MBCrawler",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:addsearch-crawler:0",
+      "match": "contains",
+      "pattern": "AddSearchBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-favicon:0",
+      "match": "contains",
+      "pattern": "Google Favicon",
+      "enabled": false,
+      "category": "google, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:hubspot-crawler:0",
+      "match": "contains",
+      "pattern": "HubSpot",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-lighthouse:0",
+      "match": "contains",
+      "pattern": "Chrome-Lighthouse",
+      "enabled": false,
+      "category": "google, optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:uptime-monitor:0",
+      "match": "contains",
+      "pattern": "www.uptime.com",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:php-simple-scraper:0",
+      "match": "contains",
+      "pattern": "SimpleScraper",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:rssing-crawler:0",
+      "match": "contains",
+      "pattern": "RSSingBot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ttrss-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Tiny Tiny RSS",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:bytedance-crawler:0",
+      "match": "contains",
+      "pattern": "Bytespider",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-site-verification:0",
+      "match": "contains",
+      "pattern": "Google-Site-Verification",
+      "enabled": false,
+      "category": "google, monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:trendsmap-crawler:0",
+      "match": "contains",
+      "pattern": "TrendsmapResolver",
+      "enabled": false,
+      "category": "archive, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:tweetedtimes-crawler:0",
+      "match": "contains",
+      "pattern": "tweetedtimes",
+      "enabled": false,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ntent-crawler:0",
+      "match": "contains",
+      "pattern": "NTENTbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:php-simplepie:0",
+      "match": "contains",
+      "pattern": "SimplePie",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:searchatlas-crawler:0",
+      "match": "contains",
+      "pattern": "SearchAtlas",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:superfeedr-crawler:0",
+      "match": "contains",
+      "pattern": "Superfeedr",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:wordpress-crawler-rss:0",
+      "match": "contains",
+      "pattern": "feedbot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:utexas-crawler:0",
+      "match": "contains",
+      "pattern": "UT-Dorkbot",
+      "enabled": true,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-crawler:0",
+      "match": "contains",
+      "pattern": "Amazonbot",
+      "enabled": true,
+      "category": "amazon",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:serendeputy-crawler:0",
+      "match": "contains",
+      "pattern": "SerendeputyBot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:bing-office-store:0",
+      "match": "contains",
+      "pattern": "officestorebot",
+      "enabled": true,
+      "category": "microsoft, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:neticle-crawler:0",
+      "match": "contains",
+      "pattern": "Neticle Crawler",
+      "enabled": true,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:surly-crawler:0",
+      "match": "contains",
+      "pattern": "SurdotlyBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:awario-crawler-rss:0",
+      "match": "contains",
+      "pattern": "AwarioRssBot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:freewebmonitoring-monitor:0",
+      "match": "contains",
+      "pattern": "FreeWebMonitoring SiteChecker",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:naver-crawler-rss:0",
+      "match": "contains",
+      "pattern": "NAVER Blog Rssbot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:sentione-crawler:0",
+      "match": "contains",
+      "pattern": "SentiBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:domainsproject-crawler:0",
+      "match": "contains",
+      "pattern": "Domains Project/",
+      "enabled": false,
+      "category": "academic, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:nixstats-crawler:0",
+      "match": "contains",
+      "pattern": "NIXStatsbot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:rssmicro-feedfetcher:0",
+      "match": "contains",
+      "pattern": "Atom Feed Robot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:pagepeeker-crawler:0",
+      "match": "contains",
+      "pattern": "PagePeeker/",
+      "enabled": false,
+      "category": "monitor, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:rssbot-feedfetcher:0",
+      "match": "contains",
+      "pattern": "rssbot/",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:startme-crawler:0",
+      "match": "contains",
+      "pattern": "startmebot/",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:dubbot-crawler:0",
+      "match": "contains",
+      "pattern": "Dubbotbot",
+      "enabled": true,
+      "category": "monitor, optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:refind-crawler:0",
+      "match": "contains",
+      "pattern": "Refindbot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:freshrss-feedfetcher:0",
+      "match": "contains",
+      "pattern": "FreshRSS",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:python-bitbot:0",
+      "match": "contains",
+      "pattern": "BitBot",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:php-curlclass:0",
+      "match": "prefix",
+      "pattern": "PHP-Curl-Class",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-certificates-bridge:0",
+      "match": "contains",
+      "pattern": "Google-Certificates-Bridge",
+      "enabled": false,
+      "category": "google, monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:viber-crawler:0",
+      "match": "contains",
+      "pattern": "Viber",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:petalsearch-crawler:0",
+      "match": "contains",
+      "pattern": "PetalBot",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:testomato-crawler:0",
+      "match": "contains",
+      "pattern": "minicrawler",
+      "enabled": true,
+      "category": "monitor, optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kuma-monitor:0",
+      "match": "contains",
+      "pattern": "Uptime-Kuma",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:seekport-crawler:0",
+      "match": "contains",
+      "pattern": "Seekport",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:freshworks-monitor:0",
+      "match": "contains",
+      "pattern": "FreshpingBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:feedbin-crawler:0",
+      "match": "contains",
+      "pattern": "Feedbin",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:snap-preview:0",
+      "match": "contains",
+      "pattern": "Snap URL Preview Service",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:dynatrace-monitor:0",
+      "match": "contains",
+      "pattern": "RuxitSynthetic",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-read-aloud:0",
+      "match": "contains",
+      "pattern": "Google-Read-Aloud",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:steam-preview:0",
+      "match": "contains",
+      "pattern": "Valve/Steam",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:openai-crawler:0",
+      "match": "contains",
+      "pattern": "GPTBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:openai-crawler-user:0",
+      "match": "contains",
+      "pattern": "ChatGPT-User",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:yandex-crawler-javascript:0",
+      "match": "contains",
+      "pattern": "YandexRenderResourcesBot/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-safety:0",
+      "match": "contains",
+      "pattern": "Google-Safety",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:wellknown-crawler:0",
+      "match": "contains",
+      "pattern": "WellKnownBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:epfl-crawler:0",
+      "match": "contains",
+      "pattern": "A Patent Crawler",
+      "enabled": true,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:stract-crawler:0",
+      "match": "contains",
+      "pattern": "StractBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:marginalia-crawler:0",
+      "match": "contains",
+      "pattern": "search.marginalia.nu",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:you-crawler:0",
+      "match": "contains",
+      "pattern": "YouBot",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:nicecrawler-archive:0",
+      "match": "contains",
+      "pattern": "Nicecrawler",
+      "enabled": true,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:cispa-crawler:0",
+      "match": "contains",
+      "pattern": "CISPA Webcrawler",
+      "enabled": true,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:alexandria-crawler:0",
+      "match": "contains",
+      "pattern": "AlexandriaOrgBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:synapse-crawler:0",
+      "match": "contains",
+      "pattern": "Synapse",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:iframely-preview:0",
+      "match": "contains",
+      "pattern": "Iframely",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ruby-metainspector:0",
+      "match": "contains",
+      "pattern": "MetaInspector",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:javascript-node-fetch:0",
+      "match": "contains",
+      "pattern": "node-fetch",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:l9explore:0",
+      "match": "contains",
+      "pattern": "l9explore",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:python-opengraph:0",
+      "match": "contains",
+      "pattern": "python-opengraph",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-web-snippet:0",
+      "match": "contains",
+      "pattern": "developers.google.com/+/web/snippet",
+      "enabled": false,
+      "category": "google, preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:macocu-crawler:0",
+      "match": "contains",
+      "pattern": "MaCoCu",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:newsblur-aggregator:0",
+      "match": "contains",
+      "pattern": "NewsBlur",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:inoreader-aggregator:0",
+      "match": "contains",
+      "pattern": "inoreader",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:imagesift-crawler:0",
+      "match": "contains",
+      "pattern": "ImagesiftBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:geedo-crawler:0",
+      "match": "contains",
+      "pattern": "GeedoBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:perplexity-crawler:0",
+      "match": "contains",
+      "pattern": "PerplexityBot/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:anthropic-crawler-search:0",
+      "match": "contains",
+      "pattern": "Claude-SearchBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:monsido-crawler:0",
+      "match": "contains",
+      "pattern": "Monsidobot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:groupme-crawler:0",
+      "match": "contains",
+      "pattern": "GroupMeBot",
+      "enabled": true,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:vercel-crawler:0",
+      "match": "contains",
+      "pattern": "Vercelbot",
+      "enabled": true,
+      "category": "vercel",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:vercel-monitor-preview:0",
+      "match": "contains",
+      "pattern": "vercel-screenshot",
+      "enabled": false,
+      "category": "monitor, preview, vercel",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:coda-server-fetcher:0",
+      "match": "contains",
+      "pattern": "Coda-Server-Fetcher",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ai2-crawler-dolma:0",
+      "match": "contains",
+      "pattern": "Ai2Bot-Dolma",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:friendlycrawler:0",
+      "match": "contains",
+      "pattern": "FriendlyCrawler",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-crawler-cloudvertex:0",
+      "match": "contains",
+      "pattern": "Google-CloudVertexBot",
+      "enabled": true,
+      "category": "ai, google",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:meta-externalads:0",
+      "match": "contains",
+      "pattern": "meta-externalads/",
+      "enabled": false,
+      "category": "advertising, meta",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:openai-crawler-search:0",
+      "match": "contains",
+      "pattern": "OAI-SearchBot",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:timpi-crawler:0",
+      "match": "contains",
+      "pattern": "Timpibot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:webzio-crawler-ai:0",
+      "match": "contains",
+      "pattern": "webzio-extended",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cohere-crawler:0",
+      "match": "contains",
+      "pattern": "cohere-ai",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:iask-crawler:0",
+      "match": "contains",
+      "pattern": "iaskspider",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:img2dataset:0",
+      "match": "contains",
+      "pattern": "img2dataset",
+      "enabled": false,
+      "category": "ai, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:hydrozen-monitor:0",
+      "match": "contains",
+      "pattern": "Hydrozen.io/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:imessage-preview:0",
+      "match": "contains",
+      "pattern": "facebookexternalhit",
+      "enabled": false,
+      "category": "apple, preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:imessage-preview:1",
+      "match": "contains",
+      "pattern": "Twitterbot",
+      "enabled": true,
+      "category": "apple, preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:imessage-preview:2",
+      "match": "contains",
+      "pattern": "Facebot",
+      "enabled": true,
+      "category": "apple, preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:stripe-webhook:0",
+      "match": "contains",
+      "pattern": "Stripe/",
+      "enabled": false,
+      "category": "webhook",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:stripe-crawler:0",
+      "match": "contains",
+      "pattern": "Stripebot/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:postman:0",
+      "match": "contains",
+      "pattern": "PostmanRuntime/",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:tiktok-crawler:0",
+      "match": "contains",
+      "pattern": "TikTokSpider",
+      "enabled": true,
+      "category": "social, ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:geedo-crawler-products:0",
+      "match": "contains",
+      "pattern": "GeedoProductSearch",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:microsoft-preview:0",
+      "match": "contains",
+      "pattern": "MicrosoftPreview/",
+      "enabled": false,
+      "category": "microsoft, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:summaly-crawler:0",
+      "match": "contains",
+      "pattern": "SummalyBot",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:lemmy-crawler:0",
+      "match": "contains",
+      "pattern": "Lemmy",
+      "enabled": false,
+      "category": "social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ipip-crawler:0",
+      "match": "contains",
+      "pattern": "HTTP Banner Detection",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:yext-bot:0",
+      "match": "contains",
+      "pattern": "YextBot",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:adagio-crawler:0",
+      "match": "contains",
+      "pattern": "Adagiobot/",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:algolia-crawler:0",
+      "match": "contains",
+      "pattern": "Algolia Crawler/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:quantcast-crawler:0",
+      "match": "contains",
+      "pattern": "Quantcastbot/",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:adyen-webhook:0",
+      "match": "contains",
+      "pattern": "Adyen HttpClient",
+      "enabled": true,
+      "category": "webhook",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-adbot:0",
+      "match": "contains",
+      "pattern": "AmazonAdBot",
+      "enabled": true,
+      "category": "amazon, advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ahrefs-site-audit:0",
+      "match": "contains",
+      "pattern": "AhrefsSiteAudit/",
+      "enabled": false,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-route53-health-check:0",
+      "match": "contains",
+      "pattern": "Amazon Route 53 Health Check Service",
+      "enabled": false,
+      "category": "amazon, monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:checkly-monitor:0",
+      "match": "contains",
+      "pattern": "Checkly",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:statuscake-monitor:0",
+      "match": "contains",
+      "pattern": "StatusCake",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:sentry-uptime-monitor:0",
+      "match": "contains",
+      "pattern": "SentryUptimeBot/1.0",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:facebook-catalog:0",
+      "match": "contains",
+      "pattern": "facebookcatalog/",
+      "enabled": false,
+      "category": "meta, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:keybase-bot:0",
+      "match": "contains",
+      "pattern": "KeybaseBot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:academicbot-rtu:0",
+      "match": "contains",
+      "pattern": "AcademicBotRTU",
+      "enabled": true,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:cookiehub-scan:0",
+      "match": "contains",
+      "pattern": "CookieHubScan",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-healthchecks:0",
+      "match": "contains",
+      "pattern": "Cloudflare-Healthchecks",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-traffic-manager:0",
+      "match": "contains",
+      "pattern": "Cloudflare-Traffic-Manager",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-prefetch:0",
+      "match": "contains",
+      "pattern": "CloudFlare-Prefetch",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-ssl-detector:0",
+      "match": "contains",
+      "pattern": "Cloudflare-SSLDetector",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-security-center:0",
+      "match": "contains",
+      "pattern": "https://developers.cloudflare.com/security-center/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:got:0",
+      "match": "contains",
+      "pattern": "sindresorhus/got",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:censys-inspect:0",
+      "match": "contains",
+      "pattern": "CensysInspect/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:sbintuitions-bot:0",
+      "match": "contains",
+      "pattern": "SBIntuitionsBot/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:sitebulb:0",
+      "match": "contains",
+      "pattern": "sitebulb",
+      "enabled": false,
+      "category": "optimizer, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-cws:0",
+      "match": "contains",
+      "pattern": "Google-CWS",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-agent:0",
+      "match": "contains",
+      "pattern": "Google-Agent",
+      "enabled": false,
+      "category": "ai, ai-agent, google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-messages:0",
+      "match": "contains",
+      "pattern": "GoogleMessages",
+      "enabled": false,
+      "category": "google, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-pinpoint:0",
+      "match": "contains",
+      "pattern": "Google-Pinpoint",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-producer:0",
+      "match": "contains",
+      "pattern": "GoogleProducer",
+      "enabled": false,
+      "category": "google, feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-gemini-deep-research:0",
+      "match": "contains",
+      "pattern": "Gemini-Deep-Research",
+      "enabled": false,
+      "category": "ai, ai-agent, google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-image-proxy:0",
+      "match": "contains",
+      "pattern": "GoogleImageProxy",
+      "enabled": false,
+      "category": "google, preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-association-service:0",
+      "match": "contains",
+      "pattern": "GoogleAssociationService",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-stackdriver-monitoring:0",
+      "match": "contains",
+      "pattern": "GoogleStackdriverMonitoring",
+      "enabled": false,
+      "category": "google, monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:meta-webindexer:0",
+      "match": "contains",
+      "pattern": "meta-webindexer",
+      "enabled": false,
+      "category": "meta, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:meta-externalhit:0",
+      "match": "contains",
+      "pattern": "Meta-ExternalHit",
+      "enabled": false,
+      "category": "meta, preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:anthropic-ai:0",
+      "match": "contains",
+      "pattern": "anthropic-ai",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:mistral-ai-user:0",
+      "match": "contains",
+      "pattern": "MistralAI-User",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:mistral-ai-index:0",
+      "match": "contains",
+      "pattern": "MistralAI-Index",
+      "enabled": false,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:mistral-ai-training:0",
+      "match": "contains",
+      "pattern": "MistralAI-Training",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:duckassist-bot:0",
+      "match": "contains",
+      "pattern": "DuckAssistBot",
+      "enabled": true,
+      "category": "ai, ai-agent, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:firecrawl-agent:0",
+      "match": "contains",
+      "pattern": "FirecrawlAgent",
+      "enabled": false,
+      "category": "ai, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:tavily-bot:0",
+      "match": "contains",
+      "pattern": "TavilyBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:shapbot:0",
+      "match": "contains",
+      "pattern": "ShapBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:zanista-bot:0",
+      "match": "contains",
+      "pattern": "ZanistaBot",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kagi-fetcher:0",
+      "match": "contains",
+      "pattern": "kagi-fetcher",
+      "enabled": false,
+      "category": "ai, ai-agent, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:newsai:0",
+      "match": "contains",
+      "pattern": "newsai/",
+      "enabled": false,
+      "category": "ai, feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:brightbot:0",
+      "match": "contains",
+      "pattern": "Brightbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:atlassian-bot:0",
+      "match": "contains",
+      "pattern": "atlassian-bot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:azure-ai-searchbot:0",
+      "match": "contains",
+      "pattern": "AzureAI-SearchBot",
+      "enabled": true,
+      "category": "ai, microsoft, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-product-discovery:0",
+      "match": "contains",
+      "pattern": "AmazonProductDiscovery",
+      "enabled": false,
+      "category": "amazon, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-seller-initiated-listing:0",
+      "match": "contains",
+      "pattern": "AmazonSellerInitiatedListing",
+      "enabled": false,
+      "category": "amazon, search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-searchbot:0",
+      "match": "contains",
+      "pattern": "Amzn-SearchBot",
+      "enabled": true,
+      "category": "ai, amazon, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-user:0",
+      "match": "contains",
+      "pattern": "Amzn-User",
+      "enabled": false,
+      "category": "ai, ai-agent, amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-bedrock-agentcore-browser:0",
+      "match": "contains",
+      "pattern": "Amazon-Bedrock-AgentCore-Browser",
+      "enabled": false,
+      "category": "ai, ai-agent, amazon, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:geedo-crawler-shop:0",
+      "match": "contains",
+      "pattern": "GeedoShopProductFinder",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:naver-bot:0",
+      "match": "contains",
+      "pattern": "NaverBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:aasa-bot:0",
+      "match": "contains",
+      "pattern": "AASA-Bot",
+      "enabled": true,
+      "category": "apple",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:watchfor-bot:0",
+      "match": "contains",
+      "pattern": "WatchForBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:observepoint-monitor:0",
+      "match": "contains",
+      "pattern": "ObservePoint",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:alertsite-monitor:0",
+      "match": "contains",
+      "pattern": "AlertSite",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:listgem-bot:0",
+      "match": "contains",
+      "pattern": "ListGemBot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:bluesky-preview:0",
+      "match": "contains",
+      "pattern": "BlueskyPreviewBot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:github-camo:0",
+      "match": "contains",
+      "pattern": "github-camo",
+      "enabled": false,
+      "category": "preview",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:httpie:0",
+      "match": "prefix",
+      "pattern": "HTTPie/",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:anomura-crawler:0",
+      "match": "contains",
+      "pattern": "Anomura/",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:apify-bot:0",
+      "match": "contains",
+      "pattern": "ApifyBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:archive-it:0",
+      "match": "contains",
+      "pattern": "Archive-It",
+      "enabled": false,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:artemis-web-reader:0",
+      "match": "contains",
+      "pattern": "artemis web reader",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:audigent-adbot:0",
+      "match": "contains",
+      "pattern": "AudigentAdBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:buffer-link-preview:0",
+      "match": "contains",
+      "pattern": "BufferLinkPreviewBot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:channel3-bot:0",
+      "match": "contains",
+      "pattern": "Channel3Bot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ezoic-bot:0",
+      "match": "contains",
+      "pattern": "EzoicBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:findfiles-crawler:0",
+      "match": "contains",
+      "pattern": "FindFiles.net",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:honeybadger-bot:0",
+      "match": "contains",
+      "pattern": "HoneybadgerBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ibou-bot:0",
+      "match": "contains",
+      "pattern": "IbouBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:imagespider:0",
+      "match": "contains",
+      "pattern": "imageSpider",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:laion-huggingface-processor:0",
+      "match": "contains",
+      "pattern": "laion-huggingface-processor",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:linkup-bot:0",
+      "match": "contains",
+      "pattern": "LinkupBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:lyonl-crawler:0",
+      "match": "contains",
+      "pattern": "lyonl-crawler",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:mcontextual-bot:0",
+      "match": "contains",
+      "pattern": "McontextualBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:mixrank-bot:0",
+      "match": "contains",
+      "pattern": "MixrankBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:nanointeractive-crawler:0",
+      "match": "contains",
+      "pattern": "NanoInteractive",
+      "enabled": false,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:nestdaddy-bot:0",
+      "match": "contains",
+      "pattern": "NestDaddybot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:netseer-crawler:0",
+      "match": "contains",
+      "pattern": "NetSeer crawler",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:nitro-bot:0",
+      "match": "contains",
+      "pattern": "NitroBot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:phind-bot:0",
+      "match": "contains",
+      "pattern": "PhindBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:productsup-crawler:0",
+      "match": "contains",
+      "pattern": "productsup.io/crawler",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:scope3-crawler:0",
+      "match": "contains",
+      "pattern": "Scope3",
+      "enabled": false,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:scrunch-bot:0",
+      "match": "contains",
+      "pattern": "Scrunchbot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:statusnest-crawler:0",
+      "match": "contains",
+      "pattern": "StatusNestBacklinkSpider",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:stepstone-crawler:0",
+      "match": "contains",
+      "pattern": "stepstoneCrawlBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:uip-bot:0",
+      "match": "contains",
+      "pattern": "uipbot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:wepch-crawler:0",
+      "match": "contains",
+      "pattern": "WepchSearchEngine",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cybaa-bot:0",
+      "match": "contains",
+      "pattern": "CybaaBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:fleebs-bot:0",
+      "match": "contains",
+      "pattern": "FleebsBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:flyriver-bot:0",
+      "match": "contains",
+      "pattern": "Flyriverbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:noah-bot:0",
+      "match": "contains",
+      "pattern": "NoahBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:plagaware-bot:0",
+      "match": "contains",
+      "pattern": "PlagAwareBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:sirdata-bot:0",
+      "match": "contains",
+      "pattern": "SirdataBot",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:trafilatura:0",
+      "match": "contains",
+      "pattern": "trafilatura",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:website-info-robot:0",
+      "match": "contains",
+      "pattern": "Website-info.net-Robot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:crawl4ai:0",
+      "match": "contains",
+      "pattern": "crawl4ai",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:abeval-bot:0",
+      "match": "contains",
+      "pattern": "ABEvalBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:carbon-umbrella-bot:0",
+      "match": "contains",
+      "pattern": "carbon-umbrella-bot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:dazzle-bluesky-bot:0",
+      "match": "contains",
+      "pattern": "Dazzle BlueSky Bot",
+      "enabled": true,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:fedistats-crawler:0",
+      "match": "contains",
+      "pattern": "fedistatsCrawler",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:goparser-bot:0",
+      "match": "contains",
+      "pattern": "GoParserBot",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:hanalei-bot:0",
+      "match": "contains",
+      "pattern": "HanaleiBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:openthebox-bot:0",
+      "match": "contains",
+      "pattern": "OpenTheBoxBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:pomothy-bot:0",
+      "match": "contains",
+      "pattern": "Pomothy-Bot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:swiftbot:0",
+      "match": "contains",
+      "pattern": "Swiftbot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:synthesi-bot:0",
+      "match": "contains",
+      "pattern": "SynthesiBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:tsm-bot:0",
+      "match": "contains",
+      "pattern": "TSMbot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:urlsuma-crawler:0",
+      "match": "contains",
+      "pattern": "UrlSuMa.de crawler",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:yandori-rss-bot:0",
+      "match": "contains",
+      "pattern": "YandoriRSSBot",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:zeal-bot:0",
+      "match": "contains",
+      "pattern": "Zealbot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:aranea-crawler:0",
+      "match": "contains",
+      "pattern": "Aranea",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:archivebox:0",
+      "match": "contains",
+      "pattern": "ArchiveBox",
+      "enabled": false,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:classla-web-crawler:0",
+      "match": "contains",
+      "pattern": "CLASSLA-web",
+      "enabled": false,
+      "category": "academic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cotoyogi-crawler:0",
+      "match": "contains",
+      "pattern": "Cotoyogi",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:repo-lookout-bot:0",
+      "match": "contains",
+      "pattern": "RepoLookoutBot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:domcop-bot:0",
+      "match": "contains",
+      "pattern": "DomCopBot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:easycron-monitor:0",
+      "match": "contains",
+      "pattern": "EasyCron/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:crusty-crawler:0",
+      "match": "contains",
+      "pattern": "crusty/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:deskyo-bot:0",
+      "match": "contains",
+      "pattern": "Deskyobot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:discourse-onebox:0",
+      "match": "contains",
+      "pattern": "Discourse Forum Onebox",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:edgewatch-monitor:0",
+      "match": "contains",
+      "pattern": "EdgeWatch",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:erepublik-tools-crawler:0",
+      "match": "contains",
+      "pattern": "eRepublik.tools",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:exodus-movement-crawler:0",
+      "match": "contains",
+      "pattern": "ExodusMovement",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:fastmail-preview:0",
+      "match": "contains",
+      "pattern": "FastmailUA",
+      "enabled": false,
+      "category": "preview, social",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:fedica-bot:0",
+      "match": "contains",
+      "pattern": "Fedicabot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:fedreporter-bot:0",
+      "match": "contains",
+      "pattern": "FedReporterDataBot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:feedburner:0",
+      "match": "contains",
+      "pattern": "FeedBurner",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:feeder-co:0",
+      "match": "contains",
+      "pattern": "feeder.co",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:feedwind:0",
+      "match": "contains",
+      "pattern": "Feedwind",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:freespoke-crawler:0",
+      "match": "contains",
+      "pattern": "Freespoke/",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ghost-inspector:0",
+      "match": "contains",
+      "pattern": "Ghost Inspector",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-apps-script:0",
+      "match": "contains",
+      "pattern": "Google-Apps-Script",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:gtmetrix-monitor:0",
+      "match": "contains",
+      "pattern": "GTmetrix",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:hcard-validator:0",
+      "match": "contains",
+      "pattern": "hCardValidator",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:hetrixtools-monitor:0",
+      "match": "contains",
+      "pattern": "HetrixTools",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:hlidam-robot:0",
+      "match": "contains",
+      "pattern": "Hlidam.to robot",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:innguma-fetcher:0",
+      "match": "contains",
+      "pattern": "Innguma/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:instapaper:0",
+      "match": "contains",
+      "pattern": "Instapaper/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:jobswithgpt-bot:0",
+      "match": "contains",
+      "pattern": "jobswithgptcom-bot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:linksindexer-bot:0",
+      "match": "contains",
+      "pattern": "LinksIndexerBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:madb-bot:0",
+      "match": "contains",
+      "pattern": "MADBbot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:magnet-me-crawler:0",
+      "match": "contains",
+      "pattern": "Magnet.me-web/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:media-monitoring-bot:0",
+      "match": "contains",
+      "pattern": "MediaMonitoringBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:motominer-bot:0",
+      "match": "contains",
+      "pattern": "MotoMinerBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:paqle-bot:0",
+      "match": "contains",
+      "pattern": "Paqlebot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:qualified-bot:0",
+      "match": "contains",
+      "pattern": "QualifiedBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:rakuten-usa-image-bot:0",
+      "match": "contains",
+      "pattern": "rakutenusabot-image/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:retroliste-crawler:0",
+      "match": "contains",
+      "pattern": "RetroListeCOM/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:scour-rss-bot:0",
+      "match": "contains",
+      "pattern": "ScourRSSBot/",
+      "enabled": true,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:clarity-bot:0",
+      "match": "contains",
+      "pattern": "ClarityBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:smartology-bot:0",
+      "match": "contains",
+      "pattern": "SmartologyBot/",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:spectate-monitor:0",
+      "match": "contains",
+      "pattern": "Spectate/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ttd-content:0",
+      "match": "contains",
+      "pattern": "TTD-Content",
+      "enabled": false,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:uas-link-checker:0",
+      "match": "contains",
+      "pattern": "UASlinkChecker/",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ward-bot:0",
+      "match": "contains",
+      "pattern": "WARDBot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:xy-archive-compliance:0",
+      "match": "contains",
+      "pattern": "XY-Archive-Compliance",
+      "enabled": false,
+      "category": "archive",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:zombie-bot:0",
+      "match": "contains",
+      "pattern": "Zombiebot/",
+      "enabled": true,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kagi-crawler:0",
+      "match": "contains",
+      "pattern": "Kagibot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:snapchat-adsbot:0",
+      "match": "contains",
+      "pattern": "SnapchatAds",
+      "enabled": false,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:yahoo-mail-proxy:0",
+      "match": "contains",
+      "pattern": "YahooMailProxy",
+      "enabled": false,
+      "category": "preview, yahoo",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:grafana-synthetic-monitoring-agent:0",
+      "match": "contains",
+      "pattern": "synthetic-monitoring-agent",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:jetpack-monitor:0",
+      "match": "contains",
+      "pattern": "jetmon",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:linkchecker-pro:0",
+      "match": "contains",
+      "pattern": "LinkCheckerBot",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:mozilla-tabstack:0",
+      "match": "contains",
+      "pattern": "Mozilla-Tabstack",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:exa-searchbot:0",
+      "match": "contains",
+      "pattern": "ExaSearchBot",
+      "enabled": true,
+      "category": "search-engine, ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kimi-bot:0",
+      "match": "contains",
+      "pattern": "KimiBot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kimi-user:0",
+      "match": "contains",
+      "pattern": "Kimi-User",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:kimi-searchbot:0",
+      "match": "contains",
+      "pattern": "Kimi-SearchBot",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:crawlspace:0",
+      "match": "contains",
+      "pattern": "Crawlspace",
+      "enabled": false,
+      "category": "ai, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:isonsearch-crawler:0",
+      "match": "contains",
+      "pattern": "IsonSearchBot/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:isonai-user:0",
+      "match": "contains",
+      "pattern": "IsonAI-User/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:openai-crawler-ads:0",
+      "match": "contains",
+      "pattern": "OAI-AdsBot/",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:context7-crawler:0",
+      "match": "contains",
+      "pattern": "Context7-Crawler/",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:kernel-search:0",
+      "match": "contains",
+      "pattern": "KernelSearchBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:osano-bot:0",
+      "match": "contains",
+      "pattern": "OsanoBot",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:reflectionbot:0",
+      "match": "contains",
+      "pattern": "Reflectionbot",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:github-hookshot:0",
+      "match": "contains",
+      "pattern": "GitHub-Hookshot/",
+      "enabled": false,
+      "category": "webhook",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:se-ranking-crawler:0",
+      "match": "contains",
+      "pattern": "SEBot-WA",
+      "enabled": true,
+      "category": "optimizer, tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:semrush-site-audit:0",
+      "match": "contains",
+      "pattern": "SiteAuditBot",
+      "enabled": true,
+      "category": "optimizer, tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:detectify:0",
+      "match": "contains",
+      "pattern": "Detectify",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:oh-dear:0",
+      "match": "prefix",
+      "pattern": "OhDear.app",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:liner-bot:0",
+      "match": "contains",
+      "pattern": "LinerBot/",
+      "enabled": true,
+      "category": "ai, search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:liner-user:0",
+      "match": "contains",
+      "pattern": "Liner-User/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-duplexweb:0",
+      "match": "contains",
+      "pattern": "DuplexWeb-Google",
+      "enabled": false,
+      "category": "google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-kendra:0",
+      "match": "contains",
+      "pattern": "amazon-kendra",
+      "enabled": false,
+      "category": "amazon, search-engine, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:splitsignal-bot:0",
+      "match": "contains",
+      "pattern": "SplitSignalBot",
+      "enabled": true,
+      "category": "optimizer, tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:accessibleweb-bot:0",
+      "match": "contains",
+      "pattern": "AccessibleWebBot",
+      "enabled": true,
+      "category": "monitor, tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:yioop-bot:0",
+      "match": "contains",
+      "pattern": "YioopBot",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:pigafetta-bot:0",
+      "match": "contains",
+      "pattern": "Pigafetta",
+      "enabled": false,
+      "category": "optimizer",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ninebot:0",
+      "match": "contains",
+      "pattern": "9bot/",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:peer39-crawler:0",
+      "match": "contains",
+      "pattern": "peer39_crawler",
+      "enabled": true,
+      "category": "advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:prerender-bot:0",
+      "match": "contains",
+      "pattern": "Prerender (+https://github.com/prerender/",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:prorata-crawler:0",
+      "match": "contains",
+      "pattern": "ProRataInc",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:river-crawler:0",
+      "match": "prefix",
+      "pattern": "RiverBot/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:anthropic-claude-code:0",
+      "match": "contains",
+      "pattern": "claude-code/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:github-copilot:0",
+      "match": "contains",
+      "pattern": "GitHubCopilot",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:opencode:0",
+      "match": "contains",
+      "pattern": "OpenCode-User/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:opencode-smartfetch:0",
+      "match": "contains",
+      "pattern": "opencode-smartfetch/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-gemini-url-context:0",
+      "match": "contains",
+      "pattern": "GoogleAgent-URLContext",
+      "enabled": false,
+      "category": "ai, ai-agent, google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:google-antigravity:0",
+      "match": "contains",
+      "pattern": "Google-Jetski-Antigravity",
+      "enabled": false,
+      "category": "ai, ai-agent, google",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:deepseek-harness:0",
+      "match": "contains",
+      "pattern": "deepseek-harness/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:exa-user:0",
+      "match": "contains",
+      "pattern": "ExaUser/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:xai-grok-agent:0",
+      "match": "contains",
+      "pattern": "grok-agent/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-quick:0",
+      "match": "contains",
+      "pattern": "amazon-Quick-on-behalf-of-",
+      "enabled": false,
+      "category": "ai, ai-agent, amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:minimax-agent:0",
+      "match": "contains",
+      "pattern": "MiniMaxAgent",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cursor:0",
+      "match": "prefix",
+      "pattern": "Cursor/",
+      "enabled": true,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:qoder:0",
+      "match": "contains",
+      "pattern": "qodercli",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-kiro:0",
+      "match": "contains",
+      "pattern": "KiroServer/",
+      "enabled": false,
+      "category": "ai, ai-agent, amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:qwen-code:0",
+      "match": "contains",
+      "pattern": "QwenCode/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:shap-user:0",
+      "match": "contains",
+      "pattern": "Shap-User/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:zcode:0",
+      "match": "contains",
+      "pattern": "ZCode-WebFetch/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:augment-code:0",
+      "match": "contains",
+      "pattern": "Augment-WebFetch/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:elevenlabs-crawler:0",
+      "match": "contains",
+      "pattern": "ElevenlabsCrawler/",
+      "enabled": true,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:amazon-bedrock-knowledgebase:0",
+      "match": "contains",
+      "pattern": "amazon-bedrock-knowledgebase-on-behalf-of-",
+      "enabled": false,
+      "category": "ai, amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:amazon-qbusiness:0",
+      "match": "contains",
+      "pattern": "amazon-QBusiness",
+      "enabled": false,
+      "category": "ai, amazon",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:clueweb-crawler:0",
+      "match": "contains",
+      "pattern": "ClueWeb-Crawler/",
+      "enabled": true,
+      "category": "ai, academic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:coveo-bot:0",
+      "match": "contains",
+      "pattern": "Coveobot/",
+      "enabled": true,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-display-ads-bot:0",
+      "match": "contains",
+      "pattern": "Google-Display-Ads-Bot",
+      "enabled": true,
+      "category": "google, advertising",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:google-search-console:0",
+      "match": "contains",
+      "pattern": "Google Search Console",
+      "enabled": false,
+      "category": "google, tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:lychee:0",
+      "match": "contains",
+      "pattern": "lychee/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:consul-health-check:0",
+      "match": "contains",
+      "pattern": "Consul Health Check",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:cloudflare-observatory:0",
+      "match": "contains",
+      "pattern": "CloudflareObservatory/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:catchpoint:0",
+      "match": "contains",
+      "pattern": "Catchpoint",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:acunetix:0",
+      "match": "contains",
+      "pattern": "Acunetix",
+      "enabled": true,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ibou-search:0",
+      "match": "contains",
+      "pattern": "ibou-search/",
+      "enabled": false,
+      "category": "search-engine",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:feeder-android-feedfetcher:0",
+      "match": "contains",
+      "pattern": "SpaceCowboys Android RSS Reader / ",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:read-you-feedfetcher:0",
+      "match": "contains",
+      "pattern": "ReadYou/",
+      "enabled": false,
+      "category": "feedfetcher",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ai-managed-agents-agent:0",
+      "match": "contains",
+      "pattern": "AIManagedAgents-Agent/",
+      "enabled": false,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:anthropic-claude-agent:0",
+      "match": "contains",
+      "pattern": "Claude-Agent/",
+      "enabled": false,
+      "category": "ai, ai-agent",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:agentdrives-agent:0",
+      "match": "contains",
+      "pattern": "AgentDrivesAgent/",
+      "enabled": false,
+      "category": "ai",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:javascript-nodejs-fetch:0",
+      "match": "exact",
+      "pattern": "node",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:javascript-undici:0",
+      "match": "contains",
+      "pattern": "undici",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:javascript-needle:0",
+      "match": "contains",
+      "pattern": "Needle/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:javascript-deno:0",
+      "match": "contains",
+      "pattern": "Deno/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:python-urllib3:0",
+      "match": "contains",
+      "pattern": "python-urllib3/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-httplib2:0",
+      "match": "contains",
+      "pattern": "Python-httplib2/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:python-pycurl:0",
+      "match": "contains",
+      "pattern": "PycURL/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:java-http-client:0",
+      "match": "contains",
+      "pattern": "Java-http-client/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:go-colly:0",
+      "match": "contains",
+      "pattern": "gocolly/colly",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:go-resty:0",
+      "match": "contains",
+      "pattern": "go-resty/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ruby-net-http:0",
+      "match": "exact",
+      "pattern": "Ruby",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:ruby-faraday:0",
+      "match": "contains",
+      "pattern": "Faraday v",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ruby-rest-client:0",
+      "match": "contains",
+      "pattern": "rest-client/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ruby-typhoeus:0",
+      "match": "contains",
+      "pattern": "typhoeus/typhoeus",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:ruby-mechanize:0",
+      "match": "contains",
+      "pattern": "sparklemotion/mechanize",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:perl-www-mechanize:0",
+      "match": "contains",
+      "pattern": "WWW-Mechanize/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:php-guzzle:0",
+      "match": "contains",
+      "pattern": "GuzzleHttp/",
+      "enabled": true,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "arcjet:dart-http:0",
+      "match": "contains",
+      "pattern": "(dart:io)",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:erlang-hackney:0",
+      "match": "contains",
+      "pattern": "hackney/",
+      "enabled": false,
+      "category": "programmatic",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:powershell:0",
+      "match": "contains",
+      "pattern": "PowerShell/",
+      "enabled": false,
+      "category": "tool",
+      "source": "arcjet",
+      "comment": "Review before enabling: this identity may also appear in app or browser traffic."
+    },
+    {
+      "id": "arcjet:echelongraph-radar:0",
+      "match": "contains",
+      "pattern": "EchelonGraphBot/",
+      "enabled": true,
+      "category": "monitor",
+      "source": "arcjet",
+      "comment": "Public automation identity; not proof of malicious activity."
+    },
+    {
+      "id": "bad-bot-blocker:havij",
+      "pattern": "Havij",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:masscan",
+      "pattern": "Masscan",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:nessus",
+      "pattern": "Nessus",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:nikto",
+      "pattern": "Nikto",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:nuclei",
+      "pattern": "Nuclei",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:openvas",
+      "pattern": "OpenVAS",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "bad-bot-blocker:sqlmap",
+      "pattern": "Sqlmap",
+      "match": "contains",
+      "enabled": true,
+      "category": "scanner",
+      "source": "bad-bot-blocker",
+      "comment": "Selected scanner identity; UA can be spoofed."
+    },
+    {
+      "id": "local:b2b-shared-flow",
+      "pattern": "Mozilla/5.0 B2bSharedFlow",
+      "match": "exact",
+      "enabled": true,
+      "category": "test",
+      "source": "local-confirmed",
+      "comment": "User-confirmed automated test UA from the 2026-11-27 click audit."
+    }
+  ]
+}

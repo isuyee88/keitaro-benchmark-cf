@@ -11,6 +11,7 @@ import {
   type IpDbSettings,
 } from "../../shared/ip-db-sources";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputationSettings } from "../../shared/ip-reputation";
+import { BOT_UA_RULE_LIMIT, BOT_SETTINGS_BYTE_LIMIT, validateUaRules } from "../../shared/bot-ua";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -78,26 +79,53 @@ export const mainSettingsSchema = z.object({
 
 export type MainSettings = z.infer<typeof mainSettingsSchema>;
 
-export const botSettingsSchema = z.object({
-  enableUserAgentList: bool.default(true),
-  enableIpList: bool.default(true),
-  emptyUaAsBot: bool.default(false),
-  skipBotCost: bool.default(false),
-  extraIpList: z.string().max(20000).default(""),
-  extraSignatures: z.string().max(20000).default(""),
-  // #304 数据中心 ASN 名单（内置 + 自定义）：只驱动影子观察证据，不改 isBot 布尔。
-  // 缺省安全侧——关闭、名单为空 = 不拦截、不排除。
-  enableDatacenterAsnList: bool.default(false),
-  customAsnList: z.string().max(20000).default(""),
-  // #304 信任 ASN/IP 排除名单：优先于名单拒绝；也仅作用于影子证据，不改 isBot。
-  enableTrustedBotList: bool.default(false),
-  trustedAsnList: z.string().max(20000).default(""),
-  trustedIpList: z.string().max(20000).default(""),
-  // #446：多信号证据档位。shadow=只写证据不改判定（默认，安全侧）；
-  // enforce=证据分数达阈值即判 Bot。kill switch 见 env.BOT_ENFORCEMENT=off。
-  evidenceMode: z.enum(["shadow", "enforce"]).default("shadow"),
-  evidenceThreshold: z.number().int().min(1).max(100).default(70),
-});
+const botUaRulesSchema = z
+  .array(
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9:_-]{1,100}$/),
+      pattern: z.string().min(1).max(256),
+      match: z.enum(["exact", "prefix", "contains"]),
+      enabled: z.boolean(),
+      category: z.string().max(100),
+      source: z.string().max(160),
+      comment: z.string().max(500),
+    }),
+  )
+  .max(BOT_UA_RULE_LIMIT)
+  .superRefine((rules, ctx) => {
+    const error = validateUaRules(rules);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  });
+
+export const botSettingsSchema = z
+  .object({
+    enableUserAgentList: bool.default(true),
+    enableIpList: bool.default(true),
+    emptyUaAsBot: bool.default(false),
+    skipBotCost: bool.default(false),
+    extraIpList: z.string().max(20000).default(""),
+    extraSignatures: z.string().max(20000).default(""),
+    uaRules: botUaRulesSchema.default([]),
+    // #304 数据中心 ASN 名单（内置 + 自定义）：只驱动影子观察证据，不改 isBot 布尔。
+    // 缺省安全侧——关闭、名单为空 = 不拦截、不排除。
+    enableDatacenterAsnList: bool.default(false),
+    customAsnList: z.string().max(20000).default(""),
+    // #304 信任 ASN/IP 排除名单：优先于名单拒绝；也仅作用于影子证据，不改 isBot。
+    enableTrustedBotList: bool.default(false),
+    trustedAsnList: z.string().max(20000).default(""),
+    trustedIpList: z.string().max(20000).default(""),
+    // #446：多信号证据档位。shadow=只写证据不改判定（默认，安全侧）；
+    // enforce=证据分数达阈值即判 Bot。kill switch 见 env.BOT_ENFORCEMENT=off。
+    evidenceMode: z.enum(["shadow", "enforce"]).default("shadow"),
+    evidenceThreshold: z.number().int().min(1).max(100).default(70),
+  })
+  .superRefine((value, ctx) => {
+    if (new TextEncoder().encode(JSON.stringify(value)).length > BOT_SETTINGS_BYTE_LIMIT)
+      ctx.addIssue({
+        code: "custom",
+        message: `Bot settings must use at most ${BOT_SETTINGS_BYTE_LIMIT} UTF-8 bytes.`,
+      });
+  });
 
 export type BotSettings = z.infer<typeof botSettingsSchema>;
 

@@ -2,6 +2,26 @@
 
 模块远端业务联调使用 `npm run dev:remote`。网络路径按实际环境验证，开发脚本不自动改变 TUN 或代理。日常本地 D1 与本次开发工具模块采用 [本地 fixture 与远端契约分层验证](local-fixture-development.md)，不需要下载或复制远端数据库。
 
+## 域名查询与候选远程预览
+
+`npm run dev:domain` 的默认入口为 `http://127.0.0.1:8816`，上游固定为 `https://p.isuyee.com`。它让本地前端读取已部署的后台 API，适合登录和点击、转化查询；它不执行尚未部署的候选后端。历史通过记录不能代替本次候选 Worker 的保存、Flow 与 AE 验收。
+
+当 Vite 逐绑定的远程传输不可用时，Bot UA 模块增加受约束的 `remote-preview` 验收模式。运行器从当前构建产物生成临时配置，使用 Wrangler `dev --remote --host p.isuyee.com`，通过独占回环端口访问 Cloudflare 上实际执行的候选 Worker。D1、KV、AE 保持根配置的模拟生产资源，三个 DO 绑定显式指向当前已部署 Worker 的类。预览不部署生产版本，也不创建永久 Worker 服务。
+
+该模式只认证与已部署 DO、协议和迁移保持兼容的 Bot UA 模块。运行器比较实际安装版本与候选源码范围；DO、迁移、协议、锁文件或其他业务模块发生变化时拒绝使用该模式。归档分别记录候选产物与配置摘要、资源身份、安装版本、业务脚本和真实 API/AE 结果；原有 `local-remote` 与 `local-fixture+remote-contract` 收据仍按原语义校验。
+
+```powershell
+$env:BOT_UA_STAGE_CREDENTIAL_FILE = '<本机受限的开发凭据文件>'
+$env:BOT_UA_STAGE_FIXTURE_FILE = '<受控 Campaign 与两个 Flow 的 JSON 文件>'
+node ops/scripts/dev/stage-verify.mjs --mode remote-preview --base http://127.0.0.1:8814 --check ops/scripts/dev/bot-ua-stage.mjs
+```
+
+先冻结并提交模块、完成确切 HEAD 的完整 preflight，再执行上述命令；端口须空闲，运行器自行启动和关闭预览。验收使用唯一测试规则并保留测试点击，完成后禁用该规则，不删除远端数据。Bot 设置通过 `botSettingsRevision` 与 `If-Match` 条件保存，冲突返回 412，避免覆盖验收期间管理员的修改。此模式的通过不代替安装版本 reader-floor 证明或生产发布后的最小只读核验。
+
+fixture 文件只包含专用对象的字符串 ID，例如 `{"campaignId":"53","botFlowId":"75","controlFlowId":"76"}`。Campaign 应关联两个启用的 Flow：优先的 Bot Flow 筛选 `isBot=true`，普通 Flow 作为无筛选的兜底；两者指向受控测试 Offer。不要将日常 Campaign 用作验收对象。凭据文件使用被忽略的开发环境文件格式，包含既有 `ADMIN_USERNAME` 与 `ADMIN_PASSWORD`，不得提交该文件或把 token 写入报告。
+
+## 逐绑定远程模式
+
 - `npm run dev` 保留根配置的本地模拟入口；`npm run dev:local` 自动准备完整迁移与合成关联 fixture，使用本 worktree 隔离状态、专用测试凭据和外发阻断。
 - `npm run dev:remote` 从根 `wrangler.jsonc` 生成被 Git 忽略的 `.wrangler.dev-remote.jsonc`。Worker 和 Vite HMR 仍在本机运行，D1、三个 KV、CLICK_AE、PROGRESSION_AE 和 Analytics SQL 连接模拟生产远端资源；Durable Object 与限流仍在本机模拟。
 

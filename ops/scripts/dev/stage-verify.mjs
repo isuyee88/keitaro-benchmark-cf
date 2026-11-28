@@ -20,6 +20,13 @@ import { fixtureInputs, fixtureIdentity } from "./local-fixture.mjs";
 import { executeFixtureStage } from "./fixture-stage.mjs";
 import { verifyFixtureGitInputs, verifyRemoteGitScope } from "./fixture-stage-evidence.mjs";
 
+import {
+  BOT_PREVIEW_CHECK,
+  BOT_PREVIEW_MODE,
+  previewArchiveMatches,
+  runBotRemotePreview,
+} from "./remote-preview-stage.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const HASH = /^[0-9a-f]{64}$/;
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -48,7 +55,7 @@ function origin(value) {
 }
 
 export function parseStageArguments(argv) {
-  if (!Array.isArray(argv) || ![4, 8].includes(argv.length))
+  if (!Array.isArray(argv) || ![4, 6, 8].includes(argv.length))
     throw new Error("Usage: stage-verify.mjs --base <loopback-origin> --check <script.mjs>");
   const values = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -63,6 +70,8 @@ export function parseStageArguments(argv) {
   }
   if (!/\.(?:mjs|cjs|js)$/i.test(values["--check"] ?? ""))
     throw new Error("An explicit Node check script is required.");
+  if (argv.length === 6 && values["--mode"] === BOT_PREVIEW_MODE && !values["--contract"])
+    return { base: origin(values["--base"]), check: values["--check"], mode: BOT_PREVIEW_MODE };
   if (argv.length === 8) {
     if (values["--mode"] !== "local-fixture+remote-contract" || !values["--contract"])
       throw Error("Usage: stage fixture mode requires --contract");
@@ -116,8 +125,11 @@ export async function executeStageVerification({ base, check, mode, contract }, 
     await io.invalidate(source.head);
     throw error;
   }
+  const preview = mode === BOT_PREVIEW_MODE;
+  if (preview && scriptPath !== BOT_PREVIEW_CHECK) blocked("remote preview requires the Bot UA business check");
   const cached = await io.cached(source.head);
   if (
+    !preview &&
     // These checks consume selected external reports or sample manifests.
     // Re-run their read-only checks so changed inputs cannot hide behind a source-only cache.
     !["ops/scripts/dev/reader-floor-stage.mjs", "ops/scripts/dev/workbench-stage.mjs"].includes(scriptPath) &&
@@ -148,11 +160,15 @@ export async function executeStageVerification({ base, check, mode, contract }, 
   const artifactSha256 = await io.artifactHash();
   if (!HASH.test(artifactSha256 ?? "")) blocked("built artifact hash is unavailable");
   if (!sameSource(source, await io.inspect())) blocked("source changed during build");
-  const businessBytes = await io.runCheck({ base, check, head: source.head, tree: source.tree });
+  const runCheck = (remotePreview) => io.runCheck({ base, check, head: source.head, tree: source.tree, remotePreview });
+  const { businessBytes, previewBytes } = preview
+    ? await io.runPreview({ base, source, artifactSha256, runCheck })
+    : { businessBytes: await runCheck() };
   const record = readBusiness(businessBytes);
   const stage = {
     version: 1,
-    mode: "local-remote",
+    mode: preview ? BOT_PREVIEW_MODE : "local-remote",
+    ...(preview ? { previewSha256: digest(previewBytes) } : {}),
     head: source.head,
     tree: source.tree,
     build: { status: 0, artifactSha256 },
@@ -161,15 +177,19 @@ export async function executeStageVerification({ base, check, mode, contract }, 
     business: { ...businessFields(record), evidenceSha256: digest(businessBytes) },
     recordedAt: io.now(),
   };
-  if (record?.base !== base || !validLocalStage(stage, source.head, source.tree))
-    blocked("business evidence must confirm this real local-remote source and passing checks");
+  if (
+    record?.base !== base ||
+    !validLocalStage(stage, source.head, source.tree) ||
+    (preview && !previewArchiveMatches(stage, previewBytes))
+  )
+    blocked("business evidence must confirm the selected runtime, source and passing checks");
   if (
     !sameSource(source, await io.inspect()) ||
     (await io.checkHash(check)) !== scriptHash ||
     (await io.artifactHash()) !== artifactSha256
   )
     blocked("source, business script or built artifact changed during verification");
-  await io.persist(source.head, { stage, businessBytes });
+  await io.persist(source.head, { stage, businessBytes, previewBytes });
   return { head: source.head, tree: source.tree, reused: false, artifactSha256 };
 }
 
@@ -302,7 +322,8 @@ export function createStageIo(
     },
     build: () => nodeScript(npmCli, ["run", "build"]),
     bundle: () => nodeScript(npmCli, ["run", "check:bundle"]),
-    runCheck: ({ base, check, head, tree, fixture, scope }) => {
+    runPreview: (input) => runBotRemotePreview({ ...input, root, receiptRoot, git: gitObjects }),
+    runCheck: ({ base, check, head, tree, fixture, scope, remotePreview }) => {
       const temp = mkdtempSync(join(tmpdir(), "track-stage-check-"));
       const evidenceFile = join(temp, "business.json");
       try {
@@ -316,6 +337,7 @@ export function createStageIo(
             LOCAL_STAGE_HEAD: head,
             LOCAL_STAGE_TREE: tree,
             LOCAL_STAGE_EVIDENCE_FILE: evidenceFile,
+            LOCAL_STAGE_REMOTE_PREVIEW: remotePreview ? JSON.stringify(remotePreview) : "",
             ...(fixture
               ? { LOCAL_STAGE_FIXTURE: JSON.stringify(fixture), LOCAL_STAGE_SCOPE: JSON.stringify(scope) }
               : {}),
@@ -356,7 +378,7 @@ export function createStageIo(
         rmSync(temp, { recursive: true, force: true });
       }
     },
-    persist: (head, { stage, businessBytes, remoteBytes }) => {
+    persist: (head, { stage, businessBytes, remoteBytes, previewBytes }) => {
       mkdirSync(join(receiptRoot, head), { recursive: true });
       const businessPath = path(head, "business.json"),
         stagePath = path(head, "stage.json");
@@ -365,6 +387,10 @@ export function createStageIo(
       if (remoteBytes) {
         writeFileSync(path(head, "remote-contract.json") + ".tmp", remoteBytes);
         renameSync(path(head, "remote-contract.json") + ".tmp", path(head, "remote-contract.json"));
+      }
+      if (previewBytes) {
+        writeFileSync(path(head, "remote-preview.json") + ".tmp", previewBytes);
+        renameSync(path(head, "remote-preview.json") + ".tmp", path(head, "remote-preview.json"));
       }
       writeFileSync(stagePath + ".tmp", JSON.stringify(stage, null, 2) + "\n");
       renameSync(stagePath + ".tmp", stagePath);

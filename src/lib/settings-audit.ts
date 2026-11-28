@@ -13,8 +13,17 @@ export interface SettingsAuditRow {
   after: unknown;
   changedAt: string;
 }
+interface StoredAuditRow {
+  id: number;
+  key: string;
+  actor: string;
+  beforeJson: string | null;
+  afterJson: string;
+  changedAt: string;
+}
 
 const MAX_LIST = 200;
+const MAX_AUDIT_BYTES = 4_000_000;
 
 function parseJson(raw: string | null): unknown {
   if (raw == null) return null;
@@ -71,21 +80,36 @@ export async function writeSettingsAudit(
 export async function listSettingsAudit(env: Env, limitRaw: unknown): Promise<SettingsAuditRow[]> {
   const n = Number(limitRaw);
   const limit = Number.isInteger(n) && n > 0 ? Math.min(n, MAX_LIST) : 50;
-  const res = await env.DB.prepare(
-    `SELECT id, settings_key AS key, actor, before_json AS beforeJson, after_json AS afterJson,
-            changed_at AS changedAt
-       FROM settings_audit ORDER BY id DESC LIMIT ?`,
-  )
-    .bind(limit)
-    .all<{ id: number; key: string; actor: string; beforeJson: string | null; afterJson: string; changedAt: string }>();
-  return (res.results ?? []).map((r) => ({
-    id: Number(r.id),
-    key: String(r.key),
-    actor: String(r.actor),
-    before: parseJson(r.beforeJson),
-    after: parseJson(r.afterJson),
-    changedAt: String(r.changedAt),
-  }));
+  const rows: SettingsAuditRow[] = [];
+  let beforeId: number | null = null;
+  let bytes = 0;
+  while (rows.length < limit && bytes < MAX_AUDIT_BYTES) {
+    const batchSize = Math.min(25, limit - rows.length);
+    const res: D1Result<StoredAuditRow> = await env.DB.prepare(
+      `SELECT id, settings_key AS key, actor, before_json AS beforeJson, after_json AS afterJson,
+              changed_at AS changedAt
+         FROM settings_audit WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
+    )
+      .bind(beforeId, beforeId, batchSize)
+      .all<StoredAuditRow>();
+    const batch = res.results ?? [];
+    if (!batch.length) break;
+    for (const r of batch) {
+      const size = new TextEncoder().encode(`${r.beforeJson ?? ""}${r.afterJson}`).length;
+      if (rows.length > 0 && bytes + size > MAX_AUDIT_BYTES) return rows;
+      bytes += size;
+      rows.push({
+        id: Number(r.id),
+        key: String(r.key),
+        actor: String(r.actor),
+        before: parseJson(r.beforeJson),
+        after: parseJson(r.afterJson),
+        changedAt: String(r.changedAt),
+      });
+    }
+    beforeId = Number(batch.at(-1)!.id);
+  }
+  return rows;
 }
 
 export { MAX_LIST as SETTINGS_AUDIT_MAX_LIST };

@@ -1,0 +1,180 @@
+{
+  "snapshot": {
+    "rules": 504,
+    "enabled": 249
+  },
+  "tests": {
+    "unitAndApi": {
+      "files": 6,
+      "passed": 89
+    },
+    "generator": {
+      "passed": 2
+    },
+    "ui": {
+      "passed": 1,
+      "mocked": true,
+      "durationSeconds": 10.6
+    },
+    "types": {
+      "exit": 0
+    },
+    "independentReview": {
+      "general": "approved",
+      "cloudflare": "approved"
+    }
+  },
+  "liveImport": {
+    "verifiedAt": "2026-11-27T21:23:17.934551+00:00",
+    "base": "https://p.isuyee.com",
+    "mode": "existing-admin-settings-api",
+    "addedSignatures": [
+      "undici",
+      "node-fetch",
+      "axios",
+      "aiohttp",
+      "httpx",
+      "Scrapy",
+      "Java-http-client/",
+      "GuzzleHttp/",
+      "Acunetix",
+      "Nikto",
+      "Nuclei",
+      "zgrab",
+      "Mozilla/5.0 B2bSharedFlow"
+    ],
+    "addedCount": 13,
+    "readbackMatched": true,
+    "otherSettingsPreserved": true,
+    "structuredCatalogDeployed": false,
+    "nodeExactRuleDeployed": false,
+    "beforeSha256": "e3a6e17736507d6f6a0ba97b9f1c27a22367b26159cde8c1cfbcfd3c59b71c16",
+    "afterSha256": "f59d9c78c1ddb36875cf1db2de6e7d6f42a3dfb28e42c881df8a66a9fd282493"
+  },
+  "historicalReplay": {
+    "rows": 1343,
+    "newMatchesOnPriorFalse": {
+      "node": 55,
+      "undici": 152,
+      "B2bSharedFlow": 3
+    },
+    "rewroteHistory": false
+  },
+  "limits": {
+    "newEditorDeployed": false,
+    "remoteStage": "candidate API/AE diagnostic passed; final certificate is exact-HEAD Git archive",
+    "remoteHealthObservedAt": "2026-11-27T23:25:13.589Z",
+    "independentReview": "approved",
+    "fullPreflight": "see exact-HEAD Git receipt",
+    "productionP95Measured": false,
+    "releaseBlocker": {
+      "releaseId": "5c504b4a-7162-4557-83c2-d1ee346ed030",
+      "deploymentId": "dcb854da-5082-4bdd-bd6a-221d78835700",
+      "reason": "bypass deployment lacks authority for its exact identity"
+    }
+  },
+  "priorWorktreeTests": {
+    "unitAndApi": {
+      "files": 7,
+      "passed": 86,
+      "note": "85 passed together; additional snapshot regression passed in 5-test shared suite"
+    },
+    "generator": {
+      "passed": 2
+    },
+    "ui": {
+      "passed": 1,
+      "mocked": true,
+      "durationSeconds": 1.9
+    },
+    "runtimeTypes": {
+      "exit": 0
+    },
+    "webTypes": {
+      "exit": 0
+    },
+    "eslint": {
+      "exit": 0,
+      "warnings": 3
+    }
+  },
+  "runtimeProjection": {
+    "fullBytes": 111013,
+    "runtimeBytes": 32679,
+    "enabledRules": 249
+  },
+  "remotePreviewDiagnostic": {
+    "mode": "diagnostic",
+    "base": "http://127.0.0.1:8814",
+    "runId": "5b224aa6-a71d-4a77-b977-7509a90f4bab",
+    "schema": "1.60.0",
+    "checks": [
+      {
+        "name": "saved-disabled-rule-and-repeat-import",
+        "status": 0
+      },
+      {
+        "name": "edited-and-reopened-literal-rule",
+        "status": 0
+      },
+      {
+        "name": "test-rule-disabled",
+        "status": 0
+      },
+      {
+        "name": "four-click-redirects",
+        "status": 0
+      },
+      {
+        "name": "analytics-engine-bot-and-flow-readback",
+        "status": 0,
+        "campaignId": "53",
+        "observations": [
+          {
+            "clickId": "ef22d153-c7b0-491c-80ef-2f17a4974ae1",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          },
+          {
+            "clickId": "3fae0a5b-e225-4096-bd13-8da804cb7262",
+            "flowId": "75",
+            "isBot": true,
+            "listUa": true
+          },
+          {
+            "clickId": "f61dabfe-5b1f-4eed-a1d1-d7c29d955d91",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          },
+          {
+            "clickId": "ccb4afb6-4bc1-4039-8b21-05c1a6592d80",
+            "flowId": "76",
+            "isBot": false,
+            "listUa": false
+          }
+        ]
+      }
+    ],
+    "executesCandidateBackend": true,
+    "formalExactHeadCertificate": false,
+    "testRuleDisabled": true
+  },
+  "conditionalSaveRegression": {
+    "files": 3,
+    "passed": 45,
+    "botSettingsTests": 10,
+    "remoteDeletes": false
+  },
+  "candidateBrowserObservation": {
+    "status": 200,
+    "editor": true,
+    "storedRule": "disabled-exact",
+    "draftImportPreservedRule": true,
+    "reload": true,
+    "exit": 0,
+    "mocked": false,
+    "source": "independent agent tool stdout; no screenshot or trace"
+  }
+}

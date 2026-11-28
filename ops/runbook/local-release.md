@@ -16,6 +16,7 @@ hook 不再使用 `PREFLIGHT_PUBLISH=1` 启动后台发布：后台进程无法�
 | --- | --- | --- |
 | preflight | lint/format、typecheck、unit、ops/Codex 自检 | 远程绑定、真实数据与生产部署 |
 | local-remote stage | build/bundle、真实远程业务、源树与构建产物 hash | 本地模拟 DO/限流等于生产行为 |
+| remote-preview stage | Bot UA 候选构建在 Cloudflare 实际执行，真实 D1 保存、Flow 点击和 AE 回读，安装版本与外部 DO 兼容性 | 其他业务模块、候选 DO/迁移/协议变化、安装版本 reader-floor authority |
 | local-fixture+remote-contract stage | 本工具模块真实本地应用旅程、完整迁移/fixture、独立只读远端 API 契约及实际部署身份，全部 hash 绑定 | 新后端云端业务、真实 D1 session/batch、AE/DO/边缘行为 |
 | PR | 精确 head 的证据、独立审查、正常 main 合并 | GitHub 未运行的 Actions 通过 |
 | production | 真实 version/deployment/tag/message、健康、关键绑定与 DO namespace 连续性的只读核验 | 重新执行模块业务、全站 HTML 对标或点击/转化测试 |
@@ -109,6 +110,18 @@ stage 入口运行一次 build/bundle 和指定 Node 业务验收脚本。脚本
 v2 仅允许 `development-tooling` 范围，基线与变更路径经 Git 对象重验，生产代码/迁移/生产配置变化拒绝认证。本地 `remoteBindings=false` 保持原义；不要改 JSON 冒充远端。stage、业务与远端契约独立归档，失败撤销当前成功证书并分类 environment/contract/business；未变 build 与本地旅程可复用，网络恢复只补只读契约。部署和 reader floor 重新核对封存的 `fixture-stage-archive.json` 与源码。旧 v1 local-remote 收据继续使用原验证路径。
 
 云端独有能力由所属模块真实检查覆盖；不能把健康结果升级为 session/batch、AE、DO、边缘或新业务后端证明。严格发布的 preflight、干净 exact-main、merged PR 同树、D1 drift/expand-only、DO/capture、单次上传门禁均不变。
+
+### 3.2 Bot UA 候选远程预览
+
+Bot UA 模块可使用固定脚本 `ops/scripts/dev/bot-ua-stage.mjs` 和 `--mode remote-preview`；启动参数及凭据、fixture 输入见 [本地远程联调](../../docs/local-remote-development.md#域名查询与候选远程预览)。运行器从确切候选产物生成临时 Wrangler 配置，使用 `p.isuyee.com` 的 edge preview；Worker 实际在 Cloudflare 执行，三个 DO 使用现役 Worker 的类。临时入口只监听独占回环端口，登录前要求本次 Wrangler 子进程的 `DEV_SERVER_READY` IPC 确认请求的 IP/端口，运行结束关闭进程；不运行生产上传。
+
+固定业务验收保存并重开唯一规则，验证重复导入保留编辑，再检查禁用、启用、字面非命中和再次禁用时的实际 302、Flow、`isBot/list:ua` 与 AE 回读。测试对象及点击保留，临时规则最终禁用。设置采用版本条件写入，冲突只重读并合并本次拥有的规则。
+
+该 profile 对照安装版本的 Git 来源和当前候选范围；DO、迁移、协议、依赖锁文件及其他模块变化拒绝认证。`remote-preview.json` 与业务原始字节分别由 stage 摘要绑定，发布重新校验资源身份、安装版本来源及业务脚本。业务报告保留 `environment=remote/remoteBindings=true`，表示真实远端绑定；stage 的 `mode=remote-preview` 及独立预览档案说明实际执行位置。健康检查和空版本 metadata 不能单独证明候选身份；还需运行器拥有的生命周期、产物、配置和实际业务结果。
+
+新成功发布的 `release.json` 固定保存 `stageMode`。若为 `remote-preview`，Reader floor 在任何验收 profile 下都要求来源证据和预览附件，二者缺失不能降级为历史 strict-eight。没有该字段的旧归档维持原兼容规则。源码范围检查包含 Vite 根入口 `index.html`，其变更不属于 Bot UA 范围。
+
+原 v1 local-remote 与 v2 fixture 收据保持原验证语义。这个 profile 不放宽 strict 发布的 reader-floor 条件；已部署 bypass 版本仍须具备其精确部署对应的独立 authority。
 
 ## 4. 正常 PR 合并
 

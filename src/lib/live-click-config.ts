@@ -1,4 +1,5 @@
 import { buildCampaignConfig } from "./campaign-config";
+import { routingUaRules } from "../../shared/bot-ua";
 import { toFlowConfig, type FlowConfig } from "./flow-config";
 import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
@@ -197,7 +198,11 @@ export async function loadLiveClickConfig(
     campaign,
     campaignConfig,
     flows,
-    runtimeSettings: { ...settings, privacySnapshotConfirmed },
+    runtimeSettings: {
+      ...settings,
+      bots: { ...settings.bots, uaRules: routingUaRules(settings.bots.uaRules) },
+      privacySnapshotConfirmed,
+    },
     sourceAliases:
       source?.status === "active" && !source.archived_at ? storedInboundAliases(source.inbound_parameters) : {},
   };
