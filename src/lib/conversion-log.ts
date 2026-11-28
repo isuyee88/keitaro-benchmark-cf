@@ -75,6 +75,7 @@ export interface ConversionLogRow {
   /** #281 缺失原因：privacy_disabled=采集通道被隐私开关关闭；其余为 null。 */
   contextStateReason: string | null;
   contextCapturedAt: string | null;
+  clickDatetime: string | null;
   requestContext: Record<string, ContextValue>;
   context: Record<string, ContextValue>;
   clickDimensions: Record<string, ContextValue>;
@@ -170,6 +171,7 @@ SELECT
   c.currency      AS currency,
   c.is_unique     AS isUnique,
   c.created_at    AS createdAt,
+  c.click_datetime AS clickDatetime,
   ${ATTRIBUTED_SQL} AS attributed,
   CASE WHEN x.click_id IS NOT NULL THEN 'captured' WHEN j.state='captured' THEN 'pending' ELSE COALESCE(j.state,'legacy_unknown') END AS contextState,
   x.captured_at AS contextCapturedAt,
@@ -207,6 +209,7 @@ export function mapConversionRows(
       contextAvailability: view.availability,
       contextStateReason: view.reason,
       contextCapturedAt: r.contextCapturedAt == null ? null : String(r.contextCapturedAt),
+      clickDatetime: r.clickDatetime == null ? null : String(r.clickDatetime),
       requestContext: contextObject(r.requestContextJson),
       context: contextObject(r.contextJson),
       clickDimensions: contextObject(r.clickDimensionsJson),

@@ -23,6 +23,7 @@ export interface ConversionRow {
   /** #281 缺失原因：privacy_disabled=采集通道被隐私开关关闭；其余为 null。 */
   contextStateReason?: string | null;
   contextCapturedAt?: string | null;
+  clickDatetime?: string | null;
   requestContext?: Record<string, ContextValue>;
   context?: Record<string, ContextValue>;
   clickDimensions?: Record<string, ContextValue>;
@@ -50,6 +51,31 @@ export interface ConversionRow {
 export interface ConversionCursor {
   before: string;
   beforeId?: number;
+}
+
+export interface ConversionStatusObservation {
+  id: number;
+  fromStatus: string | null;
+  fromConversionType: string | null;
+  fromStatusRaw: string | null;
+  toStatus: string;
+  toConversionType: string;
+  toStatusRaw: string;
+  source: "postback" | "import" | "legacy_writer";
+  observedAt: string;
+}
+
+export interface ConversionHistoryPage {
+  ok: true;
+  conversionId: string;
+  rows: ConversionStatusObservation[];
+  nextBeforeId: number | null;
+}
+
+export function fetchConversionHistory(id: number, beforeId?: number, signal?: AbortSignal) {
+  const query = new URLSearchParams({ limit: "50" });
+  if (beforeId !== undefined) query.set("before_id", String(beforeId));
+  return apiFetch<ConversionHistoryPage>(`/api/admin/conversions/${id}/history?${query}`, { signal });
 }
 
 export interface ConversionPage {
@@ -137,6 +163,7 @@ export type ConversionColumnKey =
   | "offerId"
   | "sourceId"
   | "createdAt"
+  | "clickDatetime"
   | "revenue"
   | "payout"
   | "cost"
@@ -174,12 +201,17 @@ export function statusLabel(status: string): string {
 const DASH = "—";
 
 const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
-  { key: "conversionId", label: "Event id", value: (r) => r.conversionId },
+  { key: "conversionId", label: "Transaction ID (tid)", value: (r) => r.conversionId },
   { key: "campaignId", label: "Campaign", value: (r) => entityLabel(r.labels?.campaign, r.campaignId) },
   { key: "landingId", label: "Landing page", value: (r) => entityLabel(r.labels?.landing, r.landingId) },
   { key: "offerId", label: "Offer", value: (r) => entityLabel(r.labels?.offer, r.offerId) },
   { key: "sourceId", label: "Source", value: (r) => entityLabel(r.labels?.source, r.sourceId) },
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
+  {
+    key: "clickDatetime",
+    label: "Click date and time (UTC)",
+    value: (r) => (r.clickDatetime ? fmtDateTime(r.clickDatetime) : DASH),
+  },
   { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, 2, r.currency) },
   { key: "status", label: "Conversion type", value: (r) => statusLabel(r.conversionType || r.status) },
   { key: "clickId", label: "Click UUID", value: (r) => r.clickId },

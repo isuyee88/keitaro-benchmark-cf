@@ -107,7 +107,7 @@ const DETAIL_GROUPS = [
   {
     key: "calendar",
     label: "Calendar",
-    keys: ["ts", "createdAt", "contextCapturedAt", "year", "month", "day", "hour"],
+    keys: ["ts", "createdAt", "clickDatetime", "contextCapturedAt", "year", "month", "day", "hour"],
   },
   { key: "metrics", label: "Metrics", keys: ["isBot", "isUnique", "unique", "attributed"] },
 ] as const;

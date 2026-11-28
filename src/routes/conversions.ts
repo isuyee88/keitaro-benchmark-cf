@@ -35,6 +35,43 @@ function isConversionStatus(v: string | undefined): v is ConversionStatusFilter 
 // 批量导入：前端按 200 行分片串行调用；dryRun 只校验不写。
 const IMPORT_MAX_ROWS = 200;
 
+// Numeric row identity avoids placing partner transaction IDs in URL paths.
+// History is a live audit view; context_snapshot_iso only freezes visitor context.
+conversions.get("/:id/history", async (c) => {
+  const positive = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+  const id = c.req.param("id");
+  const before = c.req.query("before_id");
+  const rawLimit = c.req.query("limit") ?? "50";
+  if (!positive(id) || (before !== undefined && !positive(before)) || !positive(rawLimit) || Number(rawLimit) > 100)
+    return c.json({ ok: false, error: "positive row/cursor ids and limit 1..100 required" }, 400);
+  try {
+    const limit = Number(rawLimit);
+    const queries = [
+      c.env.DB.prepare("SELECT conversion_id FROM conversions WHERE id = ?").bind(Number(id)),
+      c.env.DB.prepare(
+        `SELECT id,from_status AS fromStatus,from_conversion_type AS fromConversionType,
+        from_status_raw AS fromStatusRaw,to_status AS toStatus,to_conversion_type AS toConversionType,
+        to_status_raw AS toStatusRaw,source,observed_at AS observedAt
+        FROM conversion_status_history WHERE conversion_row_id = ?${before ? " AND id < ?" : ""}
+        ORDER BY id DESC LIMIT ?`,
+      ).bind(Number(id), ...(before ? [Number(before)] : []), limit + 1),
+    ];
+    const result = await c.env.DB.batch(queries);
+    const conversion = result[0]?.results?.[0] as { conversion_id: string } | undefined;
+    if (!conversion) return c.json({ ok: false, error: "conversion not found" }, 404);
+    const allRows = (result[1]?.results ?? []) as Array<Record<string, unknown>>;
+    const rows = allRows.slice(0, limit);
+    return c.json({
+      ok: true,
+      conversionId: conversion.conversion_id,
+      rows,
+      nextBeforeId: allRows.length > limit ? Number(rows.at(-1)?.id) : null,
+    });
+  } catch {
+    return c.json({ ok: false, error: "conversion history unavailable" }, 502);
+  }
+});
+
 conversions.post("/import", async (c) => {
   let body: { rows?: unknown; dryRun?: unknown };
   try {

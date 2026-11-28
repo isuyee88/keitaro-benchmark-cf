@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import Modal from "./Modal";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
 
@@ -52,10 +52,12 @@ export default function LogRecordDetails({
   title,
   fields,
   onClose,
+  children,
 }: {
   title: string;
   fields: LogDetailField[];
   onClose: () => void;
+  children?: ReactNode;
 }) {
   const [copyStatus, setCopyStatus] = useState("");
   async function copy(field: LogDetailField) {
@@ -78,6 +80,7 @@ export default function LogRecordDetails({
       <div className="max-h-[60vh] min-w-0 overflow-y-auto pr-2">
         {context && <p className="mb-3 rounded bg-[var(--tc-active)] p-3 text-sm">Visitor context: {context.value}.</p>}
         {available.length > 0 ? <Groups fields={available} onCopy={copy} /> : <p>No captured details</p>}
+        {children}
         {missing.length > 0 && (
           <details className="mt-4">
             <summary tabIndex={0} className="cursor-pointer text-sm text-[var(--tc-text)]">

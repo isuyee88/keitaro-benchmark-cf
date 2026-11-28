@@ -83,6 +83,7 @@ const MIGRATIONS = [
   // Geo & IP DBs：抓取状态表（expand-only 新表；锁在 KV）。
   "0062_ip_db_state.sql",
   "0063_campaign_flows.sql",
+  "0064_conversion_status_history.sql",
 ];
 
 interface SqliteStatement {

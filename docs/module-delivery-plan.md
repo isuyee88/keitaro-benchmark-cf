@@ -82,7 +82,7 @@ DO 新请求/存储有成本，不能称为免费。必须先验证冷/热延迟
 | 名称 | 用途 | 用户界面 |
 | --- | --- | --- |
 | Click UUID / clickId | 一次点击身份；新点击由服务端生成UUID，历史兼容值不重写 | 点击日志主身份列、转化原点击关联列 |
-| Conversion ID | 联盟业务转化身份 | 保留 Event ID/Conversion ID，不与点击ID合并 |
+| Conversion ID / tid | 联盟业务转化幂等身份，API 键仍为 `conversionId` | 转化日志标注 Transaction ID (tid)，不与 Click UUID 合并，也不新增重复交易字段 |
 | Sub ID 1–10 | 来源/投放业务参数 | 独立列，至少前五槽服务端筛选 |
 | 旧单值 subId/b13 | 历史API与数据兼容 | 移除含糊的默认 Subid 展示；旧列配置迁移为 clickId，禁止覆盖历史参数值 |
 | visitor_id | 第一方访问连续性 | 按独立浏览器采集契约实施 |

@@ -281,6 +281,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
     status: normalizedStatus.status,
     statusRaw: normalizedStatus.statusRaw,
     createdAt,
+    clickDatetime: clickPayload.issuedAt,
   };
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;

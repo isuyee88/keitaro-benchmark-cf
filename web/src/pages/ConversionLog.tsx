@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import LogRecordDetails from "../components/LogRecordDetails";
+import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
@@ -340,7 +341,9 @@ function ConversionLogView({
             title="Conversion details"
             fields={conversionDetails(details.selected)}
             onClose={details.close}
-          />
+          >
+            <ConversionStatusHistory key={details.selected.id} conversionId={details.selected.id} />
+          </LogRecordDetails>
         )}
       </section>
     </TcMantineProvider>
