@@ -38,7 +38,7 @@ export function SettingsShell({
   const helpApi = useHelp();
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <header className="mb-5 flex items-center gap-4">
+      <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 lg:flex-nowrap">
         <h1 className="page-title mb-0">{title}</h1>
         {help && (
           <a
@@ -88,7 +88,7 @@ export function SettingsRow({
   htmlFor,
   children,
   hint,
-  responsive = false,
+  responsive = true,
 }: {
   label: string;
   htmlFor?: string;
@@ -96,6 +96,7 @@ export function SettingsRow({
   hint?: string;
   responsive?: boolean;
 }) {
+  const Label = htmlFor ? "label" : "span";
   return (
     <div
       className={
@@ -104,10 +105,10 @@ export function SettingsRow({
           : "mb-6 grid grid-cols-[211px_374px] items-start"
       }
     >
-      <label htmlFor={htmlFor} className="pt-[9px] text-sm text-[var(--tc-text)]">
+      <Label htmlFor={htmlFor} className="pt-[9px] text-sm text-[var(--tc-text)]">
         {label}
-      </label>
-      <div>
+      </Label>
+      <div className="min-w-0">
         {children}
         {hint && <p className="mt-1 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
       </div>
