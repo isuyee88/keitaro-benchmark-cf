@@ -11,10 +11,12 @@ const ROWS: Record<Entity, Array<Record<string, unknown>>> = {
   sources: [
     { id: "1", name: "Source One", status: "active", group_name: "Group A" },
     { id: "2", name: "Source Two", status: "paused", group_name: "Group B" },
+    { id: "3", name: "Source Archived", status: "active", group_name: "Group A", archived_at: "2026-01-01" },
   ],
   networks: [
     { id: "1", name: "Network One", status: "active", group_name: "Group A" },
     { id: "2", name: "Network Two", status: "paused", group_name: "Group B" },
+    { id: "3", name: "Network Archived", status: "active", group_name: "Group A", archived_at: "2026-01-01" },
   ],
   groups: [
     { id: "1", name: "Group A", notes: "first" },
@@ -22,7 +24,12 @@ const ROWS: Record<Entity, Array<Record<string, unknown>>> = {
   ],
 };
 
-async function mockEntity(page: Page, name: Entity) {
+const METRIC_CLICKS: Record<"sources" | "networks", Record<string, number>> = {
+  sources: { "1": 10, "2": 5 },
+  networks: { "1": 10, "2": 5 },
+};
+
+async function mockEntity(page: Page, name: Entity, reverseInitialRows = false) {
   const exportBodies: unknown[] = [];
   await page.route("**/api/**", (route) =>
     route.fulfill({ json: { ok: true, rows: [], total: 0, settings: {}, assets: { logo: null, favicon: null } } }),
@@ -47,32 +54,47 @@ async function mockEntity(page: Page, name: Entity) {
       },
     }),
   );
-  await page.route("**/api/admin/sources?**", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        total: 2,
-        rows: [
-          { id: "1", name: "Source One", status: "active" },
-          { id: "2", name: "Source Two", status: "paused" },
-        ],
-      },
-    }),
-  );
-  await page.route("**/api/admin/networks?**", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        total: 2,
-        rows: [
-          { id: "1", name: "Network One", status: "active" },
-          { id: "2", name: "Network Two", status: "paused" },
-        ],
-      },
-    }),
-  );
+  for (const entity of ["sources", "networks"] as const) {
+    await page.route(`**/api/admin/${entity}?**`, (route) => {
+      const url = new URL(route.request().url());
+      const filtered = ROWS[entity].filter(
+        (row) =>
+          !row.archived_at &&
+          (!url.searchParams.get("q") ||
+            String(row.name).toLowerCase().includes(url.searchParams.get("q")!.toLowerCase())) &&
+          (!url.searchParams.get("state") || row.status === url.searchParams.get("state")) &&
+          (!url.searchParams.get("group") || row.group_name === url.searchParams.get("group")),
+      );
+      const sort = url.searchParams.get("sort");
+      const order = url.searchParams.get("order") === "asc" ? 1 : -1;
+      const sorted =
+        sort === "clicks"
+          ? [...filtered].sort(
+              (a, b) =>
+                order * ((METRIC_CLICKS[entity][String(a.id)] ?? 0) - (METRIC_CLICKS[entity][String(b.id)] ?? 0)) ||
+                String(a.id).localeCompare(String(b.id)),
+            )
+          : reverseInitialRows
+            ? [...filtered].reverse()
+            : filtered;
+      const limit = Number(url.searchParams.get("limit") ?? filtered.length);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return route.fulfill({
+        json: { ok: true, total: filtered.length, rows: sorted.slice(offset, offset + limit) },
+      });
+    });
+  }
   await page.route("**/api/report/over**", (route) => {
     const dim = name === "landings" ? "landingId" : name === "sources" ? "sourceId" : "campaignId";
+    const url = new URL(route.request().url());
+    const matching = ROWS.sources.filter(
+      (row) =>
+        !row.archived_at &&
+        (!url.searchParams.get("q") ||
+          String(row.name).toLowerCase().includes(url.searchParams.get("q")!.toLowerCase())) &&
+        (!url.searchParams.get("state") || row.status === url.searchParams.get("state")) &&
+        (!url.searchParams.get("group") || row.group_name === url.searchParams.get("group")),
+    );
     return route.fulfill({
       json: {
         ok: true,
@@ -94,12 +116,39 @@ async function mockEntity(page: Page, name: Entity) {
             payout: 12.5,
             cpc: 0.2,
           },
-        ],
+          {
+            [dim]: "2",
+            clicks: 5,
+            cost: 1,
+            sales: 0,
+            leads: 1,
+            rejected: 0,
+            revenue: 7,
+            profit: 6,
+            roi: 6,
+            epc: 1.4,
+            conversions: 1,
+            cr: 0.2,
+            uniques: 4,
+            payout: 7,
+            cpc: 0.2,
+          },
+          { [dim]: "3", clicks: 4, cost: 0, revenue: 0 },
+        ].filter((row) => name !== "sources" || matching.some((entity) => entity.id === row[dim])),
       },
     });
   });
-  await page.route("**/api/report/networks**", (route) =>
-    route.fulfill({
+  await page.route("**/api/report/networks**", (route) => {
+    const url = new URL(route.request().url());
+    const matching = ROWS.networks.filter(
+      (row) =>
+        !row.archived_at &&
+        (!url.searchParams.get("q") ||
+          String(row.name).toLowerCase().includes(url.searchParams.get("q")!.toLowerCase())) &&
+        (!url.searchParams.get("state") || row.status === url.searchParams.get("state")) &&
+        (!url.searchParams.get("group") || row.group_name === url.searchParams.get("group")),
+    );
+    return route.fulfill({
       json: {
         ok: true,
         rows: [
@@ -121,13 +170,57 @@ async function mockEntity(page: Page, name: Entity) {
             cpc: 0.2,
             offers: 2,
           },
-        ],
+          {
+            networkId: "2",
+            clicks: 5,
+            cost: 1,
+            sales: 0,
+            leads: 1,
+            rejected: 0,
+            revenue: 7,
+            profit: 6,
+            roi: 6,
+            epc: 1.4,
+            conversions: 1,
+            cr: 0.2,
+            uniques: 4,
+            payout: 7,
+            cpc: 0.2,
+            offers: 1,
+          },
+          { networkId: "3", clicks: 4, cost: 0, revenue: 0, offers: 0 },
+        ].filter((row) => matching.some((entity) => entity.id === row.networkId)),
       },
-    }),
-  );
+    });
+  });
   await page.route(new RegExp(`/api/admin/${name}(\\?|$)`), (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    return route.fulfill({ json: { ok: true, total: ROWS[name].length, rows: ROWS[name] } });
+    const url = new URL(route.request().url());
+    const search = (url.searchParams.get("q") ?? "").toLocaleLowerCase();
+    const filtered = ROWS[name].filter(
+      (row) =>
+        !row.archived_at &&
+        String(row.name ?? "")
+          .toLocaleLowerCase()
+          .includes(search),
+    );
+    const sort = url.searchParams.get("sort");
+    const order = url.searchParams.get("order") === "asc" ? 1 : -1;
+    const sorted =
+      (name === "sources" || name === "networks") && sort === "clicks"
+        ? [...filtered].sort(
+            (a, b) =>
+              order * ((METRIC_CLICKS[name][String(a.id)] ?? 0) - (METRIC_CLICKS[name][String(b.id)] ?? 0)) ||
+              String(a.id).localeCompare(String(b.id)),
+          )
+        : reverseInitialRows
+          ? [...filtered].reverse()
+          : filtered;
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? filtered.length);
+    return route.fulfill({
+      json: { ok: true, total: filtered.length, rows: sorted.slice(offset, offset + limit) },
+    });
   });
   await page.route(new RegExp(`/api/admin/${name}/bulk-group$`), (route) =>
     route.fulfill({ json: { ok: true, updated: 1, failed: [] } }),
@@ -144,9 +237,12 @@ async function mockEntity(page: Page, name: Entity) {
 
 for (const name of ["landings", "sources", "networks", "groups"] as const) {
   test.describe(`mantine ${name}`, () => {
-    test.beforeEach(async ({ page }) => {
+    test.beforeEach(async ({ page }, testInfo) => {
+      await page.addInitScript(() => {
+        history.replaceState(null, "", location.pathname);
+      });
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
-      await mockEntity(page, name);
+      await mockEntity(page, name, testInfo.title.includes("metric sorting updates the API order"));
       await page.goto(`/${name}`);
       await expect(page.getByTestId(`${name}-table`).locator("tbody tr").first()).toBeVisible();
     });
@@ -169,10 +265,235 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
       }
     });
 
+    if (name === "sources" || name === "networks") {
+      test("bulk group assignment keeps its group options", async ({ page }) => {
+        await page.getByTestId(`${name}-table`).locator("tbody tr").first().getByRole("checkbox").check();
+        await page.getByTestId(`${name}-bulk-assign-group`).getByRole("combobox").click();
+        await expect(page.getByRole("option", { name: "Group A", exact: true })).toBeVisible();
+      });
+
+      test("unfiltered totals reuse report data without enumerating every entity", async ({ page }) => {
+        const details = await page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name));
+        // These pages have no filter that needs their own entity catalog.
+        expect(details.filter((url) => url.includes(`/api/admin/${name}?`) && url.includes("limit=250"))).toHaveLength(
+          0,
+        );
+      });
+
+      test("totals follow the filtered population, including no matches", async ({ page }) => {
+        const totals = page.getByTestId(`${name}-totals`);
+        await expect(totals).toContainText("Clicks: 15");
+        const search = page.getByRole("textbox", { name: "Search", exact: true });
+        await search.fill(name === "sources" ? "Source Two" : "Network Two");
+        await expect(page.getByTestId(`${name}-table`).locator("tbody tr")).toHaveCount(1);
+        await expect(totals).toContainText("Clicks: 5");
+        await search.fill("no matching entity");
+        await expect(page.getByTestId(`${name}-mantine-empty`)).toBeVisible();
+        await expect(totals).toContainText("Clicks: 0");
+        await expect(totals).toContainText("Revenue: $0.00");
+      });
+
+      test("summary request carries filters and excludes archived entities", async ({ page }) => {
+        const response = page.waitForResponse((candidate) => {
+          const url = new URL(candidate.url());
+          return (
+            url.pathname === (name === "sources" ? "/api/report/over" : "/api/report/networks") &&
+            url.searchParams.get("q") === `${name === "sources" ? "Source" : "Network"}`
+          );
+        });
+        await page
+          .getByRole("textbox", { name: "Search", exact: true })
+          .fill(name === "sources" ? "Source" : "Network");
+        await response;
+        await expect(page.getByTestId(`${name}-totals`)).toContainText("Clicks: 15");
+      });
+
+      test("metric sorting updates the API order and returned row order", async ({ page }) => {
+        const table = page.getByTestId(`${name}-table`);
+        const rows = table.locator("tbody tr");
+        const header = table.locator("thead th").filter({ hasText: /^Clicks/ });
+        const entityPrefix = name === "sources" ? "Source" : "Network";
+        await expect(rows.first()).toContainText(`${entityPrefix} Two`);
+        await expect(rows.nth(1)).toContainText(`${entityPrefix} One`);
+
+        const firstSort = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === `/api/admin/${name}` && url.searchParams.get("sort") === "clicks";
+        });
+        await header.click();
+        const firstResponse = await firstSort;
+        const firstUrl = new URL(firstResponse.url());
+        const firstExpected = firstUrl.searchParams.get("order") === "asc" ? "Two" : "One";
+        expect(firstUrl.searchParams.get("order")).toBe("desc");
+        expect(firstExpected).toBe("One");
+        await expect(table.locator("tbody tr").first()).toContainText(`${entityPrefix} ${firstExpected}`);
+        const firstRows = await table
+          .locator("tbody tr")
+          .evaluateAll((rows) => rows.map((row) => row.textContent ?? ""));
+        expect(firstRows[0]).toContain(`${entityPrefix} ${firstExpected}`);
+        expect(firstRows[1]).toContain(`${entityPrefix} Two`);
+        expect(new URL(page.url()).searchParams.get("sort")).toBe("clicks");
+
+        const nextSort = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === `/api/admin/${name}` && url.searchParams.get("sort") === "clicks";
+        });
+        await header.click();
+        const nextUrl = new URL((await nextSort).url());
+        const nextExpected = nextUrl.searchParams.get("order") === "asc" ? "Two" : "One";
+        expect(nextUrl.searchParams.get("order")).toBe("asc");
+        expect(nextExpected).toBe("Two");
+        await expect(table.locator("tbody tr").first()).toContainText(`${entityPrefix} ${nextExpected}`);
+        const nextRows = await table
+          .locator("tbody tr")
+          .evaluateAll((rows) => rows.map((row) => row.textContent ?? ""));
+        expect(nextUrl.searchParams.get("order")).not.toBe(firstUrl.searchParams.get("order"));
+        expect(nextRows[0]).toContain(`${entityPrefix} ${nextExpected}`);
+        expect(nextRows[1]).toContain(`${entityPrefix} ${nextExpected === "One" ? "Two" : "One"}`);
+      });
+    }
+
     test("row export downloads a CSV under the entity name", async ({ page }) => {
       const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("row-export-1").click()]);
       expect(download.suggestedFilename()).toBe(`${name}-1.csv`);
       expect(await readFile((await download.path())!, "utf8")).toContain(name === "groups" ? "Group A" : "One");
     });
+  });
+}
+
+for (const name of ["sources", "networks"] as const) {
+  test(`mantine ${name} refreshes metric sorting and report totals together`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockEntity(page, name);
+    let clicks = [10, 2];
+    await page.route(`**/api/admin/${name}?**`, (route) => {
+      const rows = ROWS[name].filter((row) => !row.archived_at);
+      return route.fulfill({
+        json: { ok: true, total: rows.length, rows: clicks[0] > clicks[1] ? rows : [...rows].reverse() },
+      });
+    });
+    await page.route(name === "sources" ? "**/api/report/over?**" : "**/api/report/networks?**", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          rows: clicks.map((value, index) => ({
+            [name === "sources" ? "sourceId" : "networkId"]: String(index + 1),
+            clicks: value,
+          })),
+        },
+      }),
+    );
+    await page.goto(`/${name}?sort=clicks`);
+    const firstRow = page.getByTestId(`${name}-table`).locator("tbody tr").first();
+    const totals = page.getByTestId(`${name}-totals`);
+    await expect(firstRow.getByTestId("row-export-1")).toBeVisible();
+    await expect(totals).toContainText("Clicks: 12");
+    clicks = [10, 37];
+    await page.getByTestId(`${name}-refresh`).click();
+    await expect(firstRow.getByTestId("row-export-2")).toBeVisible();
+    await expect(totals).toContainText("Clicks: 47");
+    await expect(firstRow.getByRole("cell", { name: "37", exact: true })).toBeVisible();
+  });
+
+  test(`mantine ${name} restores date, filters and the second metric-sorted page`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockEntity(page, name);
+    const matching = Array.from({ length: 26 }, (_, index) => ({
+      id: String(101 + index),
+      name: `Batch ${101 + index}`,
+      status: "active",
+      clicks: [0, 2, 2, 10, 0][index] ?? 1,
+    }));
+    const rows = [...matching, { id: "401", name: "Batch paused", status: "paused", clicks: 90 }];
+    const selectRows = (query: URLSearchParams) =>
+      rows.filter(
+        (row) => row.name.includes(query.get("q") ?? "") && (!query.has("state") || row.status === query.get("state")),
+      );
+    const listRequests: URLSearchParams[] = [];
+    await page.route(`**/api/admin/${name}?**`, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      listRequests.push(query);
+      const entities = selectRows(query);
+      const ordered =
+        query.get("sort") === "clicks"
+          ? [...entities].sort(
+              (a, b) => (query.get("order") === "asc" ? 1 : -1) * (a.clicks - b.clicks) || Number(a.id) - Number(b.id),
+            )
+          : entities;
+      const start = Number(query.get("offset"));
+      return route.fulfill({
+        json: { ok: true, total: entities.length, rows: ordered.slice(start, start + Number(query.get("limit"))) },
+      });
+    });
+    await page.route(name === "sources" ? "**/api/report/over?**" : "**/api/report/networks?**", (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      return route.fulfill({
+        json: {
+          ok: true,
+          rows: selectRows(query)
+            .filter((row) => row.id !== "105")
+            .map((row) => ({
+              [name === "sources" ? "sourceId" : "networkId"]: row.id,
+              clicks: row.clicks,
+            })),
+        },
+      });
+    });
+    const params = new URLSearchParams({
+      q: "Batch",
+      state: "active",
+      range: "yesterday",
+      size: "25",
+      sort: "clicks",
+      order: "desc",
+    });
+    await page.goto(`/${name}?${params}`);
+    const table = page.getByTestId(`${name}-table`);
+    const visibleIds = () => table.locator('tbody [data-testid^="row-export-"]');
+    const readIds = () =>
+      visibleIds().evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid")!.slice(11)));
+    const totals = page.getByTestId(`${name}-totals`);
+    await expect(visibleIds()).toHaveCount(25);
+    await expect(visibleIds().first()).toHaveAttribute("data-testid", "row-export-104");
+    await expect(totals).toContainText("Clicks: 35");
+    const first = await readIds();
+    expect(first.slice(0, 3)).toEqual(["104", "102", "103"]);
+    const firstRequest = listRequests.find((query) => query.get("sort") === "clicks" && query.get("limit") === "25");
+    expect(firstRequest?.get("since_iso")).toBeTruthy();
+    expect(firstRequest?.get("until_iso")).toBeTruthy();
+    await page.getByRole("button", { name: "Next page" }).click();
+    await expect(visibleIds()).toHaveCount(1);
+    const second = await readIds();
+    expect([...first, ...second].sort()).toEqual(matching.map((row) => row.id).sort());
+    await expect(totals).toContainText("Clicks: 35");
+    await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
+    const sharedUrl = page.url();
+    await page.reload();
+    await expect(visibleIds()).toHaveCount(1);
+    expect(await readIds()).toEqual(second);
+    await expect(totals).toContainText("Clicks: 35");
+    await page.goto(`/${name}`);
+    await page.goto(sharedUrl);
+    await expect(visibleIds()).toHaveCount(1);
+    expect(await readIds()).toEqual(second);
+    for (const [key, value] of params) {
+      const defaults = { size: "25", order: "desc" } as const;
+      const defaultValue = key === "size" || key === "order" ? defaults[key] : null;
+      expect(new URL(page.url()).searchParams.get(key) ?? defaultValue).toBe(value);
+    }
+    await table.locator("tbody tr").first().getByRole("checkbox").check();
+    await page.getByTestId(`${name}-bulk-select-all`).click();
+    await expect(page.getByTestId(`${name}-bulk-count`)).toContainText("26");
+    const download = page.waitForEvent("download");
+    await page.getByTestId(`${name}-export`).click();
+    await download;
+    const supplementalRequests = listRequests.filter(
+      (query) => query.get("sort") === "clicks" && Number(query.get("limit")) > 25,
+    );
+    expect(supplementalRequests).toHaveLength(2);
+    for (const query of supplementalRequests) {
+      expect(query.get("since_iso")).toBe(firstRequest?.get("since_iso"));
+      expect(query.get("until_iso")).toBe(firstRequest?.get("until_iso"));
+    }
   });
 }

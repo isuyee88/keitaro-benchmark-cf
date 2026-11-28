@@ -6,13 +6,23 @@ import { loadRuntimeSettings } from "../lib/runtime-settings";
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
 import { ENTITY_DIM_TABLES, loadEntityLabels, type EntityLabelTable } from "../lib/entity-labels";
-import type { D1Database } from "@cloudflare/workers-types";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { CACHE_TTL } from "../lib/cache";
 import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
-import { networkReport, queryAllClickGroups, queryAllDimensionClicks } from "../lib/report-object";
+import {
+  networkReport,
+  overlayCosts,
+  queryAllClickGroups,
+  queryAllDimensionClicks,
+  readWorkbenchIds,
+  readWorkbenchMetrics,
+  workbenchReadError,
+  workbenchWindow,
+} from "../lib/report-object";
+import { workbenchEntityFilter } from "../lib/entities";
+import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
 import { dimensionRange } from "../lib/stats-range";
 import {
   campaignReportQuery,
@@ -33,8 +43,6 @@ import {
   BUCKETS,
 } from "../lib/report";
 import {
-  applyCostCorrections,
-  CONVERSION_DIM_COL,
   mergeBucketMetrics,
   mergeDimensionMetrics,
   mergeGroupedMetrics,
@@ -42,9 +50,7 @@ import {
   queryConversionDimension,
   queryGroupedConversions,
 } from "../lib/report-metrics";
-import { loadLedgerOverlay } from "../lib/cost-ledger";
 import { clickAeDataset } from "../lib/ae-dataset";
-import { applyTrafficLossToRows, loadSourceTrafficLoss } from "../lib/source-traffic-loss";
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
@@ -200,6 +206,33 @@ report.get("/over", async (c) => {
   if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
     return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
   }
+  if (c.req.query("entity_scope") !== undefined) {
+    if (c.req.query("entity_scope") !== "sources" || dim !== "sourceId" || !metrics)
+      return c.json({ ok: false, error: "entity_scope=sources requires dim=sourceId and metrics=1" }, 400);
+    const rawFresh = c.req.query("fresh");
+    if (rawFresh !== undefined && !["0", "1"].includes(rawFresh))
+      return c.json({ ok: false, error: "bad ?fresh=, 0|1" }, 400);
+    const window = workbenchWindow(rawSince, rawUntil);
+    if (!window) return c.json({ ok: false, error: "invalid workbench date range" }, 400);
+    if (!c.env.DB) return c.json({ ok: false, error: "D1 unavailable" }, 503);
+    const fresh = rawFresh === "1";
+    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+    const filter = workbenchEntityFilter((key) => c.req.query(key));
+    try {
+      const ids = await readWorkbenchIds(db, "sources", filter);
+      const rows = await readWorkbenchMetrics(c.env, db, "sources", ids, window, fresh, campaignId);
+      return c.json({
+        ok: true,
+        dim,
+        since: window.since,
+        ...(window.until ? { until: window.until } : {}),
+        metrics,
+        rows: mapRows(rows),
+      });
+    } catch (error) {
+      return c.json({ ok: false, error: workbenchReadError(error) }, 502);
+    }
+  }
   // 可选 until_iso（#53 共用上界）：设了上界走左闭右开 range 分支（只查 AE，不切换数据源）；
   // 无上界保持旧行为（cachedDimension 旧行为分支）。
   if (until) {
@@ -282,38 +315,6 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
     out[dim] = v;
   }
   return out;
-}
-
-/**
- * #135 成本回写 overlay：在维度/指标合并前，把账本里与 [from, until) 重叠的最新 run
- * 按维度键把 AE 成本绝对覆盖一次（applyCostCorrections）。账本缺失/读取失败 → 原样返回
- * （报表在 overlay 故障时降级，不阻塞）。
- * #145 来源 traffic_loss：仅对 sourceId 维度应用——把该来源的 traffic_loss% 成本从 ROI
- * 成本侧剔除（applyTrafficLossToRows），与 ledger overlay 在同一「来源成本一次性应用」边界。
- */
-async function overlayCosts(
-  rows: ReportRow[],
-  dim: Dim,
-  db: D1Database | undefined,
-  from: string,
-  until?: string,
-): Promise<ReportRow[]> {
-  // 只在 D1 归因维度上应用（成本 overlay 绑定财务/归因路径；非归因维度不触碰 DB）。
-  if (!db || rows.length === 0 || !CONVERSION_DIM_COL[dim]) return rows;
-  try {
-    const overlay = await loadLedgerOverlay(db, { fromISO: from, untilISO: until });
-    const withLedger =
-      Object.keys(overlay).length > 0 ? applyCostCorrections(rows, overlay, (r) => String(r[dim] ?? "")) : rows;
-    // #145：来源 dimension 再叠加 traffic_loss 成本剔除。loadSourceTrafficLoss 只查 loss>0 行；
-    // 查询失败按 loadSourceTrafficLoss 降级（空 map → 应用空）；与 ledger 一样不阻塞报表。
-    if (dim === "sourceId" && withLedger.length > 0) {
-      const lossById = await loadSourceTrafficLoss(db);
-      return applyTrafficLossToRows(withLedger, lossById, (r) => String(r[dim] ?? ""));
-    }
-    return withLedger;
-  } catch {
-    return rows;
-  }
 }
 
 async function filterCacheKey(filters: ReportFilters): Promise<string> {
@@ -451,6 +452,32 @@ report.get("/networks", async (c) => {
   if (rawUntil && Date.parse(rawUntil) <= Date.parse(since))
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   if (!c.env.DB) return c.json({ ok: false, error: "D1 unavailable" }, 503);
+  const entityScope = c.req.query("entity_scope");
+  if (entityScope !== undefined && entityScope !== "networks")
+    return c.json({ ok: false, error: "expected entity_scope=networks" }, 400);
+  const filter = workbenchEntityFilter((key) => c.req.query(key));
+  if (entityScope || filter.search || filter.state || filter.group) {
+    const rawFresh = c.req.query("fresh");
+    if (rawFresh !== undefined && !["0", "1"].includes(rawFresh))
+      return c.json({ ok: false, error: "bad ?fresh=, 0|1" }, 400);
+    const window = workbenchWindow(rawSince, rawUntil);
+    if (!window) return c.json({ ok: false, error: "invalid workbench date range" }, 400);
+    const fresh = rawFresh === "1";
+    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+    try {
+      const ids = await readWorkbenchIds(db, "networks", filter);
+      const rows = await readWorkbenchMetrics(c.env, db, "networks", ids, window, fresh);
+      return c.json({
+        ok: true,
+        since: window.since,
+        until: window.until ?? null,
+        attribution: "current-offer-membership",
+        rows,
+      });
+    } catch (error) {
+      return c.json({ ok: false, error: workbenchReadError(error) }, 502);
+    }
+  }
   try {
     const rows = await cachedRows(
       c.env.AE_STATS_CACHE,
