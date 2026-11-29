@@ -1,7 +1,7 @@
 // SettingsPage.tsx —— M6.4 Settings 8 个二级页（侧栏子导航驱动，页面内不再重复左标签）。
 // 模板库没有独立页：Source/Network 编辑器里就地搜索选择（见 components/TemplateCombobox.tsx）。
 import { useState } from "react";
-import { Navigate, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
@@ -16,6 +16,7 @@ import CustomMetrics from "./CustomMetrics";
 import GeoDbs from "./GeoDbs";
 import MainSettings from "./MainSettings";
 import PrivacySettings from "./PrivacySettings";
+import SettingsAudit from "./SettingsAudit";
 import SystemSettings from "./SystemSettings";
 
 const VALID = [
@@ -28,23 +29,29 @@ const VALID = [
   "custom-metrics",
   "conversion-types",
   "geo-dbs",
+  "audit",
 ] as const;
 type Section = (typeof VALID)[number];
 
 export default function SettingsPage() {
   const { section = "main" } = useParams();
   const qc = useQueryClient();
+  const isAudit = section === "audit";
+  // #613：audit 深链独立渲染，禁用父 settings query——不加载含 postback.key 的完整设置，
+  // 也不被完整 settings 的 403/失败遮蔽审计视图自身的错误。
   // #437：瞬时失败自动重试（指数退避，最多 MAX_RETRIES 次）；4xx 等稳定契约错误不重试。
   const q = useQuery({
     queryKey: ["settings"],
     queryFn: fetchSettings,
     ...settingsRetryOptions,
+    enabled: !isAudit,
   });
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!VALID.includes(section as Section)) return <Navigate to="/settings/main" replace />;
+  if (isAudit) return <SettingsAudit />;
 
   const save = async (key: SettingsKey, value: unknown) => {
     setSavingKey(key);
@@ -95,12 +102,20 @@ export default function SettingsPage() {
       return <BotSettings initial={s.bots} onSave={(v) => save("bots", v)} saved={savedKey === "bots"} {...common} />;
     case "system":
       return (
-        <SystemSettings
-          initial={s.system}
-          onSave={(v) => save("system", v)}
-          saved={savedKey === "system"}
-          {...common}
-        />
+        <>
+          <SystemSettings
+            initial={s.system}
+            onSave={(v) => save("system", v)}
+            saved={savedKey === "system"}
+            effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
+            {...common}
+          />
+          <div className="mb-6 text-sm">
+            <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
+              View recent settings changes
+            </Link>
+          </div>
+        </>
       );
     case "privacy":
       return (

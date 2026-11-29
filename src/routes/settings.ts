@@ -11,12 +11,13 @@ import {
   isSettingsKey,
   mergeStoredSettings,
   parseSettingsValue,
+  effectiveArchiveRetentionDays,
   type SettingsKey,
   type BotSettings,
 } from "../lib/settings";
 import { importUaRules } from "../../shared/bot-ua";
 import { refreshRuntimeSettings } from "../lib/runtime-settings";
-import { listSettingsAudit, writeSettingsAudit } from "../lib/settings-audit";
+import { listSettingsAudit, writeSettingsAudit, AUDIT_VIEW_LIMIT, toAuditView } from "../lib/settings-audit";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
@@ -44,6 +45,13 @@ settings.get("/", async (c) => {
       ok: true,
       keys: SETTINGS_KEYS,
       settings: mergeStoredSettings(rows),
+      // #499 D08：只读 effective 元数据——Archive 打开时实际生效的逐字段保留值
+      // （与 src/routes/archive.ts 共用解释 helper；显示默认/草稿≠运行值时可正确披露）。
+      settingsEffective: {
+        system: {
+          archiveRetentionDays: effectiveArchiveRetentionDays(rows.find((row) => row.key === "system")?.value),
+        },
+      },
       botSettingsRevision: await botSettingsRevision(rows.find((row) => row.key === "bots")?.value ?? null),
       // 管理端回传地址由前端用当前 origin 拼接；key 只给已鉴权的管理员。
       postback: { path: "/api/postback", key: c.env.POSTBACK_KEY ?? "", method: "POST" },
@@ -57,6 +65,20 @@ settings.get("/audit", async (c) => {
   // 审计含操作者与设置全文；与 GET / 同策略禁止缓存。
   c.header("Cache-Control", "no-store");
   try {
+    if (c.req.query("projection") === "view") {
+      // #613：view 在 SQL 读取前封顶 25（不先读 200 再 slice）；非 view 契约保持原样。
+      const requested = Number(c.req.query("limit"));
+      const cappedViewLimit = String(
+        Number.isInteger(requested) && requested > 0 ? Math.min(requested, AUDIT_VIEW_LIMIT) : AUDIT_VIEW_LIMIT,
+      );
+      const rows = await listSettingsAudit(c.env, cappedViewLimit);
+      return c.json({
+        ok: true,
+        projection: "view",
+        limit: AUDIT_VIEW_LIMIT,
+        rows: rows.map(toAuditView),
+      });
+    }
     const rows = await listSettingsAudit(c.env, c.req.query("limit"));
     return c.json({ ok: true, rows });
   } catch (e: any) {

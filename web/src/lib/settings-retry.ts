@@ -11,7 +11,7 @@ export const MAX_RETRIES = 3;
 export const RETRY_BASE_DELAY_MS = 500;
 export const RETRY_MAX_DELAY_MS = 8_000;
 
-class SettingsResponseError extends Error {
+export class SettingsResponseError extends Error {
   constructor(path: string) {
     super(`设置响应格式无效（${path}）。请点击重试。`);
     this.name = "SettingsResponseError";
@@ -22,6 +22,8 @@ const settingsResponseSchema = z.object({
   ok: z.literal(true),
   keys: z.array(z.string()),
   postback: z.object({ path: z.string(), key: z.string(), method: z.string() }),
+  // #499 D08：只读 effective 元数据（可选，兼容旧后端）。
+  settingsEffective: z.object({ system: z.object({ archiveRetentionDays: z.number().nullable() }) }).optional(),
   settings: z.object({
     main: z.object({
       landingPath: z.string(),

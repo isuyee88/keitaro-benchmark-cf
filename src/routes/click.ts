@@ -1417,16 +1417,20 @@ export async function executeClick(
         privacy: runtime.privacy.allowCollectingData,
         collectClicks: selectedFlow.collectClicks !== false,
         dimensions,
-        captureGeneration:
-          (
-            await readTrustedCapture(env, {
-              campaignId: version.campaignId,
-              flowId: version.flowId,
-              schemaRevision: version.schemaRevision,
-            })
-          )?.generation ?? null,
+        // #530 ordinal11：dry-run 不读取 capture generation（本地 authority 探针也算读取，须为 0）。
+        captureGeneration: options.dryRun
+          ? null
+          : ((
+              await readTrustedCapture(env, {
+                campaignId: version.campaignId,
+                flowId: version.flowId,
+                schemaRevision: version.schemaRevision,
+              })
+            )?.generation ?? null),
         binding: targetBinding,
         defer,
+        // #530 ordinal11：V1/V2 独立交付上下文携带 dryRun，守卫 DO 归因与 progression 观察。
+        dryRun: options.dryRun ?? false,
       };
       const prepared:
         { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
@@ -1588,6 +1592,7 @@ export async function executeClick(
       { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
       directToken,
       defer,
+      options.dryRun,
     );
     // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
     const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
@@ -1825,6 +1830,7 @@ export async function executeClick(
     },
     clickToken,
     defer,
+    options.dryRun,
   );
   mark("post-token-sign");
   // Validate the actual post-capacity delivery before recording a successful target or ct cookie.

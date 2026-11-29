@@ -44,6 +44,8 @@ interface DeliveryContext {
   binding?: DeliveryTargetBinding;
   /** Off-response scheduling for best-effort writes (attribution persistence). */
   defer?: DeferTask;
+  /** #530 ordinal11：dry-run 传播——守卫归因 DO（经共享 prepareRuntimeOfferResponse）与 progression 观察。 */
+  dryRun?: boolean;
 }
 export interface DeliveryEntryInput extends DeliveryContext {
   version: FlowDeliveryVersion;
@@ -408,6 +410,8 @@ function observeLanding(
   enabled: boolean,
   nowMs: number,
 ): void {
+  // #530 ordinal11：dry-run 不写 progression 观察（即使 caller 提供了 generation）。
+  if (input.dryRun) return;
   const generation = input.captureGeneration;
   if (
     !enabled ||

@@ -1,9 +1,10 @@
 // settings.test.ts —— M6.4 设置读写：默认值、保存/合并、校验、未知 key、鉴权。
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { geoProfilesSchema } from "../lib/settings";
+import * as settingsAuditLib from "../lib/settings-audit";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -298,5 +299,144 @@ describe("#142 geo profiles 预置（批次 2 PR-1）", () => {
       expect(ids).toContain(id);
     // 值域与 country 过滤器（cf.country ISO2 全等匹配）一致。
     for (const item of items) for (const c of item.countries) expect(c).toMatch(/^[A-Z]{2}$/);
+  });
+});
+
+describe("#499 D08 shown60 负控（存量 system 页部分非法）", () => {
+  it("GET /settings 对部分非法页回落整页默认：UI 显示 archiveRetentionDays=60", async () => {
+    await DB.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
+      .bind(JSON.stringify({ archiveRetentionDays: 1, reportDisplay: "bogus" }))
+      .run();
+    const body = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(body.settings.system.archiveRetentionDays).toBe(60);
+    expect(body.settings.system.reportDisplay).toBe("tree");
+  });
+
+  it("GET /settings 的 effective 元数据披露实际生效值（1 vs 显示 60）", async () => {
+    await DB.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
+      .bind(JSON.stringify({ archiveRetentionDays: 1, reportDisplay: "bogus" }))
+      .run();
+    const body = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(body.settings.system.archiveRetentionDays).toBe(60);
+    expect(body.settingsEffective.system.archiveRetentionDays).toBe(1);
+  });
+
+  it("effective 元数据：缺行回默认 60；非法字段 → null（禁用清理）；0 → 0", async () => {
+    const missing = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(missing.settingsEffective.system.archiveRetentionDays).toBe(60);
+
+    await DB.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
+      .bind(JSON.stringify({ archiveRetentionDays: "30" }))
+      .run();
+    const invalid = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(invalid.settings.system.archiveRetentionDays).toBe(60);
+    expect(invalid.settingsEffective.system.archiveRetentionDays).toBeNull();
+
+    await DB.prepare("UPDATE app_settings SET value=? WHERE key='system'")
+      .bind(JSON.stringify({ archiveRetentionDays: 0 }))
+      .run();
+    const zero = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(zero.settingsEffective.system.archiveRetentionDays).toBe(0);
+  });
+});
+
+describe("#613 设置审计 view 投影（最近 25 条、脱敏、权限）", () => {
+  async function auditView(limit?: number) {
+    return call("GET", `/api/admin/settings/audit?projection=view${limit ? `&limit=${limit}` : ""}`);
+  }
+  async function insertAuditRow(key: string, before: string | null, after: string, changedAt?: string) {
+    await DB.prepare(
+      "INSERT INTO settings_audit (settings_key, actor, before_json, after_json, changed_at) VALUES (?,?,?,?,?)",
+    )
+      .bind(key, "admin", before, after, changedAt ?? new Date().toISOString())
+      .run();
+  }
+
+  it("view 返回首存/字段名差集、最新优先且不含原始值", async () => {
+    await call("PUT", "/api/admin/settings/main", { currency: "EUR" });
+    await call("PUT", "/api/admin/settings/main", { currency: "GBP" });
+    const res = await auditView();
+    expect(res.status).toBe(200);
+    const rows = ((await await res.json()) as any).rows as any[];
+    expect(rows.length).toBe(2);
+    expect(rows[0]).toMatchObject({ key: "main", actor: "admin", firstSave: false, changedFields: ["currency"] });
+    expect(rows[1]).toMatchObject({ key: "main", actor: "admin", firstSave: true });
+    expect(rows[1].changedFields).toContain("currency");
+    // 脱敏：值不进入响应（任何原始值出现 0 次）。
+    const text = JSON.stringify(rows);
+    expect(text).not.toContain("EUR");
+    expect(text).not.toContain("GBP");
+    expect(rows[0]).not.toHaveProperty("before");
+    expect(rows[0]).not.toHaveProperty("after");
+  });
+
+  it("view 服务端封顶 25 条；非 view 保持原 limit 兼容", async () => {
+    for (let i = 0; i < 30; i++) insertAuditRow("postback", null, JSON.stringify({ aliases: {} }));
+    const view = (await (await auditView(30)).json()) as any;
+    expect(view.rows).toHaveLength(25);
+    expect(view.limit).toBe(25);
+    const raw = (await (await call("GET", "/api/admin/settings/audit?limit=30")).json()) as any;
+    expect(raw.rows).toHaveLength(30);
+    expect(raw.rows[0]).toHaveProperty("before");
+    expect(raw.rows[0]).toHaveProperty("after");
+  });
+
+  it("view 白名单：任意/敏感顶层键不进 changedFields，原始快照不泄露", async () => {
+    await insertAuditRow(
+      "postback",
+      null,
+      JSON.stringify({ aliases: { subid: ["trackID"] }, key: "LEAK", __secret__: "hunter2" }),
+    );
+    const rows = ((await (await auditView()).json()) as any).rows as any[];
+    expect(rows[0].changedFields).toEqual(["aliases"]);
+    const text = JSON.stringify(rows);
+    expect(text).not.toContain("LEAK");
+    expect(text).not.toContain("hunter2");
+  });
+
+  it("权限：无 token 401；member 无 settings 权限 403；member settings:read 200", async () => {
+    const noToken = await app.request("/api/admin/settings/audit?projection=view", {}, env());
+    expect(noToken.status).toBe(401);
+
+    const memberNone = await signJwt("member", SECRET, Date.now(), { role: "member", permissions: {} });
+    const res403 = await app.request(
+      "/api/admin/settings/audit?projection=view",
+      { headers: { authorization: `Bearer ${memberNone.token}` } },
+      env(),
+    );
+    expect(res403.status).toBe(403);
+
+    const memberRead = await signJwt("member", SECRET, Date.now(), {
+      role: "member",
+      permissions: { settings: ["read"] },
+    });
+    const res200 = await app.request(
+      "/api/admin/settings/audit?projection=view",
+      { headers: { authorization: `Bearer ${memberRead.token}` } },
+      env(),
+    );
+    expect(res200.status).toBe(200);
+  });
+
+  it("未知历史 settings_key：固定 unknown + 空 diff，不回显任意键", async () => {
+    await insertAuditRow("legacy_garbage_section", null, JSON.stringify({ weird: "x", __secret__: "hunter2" }));
+    const rows = ((await (await auditView()).json()) as any).rows as any[];
+    expect(rows[0].key).toBe("unknown");
+    expect(rows[0].changedFields).toEqual([]);
+    const text = JSON.stringify(rows);
+    expect(text).not.toContain("legacy_garbage_section");
+    expect(text).not.toContain("hunter2");
+  });
+
+  it("view 在 SQL 读取前封顶 25（listSettingsAudit 收到的 limit 为 25）", async () => {
+    const spy = vi.spyOn(settingsAuditLib, "listSettingsAudit");
+    try {
+      for (let i = 0; i < 30; i++) insertAuditRow("postback", null, JSON.stringify({ aliases: {} }));
+      const view = (await (await auditView(30)).json()) as any;
+      expect(spy).toHaveBeenLastCalledWith(expect.anything(), "25");
+      expect(view.rows).toHaveLength(25);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

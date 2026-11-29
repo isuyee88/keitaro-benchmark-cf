@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings";
 import {
   ENTITY_NAMES,
   type EntityName,
@@ -27,7 +28,6 @@ const ROUTING_ENTITIES = ["campaigns", "flows", "offers", "landings", "networks"
 
 export const archive = new Hono<{ Bindings: Env }>();
 
-const DEFAULT_RETENTION_DAYS = 60;
 // 自愈逐批上限：KV GET/PUT 都计入 subrequest，单次打开最多处理 100 条，避免撞 1000 上限。
 const SELF_HEAL_LIMIT = 100;
 
@@ -36,19 +36,9 @@ async function retentionDays(env: Env): Promise<number | null> {
     const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
     const rows = res.results ?? [];
     const row = rows.find((r) => r.key === "system");
-    if (!row) return DEFAULT_RETENTION_DAYS;
-    try {
-      const parsed = JSON.parse(row.value) as unknown;
-      // 结构非法（null / 数组 / 缺字段）与解析失败同样 fail-closed：
-      // 宁可跳过自动清理，也不按默认 60 天误删用户归档。
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-      const days = (parsed as { archiveRetentionDays?: unknown }).archiveRetentionDays;
-      if (typeof days === "number" && Number.isInteger(days) && days >= 0) return days;
-      return null;
-    } catch {
-      // System 行损坏：宁可跳过自动清理，也不按默认 60 天误删用户归档。
-      return null;
-    }
+    // 缺行回默认；坏 JSON/结构非法/字段非法 → null（fail-closed 跳过自动清理，
+    // 绝不按默认 60 天误删用户归档）。解释逻辑与 Settings 的 effective 元数据共用（src/lib/settings.ts）。
+    return row ? effectiveArchiveRetentionDays(row.value) : DEFAULT_ARCHIVE_RETENTION_DAYS;
   } catch {
     return null;
   }
