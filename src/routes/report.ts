@@ -266,7 +266,15 @@ report.get("/over", async (c) => {
       if (known.startsWith("more than 20000 matching entities") || known.startsWith("report exceeds 20000 groups")) {
         return c.json({ ok: false, error: known }, 502);
       }
-      return c.json({ ok: false, ...safeQueryError(c) }, 502);
+      const failure = safeQueryError(c);
+      return c.json(
+        {
+          ok: false,
+          ...failure,
+          ...(scopeName === "sources" ? { error: known } : {}),
+        },
+        502,
+      );
     }
   }
   // 可选 until_iso（#53 共用上界）：设了上界走左闭右开 range 分支（只查 AE，不切换数据源）；

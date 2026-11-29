@@ -295,7 +295,7 @@ describe("#46-C20 未知 workbench 异常→safeQueryError", () => {
     expect(res.status).toBe(502);
     const body = (await res.json()) as any;
     expect(body.code).toBe("query_failed");
-    expect(body.error).toBe("query failed");
+    expect(body.error).toBe("workbench metrics unavailable; retry");
     expect(typeof body.request_id).toBe("string");
     expect(JSON.stringify(body)).not.toContain("boom secret");
   });
@@ -397,7 +397,7 @@ it.each([
   expect(body).toMatchObject({
     ok: false,
     code: "query_failed",
-    error: "query failed",
+    error: scope === "sources" ? "workbench metrics unavailable; retry" : "query failed",
     request_id: expect.stringMatching(/.+/),
   });
   expect(JSON.stringify(body)).not.toContain(detail);
