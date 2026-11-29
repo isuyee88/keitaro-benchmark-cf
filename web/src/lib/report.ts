@@ -121,7 +121,7 @@ export interface ReportQueryOptions {
   /** Exact dimension filters applied to both click and conversion populations. */
   filters?: ReportFilters;
   /** Restrict a Sources dimension report to the current visible object list. */
-  entityScope?: "sources";
+  entityScope?: string;
   entityFilter?: EntityReportFilter;
 }
 
@@ -194,14 +194,14 @@ export async function fetchDimensionReport(
     metrics: opts.metrics ? "1" : undefined,
     until_iso: opts.untilIso,
     entity_scope: opts.entityScope,
-    fresh: opts.entityScope === "sources" && isFreshReadWindow() ? "1" : undefined,
+    fresh: Boolean(opts.entityScope) && isFreshReadWindow() ? "1" : undefined,
     q: opts.entityFilter?.search?.trim() || undefined,
     state: opts.entityFilter?.state,
     group: opts.entityFilter?.group,
     source: opts.entityFilter?.source,
     network: opts.entityFilter?.network,
   });
-  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
+  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
 }
 
@@ -240,7 +240,7 @@ export async function fetchTimeSeriesReportPage(
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
     if (value) qs.set(`filter_${dim}`, value);
   }
-  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`);
+  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
   const conversionMetricsAvailable =
     data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([], opts.filters));
   const rows = (data.rows ?? [])

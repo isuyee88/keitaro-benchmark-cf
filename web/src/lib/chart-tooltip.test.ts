@@ -4,7 +4,7 @@ import { Line, LineChart, Tooltip } from "recharts";
 
 import DashboardChart from "../components/DashboardChart";
 import { setDisplayCurrency } from "./display-currency";
-import { formatChartTooltipValue } from "./chart-tooltip";
+import { formatChartTooltipValue, REPORT_COST_PRECISION } from "./chart-tooltip";
 import type { TimeSeriesPoint } from "./report";
 
 vi.mock("./chart-palette", async (importOriginal) => ({
@@ -206,5 +206,49 @@ describe("DashboardChart business-value tooltips", () => {
       expect(result.display(index, "prev_revenue")).toBe("—");
     }
     expect(result.display(2, "clicks")).toBe("4");
+  });
+
+  it("#498/A07：共用成本精度常量，tooltip 保留非零小额（0.0042 不再显示为 $0.00）", () => {
+    expect(REPORT_COST_PRECISION).toBe(4);
+    expect(formatChartTooltipValue("cost", { cost: 0.0042 })).toBe("$0.0042");
+    expect(formatChartTooltipValue("cost", { cost: -0.0042 })).toBe("$-0.0042");
+    expect(formatChartTooltipValue("cost", { cost: 123.45 })).toBe("$123.4500");
+    expect(formatChartTooltipValue("cost", { cost: 0 })).toBe("$0.0000");
+  });
+
+  it("#498：Trends 可选 seriesLabels 覆盖图例口径（all），Dashboard 默认保持 confirmed", () => {
+    const plain = chart({ bucket: "day", points: [point("2026-11-11", { revenue: 1, profit: 1, roi: 1 })] });
+    expect(plain.lines.find((line) => line.props.dataKey === "revenue")?.props.name).toBe("Revenue (confirmed)");
+    expect(plain.lines.find((line) => line.props.dataKey === "profit")?.props.name).toBe("Profit/Loss (confirmed)");
+    expect(plain.lines.find((line) => line.props.dataKey === "roi")?.props.name).toBe("ROI (confirmed)");
+
+    const trends = chart({
+      bucket: "day",
+      points: [point("2026-11-11", { revenue: 1, profit: 1, roi: 1 })],
+      seriesLabels: { revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" },
+    });
+    expect(trends.lines.find((line) => line.props.dataKey === "revenue")?.props.name).toBe("Revenue");
+    expect(trends.lines.find((line) => line.props.dataKey === "profit")?.props.name).toBe("Profit/Loss (all)");
+    expect(trends.lines.find((line) => line.props.dataKey === "roi")?.props.name).toBe("ROI (all)");
+  });
+
+  it("#498：取色按原始指标索引（同指标当前/对比同色、不同指标不同色），label 覆盖不破坏取色", () => {
+    const result = chart({
+      bucket: "day",
+      points: [point("2026-11-11", { clicks: 3, uniques: 1, conversions: 1, cost: 2, revenue: 1, profit: 1, roi: 1 })],
+      comparePoints: [point("2026-11-10", { revenue: 9, profit: 2, roi: 1, clicks: 30 })],
+    });
+    const lines = result.lines;
+    // 前 7 条为当前业务曲线（CR 轴序列附加在末尾），各自必须取到调色板字面色（E10 曾全部 #3182bd）。
+    const currentColors = lines.slice(0, 7).map((line) => line.props.stroke as string);
+    for (const color of currentColors) expect(color).toMatch(/^#/);
+    expect(new Set(currentColors).size).toBe(7);
+    const metricColor = (key: string) => lines.find((l) => l.props.dataKey === key)!.props.stroke as string;
+    expect(metricColor("revenue")).not.toBe(metricColor("profit"));
+    expect(metricColor("clicks")).not.toBe(metricColor("revenue"));
+    // 对比序列与当前同指标同色（虚线由 strokeDasharray/strokeOpacity 区分），前缀保留 label 覆盖语义。
+    const prevRevenue = lines.find((l) => l.props.dataKey === "prev_revenue")!;
+    expect(prevRevenue.props.stroke).toBe(metricColor("revenue"));
+    expect(prevRevenue.props.name).toBe("Comparison · Revenue (confirmed)");
   });
 });

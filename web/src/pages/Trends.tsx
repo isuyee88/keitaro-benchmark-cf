@@ -33,6 +33,7 @@ import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 // #141：分组粒度与筛选入 URL（日期键沿用 range/since/until，由本页管理）。
 import { parseTrendsQuery, trendsQueryParams, type TrendsUrlState } from "../lib/report-url-state";
+import { REPORT_COST_PRECISION } from "../lib/chart-tooltip";
 import {
   CONVERSION_METRICS_NOTICE,
   displayReportMetric,
@@ -55,7 +56,7 @@ const METRICS = [
   { key: "uniques", label: "UC (campaign)", render: (r: TimeSeriesPoint) => fmtInt(r.uniques) },
   { key: "conversions", label: "Conv.", render: (r: TimeSeriesPoint) => fmtInt(r.conversions) },
   { key: "revenue", label: "Revenue", render: (r: TimeSeriesPoint) => fmtMoney(r.revenue) },
-  { key: "cost", label: "Cost", render: (r: TimeSeriesPoint) => fmtMoney(r.cost) },
+  { key: "cost", label: "Cost", render: (r: TimeSeriesPoint) => fmtMoney(r.cost, REPORT_COST_PRECISION) },
   { key: "profit", label: "Profit/Loss (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.profit) },
   { key: "cr", label: "CR", render: (r: TimeSeriesPoint) => fmtPct(r.cr) },
   { key: "epc", label: "EPC (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.epc) },
@@ -99,7 +100,7 @@ export default function Trends() {
     return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
   }, [params]);
   const [pageSize, setPageSize] = useState(25);
-  const [page, setPage] = useState(0);
+  const [pageState, setPageState] = useState<{ signature: string; page: number }>({ signature: "", page: 0 });
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
   const columns = useTableColumnOrder(
     "trends-table",
@@ -119,6 +120,20 @@ export default function Trends() {
   const segment = SEGMENTS.find((s) => s.key.toLowerCase() === segmentKey)?.key ?? "Days";
   const conf = SEGMENTS.find((s) => s.key === segment)!;
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
+
+  // #141/C01：页码从稳定查询签名派生（内容序列化，不随 filters 对象引用/URL 规范化变化）。
+  // 同查询内合法翻页保留；粒度/日期/筛选变化、后退/前进/直达/刷新自动回首页。
+  const querySignature = `${segmentKey}|${since}|${until}|${JSON.stringify(filters)}`;
+  // #141/C01：切换实际查询时在渲染期清掉旧页（React 官方「state 随 props/签名调整」模式，非 effect → 无
+  // set-state-in-effect）；等价 URL/规范化不改变签名则保持当前页，同一查询仍可合法翻页；返回旧签名时
+  // 不再复活旧第 2 页。
+  const [prevSignature, setPrevSignature] = useState(querySignature);
+  if (prevSignature !== querySignature) {
+    setPrevSignature(querySignature);
+    setPageState({ signature: querySignature, page: 0 });
+  }
+  const page = pageState.signature === querySignature ? pageState.page : 0;
+  const changePage = (next: number) => setPageState({ signature: querySignature, page: Math.max(0, next) });
 
   // 日期键序列化：custom → since/until；预设且非默认 30d → range；默认省略。
   const applyDateParams = (target: URLSearchParams, value: DateRangeValue) => {
@@ -160,12 +175,16 @@ export default function Trends() {
     isFetching,
   } = useQuery({
     queryKey: ["trends", conf.bucket, since, until, filters],
-    queryFn: () => fetchTimeSeriesReportPage(conf.bucket, since, { metrics: true, untilIso: until, filters }),
+    queryFn: ({ signal }) =>
+      fetchTimeSeriesReportPage(conf.bucket, since, { metrics: true, untilIso: until, filters, signal }),
     retry: false,
   });
 
   const data = report?.rows ?? [];
-  const pageRows = data.slice(page * pageSize, (page + 1) * pageSize);
+  // #141/C01：页码按真实行数收敛（safePage），非零结果 from/to 恒满足 1 ≤ from ≤ to ≤ total，0 行为 0–0。
+  const maxPageIndex = Math.max(0, Math.ceil(data.length / pageSize) - 1);
+  const safePage = Math.min(page, maxPageIndex);
+  const pageRows = data.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable = hasConversionMetrics([], filters) && report?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(METRICS, visibleKeys).map((metric) => ({
     ...metric,
@@ -176,7 +195,11 @@ export default function Trends() {
   const exportCsv = () => {
     const catalog = [
       { key: "day", label: "Day", render: (row: TimeSeriesPoint) => bucketLabel(row.bucket, conf.bucket) },
-      ...shown,
+      // #498/A07：CSV 保留原 2 位成本格式；4 位精度只用于同屏表格/tooltip 显示。
+      ...shown.map((m) => ({
+        ...m,
+        render: (row: TimeSeriesPoint) => (m.key === "cost" ? fmtMoney(row.cost) : m.render(row)),
+      })),
     ];
     const columns = orderedColumns(
       catalog,
@@ -202,8 +225,10 @@ export default function Trends() {
     <TcMantineProvider>
       <section>
         <h1 className="sr-only">Trends</h1>
-        <div className="flex items-center">
-          <div className="tc-seg" role="group" aria-label="时间粒度">
+        {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
+            内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label="时间粒度">
             {SEGMENTS.map((s) => (
               <button
                 key={s.key}
@@ -212,14 +237,14 @@ export default function Trends() {
                 onClick={() => {
                   // #141：粒度入 URL（push），后退可回到上一粒度。
                   updateQuery({ segmentKey: s.key.toLowerCase() });
-                  setPage(0);
+                  changePage(0);
                 }}
               >
                 {s.key}
               </button>
             ))}
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <div className="relative">
               <button
                 type="button"
@@ -277,7 +302,7 @@ export default function Trends() {
             onApply={(rules) => {
               // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
               updateQuery({ filters: reportRulesToFilters(rules) });
-              setPage(0);
+              changePage(0);
               setFiltersOpen(false);
             }}
           />
@@ -298,6 +323,8 @@ export default function Trends() {
             bucket={conf.bucket}
             height={250}
             conversionsAvailable={conversionsAvailable}
+            // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
+            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
           />
         </div>
 
@@ -334,17 +361,17 @@ export default function Trends() {
           pageSize={pageSize}
           onPageSize={(n) => {
             setPageSize(n);
-            setPage(0);
+            changePage(0);
           }}
-          from={data.length === 0 ? 0 : page * pageSize + 1}
-          to={Math.min(data.length, (page + 1) * pageSize)}
+          from={data.length === 0 ? 0 : safePage * pageSize + 1}
+          to={Math.min(data.length, (safePage + 1) * pageSize)}
           total={data.length}
-          hasPrev={page > 0}
-          hasNext={(page + 1) * pageSize < data.length}
-          onPrev={() => setPage((p) => Math.max(0, p - 1))}
-          onNext={() => setPage((p) => p + 1)}
-          page={page + 1}
-          onPage={(next) => setPage(next - 1)}
+          hasPrev={safePage > 0}
+          hasNext={(safePage + 1) * pageSize < data.length}
+          onPrev={() => changePage(page - 1)}
+          onNext={() => changePage(page + 1)}
+          page={safePage + 1}
+          onPage={(next) => changePage(next - 1)}
           onExport={exportCsv}
           exportDisabled={data.length === 0}
         />

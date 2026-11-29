@@ -1,5 +1,11 @@
 import { fmtMoney, fmtPct } from "./report";
 
+/**
+ * 同屏成本精度（A07/#498）：Trends 表格与图表 tooltip 共用同一小数位，
+ * 保留 0.0042 这类小额非零 Cost 不显示成 $0.00；Dashboard KPI 保持原精度不受影响。
+ */
+export const REPORT_COST_PRECISION = 4;
+
 /** Invalid/missing samples remain unavailable in the tooltip and zero in the plot. */
 export function finiteChartValue(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -11,7 +17,7 @@ export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Reco
   const value = finiteChartValue(values?.[dataKey]);
   if (value === null) return "—";
   const metric = dataKey.startsWith("prev_") ? dataKey.slice(5) : dataKey;
-  if (metric === "cost") return fmtMoney(value, 4);
+  if (metric === "cost") return fmtMoney(value, REPORT_COST_PRECISION);
   if (metric === "revenue" || metric === "profit") return fmtMoney(value);
   if (metric === "roi" || metric === "cr") return fmtPct(value);
   // Sampling can produce fractional count estimates; fmtInt would discard those values.

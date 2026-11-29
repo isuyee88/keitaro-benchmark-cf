@@ -20,6 +20,7 @@ import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 import { parseLogSearch } from "../lib/log-search";
+import { safeQueryError } from "../lib/query-error";
 
 export const conversions = new Hono<{ Bindings: Env }>();
 
@@ -267,7 +268,7 @@ conversions.get("/", async (c) => {
       next_before: hasMore ? (tail?.createdAt ?? null) : null,
       next_before_id: hasMore ? (tail?.id ?? null) : null,
     });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
