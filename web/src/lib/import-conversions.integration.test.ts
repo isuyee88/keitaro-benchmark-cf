@@ -164,7 +164,7 @@ async function makeImportDb() {
     );
   const send: (rows: ImportInput[]) => Promise<any> = async (rows) => {
     const result = await importConversions(db, rows, false);
-    return { dryRun: false, ...result };
+    return result;
   };
   return { db, send };
 }
