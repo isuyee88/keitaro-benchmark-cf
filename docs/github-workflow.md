@@ -33,7 +33,7 @@
 | `M6.5 清零与验收` | PA-3 视觉基线、PA-7 六态、PA-10 用户任务、PA-11 独立评审 | `docs/m6-ui-parity-brief.md` §11；PA-11 `APPROVED` + PA-10 10/10 |
 | `Backlog` | 不阻断 M6.5 的后续能力与债务 | 由用户按价值重排 |
 
-GitHub Issue 记录里程碑归属、open/closed 和交接状态，是唯一事实源；Project 仅为视图。2026-11-29 协调器创建并回读 claimed、ready-for-review、ready-for-release、blocked；needs-verification、partial 保留。五个主状态互斥，partial 是可并存的范围标记；转移条件和负责方见[三角色规程](three-role-workflow.md#issue-状态与恢复)。每两小时的评审 heartbeat 只读扫描并提供建议，不自动写标签、部署或关票。
+GitHub Issue 记录里程碑归属、open/closed 和交接状态，是唯一事实源；Project 仅为视图。2026-11-29 协调器创建并回读 claimed、ready-for-review、ready-for-release、blocked；needs-verification、partial 保留。五个主状态互斥，partial 是可并存的范围标记；转移条件和负责方见[三角色规程](three-role-workflow.md#issue-状态与恢复)。评审 heartbeat 按[定期只读评审](three-role-workflow.md#定期只读评审)的现行安排扫描并提供建议，不自动写标签、部署或关票。
 
 ## 4. Issue 粒度与父子
 
