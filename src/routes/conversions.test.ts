@@ -599,3 +599,59 @@ describe("GET /api/admin/conversions", () => {
     }
   });
 });
+
+describe("#616 401-row import-POST recovery fixture (real route + migrated SQLite)", () => {
+  it("idempotent replay across a second-chunk gap keeps 400 facts / 4 outbox and error row 18", async () => {
+    const db = await createTestD1();
+    await db
+      .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+      .bind(
+        901,
+        "Fixture only",
+        JSON.stringify([
+          { name: "sale", value: "https://partner.example/pb?tid={conversion_id}", method: "GET", statuses: ["sale"] },
+        ]),
+      )
+      .run();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const targets = new Set([1, 201, 235, 401]);
+    const rows = Array.from({ length: 401 }, (_, i) => ({
+      conversionId: `i616-${i + 1}`,
+      clickId: `click-${i + 1}`,
+      status: "sale",
+      revenue: i === 17 ? "bad" : "11",
+      currency: "USD",
+      campaignId: targets.has(i + 1) ? "901" : "",
+    }));
+    const post = (body: unknown) =>
+      app.request(
+        "/api/admin/conversions/import",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...AUTH.headers },
+          body: JSON.stringify(body),
+        },
+        env(db),
+      );
+    try {
+      // file row 235 pre-exists before the task starts
+      expect((await (await post({ rows: [rows[234]] })).json()) as any).toMatchObject({ inserted: 1 });
+      const first = (await (await post({ rows: rows.slice(0, 200) })).json()) as any;
+      expect(first).toMatchObject({ inserted: 199, failed: 1 });
+      expect(first.errors[0]).toMatchObject({ row: 18, conversionId: "i616-18" });
+      // second chunk commits; an idempotent replay (write-before-fault recovery) must not duplicate
+      const second = (await (await post({ rows: rows.slice(200, 400) })).json()) as any;
+      expect(second).toMatchObject({ inserted: 199, skipped: 1 });
+      const replay = (await (await post({ rows: rows.slice(200, 400) })).json()) as any;
+      expect(replay).toMatchObject({ inserted: 0, skipped: 200 });
+      expect((await (await post({ rows: rows.slice(400) })).json()) as any).toMatchObject({ inserted: 1, skipped: 0 });
+      expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get().n).toBe(400);
+      expect(db.raw.prepare("SELECT COUNT(*) AS n FROM postback_outbox").get().n).toBe(4);
+      expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions WHERE conversion_id = ?").get("i616-18").n).toBe(0);
+    } finally {
+      db.close();
+      vi.unstubAllGlobals();
+    }
+  });
+});
