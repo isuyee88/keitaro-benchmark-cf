@@ -32,9 +32,11 @@ async function mockTrends(page: Page) {
   await mockBrandingApi(page);
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
   await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
+  const requests: string[] = [];
   await page.route("**/api/report/over**", (route) => {
     const url = new URL(route.request().url());
     if (!url.searchParams.has("bucket")) return route.fulfill({ json: { ok: true, rows: [] } });
+    requests.push(url.search);
     const since = Date.parse(url.searchParams.get("since_iso") ?? "");
     const until = Date.parse(url.searchParams.get("until_iso") ?? "");
     const spanDays = Number.isFinite(since) && Number.isFinite(until) && until > since ? (until - since) / DAY_MS : 30;
@@ -47,6 +49,7 @@ async function mockTrends(page: Page) {
       },
     });
   });
+  return { requests };
 }
 
 /** 以横轴桶位计算位置，在图形网格内触发 tooltip。 */
@@ -143,5 +146,35 @@ test("#141/C01 Trends：日期变更回首页，后退恢复原查询首页，�
   // 等价 URL 正控：重新加载同 URL 等价跳转（此处后退后仅做规范化 replace，签名不变）→ 第 2 页保持。
   // （页面整页 goto 会重挂载组件，属全新会话，不作为等价 URL 场景。）
   await pager.getByRole("button", { name: "2", exact: true }).click();
+  await expect(pager).toContainText("26 - 50 of 60");
+});
+
+test("#141/E13；等价筛选键序 URL 规范化（Trends）不重置已翻页码、不发新请求", async ({ page }) => {
+  const { requests } = await mockTrends(page);
+  const canonical = "/reports/trends?since=2026-07-01&until=2026-10-31&filter_country=US&filter_browser=Safari";
+  await page.goto(canonical);
+  const pager = page.locator('[data-mantine-pager="offset"]');
+  await expect(pager).toContainText("1 - 25 of 60");
+  await pager.getByRole("button", { name: "2", exact: true }).click();
+  await expect(pager).toContainText("26 - 50 of 60");
+
+  // router 收到相同过滤值但不同键序（browser→country），随后 canonical 规范化回原序
+  const settled = new URL(page.url());
+  const incoming = new URL(settled.href);
+  incoming.searchParams.delete("filter_country");
+  incoming.searchParams.delete("filter_browser");
+  incoming.searchParams.append("filter_browser", "Safari");
+  incoming.searchParams.append("filter_country", "US");
+  const beforeRequests = requests.length;
+  await page.evaluate((url) => {
+    history.pushState({ ...history.state, idx: (history.state?.idx ?? 0) + 1 }, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  }, incoming.href);
+  // canonical 规范化后 URL 回到 country&browser 原序
+  await expect
+    .poll(() => new URL(page.url()).searchParams.toString(), { timeout: 4000 })
+    .toContain("filter_country=US&filter_browser=Safari");
+  // 等价查询：请求数不变，页码保持第 2 页（旧缺陷掉回 1 - 25 of 60）
+  expect(requests).toHaveLength(beforeRequests);
   await expect(pager).toContainText("26 - 50 of 60");
 });

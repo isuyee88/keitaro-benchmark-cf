@@ -122,8 +122,10 @@ export default function Trends() {
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
 
   // #141/C01：页码从稳定查询签名派生（内容序列化，不随 filters 对象引用/URL 规范化变化）。
-  // 同查询内合法翻页保留；粒度/日期/筛选变化、后退/前进/直达/刷新自动回首页。
-  const querySignature = `${segmentKey}|${since}|${until}|${JSON.stringify(filters)}`;
+  // #141/E12/E13：筛选键序不影响查询语义——按名排序后再序列化；等价键序 URL（back/forward/规范化）
+  // 不构成新签名、第 2 页保持；真实日期/粒度/筛选值变化仍生成新签名并回首页。
+  const stableFilters = Object.fromEntries(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)));
+  const querySignature = `${segmentKey}|${since}|${until}|${JSON.stringify(stableFilters)}`;
   // #141/C01：切换实际查询时在渲染期清掉旧页（React 官方「state 随 props/签名调整」模式，非 effect → 无
   // set-state-in-effect）；等价 URL/规范化不改变签名则保持当前页，同一查询仍可合法翻页；返回旧签名时
   // 不再复活旧第 2 页。
