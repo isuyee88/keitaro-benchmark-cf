@@ -60,6 +60,47 @@ describe("parseCampaignListState", () => {
     expect(out.get("dns")).toBe("cloudflare");
   });
 
+  it("#539 clamps a URL page so offset = page * size never exceeds the server budget", () => {
+    // offset ≤ 100000：size=25 → 最大合法 0-based page 4000（offset 100000）。
+    expect(parse("page=4000&size=25").page).toBe(4000);
+    expect(parse("page=4001&size=25").page).toBe(4000);
+    expect(parse("page=99999999&size=25").page).toBe(4000);
+    // size=1000 → 最大合法 0-based page 100。
+    expect(parse("page=100&size=1000").page).toBe(100);
+    expect(parse("page=101&size=1000").page).toBe(100);
+    // 非整数/负数仍按既有规则回退 0（预算逻辑只约束合法整数）。
+    expect(parse("page=2.5&size=25").page).toBe(0);
+    expect(parse("page=-3&size=25").page).toBe(0);
+  });
+
+  it("#539 clamps by the actual implicit default size (Offers/Landings 250), not the fallback 25", () => {
+    // #539 评审：缺 size 时 Offers/Landings 实际请求 size=250，parser 预算 clamp 必须与真实 size 同源。
+    // size=250 → 最大合法 0-based page 400（offset 100000）；?page=401 不得按 25 放行到 offset 100250。
+    const parse250 = (query: string) =>
+      parseCampaignListState(new URLSearchParams(query), { sorts, sizes, states, defaultPageSize: 250 });
+    expect(parse250("page=401").size).toBe(250);
+    expect(parse250("page=401").page).toBe(400);
+    expect(parse250("page=400").page).toBe(400);
+    expect(parse250("page=99999999").page).toBe(400);
+    expect(parse250("page=2.5").page).toBe(0);
+  });
+
+  it("#539 explicit size still wins as the clamp basis", () => {
+    const parse250 = (query: string) =>
+      parseCampaignListState(new URLSearchParams(query), { sorts, sizes, states, defaultPageSize: 250 });
+    expect(parse250("page=401&size=25").size).toBe(25);
+    expect(parse250("page=401&size=25").page).toBe(401);
+    expect(parse250("page=4000&size=25").page).toBe(4000);
+    expect(parse250("page=400&size=250").page).toBe(400);
+    expect(parse250("page=401&size=250").page).toBe(400);
+  });
+
+  it("#539 default 25 behaviour is unchanged when no default size is given", () => {
+    expect(parse("page=401").size).toBe(25);
+    expect(parse("page=401").page).toBe(401);
+    expect(parse("page=4000").page).toBe(4000);
+  });
+
   it("keeps a valid custom range pair and drops a partial/invalid pair", () => {
     const ok = parse("since=2026-11-02&until=2026-11-05");
     expect(ok.since).toBe("2026-11-02");

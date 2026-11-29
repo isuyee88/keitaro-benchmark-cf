@@ -78,6 +78,7 @@ import {
 } from "../lib/flow-display";
 import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { canRead, canWrite, sessionIdentity, useMe } from "../lib/use-me";
 import { POSTBACK_STATUSES, readSourcePostbackScope } from "../../../shared/postback-statuses";
 import { useHelp } from "../components/HelpPanel";
 import HelpTip from "../components/HelpTip";
@@ -1241,18 +1242,21 @@ function SingleLeaveBlocker() {
  * 同一个组件既渲染 `flows/:id` 深链，也渲染 Campaign 页里的 `?flow=<id>` 覆盖层。
  * 覆盖层归属的是 Campaign 路由，`useParams()` 拿到的是 campaign id，因此显式传 Flow id。
  */
-export default function EntityEditor({
-  name,
-  recordId,
-  returnTo,
-  embedded,
-}: {
+interface EntityEditorProps {
   name: EntityName;
   recordId?: string;
   returnTo?: string;
-  /** D1：Campaign 页内嵌渲染的 Flow 编辑器——不注册 useBlocker/确认，离开守卫由顶层实例组合承载。 */
+  /** Campaign 页内嵌的 Flow 编辑器不单独注册离开守卫。 */
   embedded?: boolean;
-}) {
+}
+
+export default function EntityEditor(props: EntityEditorProps) {
+  // 路由变化时重新取当前身份；换账号后整棵 Offer 表单重建，丢弃上一身份的草稿与加载基线。
+  useLocation();
+  return <EntityEditorBody key={props.name === "offers" ? sessionIdentity() : "entity"} {...props} />;
+}
+
+function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorProps) {
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -1273,11 +1277,23 @@ export default function EntityEditor({
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const { me: sessionMe, loaded: meLoaded } = useMe();
+  // #614-C21：Offer 直达编辑器（/offers/new、/offers/<id>）读写边界——详情/表单仅当前会话可读时渲染，
+  // 身份键隔离实体缓存（同文档切换 A→B 不显示 A 快照，晚回执不窜）；写入口 offers:write、fail-closed；
+  // 提交时另核当前身份，拒绝用旧授权结论配上新凭据。仅 offers，Campaign/Flow 行为不变。
+  const offersReadable = name !== "offers" || (meLoaded && canRead(sessionMe, "offers"));
+  const offersWritable = name !== "offers" || (meLoaded && canWrite(sessionMe, "offers"));
+  const offersBlocked = name === "offers" && !offersWritable;
+  const offersIdentity = name === "offers" ? sessionIdentity() : undefined;
 
   const q = useQuery({
-    queryKey: ["entity", name, id],
-    queryFn: () => getEntity(name, id!),
-    enabled: !isNew,
+    queryKey: ["entity", name, id, ...(offersIdentity ? [offersIdentity] : [])],
+    queryFn: () => {
+      if (name === "offers" && (!offersReadable || offersIdentity !== sessionIdentity()))
+        throw new Error("offers read permission required");
+      return getEntity(name, id!);
+    },
+    enabled: !isNew && offersReadable,
     retry: false,
   });
 
@@ -1656,11 +1672,14 @@ export default function EntityEditor({
 
   const save = useMutation({
     mutationFn: () => {
+      if (offersBlocked || (name === "offers" && offersIdentity !== sessionIdentity()))
+        throw new Error("offers write permission required");
       markSubmitted(formRef.current);
       if (!isNew && (!q.isSuccess || seenQData === null)) throw new Error("Load the object before saving");
       return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
     },
     onSuccess: () => {
+      if (name === "offers" && offersIdentity !== sessionIdentity()) return;
       // 成功基线 = 提交瞬间的表单/Flow 载荷（慢保存期间的新编辑保持 dirty）。
       markCleanSnapshot(submittedFormSnapshot.current);
       if (name === "flows") flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
@@ -1671,10 +1690,13 @@ export default function EntityEditor({
 
   const remove = useMutation({
     mutationFn: () => {
+      if (offersBlocked || (name === "offers" && offersIdentity !== sessionIdentity()))
+        throw new Error("offers write permission required");
       markSubmitted(formRef.current);
       return deleteEntity(name, id!);
     },
     onSuccess: () => {
+      if (name === "offers" && offersIdentity !== sessionIdentity()) return;
       markCleanSnapshot(submittedFormSnapshot.current);
       void refreshEntityCache(qc, name, [id!]);
       navigate(leaveTo);
@@ -2409,13 +2431,28 @@ export default function EntityEditor({
     </div>
   );
 
+  // #614-C21：当前会话不可读 Offer（含加载中/错误/晚回执后仍无读权）→ 不渲染旧数据/表单，只给拒绝态与退出。
+  if (name === "offers" && !offersReadable) {
+    return (
+      <section data-testid="offers-read-denied">
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+          Offers are not readable for this account.
+        </p>
+        <button type="button" className="tc-btn" onClick={close}>
+          Cancel
+        </button>
+      </section>
+    );
+  }
+
   const footer = (label: string) => (
     <div className="flex items-center gap-2 border-t border-[var(--tc-border)] px-6 py-4">
       {!isNew && (
         <button
           type="button"
           className="mr-auto text-sm text-[var(--tc-danger)]"
-          disabled={remove.isPending}
+          disabled={remove.isPending || offersBlocked}
+          title={offersBlocked ? "Offers are read-only for this account" : undefined}
           onClick={() => {
             if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
           }}
@@ -2436,7 +2473,8 @@ export default function EntityEditor({
           (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
           Boolean(editorValidationError) ||
           detailBlocked ||
-          selectorCatalogBlocked
+          selectorCatalogBlocked ||
+          offersBlocked
         }
         form={formId}
       >
@@ -2483,7 +2521,8 @@ export default function EntityEditor({
                   listsInvalid ||
                   selectorCatalogBlocked ||
                   Boolean(inboundError) ||
-                  !String(form.name ?? "").trim()
+                  !String(form.name ?? "").trim() ||
+                  offersBlocked
                 }
                 onClick={() => {
                   if (!selectorCatalogBlocked) save.mutate();
@@ -2689,7 +2728,7 @@ export default function EntityEditor({
                       <button
                         type="button"
                         className="ml-auto text-sm text-[var(--tc-danger)]"
-                        disabled={remove.isPending}
+                        disabled={remove.isPending || offersBlocked}
                         onClick={() => {
                           if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
                         }}
@@ -3400,11 +3439,15 @@ export default function EntityEditor({
                     </div>
                   )}
                   {name === "offers" && !isNew && tab === "Main" && (
-                    <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
+                    <OfferCapacityStatus
+                      offerId={id!}
+                      enabled={Number(q.data?.conversion_cap_enabled) === 1}
+                      identity={offersIdentity!}
+                    />
                   )}
                   {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
                   <fieldset
-                    disabled={name === "flows" && isNew && (creation.isPending || creation.locked)}
+                    disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
                     className="min-w-0 border-0 p-0"
                   >
                     {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}

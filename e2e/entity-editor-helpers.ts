@@ -33,7 +33,7 @@ export async function mockEditorApi(page: Page, seed: Partial<Record<string, Row
     return json(route, 500, { ok: false, status: 500, error: `unmocked admin API: ${path}` });
   });
   await page.route("**/api/admin/auth/me**", (route) =>
-    json(route, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    json(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );
   await mockSettingsApi(page);
   await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));

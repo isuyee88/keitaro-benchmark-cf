@@ -557,13 +557,15 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
 export async function listAllEntities(
   name: EntityName,
   params: Omit<EntityListQuery, "limit" | "offset"> = {},
-  options: { maxRows?: number } = {},
+  options: { maxRows?: number; beforePage?: () => void } = {},
 ): Promise<EntityRow[]> {
   const limit = 250;
   let rows: EntityRow[] = [];
   for (let offset = 0; offset <= 100_000; offset += limit) {
     params.signal?.throwIfAborted();
+    options.beforePage?.();
     const page = await listEntitiesPage(name, { sort: "id", order: "asc", ...params, limit, offset });
+    options.beforePage?.();
     if (
       options.maxRows !== undefined &&
       (page.total > options.maxRows || rows.length + page.rows.length > options.maxRows)

@@ -1180,14 +1180,44 @@ export function workbenchEntityRows(
   };
 }
 
-export type WorkbenchEntityName = "sources" | "networks";
-export type WorkbenchEntityFilter = Pick<EntityListFilter, "search" | "state" | "group">;
+export type WorkbenchEntityName = "sources" | "networks" | "campaigns" | "offers" | "landings";
+export type WorkbenchEntityFilter = Pick<EntityListFilter, "search" | "state" | "group" | "source" | "network">;
+
+/** #46：按当前 ID 和旧 UUID 核实有界候选，列表谓词作用于命中的当前对象。 */
+export function workbenchEntityMembership(
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+  ids: string[],
+): EntityQuery {
+  const def = ENTITIES[name];
+  const where = listWhere(def, filter);
+  return {
+    sql: `SELECT CAST(id AS TEXT) AS id, legacy_id FROM ${def.table} WHERE ${where.sql}
+      AND id IN (
+        WITH candidates AS (SELECT value FROM json_each(?))
+        SELECT id FROM ${def.table} WHERE id IN (SELECT value FROM candidates)
+        UNION
+        SELECT id FROM ${def.table} WHERE legacy_id IN (SELECT value FROM candidates)
+      )`,
+    params: [...where.params, JSON.stringify(ids)],
+  };
+}
+
+/** #46：有界存在性预判——`SELECT 1 … LIMIT 1`，与列表共享受检谓词；无匹配成员时 AE/转化聚合调用为零。 */
+export function workbenchEntityExists(name: WorkbenchEntityName, filter: WorkbenchEntityFilter): EntityQuery {
+  const def = ENTITIES[name];
+  const where = listWhere(def, filter);
+  return { sql: `SELECT 1 FROM ${def.table} WHERE ${where.sql} LIMIT 1`, params: where.params };
+}
 
 export function workbenchEntityFilter(query: (key: string) => string | undefined): WorkbenchEntityFilter {
   return {
     search: query("q")?.trim().slice(0, 100) || undefined,
     state: query("state")?.trim().slice(0, 50) || undefined,
     group: query("group")?.trim().slice(0, 200) || undefined,
+    // #46 E01：Campaign 默认来源 / Offer 网络谓词与列表同源。
+    source: query("source")?.trim().slice(0, 128) || undefined,
+    network: query("network")?.trim().slice(0, 128) || undefined,
   };
 }
 

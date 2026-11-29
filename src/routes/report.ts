@@ -21,8 +21,9 @@ import {
   readWorkbenchMetrics,
   workbenchReadError,
   workbenchWindow,
+  workbenchHasMembers,
 } from "../lib/report-object";
-import { workbenchEntityFilter } from "../lib/entities";
+import { workbenchEntityFilter, type WorkbenchEntityName } from "../lib/entities";
 import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
 import { dimensionRange } from "../lib/stats-range";
 import {
@@ -207,9 +208,20 @@ report.get("/over", async (c) => {
   if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
     return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
   }
-  if (c.req.query("entity_scope") !== undefined) {
-    if (c.req.query("entity_scope") !== "sources" || dim !== "sourceId" || !metrics)
-      return c.json({ ok: false, error: "entity_scope=sources requires dim=sourceId and metrics=1" }, 400);
+  // #46 E01：workbench 作用域白名单——实体名 ↔ 维度键一一对应，metrics=1 才接受。
+  const SCOPE_DIM: Record<string, string> = {
+    campaigns: "campaignId",
+    offers: "offerId",
+    landings: "landingId",
+    sources: "sourceId",
+  };
+  const scopeName = c.req.query("entity_scope");
+  if (scopeName !== undefined) {
+    if (!(scopeName in SCOPE_DIM) || dim !== SCOPE_DIM[scopeName] || !metrics)
+      return c.json(
+        { ok: false, error: `entity_scope=${scopeName} requires dim=${SCOPE_DIM[scopeName] ?? "?"} and metrics=1` },
+        400,
+      );
     const rawFresh = c.req.query("fresh");
     if (rawFresh !== undefined && !["0", "1"].includes(rawFresh))
       return c.json({ ok: false, error: "bad ?fresh=, 0|1" }, 400);
@@ -217,11 +229,28 @@ report.get("/over", async (c) => {
     if (!window) return c.json({ ok: false, error: "invalid workbench date range" }, 400);
     if (!c.env.DB) return c.json({ ok: false, error: "D1 unavailable" }, 503);
     const fresh = rawFresh === "1";
-    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
     const filter = workbenchEntityFilter((key) => c.req.query(key));
     try {
-      const ids = await readWorkbenchIds(db, "sources", filter);
-      const rows = await readWorkbenchMetrics(c.env, db, "sources", ids, window, fresh, campaignId);
+      // #46-C21：会话初始化（adminReadSession/withSession 可能同步失败）纳入安全异常边界。
+      const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+      // #46：Campaigns/Offers/Landings 默认 scope 下列表仍可分页到 >20k 实体——不按全量匹配 ID 取数
+      //（会触发 20,000 成员上限 502），改为对“有点击或转化”的候选做分批成员核实；AE 分组 20k 保护不变。
+      const denseScope = scopeName === "campaigns" || scopeName === "offers" || scopeName === "landings";
+      if (denseScope && !(await workbenchHasMembers(db, scopeName as WorkbenchEntityName, filter))) {
+        // 零匹配不依赖 AE/转化：同一 D1 读取会话内先做有界存在性判定，空集合直接空结果、聚合调用为零。
+        return c.json({
+          ok: true,
+          dim,
+          since: window.since,
+          ...(window.until ? { until: window.until } : {}),
+          metrics,
+          rows: [],
+        });
+      }
+      const ids = denseScope ? [] : await readWorkbenchIds(db, scopeName as WorkbenchEntityName, filter);
+      const rows = denseScope
+        ? await readWorkbenchMetrics(c.env, db, scopeName as WorkbenchEntityName, [], window, fresh, campaignId, filter)
+        : await readWorkbenchMetrics(c.env, db, scopeName as WorkbenchEntityName, ids, window, fresh, campaignId);
       return c.json({
         ok: true,
         dim,
@@ -231,7 +260,13 @@ report.get("/over", async (c) => {
         rows: mapRows(rows),
       });
     } catch (error) {
-      return c.json({ ok: false, error: workbenchReadError(error) }, 502);
+      // #46-C20：已知范围上限保持既有稳定可执行说明；AE/D1 未知异常走 E 的安全映射
+      // （code=query_failed + request_id + 脱敏日志），不输出原始错误、不把未知错误伪装成空行。
+      const known = workbenchReadError(error);
+      if (known.startsWith("more than 20000 matching entities") || known.startsWith("report exceeds 20000 groups")) {
+        return c.json({ ok: false, error: known }, 502);
+      }
+      return c.json({ ok: false, ...safeQueryError(c) }, 502);
     }
   }
   // 可选 until_iso（#53 共用上界）：设了上界走左闭右开 range 分支（只查 AE，不切换数据源）；

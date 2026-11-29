@@ -275,17 +275,25 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (name === "landings" && payloadRows.length > 0) {
       try {
         const counts = await readLandingOfferCounts(c.env.DB, rows);
-        for (const row of payloadRows) row["offer_count"] = counts.get(String(row["id"])) ?? 0;
+        for (const row of payloadRows) {
+          // #620：计数成功才写数字（含真实 0）；旧客户端继续读 offer_count 或省略字段。
+          row["offer_count"] = counts.get(String(row["id"])) ?? 0;
+        }
       } catch {
-        /* offer_count stays 0 when the derived aggregate is unavailable. */
+        // #620：关联查询失败≠真实 0——省略数字字段并显式标记，前端据此显示“不可用”而非误导性的 0。
+        for (const row of payloadRows) row["offer_count_status"] = "unavailable";
       }
     }
     if (name === "domains" && payloadRows.length > 0) {
       try {
         const counts = await readDomainCampaignCounts(c.env.DB, rows);
-        for (const row of payloadRows) row["campaigns_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+        for (const row of payloadRows) {
+          // #620：计数成功才写数字（含真实 0）；旧客户端继续读 campaigns_count 或省略字段。
+          row["campaigns_count"] = counts.get(String(row["id"]).trim()) ?? 0;
+        }
       } catch {
-        /* campaigns_count stays 0 when the derived aggregate is unavailable. */
+        // #620：关联查询失败≠真实 0——省略数字字段并显式标记，前端据此显示“不可用”而非误导性的 0。
+        for (const row of payloadRows) row["campaigns_count_status"] = "unavailable";
       }
     }
     return c.json({

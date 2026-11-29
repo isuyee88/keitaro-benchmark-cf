@@ -53,7 +53,7 @@ export async function mockDashboardApi(page: Page): Promise<void> {
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   await page.route("**/api/health", (r) =>

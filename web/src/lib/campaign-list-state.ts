@@ -1,4 +1,5 @@
 import { customRangeFromQueryValues } from "./calendar";
+import { clampUrlPage } from "./pagination";
 import { RANGES } from "./report";
 
 /** Campaigns list URL state. URL pages are 0-based; DataTable renders 1-based pages. */
@@ -55,6 +56,8 @@ export interface CampaignListStateOptions {
   sorts?: ReadonlySet<string>;
   sizes?: readonly number[];
   states?: readonly string[];
+  /** 缺省 size 时实际采用的页大小（Offers/Landings 等 ui 默认 250）；clamp 必须与真实请求 size 同源。 */
+  defaultPageSize?: number;
 }
 
 export function parseCampaignListState(
@@ -69,6 +72,8 @@ export function parseCampaignListState(
   const rawRange = params.get("range") ?? "24h";
   const rawSort = params.get("sort") ?? DEFAULT_CAMPAIGN_LIST_STATE.sort;
   const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
+  // size 先定（受选项白名单约束，缺省取调用方实际默认），再按预算 clamp page，保证 offset = page * size ≤ 100000。
+  const size = sizes.includes(rawSize) ? rawSize : (options.defaultPageSize ?? DEFAULT_CAMPAIGN_LIST_STATE.size);
 
   return {
     q: (params.get("q") ?? "").slice(0, 100),
@@ -77,8 +82,8 @@ export function parseCampaignListState(
     source: (params.get("source") ?? "").slice(0, 128),
     network: (params.get("network") ?? "").slice(0, 128),
     dns: (params.get("dns") ?? "").slice(0, 64),
-    page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
-    size: sizes.includes(rawSize) ? rawSize : DEFAULT_CAMPAIGN_LIST_STATE.size,
+    page: Number.isInteger(rawPage) && rawPage >= 0 ? clampUrlPage(rawPage, size) : 0,
+    size,
     sort: options.sorts ? (options.sorts.has(rawSort) ? rawSort : DEFAULT_CAMPAIGN_LIST_STATE.sort) : rawSort,
     order: (params.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
     range: RANGES.some((entry) => entry.key === rawRange) ? rawRange : DEFAULT_CAMPAIGN_LIST_STATE.range,
