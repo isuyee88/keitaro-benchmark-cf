@@ -1,5 +1,5 @@
 // stats.test.ts —— G7 汇总读端点：AE 点击 + D1 转化/收入合并口径。
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminRequest } from "../lib/testing/admin-request";
 
@@ -286,4 +286,44 @@ it("isolates summaries across environments and bounds multibyte campaign cache k
   expect(query).toHaveBeenCalledTimes(2);
   expect(values.size).toBe(2);
   for (const key of values.keys()) expect(new TextEncoder().encode(key).byteLength).toBeLessThan(512);
+});
+
+describe("E03 #618 未知查询 502 安全映射", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  it("/api/stats/summary（catch 149）", async () => {
+    const db = mockDb({});
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_STATS"));
+    const r = await adminRequest(
+      "/api/stats/summary?since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
+      { headers: { "cf-ray": "8b9c0d1e2f304152-DXB" } },
+      { ANALYTICS_SQL: { query }, DB: db },
+    );
+    expect(r.status).toBe(502);
+    const text = await r.text();
+    expect(text).not.toContain("MARKER_E03_STATS");
+    const body = JSON.parse(text) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      ok: false,
+      code: "query_failed",
+      error: "query failed",
+      request_id: "8b9c0d1e2f304152-DXB",
+    });
+    const record = warn.mock.calls
+      .map((call: unknown[]) => call[0] as Record<string, unknown>)
+      .find((entry: Record<string, unknown>) => entry.event === "query_error");
+    expect(record).toBeDefined();
+    expect(record).toMatchObject({
+      event: "query_error",
+      code: "query_failed",
+      requestId: "8b9c0d1e2f304152-DXB",
+      method: "GET",
+      route: "/api/stats/summary",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("MARKER_E03_STATS");
+  });
 });

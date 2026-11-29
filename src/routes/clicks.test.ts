@@ -365,4 +365,41 @@ describe("GET /api/admin/clicks", () => {
     const r = await app.request("/api/admin/clicks", AUTH, env({ ANALYTICS_SQL: { query } }));
     expect(r.status).toBe(502);
   });
+
+  it("E03 #618：未知查询失败 → 502 安全信封 + cf-ray 关联（catch 129）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_CLICKS"));
+      const db = { prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }) }) }) };
+      const r = await app.request(
+        "/api/admin/clicks?since_iso=2026-11-01T00:00:00Z",
+        { headers: { ...AUTH.headers, "cf-ray": "9c0d1e2f30415263-GRU" } },
+        env({ ANALYTICS_SQL: { query }, DB: db }),
+      );
+      expect(r.status).toBe(502);
+      const text = await r.text();
+      expect(text).not.toContain("MARKER_E03_CLICKS");
+      const body = JSON.parse(text) as Record<string, unknown>;
+      expect(body).toMatchObject({
+        ok: false,
+        code: "query_failed",
+        error: "query failed",
+        request_id: "9c0d1e2f30415263-GRU",
+      });
+      const record = warn.mock.calls
+        .map((call) => call[0] as Record<string, unknown>)
+        .find((entry) => entry.event === "query_error");
+      expect(record).toBeDefined();
+      expect(record).toMatchObject({
+        event: "query_error",
+        code: "query_failed",
+        requestId: "9c0d1e2f30415263-GRU",
+        method: "GET",
+        route: "/api/admin/clicks",
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("MARKER_E03_CLICKS");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

@@ -14,6 +14,7 @@ import { queryConversionCurrencies, type ConversionCurrencyRow } from "../lib/re
 import type { MetricConversionType } from "../lib/report";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { clickAeDataset } from "../lib/ae-dataset";
+import { safeQueryError } from "../lib/query-error";
 
 export const stats = new Hono<{ Bindings: Env }>();
 stats.use("*", requireAdmin);
@@ -145,7 +146,7 @@ stats.get("/summary", async (c) => {
       }
     }
     return c.json(body);
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });

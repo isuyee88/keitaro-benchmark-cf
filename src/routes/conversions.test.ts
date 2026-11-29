@@ -557,4 +557,41 @@ describe("GET /api/admin/conversions", () => {
       expect(row.contextStateReason).toBeNull();
     }
   });
+
+  it("E03 #618：未知查询失败 → 502 安全信封（保留 status:502 兼容字段，catch 271）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const db = { prepare: () => ({ bind: () => ({ all: vi.fn().mockRejectedValue(new Error("MARKER_E03_CONVERSIONS")) }) }) };
+      const r = await app.request(
+        "/api/admin/conversions?since_iso=2026-11-01T00:00:00Z",
+        { headers: { ...AUTH.headers, "cf-ray": "0d1e2f3041526374-LAX" } },
+        env(db),
+      );
+      expect(r.status).toBe(502);
+      const text = await r.text();
+      expect(text).not.toContain("MARKER_E03_CONVERSIONS");
+      const body = JSON.parse(text) as Record<string, unknown>;
+      expect(body).toMatchObject({
+        ok: false,
+        status: 502,
+        code: "query_failed",
+        error: "query failed",
+        request_id: "0d1e2f3041526374-LAX",
+      });
+      const record = warn.mock.calls
+        .map((call) => call[0] as Record<string, unknown>)
+        .find((entry) => entry.event === "query_error");
+      expect(record).toBeDefined();
+      expect(record).toMatchObject({
+        event: "query_error",
+        code: "query_failed",
+        requestId: "0d1e2f3041526374-LAX",
+        method: "GET",
+        route: "/api/admin/conversions",
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("MARKER_E03_CONVERSIONS");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
