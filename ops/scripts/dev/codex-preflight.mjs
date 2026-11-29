@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Configuration checks only. Online availability requires actual MCP tool-call evidence.
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -38,8 +38,67 @@ export const EXPECTED_SERVERS = Object.freeze({
     ],
   },
 });
-const SKILLS = ["codex-lifecycle", "track-delivery", "d1-migrations"];
+const SKILLS = ["codex-lifecycle", "track-delivery", "d1-migrations", "track-quality"];
 const ROLES = ["cloudflare-reviewer", "release-gate-auditor"];
+export const WORKFLOW_ROLES = Object.freeze({
+  "parity-discovery": Object.freeze({
+    sandbox: "read-only",
+    skills: Object.freeze([
+      "affiliate-marketing",
+      "github-ops",
+      "product-design:audit",
+      "qa-only",
+      "superpowers:brainstorming",
+      "track-quality",
+    ]),
+    mcp: Object.freeze(["cloudflare_docs", "context7", "github"]),
+  }),
+  "module-engineer": Object.freeze({
+    sandbox: "workspace-write",
+    skills: Object.freeze([
+      "cloudflare",
+      "d1-migrations",
+      "e2e-testing",
+      "security-review",
+      "superpowers:systematic-debugging",
+      "superpowers:test-driven-development",
+      "track-delivery",
+      "track-quality",
+    ]),
+    mcp: Object.freeze(["cloudflare_api", "cloudflare_docs", "context7"]),
+  }),
+  "deployment-reviewer": Object.freeze({
+    sandbox: "read-only",
+    skills: Object.freeze([
+      "cloudflare",
+      "github-ops",
+      "security-review",
+      "superpowers:requesting-code-review",
+      "superpowers:verification-before-completion",
+      "track-delivery",
+      "track-quality",
+    ]),
+    mcp: Object.freeze(["cloudflare_api", "cloudflare_docs", "context7", "github"]),
+  }),
+});
+const ALLOWED_SKILLS = new Set([
+  "affiliate-marketing",
+  "cloudflare",
+  "d1-migrations",
+  "e2e-testing",
+  "github-ops",
+  "product-design:audit",
+  "qa-only",
+  "security-review",
+  "superpowers:brainstorming",
+  "superpowers:requesting-code-review",
+  "superpowers:systematic-debugging",
+  "superpowers:test-driven-development",
+  "superpowers:verification-before-completion",
+  "track-delivery",
+  "track-quality",
+]);
+const ALLOWED_MCP = new Set(Object.keys(EXPECTED_SERVERS));
 const issue = (code, message) => ({ code, message });
 const report = (scope, issues, extra = {}) => ({
   scope,
@@ -158,6 +217,44 @@ export function inspectRepository(root, { read = readFileSync } = {}) {
     const role = load(`.codex/agents/${name}.toml`, `${name}.parse`, parse);
     if (role && role.sandbox_mode !== "read-only")
       issues.push(issue(`${name}.sandbox`, "Specialist review role must use a read-only shell sandbox."));
+  }
+  for (const [name, policy] of Object.entries(WORKFLOW_ROLES)) {
+    const role = load(`.codex/agents/${name}.toml`, `${name}.parse`, parse);
+    if (!role) continue;
+    if (role.sandbox_mode !== policy.sandbox)
+      issues.push(issue(`${name}.sandbox`, "Workflow role must retain its assigned shell sandbox."));
+    if (
+      role.name !== name ||
+      typeof role.description !== "string" ||
+      !role.description.trim() ||
+      typeof role.developer_instructions !== "string" ||
+      !role.developer_instructions.trim()
+    )
+      issues.push(issue(`${name}.identity`, "Workflow role needs its declared name, description and instructions."));
+    if (role.model !== undefined || role.model_provider !== undefined || role.model_reasoning_effort !== undefined)
+      issues.push(issue(`${name}.model`, "Workflow roles inherit the parent model and provider selection."));
+    for (const [field, allowed, required] of [
+      ["required_skills", ALLOWED_SKILLS, policy.skills],
+      ["required_mcp", ALLOWED_MCP, policy.mcp],
+    ]) {
+      const values = role[field];
+      const code = `${name}.${field}`;
+      if (
+        !Array.isArray(values) ||
+        values.length === 0 ||
+        values.some((value) => typeof value !== "string" || !value.trim()) ||
+        new Set(values).size !== values.length ||
+        values.some((value) => !allowed.has(value))
+      ) {
+        issues.push(issue(code, `${field} must be a non-empty unique list of allowed identifiers.`));
+        continue;
+      }
+      const missing = required.filter((value) => !values.includes(value));
+      if (missing.length)
+        issues.push(
+          issue(`${name}.${field}.scope`, `${field} is missing required role capabilities: ${missing.join(", ")}.`),
+        );
+    }
   }
   return report("repository", issues, { servers: servers?.servers ?? [], extraServers: servers?.extraServers ?? [] });
 }

@@ -7,6 +7,7 @@ import {
   inspectEffective,
   validateServers,
   exitCode,
+  WORKFLOW_ROLES,
 } from "./codex-preflight.mjs";
 
 const clean = () =>
@@ -29,13 +30,26 @@ const fixture = () => {
     [".codex/config.toml", 'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'],
     ["package.json", JSON.stringify({ scripts: { deploy: "node ops/run.mjs deploy" } })],
   ]);
-  for (const skill of ["codex-lifecycle", "track-delivery", "d1-migrations"]) {
+  for (const skill of ["codex-lifecycle", "track-delivery", "d1-migrations", "track-quality"]) {
     const body = `---\nname: ${skill}\ndescription: Repository workflow\n---\n`;
     files.set(`.agents/skills/${skill}/SKILL.md`, body + `.codex/.agents/skills/${skill}/SKILL.md`);
     files.set(`.codex/.agents/skills/${skill}/SKILL.md`, body + "Canonical workflow");
   }
   for (const role of ["cloudflare-reviewer", "release-gate-auditor"]) {
     files.set(`.codex/agents/${role}.toml`, `name = "${role}"\nsandbox_mode = "read-only"\n`);
+  }
+  for (const [name, policy] of Object.entries(WORKFLOW_ROLES)) {
+    files.set(
+      `.codex/agents/${name}.toml`,
+      stringify({
+        name,
+        description: "Module role",
+        sandbox_mode: policy.sandbox,
+        developer_instructions: "Follow contract.",
+        required_skills: [...policy.skills],
+        required_mcp: [...policy.mcp],
+      }),
+    );
   }
   const reader = (path) => {
     const relative = path.replaceAll("\\", "/").split("/fixture/").at(-1);
@@ -46,6 +60,17 @@ const fixture = () => {
 };
 
 // Write these cases before the implementation: they cover bypass and broken-config behavior.
+test("quality skill must have its discoverable entrypoint and canonical contract", () => {
+  for (const [file, code] of [
+    [".agents/skills/track-quality/SKILL.md", "track-quality.entrypoint"],
+    [".codex/.agents/skills/track-quality/SKILL.md", "track-quality.body"],
+  ]) {
+    const f = fixture();
+    f.files.delete(file);
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(code));
+  }
+});
+
 test("bounded project MCP entries pass without claiming an online call", () => {
   const result = validateServers(clean());
   assert.equal(result.status, "pass");
@@ -125,6 +150,86 @@ test("review role must retain read-only sandbox", () => {
   const f = fixture();
   f.files.set(".codex/agents/cloudflare-reviewer.toml", 'sandbox_mode = "workspace-write"');
   assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes("cloudflare-reviewer.sandbox"));
+});
+test("three-role workflow requires bounded, model-inheriting roles", () => {
+  const f = fixture();
+  f.files.set(
+    ".codex/config.toml",
+    stringify({ sandbox_mode: "workspace-write", approval_policy: "on-request", mcp_servers: clean() }),
+  );
+  const roles = Object.fromEntries(Object.entries(WORKFLOW_ROLES).map(([name, policy]) => [name, policy.sandbox]));
+  for (const [name, sandbox] of Object.entries(roles)) {
+    const policy = WORKFLOW_ROLES[name];
+    f.files.set(
+      `.codex/agents/${name}.toml`,
+      stringify({
+        name,
+        description: "Module role",
+        sandbox_mode: sandbox,
+        developer_instructions: "Follow the module contract.",
+        required_skills: [...policy.skills],
+        required_mcp: [...policy.mcp],
+      }),
+    );
+  }
+  assert.equal(inspectRepository("/fixture", { read: f.reader }).status, "pass");
+  for (const [name, sandbox] of Object.entries(roles)) {
+    const policy = WORKFLOW_ROLES[name];
+    const path = `.codex/agents/${name}.toml`;
+    const previous = f.files.get(path);
+    f.files.delete(path);
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.parse`));
+    f.files.set(
+      path,
+      stringify({
+        name,
+        description: "Module role",
+        sandbox_mode: sandbox === "read-only" ? "workspace-write" : "danger-full-access",
+        developer_instructions: "Follow contract.",
+        required_skills: [...policy.skills],
+        required_mcp: [...policy.mcp],
+      }),
+    );
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.sandbox`));
+    f.files.set(path, previous + '\nmodel = "unrequested-model"\n');
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.model`));
+    for (const field of ["name", "description", "developer_instructions"]) {
+      const invalid = {
+        name,
+        description: "Module role",
+        sandbox_mode: sandbox,
+        developer_instructions: "Follow contract.",
+        required_skills: [...policy.skills],
+        required_mcp: [...policy.mcp],
+        [field]: 42,
+      };
+      f.files.set(path, stringify(invalid));
+      assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.identity`));
+    }
+    f.files.set(path, previous);
+  }
+});
+test("three-role workflow rejects missing, unknown and duplicate capabilities", () => {
+  for (const [name, policy] of Object.entries(WORKFLOW_ROLES)) {
+    const f = fixture();
+    const path = `.codex/agents/${name}.toml`;
+    const base = {
+      name,
+      description: "Module role",
+      sandbox_mode: policy.sandbox,
+      developer_instructions: "Follow contract.",
+      required_skills: [...policy.skills],
+      required_mcp: [...policy.mcp],
+    };
+    f.files.set(path, stringify({ ...base, required_skills: base.required_skills.slice(1) }));
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.required_skills.scope`));
+    f.files.set(path, stringify({ ...base, required_mcp: base.required_mcp.slice(1) }));
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.required_mcp.scope`));
+    f.files.set(path, stringify({ ...base, required_skills: ["unknown-skill"] }));
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.required_skills`));
+    f.files.set(path, stringify({ ...base, required_mcp: [base.required_mcp[0], base.required_mcp[0]] }));
+    assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes(`${name}.required_mcp`));
+  }
 });
 test("bare deploy script and permissive project sandbox are rejected", () => {
   const f = fixture();

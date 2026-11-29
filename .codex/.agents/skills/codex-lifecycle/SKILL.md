@@ -79,6 +79,10 @@ Confirm the project server appears in `codex mcp list`, the plugin is installed 
 
 ## Handoff Format
 
+Load `track-quality` and `docs/three-role-quality-contract.md` for three-role skills/MCP selection, metrics, bounded dependency sampling and final system acceptance. Current client redirect P95 is strictly below 200ms; historical 300ms evidence remains historical.
+
+For the discovery → engineer → deployment reviewer loop use [the three-role workflow](../../../../docs/three-role-workflow.md). Codex discovery and review roles live in `.codex/agents/parity-discovery.toml` and `deployment-reviewer.toml`; T3 is the default bounded module implementer. `.codex/agents/module-engineer.toml` is a standby role, enabled only with a recorded fallback reason or explicit user request. The coordinator performs authorized external writes after independent review. Validate actual candidate identity before accepting a handoff; role configuration and a completed message alone are not release evidence.
+
 When handing off between sessions or agents, include:
 
 - objective and linked Issue/PR;

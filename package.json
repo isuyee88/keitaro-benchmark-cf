@@ -28,7 +28,7 @@
     "prepare": "husky",
     "check:codex": "node ops/scripts/dev/codex-preflight.mjs",
     "check:codex:effective": "node ops/scripts/dev/codex-preflight.mjs --effective",
-    "test:codex": "node --test ops/scripts/dev/codex-preflight.test.mjs ops/scripts/dev/codex-mcp-smoke.test.mjs ops/scripts/dev/codex-delivery.test.mjs",
+    "test:codex": "node --test ops/scripts/dev/codex-preflight.test.mjs ops/scripts/dev/codex-mcp-smoke.test.mjs ops/scripts/dev/codex-delivery.test.mjs ops/scripts/dev/agent-handoff.test.mjs",
     "smoke:codex": "node --use-env-proxy ops/scripts/dev/codex-mcp-smoke.mjs"
   },
   "dependencies": {
