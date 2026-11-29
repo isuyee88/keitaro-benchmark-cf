@@ -23,7 +23,7 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 - 阶段入口：项目 Skills 在 `.agents/skills/`，规范正文在 `.codex/.agents/skills/`；`codex-lifecycle` 路由工具、记忆、计划、执行、验证与评审，`track-delivery` 约束完整交付，`d1-migrations` 约束 D1 变更。
 - 项目 MCP：`.codex/config.toml` 启用 Cloudflare API MCP（仅 search/docs，OAuth）、OpenAI/Cloudflare 官方文档、Context7 和只读 GitHub 工具；GitHub 写操作继续走已认证 `gh` CLI。不得向账户 MCP 注入宽权限 Cloudflare token，也不得绕过迁移、本地阶段验证和发布门禁。
 - 项目审查角色 `.codex/agents/` 为只读。实现后使用 `reviewer`；Worker/D1、CI/发布变更分别加入对应只读专项审查。
-- 三角色协作按 [发现、修复与交付规程](docs/three-role-workflow.md)：Codex parity-discovery 只读发现，T3 DeepSeek Harness 按模块实现，Codex deployment-reviewer 独立只读验收；Codex module-engineer 默认闲置，仅作为明确启用的备用执行者。协调器唯一执行已授权的发布/关闭写操作；T3 Issue 读取、模型实路由和权限边界须先由实际工具调用证明。实际工作树、源码指纹与运行终态先核验，交接检查不替代发布门禁。
+- 三角色协作按 [发现、修复与交付规程](docs/three-role-workflow.md)：Codex parity-discovery 只读发现，T3 DeepSeek Harness 按模块实现，Codex deployment-reviewer 独立只读验收；Codex module-engineer 默认负责汇总分类、派发与交接，业务实现仅作为明确启用的备用。最多两个源码/契约/测试数据写集不冲突的模块并行，独立会话与worktree；共享资源验收和发布排队。协调器唯一执行已授权的发布/关闭写操作；T3 Issue 读取、模型实路由和权限边界须先由实际工具调用证明。实际工作树、源码指纹与运行终态先核验，交接检查不替代发布门禁。
 - Codex 配置检查与负向测试由 `npm run check:codex`、`npm run test:codex` 执行；二者纳入精确 HEAD 的 `local/preflight` 收据，本地发布入口核验归档收据及真实联调记录。有效合并配置检查为 `npm run check:codex:effective`，实际只读端点烟测为 `npm run smoke:codex`。
 - 配置检查通过仅证明配置策略；工具发现、实际调用、真实远程联调与生产验收分别记录，不互相替代。Windows 用户配置变更先备份。
 
