@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { writeConversion, type ConversionRecord } from "./conversions";
 import { writePostbackConversion } from "./conversions";
-import { drainPostbackOutbox } from "./postback-outbox";
+import { drainPostbackOutbox, MAX_DRAIN_ITEMS } from "./postback-outbox";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { conversionTypesSchema } from "./settings";
 
@@ -332,6 +332,178 @@ describe("durable postback outbox", () => {
       });
       expect(saved).toMatchObject({ conversion_type: "sale", payout: 0 });
       expect(deliveries.results).toEqual([expect.objectContaining({ target_index: MAX_POSTBACK_TARGETS })]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("#640 bounded outbox scope (import batch)", () => {
+  it("only claims scoped conversions and leaves unrelated due Y pending for Cron", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, { ...conversion, conversionId: "batch-Y" }, [delivery]);
+      await writeConversion(db, { ...conversion, conversionId: "batch-X" }, [delivery]);
+      const result = await drainPostbackOutbox(db, { conversionIds: ["batch-X"], maxItems: 3 });
+      expect(result.attempted).toBe(1);
+      expect(fetchMock.mock.calls[0][1].headers["Idempotency-Key"]).toBe("batch-X:0");
+      const y = await db
+        .prepare("SELECT state, attempts FROM postback_outbox WHERE conversion_id = ?")
+        .bind("batch-Y")
+        .first();
+      expect(y).toMatchObject({ state: "pending", attempts: 0 });
+      // Cron 的全局 drain 仍能领取并投递 Y。
+      const cronDrain = await drainPostbackOutbox(db);
+      expect(cronDrain.attempted).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const yAfter = await db
+        .prepare("SELECT state FROM postback_outbox WHERE conversion_id = ?")
+        .bind("batch-Y")
+        .first();
+      expect(yAfter).toMatchObject({ state: "delivered" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("empty conversionIds does zero work without touching the queue", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      const result = await drainPostbackOutbox(db, { conversionIds: [] });
+      expect(result).toMatchObject({ attempted: 0, delivered: 0, failed: 0, deferred: 0 });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await db.prepare("SELECT state, attempts FROM postback_outbox").first()).toMatchObject({
+        state: "pending",
+        attempts: 0,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects invalid, conflicting or oversized scope before any DB I/O", async () => {
+    const db = await createTestD1();
+    try {
+      // 故意传错类型（string 而非 string[]）：运行时拒绝，测试侧用显式断言表达坏输入。
+      await expect(drainPostbackOutbox(db, { conversionIds: "nope" as unknown as string[] })).rejects.toThrow(
+        /must be an array/,
+      );
+      await expect(drainPostbackOutbox(db, { conversionId: "single", conversionIds: ["a"] })).rejects.toThrow(
+        /mutually exclusive/,
+      );
+      await expect(drainPostbackOutbox(db, { conversionIds: Array.from({ length: 201 }, () => "x") })).rejects.toThrow(
+        /exceeds 200/,
+      );
+      await expect(drainPostbackOutbox(db, { conversionIds: [""] })).rejects.toThrow(/invalid conversion id/);
+      await expect(drainPostbackOutbox(db, { conversionIds: ["x".repeat(513)] })).rejects.toThrow(
+        /invalid conversion id/,
+      );
+      expect(await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox").first()).toMatchObject({ n: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a bounded batch shares one claim/time budget and leaves overflow pending", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      for (const id of ["cap-1", "cap-2", "cap-3"])
+        await writeConversion(db, { ...conversion, conversionId: id }, [delivery]);
+      // maxItems 共享一次领取上限，不按 ID 摊派预算。
+      const first = await drainPostbackOutbox(db, { conversionIds: ["cap-1", "cap-2", "cap-3"], maxItems: 1 });
+      expect(first.attempted).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const pending = await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='pending'").first();
+      expect(pending).toMatchObject({ n: 2 });
+      const rest = await drainPostbackOutbox(db, { conversionIds: ["cap-1", "cap-2", "cap-3"] });
+      expect(rest.attempted).toBe(2);
+      expect(
+        await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='delivered'").first(),
+      ).toMatchObject({ n: 3 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("200 scoped ids with a target each share a single 25-claim cap; overflow recovers via Cron", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const ids: string[] = [];
+      const expecting: number = 200;
+      for (let i = 0; i < 200; i++) {
+        const id = `wide-${i}`;
+        ids.push(id);
+        await writeConversion(db, { ...conversion, conversionId: id }, [delivery]);
+      }
+      // 单次受限 drain（10s 预算 + 25 领取上限）：不按 200 个 ID 摊派预算。
+      const first = await drainPostbackOutbox(db, { conversionIds: ids, maxItems: MAX_DRAIN_ITEMS, budgetMs: 10000 });
+      expect(first.attempted).toBe(MAX_DRAIN_ITEMS);
+      expect(fetchMock).toHaveBeenCalledTimes(MAX_DRAIN_ITEMS);
+      expect(first.delivered).toBe(MAX_DRAIN_ITEMS);
+      const pendingAfter = Number(
+        (await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='pending'").first()).n,
+      );
+      expect(pendingAfter).toBe(expecting - MAX_DRAIN_ITEMS);
+      // 未领项由原 global Cron drain 逐 tick 恢复。
+      let remaining = pendingAfter;
+      let cronTotal = 0;
+      while (remaining > 0) {
+        const cron = await drainPostbackOutbox(db);
+        expect(cron.attempted).toBeLessThanOrEqual(MAX_DRAIN_ITEMS);
+        cronTotal += cron.attempted;
+        remaining -= cron.attempted;
+        if (cron.attempted === 0) break;
+      }
+      expect(cronTotal).toBe(pendingAfter);
+      expect(
+        await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='delivered'").first(),
+      ).toMatchObject({ n: 200 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a small bounded clock budget cuts the opportunistic send; unprocessed items recover via Cron", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const ids = ["d-1", "d-2", "d-3", "d-4", "d-5"];
+      for (const id of ids) await writeConversion(db, { ...conversion, conversionId: id }, [delivery]);
+      // 把预算时钟起点绑定本 fixture 真实写入的 available_at（入队用 SQLite 时钟）。
+      const base = await db.prepare("SELECT MIN(available_at) AS a FROM postback_outbox").first();
+      // 单调推进时钟：每调用 now() 前移 200ms，预算 500ms → 只切入部分项，其余落在 deadline 后。
+      let t = Date.parse(String(base.a));
+      const now = () => (t += 200);
+      const attempted = await drainPostbackOutbox(db, {
+        conversionIds: ids,
+        maxItems: MAX_DRAIN_ITEMS,
+        budgetMs: 500,
+        timeoutMs: 25,
+        now,
+      });
+      expect(attempted.attempted).toBeGreaterThan(0);
+      expect(attempted.attempted).toBeLessThan(5); // 预算不使其当次全部送出
+      expect(attempted.deferred).toBeGreaterThan(0); // 剩余 HTTP 预算在 deadline 时耗尽
+      expect(attempted.delivered).toBe(0);
+      // Cron（大预算、默认时钟）恢复全部任务到 delivered，无项滞留 fatal。
+      const cronTotal = await drainPostbackOutbox(db);
+      expect(cronTotal.attempted).toBe(5);
+      expect(
+        await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='delivered'").first(),
+      ).toMatchObject({ n: 5 });
+      expect(await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='failed'").first()).toMatchObject({
+        n: 0,
+      });
     } finally {
       db.close();
     }
