@@ -15,6 +15,7 @@ import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
 import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 import { parseLogSearch } from "../lib/log-search";
+import { safeQueryError } from "../lib/query-error";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
@@ -126,6 +127,6 @@ clicks.get("/", async (c) => {
     });
   } catch (e: any) {
     if (e instanceof FilterExpansionError) return c.json({ ok: false, error: e.message }, 400);
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });

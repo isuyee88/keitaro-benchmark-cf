@@ -1,5 +1,5 @@
 // report.test.ts —— M3.3 报表读引擎：SQL 模板 + 维度白名单 + 路由。
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminRequest } from "../lib/testing/admin-request";
 import {
   campaignReportQuery,
@@ -386,5 +386,124 @@ describe("GET /api/report 路由", () => {
     expect(mockQuery.mock.calls[0][0].params).toEqual({ from: "2026-11-03T00:00:00Z", until: "2026-11-04T00:00:00Z" });
     const body: any = await r.json();
     expect(body).toMatchObject({ ok: true, dim: "country", until: "2026-11-04T00:00:00Z" });
+  });
+});
+
+describe("E03 #618 未知查询 502 安全映射", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  function queryErrorLog() {
+    const record = warn.mock.calls
+      .map((call: unknown[]) => call[0] as Record<string, unknown>)
+      .find((entry: Record<string, unknown>) => entry.event === "query_error");
+    expect(record).toBeDefined();
+    return record as Record<string, unknown>;
+  }
+
+  async function expectSafe502(r: Response, marker: string, requestId: string, route: string) {
+    expect(r.status).toBe(502);
+    const text = await r.text();
+    expect(text).not.toContain(marker);
+    const body = JSON.parse(text) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      ok: false,
+      code: "query_failed",
+      error: "query failed",
+      request_id: requestId,
+    });
+    const record = queryErrorLog();
+    expect(record).toMatchObject({ event: "query_error", code: "query_failed", requestId, method: "GET", route });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(marker);
+  }
+
+  it("/api/report campaign 分支（catch 126）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_REPORT_CAMPAIGN"));
+    const r = await adminRequest(
+      "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z",
+      { headers: { "cf-ray": "1a2b3c4d5e6f7a8b-HKG" } },
+      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: {} },
+    );
+    await expectSafe502(r, "MARKER_E03_REPORT_CAMPAIGN", "1a2b3c4d5e6f7a8b-HKG", "/api/report");
+  });
+
+  it("/api/report/over bucket 分支（catch 200）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_OVER_BUCKET"));
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      "/api/report/over?bucket=day",
+      { headers: { "cf-ray": "2b3c4d5e6f7a8b9c-SIN" } },
+      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_OVER_BUCKET", "2b3c4d5e6f7a8b9c-SIN", "/api/report/over");
+  });
+
+  it("/api/report/over until 分支（catch 268）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_OVER_UNTIL"));
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      "/api/report/over?dim=offerId&since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
+      { headers: { "cf-ray": "3c4d5e6f7a8b9c0d-FRA" } },
+      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_OVER_UNTIL", "3c4d5e6f7a8b9c0d-FRA", "/api/report/over");
+  });
+
+  it("/api/report/over 默认 dim 分支（catch 304）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_OVER_DIM"));
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      "/api/report/over?dim=offerId",
+      { headers: { "cf-ray": "4d5e6f7a8b9c0d1e-NRT" } },
+      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_OVER_DIM", "4d5e6f7a8b9c0d1e-NRT", "/api/report/over");
+  });
+
+  it("/api/report/group（catch 440）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_GROUP"));
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z",
+      { headers: { "cf-ray": "5e6f7a8b9c0d1e2f-LHR" } },
+      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_GROUP", "5e6f7a8b9c0d1e2f-LHR", "/api/report/group");
+  });
+
+  it("/api/report/networks 普通路径（catch 498）", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_NETWORKS_AE"));
+    const db = {
+      prepare: () => ({
+        bind: () => ({ all: vi.fn().mockRejectedValue(new Error("MARKER_E03_NETWORKS_D1")) }),
+      }),
+    };
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      "/api/report/networks?since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
+      { headers: { "cf-ray": "6f7a8b9c0d1e2f30-ORD" } },
+      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_NETWORKS", "6f7a8b9c0d1e2f30-ORD", "/api/report/networks");
+  });
+
+  it("/api/report/range（catch 559）", async () => {
+    const now = Date.now();
+    const query = vi.fn().mockRejectedValue(new Error("MARKER_E03_RANGE_AE"));
+    const db = {
+      prepare: () => ({
+        bind: () => ({ all: vi.fn().mockRejectedValue(new Error("MARKER_E03_RANGE_D1")) }),
+      }),
+    };
+    const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn() };
+    const r = await adminRequest(
+      `/api/report/range?dim=offerId&since_iso=${new Date(now - 3_600_000).toISOString()}&until_iso=${new Date(now - 60_000).toISOString()}`,
+      { headers: { "cf-ray": "7a8b9c0d1e2f3041-JFK" } },
+      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
+    );
+    await expectSafe502(r, "MARKER_E03_RANGE", "7a8b9c0d1e2f3041-JFK", "/api/report/range");
   });
 });

@@ -327,7 +327,7 @@ export default function CreateReport() {
   // #170：过滤操作符（服务端认 eq/neq/in/not_in；编码为 `<op>:<value>`，无前缀=eq）。
   const [chipOperator, setChipOperator] = useState<ReportFilterOperator>("eq");
   const [pageSize, setPageSize] = useState(25);
-  const [page, setPage] = useState(0);
+  const [pageState, setPageState] = useState<{ signature: string; page: number }>({ signature: "", page: 0 });
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
 
   // reload/后退时把 URL 恢复出的 applied 同步回草稿；签名比较避免误覆盖用户未提交的草稿改动。
@@ -337,23 +337,54 @@ export default function CreateReport() {
       applied.dateRange.kind === "custom"
         ? `${applied.dateRange.range.sinceIso}/${applied.dateRange.range.untilIso}`
         : applied.dateRange.key;
-    return `${applied.dims.join(",")}|${JSON.stringify(applied.filters)}|${date}`;
+    // #141/E12：筛选键序不影响查询语义——按名排序后再序列化；参数顺序不同但等价的 URL
+    // （back/forward 历史）不构成新签名，第二页不会被重置；真实日期/维度/筛选值变化仍换签名。
+    const stableFilters = Object.keys(applied.filters)
+      .sort()
+      .map((dim) => [dim, applied.filters[dim as Dim]]);
+    return `${applied.dims.join(",")}|${JSON.stringify(stableFilters)}|${date}`;
   }, [applied]);
+  // #141/C01：页码从稳定 URL 派生签名收敛——同查询合法翻页保留；切换实际查询时在渲染期清掉旧页，
+  // 避免返回同一签名时旧第 2 页复活（后退/前进逐条历史仍然正确）。
+  const appliedDateKey = applied
+    ? applied.dateRange.kind === "custom"
+      ? `${applied.dateRange.range.sinceIso}/${applied.dateRange.range.untilIso}`
+      : applied.dateRange.key
+    : "";
+  const [prevSignature, setPrevSignature] = useState(urlSignature);
+  if (prevSignature !== urlSignature) {
+    setPrevSignature(urlSignature);
+    setPageState({ signature: urlSignature, page: 0 });
+  }
+  const page = pageState.signature === urlSignature ? pageState.page : 0;
+  const changePage = (next: number) => setPageState({ signature: urlSignature, page: Math.max(0, next) });
   const syncedRef = useRef("");
+  const syncedDimsRef = useRef("");
+  const syncedDateRef = useRef("");
   useEffect(() => {
     if (!urlState || !applied || !urlSignature) return;
+    // 分组草稿仅在 URL 的 dims 部分实际变化时同步（#141/C04：筛选 Apply 只改 filters 时不覆盖
+    // 用户未提交的分组草稿；后退/前进回到不同分组历史时仍恢复）。
+    const dimsKey = urlState.dims.join(",");
+    if (syncedDimsRef.current !== dimsKey) {
+      syncedDimsRef.current = dimsKey;
+      setGroups((cur) => {
+        const joined = cur.filter((x): x is Dim => Boolean(x)).join(",");
+        if (joined === dimsKey) return cur;
+        return [...urlState.dims, "", "", "", ""].slice(0, 5) as Array<Dim | "">;
+      });
+    }
+    // #141/C04：日期草稿只在 URL 的日期部分实际变化时同步——筛选 Apply 不重置用户未提交的日期。
+    if (syncedDateRef.current !== appliedDateKey) {
+      syncedDateRef.current = appliedDateKey;
+      setDateRange(applied.dateRange);
+    }
     if (syncedRef.current === urlSignature) return;
     syncedRef.current = urlSignature;
-    setGroups((cur) => {
-      const joined = cur.filter((x): x is Dim => Boolean(x)).join(",");
-      if (joined === urlState.dims.join(",")) return cur;
-      return [...urlState.dims, "", "", "", ""].slice(0, 5) as Array<Dim | "">;
-    });
     setFilters(urlState.filters);
-    setDateRange(applied.dateRange);
     // 依赖即签名来源；urlState 变化必然体现在 urlSignature。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlSignature]);
+  }, [urlSignature, appliedDateKey]);
 
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
@@ -401,7 +432,10 @@ export default function CreateReport() {
   });
 
   const rows = query.data?.rows ?? [];
-  const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
+  // #141/C01：页码按真实行数收敛（safePage），非零结果 from/to 恒满足 1 ≤ from ≤ to ≤ total，0 行为 0–0。
+  const maxPageIndex = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+  const safePage = Math.min(page, maxPageIndex);
+  const pageRows = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
     hasConversionMetrics(applied?.dims, applied?.filters) && query.data?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
@@ -414,7 +448,7 @@ export default function CreateReport() {
 
   const create = () => {
     if (dims.length === 0) return;
-    setPage(0);
+    changePage(0);
     // #141：Create 即把 applied（dims/filters/日期）push 进 URL——后退回到 Create 前的空白报表。
     const next = createReportQueryParams(new URLSearchParams(window.location.search), {
       dims,
@@ -622,7 +656,7 @@ export default function CreateReport() {
                   onChange={(e) => {
                     const value = e.target.value as Dim | "";
                     setGroups((cur) => cur.map((x, idx) => (idx === i ? value : x)));
-                    setPage(0);
+                    changePage(0);
                   }}
                 >
                   <option value="">Grouping</option>
@@ -648,11 +682,15 @@ export default function CreateReport() {
             onApply={(rules) => {
               const nextFilters = reportRulesToFilters(rules);
               setFilters(nextFilters);
-              setPage(0);
-              if (dims.length > 0) {
-                // #141：已 applied 的报表改筛选 → 直接入 URL（push），applied 随 URL 派生更新。
+              changePage(0);
+              if (applied) {
+                // #141/C04：已执行报表的 Apply 只更新生效筛选，保留 URL 中 applied 分组与日期键；
+                // 草稿分组/日期留待 Create 一起提交（dims 变化时上方分组同步才触发，此处不覆盖草稿）。
                 setParams(
-                  createReportQueryParams(new URLSearchParams(window.location.search), { dims, filters: nextFilters }),
+                  createReportQueryParams(new URLSearchParams(window.location.search), {
+                    dims: applied.dims,
+                    filters: nextFilters,
+                  }),
                 );
               }
               setFiltersOpen(false);
@@ -689,7 +727,7 @@ export default function CreateReport() {
             aria-label="刷新"
             className="tc-btn tc-icon-btn"
             onClick={() => {
-              setPage(0);
+              changePage(0);
               void query.refetch();
             }}
             disabled={!applied || query.isFetching}
@@ -773,17 +811,17 @@ export default function CreateReport() {
           pageSize={pageSize}
           onPageSize={(n) => {
             setPageSize(n);
-            setPage(0);
+            changePage(0);
           }}
-          from={rows.length === 0 ? 0 : page * pageSize + 1}
-          to={Math.min(rows.length, (page + 1) * pageSize)}
+          from={rows.length === 0 ? 0 : safePage * pageSize + 1}
+          to={Math.min(rows.length, (safePage + 1) * pageSize)}
           total={query.data?.truncated ? undefined : rows.length}
-          hasPrev={page > 0}
-          hasNext={(page + 1) * pageSize < rows.length}
-          onPrev={() => setPage((p) => Math.max(0, p - 1))}
-          onNext={() => setPage((p) => p + 1)}
-          page={page + 1}
-          onPage={(next) => setPage(next - 1)}
+          hasPrev={safePage > 0}
+          hasNext={(safePage + 1) * pageSize < rows.length}
+          onPrev={() => changePage(page - 1)}
+          onNext={() => changePage(page + 1)}
+          page={safePage + 1}
+          onPage={(next) => changePage(next - 1)}
           onExport={exportCsv}
           exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
         />

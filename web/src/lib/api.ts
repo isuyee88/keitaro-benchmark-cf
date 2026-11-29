@@ -61,6 +61,22 @@ export interface ApiFetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+/** #619：损坏 2xx 响应的稳定协议错误 code。 */
+export const API_INVALID_RESPONSE_CODE = "invalid_response";
+
+/**
+ * 核实过的合法无内容 2xx 端点（`METHOD ${path 无查询}`）。2026-11-29 盘点：
+ * 管理 JSON 面（列表/详情/写/删除/archive/branding/exports/users/runtime 投影）全部返回
+ * `{ok:true,...}` 信封；CSV 下载走 `c.body(bytes, text/csv)` 原生传输不经 apiFetch。
+ * 当前无合法空响应端点。未来新增合法空体端点必须先在服务端核对并在此登记，
+ * 防止把损坏的 2xx（HTML/坏 JSON/空/null/标量）误当成功。
+ */
+const LEGAL_EMPTY_2XX: ReadonlySet<string> = new Set();
+
+function invalidResponseError(path: string, status: number): ApiError {
+  return new ApiError(`Invalid JSON API response from ${path}`, status, API_INVALID_RESPONSE_CODE);
+}
+
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
   const { timeoutMs = 15_000, headers, ...rest } = options;
   const controller = new AbortController();
@@ -96,32 +112,59 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     callerSignal?.removeEventListener("abort", abortFromCaller);
   }
 
-  let body: ApiEnvelope | null = null;
+  const method = (rest.method ?? "GET").toUpperCase();
+
+  // #619：可区分「合法空体」与「坏 JSON」；信封只在解析为普通对象时读取。
+  let parsed: unknown = null;
+  let parseFailed = false;
   if (text) {
     try {
-      body = JSON.parse(text) as ApiEnvelope;
+      parsed = JSON.parse(text);
     } catch {
-      body = null;
+      parseFailed = true;
     }
   }
+  const envelope =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ApiEnvelope) : undefined;
 
-  if (!res.ok || body?.ok === false) {
-    // 会话失效：清 token 并回登录页（登录端点自己的 401 不跳转，交给表单显示）。
-    // 只豁免登录端点：/api/admin/auth/me 的 401 同样要清 token，否则 Users 等只调 me 的页面会卡在错误态。
+  if (!res.ok || envelope?.ok === false) {
     if (res.status === 401 && path !== "/api/admin/auth/login") {
-      clearToken();
-      if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-        window.location.assign(loginRedirect(window.location));
+      // 会话失效：仅当前会话发起的 401 才清 token 并回登录页。
+      // #619/#614：旧请求（发起后令牌已被更换）的 401 不得清掉新会话或触发当前页跳转——
+      // 同一文档下旧 writer 的 me 401 不再把已登录 reader 踢回 login；login 自身 401 仍不跳。
+      // 当前会话真实 401 的既有清 token/跳转行为保持不变（guard 只在 token 已更换时静默）。
+      if (token === getToken()) {
+        clearToken();
+        if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+          window.location.assign(loginRedirect(window.location));
+        }
       }
     }
-    const message = body?.error ?? `HTTP ${res.status}`;
-    const details = validationDetails(body?.issues);
+    const message = envelope?.error ?? `HTTP ${res.status}`;
+    const details = validationDetails(envelope?.issues);
     const detailText = details.map(({ path, message: detail }) => `${path}: ${detail}`).join("; ");
-    throw new ApiError(detailText ? `${message}: ${detailText}` : message, res.status, body?.code, body ?? undefined);
+    throw new ApiError(
+      detailText ? `${message}: ${detailText}` : message,
+      res.status,
+      envelope?.code,
+      envelope ?? undefined,
+    );
   }
 
-  const method = (rest.method ?? "GET").toUpperCase();
+  // 2xx 成功契约（#619）：拒绝损坏的伪成功，保留合法对象/数组与核实过的空响应。
+  if (parseFailed) throw invalidResponseError(path, res.status);
+  if (parsed === null) {
+    // 空正文或字面 "null"：未经登记的端点一律协议错误（当前登记集为空）。
+    const routeKey = `${method} ${path.split("?")[0]}`;
+    if (!LEGAL_EMPTY_2XX.has(routeKey)) throw invalidResponseError(path, res.status);
+    if (method !== "GET" && path.startsWith("/api/admin/")) markAdminWrite();
+    return undefined as T;
+  }
+  // #619：管理 JSON 对象面只接受普通对象信封；数组/标量/null/空体/坏 JSON 均为损坏 2xx。
+  // 盘点（2026-11-29）：无真实裸数组端点（geo-profiles 返回 {ok, items}），故不设数组例外。
+  if (typeof parsed !== "object" || Array.isArray(parsed)) throw invalidResponseError(path, res.status);
+
   if (method !== "GET" && path.startsWith("/api/admin/")) markAdminWrite();
 
-  return body as T;
+  return parsed as T;
 }

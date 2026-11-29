@@ -36,6 +36,7 @@ export default function DashboardChart({
   untilIso,
   compareSinceIso,
   compareUntilIso,
+  seriesLabels,
 }: {
   points: TimeSeriesPoint[];
   bucket: Bucket;
@@ -47,13 +48,18 @@ export default function DashboardChart({
   untilIso?: string;
   compareSinceIso?: string;
   compareUntilIso?: string;
+  /** 图例口径覆盖（#498）：Trends 传 all 口径与表头一致；Dashboard 不传保持 confirmed 默认。 */
+  seriesLabels?: Partial<Record<(typeof SERIES)[number]["key"], string>>;
 }) {
   useDisplayCurrency();
   useDisplayTimezone();
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];
-  const series = SERIES.filter((series) => isReportMetricAvailable(series.key, conversionsAvailable));
+  // 取色依赖 SERIES.indexOf 原始引用（#498：#59 基线语义），克隆会破坏索引 → 此处用 filter 保留原引用，
+  // label 覆盖单独经 seriesLabel() 作用于图例/tooltip/对比序列。
+  const series = SERIES.filter((s) => isReportMetricAvailable(s.key, conversionsAvailable));
+  const seriesLabel = (s: (typeof SERIES)[number]): string => seriesLabels?.[s.key] ?? s.label;
   const filled = fillChartBuckets(points, bucket, sinceIso, untilIso);
   const comparison = comparePoints ? fillChartBuckets(comparePoints, bucket, compareSinceIso, compareUntilIso) : [];
   const max = Object.fromEntries(
@@ -140,7 +146,7 @@ export default function DashboardChart({
               yAxisId="left"
               type="monotone"
               dataKey={s.key}
-              name={s.label}
+              name={seriesLabel(s)}
               stroke={palette[SERIES.indexOf(s)]}
               dot={false}
               strokeWidth={2}
@@ -154,7 +160,7 @@ export default function DashboardChart({
                 yAxisId="left"
                 type="monotone"
                 dataKey={`prev_${s.key}`}
-                name={`Comparison · ${s.label}`}
+                name={`Comparison · ${seriesLabel(s)}`}
                 stroke={palette[SERIES.indexOf(s)]}
                 strokeDasharray="4 4"
                 strokeOpacity={0.65}

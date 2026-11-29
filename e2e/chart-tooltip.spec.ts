@@ -131,7 +131,8 @@ for (const available of [true, false]) {
     await expect(value(page, tooltip, "Clicks")).toHaveText("2");
     await expect(value(page, tooltip, "Cost")).toHaveText("$0.0035");
     if (available) {
-      await expect(value(page, tooltip, "Revenue (confirmed)")).toHaveText("$12.50");
+      // #498：Trends 图例/提示为 all 口径（Revenue 无 confirmed 后缀）；Dashboard 仍为 confirmed。
+      await expect(value(page, tooltip, "Revenue")).toHaveText("$12.50");
       await expect(value(page, tooltip, "CR")).toHaveText("50.00%");
       await expectUncovered(value(page, tooltip, "UC (campaign)"));
     } else {

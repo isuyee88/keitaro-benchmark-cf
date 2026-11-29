@@ -6,6 +6,7 @@ import { loadRuntimeSettings } from "../lib/runtime-settings";
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
 import { ENTITY_DIM_TABLES, loadEntityLabels, type EntityLabelTable } from "../lib/entity-labels";
+import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { CACHE_TTL } from "../lib/cache";
@@ -122,8 +123,8 @@ report.get("/", async (c) => {
       () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since, dataset)),
     );
     return c.json({ ok: true, campaign, since, rows: mapRows(rows) });
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -196,8 +197,8 @@ report.get("/over", async (c) => {
         conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([], selectedFilters),
         rows: mapRows(rows),
       });
-    } catch (e: any) {
-      return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+    } catch {
+      return c.json({ ok: false, ...safeQueryError(c) }, 502);
     }
   }
   const dim = c.req.query("dim") as Dim | undefined;
@@ -264,8 +265,8 @@ report.get("/over", async (c) => {
         },
       );
       return c.json({ ok: true, dim, since, until, metrics, rows: mapRows(rows) });
-    } catch (e: any) {
-      return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+    } catch {
+      return c.json({ ok: false, ...safeQueryError(c) }, 502);
     }
   }
   // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
@@ -300,8 +301,8 @@ report.get("/over", async (c) => {
       c.env.ENVIRONMENT,
     );
     return c.json({ ok: true, dim, since, metrics, rows: mapRows(rows) });
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -436,8 +437,8 @@ report.get("/group", async (c) => {
       rows: page,
       labels,
     });
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -494,8 +495,8 @@ report.get("/networks", async (c) => {
         ),
     );
     return c.json({ ok: true, since, until: rawUntil ?? null, attribution: "current-offer-membership", rows });
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -555,7 +556,7 @@ report.get("/range", async (c) => {
       }
     }
     return c.json(body);
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
 });
