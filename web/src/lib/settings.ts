@@ -1,7 +1,7 @@
 // Settings API 客户端与共享类型（M6.4）。
 // 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
 import { apiFetch } from "./api";
-import { parseSettingsResponse } from "./settings-retry";
+import { parseSettingsResponse, SettingsResponseError } from "./settings-retry";
 import type { IpDbCadence, IpDbSettings, IpDbSource } from "../../../shared/ip-db-sources";
 import type { IpReputationSettings } from "../../../shared/ip-reputation";
 
@@ -146,6 +146,10 @@ export interface SettingsBundle {
     ip_dbs: IpDbSettings;
     ip_reputation: IpReputationSettings;
   };
+  /** #499 D08：只读 effective 元数据（Archive 打开时实际生效的逐字段值；旧后端可缺省）。 */
+  settingsEffective?: {
+    system: { archiveRetentionDays: number | null };
+  };
   postback: { path: string; key: string; method: string };
 }
 
@@ -166,6 +170,68 @@ export function saveSettings(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(value),
   });
+}
+
+// #613：设置审计只读视图（服务端投影：白名单顶层字段名、无值、封顶 25 条）。
+export interface SettingsAuditEntry {
+  id: number;
+  actor: string;
+  key: string;
+  changedAt: string;
+  firstSave: boolean;
+  changedFields: string[];
+}
+
+export interface SettingsAuditViewResponse {
+  ok: true;
+  projection: "view";
+  limit: number;
+  rows: SettingsAuditEntry[];
+}
+
+/** 严格解析 view 响应：顺序/类型逐项校验，rows≤25；任何结构不符直接抛错（读失败绝不伪装成空列表）。 */
+export function parseAuditViewResponse(value: unknown): SettingsAuditViewResponse {
+  const v = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (
+    !v ||
+    v.ok !== true ||
+    v.projection !== "view" ||
+    typeof v.limit !== "number" ||
+    !Array.isArray(v.rows) ||
+    v.rows.length > 25
+  ) {
+    throw new SettingsResponseError("audit");
+  }
+  const rows = (v.rows as unknown[]).map((raw) => {
+    const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+    if (
+      !r ||
+      typeof r.id !== "number" ||
+      typeof r.actor !== "string" ||
+      typeof r.key !== "string" ||
+      typeof r.changedAt !== "string" ||
+      typeof r.firstSave !== "boolean" ||
+      !Array.isArray(r.changedFields) ||
+      !(r.changedFields as unknown[]).every((f) => typeof f === "string")
+    ) {
+      throw new SettingsResponseError("audit");
+    }
+    return {
+      id: r.id,
+      actor: r.actor,
+      key: r.key,
+      changedAt: r.changedAt,
+      firstSave: r.firstSave,
+      changedFields: r.changedFields as string[],
+    } satisfies SettingsAuditEntry;
+  });
+  return { ok: true, projection: "view", limit: v.limit, rows };
+}
+
+export function fetchSettingsAudit(limit = 25, signal?: AbortSignal): Promise<SettingsAuditViewResponse> {
+  return apiFetch<unknown>(`/api/admin/settings/audit?projection=view&limit=${limit}`, { signal }).then(
+    parseAuditViewResponse,
+  );
 }
 
 export type IpDbStateStatus = "never" | "ok" | "error";

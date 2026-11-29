@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
 import Modal from "./Modal";
-import { simulateTraffic, type SimulateResult } from "../lib/simulate";
+import { parseParameters, simulateTraffic, type SimulateResult } from "../lib/simulate";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -24,17 +24,29 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
   const [userAgent, setUserAgent] = useState(DEFAULT_UA);
   const [referrer, setReferrer] = useState("");
   const [language, setLanguage] = useState("en-US");
+  // #530：单值模拟输入（Source/Keyword/Sub ID 1/Parameters）。
+  const [source, setSource] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [subId1, setSubId1] = useState("");
+  const [parametersRaw, setParametersRaw] = useState("");
   const [result, setResult] = useState<SimulateResult | null>(null);
 
   const run = useMutation({
-    mutationFn: () =>
-      simulateTraffic({
+    mutationFn: () => {
+      const parsed = parseParameters(parametersRaw);
+      if (!parsed.ok) throw new Error(parsed.message);
+      return simulateTraffic({
         campaignId: campaignId.trim(),
         ip: ip.trim(),
         userAgent: userAgent.trim() || undefined,
         referrer: referrer.trim() || undefined,
         language: language.trim() || undefined,
-      }),
+        source: source.trim() || undefined,
+        keyword: keyword.trim() || undefined,
+        subId1: subId1.trim() || undefined,
+        parameters: Object.keys(parsed.value).length > 0 ? parsed.value : undefined,
+      });
+    },
     onSuccess: (data) => setResult(data.result),
     onError: () => setResult(null),
   });
@@ -89,6 +101,44 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
             aria-label="Simulate language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-[var(--tc-muted)]">Source</span>
+          <input
+            className="tc-input w-full"
+            aria-label="Simulate source"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-[var(--tc-muted)]">Keyword</span>
+          <input
+            className="tc-input w-full"
+            aria-label="Simulate keyword"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-[var(--tc-muted)]">Sub ID 1</span>
+          <input
+            className="tc-input w-full"
+            aria-label="Simulate sub ID 1"
+            value={subId1}
+            onChange={(e) => setSubId1(e.target.value)}
+          />
+        </label>
+        <label className="col-span-2 text-sm">
+          <span className="mb-1 block text-[var(--tc-muted)]">Parameters</span>
+          <textarea
+            className="tc-input w-full"
+            aria-label="Simulate parameters"
+            rows={3}
+            placeholder="key=value per line, at most 100"
+            value={parametersRaw}
+            onChange={(e) => setParametersRaw(e.target.value)}
           />
         </label>
       </div>

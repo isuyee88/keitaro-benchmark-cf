@@ -42,6 +42,8 @@ interface EventContext {
   binding?: IndependentTargetBinding;
   /** Off-response scheduling for best-effort writes (attribution persistence). */
   defer?: DeferTask;
+  /** #530 ordinal11：dry-run（Simulate traffic）传播——守卫 DO 归因与 progression 观察。 */
+  dryRun?: boolean;
 }
 export interface IndependentEntryInput extends EventContext {
   version: FlowRuntimeVersion;
@@ -216,6 +218,8 @@ function observe(
   enabled: boolean,
   nowMs: number,
 ): void {
+  // #530 ordinal11：dry-run 不写 progression 观察（即使 caller 提供了 generation）。
+  if (context.dryRun) return;
   const generation = context.captureGeneration;
   if (
     !enabled ||
@@ -298,6 +302,7 @@ export async function prepareRuntimeOfferResponse(
     },
     entryToken,
     defer,
+    context.dryRun ?? false,
   );
   const url = buildOfferRedirectUrl(
     actual.url,

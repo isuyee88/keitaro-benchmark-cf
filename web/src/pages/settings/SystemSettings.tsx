@@ -10,12 +10,15 @@ export default function SystemSettings({
   saving,
   saved,
   error,
+  effectiveArchiveRetention,
 }: {
   initial: SystemValue;
   onSave: (v: SystemValue) => void;
   saving: boolean;
   saved: boolean;
   error?: string | null;
+  /** #499 D08：服务端只读 effective 元数据——Archive 打开时实际生效的逐字段保留值（非表单默认值）。 */
+  effectiveArchiveRetention?: number | null;
 }) {
   // #84：props 变化重置草稿用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [draft, setDraft] = useState<SystemValue>(initial);
@@ -61,7 +64,7 @@ export default function SystemSettings({
       <SettingsRow
         label="Archive retention"
         htmlFor="settings-archive-retention"
-        hint="Enter 0 to store all archived entities"
+        hint="Applied when the Archive page is opened: rows archived longer than this many days (from the saved value) are permanently deleted and cannot be restored. 0 keeps all archives."
       >
         <UnitInput
           id="settings-archive-retention"
@@ -71,6 +74,14 @@ export default function SystemSettings({
           max={3650}
         />
       </SettingsRow>
+
+      {effectiveArchiveRetention !== undefined && (
+        <p data-testid="archive-effective" className="mb-6 text-xs text-[var(--tc-text-muted)]">
+          {effectiveArchiveRetention === null
+            ? "Effective archive retention: automatic cleanup is unavailable because the stored value is invalid; archived rows are kept until a valid value is saved."
+            : `Effective archive retention: ${effectiveArchiveRetention} day(s)${effectiveArchiveRetention === 0 ? " (0 keeps all)" : ""} — applied when the Archive page is opened.`}
+        </p>
+      )}
 
       <SettingsRow label="Report display">
         <div className="pt-[9px]">
@@ -130,15 +141,18 @@ export default function SystemSettings({
               unit="days"
               max={3650}
             />
-            <p className="mt-1 text-xs text-[var(--tc-text-muted)]">Set 0 to make unlimited</p>
+            <p className="mt-1 text-xs text-[var(--tc-text-muted)]">Saved but not applied yet</p>
           </div>
         </div>
       </CheckCard>
 
-      {/* #499：保留真实行为说明（审计日志保留期确实在保存时执行），其余项如实标注尚未生效。 */}
+      {/* #499：保留真实行为说明。审计保留在“审计记录写入”时机执行；Archive 保留在“打开 Archive”时执行
+          （超期行永久删除、不可恢复，0 = 保留全部）；其余项目前仅持久化，逐项照实标注（m6.4 卡 §12）。 */}
       <p className="text-xs text-[var(--tc-text-muted)]">
-        Audit log retention is applied on every save: older rows are purged. The other retention and report display
-        values are saved but not applied yet.
+        Audit log retention is applied when a settings change is recorded: earlier rows are purged (0 keeps all).
+        Archive retention is applied when the Archive page is opened: rows past the retention period (based on the saved
+        value) are permanently deleted and cannot be restored (0 keeps all). LP token expiration, report display, report
+        conversion date and statistics settings are saved but are not applied yet.
       </p>
     </SettingsShell>
   );

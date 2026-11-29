@@ -3,7 +3,7 @@
 // 与 app_settings 一行一页的存储形态一致，便于按页回放。
 // 保留期取 Settings → System 的 auditLogRetentionDays（0 = 永久保留），写入时顺带清理过期行。
 import type { Env } from "../types";
-import { defaultSettings, systemSettingsSchema, type SettingsKey } from "./settings";
+import { defaultSettings, isSettingsKey, systemSettingsSchema, type SettingsKey } from "./settings";
 
 export interface SettingsAuditRow {
   id: number;
@@ -113,3 +113,38 @@ export async function listSettingsAudit(env: Env, limitRaw: unknown): Promise<Se
 }
 
 export { MAX_LIST as SETTINGS_AUDIT_MAX_LIST };
+
+// #613：审计视图投影——仅白名单顶层字段名（无值），服务端封顶 25 条；非 view 原响应保持不变。
+export const AUDIT_VIEW_LIMIT = 25;
+
+export interface AuditViewRow {
+  id: number;
+  actor: string;
+  key: string;
+  changedAt: string;
+  firstSave: boolean;
+  /** 顶层字段名差集，仅限该设置页 schema 白名单；不含任何值，避免泄露任意/敏感键或原始快照。 */
+  changedFields: string[];
+}
+
+export function toAuditView(row: SettingsAuditRow): AuditViewRow {
+  const asRecord = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const before = asRecord(row.before);
+  const after = asRecord(row.after);
+  // 未知历史 settings_key（DB 列为 TEXT）不回显任意键：固定 unknown + 空 diff，绝不让未知键进响应。
+  const key = isSettingsKey(row.key) ? row.key : null;
+  const allowed = key ? new Set(Object.keys(defaultSettings(key) as Record<string, unknown>)) : new Set<string>();
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  const changedFields = [...names]
+    .filter((k) => allowed.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+    .sort();
+  return {
+    id: row.id,
+    actor: row.actor,
+    key: key ?? "unknown",
+    changedAt: row.changedAt,
+    firstSave: row.before == null,
+    changedFields,
+  };
+}

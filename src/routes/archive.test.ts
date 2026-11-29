@@ -359,3 +359,58 @@ describe("#209 landing 生命周期 × 引用 campaign 快照", () => {
     expect(flowEntry()?.flowVersionId).toBeNull();
   });
 });
+
+// #499 D08：保留期边界。缺 system 行回默认 60 天；非法存量值（负/浮点/字符串/null）与
+// 既有坏形状档同构 fail-closed——跳过自动清理，绝不按默认 60 天误删用户归档。
+describe("#499 D08 Archive 保留期边界", () => {
+  it("缺 system 行时按默认 60 天清理超期归档", async () => {
+    const row = await create("offers", OFFER);
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
+
+    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const body = (await res.json()) as any;
+    expect(body.retentionDays).toBe(60);
+    expect(body.purged).toBe(1);
+    expect(body.rows).toHaveLength(0);
+  });
+
+  for (const raw of [
+    JSON.stringify({ archiveRetentionDays: -1 }),
+    JSON.stringify({ archiveRetentionDays: 1.5 }),
+    JSON.stringify({ archiveRetentionDays: "30" }),
+    JSON.stringify({ archiveRetentionDays: null }),
+  ]) {
+    it(`存量值非法（${raw}）时跳过自动清理（fail-closed）`, async () => {
+      const row = await create("offers", OFFER);
+      await call("DELETE", `/api/admin/offers/${row.id}`);
+      DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
+      DB.raw.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)").run(raw);
+
+      const res = await call("GET", "/api/admin/archive?entity=offers");
+      const body = (await res.json()) as any;
+      expect(body.retentionDays).toBeNull();
+      expect(body.purged).toBe(0);
+      expect(body.rows).toHaveLength(1);
+    });
+  }
+
+  it("#499 D08 runtime1 负控：部分非法页内合法保留天数被逐字段采纳并清理 48h 归档（不改语义）", async () => {
+    const row = await create("offers", OFFER);
+    await call("DELETE", `/api/admin/offers/${row.id}`);
+    // 48 小时前归档（< 1 天保留期 cutoff），动态计算避免时钟偏移。
+    DB.raw
+      .prepare("UPDATE offers SET archived_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 2.1 * 86_400_000).toISOString(), row.id);
+    DB.raw
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
+      .run(JSON.stringify({ archiveRetentionDays: 1, reportDisplay: "bogus" }));
+
+    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const body = (await res.json()) as any;
+    // runtime 用已保存的合法保留天数 1（与 GET /settings 显示默认 60 不一致，属负控取证）。
+    expect(body.retentionDays).toBe(1);
+    expect(body.purged).toBe(1);
+    expect(body.rows).toHaveLength(0);
+  });
+});

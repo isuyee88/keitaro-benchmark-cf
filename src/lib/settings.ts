@@ -153,6 +153,31 @@ export const systemSettingsSchema = z.object({
 
 export type SystemSettings = z.infer<typeof systemSettingsSchema>;
 
+/** #499 D08：Archive 缺 system 行时的默认保留天数（与 archive.ts 既有行为一致）。 */
+export const DEFAULT_ARCHIVE_RETENTION_DAYS = 60;
+
+/**
+ * #499 D08：Archive 保留天数的【逐字段】解释（archive 路由既有语义，仅按字段值判定）。
+ * 合法整数 ≥0 → 该天数（0 = 保留全部）；否则 null = 不可用/跳过自动清理。
+ * 注意：不校验同页其他字段（archive 只读该字段本身）。
+ */
+export function interpretArchiveRetentionDays(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  return null;
+}
+
+/** #499 D08：存量 system 行 → Archive 打开时的实际生效值（缺行回默认；坏行/非法字段 → null=禁用清理）。 */
+export function effectiveArchiveRetentionDays(raw: string | undefined): number | null {
+  if (raw === undefined) return DEFAULT_ARCHIVE_RETENTION_DAYS;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return interpretArchiveRetentionDays((parsed as { archiveRetentionDays?: unknown }).archiveRetentionDays);
+  } catch {
+    return null;
+  }
+}
+
 export const privacySettingsSchema = z.object({
   allowCollectingData: bool.default(true),
 });
