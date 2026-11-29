@@ -1,12 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { offerCapacityText, type OfferCapacityState } from "../lib/offer-capacity";
+import { sessionIdentity } from "../lib/use-me";
 
-export default function OfferCapacityStatus({ offerId, enabled }: { offerId: string; enabled: boolean }) {
+export default function OfferCapacityStatus({
+  offerId,
+  enabled,
+  identity,
+}: {
+  offerId: string;
+  enabled: boolean;
+  identity: string;
+}) {
   const query = useQuery({
-    queryKey: ["entity", "offers", offerId, "capacity"],
-    queryFn: () =>
-      apiFetch<{ capacity: OfferCapacityState["value"] }>(`/api/admin/offers/${encodeURIComponent(offerId)}/capacity`),
+    queryKey: ["entity", "offers", offerId, "capacity", identity],
+    queryFn: () => {
+      if (!enabled || identity !== sessionIdentity()) throw new Error("offers read permission required");
+      return apiFetch<{ capacity: OfferCapacityState["value"] }>(
+        `/api/admin/offers/${encodeURIComponent(offerId)}/capacity`,
+      );
+    },
     enabled,
     retry: false,
     refetchOnMount: "always",

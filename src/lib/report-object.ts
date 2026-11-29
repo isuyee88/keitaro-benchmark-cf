@@ -19,9 +19,16 @@ import {
   mergeGroupedMetrics,
   queryConversionDimension,
   withDerivedMetrics,
+  type ConversionMetricRow,
 } from "./report-metrics";
 import { loadLedgerOverlay } from "./cost-ledger";
-import { workbenchEntityIds, type WorkbenchEntityFilter, type WorkbenchEntityName } from "./entities";
+import {
+  workbenchEntityExists,
+  workbenchEntityIds,
+  workbenchEntityMembership,
+  type WorkbenchEntityFilter,
+  type WorkbenchEntityName,
+} from "./entities";
 import { reportCacheKey } from "./report-cache-key";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { applyTrafficLossToRows, loadSourceTrafficLoss } from "./source-traffic-loss";
@@ -247,6 +254,117 @@ async function cachedWorkbenchClicks<T>(
   return rows;
 }
 
+// #46：大列表默认 scope 不按全量匹配实体取 ID（>20k 会 502）——对“产生点击或转化”的候选 ID
+// 按有界批次核实成员（复用列表谓词 + json_each），保留转化独有行与 AE 分组 20k 保护。
+const WORKBENCH_MEMBER_CHUNK = 99;
+/** 每次 D1 batch 调用至多放这么多条成员语句（每条 ≤99 候选；batch 计一次外部 RPC，不并发跨会话）。 */
+const WORKBENCH_MEMBER_BATCH = 20;
+
+/** #46：同一 D1 读取会话内的有界存在性判定（SELECT 1 … LIMIT 1，共享 listWhere 谓词）。 */
+export async function workbenchHasMembers(
+  db: D1Database,
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+): Promise<boolean> {
+  const statement = workbenchEntityExists(name, filter);
+  const { results } = await db
+    .prepare(statement.sql)
+    .bind(...statement.params)
+    .all<Record<string, unknown>>();
+  return (results?.length ?? 0) > 0;
+}
+
+/**
+ * #46：成员核实——把 ≤99 候选的语句按 WORKBENCH_MEMBER_BATCH 有界分组送 db.batch，
+ * 避免大候选（如 5000/20k）退化成逐条串行 RPC；所有语句顺序执行、结果全量合并。
+ */
+export async function readWorkbenchMembers(
+  db: D1Database,
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+  ids: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  const statements: { sql: string; params: unknown[] }[] = [];
+  for (let offset = 0; offset < ids.length; offset += WORKBENCH_MEMBER_CHUNK) {
+    statements.push(workbenchEntityMembership(name, filter, ids.slice(offset, offset + WORKBENCH_MEMBER_CHUNK)));
+  }
+  for (let index = 0; index < statements.length; index += WORKBENCH_MEMBER_BATCH) {
+    const group = statements.slice(index, index + WORKBENCH_MEMBER_BATCH);
+    const results = await db.batch(group.map((statement) => db.prepare(statement.sql).bind(...statement.params)));
+    for (const result of results ?? []) {
+      const rows = (result as { results?: Array<{ id: string; legacy_id: string | null }> }).results ?? [];
+      for (const { id, legacy_id } of rows) {
+        out.set(id, id);
+        if (legacy_id) out.set(legacy_id, id);
+      }
+    }
+  }
+  return out;
+}
+
+function mergeWorkbenchClicks(clicks: ReportRow[], dim: Dim, members: Map<string, string>): ReportRow[] {
+  const merged = new Map<string, ReportRow>();
+  for (const row of clicks) {
+    const id = members.get(String(row[dim] ?? ""));
+    if (!id) continue;
+    const existing = merged.get(id);
+    if (!existing) {
+      merged.set(id, { ...row, [dim]: id });
+      continue;
+    }
+    // AE supplies group averages without the number of non-empty timing samples.
+    const ttbAvg =
+      existing.ttbAvg != null && row.ttbAvg != null && existing.ttbAvg !== row.ttbAvg
+        ? undefined
+        : (existing.ttbAvg ?? row.ttbAvg);
+    merged.set(id, {
+      ...existing,
+      clicks: existing.clicks + row.clicks,
+      uniques: existing.uniques + row.uniques,
+      cost: (existing.cost ?? 0) + (row.cost ?? 0),
+      ttbAvg,
+    });
+  }
+  return [...merged.values()];
+}
+
+// A late postback can still carry the UUID from its pre-migration click context.
+function mergeWorkbenchConversions(
+  conversions: ConversionMetricRow[],
+  members: Map<string, string>,
+): ConversionMetricRow[] {
+  const merged = new Map<string, ConversionMetricRow>();
+  for (const row of conversions) {
+    const value = members.get(row.value);
+    if (!value) continue;
+    const existing = merged.get(value);
+    if (!existing) {
+      merged.set(value, { ...row, value });
+      continue;
+    }
+    merged.set(value, {
+      value,
+      conversions: existing.conversions + row.conversions,
+      sales: (existing.sales ?? 0) + (row.sales ?? 0),
+      leads: (existing.leads ?? 0) + (row.leads ?? 0),
+      rejected: (existing.rejected ?? 0) + (row.rejected ?? 0),
+      revenue: existing.revenue + row.revenue,
+      payout: existing.payout + row.payout,
+    });
+  }
+  return [...merged.values()];
+}
+
+// #46 E01：workbench 作用域实体 → 维度键（度量聚合按维度参数化，sourceId 之外复用同一链路）。
+const WORKBENCH_DIM: Record<Exclude<WorkbenchEntityName, "networks">, Dim> = {
+  sources: "sourceId",
+  campaigns: "campaignId",
+  offers: "offerId",
+  landings: "landingId",
+};
+
 export function readWorkbenchMetrics(
   env: Env,
   db: D1Database,
@@ -263,7 +381,10 @@ export function readWorkbenchMetrics(
   ids: string[],
   window: WorkbenchWindow,
   fresh: boolean,
+  campaignId?: string,
+  membershipFilter?: WorkbenchEntityFilter,
 ): Promise<object[]>;
+
 export async function readWorkbenchMetrics(
   env: Env,
   db: D1Database,
@@ -272,8 +393,10 @@ export async function readWorkbenchMetrics(
   window: WorkbenchWindow,
   fresh: boolean,
   campaignId?: string,
+  membershipFilter?: WorkbenchEntityFilter,
 ): Promise<object[]> {
-  if (!ids.length) return [];
+  // 无 ids 且无成员过滤器（sources/networks 旧路径）时保持既有“空集合不查 AE”语义。
+  if (!ids.length && !membershipFilter) return [];
   const { since, until } = window;
   const dataset = clickAeDataset(env.ENVIRONMENT);
   const ai = env.ANALYTICS_SQL;
@@ -284,18 +407,34 @@ export async function readWorkbenchMetrics(
     );
     return networkReport(db, ai, since, until, dataset, types, { ids, clicks });
   }
+  const dim = WORKBENCH_DIM[name];
   const [clicks, conversions] = await Promise.all([
     cachedWorkbenchClicks(env, name, window, campaignId, fresh, () =>
-      queryAllDimensionClicks(ai, "sourceId", since, until, campaignId, dataset),
+      queryAllDimensionClicks(ai, dim, since, until, campaignId, dataset),
     ),
-    queryConversionDimension(db, "sourceId", since, until, campaignId, types),
+    queryConversionDimension(db, dim, since, until, campaignId, types),
   ]);
+  if (membershipFilter) {
+    // 只对“有点击或转化”的候选做成员核实：AE 分组保护仍在 queryAllDimensionClicks 内，
+    // D1 侧按 ≤99 批次投影匹配 ID，不随全表匹配数增长。
+    const candidateIds = new Set<string>();
+    for (const row of clicks) {
+      const value = row[dim];
+      if (value !== null && value !== undefined && value !== "") candidateIds.add(String(value));
+    }
+    for (const row of conversions) {
+      if (row.value) candidateIds.add(String(row.value));
+    }
+    const members = await readWorkbenchMembers(db, name, membershipFilter, [...candidateIds]);
+    const scopedClicks = mergeWorkbenchClicks(clicks, dim, members);
+    const scopedConversions = mergeWorkbenchConversions(conversions, members);
+    return mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim);
+  }
   const visible = new Set(ids);
-  const scopedClicks = clicks.filter((row) => row.sourceId !== null && visible.has(row.sourceId));
+  const scopedClicks = clicks.filter((row) => {
+    const value = (row as unknown as Record<string, unknown>)[dim];
+    return value !== null && value !== undefined && visible.has(String(value));
+  });
   const scopedConversions = conversions.filter((row) => visible.has(row.value));
-  return mergeDimensionMetrics(
-    await overlayCosts(scopedClicks, "sourceId", db, since, until),
-    scopedConversions,
-    "sourceId",
-  );
+  return mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim);
 }

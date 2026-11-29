@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { queryAllClickGroups, queryAllDimensionClicks } from "./report-object";
+import { queryAllClickGroups, queryAllDimensionClicks, readWorkbenchMembers } from "./report-object";
 import { mergeGroupedMetrics } from "./report-metrics";
 
 describe("#140 complete click group collection", () => {
@@ -52,5 +52,56 @@ describe("#140 complete click group collection", () => {
       { values: rows[1].values, conversions: 1, sales: 1, revenue: 5, payout: 0 },
     ]);
     expect(out.map((r) => r.sales)).toEqual([0, 1]);
+  });
+});
+
+describe("#46-C20 readWorkbenchMembers bounded D1 batch", () => {
+  function membershipDb() {
+    const prepare = vi.fn((sql: string) => ({
+      sql,
+      params: [] as unknown[],
+      bind: (...params: unknown[]) => ({ sql, params }),
+    }));
+    const batch = vi.fn(async (stmts: Array<{ sql: string; params: unknown[] }>) =>
+      stmts.map((statement) => {
+        const chunk = JSON.parse(String(statement.params[statement.params.length - 1])) as string[];
+        return { results: chunk.map((id) => ({ id, legacy_id: null })) };
+      }),
+    );
+    return { db: { prepare, batch } as any, batch };
+  }
+
+  it("5000+ active candidates: every statement ≤99, 20-per-call bounded batch, all results merged", async () => {
+    const candidates = Array.from({ length: 5001 }, (_, i) => String(i + 1));
+    const { db, batch } = membershipDb();
+    const out = await readWorkbenchMembers(db, "campaigns", {}, candidates);
+    expect(out.size).toBe(5001); // 无截断，全部合并
+    expect(out.get("5001")).toBe("5001");
+    // ceil(5001/99)=51 条语句 → 20/20/11 共 3 次 batch RPC（不是 51 次串行 .all()）
+    expect(batch).toHaveBeenCalledTimes(3);
+    for (const [stmts] of batch.mock.calls) {
+      expect(stmts.length).toBeLessThanOrEqual(20);
+      for (const statement of stmts as Array<{ sql: string; params: unknown[] }>) {
+        expect(statement.sql).toContain("json_each");
+        const chunk = JSON.parse(String(statement.params[statement.params.length - 1])) as unknown[];
+        expect(chunk.length).toBeGreaterThan(0);
+        expect(chunk.length).toBeLessThanOrEqual(99);
+      }
+    }
+  });
+
+  it("conversion-only large candidate set: bounded batches + merged result", async () => {
+    const candidates = Array.from({ length: 2021 }, (_, i) => String(i + 1));
+    const { db, batch } = membershipDb();
+    const out = await readWorkbenchMembers(db, "offers", {}, candidates);
+    expect(out.size).toBe(2021);
+    // ceil(2021/99)=21 条 → 20+1 共 2 次 batch RPC
+    expect(batch).toHaveBeenCalledTimes(2);
+  });
+
+  it("empty candidate list performs no D1 calls", async () => {
+    const { db, batch } = membershipDb();
+    await expect(readWorkbenchMembers(db, "landings", {}, [])).resolves.toEqual(new Map<string, string>());
+    expect(batch).not.toHaveBeenCalled();
   });
 });

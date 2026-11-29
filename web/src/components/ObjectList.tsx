@@ -2,8 +2,8 @@
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
 import { reorderVisibleSlots } from "../lib/column-order";
@@ -42,8 +42,11 @@ import { entityHelpTopic } from "../lib/help";
 import { useHelp } from "./HelpPanel";
 import i18n from "../lib/i18n";
 import { L } from "../lib/ui-label";
+import { canRead, canWrite, sessionIdentity, useMe } from "../lib/use-me";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
+// #539：分页控件共享页数学（服务器 offset 预算 / 页码窗口 / 跳页解析）。
+import { clampUrlPage, maxOffsetPage, totalPages } from "../lib/pagination";
 
 const COLUMN_STORAGE_PREFIX = "entity.columns.";
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
@@ -173,14 +176,16 @@ function parseUrlState(
   const sort = sp.get("sort") ?? "created_at";
   const state = sp.get("state") ?? "";
   const range = sp.get("range") ?? "24h";
+  // size 先定（受白名单约束），再按服务器 offset 预算 clamp page，保证 offset = page * size ≤ 100000。
+  const size = PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : defaultSize;
   return {
     q: (sp.get("q") ?? "").slice(0, 100),
     stateFilter: stateOptions.includes(state) ? state : "",
     groupFilter: (sp.get("group") ?? "").slice(0, 200),
     sourceFilter: (sp.get("source") ?? "").slice(0, 128),
     networkFilter: (sp.get("network") ?? "").slice(0, 128),
-    page: Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0,
-    size: PAGE_SIZE_OPTIONS.includes(rawSize) ? rawSize : defaultSize,
+    page: Number.isInteger(rawPage) && rawPage >= 0 ? clampUrlPage(rawPage, size) : 0,
+    size,
     sort: sortable.has(sort) ? sort : "created_at",
     order: (sp.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
     range: RANGES.some((r) => r.key === range) ? range : "24h",
@@ -205,12 +210,31 @@ function metricValue(metric: MetricKey, stats: ReportRow | undefined): number | 
 }
 
 export default function ObjectList({ name }: { name: EntityName }) {
+  useLocation();
+  return <ObjectListBody key={name === "offers" ? sessionIdentity() : "entity"} name={name} />;
+}
+
+function ObjectListBody({ name }: { name: EntityName }) {
   // #474：L() 在渲染期取词，组件必须订阅语言变更才会在切换后重渲染（否则表头停留在旧语言）。
   useTranslation();
   useDisplayCurrency();
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
+  // #614：Legacy 与 Mantine 同一权限判定（fail-closed；服务端 403 仍最终裁决）——只读成员可浏览、写入口隐藏。
+  const { me: sessionMe, loaded: meLoaded } = useMe();
+  const writable = meLoaded && canWrite(sessionMe, name);
+  // #614-C21：Offer 列表仅在当前会话已验证可读时读/渲染；身份键隔离列表与汇总缓存（同文档切换不被旧账号快照污染）。
+  const offersReadable = name !== "offers" || (meLoaded && canRead(sessionMe, "offers"));
+  const offersIdentity = name === "offers" ? sessionIdentity() : undefined;
+  const assertOfferReadSession = () => {
+    if (name === "offers" && (!offersReadable || offersIdentity !== sessionIdentity()))
+      throw new Error("offers read permission required");
+  };
+  const assertOfferWriteSession = () => {
+    assertOfferReadSession();
+    if (name === "offers" && !writable) throw new Error("offers write permission required");
+  };
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const sortableKeys = useMemo(() => new Set([...AUDIT_SORT_COLUMNS, ...config.fields.map((f) => f.key)]), [config]);
@@ -236,6 +260,23 @@ export default function ObjectList({ name }: { name: EntityName }) {
   const [dateOpen, setDateOpen] = useState(false);
   const [page, setPage] = useState(init.page);
   const [pageSize, setPageSize] = useState(init.size);
+  // #539：记录“本次导航”时刻；越界纠偏只信任该时刻之后到达的响应，避免陈旧缓存 total 误纠偏。
+  const pageNavRef = useRef(0);
+  // #539：真实用户翻页标记：仅实际 page 变化置位，由 committed key 上的 effect 消费一次。
+  // 初挂 / 同页 / size/filter/sort 作用域重置不置位（不作伪翻页）。
+  const pendingNavRef = useRef(false);
+  const goToPage = (next: number, mark = true) => {
+    pageNavRef.current = Date.now();
+    if (mark && next !== page) pendingNavRef.current = true;
+    setPage(next);
+  };
+  const stepPage = (delta: number) => {
+    const next = Math.max(0, page + delta);
+    if (next === page) return; // 同页（如首页再上一页）：不标记、不请求
+    pageNavRef.current = Date.now();
+    pendingNavRef.current = true;
+    setPage(next);
+  };
   const [selected, setSelected] = useState<string[]>([]);
   // #23：批量动作条——选中数量跨页保留；筛选/页大小变化时清空（见上方 effect）。
   const supportsGroup = config.fields.some((f) => f.key === "group_name");
@@ -285,6 +326,8 @@ export default function ObjectList({ name }: { name: EntityName }) {
   useEffect(() => {
     if (previousFilterResetKey.current === filterResetKey) return;
     previousFilterResetKey.current = filterResetKey;
+    // #539：size/filter/sort 作用域重置：不作伪翻页（不标记），目标页由全新 key 挂载自然取数。
+    pageNavRef.current = Date.now();
     setPage(0);
     setSelected([]);
     setBulkResult(null);
@@ -331,13 +374,29 @@ export default function ObjectList({ name }: { name: EntityName }) {
     defaultPageSize,
   ]);
 
-  const q = useQuery({
-    queryKey: [
-      "entities",
+  // #539：queryKey 经 useMemo 以原子依赖稳定（query 与精准失效复用同一 key）。
+  const listQueryKey = useMemo(
+    () =>
+      [
+        "entities",
+        name,
+        page,
+        pageSize,
+        search.trim(),
+        stateFilter,
+        groupFilter,
+        sourceFilter,
+        networkFilter,
+        favouriteOnly,
+        sort,
+        order,
+        ...(offersIdentity ? [offersIdentity] : []),
+      ] as const,
+    [
       name,
       page,
       pageSize,
-      search.trim(),
+      search,
       stateFilter,
       groupFilter,
       sourceFilter,
@@ -345,9 +404,15 @@ export default function ObjectList({ name }: { name: EntityName }) {
       favouriteOnly,
       sort,
       order,
+      offersIdentity,
     ],
-    queryFn: () =>
-      listEntitiesPage(name, {
+  );
+  const q = useQuery({
+    queryKey: listQueryKey,
+    enabled: offersReadable,
+    queryFn: () => {
+      assertOfferReadSession();
+      return listEntitiesPage(name, {
         limit: pageSize,
         offset: page * pageSize,
         search: search.trim() || undefined,
@@ -359,27 +424,44 @@ export default function ObjectList({ name }: { name: EntityName }) {
         includeCapacity: name === "offers" ? true : undefined,
         sort,
         order,
-      }),
-    placeholderData: keepPreviousData,
+      });
+    },
+    placeholderData: (previousData, previousQuery) =>
+      name !== "offers" || previousQuery?.queryKey.at(-1) === offersIdentity ? previousData : undefined,
     retry: false,
   });
 
   // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const hasMetrics = !!ui.dim || name === "networks";
-  const entityFilter =
-    name === "sources" || name === "networks"
-      ? { search: search.trim() || undefined, state: stateFilter || undefined, group: groupFilter || undefined }
-      : undefined;
+  // #46 E01：Legacy 与 Mantine 同口径——五实体都按全匹配集汇总（source/network 谓词与列表一致）。
+  const scopedTotals =
+    name === "sources" || name === "networks" || name === "campaigns" || name === "offers" || name === "landings";
+  const entityFilter = scopedTotals
+    ? {
+        search: search.trim() || undefined,
+        state: stateFilter || undefined,
+        group: groupFilter || undefined,
+        source: sourceFilter || undefined,
+        network: networkFilter || undefined,
+      }
+    : undefined;
+  const workbenchScope: Partial<Record<EntityName, string>> = {
+    campaigns: "campaigns",
+    offers: "offers",
+    landings: "landings",
+    sources: "sources",
+  };
+  const statsScope = name === "networks" ? undefined : workbenchScope[name];
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter],
+    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter, ...(offersIdentity ? [offersIdentity] : [])],
     queryFn: () =>
       name === "networks"
         ? fetchNetworkReport(since, until, entityFilter)
         : fetchDimensionReport(ui.dim!, since, {
             metrics: true,
             untilIso: until,
-            entityScope: name === "sources" ? "sources" : undefined,
+            entityScope: statsScope,
             entityFilter,
           }),
     enabled: hasMetrics,
@@ -429,14 +511,65 @@ export default function ObjectList({ name }: { name: EntityName }) {
     [networksQ.data],
   );
 
-  const rows = q.data?.rows ?? [];
+  const rows = offersReadable ? (q.data?.rows ?? []) : [];
   const total = q.data?.total ?? 0;
 
   // #45：数据收缩后 URL 持久页可能越界（from > to，如 "26 - 24 of 24"）——渲染前 clamp 到末页。
-  const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  // #539：末页按服务器 offset 预算截断，显示与纠偏目标同源。
+  const maxPage = Math.min(Math.max(0, Math.ceil(total / pageSize) - 1), maxOffsetPage(pageSize));
   const safePage = Math.min(page, maxPage);
   const from = total === 0 ? 0 : safePage * pageSize + 1;
   const to = Math.min(total, (safePage + 1) * pageSize);
+
+  // #539 C02：初挂缓存保护——页面初挂若现有 fresh 缓存按缓存 total 即会触发越界纠偏，
+  // 记下挂载时刻（纠偏只信该时刻之后到达的真实响应），并标记 pendingNav 精准重读原目标；
+  // 真实响应落地后才判定纠偏（SPA 离开期间数据回升后重入旧链接，错行不再被空缓存改写）。
+  // 合法（未越界）的 fresh 缓存不重读、继续复用；不全局清缓存、不放开越界。仅初挂执行一次。
+  const mountGuardRef = useRef(false);
+  useEffect(() => {
+    if (mountGuardRef.current) return;
+    mountGuardRef.current = true;
+    pageNavRef.current = Date.now();
+    const cached = qc.getQueryData<{ total?: number }>(listQueryKey);
+    if (!cached || typeof cached.total !== "number") return;
+    const lastByCache = Math.min(Math.max(0, Math.ceil(cached.total / pageSize) - 1), maxOffsetPage(pageSize));
+    if (page > lastByCache) pendingNavRef.current = true;
+  }, [listQueryKey, qc, page, pageSize]);
+
+  // #539：请求页超出实际末页（数据缩减 / URL 越界 / 页大小变化）→ 用真正末页重查，不只在显示上 clamp。
+  // 只信任“本次导航之后”到达的响应：placeholder/陈旧缓存显示期间跳过，待重查结果落地再判定，
+  // 这样可以避免 51→26→51 回升后命中旧 total 缓存把第三页误纠回第二页。
+  useEffect(() => {
+    if (!q.isSuccess || q.isPlaceholderData || q.dataUpdatedAt < pageNavRef.current) return;
+    if (Number.isInteger(page) && page > maxPage) {
+      // 渲染后微任务里纠偏，避免在 effect 内同步 setState（react-hooks/set-state-in-effect）。
+      // 纠偏是实际翻页：标记 pending，由 committed key 消费时刷新目标页。
+      queueMicrotask(() => {
+        pageNavRef.current = Date.now();
+        pendingNavRef.current = true;
+        setPage(maxPage);
+      });
+    }
+  }, [q.isSuccess, q.isPlaceholderData, q.dataUpdatedAt, page, maxPage]);
+
+  // #539：每次实际翻页在 committed key 上精确刷新目标页：≤1 新请求/翻页，cancelRefetch:false 复用
+  // in-flight（不 abort/restart）。不做 total 比较/快照——快速连续翻页（p3→p4）时目标页一定重查，
+  // 旧缓存 total 不再能吞掉新导航。初挂 / scope reset / 同页不置位 → 零成本。
+  // R10：延迟到微任务再发起——StrictMode 在同一 task 内重放 effect/cleanup，React Query 在最后一个
+  // 观察者短暂移除时会 abort 进行中的 fetch（queryFn 消费 AbortSignal，trace：首条 -1、重订阅后 200），
+  // 提前 invalidate 会造成同目标页请求被取消再重发。微任务在重放之后、任何用户事件 task 之前执行；
+  // 原子消费防止重放重复 invalidate；卸载后无 active 观察者时仅标记 stale、零请求。
+  useEffect(() => {
+    if (!pendingNavRef.current) return;
+    queueMicrotask(() => {
+      if (!pendingNavRef.current) return;
+      pendingNavRef.current = false;
+      void qc.invalidateQueries(
+        { queryKey: listQueryKey, exact: true, refetchType: "active" },
+        { cancelRefetch: false },
+      );
+    });
+  }, [listQueryKey, qc]);
   const pageIds = rows.map((r) => r.id);
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
 
@@ -542,6 +675,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
       case "campaign_count":
         // Flow 是共享对象：计数只认服务端派生的 campaign_ids 长度；未关联时显示 0 而不是 “—”。
         return String(Array.isArray(row.campaign_ids) ? (row.campaign_ids as unknown[]).length : 0);
+      case "offer_count":
+      case "campaigns_count":
+        // #620：关联计数不可用 ≠ 真实 0——CSV/文本保持 “—”，与 Mantine 同契约（未知隐藏数字）。
+        if (row[`${col.key}_status`] === "unavailable") return "—";
+        return row[col.key] == null ? "—" : String(row[col.key]);
       case "campaign_id":
       case "offer_id":
       case "landing_id":
@@ -558,6 +696,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     setExportBusy(true);
     setExportError(null);
     try {
+      assertOfferReadSession();
       const all = await listAllEntities(
         name,
         {
@@ -571,8 +710,9 @@ export default function ObjectList({ name }: { name: EntityName }) {
           sort,
           order,
         },
-        { maxRows: EXPORT_MAX_ROWS },
+        { maxRows: EXPORT_MAX_ROWS, beforePage: assertOfferReadSession },
       );
+      assertOfferReadSession();
       const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
       downloadRowsCsvAndRecord(
         `${name}-${range}.csv`,
@@ -647,6 +787,12 @@ export default function ObjectList({ name }: { name: EntityName }) {
 
   /** #25：行级 Export——列与当前可见列一致，只含该行。 */
   const exportRow = (row: EntityRow) => {
+    try {
+      assertOfferReadSession();
+    } catch (error) {
+      setExportError((error as Error).message);
+      return;
+    }
     const head = visibleColumns.map((c) => csvCell(c.label)).join(",");
     downloadRowsCsvAndRecord(
       `${name}-${row.id}.csv`,
@@ -672,6 +818,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     // name 列 key 各对象不同（domains=hostname），取 ui.columns 的 name 列。
     const nameKey = ui.columns.find((c) => c.kind === "name")?.key ?? "name";
     try {
+      assertOfferWriteSession();
       // id/审计列由服务端生成，剔除后 POST（payload = 同行字段 + name 后缀）。
       const payload: Record<string, unknown> = { ...row };
       delete payload.id;
@@ -680,6 +827,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       if (typeof payload[nameKey] === "string") payload[nameKey] = `${payload[nameKey]} (copy)`;
       if (name === "flows") await cloneFlow(String(row.id));
       else await createEntity(name, payload);
+      assertOfferWriteSession();
       void refreshEntityCache(qc, name);
       refresh();
     } catch (e) {
@@ -729,6 +877,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     try {
       const ids: string[] = [];
       for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
+        assertOfferReadSession();
         const data = await listEntitiesPage(name, {
           limit: EXPORT_PAGE_SIZE,
           offset,
@@ -744,6 +893,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
         ids.push(...data.rows.map((r) => r.id));
         if (data.rows.length === 0) break;
       }
+      assertOfferReadSession();
       setSelected([...new Set(ids)]);
     } catch (e) {
       setBulkResult({ updated: 0, failed: [], error: (e as Error).message });
@@ -768,6 +918,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
     const failed: Array<{ id: string; reason: string }> = [];
     try {
       for (let i = 0; i < selected.length; i += BULK_PAGE_SIZE) {
+        assertOfferWriteSession();
         const ids = selected.slice(i, i + BULK_PAGE_SIZE);
         const res = await bulkAssignGroup(name, ids, bulkGroup);
         const failedIds = new Set(res.failed.map((failure) => failure.id));
@@ -783,7 +934,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setBulkResult({ updated, failed, error: (e as Error).message });
     } finally {
       setBulkBusy(false);
-      void refreshEntityCache(qc, name, succeeded);
+      if (name !== "offers" || offersIdentity === sessionIdentity()) void refreshEntityCache(qc, name, succeeded);
     }
     // 成功项从选择中移除；失败项保留，便于修正后重试。
     setSelected(failed.map((f) => f.id));
@@ -836,6 +987,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           continue;
         }
         try {
+          assertOfferWriteSession();
           await updateEntity("offers", id, { url: next });
           succeeded.push(id);
           applied += 1;
@@ -847,7 +999,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
       setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
     } finally {
       setBulkBusy(false);
-      void refreshEntityCache(qc, name, succeeded);
+      if (offersIdentity === sessionIdentity()) void refreshEntityCache(qc, name, succeeded);
     }
     // 成功项移出选择；结果明细中列出的行（预览 skipped + PUT 失败）保留在选择中，
     // 与 #62 bulk-assign 部分失败语义一致（结果文本列出的行 = 保留选中）。
@@ -868,9 +1020,11 @@ export default function ObjectList({ name }: { name: EntityName }) {
       {/* #44：参考实现列表页无 h1（卡 §34），页面标识由 data-testid 承载。 */}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={`${config.path}/new`} className="tc-btn tc-btn-primary min-w-[72.6px]" data-testid="object-create">
-          {L(ui.createLabel)}
-        </Link>
+        {writable && (
+          <Link to={`${config.path}/new`} className="tc-btn tc-btn-primary min-w-[72.6px]" data-testid="object-create">
+            {L(ui.createLabel)}
+          </Link>
+        )}
         {ui.groups && (
           <Link to="/groups" className="tc-btn" data-testid="groups-link">
             {L("Groups")}
@@ -1070,7 +1224,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
           >
             Clear
           </button>
-          {supportsGroup && (
+          {supportsGroup && writable && (
             <>
               <select
                 aria-label="Bulk group"
@@ -1098,7 +1252,7 @@ export default function ObjectList({ name }: { name: EntityName }) {
               </button>
             </>
           )}
-          {supportsReplaceDomain && (
+          {supportsReplaceDomain && writable && (
             <>
               <input
                 aria-label="Replace with domain"
@@ -1350,6 +1504,21 @@ export default function ObjectList({ name }: { name: EntityName }) {
                         >
                           {cellText(c, row)}
                         </span>
+                      ) : c.key === "offer_count" || c.key === "campaigns_count" ? (
+                        // #620：关联计数不可用提供可识别 helper 文案（tooltip + 文本）；真实 0/数值原样。
+                        row[`${c.key}_status`] === "unavailable" ? (
+                          <span
+                            title={L("关联计数暂不可用")}
+                            data-testid={`${name}-count-unavailable-${row.id}`}
+                            className="block max-w-[80px] truncate"
+                          >
+                            {L("关联计数暂不可用")}
+                          </span>
+                        ) : (
+                          <span className="block max-w-[80px] truncate" title={String(cellText(c, row))}>
+                            {cellText(c, row)}
+                          </span>
+                        )
                       ) : (
                         <span className="block max-w-[80px] truncate" title={String(cellText(c, row))}>
                           {cellText(c, row)}
@@ -1419,29 +1588,30 @@ export default function ObjectList({ name }: { name: EntityName }) {
                             />
                           </button>
                         ))}
-                      {/* #62：行级 Duplicate——归档行禁复制（禁用态+原因），同名唯一列冲突提示 409。 */}
-                      {isArchived(row) ? (
-                        <button
-                          type="button"
-                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
-                          aria-label={`复制 ${row.id}`}
-                          title="Archived rows cannot be duplicated"
-                          disabled
-                        >
-                          <Icon name="copy" width={15} height={15} />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
-                          aria-label={`复制 ${row.id}`}
-                          data-testid={`row-duplicate-${row.id}`}
-                          disabled={dupBusyId === String(row.id)}
-                          onClick={() => void duplicateRow(row)}
-                        >
-                          <Icon name="copy" width={15} height={15} className="text-[var(--tc-muted)]" />
-                        </button>
-                      )}
+                      {/* #62：行级 Duplicate——归档行禁复制（禁用态+原因），同名唯一列冲突提示 409。#614：无写权不渲染。 */}
+                      {writable &&
+                        (isArchived(row) ? (
+                          <button
+                            type="button"
+                            className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--tc-text-faint)]"
+                            aria-label={`复制 ${row.id}`}
+                            title="Archived rows cannot be duplicated"
+                            disabled
+                          >
+                            <Icon name="copy" width={15} height={15} />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
+                            aria-label={`复制 ${row.id}`}
+                            data-testid={`row-duplicate-${row.id}`}
+                            disabled={dupBusyId === String(row.id)}
+                            onClick={() => void duplicateRow(row)}
+                          >
+                            <Icon name="copy" width={15} height={15} className="text-[var(--tc-muted)]" />
+                          </button>
+                        ))}
                     </span>
                   </td>
                 </tr>
@@ -1507,13 +1677,16 @@ export default function ObjectList({ name }: { name: EntityName }) {
         to={to}
         total={total}
         hasPrev={safePage > 0}
-        hasNext={to < total}
-        onPrev={() => setPage((p) => Math.max(0, p - 1))}
-        onNext={() => setPage((p) => p + 1)}
+        hasNext={to < total && page < maxOffsetPage(pageSize)}
+        onPrev={() => stepPage(-1)}
+        onNext={() => stepPage(1)}
+        page={safePage + 1}
+        pageCount={totalPages(total, pageSize)}
+        onPage={(n) => goToPage(n - 1)}
         onExport={() => {
           void exportCsv();
         }}
-        exportDisabled={total === 0 || exportBusy || Boolean(q.error)}
+        exportDisabled={!offersReadable || total === 0 || exportBusy || Boolean(q.error)}
       />
     </section>
   );

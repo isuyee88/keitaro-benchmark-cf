@@ -4,7 +4,7 @@ vi.mock("./api", () => ({ apiFetch: vi.fn(async () => ({ rows: [], total: 0 })) 
 
 import { markAdminWrite, resetFreshReadForTest } from "./admin-fresh-read";
 import { apiFetch } from "./api";
-import { listEntitiesPage } from "./entities";
+import { listAllEntities, listEntitiesPage } from "./entities";
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -12,6 +12,25 @@ afterEach(() => {
 });
 
 describe("listEntitiesPage fresh 参数", () => {
+  it("stops a catalog before requesting another page when its owner session changes", async () => {
+    let current = true;
+    vi.mocked(apiFetch).mockImplementationOnce(async () => {
+      current = false;
+      return { rows: Array.from({ length: 250 }, (_, index) => ({ id: String(index) })), total: 251 };
+    });
+    await expect(
+      listAllEntities(
+        "offers",
+        {},
+        {
+          beforePage: () => {
+            if (!current) throw new Error("session changed");
+          },
+        },
+      ),
+    ).rejects.toThrow("session changed");
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
   it("写后窗口内自动带 fresh=1；显式 fresh:false 不带", async () => {
     markAdminWrite();
     await listEntitiesPage("offers", { limit: 1 });
