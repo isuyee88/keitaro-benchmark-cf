@@ -336,8 +336,19 @@ for (const entry of ["standalone", "inline"] as const) {
     await fillTask(first);
     await expect(tab).toHaveText("Monitoring (1)");
     await first.getByLabel("Target", { exact: true }).fill("https://example.org/unsaved-edit");
+    // #612：独立新建（standalone）取消已编辑草稿会异步弹「放弃未保存」确认，确认后退出；
+    // Campaign 内嵌新建的 Cancel 直接关闭并清草稿（两种入口都不得产生写请求，也不得给 inline 强行加确认）。
+    const cancelDialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      cancelDialogs.push(dialog.message());
+      void dialog.accept();
+    });
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    if (entry === "standalone") {
+      await expect.poll(() => cancelDialogs.length).toBe(1);
+    }
     await expect(editor).toBeHidden();
+    expect(cancelDialogs).toHaveLength(entry === "standalone" ? 1 : 0);
     expect(control.apiWrites).toEqual([]);
     expect(control.taskRequests).toEqual([]);
     const reopened = await openCreation(page, entry, true);

@@ -108,6 +108,47 @@ describe("API validation errors", () => {
       message: "not found",
     });
   });
+
+  it("exposes typed field issues while keeping the composed message contract (#621)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            ok: false,
+            error: "validation failed",
+            issues: [
+              { path: "name", message: "Name is required" },
+              { path: "url", message: "URL must be https" },
+              { path: "rows.0.weight", message: "Must be positive" },
+            ],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    const err = (await apiFetch("/api/admin/offers").catch((e: unknown) => e)) as ApiError;
+    expect(err).toMatchObject({
+      status: 400,
+      message: "validation failed: name: Name is required; url: URL must be https; rows.0.weight: Must be positive",
+    });
+    expect(err.fieldIssues).toEqual([
+      { path: "name", message: "Name is required" },
+      { path: "url", message: "URL must be https" },
+      { path: "rows.0.weight", message: "Must be positive" },
+    ]);
+  });
+
+  it("returns empty field issues when no server envelope is present (#621)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ ok: false, status: 400, error: "validation failed" }, { status: 400 })),
+    );
+    const err = (await apiFetch("/api/admin/offers").catch((e: unknown) => e)) as ApiError;
+    expect(err.fieldIssues).toEqual([]);
+    expect(err.message).toBe("validation failed");
+  });
 });
 
 describe("apiFetch cancellation and timeout", () => {

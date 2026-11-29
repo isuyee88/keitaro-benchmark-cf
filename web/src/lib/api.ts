@@ -24,6 +24,12 @@ export class ApiError extends Error {
     if (!Array.isArray(value)) return [];
     return value.map((id) => String(id)).filter(Boolean);
   }
+
+  /** 服务端校验信封的字段级问题（#621/E08）：issues 中 path/message 均合法时保留，
+      供编辑器把已知路径映射到对应字段；无信封或格式非法时为空数组。message 的拼接契约不变。 */
+  get fieldIssues(): ReadonlyArray<{ path: string; message: string }> {
+    return validationDetails(this.payload?.issues);
+  }
 }
 
 interface ApiEnvelope {

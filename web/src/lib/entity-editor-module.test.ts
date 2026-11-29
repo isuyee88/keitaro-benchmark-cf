@@ -1,0 +1,138 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+// 实体编辑模块（#610/#612/#621/#615）静态回归：仓库 vitest 为 node 环境（无 DOM），
+// 几何/交互由 e2e 承担；本文件守卫源码关键结构与既有契约，防后续改动误删。
+
+const editor = readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8");
+const api = readFileSync(fileURLToPath(new URL("../lib/api.ts", import.meta.url)), "utf8");
+const entities = readFileSync(fileURLToPath(new URL("../lib/entities.ts", import.meta.url)), "utf8");
+const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts", import.meta.url)), "utf8");
+
+describe("#610 实体弹窗短视口布局", () => {
+  it("弹窗外层恒为 flex 布局（不再只对 landings），正文单一纵滚，无 55vh 上限", () => {
+    expect(editor).toContain(
+      "max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl flex flex-col",
+    );
+    expect(editor).toContain('className="flex min-h-0 flex-col"');
+    expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
+    expect(editor).not.toContain("max-h-[55vh]");
+  });
+  it("关闭/遮罩/Esc 仍走同一 close 路径", () => {
+    expect(editor).toContain("const close = () => navigate(leaveTo);");
+    expect(editor).toContain('data-testid="entity-modal-backdrop"');
+  });
+});
+
+describe("#612 未保存草稿离开保护", () => {
+  it("整棵编辑树唯一 blocker（SingleLeaveBlocker），按 nextLocation 组合判定，内嵌实例不注册", () => {
+    expect(editor).toContain("function SingleLeaveBlocker()");
+    expect(editor).toContain("shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search })");
+    expect(editor).toContain('window.confirm("放弃未保存的更改？")');
+    expect(editor).toContain("blocker.proceed()");
+    expect(editor).toContain("blocker.reset()");
+    expect(editor).toContain("{!embedded && <SingleLeaveBlocker />}");
+    expect(editor).toContain("registerEditTreeGuard(");
+    expect(editor).toContain("stillEditing: (next) =>");
+    expect(editor).toContain('new URLSearchParams(next.search).get("flow")');
+    // 内嵌 Flow 实例显式 embedded：不渲染 blocker。
+    expect(editor).toContain("embedded");
+  });
+  it("成功基线绑定提交瞬间快照（form + Flow payload），慢保存期间新编辑保持 dirty", () => {
+    expect(editor).toContain("submittedFormSnapshot");
+    expect(editor).toContain("submittedPayloadSnapshot");
+    expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current)");
+    expect(editor).toContain("flowPayloadCleanRef.current = submittedPayloadSnapshot.current");
+    // Flow rows/pools/monitoring 计入脏。
+    expect(editor).toContain("flowPayloadNowRef.current !== flowPayloadCleanRef.current");
+  });
+  it("Flow 内嵌 Esc 豁免保留；保存/删除成功先标记 clean 再导航", () => {
+    expect(editor).toContain('if (e.key === "Escape" && !flowOverlayId) navigate(leaveTo);');
+    expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current);");
+  });
+  it("createFlow 内不再写父提交快照（子成功不可清父）", () => {
+    const start = editor.indexOf("const createFlow =");
+    const block = editor.slice(start, start + 400);
+    expect(block).not.toContain("markSubmitted(");
+  });
+  it("leave-guard 模块提供组合注册、按 next 判定与计数", () => {
+    expect(guard).toContain("export function registerEditTreeGuard");
+    expect(guard).toContain("export function shouldBlockNavigation");
+    expect(guard).toContain("stillEditing(next");
+  });
+  it("Domains 批量追加：仅非空有效草稿计入脏；稳定 id 身份清理（成功且值相同）、primary 消费一次、batchBusy 防重", () => {
+    expect(editor).toContain('(name === "domains" && moreHosts.some((row) => row.value.trim() !== ""))');
+    expect(editor).toContain("succeededIds");
+    expect(editor).toContain("stillSame && succeededIds.has(row.id)");
+    expect(editor).toContain("if (batchBusy) return;");
+    expect(editor).toContain('String(formRef.current.hostname ?? "").trim() === primary');
+    expect(editor).toContain("batchBusy ||");
+    expect(editor).toContain('{ id: crypto.randomUUID(), value: "" }');
+    expect(editor).toContain("x.id === row.id");
+    // 不按 index/成功 hostname 集合充当身份。
+    expect(editor).not.toContain("succeededIndexes");
+  });
+  it("standalone Flow 成功基线：与已提交载荷一致（恢复派生基线优先，否则提交瞬间快照），不匹配保持脏", () => {
+    expect(editor).toContain("pendingRecoveryBaseline");
+    expect(editor).toContain("recoveryBaselineRef");
+    expect(editor).toContain("derived.form === currentForm");
+    expect(editor).toContain("submittedFormSnapshot.current === currentForm");
+    expect(editor).toContain("markCleanSnapshot(derived.form)");
+    // 成功基线必须是同一请求的派生 payload，不能用响应时的 flowPayloadNowRef（异步导入竞态）。
+    expect(editor).toContain("flowPayloadCleanRef.current = derived.payload;");
+    expect(editor).not.toContain("flowPayloadCleanRef.current = flowPayloadNowRef.current;");
+    expect(editor).toContain('if (name === "campaigns") resetInlineFlow();');
+  });
+  it("Flow 恢复载荷防御不完整收据（缺省 monitoring/rows/pools 不崩溃）", () => {
+    expect(editor).toContain("Array.isArray(payload.monitoring_tasks) ? payload.monitoring_tasks : []");
+    expect(editor).toContain("Array.isArray(payload.rows) ? parseFlowRows(payload.rows) : []");
+    expect(editor).toContain('const safePool = (raw: unknown, key: "landing_id" | "offer_id"): FlowPoolEntry[] => {');
+  });
+  it("entityRef 字段带稳定 testid（#474/#621 同款实践，修复 i18n label 定位）", () => {
+    expect(editor).toContain("testId={testId}");
+  });
+  it("Domains 批量 HTML required/业务校验按有效行语义；主域名单条保存、全部空拒绝提交", () => {
+    expect(editor).toContain("f.required &&");
+    expect(editor).toContain('moreHosts.some((row) => row.value.trim() !== "")');
+    expect(editor).toContain("domainsBatchEmpty");
+    // primary-only 必须走普通单条保存（旧 `if (validRows.length === 0) return;` 会吞掉提交）。
+    expect(editor).toContain("if (!primary && validRows.length === 0) return;");
+    expect(editor).toContain("if (primary && validRows.length === 0) {");
+    expect(editor).not.toContain("if (validRows.length === 0) return;");
+  });
+  it("Flow 脏签名排除随机 UI key；恢复触发用稳定业务签名", () => {
+    expect(editor).toContain("monitoringDrafts.map((draft) => draft.form)");
+    expect(editor).toContain("recoverySignature");
+    expect(editor).toContain("create_request_id");
+  });
+});
+
+describe("#621 字段级校验错误", () => {
+  it("ApiError 暴露类型化 fieldIssues，message 拼接契约保留", () => {
+    expect(api).toContain("get fieldIssues(): ReadonlyArray<{ path: string; message: string }>");
+    expect(api).toContain("validationDetails(this.payload?.issues)");
+    expect(api).toContain("const detailText = details.map(({ path, message: detail }) =>");
+  });
+  it("编辑器以字段 key 匹配 issue.path 注入字段错误，未知路径留在总提示", () => {
+    expect(editor).toContain("err instanceof ApiError ? err.fieldIssues : []");
+    expect(editor).toContain("fieldIssueFor(f.key)");
+    expect(editor).toContain("field-error-${name}-${f.key}");
+    expect(editor).toContain('data-testid="entity-form-error"');
+  });
+});
+
+describe("#615 Campaign Tracking 标签与产物", () => {
+  it("标签与实际产物对齐：两入口标注同一稳定投放地址，testid/关键说明保留", () => {
+    expect(editor).toContain("Campaign tracking link");
+    expect(editor).toContain("For landing pages");
+    expect(editor).toContain('data-testid="tracking-method-js"');
+    expect(editor).toContain('data-testid="tracking-method-code"');
+    expect(editor).toContain("已保存的 Campaign / Flow 配置");
+  });
+  it("不改签名与协议：createTrackingLink 参数形状不变", () => {
+    expect(entities).toContain("export async function createTrackingLink(");
+    expect(entities).toContain("macros: readonly string[] = []");
+    expect(entities).toContain("TrackingLinkTargets");
+  });
+});
