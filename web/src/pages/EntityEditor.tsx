@@ -1,9 +1,10 @@
 // EntityEditor.tsx —— M6.3 对象编辑器。
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
+import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
@@ -1216,6 +1217,26 @@ function archiveFlowErrorText(error: unknown): string {
 const nowMs = () => Date.now();
 
 /**
+ * #612/C05：整棵编辑树唯一的路由离开守卫。仅由非内嵌（顶层）EntityEditor 实例渲染；
+ * 内嵌 Flow 实例（embedded）不注册 useBlocker，避免 react-router「只询问最后注册的 blocker」
+ * 让内层实例的 false 判定遮蔽父级脏状态。shouldBlock 使用组合谓词 shouldBlockNavigation(next)，
+ * 仅当「某实例 dirty 且本次导航会离开其编辑树」才拦截（同页 ?flow 子编辑器切换不误问，
+ * 干净子关闭/保存回父不误问）；确认弹窗也只在唯一组件内出现。
+ */
+function SingleLeaveBlocker() {
+  const blocker = useBlocker(({ nextLocation }) =>
+    shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search }),
+  );
+  useEffect(() => {
+    if (blocker.state === "blocked") {
+      if (window.confirm("放弃未保存的更改？")) blocker.proceed();
+      else blocker.reset();
+    }
+  }, [blocker]);
+  return null;
+}
+
+/**
  * `recordId` / `returnTo` 只在「从 Campaign 页内打开共享 Flow 编辑器」（D1）时传入：
  * 同一个组件既渲染 `flows/:id` 深链，也渲染 Campaign 页里的 `?flow=<id>` 覆盖层。
  * 覆盖层归属的是 Campaign 路由，`useParams()` 拿到的是 campaign id，因此显式传 Flow id。
@@ -1224,10 +1245,13 @@ export default function EntityEditor({
   name,
   recordId,
   returnTo,
+  embedded,
 }: {
   name: EntityName;
   recordId?: string;
   returnTo?: string;
+  /** D1：Campaign 页内嵌渲染的 Flow 编辑器——不注册 useBlocker/确认，离开守卫由顶层实例组合承载。 */
+  embedded?: boolean;
 }) {
   const help = useHelp();
   const config = entityConfig(name);
@@ -1247,6 +1271,7 @@ export default function EntityEditor({
   // （HTML 的 form 属性只认文档里第一个同 id 表单，会串到下层 Campaign 表单）。
   const formId = `entity-form-${useId()}`;
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
 
   const q = useQuery({
@@ -1257,6 +1282,25 @@ export default function EntityEditor({
   });
 
   const [form, setForm] = useState<Record<string, string | number>>(() => rowToForm(config));
+  // #612/C05：未保存离开保护。formRef/cleanMirror 保存「初始/最近加载/成功保存」快照——
+  // ref 只在事件处理器（保存/删除成功）或 effect 中读写；渲染期加载以 setPendingClean 过渡，
+  // effect 内一次性落盘 mirror（不 setState 清理，避免级联渲染），保证导航瞬间 blocker 同步判定。
+  const formRef = useRef<Record<string, string | number>>(form);
+  const cleanMirror = useRef<string>(JSON.stringify(rowToForm(config)));
+  const [pendingClean, setPendingClean] = useState<string | null>(null);
+  const markCleanSnapshot = (value: string) => {
+    cleanMirror.current = value;
+  };
+  // 成功基线绑定「提交瞬间的表单/Flow 载荷」而非响应时闭包（#612 预审：慢保存期间继续编辑，
+  // 完成后新值应保持 dirty；服务端保存的是提交时的旧值）。payload 快照见 flowPayload 区域。
+  const submittedFormSnapshot = useRef<string>("");
+  useEffect(() => {
+    if (pendingClean !== null) cleanMirror.current = pendingClean;
+    // 一次性消费：pendingClean 随后不再变化（值保留但不再触发重新写）。
+  }, [pendingClean]);
+  useEffect(() => {
+    formRef.current = form;
+  }, [form]);
   const [requestedTab, setTab] = useState(ui.tabs?.[0] ?? "");
   const flowType = flowTypeForm(form.is_default, requestedTab);
   const tab = name === "flows" ? flowType.effectiveTab : requestedTab;
@@ -1298,12 +1342,73 @@ export default function EntityEditor({
   const [schemaLoadError, setSchemaLoadError] = useState("");
   const [schemaTransferError, setSchemaTransferError] = useState("");
   const [monitoringFlowChanged, setMonitoringFlowChanged] = useState(false);
+
+  // #612/C05：Flow 编辑树的 rows/pools/monitoring 草稿同样计入脏（不只 form 字段）。
+  // payloadClean 与 cleanMirror 同机制：渲染期以 state 过渡，事件/effect 内写 ref。
+  // #612：Flow 载荷脏签名只取业务值（rows/pools/monitoring 表单内容）——
+  // monitoring 草稿的随机 UI key 不能参与成功/脏比较，否则恢复或重渲染会造成成功后误弹。
+  const flowPayloadNow = JSON.stringify({
+    schemaRows,
+    schemaMode,
+    landingPool,
+    offerPool,
+    monitoringDrafts: monitoringDrafts.map((draft) => draft.form),
+  });
+  const flowPayloadNowRef = useRef(flowPayloadNow);
+  const flowPayloadCleanRef = useRef(flowPayloadNow);
+  const [pendingPayloadClean, setPendingPayloadClean] = useState<string | null>(null);
+  // 提交瞬间的 Flow 载荷快照：成功基线 = 提交时的 payload，而非响应时最新值（慢保存期间改行/池仍 dirty）。
+  const submittedPayloadSnapshot = useRef<string>("");
+  // 恢复派生基线（由 restoreCreationDraft 计算）：fresh 提交中 lib 写入 recovery → 恢复分支重建表单/rows/pools；
+  // 成功回调必须用与「已提交载荷」一致的派生基线，否则提交快照与重建后的 form 键值差异会造成成功后误脏。
+  const [pendingRecoveryBaseline, setPendingRecoveryBaseline] = useState<{ form: string; payload: string } | null>(
+    null,
+  );
+  const recoveryBaselineRef = useRef<{ form: string; payload: string } | null>(null);
+  useEffect(() => {
+    if (pendingRecoveryBaseline !== null) recoveryBaselineRef.current = pendingRecoveryBaseline;
+  }, [pendingRecoveryBaseline]);
+  const markSubmitted = (value: Record<string, string | number>) => {
+    submittedFormSnapshot.current = JSON.stringify(value);
+    submittedPayloadSnapshot.current = flowPayloadNowRef.current;
+  };
+  useEffect(() => {
+    flowPayloadNowRef.current = flowPayloadNow;
+  }, [flowPayloadNow]);
+  useEffect(() => {
+    if (pendingPayloadClean !== null) flowPayloadCleanRef.current = pendingPayloadClean;
+    // 一次性消费（同 pendingClean）。
+  }, [pendingPayloadClean]);
   // #69：Domains 批量创建——"Add more" 追加 hostname 行；提交时前端循环逐条 POST。
-  const [moreHosts, setMoreHosts] = useState<string[]>([]);
+  // 每行带稳定 id（React key 同 id）：删除/插入不改变其他行身份，提交快照按 id+原值匹配。
+  const [moreHosts, setMoreHosts] = useState<Array<{ id: string; value: string }>>([]);
+  // 批量提交进行中标记：防止 pending 期间重复提交（#612 慢保存保证）。
+  const [batchBusy, setBatchBusy] = useState(false);
   const [batchResult, setBatchResult] = useState<{
     created: string[];
     failed: Array<{ hostname: string; reason: string }>;
   } | null>(null);
+  // Domains 批量「全部为空」：主域名与追加行均无有效值时前端拒绝提交（按钮 disabled + submit 防御）。
+  const domainsBatchEmpty =
+    name === "domains" &&
+    isNew &&
+    !String(form.hostname ?? "").trim() &&
+    !moreHosts.some((row) => row.value.trim() !== "");
+  // 组合守卫：顶层与内嵌实例都注册；SingleLeaveBlocker 按 nextLocation 评估——
+  // 仅当「本实例 dirty 且导航离开其编辑树」才拦截（打开/切换同页 ?flow 子编辑器、干净子关闭回父不误问）。
+  useEffect(() => {
+    const currentSearch = new URLSearchParams(location.search);
+    return registerEditTreeGuard({
+      isDirty: () =>
+        JSON.stringify(formRef.current) !== cleanMirror.current ||
+        (name === "flows" && flowPayloadNowRef.current !== flowPayloadCleanRef.current) ||
+        // 批量域名追加：仅「非空有效草稿」计入脏——空白追加 UI 行不误报。
+        (name === "domains" && moreHosts.some((row) => row.value.trim() !== "")),
+      stillEditing: (next) =>
+        next.pathname === location.pathname &&
+        (name !== "flows" || new URLSearchParams(next.search).get("flow") === currentSearch.get("flow")),
+    });
+  }, [name, location.pathname, location.search, moreHosts]);
 
   // #84：查询返回载入表单——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   // seenQData 初值 null=未捕获：从缓存已加载的列表页打开时首渲染 q.data 即 truthy，
@@ -1312,6 +1417,7 @@ export default function EntityEditor({
   if (q.isSuccess && !q.isFetching && q.data && seenQData === null) {
     setSeenQData(q.data);
     setForm(rowToForm(config, q.data));
+    setPendingClean(JSON.stringify(rowToForm(config, q.data)));
     // #104-S1：flows 编辑回显多行 rotation 行（GET /:id 附带 schema_rows）。
     const rd = q.data as Record<string, unknown>;
     if (name === "flows") {
@@ -1319,6 +1425,9 @@ export default function EntityEditor({
       setMonitoringFlowChanged(false);
       setSchemaLoadError("");
       setForm({ ...rowToForm(config, q.data), landing_offer_mode: String(rd.landing_offer_mode ?? "paired") });
+      setPendingClean(
+        JSON.stringify({ ...rowToForm(config, q.data), landing_offer_mode: String(rd.landing_offer_mode ?? "paired") }),
+      );
       if (rd.landing_offer_mode != null && !["paired", "independent"].includes(String(rd.landing_offer_mode)))
         setSchemaLoadError("Unknown Landing and Offer allocation. Reload the Flow before saving.");
       setSchemaRevision(typeof rd.schema_revision === "string" ? rd.schema_revision : undefined);
@@ -1338,6 +1447,24 @@ export default function EntityEditor({
       const rows = Array.isArray(rd.schema_rows) ? parseFlowRows(rd.schema_rows) : [];
       setSchemaRows(rows);
       setSchemaMode(flowSchemaFormMode(rd, rows));
+      // #612：加载完成即把当前 rows/pools/monitoring 视为干净基线（渲染期 setState，不碰 ref；
+      // independent 缺池时以受控空数组兜底，不把解析异常变成渲染崩溃）。
+      const safePool = (raw: unknown, key: "landing_id" | "offer_id"): FlowPoolEntry[] => {
+        try {
+          return parseFlowPool(raw, key);
+        } catch {
+          return [];
+        }
+      };
+      setPendingPayloadClean(
+        JSON.stringify({
+          schemaRows: rows,
+          schemaMode: flowSchemaFormMode(rd, rows),
+          landingPool: rd.landing_offer_mode === "independent" ? safePool(rd.landing_pool, "landing_id") : [],
+          offerPool: rd.landing_offer_mode === "independent" ? safePool(rd.offer_pool, "offer_id") : [],
+          monitoringDrafts: [],
+        }),
+      );
     }
   }
 
@@ -1371,13 +1498,42 @@ export default function EntityEditor({
   const creation = useFlowCreation(
     name === "flows" && isNew ? "standalone" : name === "campaigns" && !isNew ? `inline:${id}` : null,
     () => {
+      // #612：成功基线必须与「已提交载荷」一致——
+      // ① fresh 提交中 lib 写入 recovery → 恢复分支重建表单/rows/pools：当前表单等于派生基线时按派生基线 clean。
+      // ② 普通保存（未重建）：当前表单等于提交瞬间快照时按提交快照 clean。
+      // ③ 两者都不匹配（慢保存期间用户又编辑/差异）：不标 clean，保留未保存保护与确认。
+      // ④ Campaign 内嵌 Flow 新建成功：不清父 Campaign 脏态（name=campaigns 不进本分支）。
+      if (name === "flows") {
+        const currentForm = JSON.stringify(formRef.current);
+        const derived = recoveryBaselineRef.current;
+        if (derived !== null && derived.form === currentForm) {
+          // 同一实际请求的派生载荷才是已保存基线：不能用响应时的 flowPayloadNowRef
+          // （请求期间异步导入完成会把 77 当已保存，静默丢掉路由草稿）。
+          markCleanSnapshot(derived.form);
+          flowPayloadCleanRef.current = derived.payload;
+        } else if (submittedFormSnapshot.current !== "" && submittedFormSnapshot.current === currentForm) {
+          markCleanSnapshot(submittedFormSnapshot.current);
+          flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
+        }
+      }
       void refreshEntityCache(qc, "flows");
       if (name === "campaigns") resetInlineFlow();
       else navigate(config.path);
     },
   );
   const restoreCreationDraft = (payload: NonNullable<typeof creation.recovery.payload>) => {
-    setMonitoringDrafts(payload.monitoring_tasks.map((task) => ({ key: crypto.randomUUID(), form: taskToForm(task) })));
+    // 防御不完整收据：monitoring/rows/pools 缺省时按空值恢复，不让恢复本身渲染崩溃。
+    const tasks = Array.isArray(payload.monitoring_tasks) ? payload.monitoring_tasks : [];
+    const drafts = tasks.map((task) => ({ key: crypto.randomUUID(), form: taskToForm(task) }));
+    const safeRows = Array.isArray(payload.rows) ? parseFlowRows(payload.rows) : [];
+    const safePool = (raw: unknown, key: "landing_id" | "offer_id"): FlowPoolEntry[] => {
+      try {
+        return parseFlowPool(raw, key);
+      } catch {
+        return [];
+      }
+    };
+    setMonitoringDrafts(drafts);
     if (name === "campaigns") {
       setFlowForm({
         ...EMPTY_FLOW,
@@ -1388,21 +1544,45 @@ export default function EntityEditor({
         collect_clicks: Number(payload.collect_clicks ?? EMPTY_FLOW.collect_clicks),
         monitoring: Number(payload.monitoring ?? EMPTY_FLOW.monitoring),
       } as FlowForm);
-      setNewFlowRows(parseFlowRows(payload.rows));
-      setNewLandingPool(parseFlowPool(payload.landing_pool, "landing_id"));
-      setNewOfferPool(parseFlowPool(payload.offer_pool, "offer_id"));
-      setNewFlowMode(flowSchemaFormMode(payload, parseFlowRows(payload.rows)) ?? "landings");
+      setNewFlowRows(safeRows);
+      setNewLandingPool(safePool(payload.landing_pool, "landing_id"));
+      setNewOfferPool(safePool(payload.offer_pool, "offer_id"));
+      setNewFlowMode(flowSchemaFormMode(payload, safeRows) ?? "landings");
     } else {
-      setForm({ ...rowToForm(config, payload), landing_offer_mode: String(payload.landing_offer_mode ?? "paired") });
-      setSchemaRows(parseFlowRows(payload.rows));
-      setLandingPool(parseFlowPool(payload.landing_pool, "landing_id"));
-      setOfferPool(parseFlowPool(payload.offer_pool, "offer_id"));
-      setSchemaMode(flowSchemaFormMode(payload, parseFlowRows(payload.rows)));
+      const derivedForm = {
+        ...rowToForm(config, payload),
+        landing_offer_mode: String(payload.landing_offer_mode ?? "paired"),
+      };
+      const derivedLandingPool = safePool(payload.landing_pool, "landing_id");
+      const derivedOfferPool = safePool(payload.offer_pool, "offer_id");
+      const derivedMode = flowSchemaFormMode(payload, safeRows);
+      setForm(derivedForm);
+      setSchemaRows(safeRows);
+      setLandingPool(derivedLandingPool);
+      setOfferPool(derivedOfferPool);
+      setSchemaMode(derivedMode);
+      // 记录恢复派生的成功基线：fresh 提交中 lib 会写入 recovery 并触发本函数重建表单；
+      // 成功后只有该派生值与当前表单一致时才算 clean（与已提交载荷对齐）。
+      setPendingRecoveryBaseline({
+        form: JSON.stringify(derivedForm),
+        payload: JSON.stringify({
+          schemaRows: safeRows,
+          schemaMode: derivedMode,
+          landingPool: derivedLandingPool,
+          offerPool: derivedOfferPool,
+          monitoringDrafts: drafts.map((draft) => draft.form),
+        }),
+      });
     }
   };
   const [seenRecovery, setSeenRecovery] = useState<unknown>(null);
-  if (creation.recovery.payload && seenRecovery !== creation.recovery.payload) {
-    setSeenRecovery(creation.recovery.payload);
+  // 恢复触发用稳定业务签名（UUID + payload 内容）而非对象引用：payload 引用在重渲染间可能变化，
+  // 按引用比较会反复 restore 并生成新随机 UI key（synthetic dirty，成功后误弹）。
+  const recoverySignature = creation.recovery.payload
+    ? `${String(creation.recovery.payload.create_request_id ?? "")}|${JSON.stringify(creation.recovery.payload)}`
+    : null;
+  if (creation.recovery.payload && seenRecovery !== recoverySignature) {
+    setSeenRecovery(recoverySignature);
     restoreCreationDraft(creation.recovery.payload);
   }
   const validateTaskDrafts = () => {
@@ -1476,18 +1656,26 @@ export default function EntityEditor({
 
   const save = useMutation({
     mutationFn: () => {
+      markSubmitted(formRef.current);
       if (!isNew && (!q.isSuccess || seenQData === null)) throw new Error("Load the object before saving");
       return isNew ? createEntity(name, body()) : updateEntity(name, id!, body());
     },
     onSuccess: () => {
+      // 成功基线 = 提交瞬间的表单/Flow 载荷（慢保存期间的新编辑保持 dirty）。
+      markCleanSnapshot(submittedFormSnapshot.current);
+      if (name === "flows") flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
       if (isNew || ui.editor === "modal") navigate(leaveTo);
     },
   });
 
   const remove = useMutation({
-    mutationFn: () => deleteEntity(name, id!),
+    mutationFn: () => {
+      markSubmitted(formRef.current);
+      return deleteEntity(name, id!);
+    },
     onSuccess: () => {
+      markCleanSnapshot(submittedFormSnapshot.current);
       void refreshEntityCache(qc, name, [id!]);
       navigate(leaveTo);
     },
@@ -1547,38 +1735,75 @@ export default function EntityEditor({
   });
   const trackingQuery = trackingOutboundPreview(form);
 
-  // #69：批量提交——首行走 save（带全部字段），余下 hostname 行只带 hostname 循环 POST；
+  // #69：批量提交——首行（主 hostname 或首个非空追加行）带全部字段，余下 hostname 行只带 hostname 循环 POST；
   // 单条失败不中断其他，结束后给 {created, failed} 明细。
   const batchSave = async () => {
-    setBatchResult(null);
-    const hosts = moreHosts.map((h) => h.trim()).filter(Boolean);
-    if (hosts.length === 0) {
-      save.mutate();
-      return;
-    }
-    const payload = body();
-    const created: string[] = [];
-    const failed: Array<{ hostname: string; reason: string }> = [];
-    const first = { ...payload, hostname: String(form.hostname ?? "").trim() || hosts[0] };
-    const rest = first.hostname === hosts[0] && hosts.length > 1 ? hosts.slice(1) : hosts;
+    if (batchBusy) return; // 防重复提交（pending 期间双击/再次触发）
+    setBatchBusy(true);
     try {
-      await createEntity(name, first);
-      created.push(String(first.hostname));
-    } catch (e) {
-      failed.push({ hostname: String(first.hostname), reason: (e as Error).message });
-    }
-    for (const hostname of rest) {
-      try {
-        await createEntity(name, { ...payload, hostname });
-        created.push(hostname);
-      } catch (e) {
-        failed.push({ hostname, reason: (e as Error).message });
+      setBatchResult(null);
+      // 提交快照按稳定 id + 原值匹配（#612/评审：id 即 React key；删除/新插同行名不串身份）。
+      const submittedRows = moreHosts.map((row) => ({ id: row.id, value: row.value.trim() }));
+      const validRows = submittedRows.filter((row) => row.value !== "");
+      const primary = String(formRef.current.hostname ?? "").trim();
+      if (!primary && validRows.length === 0) return; // 全部为空：拒绝提交（主域名与追加行均无有效值）
+      if (primary && validRows.length === 0) {
+        // 主域名有效且无追加行：恢复普通单条保存路径（提交快照/离开保护/成功导航均按 save 语义）。
+        save.mutate();
+        return;
       }
+      const batchSubmitted = JSON.stringify(formRef.current);
+      const payload = body();
+      const created: string[] = [];
+      const failed: Array<{ hostname: string; reason: string }> = [];
+      const succeededIds = new Set<string>();
+      const firstNonEmpty = validRows[0];
+      // 消费一次：first = 主 hostname ?? 首个非空追加行；与 firstNonEmpty 同为一行时该行不再进 rest。
+      const firstHostname = primary || firstNonEmpty.value;
+      const restRows = primary === firstNonEmpty.value ? validRows.slice(1) : primary ? validRows : validRows.slice(1);
+      const first = { ...payload, hostname: firstHostname };
+      const firstSucceeded = await (async () => {
+        try {
+          await createEntity(name, first);
+          created.push(firstHostname);
+          if (primary === firstNonEmpty.value || !primary) succeededIds.add(firstNonEmpty.id);
+          return true;
+        } catch (e) {
+          failed.push({ hostname: firstHostname, reason: (e as Error).message });
+          return false;
+        }
+      })();
+      for (const row of restRows) {
+        try {
+          await createEntity(name, { ...payload, hostname: row.value });
+          created.push(row.value);
+          succeededIds.add(row.id);
+        } catch (e) {
+          failed.push({ hostname: row.value, reason: (e as Error).message });
+        }
+      }
+      void refreshEntityCache(qc, name);
+      setMoreHosts((current) =>
+        current
+          .map((row) => {
+            const submitted = submittedRows.find((candidate) => candidate.id === row.id);
+            const stillSame = submitted !== undefined && submitted.value === row.value.trim();
+            return stillSame && succeededIds.has(row.id) ? null : row;
+          })
+          .filter((row): row is { id: string; value: string } => row !== null),
+      );
+      setBatchResult({ created, failed });
+      if (failed.length === 0 && JSON.stringify(formRef.current) === batchSubmitted) {
+        const cleared = { ...(JSON.parse(batchSubmitted) as Record<string, string | number>), hostname: "" };
+        setForm(cleared);
+        markCleanSnapshot(JSON.stringify(cleared));
+      } else if (firstSucceeded && String(formRef.current.hostname ?? "").trim() === primary) {
+        // 主 hostname 所在请求成功且值未变才清输入；失败/响应期间新编辑保留，不标 clean。
+        setForm((s) => ({ ...s, hostname: "" }));
+      }
+    } finally {
+      setBatchBusy(false);
     }
-    void refreshEntityCache(qc, name);
-    setMoreHosts([]);
-    setBatchResult({ created, failed });
-    if (failed.length === 0) setForm((s) => ({ ...s, hostname: "" }));
   };
 
   const flowsQ = useQuery({
@@ -1638,6 +1863,8 @@ export default function EntityEditor({
 
   const createFlow = () => {
     if (newFlowRulesError || !validateTaskDrafts()) return;
+    // #612 评审：Campaign 页内嵌 Flow 新建不写父 Campaign 的提交快照——子成功不清父脏；
+    // 独立 flows 新建的快照由 submit()（name==="flows" && isNew）在 creation.submit 前记录。
     void creation.submit(() => ({
       campaign_id: id,
       name: flowForm.name,
@@ -1660,6 +1887,10 @@ export default function EntityEditor({
   };
 
   const err = q.error ?? save.error ?? remove.error;
+  // #621/E08：服务端结构化校验错误按字段展示（已知路径各显示自己的错误）；
+  // 未知/跨字段路径不匹配任何字段，仍留在总提示（err.message 含完整明细）。
+  const fieldIssues = err instanceof ApiError ? err.fieldIssues : [];
+  const fieldIssueFor = (key: string) => fieldIssues.find((issue) => issue.path === key)?.message;
   const detailBlocked = !isNew && (!q.isSuccess || seenQData === null);
   const detailError = (
     <div className="px-6 py-5" role="alert">
@@ -1766,6 +1997,7 @@ export default function EntityEditor({
           label={f.label}
           entity={f.refEntity ?? "offers"}
           value={String(form[f.key] ?? "")}
+          testId={testId}
           allowCreate={f.refEntity === "sources" || f.refEntity === "domains"}
           state={name === "campaigns" && f.key === "default_offer_id" && form.state === "active" ? "active" : undefined}
           onChange={(value) => setForm((s) => ({ ...s, [f.key]: value }))}
@@ -1789,7 +2021,11 @@ export default function EntityEditor({
         autoFocus={autoFocus}
         type={f.type === "number" ? "number" : "text"}
         disabled={name === "offers" && (f.key === "payout" || f.key === "currency") && Number(form.payout_auto) === 1}
-        required={f.required}
+        required={
+          f.required &&
+          // Domains 批量：主域名为空但存在有效追加行时不算必填（HTML required 不得先拦批量提交）。
+          !(name === "domains" && isNew && f.key === "hostname" && moreHosts.some((row) => row.value.trim() !== ""))
+        }
         placeholder={f.placeholder}
         value={String(form[f.key] ?? "")}
         onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
@@ -2133,12 +2369,19 @@ export default function EntityEditor({
         const tip = text.help ? <HelpTip text={text.help} label={i18n.language === "zh-CN" ? "帮助" : "Help"} /> : null;
         if (f.type === "checkbox") {
           return (
-            <div key={key} className="flex items-center gap-1 text-sm">
-              <label className="inline-flex items-center gap-2 text-[var(--tc-text)]">
-                {renderField(field, first)}
-                <span>{field.label}</span>
-              </label>
-              {tip}
+            <div key={key} className="space-y-1 text-sm">
+              <div className="flex items-center gap-1">
+                <label className="inline-flex items-center gap-2 text-[var(--tc-text)]">
+                  {renderField(field, first)}
+                  <span>{field.label}</span>
+                </label>
+                {tip}
+              </div>
+              {fieldIssueFor(f.key) && (
+                <p role="alert" data-testid={`field-error-${name}-${f.key}`} className="text-sm text-[var(--tc-neg)]">
+                  {fieldIssueFor(f.key)}
+                </p>
+              )}
             </div>
           );
         }
@@ -2149,6 +2392,11 @@ export default function EntityEditor({
               {tip}
             </div>
             {renderField(field, first)}
+            {fieldIssueFor(f.key) && (
+              <p role="alert" data-testid={`field-error-${name}-${f.key}`} className="text-sm text-[var(--tc-neg)]">
+                {fieldIssueFor(f.key)}
+              </p>
+            )}
             {text.hint && <span className="block text-xs text-[var(--tc-muted)]">{text.hint}</span>}
             {fallbackOffer && (
               <span data-testid="campaign-fallback-help" className="sr-only">
@@ -2183,6 +2431,8 @@ export default function EntityEditor({
         className="tc-btn tc-btn-primary"
         disabled={
           save.isPending ||
+          batchBusy ||
+          domainsBatchEmpty ||
           (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
           Boolean(editorValidationError) ||
           detailBlocked ||
@@ -2198,796 +2448,808 @@ export default function EntityEditor({
   // —— Campaign：整页分栏编辑器 ——
   if (ui.editor === "campaign") {
     return (
-      <section data-testid="campaign-editor">
-        <h1 className="sr-only">{config.singular} 编辑器</h1>
-        {err && !q.isError && (
-          <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-            {(err as Error).message}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
-          <input
-            aria-label="Campaign name"
-            className="tc-input w-[320px] max-w-full"
-            placeholder="Campaign name"
-            value={String(form.name ?? "")}
-            onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
-          />
-          <CampaignTrackingLink
-            campaignId={isNew ? null : (id ?? null)}
-            active={String(q.data?.state ?? "") === "active"}
-            sourceId={String(form.default_source_id ?? "")}
-            inboundParameters={form.inbound_parameters}
-          />
-          <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              disabled={
-                save.isPending ||
-                detailBlocked ||
-                listsInvalid ||
-                selectorCatalogBlocked ||
-                Boolean(inboundError) ||
-                !String(form.name ?? "").trim()
-              }
-              onClick={() => {
-                if (!selectorCatalogBlocked) save.mutate();
-              }}
-            >
-              {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
-            </button>
-            <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link is not available yet">
-              <Icon name="external" width={16} height={16} />
-            </button>
-            <button type="button" className="tc-btn" disabled title="Change log is not available yet">
-              Log
-            </button>
-          </div>
-        </div>
-
-        <div className="flex min-h-[560px] flex-col lg:flex-row">
-          <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
-            {!isNew && !q.isError && seenQData === null ? (
-              // Stacked (mobile) layout: reserve the form's height so the Flows panel below does not jump (CLS).
-              <p className="min-h-[1400px] text-sm text-[var(--tc-muted)] lg:min-h-0">Loading…</p>
-            ) : q.isError ? (
-              detailError
-            ) : (
-              <form
-                id={formId}
-                data-testid="entity-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!selectorCatalogBlocked) save.mutate();
-                }}
-              >
-                <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
-                  {(ui.tabs ?? []).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      aria-pressed={tab === t}
-                      className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
-                        tab === t
-                          ? "border-[var(--tc-text)] text-[var(--tc-text)]"
-                          : "border-transparent text-[var(--tc-muted)]"
-                      }`}
-                      onClick={() => setTab(t)}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                <div className="py-5">
-                  {inboundError && (
-                    <p role="alert" className="text-sm text-[var(--tc-danger)]">
-                      {inboundError} Open Parameters to review the mapping.
-                    </p>
-                  )}
-                  {selectorCatalogBlocked && (
-                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                      A selector catalog is still loading or unavailable. Retry it before saving.
-                    </p>
-                  )}
-                  {listsInvalid && tab !== "Lists" && (
-                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                      Fix the invalid entries in the{" "}
-                      <button type="button" className="tc-link" onClick={() => setTab("Lists")}>
-                        Lists
-                      </button>{" "}
-                      tab before saving.
-                    </p>
-                  )}
-                  {tab === "Lists" ? (
-                    <CampaignLists
-                      blacklist={String(form.blacklist ?? "")}
-                      whitelist={String(form.whitelist ?? "")}
-                      listMode={String(form.list_mode ?? "blacklist")}
-                      blockRedirect={String(form.block_redirect ?? "")}
-                      onChange={(key, value) => setForm((s) => ({ ...s, [key]: value }))}
-                    />
-                  ) : (
-                    formBody(tabKeys)
-                  )}
-                  {name === "campaigns" && tab === "General" && (
-                    <CampaignClickApi key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
-                  )}
-                </div>
-                {tab === "Tracking" && !isNew && (
-                  <section
-                    data-testid="tracking-link-panel"
-                    className="space-y-2 border-t border-[var(--tc-border)] pt-4"
-                  >
-                    <h2 className="text-sm font-medium">Tracking link</h2>
-                    {/* #71：method 切换——JS-generated link（跟踪链接）/ Code for landing pages（落地页代码）。
-                        链接签发期语义，不持久化；切换只改本面板的展示形态。 */}
-                    <div className="tc-seg w-full max-w-[400px]" role="group" aria-label="Choose tracking method">
-                      <button
-                        type="button"
-                        aria-pressed={trackingMethod === "js"}
-                        data-testid="tracking-method-js"
-                        onClick={() => setTrackingMethod("js")}
-                      >
-                        JS-generated link
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={trackingMethod === "code"}
-                        data-testid="tracking-method-code"
-                        onClick={() => setTrackingMethod("code")}
-                      >
-                        Code for landing pages
-                      </button>
-                    </div>
-                    <p className="text-xs text-[var(--tc-muted)]">
-                      {trackingMethod === "js"
-                        ? "稳定投放地址可重复使用，目标按已保存的 Campaign / Flow 配置实时选择。"
-                        : "外部落地页可使用同一稳定投放地址，目标按已保存的 Campaign / Flow 配置选择。"}
-                    </p>
-                    <p className="text-xs text-[var(--tc-muted)]">
-                      subid 是系统为每次点击生成的点击 ID，无需手动填写；公开跟踪链接不需要附加 token。
-                    </p>
-                    <button
-                      type="button"
-                      data-testid="tracking-link-button"
-                      disabled={tracking.isPending}
-                      onClick={() => {
-                        setCopied(false);
-                        tracking.mutate();
-                      }}
-                      className="tc-btn tc-btn-primary"
-                    >
-                      {tracking.isPending ? "生成中…" : "生成跟踪链接"}
-                    </button>
-                    {tracking.error && (
-                      <p role="alert" className="text-sm text-[var(--tc-neg)]">
-                        {(tracking.error as Error).message}
-                      </p>
-                    )}
-                    {tracking.data && (
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <input
-                            readOnly
-                            data-testid="tracking-link-url"
-                            aria-label="跟踪链接"
-                            value={tracking.data.url}
-                            className="tc-input min-w-0 flex-1 font-mono text-xs"
-                            onFocus={(e) => e.currentTarget.select()}
-                          />
-                          <button
-                            type="button"
-                            data-testid="tracking-copy-button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(tracking.data!.url);
-                                setCopied(true);
-                              } catch {
-                                setCopied(false);
-                              }
-                            }}
-                          >
-                            {copied ? "已复制" : "Copy to clipboard"}
-                          </button>
-                        </div>
-                        {/* #71：URL query 只读展示——发给 Offer 的参数清单。 */}
-                        <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
-                          <span className="block text-xs text-[var(--tc-text-muted)]">
-                            Offer 参数示意（保存配置后生效）
-                          </span>
-                          <code className="block break-all font-mono text-xs text-[var(--tc-text)]">
-                            {trackingQuery}
-                          </code>
-                        </div>
-                        {form.send_query_params === 1 && (
-                          <p data-testid="tracking-query-forwarding" className="text-xs text-[var(--tc-muted)]">
-                            启用 Send query params 后透传允许的实际入站参数；归因参数由系统自动管理。
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </section>
-                )}
-                {/* #438: 出站 Tracking Link 宏构建器（仅 Tracking tab、非新建时展示）。 */}
-                {tab === "Tracking" && !isNew && name === "campaigns" && (
-                  <OutboundTrackingBuilder
-                    key={id ?? "new-campaign"}
-                    campaignId={isNew ? null : (id ?? null)}
-                    sourceId={String(form.default_source_id ?? "")}
-                  />
-                )}
-                <div className="mt-5 flex items-center gap-2">
-                  <button
-                    type="submit"
-                    className="tc-btn tc-btn-primary"
-                    data-testid="entity-form-submit"
-                    disabled={save.isPending || listsInvalid || Boolean(inboundError)}
-                  >
-                    {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
-                  </button>
-                  <button type="button" className="tc-btn" onClick={close}>
-                    Cancel
-                  </button>
-                  {!isNew && (
-                    <button
-                      type="button"
-                      className="ml-auto text-sm text-[var(--tc-danger)]"
-                      disabled={remove.isPending}
-                      onClick={() => {
-                        if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
-                      }}
-                    >
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </form>
-            )}
-          </div>
-
-          <div className="flex-1 px-6 py-4">
-            <div className="flex flex-wrap items-center gap-2">
+      <>
+        {!embedded && <SingleLeaveBlocker />}
+        <section data-testid="campaign-editor">
+          <h1 className="sr-only">{config.singular} 编辑器</h1>
+          {err && !q.isError && (
+            <p role="alert" data-testid="entity-form-error" className="mb-3 text-sm text-[var(--tc-neg)]">
+              {(err as Error).message}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
+            <input
+              aria-label="Campaign name"
+              className="tc-input w-[320px] max-w-full"
+              placeholder="Campaign name"
+              value={String(form.name ?? "")}
+              onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
+            />
+            <CampaignTrackingLink
+              campaignId={isNew ? null : (id ?? null)}
+              active={String(q.data?.state ?? "") === "active"}
+              sourceId={String(form.default_source_id ?? "")}
+              inboundParameters={form.inbound_parameters}
+            />
+            <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
                 className="tc-btn tc-btn-primary"
-                disabled={isNew}
-                title={isNew ? "Save the campaign first" : undefined}
+                disabled={
+                  save.isPending ||
+                  batchBusy ||
+                  domainsBatchEmpty ||
+                  detailBlocked ||
+                  listsInvalid ||
+                  selectorCatalogBlocked ||
+                  Boolean(inboundError) ||
+                  !String(form.name ?? "").trim()
+                }
                 onClick={() => {
-                  setFlowForm(EMPTY_FLOW);
-                  setNewFilterDraftCount(undefined);
-                  setNewFlowRows([]);
-                  setNewLandingPool([]);
-                  setNewOfferPool([]);
-                  setNewFlowMode("landings");
-                  setFlowTab("Main");
-                  setMonitoringDrafts([]);
-                  setValidateMonitoring(false);
-                  if (creation.recovery.payload) restoreCreationDraft(creation.recovery.payload);
-                  setFlowOpen(true);
+                  if (!selectorCatalogBlocked) save.mutate();
                 }}
               >
-                Create Flow
+                {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
               </button>
-              <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
-              <button
-                type="button"
-                className="tc-btn"
-                data-testid="campaign-flow-attach"
-                disabled={isNew}
-                title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
-                onClick={() => setAttachOpen(true)}
-              >
-                Attach Flow
+              <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link is not available yet">
+                <Icon name="external" width={16} height={16} />
               </button>
-              <FlowFavouriteInsert
-                key={id ?? "new"}
-                campaignId={id ?? ""}
-                disabled={isNew}
-                onShowAllFlows={() => setFavouriteFlowsOnly(false)}
-              />
-              <div className="ml-auto flex items-center gap-2">
-                <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
-                  <Icon name="chevron" width={14} height={14} className="-rotate-90" />
-                </button>
-                <select
-                  aria-label="Flows 时间范围"
-                  className="tc-select w-[170px]"
-                  value={statsRange}
-                  onChange={(e) => {
-                    setStatsRange(e.target.value as FlowStatsRange);
-                    setProgressionMoment(nowMs());
-                  }}
-                >
-                  <option value="24h">Today</option>
-                  <option value="7d">Last 7 days</option>
-                  <option value="30d">Last 30 days</option>
-                </select>
-                <button
-                  type="button"
-                  aria-label="刷新 Flows"
-                  className="tc-btn tc-icon-btn"
-                  onClick={() => {
-                    flowsQ.refetch();
-                    flowStatsQ.refetch();
-                    setProgressionMoment(nowMs());
-                  }}
-                >
-                  <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
-                </button>
-              </div>
+              <button type="button" className="tc-btn" disabled title="Change log is not available yet">
+                Log
+              </button>
             </div>
-            {flowActionError && (
-              <p role="alert" data-testid="flow-action-error" className="mt-2 text-sm text-[var(--tc-danger)]">
-                {flowActionError}
-              </p>
-            )}
-            {isNew ? (
-              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
-            ) : flowsQ.isLoading ? (
-              <p role="status" className="mt-8 text-sm text-[var(--tc-muted)]">
-                Loading flows...
-              </p>
-            ) : flowsQ.isError ? (
-              <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
-                <p>{flowsQ.error.message}</p>
-                <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
-                  Retry flows
-                </button>
-              </div>
-            ) : campaignFlows.length === 0 ? (
-              <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">
-                {favouriteFlowsOnly ? "No favourite flows in this Campaign." : "There are no flows yet."}
-              </p>
-            ) : (
-              <table className="tc-table mt-4" data-testid="campaign-flows">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Offer</th>
-                    <th>Landing page</th>
-                    <th>Type</th>
-                    <th>Weight</th>
-                    <th>Position</th>
-                    <th>Status</th>
-                    <th>Collect</th>
-                    <th>Clicks</th>
-                    <th>UC</th>
-                    <th>Bots</th>
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {campaignFlows.map((f) => {
-                    const stats = flowStats.get(String(f.id));
-                    const inactive = String(f.state ?? "active") !== "active";
-                    return (
-                      <tr key={f.id} data-testid={`campaign-flow-row-${f.id}`} className={inactive ? "opacity-50" : ""}>
-                        <td>
-                          <FlowFavouriteButton
-                            flowId={String(f.id)}
-                            flowName={String(f.name ?? f.id)}
-                            isFavourite={Number(f.is_favourite) === 1}
-                          />
-                          {String(f.name ?? "—")}
-                        </td>
-                        <td>{String(f.offer_id ?? "—")}</td>
-                        <td>{String(f.landing_id ?? "—")}</td>
-                        <td>
-                          <select
-                            aria-label={`Flow type for ${String(f.name ?? f.id)}`}
-                            className="tc-select"
-                            data-testid={`campaign-flow-type-${f.id}`}
-                            disabled={associationBusy === String(f.id)}
-                            value={String(Number(f.is_default) || 0)}
-                            onChange={(e) =>
-                              patchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })
-                            }
-                          >
-                            <option value="0">Regular</option>
-                            <option value="1">Default</option>
-                            <option value="2">Forced</option>
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            key={`weight-${f.weight}-${associationReset}`}
-                            aria-label={`Weight for ${String(f.name ?? f.id)}`}
-                            className="tc-input w-16"
-                            data-testid={`campaign-flow-weight-${f.id}`}
-                            type="number"
-                            min={0}
-                            max={10000}
-                            step={1}
-                            disabled={associationBusy === String(f.id)}
-                            defaultValue={String(f.weight ?? "")}
-                            // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
-                            onBlur={(e) => {
-                              const next = Number(e.target.value);
-                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
-                                e.target.value = String(f.weight ?? 0);
-                                return;
-                              }
-                              if (next === Number(f.weight)) return;
-                              patchAssociation(String(f.id), { weight: next });
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            key={`position-${f.position}-${associationReset}`}
-                            aria-label={`Position for ${String(f.name ?? f.id)}`}
-                            className="tc-input w-16"
-                            data-testid={`campaign-flow-position-${f.id}`}
-                            type="number"
-                            min={0}
-                            max={10000}
-                            step={1}
-                            disabled={associationBusy === String(f.id)}
-                            defaultValue={String(f.position ?? "")}
-                            onBlur={(e) => {
-                              const next = Number(e.target.value);
-                              if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
-                                e.target.value = String(f.position ?? 0);
-                                return;
-                              }
-                              if (next === Number(f.position)) return;
-                              patchAssociation(String(f.id), { position: next });
-                            }}
-                          />
-                        </td>
-                        <td data-testid={`campaign-flow-status-${f.id}`}>
-                          <label className="inline-flex items-center gap-1">
+          </div>
+
+          <div className="flex min-h-[560px] flex-col lg:flex-row">
+            <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
+              {!isNew && !q.isError && seenQData === null ? (
+                // Stacked (mobile) layout: reserve the form's height so the Flows panel below does not jump (CLS).
+                <p className="min-h-[1400px] text-sm text-[var(--tc-muted)] lg:min-h-0">Loading…</p>
+              ) : q.isError ? (
+                detailError
+              ) : (
+                <form
+                  id={formId}
+                  data-testid="entity-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!selectorCatalogBlocked) save.mutate();
+                  }}
+                >
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
+                    {(ui.tabs ?? []).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        aria-pressed={tab === t}
+                        className={`-mb-px border-b-2 px-1 pb-2 text-sm ${
+                          tab === t
+                            ? "border-[var(--tc-text)] text-[var(--tc-text)]"
+                            : "border-transparent text-[var(--tc-muted)]"
+                        }`}
+                        onClick={() => setTab(t)}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="py-5">
+                    {inboundError && (
+                      <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                        {inboundError} Open Parameters to review the mapping.
+                      </p>
+                    )}
+                    {selectorCatalogBlocked && (
+                      <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                        A selector catalog is still loading or unavailable. Retry it before saving.
+                      </p>
+                    )}
+                    {listsInvalid && tab !== "Lists" && (
+                      <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                        Fix the invalid entries in the{" "}
+                        <button type="button" className="tc-link" onClick={() => setTab("Lists")}>
+                          Lists
+                        </button>{" "}
+                        tab before saving.
+                      </p>
+                    )}
+                    {tab === "Lists" ? (
+                      <CampaignLists
+                        blacklist={String(form.blacklist ?? "")}
+                        whitelist={String(form.whitelist ?? "")}
+                        listMode={String(form.list_mode ?? "blacklist")}
+                        blockRedirect={String(form.block_redirect ?? "")}
+                        onChange={(key, value) => setForm((s) => ({ ...s, [key]: value }))}
+                      />
+                    ) : (
+                      formBody(tabKeys)
+                    )}
+                    {name === "campaigns" && tab === "General" && (
+                      <CampaignClickApi key={id ?? "new-campaign"} campaignId={isNew ? null : (id ?? null)} />
+                    )}
+                  </div>
+                  {tab === "Tracking" && !isNew && (
+                    <section
+                      data-testid="tracking-link-panel"
+                      className="space-y-2 border-t border-[var(--tc-border)] pt-4"
+                    >
+                      <h2 className="text-sm font-medium">Tracking link</h2>
+                      {/* #615/D05：两个入口产出同一稳定 Campaign 投放地址——不再暗示不同产物。
+                        标签与实际产物对齐；签发期语义不持久化，testid 保留以兼容既有 e2e。 */}
+                      <div className="tc-seg w-full max-w-[400px]" role="group" aria-label="Choose tracking method">
+                        <button
+                          type="button"
+                          aria-pressed={trackingMethod === "js"}
+                          data-testid="tracking-method-js"
+                          onClick={() => setTrackingMethod("js")}
+                        >
+                          Campaign tracking link
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={trackingMethod === "code"}
+                          data-testid="tracking-method-code"
+                          onClick={() => setTrackingMethod("code")}
+                        >
+                          For landing pages
+                        </button>
+                      </div>
+                      <p className="text-xs text-[var(--tc-muted)]">
+                        {trackingMethod === "js"
+                          ? "稳定投放地址可重复使用，目标按已保存的 Campaign / Flow 配置实时选择；此链接可直接复制用于广告投放。"
+                          : "外部落地页可使用同一稳定投放地址，目标按已保存的 Campaign / Flow 配置选择；复制相同链接即可。"}
+                      </p>
+                      <p className="text-xs text-[var(--tc-muted)]">
+                        subid 是系统为每次点击生成的点击 ID，无需手动填写；公开跟踪链接不需要附加 token。
+                      </p>
+                      <button
+                        type="button"
+                        data-testid="tracking-link-button"
+                        disabled={tracking.isPending}
+                        onClick={() => {
+                          setCopied(false);
+                          tracking.mutate();
+                        }}
+                        className="tc-btn tc-btn-primary"
+                      >
+                        {tracking.isPending ? "生成中…" : "生成跟踪链接"}
+                      </button>
+                      {tracking.error && (
+                        <p role="alert" className="text-sm text-[var(--tc-neg)]">
+                          {(tracking.error as Error).message}
+                        </p>
+                      )}
+                      {tracking.data && (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
                             <input
-                              type="checkbox"
-                              aria-label={`Active for ${String(f.name ?? f.id)}`}
-                              data-testid={`campaign-flow-active-${f.id}`}
-                              disabled={associationBusy === String(f.id)}
-                              checked={(f.association_state ?? f.state ?? "active") === "active"}
-                              onChange={(e) =>
-                                patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
-                              }
+                              readOnly
+                              data-testid="tracking-link-url"
+                              aria-label="跟踪链接"
+                              value={tracking.data.url}
+                              className="tc-input min-w-0 flex-1 font-mono text-xs"
+                              onFocus={(e) => e.currentTarget.select()}
                             />
-                            {inactive ? (
-                              <span className="tc-badge">{flowStatusLabel("inactive")}</span>
-                            ) : (
-                              flowStatusLabel("active")
-                            )}
-                          </label>
-                        </td>
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={`Collect clicks for ${String(f.name ?? f.id)}`}
-                            data-testid={`campaign-flow-collect-${f.id}`}
-                            disabled={associationBusy === String(f.id)}
-                            checked={Number(f.collect_clicks ?? 1) === 1}
-                            onChange={(e) =>
-                              patchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })
-                            }
-                          />
-                        </td>
-                        <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
-                        <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
-                        <td data-testid={`campaign-flow-bots-${f.id}`}>{stats ? stats.bots : "—"}</td>
-                        <td>
-                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
-                              className="tc-link text-xs"
-                              aria-label={`Progression for ${String(f.name ?? f.id)}`}
-                              aria-expanded={progressionFlowId === String(f.id)}
-                              data-testid={`campaign-flow-progression-${f.id}`}
-                              onClick={() => {
-                                setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
-                                setProgressionMoment(nowMs());
-                              }}
-                            >
-                              LP/Offer
-                            </button>
-                            <button
-                              type="button"
-                              className="tc-link text-xs"
-                              data-testid={`campaign-flow-edit-${f.id}`}
-                              onClick={() => openFlowEditor(String(f.id))}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="tc-link text-xs"
-                              data-testid={`campaign-flow-clone-${f.id}`}
-                              disabled={cloneFlow.isPending}
-                              onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
-                            >
-                              Clone
-                            </button>
-                            <button
-                              type="button"
-                              className="tc-link text-xs"
-                              data-testid={`campaign-flow-detach-${f.id}`}
-                              disabled={associationBusy === String(f.id)}
-                              onClick={() => {
-                                // Flow 本身与其它 Campaign 的关联都会保留，但本 Campaign 的
-                                // 点击会立即停止落在它上面，所以要求二次确认。
-                                if (window.confirm(`Detach flow "${String(f.name ?? f.id)}" from this Campaign?`)) {
-                                  setAssociationBusy(String(f.id));
-                                  detachMutation.mutate(String(f.id));
+                              data-testid="tracking-copy-button"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(tracking.data!.url);
+                                  setCopied(true);
+                                } catch {
+                                  setCopied(false);
                                 }
                               }}
                             >
-                              Detach
-                            </button>
-                            <button
-                              type="button"
-                              className="text-xs text-[var(--tc-danger)]"
-                              data-testid={`campaign-flow-archive-${f.id}`}
-                              disabled={archiveFlow.isPending}
-                              onClick={() => {
-                                if (window.confirm(`Archive flow "${String(f.name ?? f.id)}"?`)) {
-                                  archiveFlow.mutate(String(f.id));
-                                }
-                              }}
-                            >
-                              Archive
+                              {copied ? "已复制" : "Copy to clipboard"}
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-            {progressionFlow && (
-              <FlowProgressionSummary
-                request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
-                flowName={String(progressionFlow.name ?? progressionFlow.id)}
-                onRefresh={() => setProgressionMoment(nowMs())}
-              />
-            )}
-          </div>
-        </div>
-
-        {flowOpen && (
-          <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[80px]">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Create Flow"
-              className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-[var(--tc-surface)] shadow-xl"
-            >
-              <header className="flex items-center justify-between px-6 pb-2 pt-5">
-                <h2 className="text-[18px] font-medium">Create Flow</h2>
-                <button type="button" aria-label="关闭" className="tc-btn tc-icon-btn" onClick={resetInlineFlow}>
-                  <Icon name="close" width={18} height={18} />
-                </button>
-              </header>
-              <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
-                {["Main", "Schema", "Filters", "Monitoring", "Notes"]
-                  .filter((tab) => tab !== "Filters" || newFlowType.showFilters)
-                  .map((tab) => (
-                    <EditorTabButton
-                      key={tab}
-                      label={tab}
-                      active={flowTab === tab}
-                      count={
-                        tab === "Filters"
-                          ? newFilterCount
-                          : tab === "Monitoring"
-                            ? { status: "known", count: monitoringDrafts.length }
-                            : undefined
-                      }
-                      onClick={() => setFlowTab(tab)}
-                    />
-                  ))}
-              </div>
-              <div className="max-h-[60vh] overflow-y-auto px-6 py-4">
-                <FlowCreationRecovery creation={creation} />
-                {newFlowRulesError && (
-                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                    {newFlowRulesError}{" "}
-                    {newFlowType.isDefault &&
-                      "Temporarily select Regular to edit Filters or Position, then switch back to Default."}
-                  </p>
-                )}
-                <fieldset disabled={creation.isPending || creation.locked} className="min-w-0 space-y-5 border-0 p-0">
-                  {flowTab === "Main" && (
-                    <>
-                      <label className="block space-y-2 text-sm">
-                        <span>Flow name</span>
-                        <input
-                          aria-label="Flow name"
-                          className="tc-input w-full"
-                          autoFocus
-                          value={flowForm.name}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
-                        />
-                      </label>
-                      <label className="block space-y-2 text-sm">
-                        <span>Status</span>
-                        <select
-                          aria-label="Status"
-                          className="tc-select w-full"
-                          value={flowForm.state}
-                          onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
-                        >
-                          <option value="active">{flowStatusLabel("active")}</option>
-                          <option value="inactive">{flowStatusLabel("inactive")}</option>
-                        </select>
-                      </label>
-                      <fieldset className="space-y-2 text-sm">
-                        <legend>Flow type</legend>
-                        <label className="mr-5 inline-flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="new-flow-type"
-                            checked={flowForm.is_default === 0}
-                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
-                          />
-                          Regular
-                        </label>
-                        <label className="mr-5 inline-flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="new-flow-type"
-                            checked={flowForm.is_default === 1}
-                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
-                          />
-                          Default
-                        </label>
-                        <label className="inline-flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="new-flow-type"
-                            data-testid="new-flow-type-forced"
-                            checked={flowForm.is_default === 2}
-                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
-                          />
-                          Forced
-                        </label>
-                        <p className="text-xs text-[var(--tc-muted)]">
-                          {newFlowType.isDefault
-                            ? "Default is the fallback when no other Flow applies. Filters, Position and Weight are kept but do not affect fallback selection."
-                            : "Forced flows take priority by position before regular rotation."}
-                        </p>
-                      </fieldset>
-                      {newFlowType.showPosition && (
-                        <label className="block space-y-2 text-sm">
-                          <span>Position</span>
-                          <input
-                            aria-label="Position"
-                            type="number"
-                            min={0}
-                            max={10000}
-                            step={1}
-                            className="tc-input w-full"
-                            value={flowForm.position}
-                            onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
-                          />
-                        </label>
+                          {/* #71：URL query 只读展示——发给 Offer 的参数清单。 */}
+                          <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
+                            <span className="block text-xs text-[var(--tc-text-muted)]">
+                              Offer 参数示意（保存配置后生效）
+                            </span>
+                            <code className="block break-all font-mono text-xs text-[var(--tc-text)]">
+                              {trackingQuery}
+                            </code>
+                          </div>
+                          {form.send_query_params === 1 && (
+                            <p data-testid="tracking-query-forwarding" className="text-xs text-[var(--tc-muted)]">
+                              启用 Send query params 后透传允许的实际入站参数；归因参数由系统自动管理。
+                            </p>
+                          )}
+                        </div>
                       )}
-                      <label className="flex items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          aria-label="Collect clicks"
-                          checked={flowForm.collect_clicks === 1}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
-                        />
-                        Collect clicks
-                      </label>
-                    </>
+                    </section>
                   )}
-                  {flowTab === "Schema" && (
-                    <FlowSchemaFields
-                      form={{ ...flowForm, campaign_id: String(id) }}
-                      mode={newFlowMode}
-                      onModeChange={setNewFlowMode}
-                      onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
-                      rows={newFlowRows}
-                      onRowsChange={setNewFlowRows}
-                      landingPool={newLandingPool}
-                      offerPool={newOfferPool}
-                      onLandingPoolChange={setNewLandingPool}
-                      onOfferPoolChange={setNewOfferPool}
-                      landingCampaignId={String(id)}
+                  {/* #438: 出站 Tracking Link 宏构建器（仅 Tracking tab、非新建时展示）。 */}
+                  {tab === "Tracking" && !isNew && name === "campaigns" && (
+                    <OutboundTrackingBuilder
+                      key={id ?? "new-campaign"}
+                      campaignId={isNew ? null : (id ?? null)}
+                      sourceId={String(form.default_source_id ?? "")}
                     />
                   )}
-                  <div hidden={!newFlowType.showFilters || flowTab !== "Filters"}>
-                    <FlowFiltersEditor
-                      value={flowForm.filters}
-                      active={newFlowType.showFilters && flowTab === "Filters"}
-                      onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
-                      onCountChange={setNewFilterDraftCount}
-                    />
+                  <div className="mt-5 flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="tc-btn tc-btn-primary"
+                      data-testid="entity-form-submit"
+                      disabled={
+                        save.isPending || batchBusy || domainsBatchEmpty || listsInvalid || Boolean(inboundError)
+                      }
+                    >
+                      {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
+                    </button>
+                    <button type="button" className="tc-btn" onClick={close}>
+                      Cancel
+                    </button>
+                    {!isNew && (
+                      <button
+                        type="button"
+                        className="ml-auto text-sm text-[var(--tc-danger)]"
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
-                  {flowTab === "Monitoring" && (
-                    <div className="space-y-4">
-                      <label className="flex items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          aria-label="Monitoring"
-                          checked={flowForm.monitoring === 1}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
-                        />
-                        Monitoring
-                      </label>
-                      <FlowMonitoringDrafts
-                        tasks={monitoringDrafts}
-                        onChange={setMonitoringDrafts}
-                        validate={validateMonitoring}
-                      />
-                    </div>
-                  )}
-                  {flowTab === "Notes" && (
-                    <label className="block space-y-2 text-sm">
-                      <span>Notes</span>
-                      <textarea
-                        aria-label="Notes"
-                        rows={5}
-                        className="tc-input h-auto w-full py-2 text-sm"
-                        value={flowForm.notes}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
-                      />
-                    </label>
-                  )}
-                </fieldset>
-              </div>
-              <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-                <button type="button" className="tc-btn" onClick={resetInlineFlow}>
-                  Cancel
-                </button>
+                </form>
+              )}
+            </div>
+
+            <div className="flex-1 px-6 py-4">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className="tc-btn tc-btn-primary"
-                  disabled={
-                    creation.isPending ||
-                    creation.locked ||
-                    Boolean(newFlowRulesError) ||
-                    Boolean(
-                      flowSchemaFormError(
-                        newFlowMode,
-                        { ...flowForm, campaign_id: String(id) },
-                        window.location.href,
-                        inlinePoolDraft,
-                      ),
-                    ) ||
-                    !flowForm.name.trim()
-                  }
+                  disabled={isNew}
+                  title={isNew ? "Save the campaign first" : undefined}
                   onClick={() => {
-                    if (!newFlowRulesError) createFlow();
+                    setFlowForm(EMPTY_FLOW);
+                    setNewFilterDraftCount(undefined);
+                    setNewFlowRows([]);
+                    setNewLandingPool([]);
+                    setNewOfferPool([]);
+                    setNewFlowMode("landings");
+                    setFlowTab("Main");
+                    setMonitoringDrafts([]);
+                    setValidateMonitoring(false);
+                    if (creation.recovery.payload) restoreCreationDraft(creation.recovery.payload);
+                    setFlowOpen(true);
                   }}
                 >
-                  {creation.isPending ? "Applying…" : "Apply"}
+                  Create Flow
                 </button>
-              </footer>
+                <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
+                <button
+                  type="button"
+                  className="tc-btn"
+                  data-testid="campaign-flow-attach"
+                  disabled={isNew}
+                  title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
+                  onClick={() => setAttachOpen(true)}
+                >
+                  Attach Flow
+                </button>
+                <FlowFavouriteInsert
+                  key={id ?? "new"}
+                  campaignId={id ?? ""}
+                  disabled={isNew}
+                  onShowAllFlows={() => setFavouriteFlowsOnly(false)}
+                />
+                <div className="ml-auto flex items-center gap-2">
+                  <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
+                    <Icon name="chevron" width={14} height={14} className="-rotate-90" />
+                  </button>
+                  <select
+                    aria-label="Flows 时间范围"
+                    className="tc-select w-[170px]"
+                    value={statsRange}
+                    onChange={(e) => {
+                      setStatsRange(e.target.value as FlowStatsRange);
+                      setProgressionMoment(nowMs());
+                    }}
+                  >
+                    <option value="24h">Today</option>
+                    <option value="7d">Last 7 days</option>
+                    <option value="30d">Last 30 days</option>
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="刷新 Flows"
+                    className="tc-btn tc-icon-btn"
+                    onClick={() => {
+                      flowsQ.refetch();
+                      flowStatsQ.refetch();
+                      setProgressionMoment(nowMs());
+                    }}
+                  >
+                    <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+                  </button>
+                </div>
+              </div>
+              {flowActionError && (
+                <p role="alert" data-testid="flow-action-error" className="mt-2 text-sm text-[var(--tc-danger)]">
+                  {flowActionError}
+                </p>
+              )}
+              {isNew ? (
+                <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">There are no flows yet.</p>
+              ) : flowsQ.isLoading ? (
+                <p role="status" className="mt-8 text-sm text-[var(--tc-muted)]">
+                  Loading flows...
+                </p>
+              ) : flowsQ.isError ? (
+                <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+                  <p>{flowsQ.error.message}</p>
+                  <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+                    Retry flows
+                  </button>
+                </div>
+              ) : campaignFlows.length === 0 ? (
+                <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">
+                  {favouriteFlowsOnly ? "No favourite flows in this Campaign." : "There are no flows yet."}
+                </p>
+              ) : (
+                <table className="tc-table mt-4" data-testid="campaign-flows">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Offer</th>
+                      <th>Landing page</th>
+                      <th>Type</th>
+                      <th>Weight</th>
+                      <th>Position</th>
+                      <th>Status</th>
+                      <th>Collect</th>
+                      <th>Clicks</th>
+                      <th>UC</th>
+                      <th>Bots</th>
+                      <th aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {campaignFlows.map((f) => {
+                      const stats = flowStats.get(String(f.id));
+                      const inactive = String(f.state ?? "active") !== "active";
+                      return (
+                        <tr
+                          key={f.id}
+                          data-testid={`campaign-flow-row-${f.id}`}
+                          className={inactive ? "opacity-50" : ""}
+                        >
+                          <td>
+                            <FlowFavouriteButton
+                              flowId={String(f.id)}
+                              flowName={String(f.name ?? f.id)}
+                              isFavourite={Number(f.is_favourite) === 1}
+                            />
+                            {String(f.name ?? "—")}
+                          </td>
+                          <td>{String(f.offer_id ?? "—")}</td>
+                          <td>{String(f.landing_id ?? "—")}</td>
+                          <td>
+                            <select
+                              aria-label={`Flow type for ${String(f.name ?? f.id)}`}
+                              className="tc-select"
+                              data-testid={`campaign-flow-type-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              value={String(Number(f.is_default) || 0)}
+                              onChange={(e) =>
+                                patchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })
+                              }
+                            >
+                              <option value="0">Regular</option>
+                              <option value="1">Default</option>
+                              <option value="2">Forced</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              key={`weight-${f.weight}-${associationReset}`}
+                              aria-label={`Weight for ${String(f.name ?? f.id)}`}
+                              className="tc-input w-16"
+                              data-testid={`campaign-flow-weight-${f.id}`}
+                              type="number"
+                              min={0}
+                              max={10000}
+                              step={1}
+                              disabled={associationBusy === String(f.id)}
+                              defaultValue={String(f.weight ?? "")}
+                              // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
+                              onBlur={(e) => {
+                                const next = Number(e.target.value);
+                                if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                  e.target.value = String(f.weight ?? 0);
+                                  return;
+                                }
+                                if (next === Number(f.weight)) return;
+                                patchAssociation(String(f.id), { weight: next });
+                              }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              key={`position-${f.position}-${associationReset}`}
+                              aria-label={`Position for ${String(f.name ?? f.id)}`}
+                              className="tc-input w-16"
+                              data-testid={`campaign-flow-position-${f.id}`}
+                              type="number"
+                              min={0}
+                              max={10000}
+                              step={1}
+                              disabled={associationBusy === String(f.id)}
+                              defaultValue={String(f.position ?? "")}
+                              onBlur={(e) => {
+                                const next = Number(e.target.value);
+                                if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+                                  e.target.value = String(f.position ?? 0);
+                                  return;
+                                }
+                                if (next === Number(f.position)) return;
+                                patchAssociation(String(f.id), { position: next });
+                              }}
+                            />
+                          </td>
+                          <td data-testid={`campaign-flow-status-${f.id}`}>
+                            <label className="inline-flex items-center gap-1">
+                              <input
+                                type="checkbox"
+                                aria-label={`Active for ${String(f.name ?? f.id)}`}
+                                data-testid={`campaign-flow-active-${f.id}`}
+                                disabled={associationBusy === String(f.id)}
+                                checked={(f.association_state ?? f.state ?? "active") === "active"}
+                                onChange={(e) =>
+                                  patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
+                                }
+                              />
+                              {inactive ? (
+                                <span className="tc-badge">{flowStatusLabel("inactive")}</span>
+                              ) : (
+                                flowStatusLabel("active")
+                              )}
+                            </label>
+                          </td>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Collect clicks for ${String(f.name ?? f.id)}`}
+                              data-testid={`campaign-flow-collect-${f.id}`}
+                              disabled={associationBusy === String(f.id)}
+                              checked={Number(f.collect_clicks ?? 1) === 1}
+                              onChange={(e) =>
+                                patchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })
+                              }
+                            />
+                          </td>
+                          <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
+                          <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
+                          <td data-testid={`campaign-flow-bots-${f.id}`}>{stats ? stats.bots : "—"}</td>
+                          <td>
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                className="tc-link text-xs"
+                                aria-label={`Progression for ${String(f.name ?? f.id)}`}
+                                aria-expanded={progressionFlowId === String(f.id)}
+                                data-testid={`campaign-flow-progression-${f.id}`}
+                                onClick={() => {
+                                  setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
+                                  setProgressionMoment(nowMs());
+                                }}
+                              >
+                                LP/Offer
+                              </button>
+                              <button
+                                type="button"
+                                className="tc-link text-xs"
+                                data-testid={`campaign-flow-edit-${f.id}`}
+                                onClick={() => openFlowEditor(String(f.id))}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="tc-link text-xs"
+                                data-testid={`campaign-flow-clone-${f.id}`}
+                                disabled={cloneFlow.isPending}
+                                onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
+                              >
+                                Clone
+                              </button>
+                              <button
+                                type="button"
+                                className="tc-link text-xs"
+                                data-testid={`campaign-flow-detach-${f.id}`}
+                                disabled={associationBusy === String(f.id)}
+                                onClick={() => {
+                                  // Flow 本身与其它 Campaign 的关联都会保留，但本 Campaign 的
+                                  // 点击会立即停止落在它上面，所以要求二次确认。
+                                  if (window.confirm(`Detach flow "${String(f.name ?? f.id)}" from this Campaign?`)) {
+                                    setAssociationBusy(String(f.id));
+                                    detachMutation.mutate(String(f.id));
+                                  }
+                                }}
+                              >
+                                Detach
+                              </button>
+                              <button
+                                type="button"
+                                className="text-xs text-[var(--tc-danger)]"
+                                data-testid={`campaign-flow-archive-${f.id}`}
+                                disabled={archiveFlow.isPending}
+                                onClick={() => {
+                                  if (window.confirm(`Archive flow "${String(f.name ?? f.id)}"?`)) {
+                                    archiveFlow.mutate(String(f.id));
+                                  }
+                                }}
+                              >
+                                Archive
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+              {progressionFlow && (
+                <FlowProgressionSummary
+                  request={{ campaignId: String(id), flowId: String(progressionFlow.id), ...progressionRange }}
+                  flowName={String(progressionFlow.name ?? progressionFlow.id)}
+                  onRefresh={() => setProgressionMoment(nowMs())}
+                />
+              )}
             </div>
           </div>
-        )}
-        {attachOpen && (
-          <FlowAttachDialog
-            campaignId={String(id)}
-            campaignName={String(form.name ?? "") || `Campaign #${String(id)}`}
-            onClose={() => setAttachOpen(false)}
-            // The server republishes this Campaign's routing on attach; the panel must read it back
-            // from the server (association overrides + new membership), not patch the cached rows.
-            onAttached={() => {
-              void flowsQ.refetch();
-              void flowStatsQ.refetch();
-            }}
-          />
-        )}
-        {/* D1：?flow=<id> 在 Campaign 页内渲染完整 Flow 编辑器（同一份实现，状态与路由都不分裂）。
+
+          {flowOpen && (
+            <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[80px]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Create Flow"
+                className="w-[800px] max-w-[calc(100vw-32px)] rounded-md bg-[var(--tc-surface)] shadow-xl"
+              >
+                <header className="flex items-center justify-between px-6 pb-2 pt-5">
+                  <h2 className="text-[18px] font-medium">Create Flow</h2>
+                  <button type="button" aria-label="关闭" className="tc-btn tc-icon-btn" onClick={resetInlineFlow}>
+                    <Icon name="close" width={18} height={18} />
+                  </button>
+                </header>
+                <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
+                  {["Main", "Schema", "Filters", "Monitoring", "Notes"]
+                    .filter((tab) => tab !== "Filters" || newFlowType.showFilters)
+                    .map((tab) => (
+                      <EditorTabButton
+                        key={tab}
+                        label={tab}
+                        active={flowTab === tab}
+                        count={
+                          tab === "Filters"
+                            ? newFilterCount
+                            : tab === "Monitoring"
+                              ? { status: "known", count: monitoringDrafts.length }
+                              : undefined
+                        }
+                        onClick={() => setFlowTab(tab)}
+                      />
+                    ))}
+                </div>
+                <div className="max-h-[60vh] overflow-y-auto px-6 py-4">
+                  <FlowCreationRecovery creation={creation} />
+                  {newFlowRulesError && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                      {newFlowRulesError}{" "}
+                      {newFlowType.isDefault &&
+                        "Temporarily select Regular to edit Filters or Position, then switch back to Default."}
+                    </p>
+                  )}
+                  <fieldset disabled={creation.isPending || creation.locked} className="min-w-0 space-y-5 border-0 p-0">
+                    {flowTab === "Main" && (
+                      <>
+                        <label className="block space-y-2 text-sm">
+                          <span>Flow name</span>
+                          <input
+                            aria-label="Flow name"
+                            className="tc-input w-full"
+                            autoFocus
+                            value={flowForm.name}
+                            onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
+                          />
+                        </label>
+                        <label className="block space-y-2 text-sm">
+                          <span>Status</span>
+                          <select
+                            aria-label="Status"
+                            className="tc-select w-full"
+                            value={flowForm.state}
+                            onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
+                          >
+                            <option value="active">{flowStatusLabel("active")}</option>
+                            <option value="inactive">{flowStatusLabel("inactive")}</option>
+                          </select>
+                        </label>
+                        <fieldset className="space-y-2 text-sm">
+                          <legend>Flow type</legend>
+                          <label className="mr-5 inline-flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="new-flow-type"
+                              checked={flowForm.is_default === 0}
+                              onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
+                            />
+                            Regular
+                          </label>
+                          <label className="mr-5 inline-flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="new-flow-type"
+                              checked={flowForm.is_default === 1}
+                              onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                            />
+                            Default
+                          </label>
+                          <label className="inline-flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="new-flow-type"
+                              data-testid="new-flow-type-forced"
+                              checked={flowForm.is_default === 2}
+                              onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                            />
+                            Forced
+                          </label>
+                          <p className="text-xs text-[var(--tc-muted)]">
+                            {newFlowType.isDefault
+                              ? "Default is the fallback when no other Flow applies. Filters, Position and Weight are kept but do not affect fallback selection."
+                              : "Forced flows take priority by position before regular rotation."}
+                          </p>
+                        </fieldset>
+                        {newFlowType.showPosition && (
+                          <label className="block space-y-2 text-sm">
+                            <span>Position</span>
+                            <input
+                              aria-label="Position"
+                              type="number"
+                              min={0}
+                              max={10000}
+                              step={1}
+                              className="tc-input w-full"
+                              value={flowForm.position}
+                              onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
+                            />
+                          </label>
+                        )}
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            aria-label="Collect clicks"
+                            checked={flowForm.collect_clicks === 1}
+                            onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
+                          />
+                          Collect clicks
+                        </label>
+                      </>
+                    )}
+                    {flowTab === "Schema" && (
+                      <FlowSchemaFields
+                        form={{ ...flowForm, campaign_id: String(id) }}
+                        mode={newFlowMode}
+                        onModeChange={setNewFlowMode}
+                        onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
+                        rows={newFlowRows}
+                        onRowsChange={setNewFlowRows}
+                        landingPool={newLandingPool}
+                        offerPool={newOfferPool}
+                        onLandingPoolChange={setNewLandingPool}
+                        onOfferPoolChange={setNewOfferPool}
+                        landingCampaignId={String(id)}
+                      />
+                    )}
+                    <div hidden={!newFlowType.showFilters || flowTab !== "Filters"}>
+                      <FlowFiltersEditor
+                        value={flowForm.filters}
+                        active={newFlowType.showFilters && flowTab === "Filters"}
+                        onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
+                        onCountChange={setNewFilterDraftCount}
+                      />
+                    </div>
+                    {flowTab === "Monitoring" && (
+                      <div className="space-y-4">
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            aria-label="Monitoring"
+                            checked={flowForm.monitoring === 1}
+                            onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                          />
+                          Monitoring
+                        </label>
+                        <FlowMonitoringDrafts
+                          tasks={monitoringDrafts}
+                          onChange={setMonitoringDrafts}
+                          validate={validateMonitoring}
+                        />
+                      </div>
+                    )}
+                    {flowTab === "Notes" && (
+                      <label className="block space-y-2 text-sm">
+                        <span>Notes</span>
+                        <textarea
+                          aria-label="Notes"
+                          rows={5}
+                          className="tc-input h-auto w-full py-2 text-sm"
+                          value={flowForm.notes}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                        />
+                      </label>
+                    )}
+                  </fieldset>
+                </div>
+                <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
+                  <button type="button" className="tc-btn" onClick={resetInlineFlow}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="tc-btn tc-btn-primary"
+                    disabled={
+                      creation.isPending ||
+                      creation.locked ||
+                      Boolean(newFlowRulesError) ||
+                      Boolean(
+                        flowSchemaFormError(
+                          newFlowMode,
+                          { ...flowForm, campaign_id: String(id) },
+                          window.location.href,
+                          inlinePoolDraft,
+                        ),
+                      ) ||
+                      !flowForm.name.trim()
+                    }
+                    onClick={() => {
+                      if (!newFlowRulesError) createFlow();
+                    }}
+                  >
+                    {creation.isPending ? "Applying…" : "Apply"}
+                  </button>
+                </footer>
+              </div>
+            </div>
+          )}
+          {attachOpen && (
+            <FlowAttachDialog
+              campaignId={String(id)}
+              campaignName={String(form.name ?? "") || `Campaign #${String(id)}`}
+              onClose={() => setAttachOpen(false)}
+              // The server republishes this Campaign's routing on attach; the panel must read it back
+              // from the server (association overrides + new membership), not patch the cached rows.
+              onAttached={() => {
+                void flowsQ.refetch();
+                void flowStatsQ.refetch();
+              }}
+            />
+          )}
+          {/* D1：?flow=<id> 在 Campaign 页内渲染完整 Flow 编辑器（同一份实现，状态与路由都不分裂）。
             key 让切换 Flow 时重新挂载，避免沿用上一个 Flow 的表单状态。 */}
-        {flowOverlayId && (
-          <EntityEditor
-            key={flowOverlayId}
-            name="flows"
-            recordId={flowOverlayId}
-            returnTo={`/campaigns/${String(id)}`}
-          />
-        )}
-      </section>
+          {flowOverlayId && (
+            <EntityEditor
+              key={flowOverlayId}
+              name="flows"
+              recordId={flowOverlayId}
+              returnTo={`/campaigns/${String(id)}`}
+              embedded
+            />
+          )}
+        </section>
+      </>
     );
   }
 
@@ -2996,13 +3258,16 @@ export default function EntityEditor({
   const flowImpactCount = q.data?.campaign_count;
   const submit = () => {
     if (name === "flows" && isNew) {
-      if (!creation.locked && validateTaskDrafts())
+      if (!creation.locked && validateTaskDrafts()) {
+        markSubmitted(formRef.current);
         void creation.submit(() => ({
           ...body(),
           monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
         }));
-    } else if (name === "domains" && isNew) void batchSave();
-    else if (name === "flows") {
+      }
+    } else if (name === "domains" && isNew) {
+      if (!domainsBatchEmpty) void batchSave(); // 全部为空：前端拒绝（按钮 disabled 的防御层）。
+    } else if (name === "flows") {
       const prompt =
         typeof flowImpactCount !== "number" || !Number.isSafeInteger(flowImpactCount) || flowImpactCount < 0
           ? "Could not verify how many Campaigns use this Flow. Changes apply to all linked Campaigns. Continue?"
@@ -3013,266 +3278,271 @@ export default function EntityEditor({
     } else save.mutate();
   };
   return (
-    <section>
-      <h1 className="sr-only">{config.singular} 编辑器</h1>
-      <div
-        className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-[80px]"
-        onClick={close}
-        data-testid="entity-modal-backdrop"
-      >
+    <>
+      {!embedded && <SingleLeaveBlocker />}
+      <section>
+        <h1 className="sr-only">{config.singular} 编辑器</h1>
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-          className={`max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl ${name === "landings" ? "flex flex-col" : ""}`}
-          onClick={(e) => e.stopPropagation()}
-          data-testid="entity-modal"
+          className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-[80px]"
+          onClick={close}
+          data-testid="entity-modal-backdrop"
         >
-          <header className="flex items-center justify-between px-6 pb-2 pt-5">
-            <h2 className="text-[18px] font-medium">{isNew ? ui.createTitle : `${ui.editTitle} #${id}`}</h2>
-            <div className="flex items-center gap-4">
-              <a
-                className="tc-link inline-flex items-center gap-1 text-sm"
-                href="#"
-                onClick={(e) => {
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+            className={`max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl flex flex-col`}
+            onClick={(e) => e.stopPropagation()}
+            data-testid="entity-modal"
+          >
+            <header className="flex items-center justify-between px-6 pb-2 pt-5">
+              <h2 className="text-[18px] font-medium">{isNew ? ui.createTitle : `${ui.editTitle} #${id}`}</h2>
+              <div className="flex items-center gap-4">
+                <a
+                  className="tc-link inline-flex items-center gap-1 text-sm"
+                  href="#"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    help.open(entityHelpTopic(name));
+                  }}
+                >
+                  <Icon name="external" width={14} height={14} />
+                  Documentation
+                </a>
+                <button
+                  type="button"
+                  aria-label="关闭"
+                  className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
+                  onClick={close}
+                >
+                  <Icon name="close" width={18} height={18} />
+                </button>
+              </div>
+            </header>
+
+            {ui.tabs && (
+              <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
+                {ui.tabs
+                  .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
+                  .map((t) => (
+                    <EditorTabButton
+                      key={t}
+                      label={t}
+                      active={tab === t}
+                      count={
+                        name === "flows"
+                          ? t === "Filters"
+                            ? savedFilterCount
+                            : t === "Monitoring"
+                              ? savedMonitoringCount
+                              : undefined
+                          : undefined
+                      }
+                      onClick={() => setTab(t)}
+                    />
+                  ))}
+              </div>
+            )}
+
+            {!isNew && !q.isError && seenQData === null ? (
+              <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
+            ) : q.isError ? (
+              <>
+                {detailError}
+                {footer("Save")}
+              </>
+            ) : (
+              <form
+                id={formId}
+                data-testid="entity-form"
+                className="flex min-h-0 flex-col"
+                noValidate={name === "flows" && isNew}
+                onSubmit={(e) => {
                   e.preventDefault();
-                  help.open(entityHelpTopic(name));
+                  if (!selectorCatalogBlocked) void submit();
                 }}
               >
-                <Icon name="external" width={14} height={14} />
-                Documentation
-              </a>
-              <button
-                type="button"
-                aria-label="关闭"
-                className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
-                onClick={close}
-              >
-                <Icon name="close" width={18} height={18} />
-              </button>
-            </div>
-          </header>
-
-          {ui.tabs && (
-            <div className="flex flex-wrap gap-x-4 gap-y-2 border-b border-[var(--tc-border)] px-6">
-              {ui.tabs
-                .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
-                .map((t) => (
-                  <EditorTabButton
-                    key={t}
-                    label={t}
-                    active={tab === t}
-                    count={
-                      name === "flows"
-                        ? t === "Filters"
-                          ? savedFilterCount
-                          : t === "Monitoring"
-                            ? savedMonitoringCount
-                            : undefined
-                        : undefined
-                    }
-                    onClick={() => setTab(t)}
-                  />
-                ))}
-            </div>
-          )}
-
-          {!isNew && !q.isError && seenQData === null ? (
-            <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
-          ) : q.isError ? (
-            <>
-              {detailError}
-              {footer("Save")}
-            </>
-          ) : (
-            <form
-              id={formId}
-              data-testid="entity-form"
-              className={name === "landings" ? "flex min-h-0 flex-col" : undefined}
-              noValidate={name === "flows" && isNew}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!selectorCatalogBlocked) void submit();
-              }}
-            >
-              <div
-                className={`${name === "landings" ? "min-h-0 overflow-y-auto" : "max-h-[55vh] overflow-y-auto"} px-6 py-5`}
-              >
-                {selectorCatalogBlocked && (
-                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                    A selector catalog is still loading or unavailable. Retry it before saving.
-                  </p>
-                )}
-                {err && (
-                  <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
-                    {(err as Error).message}
-                  </p>
-                )}
-                {(flowRulesError || inboundError || landingError) && (
-                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                    {flowRulesError || inboundError || landingError}{" "}
-                    {name === "flows" &&
-                      flowType.isDefault &&
-                      flowRulesError &&
-                      "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."}
-                  </p>
-                )}
-                {schemaError && tab !== "Schema" && (
-                  <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
-                    {schemaError} Open the Schema tab to review its targets.
-                  </p>
-                )}
-                {batchResult && name === "domains" && (
-                  <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
-                    {batchResult.created.length > 0 && (
-                      <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
-                    )}
-                    {batchResult.failed.map((f) => (
-                      <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
-                        Failed: {f.hostname} — {f.reason}
-                      </p>
-                    ))}
-                  </div>
-                )}
-                {name === "offers" && !isNew && tab === "Main" && (
-                  <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
-                )}
-                {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
-                <fieldset
-                  disabled={name === "flows" && isNew && (creation.isPending || creation.locked)}
-                  className="min-w-0 border-0 p-0"
-                >
-                  {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
-                  {name === "flows" && isNew && tab === "Monitoring" && (
-                    <div className="mt-4">
-                      <FlowMonitoringDrafts
-                        tasks={monitoringDrafts}
-                        onChange={setMonitoringDrafts}
-                        validate={validateMonitoring}
-                      />
-                    </div>
+                <div className="min-h-0 overflow-y-auto px-6 py-5">
+                  {selectorCatalogBlocked && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                      A selector catalog is still loading or unavailable. Retry it before saving.
+                    </p>
                   )}
-                  {name === "flows" && (
-                    <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
-                      <span className="block text-sm text-[var(--tc-text)]">Filters</span>
-                      <FlowFiltersEditor
-                        value={String(form.filters ?? "")}
-                        active={flowType.showFilters && tab === "Filters"}
-                        onChange={(filters) => setForm((current) => ({ ...current, filters }))}
-                        onCountChange={setFilterDraftCount}
-                      />
-                    </div>
+                  {err && (
+                    <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
+                      {(err as Error).message}
+                    </p>
                   )}
-                  {name === "flows" && (
-                    <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
-                      <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
-                      <FlowBotUaEditor
-                        value={String(form.custom_bot_ua_patterns ?? "")}
-                        active={flowType.showFilters && tab === "Filters"}
-                        onChange={(custom_bot_ua_patterns) =>
-                          setForm((current) => ({ ...current, custom_bot_ua_patterns: custom_bot_ua_patterns ?? "" }))
-                        }
-                      />
-                    </div>
+                  {(flowRulesError || inboundError || landingError) && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                      {flowRulesError || inboundError || landingError}{" "}
+                      {name === "flows" &&
+                        flowType.isDefault &&
+                        flowRulesError &&
+                        "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."}
+                    </p>
                   )}
-                  {name === "flows" && !isNew && (
-                    <div hidden={tab !== "Monitoring"} className="mt-4">
-                      <FlowMonitoringPanel
-                        flowId={id!}
-                        active={tab === "Monitoring"}
-                        tasks={monitoringTasks}
-                        flowChanged={monitoringFlowChanged}
-                        onFlowChanged={() => {
-                          setMonitoringFlowChanged(true);
-                          setSchemaLoadError(
-                            "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
-                          );
-                          void refreshEntityCache(qc, "flows", [id!]).then(() =>
-                            qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
-                          );
-                        }}
-                        onReloadFlow={async () => {
-                          const result = await q.refetch();
-                          if (result.error) throw result.error;
-                          setSeenQData(null);
-                        }}
-                      />
-                    </div>
+                  {schemaError && tab !== "Schema" && (
+                    <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
+                      {schemaError} Open the Schema tab to review its targets.
+                    </p>
                   )}
-                  {name === "domains" && isNew && (
-                    <div className="mt-4 space-y-2" data-testid="domain-add-more">
-                      {moreHosts.map((h, i) => (
-                        <div key={i} className="flex items-center gap-2">
-                          <input
-                            aria-label={`Add more domain ${i + 2}`}
-                            className="tc-input w-full"
-                            placeholder="domain.com"
-                            value={h}
-                            onChange={(e) => setMoreHosts((s) => s.map((x, idx) => (idx === i ? e.target.value : x)))}
-                          />
-                          <button
-                            type="button"
-                            aria-label={`Remove more domain ${i + 2}`}
-                            className="tc-btn"
-                            onClick={() => setMoreHosts((s) => s.filter((_, idx) => idx !== i))}
-                          >
-                            Remove
-                          </button>
-                        </div>
+                  {batchResult && name === "domains" && (
+                    <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
+                      {batchResult.created.length > 0 && (
+                        <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
+                      )}
+                      {batchResult.failed.map((f) => (
+                        <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
+                          Failed: {f.hostname} — {f.reason}
+                        </p>
                       ))}
+                    </div>
+                  )}
+                  {name === "offers" && !isNew && tab === "Main" && (
+                    <OfferCapacityStatus offerId={id!} enabled={Number(q.data?.conversion_cap_enabled) === 1} />
+                  )}
+                  {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
+                  <fieldset
+                    disabled={name === "flows" && isNew && (creation.isPending || creation.locked)}
+                    className="min-w-0 border-0 p-0"
+                  >
+                    {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                    {name === "flows" && isNew && tab === "Monitoring" && (
+                      <div className="mt-4">
+                        <FlowMonitoringDrafts
+                          tasks={monitoringDrafts}
+                          onChange={setMonitoringDrafts}
+                          validate={validateMonitoring}
+                        />
+                      </div>
+                    )}
+                    {name === "flows" && (
+                      <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
+                        <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+                        <FlowFiltersEditor
+                          value={String(form.filters ?? "")}
+                          active={flowType.showFilters && tab === "Filters"}
+                          onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                          onCountChange={setFilterDraftCount}
+                        />
+                      </div>
+                    )}
+                    {name === "flows" && (
+                      <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
+                        <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
+                        <FlowBotUaEditor
+                          value={String(form.custom_bot_ua_patterns ?? "")}
+                          active={flowType.showFilters && tab === "Filters"}
+                          onChange={(custom_bot_ua_patterns) =>
+                            setForm((current) => ({ ...current, custom_bot_ua_patterns: custom_bot_ua_patterns ?? "" }))
+                          }
+                        />
+                      </div>
+                    )}
+                    {name === "flows" && !isNew && (
+                      <div hidden={tab !== "Monitoring"} className="mt-4">
+                        <FlowMonitoringPanel
+                          flowId={id!}
+                          active={tab === "Monitoring"}
+                          tasks={monitoringTasks}
+                          flowChanged={monitoringFlowChanged}
+                          onFlowChanged={() => {
+                            setMonitoringFlowChanged(true);
+                            setSchemaLoadError(
+                              "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
+                            );
+                            void refreshEntityCache(qc, "flows", [id!]).then(() =>
+                              qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
+                            );
+                          }}
+                          onReloadFlow={async () => {
+                            const result = await q.refetch();
+                            if (result.error) throw result.error;
+                            setSeenQData(null);
+                          }}
+                        />
+                      </div>
+                    )}
+                    {name === "domains" && isNew && (
+                      <div className="mt-4 space-y-2" data-testid="domain-add-more">
+                        {moreHosts.map((row, i) => (
+                          <div key={row.id} className="flex items-center gap-2">
+                            <input
+                              aria-label={`Add more domain ${i + 2}`}
+                              className="tc-input w-full"
+                              placeholder="domain.com"
+                              value={row.value}
+                              onChange={(e) =>
+                                setMoreHosts((s) =>
+                                  s.map((x) => (x.id === row.id ? { ...x, value: e.target.value } : x)),
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Remove more domain ${i + 2}`}
+                              className="tc-btn"
+                              onClick={() => setMoreHosts((s) => s.filter((x) => x.id !== row.id))}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="tc-btn"
+                          aria-label="Add more"
+                          onClick={() => setMoreHosts((s) => [...s, { id: crypto.randomUUID(), value: "" }])}
+                        >
+                          Add more
+                        </button>
+                      </div>
+                    )}
+                  </fieldset>
+                  {name === "landings" && form.type === "local" && !isNew && (
+                    <LandingZipPanel id={id!} html={String(form.html ?? "")} />
+                  )}
+                  {name === "landings" && form.type === "redirect" && (
+                    <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
+                      <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
+                      <p className="text-xs text-[var(--tc-muted)]">
+                        Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer
+                        URL or take the tracker origin from query parameters. Keep the no-referrer policy on the
+                        external page.
+                      </p>
+                      <pre
+                        className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
+                        data-testid="external-landing-offer-example"
+                      >
+                        {externalLandingOfferExample(window.location.origin)}
+                      </pre>
                       <button
                         type="button"
                         className="tc-btn"
-                        aria-label="Add more"
-                        onClick={() => setMoreHosts((s) => [...s, ""])}
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(externalLandingOfferExample(window.location.origin))
+                            .then(() => setLandingExampleCopied(true))
+                            .catch(() => setLandingExampleCopied(false));
+                        }}
                       >
-                        Add more
+                        {landingExampleCopied ? "Copied" : "Copy Offer link code"}
                       </button>
-                    </div>
+                    </details>
                   )}
-                </fieldset>
-                {name === "landings" && form.type === "local" && !isNew && (
-                  <LandingZipPanel id={id!} html={String(form.html ?? "")} />
-                )}
-                {name === "landings" && form.type === "redirect" && (
-                  <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
-                    <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
-                    <p className="text-xs text-[var(--tc-muted)]">
-                      Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL
-                      or take the tracker origin from query parameters. Keep the no-referrer policy on the external
-                      page.
+                  {name === "domains" && (
+                    <p className="mt-4 text-xs text-[var(--tc-muted)]">
+                      DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
                     </p>
-                    <pre
-                      className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
-                      data-testid="external-landing-offer-example"
-                    >
-                      {externalLandingOfferExample(window.location.origin)}
-                    </pre>
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(externalLandingOfferExample(window.location.origin))
-                          .then(() => setLandingExampleCopied(true))
-                          .catch(() => setLandingExampleCopied(false));
-                      }}
-                    >
-                      {landingExampleCopied ? "Copied" : "Copy Offer link code"}
-                    </button>
-                  </details>
-                )}
-                {name === "domains" && (
-                  <p className="mt-4 text-xs text-[var(--tc-muted)]">
-                    DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
-                  </p>
-                )}
-              </div>
-              {footer(isNew ? ui.submitLabel : "Save")}
-            </form>
-          )}
+                  )}
+                </div>
+                {footer(isNew ? ui.submitLabel : "Save")}
+              </form>
+            )}
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }
