@@ -202,8 +202,10 @@ export default function Trends() {
     <TcMantineProvider>
       <section>
         <h1 className="sr-only">Trends</h1>
-        <div className="flex items-center">
-          <div className="tc-seg" role="group" aria-label="时间粒度">
+        {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
+            内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label="时间粒度">
             {SEGMENTS.map((s) => (
               <button
                 key={s.key}
@@ -219,7 +221,7 @@ export default function Trends() {
               </button>
             ))}
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <div className="relative">
               <button
                 type="button"

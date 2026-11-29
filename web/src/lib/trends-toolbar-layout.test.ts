@@ -1,0 +1,39 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+// #609/B02：Trends 窄屏工具栏回归（静态哨兵）。
+// 仓库 vitest 为 node 环境（无 DOM/jsdom），几何验收由 e2e/trends-toolbar.spec.ts 在
+// 协调器分配的浏览器槽执行；本文件守卫布局类与行为哨兵，防止实施/后续改动误删关键结构。
+const source = readFileSync(fileURLToPath(new URL("../pages/Trends.tsx", import.meta.url)), "utf8");
+
+describe("Trends toolbar layout (#609/B02)", () => {
+  it("工具栏容器按可用内容宽断行（flex-wrap），1280 宽仍可单行", () => {
+    expect(source).toContain('className="flex flex-wrap items-center gap-x-2 gap-y-2"');
+  });
+
+  it("粒度组窄屏 w-full 并在组内 flex-wrap（2×2/换行），保留 .tc-seg 单行外观", () => {
+    expect(source).toContain('className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label="时间粒度"');
+  });
+
+  it("右侧日期/筛选/刷新/列设置在窄屏同样换行且右对齐", () => {
+    expect(source).toContain('className="ml-auto flex flex-wrap items-center justify-end gap-2"');
+  });
+
+  it("四个粒度按钮单一来源并全部渲染", () => {
+    for (const key of ["Months", "Weekdays", "Days", "Hours"]) {
+      expect(source).toContain(`{ key: "${key}"`);
+    }
+    expect(source).toContain("{SEGMENTS.map((s) =>");
+  });
+
+  it("保留 #141 URL 语义：粒度点击 push 入 URL 并重置页码", () => {
+    expect(source).toContain("updateQuery({ segmentKey: s.key.toLowerCase() });");
+    expect(source).toContain("setPage(0);");
+  });
+
+  it("查询与分页逻辑未被改动：queryKey 形状与 pageRows 切片仍在", () => {
+    expect(source).toContain('queryKey: ["trends", conf.bucket, since, until, filters]');
+    expect(source).toContain("data.slice(page * pageSize, (page + 1) * pageSize)");
+  });
+});
