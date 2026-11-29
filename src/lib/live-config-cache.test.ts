@@ -497,9 +497,14 @@ describe("invalidateLiveClickConfig", () => {
 describe("#445 targeted invalidation", () => {
   const dbWithCampaigns = (ids: string[]) =>
     ({
-      prepare: () => ({
+      // 按 SQL 真实返回形状提供 fixture：offer→flow 引用 UNION 的行形是 {id}（本 fixture 取无 flow 引用），
+      // 其余 collection（flowCampaignReferencesSql / default_offer_id）行形是 {campaign_id}。
+      prepare: (sql: string) => ({
         bind: () => ({
-          all: async () => ({ results: ids.map((campaign_id) => ({ campaign_id })) }),
+          all: async () => {
+            const results = sql.includes("flow_offer_pool") ? [] : ids.map((campaign_id) => ({ campaign_id }));
+            return { results, success: true };
+          },
         }),
       }),
     }) as unknown as Env["DB"];
@@ -531,5 +536,534 @@ describe("#445 targeted invalidation", () => {
     const { invalidateConfigForEntity } = await import("./live-config-cache");
     await invalidateConfigForEntity(env, "offers", "7");
     expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+  });
+});
+
+describe("#622 dependency classification: complete-empty / complete non-empty / incomplete", () => {
+  type Rule = {
+    label: string;
+    needle: string;
+    rows?: Array<Record<string, unknown>> | ((params: unknown[], sql: string) => Array<Record<string, unknown>>);
+    notArray?: boolean;
+    success?: boolean; // 显式失败用 success:false；缺省 true（对齐真实 D1Result）
+    throwz?: Error;
+  };
+  const rule = (label: string, needle: string, opts: Partial<Omit<Rule, "label" | "needle">> = {}): Rule => ({
+    label,
+    needle,
+    ...opts,
+  });
+  /** 按真实 SQL 特征应答并模拟实际 LIMIT（读到 SQL 中的 LIMIT n，裁 fixture 到 n 行）；
+   *  未匹配语句记录 UNMATCHED 并抛错——未知 SQL 不能被吞后当成正确 RED。
+   *  返回 wrapper { db, calls }：calls 在 wrapper，不在 db。 */
+  const scriptDb = (rules: Rule[]) => {
+    const calls: Array<{ label: string; sql: string; bound: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        return {
+          bind: (...params: unknown[]) => ({
+            all: async () => {
+              const found = rules.find((r) => sql.includes(r.needle));
+              if (!found) {
+                calls.push({ label: "UNMATCHED", sql: sql.slice(0, 60), bound: params });
+                throw new Error(`unmatched sql: ${sql}`);
+              }
+              calls.push({ label: found.label, sql, bound: params });
+              if (found.throwz) throw found.throwz;
+              if (found.notArray) return { results: "not-an-array" as unknown, success: found.success ?? true };
+              const rows = typeof found.rows === "function" ? found.rows(params, sql) : (found.rows ?? []);
+              return { results: Array.isArray(rows) ? rows : [], success: found.success ?? true };
+            },
+            first: async () => null,
+            run: async () => ({ meta: { changes: 1 } }),
+          }),
+        };
+      },
+    };
+    return { db, calls };
+  };
+  const loaded = async () => await import("./live-config-cache");
+  const flowsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}` }));
+  const campsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ campaign_id: `cp${i}` }));
+  /** 真实参考 fixture：o1..oN 各自经不同 flow 映射到不同 Campaign（K-1..K-N），第 1 与第 N 必然不同。 */
+  const offerPageFixture = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ id: `o${i + 1}`, flowId: `f-${i + 1}`, campaignId: `K-${i + 1}` }));
+  const networkRules = (
+    offerCount: number,
+    opts: { defaultRows?: Array<Record<string, unknown>>; defaultFail?: boolean } = {},
+  ): Rule[] => [
+    rule("network-offers", "WHERE network_id = ? LIMIT", {
+      rows: (_params, sql) => {
+        const m = /LIMIT (\d+)/i.exec(sql);
+        return offerPageFixture(offerCount)
+          .slice(0, m ? Number(m[1]) : Infinity)
+          .map(({ id }) => ({ id }));
+      },
+    }),
+    rule("offer-in", "SELECT id FROM flows WHERE offer_id IN (", {
+      rows: (params) => params.map((p) => ({ id: `f-${p}` })),
+    }),
+    rule("flow-campaign", "cf.flow_id IN (", {
+      rows: (params) => params.map((p) => ({ campaign_id: String(p).replace(/^f-/, "K-") })),
+    }),
+    rule("default-offer-in", "default_offer_id IN (", {
+      rows: opts.defaultRows ?? [],
+      ...(opts.defaultFail ? { success: false } : {}),
+    }),
+  ];
+  const seedThree = (kv: ReturnType<typeof memKv>, extra: string[] = []) =>
+    Promise.all(
+      ["A", "B", "C", ...extra].map((cid) => kv.cache.put(liveConfigCacheKey("v1", cid), JSON.stringify(cfg()))),
+    );
+  /** seedVersion 也 put 版本键：物理版本写入一律用该计数差值与调用前快照核对，勿低估为零。 */
+  const versionPutCount = (kv: ReturnType<typeof memKv>) =>
+    kv.putMock.mock.calls.filter(([k]) => k === liveConfigVersionKey).length;
+
+  it("complete empty query: zero version get/put, zero delete, zero memo clear (hot read hits memo)", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [] }),
+      rule("default-offer", "default_offer_id=?", { rows: [] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const loader = vi.fn(async () => cfg());
+    const t1 = tracked();
+    await readLiveClickConfigCached(env, "A", "replica", loader, t1.onSource);
+    expect(t1.sources).toEqual(["kv"]); // memo 已建立（后续必须被保留）
+    loader.mockClear();
+    kv.getMock.mockClear();
+    const versionPutsBefore = versionPutCount(kv);
+    const putsBefore = kv.putMock.mock.calls.length;
+    const delsBefore = kv.delMock.mock.calls.length;
+
+    const { invalidateConfigForEntity } = await loaded();
+    await invalidateConfigForEntity(env, "offers", "7");
+
+    expect(calls.map((c) => c.label).sort()).toEqual(["default-offer", "offer-refs-union"]); // 两条路径真实成功执行
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+    expect(kv.getMock).not.toHaveBeenCalled(); // 完整空：无版本/配置 KV 读
+    expect(versionPutCount(kv)).toBe(versionPutsBefore); // 无版本写（seedVersion 的 put 用差值排除）
+    expect(kv.putMock.mock.calls.length).toBe(putsBefore);
+    expect(kv.delMock.mock.calls.length).toBe(delsBefore);
+
+    // memo 边界以可观察热读命中验证：loader 0 且无任何 KV 读
+    const t2 = tracked();
+    const again = await readLiveClickConfigCached(env, "A", "replica", loader, t2.onSource);
+    expect(again).toEqual(cfg());
+    expect(t2.sources).toEqual(["memo"]);
+    expect(loader).not.toHaveBeenCalled();
+    expect(kv.getMock).not.toHaveBeenCalled();
+  });
+
+  it("complete multibranch: dedupes flow/default refs, unrelated D untouched, version unchanged, 2 flow ids bound twice (4)", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f1" }, { id: "f2" }] }),
+      rule("flow-campaign", "cf.flow_id IN (", {
+        rows: [{ campaign_id: "A" }, { campaign_id: "B" }, { campaign_id: "A" }],
+      }),
+      rule("default-offer", "default_offer_id=?", { rows: [{ campaign_id: "C" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv, ["D"]);
+
+    const { invalidateConfigForEntity } = await loaded();
+    await invalidateConfigForEntity(env, "offers", "7");
+
+    expect(calls.map((c) => c.label).sort()).toEqual(["default-offer", "flow-campaign", "offer-refs-union"]);
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1"); // 未 bump
+    const deleted = kv.delMock.mock.calls.map(([k]) => k as string).sort();
+    expect(deleted).toEqual([
+      liveConfigCacheKey("v1", "A"),
+      liveConfigCacheKey("v1", "B"),
+      liveConfigCacheKey("v1", "C"),
+    ]);
+    expect(kv.store.has(liveConfigCacheKey("v1", "D"))).toBe(true); // 无关键不误伤
+
+    const fc = calls.filter((c) => c.label === "flow-campaign");
+    expect(fc).toHaveLength(1); // 去重前 2 个 flow → 恰一条语句
+    expect(fc[0].bound).toHaveLength(4); // real flowCampaignReferencesSql 每个 flow id 绑定两次
+  });
+
+  it("incomplete (offer→flow union throws): no targeted delete of known subset, one bump, stable warn w/o raw data", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { throwz: new Error("secret-raw-db-error") }),
+      rule("default-offer", "default_offer_id=?", { rows: [{ campaign_id: "A" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+    const versionPutsBefore = versionPutCount(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown); // 断言/记录必须在 mockRestore 前
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "offer-refs-union")).toBe(true); // 故障确实注入
+    expect(kv.delMock).not.toHaveBeenCalled(); // A 是已知子集：不得当作精准成功定向
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1"); // 保守回退
+    expect(versionPutCount(kv)).toBe(versionPutsBefore + 1); // 只 bump 一次
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toEqual({ event: "livecfg_invalidation_incomplete", stage: "offer-refs-union-failed" });
+    expect(JSON.stringify(captured[0])).not.toMatch(/secret-raw-db-error|A|"7"/);
+  });
+
+  it("incomplete (second flow→campaign chunk throws): no partial targeted invalidation, one bump", async () => {
+    let fcCalls = 0;
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: flowsOf(50) }), // 50 flows → 49+1 两分块
+      rule("flow-campaign", "cf.flow_id IN (", {
+        rows: () => {
+          fcCalls += 1;
+          if (fcCalls === 2) throw new Error("chunk-2-failure");
+          return [{ campaign_id: "A" }];
+        },
+      }),
+      rule("default-offer", "default_offer_id=?", { rows: [] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+    const versionPutsBefore = versionPutCount(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(fcCalls).toBe(2); // 第二个分块真实执行并失败（注入实证）
+    const fcBinds = calls.filter((c) => c.label === "flow-campaign").map((c) => c.bound.length);
+    expect(fcBinds).toEqual([98, 2]); // 49/1 分块：98/2 binds（真实 SQL 每个 flow id 绑定两次）
+    expect(kv.delMock).not.toHaveBeenCalled(); // chunk1 已知子集 A 不得被部分定向
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(versionPutCount(kv)).toBe(versionPutsBefore + 1);
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "flow-campaign-refs-failed" }]);
+  });
+
+  it("incomplete (results not an array): conservative fallback, never counted as accurate", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { notArray: true }),
+      rule("default-offer", "default_offer_id=?", { rows: [{ campaign_id: "A" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "offer-refs-union")).toBe(true);
+    expect(kv.delMock).not.toHaveBeenCalled();
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "offer-refs-union-failed" }]);
+  });
+
+  it("rejects explicit failure result (success:false) even with default A present → conservative global", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [], success: false }),
+      rule("default-offer", "default_offer_id=?", { rows: [{ campaign_id: "A" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "offer-refs-union")).toBe(true); // 显式失败结果确实被注入
+    expect(kv.delMock).not.toHaveBeenCalled(); // A 不得被当作已知子集定向
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "offer-refs-union-failed" }]);
+  });
+
+  it("rejects malformed rows (selected field missing: result [{}]) → conservative global, never treated as empty", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{}] }),
+      rule("default-offer", "default_offer_id=?", { rows: [{ campaign_id: "A" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "offer-refs-union")).toBe(true); // 畸形行确实被注入
+    expect(kv.delMock).not.toHaveBeenCalled(); // 不得退化为「仅删除 A」
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "offer-refs-union-failed" }]);
+  });
+
+  it("rejects malformed default-offer rows ([{}]) after a successful flow reference → conservative global", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f1" }] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: [{ campaign_id: "B" }] }),
+      rule("default-offer", "default_offer_id=?", { rows: [{}] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "default-offer")).toBe(true);
+    expect(calls.some((c) => c.label === "flow-campaign")).toBe(true);
+    expect(kv.delMock).not.toHaveBeenCalled(); // B 也不得被部分定向
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "default-offer-refs-failed" }]);
+  });
+
+  it("rejects explicit failure (success:false) on default-offer branch → conservative global", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f1" }] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: [{ campaign_id: "B" }] }),
+      rule("default-offer", "default_offer_id=?", { rows: [], success: false }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "default-offer")).toBe(true);
+    expect(kv.delMock).not.toHaveBeenCalled();
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "default-offer-refs-failed" }]);
+  });
+
+  it("network 50 via real LIMIT: still precise targeted (offer-in 99/51, flow-campaign 98/2), unrelated key untouched", async () => {
+    const { db, calls } = scriptDb(networkRules(50));
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv, ["D"]);
+
+    const { invalidateConfigForEntity } = await loaded();
+    await invalidateConfigForEntity(env, "networks", "net-1");
+
+    expect(calls.map((c) => c.label).sort()).toEqual(
+      ["network-offers", "offer-in", "offer-in", "flow-campaign", "flow-campaign", "default-offer-in"].sort(),
+    );
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+    expect(kv.delMock).toHaveBeenCalledTimes(50); // K-1..K-50 各一次
+    const deleted: string[] = kv.delMock.mock.calls.map(([k]) => k as string);
+    expect(new Set(deleted).size).toBe(50);
+    expect(deleted.every((k) => k.startsWith(liveConfigCacheKey("v1", "K-")))).toBe(true);
+    expect(kv.store.has(liveConfigCacheKey("v1", "D"))).toBe(true);
+
+    const offerInBinds = calls.filter((c) => c.label === "offer-in").map((c) => c.bound.length);
+    expect(offerInBinds).toEqual([99, 51]); // 33/17 分块，99 binds 未超 D1 上限
+    const fcBinds = calls.filter((c) => c.label === "flow-campaign").map((c) => c.bound.length);
+    expect(fcBinds).toEqual([98, 2]); // 49/1 分块：真实 flowCampaignReferencesSql 每 flow id 绑定两次
+  });
+
+  it("network 51 via real LIMIT: tail K-51 exists but sentinel → conservative global, offer-in never called, K-51 kept", async () => {
+    const { db, calls } = scriptDb(networkRules(51));
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv, ["K-51"]);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "networks", "net-1");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.map((c) => c.label)).toEqual(["network-offers"]); // 截断即止，offer-in/flow-campaign 未执行
+    expect(kv.delMock).not.toHaveBeenCalled();
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(kv.store.has(liveConfigCacheKey("v1", "K-51"))).toBe(true); // 尾部引用键未被误伤/漏清
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "network-offers-truncated" }]);
+  });
+
+  it("network offer referenced only via campaign default_offer_id → precise targeted, not a no-op", async () => {
+    const { db, calls } = scriptDb([
+      rule("network-offers", "WHERE network_id = ? LIMIT", { rows: () => [{ id: "o1" }] }),
+      rule("offer-in", "SELECT id FROM flows WHERE offer_id IN (", { rows: () => [] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: () => [] }),
+      rule("default-offer-in", "default_offer_id IN (", { rows: [{ campaign_id: "A" }] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv, ["K-1"]);
+
+    const { invalidateConfigForEntity } = await loaded();
+    await invalidateConfigForEntity(env, "networks", "net-1");
+
+    expect(calls.map((c) => c.label).sort()).toEqual(["default-offer-in", "network-offers", "offer-in"]);
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1"); // 定向，不 bump
+    expect(kv.delMock.mock.calls.map(([k]) => k as string)).toEqual([liveConfigCacheKey("v1", "A")]);
+    expect(kv.store.has(liveConfigCacheKey("v1", "K-1"))).toBe(true);
+  });
+
+  it("network default_offer_id IN query failure → conservative global with stable event", async () => {
+    const { db, calls } = scriptDb([
+      rule("network-offers", "WHERE network_id = ? LIMIT", { rows: () => [{ id: "o1" }] }),
+      rule("offer-in", "SELECT id FROM flows WHERE offer_id IN (", { rows: () => [] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: () => [] }),
+      rule("default-offer-in", "default_offer_id IN (", { rows: [], success: false }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "networks", "net-1");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "default-offer-in")).toBe(true); // 显式失败结果确实注入
+    expect(kv.delMock).not.toHaveBeenCalled();
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "default-offer-refs-failed" }]);
+  });
+
+  it("campaign boundary: 200 targeted, 201 conservative with one bump and stable event", async () => {
+    for (const n of [200, 201]) {
+      const { db, calls } = scriptDb([
+        rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f-1" }] }),
+        rule("flow-campaign", "cf.flow_id IN (", { rows: campsOf(n) }),
+        rule("default-offer", "default_offer_id=?", { rows: [] }),
+      ]);
+      const { kv, env } = makeEnv({ DB: db });
+      await seedVersion(kv, "v1");
+      await seedThree(kv);
+      const versionPutsBefore = versionPutCount(kv);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let captured: unknown[] = [];
+      try {
+        const { invalidateConfigForEntity } = await loaded();
+        await invalidateConfigForEntity(env, "offers", "7");
+        captured = warn.mock.calls.map((c) => c[0] as unknown);
+      } finally {
+        warn.mockRestore();
+      }
+
+      if (n === 200) {
+        expect(calls.some((c) => c.label === "flow-campaign")).toBe(true);
+        expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+        expect(kv.delMock).toHaveBeenCalledTimes(200);
+        expect(versionPutCount(kv)).toBe(versionPutsBefore);
+        expect(captured).toHaveLength(0);
+      } else {
+        expect(calls.some((c) => c.label === "flow-campaign")).toBe(true);
+        expect(kv.delMock).not.toHaveBeenCalled();
+        expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+        expect(versionPutCount(kv)).toBe(versionPutsBefore + 1);
+        expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "targeted-overflow" }]);
+      }
+      resetLiveConfigCacheMemos();
+    }
+  });
+
+  it("single huge result (200 000 campaign rows) → bounded accumulation, no spread RangeError, targeted-overflow", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f-1" }] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: campsOf(200_000) }),
+      rule("default-offer", "default_offer_id=?", { rows: [] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+    const versionPutsBefore = versionPutCount(kv);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let captured: unknown[] = [];
+    let threw: unknown = null;
+    try {
+      const { invalidateConfigForEntity } = await loaded();
+      await invalidateConfigForEntity(env, "offers", "7");
+      captured = warn.mock.calls.map((c) => c[0] as unknown);
+    } catch (e) {
+      threw = e;
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(calls.some((c) => c.label === "flow-campaign")).toBe(true);
+    expect(threw).toBeNull(); // 有界去重累积：不得 spread 200000 行抛 RangeError
+    expect(kv.delMock).not.toHaveBeenCalled();
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(versionPutCount(kv)).toBe(versionPutsBefore + 1);
+    expect(captured).toEqual([{ event: "livecfg_invalidation_incomplete", stage: "targeted-overflow" }]);
+  });
+
+  it("explicit global switch never touches D1, bumps once, deletes nothing", async () => {
+    const { db, calls } = scriptDb([
+      rule("offer-refs-union", "flow_offer_pool", { rows: [{ id: "f-1" }] }),
+      rule("flow-campaign", "cf.flow_id IN (", { rows: [{ campaign_id: "A" }] }),
+      rule("default-offer", "default_offer_id=?", { rows: [] }),
+    ]);
+    const { kv, env } = makeEnv({ DB: db, CLICK_CACHE_INVALIDATION: "global" });
+    await seedVersion(kv, "v1");
+    await seedThree(kv);
+    const versionPutsBefore = versionPutCount(kv);
+
+    const { invalidateConfigForEntity } = await loaded();
+    await invalidateConfigForEntity(env, "offers", "7");
+
+    expect(calls).toHaveLength(0); // 全局开关完全不触发 D1
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+    expect(versionPutCount(kv)).toBe(versionPutsBefore + 1);
+    expect(kv.delMock).not.toHaveBeenCalled();
   });
 });

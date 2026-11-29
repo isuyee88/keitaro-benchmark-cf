@@ -65,6 +65,42 @@ async function readEntity(env: Env, kind: EntityKind, id: string): Promise<Row |
   return env.DB.prepare(`SELECT * FROM ${kind} WHERE id = ?`).bind(id).first<Row>();
 }
 
+/** #623：Offer 正向目录页（严格 success 守护）——失败必须抛（页面失败、游标不推进），
+ *  绝不把 success:false/畸形目录伪装成「空成功」推进游标。 */
+async function readOfferCatalogPage(env: Env, cursor: string, limit: number): Promise<Array<{ id: string }>> {
+  const res = await env.DB.prepare("SELECT id FROM offers WHERE id > ? ORDER BY id LIMIT ?")
+    .bind(Number(cursor || 0), limit)
+    .all<{ id: string }>();
+  if (!res || res.success !== true || !Array.isArray(res.results)) throw new Error("Runtime offer catalog read failed");
+  return res.results;
+}
+
+/** #623：Offer 正向巡检页按「一页批读」做初始投影——目录查询外只发 1 条 IN 联表读，
+ *  替代逐行 readOfferPublicationRow（10 条完全健康页初始 D1 由 11 → 2，空页仍 1；KV 业务写删仍 0）。
+ *  行形状与 readOfferPublicationRow 一致（o.* + network_offer_parameters + id 归一为 string）。
+ *  批读失败由调用方降级逐行 repairEntity（正确性不变，仅预算不达标）。 */
+async function readOfferRows(env: Env, ids: string[]): Promise<Map<string, Row>> {
+  const out = new Map<string, Row>();
+  if (ids.length === 0) return out;
+  const placeholders = ids.map(() => "?").join(",");
+  const res = await env.DB.prepare(
+    `SELECT o.*, n.offer_parameters AS network_offer_parameters
+     FROM offers o LEFT JOIN networks n ON n.id = o.network_id AND n.status = 'active' AND n.archived_at IS NULL
+     WHERE o.id IN (${placeholders})`,
+  )
+    .bind(...ids)
+    .all<Record<string, unknown>>();
+  if (!res || res.success !== true || !Array.isArray(res.results)) throw new Error("Runtime offer batch read failed");
+  for (const row of res.results) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Runtime offer batch row malformed");
+    const rawId = (row as Row).id;
+    if (typeof rawId !== "string" && typeof rawId !== "number") throw new Error("Runtime offer batch row malformed");
+    const rid = String(rawId);
+    if (rid) out.set(rid, { ...row, id: rid });
+  }
+  return out;
+}
+
 function projectEntity(kind: EntityKind, id: string, row: Row | null, existing: string | null): string | null {
   const archived = !row || !!row.archived_at || row.state === "archived" || row.status === "archived";
   if (archived) {
@@ -219,20 +255,78 @@ export async function repairRuntimeSnapshots(
               .bind(cursor, limit)
               .all<{ id: string }>()
           ).results
-        : (
-            await env.DB.prepare(
-              `SELECT id FROM ${kind === "flows" ? "campaigns" : kind} WHERE id > ? ORDER BY id LIMIT ?`,
-            )
-              .bind(Number(cursor || 0), limit)
-              .all<{ id: string }>()
-          ).results;
+        : kind === "offers"
+          ? await readOfferCatalogPage(env, cursor, limit)
+          : (
+              await env.DB.prepare(
+                `SELECT id FROM ${kind === "flows" ? "campaigns" : kind} WHERE id > ? ORDER BY id LIMIT ?`,
+              )
+                .bind(Number(cursor || 0), limit)
+                .all<{ id: string }>()
+            ).results;
   const result: RepairResult = { kind, inspected: rows.length, repaired: 0, failed: 0, cursor: "", errors: [] };
+  // #623 最小方案（reviewer 定稿）：仅 D1 正向 offers 专用快路径——
+  //  目录(1) → 先读每行 KV current + pending（无 D1；单 key 读失败捕获为需修复，不吞成 null/空，不进 repairEntity 失败计数）→ 唯一严格校验 IN 投影(2)
+  //  → 同步分类（在任何 repair await 前完成，无 await 窗口）：pending/预读失败/缺行/批失败/差异 → repairEntity
+  //    （fresh 单行读 + 写后补偿）；健康行只读、零业务写删。published_offers 保持主线逐项（#623 不扩大反扫）。
+  //  时间合同：最终批读前已提交变化本轮可见；批读后允许与基线同样的非原子漏修（本轮绝不 put 旧值），
+  //   由下一次真实 cursor 轮转的成功后续扫描收敛（不承诺 1 分钟）。仅批读合法管理 ID（旧 /^\d{1,16}$/ 守卫）。
+  const offerIds = rows.map(({ id }) => String(id)).filter((id) => /^\d{1,16}$/.test(id));
+  let offerBatch: Map<string, Row> | null = null;
+  let batchFailed = false;
+  const offerNeedsRepair = new Set<string>();
+  if (kind === "offers") {
+    // 1) 先读每行 KV current + pending（无 D1；逐 key 捕获失败 → 标记需修复，页面继续、checkpoint/轮转照常）
+    const offerKvs = new Map<string, string | null>();
+    const offerPending = new Set<string>();
+    const offerKvFailed = new Set<string>();
+    for (const oid of offerIds) {
+      const key = entityKey("offers", oid);
+      try {
+        const [current, pendingRaw] = await Promise.all([
+          env.DOMAIN_CONFIG_CACHE.get(key),
+          env.DOMAIN_CONFIG_CACHE.get(`${PENDING_PREFIX}${key}`),
+        ]);
+        offerKvs.set(oid, current);
+        if (pendingRaw !== null) offerPending.add(oid); // 中断修理意图：保留走 repairEntity 补偿
+      } catch {
+        offerKvFailed.add(oid); // 预读失败：不得当 null/空；进入 repairEntity（catch 计 failed 并继续）
+      }
+    }
+    // 2) 唯一严格校验 IN 投影（最后一道 D1 读；批读失败 → 整页降级逐行 fresh 读）
+    try {
+      offerBatch = await readOfferRows(env, offerIds);
+    } catch {
+      batchFailed = true;
+    }
+    // 3) 同步分类（无 await）：pending/预读失败/批失败/缺行/差异 → 需修复；健康行只读、零业务写删
+    for (const oid of offerIds) {
+      if (batchFailed || offerPending.has(oid) || offerKvFailed.has(oid)) {
+        offerNeedsRepair.add(oid);
+        continue;
+      }
+      const current = offerKvs.get(oid) ?? null;
+      const row = offerBatch?.get(oid);
+      if (row === undefined) {
+        offerNeedsRepair.add(oid); // 缺行（永久删除/归档）→ repairEntity 判定清键
+        continue;
+      }
+      if (!matchesSnapshot(current, projectEntity("offers", oid, row, current))) {
+        offerNeedsRepair.add(oid); // 差异 → 需修复
+        continue;
+      }
+      // healthy：不加入需修复集合
+    }
+  }
   let previous = cursor;
   for (const item of rows) {
     const id = String(item.id);
     try {
       let repaired = false;
-      if (publishedKind) {
+      if (kind === "offers") {
+        // 仅处理合法管理 ID：非法/非管理前缀键保持原字节、不删除（旧 publishedKind 守卫）。
+        if (/^\d{1,16}$/.test(id) && offerNeedsRepair.has(id)) repaired = await repairEntity(env, "offers", id);
+      } else if (publishedKind) {
         // A permanent D1 deletion cannot appear in the D1 sweep; inspect only managed numeric IDs.
         if (/^\d{1,16}$/.test(id)) repaired = await repairEntity(env, publishedKind, id);
       } else if (kind === "pending") {
@@ -256,7 +350,7 @@ export async function repairRuntimeSnapshots(
           .bind(id)
           .first<{ suppressed: number }>();
         if (latest?.suppressed === 1) repaired = await repairEntity(env, "campaigns", id);
-      } else if (kind === "offers" || kind === "campaigns" || kind === "sources" || kind === "landings")
+      } else if (kind === "campaigns" || kind === "sources" || kind === "landings")
         repaired = await repairEntity(env, kind, id);
       if (repaired) result.repaired += 1;
     } catch {

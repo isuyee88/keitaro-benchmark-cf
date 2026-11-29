@@ -423,19 +423,54 @@ export async function invalidateLiveClickConfig(env: Env, campaignId?: string): 
   }
 }
 
-/** #445：受影响 Campaign 集合。取所有引用路径，宁可多清也不能漏清（漏清=陈旧路由）。 */
-async function affectedCampaignIds(env: Env, entity: string, id: string): Promise<string[] | null> {
-  if (!env.DB || !id) return null;
+/** #445：受影响 Campaign 集合。取所有引用路径，宁可多清也不能漏清（漏清=陈旧路由）。
+ *  #622 三态：complete=全部引用路径成功（ids 可为空=完整空）；incomplete=任一路径异常/畸形/截断/溢出，
+ *  调用方必须保守回退，不得把已知子集当精准成功。 */
+type AffectedSet = { status: "complete"; ids: string[] } | { status: "incomplete"; stage: string };
+type ReadRows = { ok: true; rows: string[] } | { ok: false };
+
+/** 定向失效上限：唯一 Campaign 达到该值即视为溢出（保守回退），与 invalidateConfigForEntity 守卫一致。 */
+const MAX_TARGETED = 200;
+/** Network 候选语义上限（LIMIT 51 sentinel 的完好边界）。 */
+const NETWORK_OFFER_BATCH = 50;
+
+/** 有界去重累积：唯一 Campaign 达到 MAX_TARGETED 即返回 true（溢出），不 spread/物化超大结果集（防 RangeError）。 */
+function accumulateCampaigns(target: Set<string>, rows: string[]): boolean {
+  for (const cid of rows) {
+    if (target.has(cid)) continue;
+    if (target.size >= MAX_TARGETED) return true;
+    target.add(cid);
+  }
+  return false;
+}
+
+/** 所选字段必须存在且为 string|number（D1 关联 ID 型别）；缺失/错误类型 = 畸形行，不算真实空。 */
+function isRowField(row: unknown, field: string): boolean {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  const value = (row as Record<string, unknown>)[field];
+  return typeof value === "string" || typeof value === "number";
+}
+
+async function affectedCampaignIds(env: Env, entity: string, id: string): Promise<AffectedSet> {
+  if (!env.DB || !id) return { status: "incomplete", stage: "db-unavailable" };
   const db = env.DB;
-  const collect = async (sql: string, ...params: unknown[]): Promise<string[]> => {
+  /** 异常 / success!==true / results 非数组 / 畸形行一律 { ok:false }，与「真实空」分开，绝不吞成空。 */
+  const collect = async (sql: string, ...params: unknown[]): Promise<ReadRows> => {
     try {
       const res = await db
         .prepare(sql)
         .bind(...params)
-        .all<{ campaign_id: string | null }>();
-      return (res.results ?? []).map((r) => String(r.campaign_id ?? "")).filter(Boolean);
+        .all<{ campaign_id: string | number }>();
+      if (!res || res.success !== true || !Array.isArray(res.results)) return { ok: false };
+      const rows: string[] = [];
+      for (const row of res.results) {
+        if (!isRowField(row, "campaign_id")) return { ok: false };
+        const value = String(row.campaign_id);
+        if (value) rows.push(value);
+      }
+      return { ok: true, rows };
     } catch {
-      return [];
+      return { ok: false };
     }
   };
   // D1 caps bound parameters at 100 per statement. An unbounded `IN (...)` throws once a shared
@@ -448,28 +483,44 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
     for (let index = 0; index < values.length; index += size) out.push(values.slice(index, index + size));
     return out;
   };
-  if (entity === "campaigns") return [id];
-  const flowCampaigns = async (flowIds: string[]): Promise<string[]> => {
+  if (entity === "campaigns") return { status: "complete", ids: [id] };
+  const flowCampaigns = async (
+    flowIds: string[],
+  ): Promise<{ status: "ok"; ids: string[] } | { status: "overflow" } | { status: "failed" }> => {
     const unique = [...new Set(flowIds.filter(Boolean))];
-    const found: string[] = [];
+    const campaigns = new Set<string>();
     for (const chunk of chunkBy(unique, 49)) {
       const placeholders = chunk.map(() => "?").join(",");
-      found.push(...(await collect(flowCampaignReferencesSql(placeholders), ...chunk, ...chunk)));
+      const got = await collect(flowCampaignReferencesSql(placeholders), ...chunk, ...chunk);
+      if (!got.ok) return { status: "failed" };
+      if (accumulateCampaigns(campaigns, got.rows)) return { status: "overflow" };
     }
-    return [...new Set(found)];
+    return { status: "ok", ids: [...campaigns] };
   };
-  const flowIds = async (sql: string, ...params: unknown[]): Promise<string[]> => {
+  const flowIds = async (sql: string, ...params: unknown[]): Promise<ReadRows> => {
     try {
       const res = await db
         .prepare(sql)
         .bind(...params)
-        .all<{ id: unknown }>();
-      return (res.results ?? []).map((row) => String(row.id)).filter(Boolean);
+        .all<{ id: string | number }>();
+      if (!res || res.success !== true || !Array.isArray(res.results)) return { ok: false };
+      const rows: string[] = [];
+      for (const row of res.results) {
+        if (!isRowField(row, "id")) return { ok: false };
+        const value = String(row.id);
+        if (value) rows.push(value);
+      }
+      return { ok: true, rows };
     } catch {
-      return [];
+      return { ok: false };
     }
   };
-  if (entity === "flows") return flowCampaigns([id]);
+  if (entity === "flows") {
+    const fc = await flowCampaigns([id]);
+    if (fc.status === "overflow") return { status: "incomplete", stage: "targeted-overflow" };
+    if (fc.status === "failed") return { status: "incomplete", stage: "flow-campaign-refs-failed" };
+    return { status: "complete", ids: fc.ids };
+  }
   if (entity === "offers") {
     const referencing = await flowIds(
       `SELECT id FROM flows WHERE offer_id = ?
@@ -479,11 +530,18 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
       id,
       id,
     );
-    const sets = await Promise.all([
-      flowCampaigns(referencing),
+    if (!referencing.ok) return { status: "incomplete", stage: "offer-refs-union-failed" };
+    const [flowCams, defaults] = await Promise.all([
+      flowCampaigns(referencing.rows),
       collect("SELECT id AS campaign_id FROM campaigns WHERE default_offer_id=?", id),
     ]);
-    return [...new Set(sets.flat())];
+    if (flowCams.status === "overflow") return { status: "incomplete", stage: "targeted-overflow" };
+    if (flowCams.status === "failed") return { status: "incomplete", stage: "flow-campaign-refs-failed" };
+    if (!defaults.ok) return { status: "incomplete", stage: "default-offer-refs-failed" };
+    const merged = new Set<string>();
+    if (accumulateCampaigns(merged, flowCams.ids)) return { status: "incomplete", stage: "targeted-overflow" };
+    if (accumulateCampaigns(merged, defaults.rows)) return { status: "incomplete", stage: "targeted-overflow" };
+    return { status: "complete", ids: [...merged] };
   }
   if (entity === "landings") {
     const referencing = await flowIds(
@@ -494,37 +552,70 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
       id,
       id,
     );
-    return flowCampaigns(referencing);
+    if (!referencing.ok) return { status: "incomplete", stage: "landing-refs-union-failed" };
+    const fc = await flowCampaigns(referencing.rows);
+    if (fc.status === "overflow") return { status: "incomplete", stage: "targeted-overflow" };
+    if (fc.status === "failed") return { status: "incomplete", stage: "flow-campaign-refs-failed" };
+    return { status: "complete", ids: fc.ids };
   }
   if (entity === "networks" || entity === "sources") {
     // 网络/来源经 Offer 影响路由：先取该网络下的 Offer，再取其引用 Campaign。
-    if (entity === "sources")
-      return [...new Set(await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id))];
-    const offers = (await flowIds("SELECT id FROM offers WHERE network_id = ? LIMIT 50", id)).filter(Boolean);
-    if (offers.length === 0) return [];
+    if (entity === "sources") {
+      const rows = await collect("SELECT id AS campaign_id FROM campaigns WHERE default_source_id=?", id);
+      if (!rows.ok) return { status: "incomplete", stage: "default-source-refs-failed" };
+      const merged = new Set<string>();
+      if (accumulateCampaigns(merged, rows.rows)) return { status: "incomplete", stage: "targeted-overflow" };
+      return { status: "complete", ids: [...merged] };
+    }
+    // #622 有界 sentinel：LIMIT 50 的截断不能被当作完整。基线实测 51 个 Offer 才溢出，
+    // 故以 LIMIT 51 探测：51 行 = 候选被截断 → 保守回退；≤50 保持既有 33 分块（≤99 binds）。
+    const offers = await flowIds("SELECT id FROM offers WHERE network_id = ? LIMIT 51", id);
+    if (!offers.ok) return { status: "incomplete", stage: "network-offers-read-failed" };
+    if (offers.rows.length > NETWORK_OFFER_BATCH) return { status: "incomplete", stage: "network-offers-truncated" };
+    if (offers.rows.length === 0) return { status: "complete", ids: [] };
+    const merged = new Set<string>();
     const referencing: string[] = [];
     // This UNION repeats the placeholder list three times → 33 ids = 99 binds, just under the cap.
-    for (const chunk of chunkBy(offers, 33)) {
+    for (const chunk of chunkBy(offers.rows, 33)) {
       const placeholders = chunk.map(() => "?").join(",");
-      referencing.push(
-        ...(await flowIds(
-          `SELECT id FROM flows WHERE offer_id IN (${placeholders})
-           UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
-           UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
-          ...chunk,
-          ...chunk,
-          ...chunk,
-        )),
+      const got = await flowIds(
+        `SELECT id FROM flows WHERE offer_id IN (${placeholders})
+         UNION SELECT flow_id AS id FROM flow_offer_pool WHERE offer_id IN (${placeholders})
+         UNION SELECT flow_id AS id FROM flow_schema_rows WHERE offer_id IN (${placeholders})`,
+        ...chunk,
+        ...chunk,
+        ...chunk,
       );
+      if (!got.ok) return { status: "incomplete", stage: "offer-in-refs-failed" };
+      // 逐项 push：避免 spread 超大结果集（RangeError）；最终按去重后 Campaign 数由 flowCampaigns 有界化。
+      for (const flowId of got.rows) referencing.push(flowId);
     }
-    return flowCampaigns(referencing);
+    const fc = await flowCampaigns(referencing);
+    if (fc.status === "overflow") return { status: "incomplete", stage: "targeted-overflow" };
+    if (fc.status === "failed") return { status: "incomplete", stage: "flow-campaign-refs-failed" };
+    if (accumulateCampaigns(merged, fc.ids)) return { status: "incomplete", stage: "targeted-overflow" };
+    // #622 补充：Network Offer 仅作 Campaign 默认引用（不经任何 Flow）也必须失效——
+    // default_offer_id IN 批取（≤50 个网络 Offer，binds ≤50），并入同一去重/200 阈值。
+    const offerPlaceholders = offers.rows.map(() => "?").join(",");
+    const defaults = await collect(
+      `SELECT id AS campaign_id FROM campaigns WHERE default_offer_id IN (${offerPlaceholders})`,
+      ...offers.rows,
+    );
+    if (!defaults.ok) return { status: "incomplete", stage: "default-offer-refs-failed" };
+    if (accumulateCampaigns(merged, defaults.rows)) return { status: "incomplete", stage: "targeted-overflow" };
+    return { status: "complete", ids: [...merged] };
   }
-  return null;
+  return { status: "incomplete", stage: "entity-unsupported" };
 }
 
 /**
  * #445 定向失效：只清受影响 Campaign 的快照键，避免「改一个 Offer 让全站冷读」。
  * 影响面无法确定、引用过多或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
+ *
+ * #622 三态：complete 空 → 零版本读写、零 delete、零 memo 清理；complete 非空 → 只定向唯一去重后的
+ * Campaign 键（不误伤无关键）；incomplete（异常/无 DB/畸形/有界截断/引用溢出 >200）→ 保守全局 bump 一次 +
+ * 稳定原因事件（不含原始错误、参数、token/ID），已知子集绝不当作精准成功。
+ * 显式 `CLICK_CACHE_INVALIDATION=global` 仍是 rollback 开关。
  *
  * 注意：定向失效**不**覆盖容量判定缓存（`<version>:cap:<offerId>`）。那是有意的——
  * 容量条目自带回源时间戳，陈旧上限严格等于自身 TTL（默认 2s），不需要跨 PoP purge；
@@ -533,7 +624,21 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
  */
 export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
   if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);
-  const ids = await affectedCampaignIds(env, entity, id).catch(() => null);
-  if (!ids || ids.length === 0 || ids.length > 200) return bumpLiveConfigVersion(env);
-  for (const campaignId of ids) await invalidateLiveClickConfig(env, campaignId);
+  let affected: AffectedSet;
+  try {
+    affected = await affectedCampaignIds(env, entity, id);
+  } catch {
+    // 顶层意外分类兜底（评审要求恢复）：任何未预期异常都不能静默放行或半定向。
+    return conservativeInvalidationFallback(env, "unexpected-classification");
+  }
+  if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
+  if (affected.ids.length === 0) return; // 完整空：无版本读写、无 delete、无 memo 清理
+  if (affected.ids.length > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
+  for (const campaignId of affected.ids) await invalidateLiveClickConfig(env, campaignId);
+}
+
+/** 保守回退：部分失败不得把已知子集计为成功；事件只含稳定枚举 stage，不带原始错误/参数/token/ID。 */
+function conservativeInvalidationFallback(env: Env, stage: string): Promise<void> {
+  console.warn({ event: "livecfg_invalidation_incomplete", stage });
+  return bumpLiveConfigVersion(env);
 }
