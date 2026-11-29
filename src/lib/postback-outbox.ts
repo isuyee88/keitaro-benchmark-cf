@@ -20,6 +20,8 @@ export interface DrainPostbackOutboxOptions {
   maxItems?: number;
   /** Opportunistic request work must not claim unrelated conversions. */
   conversionId?: string;
+  /** 批量受限范围（最多一片 200 个）：只领取这些 conversion 的待投递/租约过期任务。 */
+  conversionIds?: string[];
   /** Wall-clock budget for claims and outbound requests; Cron may omit it. */
   budgetMs?: number;
 }
@@ -32,7 +34,9 @@ export interface DrainPostbackOutboxResult {
   results: PostbackResult[];
 }
 
-const MAX_DRAIN_ITEMS = 25;
+export const MAX_DRAIN_ITEMS = 25;
+/** 批量受限范围的上限 = 导入片 size（服务端硬限 200 行）。 */
+export const MAX_SCOPE_IDS = 200;
 const MAX_ATTEMPTS = 8;
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -40,17 +44,46 @@ function retryDelayMs(attempts: number): number {
   return Math.min(15_000 * 2 ** Math.min(Math.max(attempts - 1, 0), 8), 60 * 60 * 1000);
 }
 
+type OutboxScope = { kind: "global" } | { kind: "single"; id: string } | { kind: "set"; ids: string[] };
+
+const DUE_CLAUSE = (q: string) =>
+  `((q.state = 'pending' AND q.available_at <= COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+   OR (q.state = 'in_flight' AND q.lease_expires_at <= COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))))`.replaceAll(
+    "q.",
+    q,
+  );
+
 async function claimOne(
   db: D1Database,
   nowMs: number | undefined,
   timeoutMs: number,
-  conversionId?: string,
+  scope: OutboxScope,
 ): Promise<OutboxRow | null> {
   // Enqueue defaults use SQLite's clock. Do not compare those values with a different JS clock.
   const now = nowMs === undefined ? null : new Date(nowMs).toISOString();
   const leaseToken = crypto.randomUUID();
   const leaseMs = Math.max(timeoutMs * 2, 30_000);
   const leaseExpiresAt = nowMs === undefined ? null : new Date(nowMs + leaseMs).toISOString();
+
+  let selector: string;
+  // 数组不整体重赋值，仅 push —— 用 const 满足 prefer-const。
+  const bindings: (string | null)[] =
+    scope.kind === "set"
+      ? [leaseToken, leaseExpiresAt, `+${leaseMs / 1000} seconds`, now, JSON.stringify(scope.ids), now, now]
+      : [leaseToken, leaseExpiresAt, `+${leaseMs / 1000} seconds`, now, now, now];
+
+  if (scope.kind === "set") {
+    // 绑定 ID 集合置于 CROSS JOIN 左侧：先扫描 scope，再经唯一索引按 conversion_id=? 点查；
+    // 不因全局 outbox 到期总量扫描无关 due。保留 due 判断 + ORDER BY o.id + 原子 UPDATE 领取。
+    selector = `SELECT o.id FROM json_each(?) AS scope CROSS JOIN postback_outbox AS o ON o.conversion_id = scope.value
+     WHERE ${DUE_CLAUSE("o.")} ORDER BY o.id LIMIT 1`;
+  } else {
+    selector = `SELECT id FROM postback_outbox WHERE ${DUE_CLAUSE("")}${
+      scope.kind === "single" ? " AND (? IS NULL OR conversion_id = ?)" : ""
+    } ORDER BY id LIMIT 1`;
+    if (scope.kind === "single") bindings.push(scope.id, scope.id);
+  }
+
   return db
     .prepare(
       `UPDATE postback_outbox
@@ -58,25 +91,11 @@ async function claimOne(
          lease_expires_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
          attempts = attempts + 1, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
        WHERE id = (
-         SELECT id FROM postback_outbox
-         WHERE ((state = 'pending' AND available_at <= COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')))
-            OR (state = 'in_flight' AND lease_expires_at <= COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))))
-           AND (? IS NULL OR conversion_id = ?)
-         ORDER BY id
-         LIMIT 1
+         ${selector}
        )
        RETURNING id, conversion_id, target_index, method, url, body, entity_type, entity_id, attempts, lease_token`,
     )
-    .bind(
-      leaseToken,
-      leaseExpiresAt,
-      `+${leaseMs / 1000} seconds`,
-      now,
-      now,
-      now,
-      conversionId ?? null,
-      conversionId ?? null,
-    )
+    .bind(...bindings)
     .first<OutboxRow>();
 }
 
@@ -87,6 +106,23 @@ export async function drainPostbackOutbox(
   const now = options.now ?? Date.now;
   if (options.conversionId !== undefined && (!options.conversionId || options.conversionId.length > 512))
     throw new Error("Invalid outbox conversion scope");
+  // 批量受限范围：显式空集合零工作，绝不退回全局；single/multi 歧义非法集合在 DB I/O 前拒绝。
+  let scope: OutboxScope = { kind: "global" };
+  if (options.conversionIds !== undefined) {
+    if (!Array.isArray(options.conversionIds)) throw new Error("conversionIds must be an array");
+    if (options.conversionId !== undefined) throw new Error("conversionId and conversionIds are mutually exclusive");
+    if (options.conversionIds.length > MAX_SCOPE_IDS) throw new Error("conversionIds exceeds " + MAX_SCOPE_IDS);
+    const ids: string[] = [];
+    for (const raw of options.conversionIds) {
+      if (typeof raw !== "string" || raw.length === 0 || raw.length > 512)
+        throw new Error("invalid conversion id in scope");
+      if (!ids.includes(raw)) ids.push(raw);
+    }
+    if (ids.length === 0) return { attempted: 0, delivered: 0, failed: 0, deferred: 0, results: [] };
+    scope = { kind: "set", ids };
+  } else if (options.conversionId !== undefined) {
+    scope = { kind: "single", id: options.conversionId };
+  }
   const budgetMs =
     options.budgetMs === undefined
       ? Infinity
@@ -109,7 +145,7 @@ export async function drainPostbackOutbox(
       db,
       options.now ? claimAt : undefined,
       Number.isFinite(budgetMs) ? budgetMs + timeoutMs : timeoutMs,
-      options.conversionId,
+      scope,
     );
     if (!row) break;
     claimed.push(row);

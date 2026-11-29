@@ -235,4 +235,98 @@ describe("importConversions", () => {
     expect(duplicateExisting).toMatchObject({ inserted: 0, skipped: 1, failed: 0 });
     expect(priorDeliveries.results).toEqual([]);
   });
+
+  it("scope collector records only actually-inserted-with-target conversion IDs", async () => {
+    const db = await createTestD1();
+    try {
+      await db
+        .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+        .bind(
+          902,
+          "Scope",
+          JSON.stringify([
+            {
+              name: "sale",
+              value: "https://partner.example/pb?tid={conversion_id}",
+              method: "GET",
+              statuses: ["sale"],
+            },
+          ]),
+        )
+        .run();
+      const withTarget = { conversionId: "scope-target", clickId: "click-t", campaignId: "902", status: "sale" };
+      const s1: string[] = [];
+      await importConversions(db, [withTarget], false, [], s1);
+      expect(s1).toEqual(["scope-target"]);
+      // 重跑（skipped）不再进入 scope。
+      const s2: string[] = [];
+      await importConversions(db, [withTarget], false, [], s2);
+      expect(s2).toEqual([]);
+      // 无目标的新行不进入 scope。
+      const s3: string[] = [];
+      await importConversions(db, [{ conversionId: "no-target", clickId: "k" }], false, [], s3);
+      expect(s3).toEqual([]);
+      // dryRun 不进入 scope。
+      const s4: string[] = [];
+      await importConversions(db, [withTarget], true, [], s4);
+      expect(s4).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a mixed chunk collects exact inserted-with-target scope and keeps the public receipt", async () => {
+    const real = await createTestD1();
+    try {
+      await real
+        .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+        .bind(
+          903,
+          "Mix",
+          JSON.stringify([
+            {
+              name: "sale",
+              value: "https://partner.example/pb?tid={conversion_id}",
+              method: "GET",
+              statuses: ["sale"],
+            },
+          ]),
+        )
+        .run();
+      // 预置一个"库中已存在"的带目标转换。
+      await importConversions(
+        real,
+        [{ conversionId: "db-dup", clickId: "kdb", campaignId: "903", status: "sale" }],
+        false,
+      );
+      // 只对写入 stage 的某个 id 注入失败，其余走真实 SQLite。
+      const flaky = {
+        batch: real.batch,
+        prepare(sql: string) {
+          const stmt = real.prepare(sql);
+          return {
+            bind: (...args: unknown[]) => {
+              if (sql.includes("INSERT INTO conversions") && args[0] === "write-fail") throw new Error("d1 hiccup");
+              return stmt.bind(...args);
+            },
+          };
+        },
+      } as any;
+      const scope: string[] = [];
+      const rows = [
+        { conversionId: "new-has-target", clickId: "a", campaignId: "903", status: "sale" }, // 插入且有目标
+        { conversionId: "new-has-target", clickId: "a2" }, // 片内重复(Skipped)
+        { conversionId: "new-no-target", clickId: "b" }, // 插入但无目标
+        { conversionId: "db-dup", clickId: "kdb", campaignId: "903", status: "sale" }, // 库中已存在(与预置同 click，归属一致 → Skipped)
+        { conversionId: "", clickId: "c" }, // 无效输入(Failed)
+        { conversionId: "write-fail", clickId: "d", campaignId: "903", status: "sale" }, // 写失败(Failed)
+      ];
+      const result = await importConversions(flaky, rows, false, [], scope);
+      expect(scope).toEqual(["new-has-target"]);
+      expect(result).toMatchObject({ dryRun: false, total: 6, valid: 4, inserted: 2, skipped: 2, failed: 2 });
+      expect("scope" in result).toBe(false); // 私有收集器不泄露到公开回执
+    } finally {
+      real.close();
+    }
+  });
 });

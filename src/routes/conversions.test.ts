@@ -4,6 +4,7 @@ import { afterEach, describe, it, expect, beforeAll, vi } from "vitest";
 import { app } from "../app";
 import { conversionLogQuery, mapConversionRows } from "../lib/conversion-log";
 import { insertConversion, writeConversion } from "../lib/conversions";
+import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { defaultRuntimeSettings } from "../lib/runtime-settings";
@@ -398,6 +399,81 @@ describe("POST /api/admin/conversions/import", () => {
         .bind("bulk-postback")
         .first(),
     ).toEqual({ state: "delivered", attempts: 1 });
+  });
+
+  it("#640: a no-target import does not claim an unrelated due outbox; Cron global drain still sends it", async () => {
+    const db = await createTestD1();
+    try {
+      await writeConversion(db, { conversionId: "unrelated-Y", clickId: "y-click" }, [
+        { url: "https://partner.example/y", method: "GET" },
+      ]);
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const response = await post({ rows: [{ conversionId: "no-target-X", clickId: "x-click" }] }, db);
+      expect(response.status).toBe(200);
+      expect((await response.json()) as any).toMatchObject({ inserted: 1, skipped: 0 });
+      // 无目标导入绝不领走无关 due 任务，也不外发。
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(
+        await db
+          .prepare("SELECT state, attempts FROM postback_outbox WHERE conversion_id = ?")
+          .bind("unrelated-Y")
+          .first(),
+      ).toMatchObject({ state: "pending", attempts: 0 });
+      // 原全局 Cron drain 仍能投递 Y。
+      const drained = await drainPostbackOutbox(db);
+      expect(drained.attempted).toBe(1);
+      expect(
+        await db.prepare("SELECT state FROM postback_outbox WHERE conversion_id = ?").bind("unrelated-Y").first(),
+      ).toMatchObject({ state: "delivered" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#640: an import with a target drains only its scoped conversion, leaving a prior due unrelated Y untouched", async () => {
+    const db = await createTestD1();
+    try {
+      // 先入队一个无关且较早日期的 due 任务 Y。
+      await writeConversion(db, { conversionId: "unrelated-Y2", clickId: "y2-click" }, [
+        { url: "https://partner.example/y2", method: "GET" },
+      ]);
+      await db
+        .prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)")
+        .bind(
+          902,
+          "Imported conversion campaign",
+          JSON.stringify([
+            {
+              name: "sale",
+              value: "https://partner.example/postback?tid={conversion_id}&click={click_id}",
+              method: "GET",
+              statuses: ["sale"],
+            },
+          ]),
+        )
+        .run();
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const response = await post(
+        {
+          rows: [{ conversionId: "bulk-scoped", clickId: "sc-click", campaignId: "902", status: "sale" }],
+        },
+        db,
+      );
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe("https://partner.example/postback?tid=bulk-scoped&click=sc-click");
+      expect(
+        await db
+          .prepare("SELECT state, attempts FROM postback_outbox WHERE conversion_id = ?")
+          .bind("unrelated-Y2")
+          .first(),
+      ).toMatchObject({ state: "pending", attempts: 0 });
+    } finally {
+      db.close();
+    }
   });
 });
 

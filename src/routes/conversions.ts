@@ -14,7 +14,7 @@ import {
 } from "../lib/conversion-log";
 import { importConversions } from "../lib/import-conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
-import { drainPostbackOutbox } from "../lib/postback-outbox";
+import { drainPostbackOutbox, MAX_DRAIN_ITEMS } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
@@ -93,11 +93,18 @@ conversions.post("/import", async (c) => {
   try {
     const dryRun = body.dryRun === true;
     const runtime = await loadRuntimeSettings(c.env);
-    const result = await importConversions(c.env.DB, body.rows, dryRun, runtime.conversionTypes);
-    if (!dryRun && result.inserted > 0) {
+    // 收集本片实际新增且有目标的 conversionId（私有，不进入响应 JSON；防止无目标的导入去领无关 outbox）。
+    const scope: string[] = [];
+    const result = await importConversions(c.env.DB, body.rows, dryRun, runtime.conversionTypes, scope);
+    // #640：只对空集以外的本片真实写入目标做一次受限机会式投递（共享 25 领取上限 + 10s 预算）；
+    // 空集合/纯 skipped/dryRun 不触发任何 drain，其余交原 Cron。D1/log 耗时不冒充硬截止。
+    if (!dryRun && scope.length > 0) {
       try {
         const drained = await drainPostbackOutbox(c.env.DB, {
-          timeoutMs: runtime.main.s2sTimeoutSeconds * 1000,
+          conversionIds: scope,
+          maxItems: MAX_DRAIN_ITEMS,
+          timeoutMs: Math.min(runtime.main.s2sTimeoutSeconds * 1000, 5000),
+          budgetMs: 10_000,
         });
         const logs = postbackResultsToLogs(drained.results);
         if (logs.length > 0) await batchInsertAdminLogs(c.env.DB, logs);

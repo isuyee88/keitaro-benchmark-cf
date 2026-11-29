@@ -56,6 +56,12 @@ export async function importConversions(
   rows: unknown[],
   dryRun: boolean,
   conversionTypes: ConversionType[] = [],
+  /**
+   * 可选内部收集器（私有，不进入公开 ImportResult / 路由 JSON）：
+   * 本片实际 `inserted:true` 且生成了非空回传目标的 conversionId。
+   * dryRun、全 skipped、失败或无目标不会写入。
+   */
+  scope?: string[],
 ): Promise<ImportResult> {
   const errors: ImportError[] = [];
   const valid: Array<{ rec: ConversionRecord; row: number }> = [];
@@ -118,8 +124,10 @@ export async function importConversions(
     try {
       const requests = await postbackRequestsFor(db, rec, conversionTypes);
       const res = await writeConversion(db, rec, requests, conversionTypes);
-      if (res.inserted) inserted++;
-      else skipped++;
+      if (res.inserted) {
+        inserted++;
+        if (requests.length > 0) scope?.push(rec.conversionId);
+      } else skipped++;
     } catch (e: any) {
       writeFailed++;
       errors.push({
