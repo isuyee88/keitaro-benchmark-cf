@@ -38,3 +38,20 @@
 
 既有heartbeat「跟踪平台 Issue 交接评审」已更新为每15分钟增量回读，ACTIVE；只读核对、候选去重、代理及离线补扫约束见[三角色规程](three-role-workflow.md)。仓库级Webhook列表为空，GitHub事件自动唤醒Codex的桥尚未实现；不将调度配置当响应时延证明。
 
+## 2026-11-29 07:33Z 对接与补位
+
+本轮三个 Codex 对接智能体各负责 A/D、B/C、E/F，实际读取原会话进度并派发后回读。仍遵守 AGENTS.md 最多两个活动实现模块，其他会话交付新证据，避免重复准备。实时状态以 GitHub 和 T3 回读为准，下表不是修复完成声明。
+
+| 会话 | 上轮实际进度 | 本轮任务与回读 |
+|---|---|---|
+| A / #549 | ordinal1 completed，干净树，业务写入0；已列代表色与拟写集 | ordinal2 running，实际开始核查前景色；7张KPI卡×4主题的可复算数据、选色建议与负例，仅独占ignored证据 |
+| B / #609 | ordinal1 completed，active=null、后台为空，3个候选源码/测试文件SHA与交接一致 | 已冻结交独立验证，候选cf9ad914e2a60fba13941ab0ecb6f1ecb261d19dfb83ae8bdc027f04d954d0bc；发现新测试把默认Days错误断言为segment=days，需修订测试，其实现名额已交给C |
+| C / #539 | ordinal10 completed；旧探针2/2，但Mantine重入请求为[50,50]、严格预算应[50]，独立changes-requested | 原会话ordinal11先分析，B终态后steer为最小返工；保留AbortSignal和严格预算，不新建重复作者 |
+| D / #499 | ordinal1 completed，干净树，业务写入0；已列设置披露问题 | ordinal2 running，实际检索schema、audit与消费字段；7字段生效与归档触发/异常边界证据，Archive请求0 |
+| E / #618 | 原ordinal2活动实现中 | 同run已steer，provider确认开始RED；收敛原4路由未知异常，保留既有400/502/安全提示/成功契约 |
+| F / #622 | ordinal1 completed，干净树，业务写入0；已列三态缺陷 | ordinal2 running；纯内存绑定加载真实源码，观察空集/有引用/查询不完整的失效计数与负控，仅独占ignored证据 |
+
+A/D/E/F基线仍为0fbbd3a8cf615a989217e2c2d89d0ade5298fda1；C保留自身旧候选基线与补丁，不混同为main。A/D证据进度、C拒收与返工均已回填原票；未满足原范围不关票。下一实现名额须确认原作者停写、终态和候选冻结后补位，先收口B的测试修订，再D的披露小范围，随后按证据和依赖安排A/F；不得同时额外启动第三个实现者。
+
+B作者Vitest被spawn EPERM阻断，静态12断言不是业务测试。协调器代跑原6项定向Vitest exit0，仍只是布局源码哨兵；本地8822 fixture启动失败（现有数据保留），浏览器几何验收尚缺，不能据此推进发布或关闭。协调器完整preflight另有5401通过/1个beforeEach超时失败；同文件定向重跑16/16 exit0不替代完整收据，也不归咎于候选已修复。所有任务均未新增生产部署或关闭Issue。
+
