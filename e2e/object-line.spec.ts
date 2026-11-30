@@ -1898,3 +1898,115 @@ test("#440 Flow custom Bot UA patterns editor saves and loads correctly", async 
   expect(patterns).toHaveLength(3);
   expect(patterns[2]).toMatchObject({ pattern: "newagent/[0-9]", enabled: true, comment: "New agent" });
 });
+
+test("#538 legacy campaigns bulk state/clone/delete run on the shared store with one request each", async ({
+  page,
+}) => {
+  const store = await mockObjects(page, {
+    campaigns: [
+      { id: "1", name: "C1", state: "inactive" },
+      { id: "2", name: "C2", state: "active" },
+    ],
+  });
+  const stateBodies: unknown[] = [];
+  await page.route("**/api/admin/campaigns/bulk-state", async (route) => {
+    const body = (await route.request().postDataJSON()) as { ids: string[]; state: string };
+    stateBodies.push(body);
+    for (const id of body.ids) {
+      const row = store.campaigns.find((r) => String(r.id) === id);
+      if (row) row.state = body.state;
+    }
+    return json(route, 200, { ok: true, updated: body.ids.length, failed: [] });
+  });
+  await page.route("**/api/admin/campaigns/bulk-clone", async (route) => {
+    const body = (await route.request().postDataJSON()) as { ids: string[] };
+    for (const id of body.ids) {
+      const row = store.campaigns.find((r) => String(r.id) === id);
+      if (row) store.campaigns.push({ ...row, id: `copy-${id}`, name: `${String(row.name)} (copy)` });
+    }
+    return json(route, 200, { ok: true, updated: body.ids.length, failed: [] });
+  });
+  await page.route("**/api/admin/campaigns/bulk-delete", async (route) => {
+    const body = (await route.request().postDataJSON()) as { ids: string[] };
+    for (const id of body.ids) {
+      const index = store.campaigns.findIndex((r) => String(r.id) === id);
+      if (index >= 0) store.campaigns.splice(index, 1);
+    }
+    return json(route, 200, { ok: true, updated: body.ids.length, failed: [] });
+  });
+  await page.goto("/campaigns?ui=legacy");
+  const selectFirst = () => page.locator('tbody input[type="checkbox"]').first().check();
+  await selectFirst();
+  await expect(page.getByTestId("bulk-enable")).toBeVisible();
+  await expect(page.getByTestId("bulk-disable")).toBeVisible();
+  await expect(page.getByTestId("bulk-clone")).toBeVisible();
+  await expect(page.getByTestId("bulk-delete")).toBeVisible();
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("bulk-disable").click();
+  await expect.poll(() => stateBodies.length).toBe(1);
+  expect(stateBodies[0]).toEqual({ ids: ["1"], state: "inactive" });
+  // 本套 fixture 默认 zh-CN（playwright locale），结果文案断言中文键。
+  await expect(page.getByTestId("bulk-result")).toContainText("已更新状态 1 / 1");
+
+  // 成功后清空选择 → 重新勾选再 Clone。
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+  await selectFirst();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("bulk-clone").click();
+  await expect(page.getByTestId("bulk-result")).toContainText("已复制 1 / 1");
+  expect(store.campaigns).toHaveLength(3); // C1 + C2 + copy
+
+  // 删除确认说明归档语义（zh 文案）；取消 = 零删除。
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
+  await selectFirst();
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("归档");
+    await dialog.dismiss();
+  });
+  await page.getByTestId("bulk-delete").click();
+  expect(store.campaigns).toHaveLength(3);
+  await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
+});
+
+test("#540 legacy sources With clicks narrows the server request and restores from URL", async ({ page }) => {
+  await mockObjects(page, {
+    sources: [
+      { id: "1", name: "Source A", status: "active" },
+      { id: "2", name: "Source B", status: "active" },
+    ],
+  });
+  // clicks=1 时只返回有窗口内点击的来源（服务端语义）。
+  await page.route("**/api/admin/sources?**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("clicks") === "1") {
+      return json(route, 200, { ok: true, total: 1, rows: [{ id: "2", name: "Source B", status: "active" }] });
+    }
+    return route.fallback();
+  });
+  await page.goto("/sources?ui=legacy");
+  await expect(page.getByTestId("entity-table")).toContainText("Source A");
+  await expect(page.getByTestId("filter-clicks")).toBeVisible();
+  const scoped = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === "/api/admin/sources" &&
+      url.searchParams.get("clicks") === "1" &&
+      Boolean(url.searchParams.get("since_iso")) &&
+      Boolean(url.searchParams.get("until_iso"))
+    );
+  });
+  await page.getByTestId("filter-clicks").getByRole("checkbox").check();
+  await scoped;
+  await expect(page.getByTestId("entity-table")).not.toContainText("Source A");
+  await expect(page.getByTestId("entity-table")).toContainText("Source B");
+  await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBe("1");
+
+  await page.reload();
+  await expect(page.getByTestId("filter-clicks").getByRole("checkbox")).toBeChecked();
+  await expect(page.getByTestId("entity-table")).not.toContainText("Source A");
+
+  await page.getByTestId("filter-clicks").getByRole("checkbox").uncheck();
+  await expect(page.getByTestId("entity-table")).toContainText("Source A");
+  await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBeNull();
+});

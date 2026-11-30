@@ -21,6 +21,7 @@ import {
   sortableColumns,
   updateEntity,
   workbenchEntityFilter,
+  workbenchEntityPage,
   workbenchEntityRows,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/offer-config";
@@ -116,6 +117,28 @@ function validationError(c: Context<{ Bindings: Env }>, issues: { path: Property
   );
 }
 
+/** #538：批量端点公共的 IDs 校验（1..500，去重，与 bulk-group 同契约）。 */
+function validateBulkIds(body: unknown): { ids: string[]; error?: { status: number; error: string } } {
+  const rawIds = (body as { ids?: unknown } | null)?.ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > BULK_MAX_IDS) {
+    return { ids: [], error: { status: 400, error: `ids must be an array of 1..${BULK_MAX_IDS} strings` } };
+  }
+  if (!rawIds.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128)) {
+    return { ids: [], error: { status: 400, error: "ids must be non-empty strings (max 128 chars)" } };
+  }
+  return { ids: [...new Set(rawIds as string[])] };
+}
+
+/** #538：对象能力矩阵——哪些对象暴露批量 Clone / Delete / Enable-Disable（Keitaro 双端矩阵）。 */
+const BULK_CLONE_ENTITIES: ReadonlySet<EntityName> = new Set(["campaigns", "offers", "landings", "sources"]);
+const BULK_DELETE_ENTITIES: ReadonlySet<EntityName> = new Set([
+  "campaigns",
+  "offers",
+  "landings",
+  "sources",
+  "domains",
+]);
+
 /** Publish after D1 commit; periodic D1 reconciliation repairs failures without relying on a KV dirty write. */
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
@@ -155,6 +178,231 @@ async function targetLifecycleConflict(c: Context<{ Bindings: Env }>, name: "off
     },
     409,
   );
+}
+
+/**
+ * #538：单行创建与批量复制共用同一写入管线（校验+守卫+插入+发布+主动失效）。
+ * 返回与 POST /api/admin/:name 等价的 Response；status >= 400 表示该对象失败。
+ */
+async function createEntityObject(
+  c: Context<{ Bindings: Env }>,
+  name: EntityName,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  if (name === "flows") return writeFlow(c, body);
+  const def: EntityDef = ENTITIES[name];
+  const parsed = def.schema.safeParse(body);
+  if (!parsed.success) return validationError(c, parsed.error.issues);
+  if (
+    name === "landings" &&
+    parsed.data.type === "redirect" &&
+    [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
+      (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
+    )
+  )
+    return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
+  const activation =
+    name === "campaigns" && parsed.data.state === "active"
+      ? await prepareCampaignActivation(
+          c.env.DB,
+          parsed.data,
+          c.req.url,
+          undefined,
+          undefined,
+          c.env.TRACKER_ORIGIN,
+          c.env,
+        )
+      : null;
+  if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
+  const baseQuery = insertEntity(def, undefined, parsed.data);
+  const q = activation ? activation.guard(baseQuery) : baseQuery;
+  let newId: number;
+  try {
+    const result = await c.env.DB.prepare(q.sql)
+      .bind(...q.params)
+      .run();
+    if (Number(result.meta?.changes ?? 0) === 0)
+      return c.json({ ok: false, status: 409, error: "Campaign targets changed; reload before saving" }, 409);
+    newId = Number(result.meta?.last_row_id ?? 0);
+  } catch (e) {
+    if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+    throw e;
+  }
+  const g = getEntityById(def, String(newId));
+  const row = await c.env.DB.prepare(g.sql)
+    .bind(...g.params)
+    .first();
+  const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
+  await syncOfferCache(c, name, serialized);
+  // #379 P1 版本化主动失效：影响路由配置的实体写成功后 bump 全局版本，旧 key 靠 TTL 过期。
+  // （flow 走 writeFlow 早退，不在本泛型分支，已在 flow-drafts 内 bump。）
+  if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
+    await invalidateConfigForEntity(c.env, name, String(newId));
+  // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
+  if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
+  return c.json({ ok: true, row: serialized }, 201);
+}
+
+/**
+ * #538：单行归档（DELETE = 软删除）与批量删除共用同一管线（守卫+归档+发布+主动失效）。
+ * 返回与 DELETE /api/admin/:name/:id 等价的 Response；status >= 400 表示该对象失败。
+ */
+async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityName, id: string): Promise<Response> {
+  const def: EntityDef = ENTITIES[name];
+  // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
+  if (name === "groups") {
+    const g = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
+      .bind(id)
+      .first<{ name: string }>();
+    if (!g) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    const references: Record<string, number> = {};
+    let used = 0;
+    for (const t of GROUP_REF_TABLES) {
+      const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ?`)
+        .bind(g.name)
+        .first<{ n: number }>();
+      const n = Number(row?.n ?? 0);
+      if (n > 0) {
+        references[t] = n;
+        used += n;
+      }
+    }
+    if (used > 0) {
+      return c.json({ ok: false, status: 409, error: "group is in use", references }, 409);
+    }
+  }
+  // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
+  // flow 归档前先取 campaign_id，归档后才能重建快照。
+  let flowCampaign: string | null = null;
+  let flowBefore: Record<string, unknown> | null = null;
+  if (name === "flows") {
+    flowBefore = await loadFlowDetail(c.env.DB, id);
+    flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
+    const referencedBy = await listFlowCampaigns(c.env.DB, id);
+    if (referencedBy.length > 0)
+      return c.json(
+        {
+          ok: false,
+          status: 409,
+          error: "Flow is referenced by Campaigns; detach it before archiving",
+          referencedBy,
+        },
+        409,
+      );
+  }
+  // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
+  let domainHostname: string | null = null;
+  if (name === "domains") {
+    try {
+      const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=?")
+        .bind(id)
+        .first<{ hostname: string }>();
+      domainHostname = drow?.hostname ?? null;
+    } catch {
+      domainHostname = null;
+    }
+  }
+  const sourceRoutes =
+    flowBefore && flowCampaign
+      ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
+      : null;
+  if (sourceRoutes && "error" in sourceRoutes)
+    return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
+  const baseQuery = archiveEntity(def, id);
+  const guardedTarget = name === "offers" || name === "landings";
+  const directTargetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
+  const targetQuery = name === "offers" ? guardIndependentOfferLifecycle(directTargetQuery, id) : directTargetQuery;
+  const archiveQuery =
+    name === "flows"
+      ? {
+          sql: `${targetQuery.sql} AND NOT EXISTS (
+            SELECT 1 FROM campaign_flows cf
+            JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
+            WHERE cf.flow_id = ?
+          )`,
+          params: [...targetQuery.params, id],
+        }
+      : targetQuery;
+  const q = sourceRoutes ? sourceRoutes.guard(archiveQuery) : archiveQuery;
+  const res = await c.env.DB.prepare(q.sql)
+    .bind(...q.params)
+    .run();
+  if (Number(res.meta?.changes ?? 0) === 0) {
+    if (name === "flows") {
+      const referencedBy = await listFlowCampaigns(c.env.DB, id);
+      if (referencedBy.length > 0)
+        return c.json(
+          {
+            ok: false,
+            status: 409,
+            error: "Flow is referenced by Campaigns; detach it before archiving",
+            referencedBy,
+          },
+          409,
+        );
+    }
+    if (sourceRoutes)
+      return c.json(
+        {
+          ok: false,
+          status: 409,
+          error: `Campaign ${flowCampaign} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
+        },
+        409,
+      );
+    if (name === "flows" && (await loadFlowDetail(c.env.DB, id)))
+      return c.json({ ok: false, status: 409, error: "Flow associations changed; reload before archiving" }, 409);
+    if (guardedTarget) {
+      const conflict = await targetLifecycleConflict(c, name, id);
+      if (conflict) return conflict;
+      if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
+        return c.json(
+          { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
+          409,
+        );
+    }
+    return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  }
+  if (name === "offers") {
+    try {
+      await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+    } catch {
+      console.warn("[runtime] archive publication deferred", { entity: name, id });
+    }
+  } else if (name === "campaigns") {
+    try {
+      // 墓碑而非删键：点击侧对缺失键 fail-open，直接删会让已签发链接继续跑。
+      await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id);
+    } catch {
+      console.warn("[runtime] archive publication deferred", { entity: name, id });
+    }
+  } else if (name === "flows") {
+    try {
+      await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign, c.env);
+    } catch {
+      console.warn("[runtime] archive publication deferred", { entity: name, id });
+    }
+  } else if (name === "landings") {
+    try {
+      await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      // #209：归档对引用 campaign 是内容变更（landing 退出快照的 landing 集与运行时
+      // 版本），必须与编辑路径（syncOfferCache 的 landings 分支）同语义重发布。
+      // guard 只拦活跃引用；inactive 引用的 campaign 也需要拿到去版本化的新快照，
+      // 否则陈旧快照无收敛兜底（repair cron 的 flows kind 只修缺失键）。
+      await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id, c.env);
+    } catch {
+      console.warn("[runtime] archive publication deferred", { entity: name, id });
+    }
+  } else if (name === "sources" || name === "networks") {
+    await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
+  }
+  // #379 P1 版本化主动失效：路由相关实体归档后 bump 全局版本。
+  if (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
+    await invalidateConfigForEntity(c.env, name, id);
+  // #147 主动失效：归档域后清其 Host 策略缓存。
+  if (name === "domains" && domainHostname) await invalidateHostPolicyCache(c.env, domainHostname);
+  return c.json({ ok: true, archived: true });
 }
 
 export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
@@ -201,6 +449,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (rawOrder !== "asc" && rawOrder !== "desc") {
       return c.json({ ok: false, status: 400, error: "bad ?order=, asc|desc" }, 400);
     }
+    // #540：With clicks——Sources 在所选统计窗口内服务端选出 clicks > 0 的对象（与生命周期状态取交集，
+    // 与 Clicks 指标列同源：workbench AE 读取）。Campaigns 的不同数据路径保留在原票范围外。
+    const withClicks = name === "sources" && c.req.query("clicks") === "1";
     const listFilters = workbenchEntityFilter((key) => c.req.query(key));
     const source = (c.req.query("source") ?? "").trim().slice(0, 128) || undefined;
     const network = (c.req.query("network") ?? "").trim().slice(0, 128) || undefined;
@@ -220,18 +471,49 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
     let listRows: Record<string, unknown>[];
     let total: number;
-    if (workbenchName && metricSort) {
+    if (workbenchName && (metricSort || withClicks)) {
+      // #540：With clicks 必须带统计窗口（否则无法判定 clicks > 0）。
       const window = workbenchWindow(c.req.query("since_iso"), c.req.query("until_iso"));
       if (!window) return c.json({ ok: false, status: 400, error: "invalid workbench date range" }, 400);
       try {
-        const ids = await readWorkbenchIds(db, workbenchName, filter);
-        total = ids.length;
-        const metrics = offset < total ? await readWorkbenchMetrics(c.env, db, workbenchName, ids, window, fresh) : [];
+        const allIds = await readWorkbenchIds(db, workbenchName, filter);
         const dimension = workbenchName === "sources" ? "sourceId" : "networkId";
-        const pageIds =
-          offset < total
-            ? sortWorkbenchIds(ids, metrics, dimension, metricSort, rawOrder).slice(offset, offset + limit)
+        const needMetrics = metricSort || withClicks;
+        const allMetrics =
+          needMetrics && allIds.length > 0
+            ? await readWorkbenchMetrics(c.env, db, workbenchName, allIds, window, fresh)
             : [];
+        const ids = withClicks
+          ? allIds.filter((id) =>
+              allMetrics.some(
+                (metric) =>
+                  String((metric as Record<string, unknown>)[dimension]) === id &&
+                  Number((metric as Record<string, unknown>)["clicks"] ?? 0) > 0,
+              ),
+            )
+          : allIds;
+        total = ids.length;
+        let pageIds: string[] = [];
+        if (offset < total) {
+          if (metricSort) {
+            pageIds = sortWorkbenchIds(ids, allMetrics, dimension, metricSort, rawOrder).slice(offset, offset + limit);
+          } else {
+            // #540：普通排序下按匹配集在 SQL 内排序分页（与列表排序白名单一致），行序由查询本身保证。
+            const page = workbenchEntityPage(workbenchName, filter, ids, sort, rawOrder, limit, offset);
+            const { results } = await db
+              .prepare(page.sql)
+              .bind(...page.params)
+              .all<Record<string, unknown>>();
+            listRows = (results ?? []) as Record<string, unknown>[];
+            return c.json({
+              ok: true,
+              limit,
+              offset,
+              total,
+              rows: serializeEntityRows(listRows),
+            });
+          }
+        }
         if (!pageIds.length) {
           listRows = [];
         } else {
@@ -390,6 +672,180 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         });
       } catch {
         for (const id of chunk) failed.push({ id, reason: "update failed" });
+      }
+    }
+    return c.json({ ok: true, updated, failed });
+  });
+
+  // #538：批量状态切换（能力矩阵：仅 Campaigns Enable/Disable）。
+  // 逐行复用单行保存的守卫面：active 需通过 prepareCampaignActivation（无 Offer/Flow 目标的行记 failed），
+  // inactive 直接落库；行级失败不回滚其余行，返回 {updated, failed:[{id,reason}]}（与 bulk-group 同语义）。
+  r.post("/bulk-state", async (c) => {
+    if (name !== "campaigns") {
+      return c.json({ ok: false, status: 400, error: "bulk-state is supported for campaigns only" }, 400);
+    }
+    const body = await readObject(c);
+    const { ids, error } = validateBulkIds(body);
+    if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
+    const rawState = body?.state;
+    if (rawState !== "active" && rawState !== "inactive")
+      return c.json({ ok: false, status: 400, error: "state must be active or inactive" }, 400);
+    const state = rawState;
+    const now = new Date().toISOString();
+    let updated = 0;
+    const failed: { id: string; reason: string }[] = [];
+    for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
+      const { results } = await c.env.DB.prepare(
+        `SELECT * FROM campaigns WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
+      )
+        .bind(JSON.stringify(chunk))
+        .all<Record<string, unknown>>();
+      const byId = new Map(results.map((row) => [String(row.id), row]));
+      for (const id of chunk) {
+        const row = byId.get(id);
+        if (!row) {
+          failed.push({ id, reason: "not found" });
+          continue;
+        }
+        if (String(row.state ?? "") === state) {
+          // 已是目标状态：不重复写，计为已达成。
+          updated += 1;
+          continue;
+        }
+        if (state === "active") {
+          try {
+            const prepared = await prepareCampaignActivation(
+              c.env.DB,
+              { ...row, state },
+              c.req.url,
+              id,
+              undefined,
+              c.env.TRACKER_ORIGIN,
+              c.env,
+            );
+            if ("error" in prepared) {
+              failed.push({ id, reason: prepared.error });
+              continue;
+            }
+          } catch {
+            failed.push({ id, reason: "activation failed" });
+            continue;
+          }
+        }
+        const res = await c.env.DB.prepare(
+          "UPDATE campaigns SET state = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+        )
+          .bind(state, now, id)
+          .run();
+        if (Number(res.meta?.changes ?? 0) === 0) {
+          failed.push({ id, reason: "not found" });
+          continue;
+        }
+        updated += 1;
+        // 与单行保存同语义：状态进入运行时快照并 bump 配置版本（click 侧按快照 state 裁决）。
+        await syncOfferCache(c, name, { ...serializeEntityRow(row), state });
+        try {
+          await invalidateConfigForEntity(c.env, name, id);
+        } catch {
+          console.warn("[runtime] state bump publication deferred", { entity: name, id });
+        }
+      }
+    }
+    return c.json({ ok: true, updated, failed });
+  });
+
+  // #538：批量复制（能力矩阵：Campaigns/Offers/Landings/Sources）。
+  // 逐行走 createEntityObject（与 POST / 同一校验/守卫/发布管线）；名称追加 "(copy)"，失败逐行返回原因。
+  r.post("/bulk-clone", async (c) => {
+    if (!BULK_CLONE_ENTITIES.has(name)) {
+      return c.json(
+        { ok: false, status: 400, error: "bulk-clone is supported for campaigns, offers, landings and sources" },
+        400,
+      );
+    }
+    const body = await readObject(c);
+    const { ids, error } = validateBulkIds(body);
+    if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
+    const def = ENTITIES[name];
+    let updated = 0;
+    const failed: { id: string; reason: string }[] = [];
+    for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
+      const { results } = await c.env.DB.prepare(
+        `SELECT * FROM ${def.table} WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
+      )
+        .bind(JSON.stringify(chunk))
+        .all<Record<string, unknown>>();
+      const byId = new Map(results.map((row) => [String(row.id), row]));
+      for (const id of chunk) {
+        const row = byId.get(id);
+        if (!row) {
+          failed.push({ id, reason: "not found" });
+          continue;
+        }
+        const clone = { ...row } as Record<string, unknown>;
+        delete clone.id;
+        delete clone.created_at;
+        delete clone.updated_at;
+        delete clone.archived_at;
+        if (clone.name != null && !def.fields.includes("name")) delete clone.name;
+        if (clone.name != null) {
+          const base = String(clone.name ?? id) || def.table;
+          clone.name = `${base} (copy)`;
+        }
+        try {
+          const response = await createEntityObject(c, name, clone);
+          if (response.status >= 400) {
+            const payload = (await response.json().catch(() => ({}))) as {
+              error?: string;
+              issues?: Array<{ message: string }>;
+            };
+            failed.push({
+              id,
+              reason: payload.error ?? payload.issues?.[0]?.message ?? `clone failed (${response.status})`,
+            });
+          } else {
+            updated += 1;
+          }
+        } catch {
+          failed.push({ id, reason: "clone failed" });
+        }
+      }
+    }
+    return c.json({ ok: true, updated, failed });
+  });
+
+  // #538：批量删除（能力矩阵：Campaigns/Offers/Landings/Sources/Domains）。
+  // DELETE = 归档（软删除）；逐行走 archiveEntityObject（与 DELETE /:id 同一守卫/发布管线），
+  // 单个 409（在用目标/引用）只记该行失败，不中止其余行。
+  r.post("/bulk-delete", async (c) => {
+    if (!BULK_DELETE_ENTITIES.has(name)) {
+      return c.json(
+        {
+          ok: false,
+          status: 400,
+          error: "bulk-delete is supported for campaigns, offers, landings, sources and domains",
+        },
+        400,
+      );
+    }
+    const body = await readObject(c);
+    const { ids, error } = validateBulkIds(body);
+    if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
+    let updated = 0;
+    const failed: { id: string; reason: string }[] = [];
+    for (const id of ids) {
+      try {
+        const response = await archiveEntityObject(c, name, id);
+        if (response.status >= 400) {
+          const payload = (await response.json().catch(() => ({}))) as { error?: string };
+          failed.push({ id, reason: payload.error ?? `archive failed (${response.status})` });
+        } else {
+          updated += 1;
+        }
+      } catch {
+        failed.push({ id, reason: "archive failed" });
       }
     }
     return c.json({ ok: true, updated, failed });
@@ -729,57 +1185,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.post("/", async (c) => {
     const body = await readObject(c);
     if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
-    if (name === "flows") return writeFlow(c, body);
-    const parsed = def.schema.safeParse(body);
-    if (!parsed.success) return validationError(c, parsed.error.issues);
-    if (
-      name === "landings" &&
-      parsed.data.type === "redirect" &&
-      [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
-        (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
-      )
-    )
-      return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
-    const activation =
-      name === "campaigns" && parsed.data.state === "active"
-        ? await prepareCampaignActivation(
-            c.env.DB,
-            parsed.data,
-            c.req.url,
-            undefined,
-            undefined,
-            c.env.TRACKER_ORIGIN,
-            c.env,
-          )
-        : null;
-    if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
-    const baseQuery = insertEntity(def, undefined, parsed.data);
-    const q = activation ? activation.guard(baseQuery) : baseQuery;
-    let newId: number;
-    try {
-      const result = await c.env.DB.prepare(q.sql)
-        .bind(...q.params)
-        .run();
-      if (Number(result.meta?.changes ?? 0) === 0)
-        return c.json({ ok: false, status: 409, error: "Campaign targets changed; reload before saving" }, 409);
-      newId = Number(result.meta?.last_row_id ?? 0);
-    } catch (e) {
-      if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
-      throw e;
-    }
-    const g = getEntityById(def, String(newId));
-    const row = await c.env.DB.prepare(g.sql)
-      .bind(...g.params)
-      .first();
-    const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
-    await syncOfferCache(c, name, serialized);
-    // #379 P1 版本化主动失效：影响路由配置的实体写成功后 bump 全局版本，旧 key 靠 TTL 过期。
-    // （flow 走 writeFlow 早退，不在本泛型分支，已在 flow-drafts 内 bump。）
-    if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
-      await invalidateConfigForEntity(c.env, name, String(newId));
-    // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
-    if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
-    return c.json({ ok: true, row: serialized }, 201);
+    return createEntityObject(c, name, body);
   });
   r.put("/:id", async (c) => {
     const body = await readObject(c);
@@ -1004,161 +1410,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     return c.json({ ok: true, row: serialized });
   });
   r.delete("/:id", async (c) => {
-    const id = c.req.param("id");
-    // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
-    if (name === "groups") {
-      const g = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
-        .bind(id)
-        .first<{ name: string }>();
-      if (!g) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      const references: Record<string, number> = {};
-      let used = 0;
-      for (const t of GROUP_REF_TABLES) {
-        const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ?`)
-          .bind(g.name)
-          .first<{ n: number }>();
-        const n = Number(row?.n ?? 0);
-        if (n > 0) {
-          references[t] = n;
-          used += n;
-        }
-      }
-      if (used > 0) {
-        return c.json({ ok: false, status: 409, error: "group is in use", references }, 409);
-      }
-    }
-    // F7 #7：DELETE = 归档（软删除），永久删除走 /api/admin/archive/*。
-    // flow 归档前先取 campaign_id，归档后才能重建快照。
-    let flowCampaign: string | null = null;
-    let flowBefore: Record<string, unknown> | null = null;
-    if (name === "flows") {
-      flowBefore = await loadFlowDetail(c.env.DB, id);
-      flowCampaign = (flowBefore?.campaign_id as string | null) ?? null;
-      const referencedBy = await listFlowCampaigns(c.env.DB, id);
-      if (referencedBy.length > 0)
-        return c.json(
-          {
-            ok: false,
-            status: 409,
-            error: "Flow is referenced by Campaigns; detach it before archiving",
-            referencedBy,
-          },
-          409,
-        );
-    }
-    // #147 主动失效：归档域需 hostname（归档后查不到，先读）。
-    let domainHostname: string | null = null;
-    if (name === "domains") {
-      try {
-        const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=?")
-          .bind(id)
-          .first<{ hostname: string }>();
-        domainHostname = drow?.hostname ?? null;
-      } catch {
-        domainHostname = null;
-      }
-    }
-    const sourceRoutes =
-      flowBefore && flowCampaign
-        ? await prepareSourceCampaignRoutes(c.env.DB, flowBefore, c.req.url, undefined, c.env.TRACKER_ORIGIN, c.env)
-        : null;
-    if (sourceRoutes && "error" in sourceRoutes)
-      return c.json({ ok: false, status: 409, error: sourceRoutes.error }, 409);
-    const baseQuery = archiveEntity(def, id);
-    const guardedTarget = name === "offers" || name === "landings";
-    const directTargetQuery = guardedTarget ? guardTargetLifecycle(baseQuery, name, id) : baseQuery;
-    const targetQuery = name === "offers" ? guardIndependentOfferLifecycle(directTargetQuery, id) : directTargetQuery;
-    const archiveQuery =
-      name === "flows"
-        ? {
-            sql: `${targetQuery.sql} AND NOT EXISTS (
-              SELECT 1 FROM campaign_flows cf
-              JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
-              WHERE cf.flow_id = ?
-            )`,
-            params: [...targetQuery.params, id],
-          }
-        : targetQuery;
-    const q = sourceRoutes ? sourceRoutes.guard(archiveQuery) : archiveQuery;
-    const res = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .run();
-    if (Number(res.meta?.changes ?? 0) === 0) {
-      if (name === "flows") {
-        const referencedBy = await listFlowCampaigns(c.env.DB, id);
-        if (referencedBy.length > 0)
-          return c.json(
-            {
-              ok: false,
-              status: 409,
-              error: "Flow is referenced by Campaigns; detach it before archiving",
-              referencedBy,
-            },
-            409,
-          );
-      }
-      if (sourceRoutes)
-        return c.json(
-          {
-            ok: false,
-            status: 409,
-            error: `Campaign ${flowCampaign} routing changed; reload before removing its Flow, configure a fallback Offer or deactivate the Campaign first`,
-          },
-          409,
-        );
-      if (name === "flows" && (await loadFlowDetail(c.env.DB, id)))
-        return c.json({ ok: false, status: 409, error: "Flow associations changed; reload before archiving" }, 409);
-      if (guardedTarget) {
-        const conflict = await targetLifecycleConflict(c, name, id);
-        if (conflict) return conflict;
-        if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
-          return c.json(
-            { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
-            409,
-          );
-      }
-      return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    }
-    if (name === "offers") {
-      try {
-        await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
-      } catch {
-        console.warn("[runtime] archive publication deferred", { entity: name, id });
-      }
-    } else if (name === "campaigns") {
-      try {
-        // 墓碑而非删键：点击侧对缺失键 fail-open，直接删会让已签发链接继续跑。
-        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, id);
-        await removeCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id);
-      } catch {
-        console.warn("[runtime] archive publication deferred", { entity: name, id });
-      }
-    } else if (name === "flows") {
-      try {
-        await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, flowCampaign, c.env);
-      } catch {
-        console.warn("[runtime] archive publication deferred", { entity: name, id });
-      }
-    } else if (name === "landings") {
-      try {
-        await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
-        // #209：归档对引用 campaign 是内容变更（landing 退出快照的 landing 集与运行时
-        // 版本），必须与编辑路径（syncOfferCache 的 landings 分支）同语义重发布。
-        // guard 只拦活跃引用；inactive 引用的 campaign 也需要拿到去版本化的新快照，
-        // 否则陈旧快照无收敛兜底（repair cron 的 flows kind 只修缺失键）。
-        await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id, c.env);
-      } catch {
-        console.warn("[runtime] archive publication deferred", { entity: name, id });
-      }
-    } else if (name === "sources" || name === "networks") {
-      await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
-    }
-    // #379 P1 版本化主动失效：路由相关实体归档后 bump 全局版本。
-    if (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
-      await invalidateConfigForEntity(c.env, name, id);
-    // #147 主动失效：归档域后清其 Host 策略缓存。
-    if (name === "domains" && domainHostname) await invalidateHostPolicyCache(c.env, domainHostname);
-    return c.json({ ok: true, archived: true });
+    return archiveEntityObject(c, name, c.req.param("id"));
   });
 
   return r;
