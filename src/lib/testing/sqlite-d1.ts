@@ -84,6 +84,7 @@ const MIGRATIONS = [
   "0062_ip_db_state.sql",
   "0063_campaign_flows.sql",
   "0064_conversion_status_history.sql",
+  "0065_users_token_version.sql",
 ];
 
 interface SqliteStatement {
