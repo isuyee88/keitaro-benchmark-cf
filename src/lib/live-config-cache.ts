@@ -19,8 +19,10 @@
 // - 命中解析失败 → 删除该条目并回源。
 //
 // 热路径约束（配额）：
-// - 读顺序：isolate memo(≤2s) → Cache API → KV（仅 miss）→ D1。版本号独立 memo(≥5s)。
-// - 任何 KV/Cache 写都在点击响应路径上 fire-and-forget（不 await；内部 try/catch），绝无新增 KV 键。
+// - 读顺序：isolate memo(≤2s) → Cache API → KV（仅 miss）→ D1。版本号独立 memo(≥5s)；
+//   #630 另读 Campaign 失效代次（memo ≤30s，与 KV cacheTtl 最小 30s 对齐）并并入三级键。
+// - 任何 KV/Cache 写都在点击响应路径上 fire-and-forget（不 await；内部 try/catch），绝无新增 KV 键
+//   （#630 的失效代次键只在管理保存路径写，不在点击路径写）。
 // - 不新增 D1 查询：cold fill 只复用 loadLiveClickConfig 的一次 batch 与 loadLandingHtml 的一次读。
 // - 命中/回源类型经 onSource 回报（memo|cache|kv|d1），供线上统计命中率。
 import { loadLiveClickConfig } from "./live-click-config";
@@ -56,7 +58,8 @@ export type LandingHtmlLoader = (env: Env, landingId: string) => Promise<Landing
 const defaultLandingLoader: LandingHtmlLoader = (env, landingId) => loadLandingHtml(env, landingId);
 
 interface LiveConfigCache {
-  get(key: string): Promise<string | null>;
+  // KVNamespace.get 支持 { cacheTtl }（最小 30s）；接口必须如实声明可选第二参数。
+  get(key: string, opts?: { cacheTtl?: number }): Promise<string | null>;
   put(key: string, value: string, opts?: unknown): Promise<void>;
   delete(key: string): Promise<void>;
 }
@@ -96,10 +99,18 @@ const liveConfigMemo = new Map<string, { savedAt: number; config: LiveConfig }>(
 /** 全局版本 memo：null = 无条目；value 可为 null（版本不可用/缺失）。 */
 let versionMemo: { at: number; value: string | null } | null = null;
 
+/** #630 按 Campaign 的失效代次（KV，**持久**：不设 TTL，标记不能因到期回退旧键）。
+ *  定向失效只改受影响 Campaign 的代次，旧代键与迟到旧填从此不可见，无关键层级原样保留。
+ *  代次写在管理保存路径（非点击）；读取层不本地缓存代次结果，避免把 KV 自身可见窗口再延长。 */
+export const liveConfigEpochKey = (campaignId: string): string => `livecfg:v1:epoch:${campaignId}`;
+/** 本 isolate 的代次写修订：保存后递增；读/填在 await 前后用它守住"保存后更新"（#630-B1）。 */
+let epochRevision = 0;
+
 /** 测试/运维用：清空全部进程内 memo（隔离单测，不改变写入语义）。 */
 export function resetLiveConfigCacheMemos(): void {
   liveConfigMemo.clear();
   versionMemo = null;
+  epochRevision = 0;
 }
 
 function memoGet(memoKey: string): LiveConfig | null {
@@ -259,16 +270,64 @@ async function writeApiJson(url: string, value: unknown): Promise<void> {
   }
 }
 
-/** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 不 await。 */
+/** 读 Campaign 代次：known（token 可为 null=未失效过，沿用旧键格式）或 unavailable（KV 故障）。
+ *  unavailable 时调用方必须回源 D1 且不写缓存——不能用旧代次或空代次冒充。
+ *  **不本地缓存结果**：KV 边缘本身可能仍返回保存前的旧值/旧负查（cacheTtl 最小 30s）。
+ *  本地再缓存一个完整 TTL 会把可见窗口延长，因此每次需要代次时都向 KV 读取（由 KV 边缘缓存承接成本）。 */
+async function readCampaignEpoch(
+  env: Env,
+  campaignId: string,
+): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return { status: "known", token: null };
+  try {
+    // cacheTtl 用 KV 允许的最小值 30s：边缘缓存本身即可能陈旧，本层不再叠加本地缓存。
+    const raw = await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: 30 });
+    const token = raw && raw.trim() ? raw.trim() : null;
+    return { status: "known", token };
+  } catch {
+    console.warn({ event: "livecfg_epoch_read_failed" });
+    return { status: "unavailable" };
+  }
+}
+
+/** 代次化键：有代次时使用新命名空间；无代次沿用旧键（兼容已预热条目）。 */
+function epochScopedNames(
+  version: string,
+  token: string | null,
+  campaignId: string,
+): { memoKey: string; kvKey: string } {
+  return token
+    ? { memoKey: `${version}:${token}:${campaignId}`, kvKey: `livecfg:v2:${version}:${token}:${campaignId}` }
+    : { memoKey: `${version}:${campaignId}`, kvKey: liveConfigCacheKey(version, campaignId) };
+}
+
+function epochScopedApiUrl(
+  version: string,
+  token: string | null,
+  campaignId: string,
+  base?: string,
+): string {
+  return token
+    ? `${base ?? DEFAULT_CACHE_BASE}/__livecfg/v2/${version}/${token}/${campaignId}`
+    : configApiUrl(version, campaignId, base);
+}
+
+/** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 不 await。
+ *  memoKey 由调用方按请求开始时捕获的代次构造，迟到旧填只写旧代键，不会成为当前读值。 */
 function fillConfigCache(
   env: Env,
   version: string,
   campaignId: string,
+  memoKey: string,
   apiUrl: string,
   key: string,
   config: LiveConfig,
+  revisionAtFill: number,
 ) {
-  memoSet(`${version}:${campaignId}`, config);
+  // #630-B1：保存已在本 isolate 完成（代次修订前进）→ 迟到旧填不得写任何当前可见层。
+  if (epochRevision !== revisionAtFill) return;
+  memoSet(memoKey, config);
   const cache = kv(env);
 
   void writeApiJson(apiUrl, config);
@@ -318,6 +377,7 @@ export async function readLiveClickConfigCached(
     return loader(env.DB, campaignId, readMode);
   }
 
+  // memo 与代次无关（命中零 KV；同 isolate 保存在下方定向删除）。跨 isolate 的 memo 陈旧上限=2s。
   const memoKey = `${version}:${campaignId}`;
   const memo = memoGet(memoKey);
   if (memo) {
@@ -325,9 +385,24 @@ export async function readLiveClickConfigCached(
     return memo;
   }
 
+  // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
+  const revisionAtRead = epochRevision;
+  let epoch = await readCampaignEpoch(env, campaignId);
+  if (epoch.status === "unavailable") {
+    onSource?.("d1");
+    return loader(env.DB, campaignId, readMode);
+  }
+  if (epochRevision !== revisionAtRead) {
+    epoch = await readCampaignEpoch(env, campaignId);
+    if (epoch.status === "unavailable") {
+      onSource?.("d1");
+      return loader(env.DB, campaignId, readMode);
+    }
+  }
+  const revisionAtFill = epochRevision;
+  const { kvKey: key } = epochScopedNames(version, epoch.token, campaignId);
   const cache = kv(env);
-  const apiUrl = configApiUrl(version, campaignId, cacheBase);
-  const key = liveConfigCacheKey(version, campaignId);
+  const apiUrl = epochScopedApiUrl(version, epoch.token, campaignId, cacheBase);
   const api = await readApiJson(apiUrl, isLiveConfig);
   if (api) {
     memoSet(memoKey, api);
@@ -350,7 +425,7 @@ export async function readLiveClickConfigCached(
 
   const config = await loader(env.DB, campaignId, readMode);
   onSource?.("d1");
-  if (config) fillConfigCache(env, version, campaignId, apiUrl, key, config);
+  if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, key, config, revisionAtFill);
   return config;
 }
 
@@ -398,29 +473,65 @@ export async function loadLandingHtml(env: Env, landingId: string): Promise<Land
   return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
 }
 
+/** 直读版本（绕过 memo）：失效时不得用陈旧版本构造旧键。 */
+async function readVersionForInvalidation(env: Env): Promise<string | null> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return null;
+  try {
+    const raw = await cache.get(liveConfigVersionKey);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 给单个 Campaign 写入新代次 token；false=KV 写失败（调用方必须保守回退，不得静默保留旧代）。
+ *  #630-B3：代次标记**持久**（不设 expirationTtl）——标记不能因到期而回退到可能尚存的旧键。
+ *  合法 config TTL 可达 86400s；固定延长标记 TTL 只是在赌迟到填充的时间，持久标记才是正确语义。 */
+async function bumpCampaignEpoch(env: Env, campaignId: string): Promise<boolean> {
+  const cache = kv(env);
+  if (!cache || typeof cache.put !== "function") return false;
+  const token = crypto.randomUUID();
+  try {
+    await cache.put(liveConfigEpochKey(campaignId), token);
+  } catch {
+    return false;
+  }
+  epochRevision += 1; // 本 isolate 内保存后的新状态
+  return true;
+}
+
+/** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键。任一失败 → 单次保守全局回退。 */
+async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<void> {
+  const version = await readVersionForInvalidation(env);
+  versionMemo = { at: Date.now(), value: version };
+  const cache = kv(env);
+  for (const campaignId of campaignIds) {
+    if (!(await bumpCampaignEpoch(env, campaignId))) {
+      console.warn({ event: "livecfg_invalidation_epoch_bump_failed" });
+      await conservativeInvalidationFallback(env, "epoch-bump-failed");
+      return;
+    }
+    // 本 isolate 的 memo 定向删除（不清无关项；memo 键与代次无关，跨 isolate 陈旧上限=2s）。
+    if (version) liveConfigMemo.delete(`${version}:${campaignId}`);
+    if (version && cache && typeof cache.delete === "function") {
+      try {
+        await cache.delete(liveConfigCacheKey(version, campaignId));
+      } catch {
+        console.warn({ event: "livecfg_cache_invalidate_failed", campaignId });
+      }
+    }
+  }
+}
+
 /**
- * 主动失效（单 campaign 当前版本 key + memo）。管理写路径已改用 bump 全局版本（更省、一次写清全量），
- * 本函数保留供精确清理与旧调用兼容。版本从 KV 直读（绕过 memo），避免清理读到旧版本。
+ * 主动失效（单 campaign）：为受影响 Campaign 写入新代次（旧代 memo/KV/Cache 键立即不可达）。
+ * 代次写失败 → 保守全局 bump（服务降级为全量失效，绝不静默保留旧值）。
+ * 保留本函数供精确清理与旧调用兼容；批量入口见 invalidateConfigForEntity。
  */
 export async function invalidateLiveClickConfig(env: Env, campaignId?: string): Promise<void> {
   if (!campaignId) return;
-  liveConfigMemo.clear();
-  const cache = kv(env);
-  if (!cache || typeof cache.get !== "function" || typeof cache.delete !== "function") return;
-  let version: string | null = null;
-  try {
-    const raw = await cache.get(liveConfigVersionKey);
-    version = raw && raw.trim() ? raw.trim() : null;
-  } catch {
-    version = null;
-  }
-  versionMemo = { at: Date.now(), value: version };
-  if (!version) return;
-  try {
-    await cache.delete(liveConfigCacheKey(version, campaignId));
-  } catch {
-    console.warn({ event: "livecfg_cache_invalidate_failed", campaignId });
-  }
+  await invalidateCampaigns(env, [campaignId]);
 }
 
 /** #445：受影响 Campaign 集合。取所有引用路径，宁可多清也不能漏清（漏清=陈旧路由）。
@@ -609,11 +720,12 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
 }
 
 /**
- * #445 定向失效：只清受影响 Campaign 的快照键，避免「改一个 Offer 让全站冷读」。
- * 影响面无法确定、引用过多或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
+ * #445/#630 定向失效：只换受影响 Campaign 的失效代次（KV token），旧代 memo/KV/Cache 键立即不可达，
+ * 无关键层级原样保留；不需要跨 PoP delete（Cache API delete 仅当前 colo，也不可靠）。
+ * 影响面无法确定、引用过多、KV 写失败或开关要求时回退全局 bump（保守，绝不放行陈旧路由）。
  *
- * #622 三态：complete 空 → 零版本读写、零 delete、零 memo 清理；complete 非空 → 只定向唯一去重后的
- * Campaign 键（不误伤无关键）；incomplete（异常/无 DB/畸形/有界截断/引用溢出 >200）→ 保守全局 bump 一次 +
+ * #622 三态：complete 空 → 零版本/代次读写、零 delete、零 memo 清理；complete 非空 → 只定向唯一去重后的
+ * Campaign 代次（不误伤无关键）；incomplete（异常/无 DB/畸形/有界截断/引用溢出 >200）→ 保守全局 bump 一次 +
  * 稳定原因事件（不含原始错误、参数、token/ID），已知子集绝不当作精准成功。
  * 显式 `CLICK_CACHE_INVALIDATION=global` 仍是 rollback 开关。
  *
@@ -634,7 +746,7 @@ export async function invalidateConfigForEntity(env: Env, entity: string, id: st
   if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
   if (affected.ids.length === 0) return; // 完整空：无版本读写、无 delete、无 memo 清理
   if (affected.ids.length > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
-  for (const campaignId of affected.ids) await invalidateLiveClickConfig(env, campaignId);
+  await invalidateCampaigns(env, affected.ids);
 }
 
 /** 保守回退：部分失败不得把已知子集计为成功；事件只含稳定枚举 stage，不带原始错误/参数/token/ID。 */
