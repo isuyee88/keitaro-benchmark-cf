@@ -12,6 +12,10 @@ import {
 export const FLOW_LEDGER_CAMPAIGNS_PER_RUN = 2;
 export const FLOW_LEDGER_HOURS_PER_CAMPAIGN = 6;
 const RUN_DEADLINE_MS = 15_000;
+// #627：Workers KV 对同一 key 每秒至多一次写，写入间隔不足会抛 429。
+// 同一轮内多个 Campaign 共用同一 `flow-click-ledger:cursor:<role>` 键，若紧接写入会让
+// 第二个 Campaign 的游标持久化被打断并整轮退避。固定 >1s 的有界间隔（比 1s 限流留出余量）。
+export const CURSOR_WRITE_MIN_GAP_MS = 1100;
 interface CampaignBoundary {
   campaignId: string;
   createdAt: string;
@@ -62,6 +66,20 @@ export async function runFlowClickLedger(
     if (remaining < 1) throw new Error("Scheduling deadline");
     return flowClickDeadline(operation(), remaining);
   }
+  // 游标是调度进度，不是发布覆盖证据（覆盖证据在 flow_click_ledger_hours/snapshots）。
+  // 同键写入要满足 KV 每秒一次限流：上一笔不足间隔时在有界预算内等足间隔再写；
+  // 剩余预算放不下间隔则跳过本次推进（本轮仍处理该 Campaign，下一轮从旧游标继续收敛）。
+  let lastCursorWriteAt = -Infinity;
+  async function persistCursor(campaignId: string): Promise<void> {
+    const waitMs = CURSOR_WRITE_MIN_GAP_MS - (Date.now() - lastCursorWriteAt);
+    if (waitMs > 0 && deadline - Date.now() > waitMs) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    if (Date.now() - lastCursorWriteAt >= CURSOR_WRITE_MIN_GAP_MS) {
+      await bounded(() => env.AE_STATS_CACHE!.put(cursorKey, campaignId));
+      lastCursorWriteAt = Date.now();
+    }
+  }
   try {
     const rawCursor = await bounded(() => env.AE_STATS_CACHE!.get(cursorKey));
     const cursor = rawCursor && /^[1-9][0-9]{0,19}$/.test(rawCursor) ? rawCursor : "0";
@@ -91,7 +109,8 @@ export async function runFlowClickLedger(
       if (!campaign || !/^[1-9][0-9]{0,19}$/.test(campaign.campaignId)) throw new Error("Invalid campaign identity");
       // Advance before potentially slow work, so a repeatedly failing first Campaign cannot starve the rest.
       // This cursor is scheduling progress and never evidence of published coverage.
-      await bounded(() => env.AE_STATS_CACHE!.put(cursorKey, campaign.campaignId));
+      // #627：同键写入做有界间隔，避免同一秒内第二个 Campaign 的游标写触发 KV 429 而整轮退避。
+      await persistCursor(campaign.campaignId);
       summary.campaigns++;
       if (!ledgerTime(campaign.createdAt) || Date.parse(campaign.createdAt) > nowMs) {
         summary.failed++;

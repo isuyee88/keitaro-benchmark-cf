@@ -85,6 +85,31 @@ describe("bounded permanent Flow ledger Cron work", () => {
     }
   });
 
+  it("#627 spaces same-key cursor writes so a second Campaign is never aborted by the KV 1s limit", async () => {
+    campaign(1, "2026-11-10T01:05:00.000Z"); // brand-new hour: entered, no work
+    campaign(2, "2026-11-10T00:15:00.000Z"); // one closed hour to publish
+    const writes: number[] = [];
+    const put = vi.fn(async (key: string, value: string) => {
+      const now = Date.now();
+      const gap = writes.length ? now - writes[writes.length - 1] : Infinity;
+      if (gap < 1000) throw new Error("429 (modeled same-key write limit)");
+      writes.push(now);
+      cache.set(key, value);
+    });
+    env.AE_STATS_CACHE.put = put;
+    const result = await runFlowClickLedger(env as never, { nowMs });
+    expect(result).toEqual({ campaigns: 2, attempted: 1, published: 1, failed: 0 });
+    // 覆盖证据在小时表而非游标；同轮内游标推进到第二个 Campaign，且没有触发 429。
+    expect(cache.get("flow-click-ledger:cursor:production")).toBe("2");
+    expect(writes).toHaveLength(2);
+    expect(writes[1] - writes[0]).toBeGreaterThanOrEqual(1000);
+    // 下一轮从该游标继续也可收敛（不再重复发布已闭合小时；recent 小时按既有语义幂等重算）。
+    // 生产为小时级 Cron，轮间远超 KV 1s 限流窗口；此处清空写入时间戳模拟轮间窗口已过。
+    writes.length = 0;
+    expect(await runFlowClickLedger(env as never, { nowMs })).toMatchObject({ campaigns: 2 });
+    expect(cache.get("flow-click-ledger:cursor:production")).toBe("2");
+  });
+
   it("never treats expired prehistory as an empty source hour", async () => {
     campaign(1, "2026-01-01T00:00:00.000Z");
     await runFlowClickLedger(env as never, { nowMs });
