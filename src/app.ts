@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { timing } from "hono/timing";
 
 import type { Env } from "./types";
@@ -31,6 +31,7 @@ import { adminBranding, branding } from "./routes/branding";
 import { runtime } from "./routes/runtime";
 import { archive } from "./routes/archive";
 import { exports } from "./routes/exports";
+import { capi } from "./routes/capi";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
@@ -49,8 +50,79 @@ import { ipDbs } from "./routes/ip-dbs";
 export type AppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
 export const app = new Hono<AppEnv>();
 
+// ---------------------------------------------------------------------------
+// #553 管理端安全响应头（P2）：SPA HTML（含 <div id="root"> 的 ASSETS 外壳）加
+// CSP / X-Frame-Options / Referrer-Policy / X-Content-Type-Options。
+//
+// 设计取舍：
+//   - 只命中管理端 SPA 外壳（孤立 `<div id="root">` marker），不动落地页/CTA 重定向页
+//     （那些页面已有 no-referrer 等更严格的隐私头，tests 已固定其契约）。
+//   - CSP 内联脚本采用内容哈希（'sha256-…'）：管理端 index.html 的首帧主题脚本不落
+//     nonce/unsafe-inline 白名单之外；每请求由实际 HTML 计算，构建内容变化自动跟随。
+//   - 不引入新的第三方域白名单扩大面：仅允许 Cloudflare Insights beacon 域名
+//     （static.cloudflareinsights.com / cloudflareinsights.com，CF 平台注入）。
+//   - Referrer-Policy 只 set-if-absent：保留既有 no-referrer（管理端同样更严格）。
+//   - JWT localStorage 风险面评估（web/src/lib/auth.ts 注释自证）：管理会话 token 存
+//     localStorage，CSP（script-src 'self'+哈希、frame-ancestors 'none'、base-uri 'self'、
+//     form-action 'self'）是当前可用兜底；把 JWT 迁出 localStorage（HttpOnly cookie /
+//     内存 token + refresh）是独立契约变更，另立事项，本票只闭合可立即落地的头。
+// ---------------------------------------------------------------------------
+const SPA_ROOT_MARKER = '<div id="root">';
+const INLINE_SCRIPT_SOURCE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+const CF_INSIGHTS_SCRIPT = "https://static.cloudflareinsights.com";
+const CF_INSIGHTS_CONNECT = "https://cloudflareinsights.com";
+
+async function sha256Base64(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const bytes = Array.from(new Uint8Array(digest));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=+$/, "");
+}
+
+function cspForHtml(html: string, hashes: string[]): string {
+  const scriptSrc = ["'self'", ...hashes.map((hash) => `'sha256-${hash}'`), CF_INSIGHTS_SCRIPT].join(" ");
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self' ${CF_INSIGHTS_CONNECT}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join("; ");
+}
+
+function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    await next();
+    const res = c.res;
+    if (!res) return;
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("text/html")) return;
+    // 只处理管理端 SPA 外壳（其他 HTML 有各自的隐私头契约）。
+    const html = await res.text();
+    const headers = new Headers(res.headers);
+    if (html.includes(SPA_ROOT_MARKER)) {
+      const hashes: string[] = [];
+      for (const match of html.matchAll(INLINE_SCRIPT_SOURCE)) hashes.push(await sha256Base64(match[1]));
+      headers.set("Content-Security-Policy", cspForHtml(html, hashes));
+      if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+      if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
+      if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+    }
+    // 必须重建 Response：读取过的 body 不能原样留给调用方（否则二次读取抛
+    // "Body has already been read"）；非 SPA HTML 也一并重建以保持语义一致。
+    c.res = new Response(html, { status: res.status, statusText: res.statusText, headers });
+  };
+}
+
 app.use("*", requestLogger);
 app.use("*", timing());
+app.use("*", createSecurityHeadersMiddleware());
 
 // #147 Host 策略（真实 Host 入口，安全优先）：admin_dashboard 入口 gate / catch_not_found 兜底 /
 // allow_indexing robots / https_only(ssl_redirect)。未命中已登记 tracking 域时完全 passthrough。
@@ -116,6 +188,7 @@ app.route("/api/admin/simulate", simulate);
 app.route("/api/admin/branding", adminBranding);
 app.route("/api/admin/system/status", systemStatus);
 app.route("/api/admin/notifications", adminNotifications);
+app.route("/api/admin/integrations/capi", capi);
 app.route("/api/admin/archive", archive);
 app.route("/api/admin/exports", exports);
 app.route("/api/admin/flows", flowFavourites);

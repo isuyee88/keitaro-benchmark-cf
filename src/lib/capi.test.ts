@@ -1,0 +1,347 @@
+// capi.test.ts —— #542 广告平台转化回传基础（配置/映射/出站/调度/幂等）。
+import { describe, expect, it } from "vitest";
+import { vi } from "vitest";
+
+import { createTestD1 } from "./testing/sqlite-d1";
+import {
+  buildPlatformPayload,
+  capiConfigSchema,
+  capiTokenConfigured,
+  createD1CapiStore,
+  facebookEventPayload,
+  loadConversionsForDispatch,
+  parsePlatformInput,
+  parseProviderError,
+  readCapiConfig,
+  runCapiDispatch,
+  sanitizeSubIds,
+  saveCapiConfig,
+  sendCapiBatch,
+  sendTestEvent,
+  tiktokEventPayload,
+  DEFAULT_CAPI_CONFIG,
+  type CapiConfig,
+  type CapiConversionEventInput,
+  type CapiStore,
+} from "./capi";
+
+const TOKEN_ENV = { FB_CAPI_ACCESS_TOKEN: "EAAF-test-token", TIKTOK_EVENTS_ACCESS_TOKEN: "tk-0123456789" };
+
+function enabledConfig(platform: "facebook" | "tiktok" = "facebook", sourceId = "1234567890"): CapiConfig {
+  return capiConfigSchema.parse({
+    schemaVersion: 1,
+    facebook: {
+      enabled: platform === "facebook",
+      sourceId: platform === "facebook" ? sourceId : "",
+      eventName: "Purchase",
+    },
+    tiktok: { enabled: platform === "tiktok", sourceId: platform === "tiktok" ? sourceId : "", eventName: "Purchase" },
+  });
+}
+
+function conversion(overrides: Partial<CapiConversionEventInput> = {}): CapiConversionEventInput {
+  return {
+    conversionId: "conv-1",
+    clickId: "click-1",
+    campaignId: "10",
+    offerId: "20",
+    sourceId: "30",
+    status: "approved",
+    revenue: 12.5,
+    createdAt: "2026-11-30T01:02:03.000Z",
+    subIds: { sub_id_1: "abc", utm_campaign: "launch" },
+    ...overrides,
+  };
+}
+
+describe("配置与密钥边界", () => {
+  it("默认配置全禁用且不含密钥字段", () => {
+    expect(DEFAULT_CAPI_CONFIG.facebook.enabled).toBe(false);
+    expect(DEFAULT_CAPI_CONFIG.tiktok.enabled).toBe(false);
+    expect(JSON.stringify(DEFAULT_CAPI_CONFIG)).not.toMatch(/token|secret/i);
+  });
+
+  it("strict 白名单拒绝未知键（如 access_token/secret）", () => {
+    expect(() =>
+      parsePlatformInput({ enabled: true, sourceId: "1", eventName: "Purchase", accessToken: "x" }),
+    ).toThrow();
+    expect(() => parsePlatformInput({ enabled: true, sourceId: "1", eventName: "Purchase", secret: "x" })).toThrow();
+  });
+
+  it("sourceId/事件名格式校验", () => {
+    expect(() => parsePlatformInput({ enabled: true, sourceId: "bad id!", eventName: "Purchase" })).toThrow();
+    expect(() => parsePlatformInput({ enabled: true, sourceId: "1", eventName: "1bad" })).toThrow();
+  });
+
+  it("令牌只读自 env，不入配置", () => {
+    expect(capiTokenConfigured(TOKEN_ENV, "facebook")).toBe(true);
+    expect(capiTokenConfigured({}, "facebook")).toBe(false);
+    expect(capiTokenConfigured(TOKEN_ENV, "tiktok")).toBe(true);
+  });
+});
+
+describe("事件映射", () => {
+  it("Facebook：event_id=conversion_id、value/currency、click 参数、无 PII user_data", () => {
+    const payload = facebookEventPayload([conversion()], "Purchase", "USD");
+    const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
+    expect(data.event_id).toBe("conv-1");
+    expect(data.event_name).toBe("Purchase");
+    expect(data.action_source).toBe("website");
+    expect((data.custom_data as Record<string, unknown>).value).toBe(12.5);
+    expect((data.custom_data as Record<string, unknown>).currency).toBe("USD");
+    expect((data.custom_data as Record<string, unknown>).content_ids).toEqual(["20"]);
+    expect((data.custom_data as Record<string, unknown>).click_id).toBe("click-1");
+    expect((data.custom_data as Record<string, unknown>).sub_ids).toMatchObject({ sub_id_1: "abc" });
+    expect(JSON.stringify(payload.raw)).not.toMatch(/Email|phone|token/i);
+  });
+
+  it("TikTok：properties 含 value/currency/order_id/click_id", () => {
+    const payload = tiktokEventPayload([conversion()], "Purchase", "EUR");
+    const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
+    expect(data.event_id).toBe("conv-1");
+    expect(data.event).toBe("Purchase");
+    expect((data.properties as Record<string, unknown>).order_id).toBe("conv-1");
+    expect((data.properties as Record<string, unknown>).click_id).toBe("click-1");
+    expect((data.properties as Record<string, unknown>).currency).toBe("EUR");
+    expect(payload.eventIds).toEqual(["conv-1"]);
+  });
+
+  it("buildPlatformPayload 按平台分发，test_event_code 仅 Facebook", () => {
+    const fb = buildPlatformPayload("facebook", [conversion()], "Purchase", "USD", "TESTCODE");
+    expect((fb.raw as { test_event_code?: string }).test_event_code).toBe("TESTCODE");
+    const tk = buildPlatformPayload("tiktok", [conversion()], "Purchase", "USD", "TESTCODE");
+    expect((tk.raw as { test_event_code?: string }).test_event_code).toBeUndefined();
+  });
+
+  it("sanitizeSubIds 只保留受控键/值", () => {
+    expect(sanitizeSubIds({ "ok key": "x", good: "y", n: 3, bad: { a: 1 }, long: "x".repeat(300) })).toEqual({
+      good: "y",
+      n: 3,
+    });
+  });
+
+  it("parseProviderError 提取简短错误", () => {
+    expect(parseProviderError('{"error":{"message":"Invalid token"}}')).toBe("Invalid token");
+    expect(parseProviderError("plain text body".repeat(40)).length).toBe(200);
+  });
+});
+
+describe("出站发送", () => {
+  it("Facebook 端点固定、Bearer 令牌只在请求头；2xx 判定 ok", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const url = "https://graph.facebook.com/v23.0/1234567890/events";
+    const attempt = await sendCapiBatch(
+      "facebook",
+      url,
+      "tok",
+      { data: [] },
+      ["e1"],
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(attempt.ok).toBe(true);
+    const [inputUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+    expect(inputUrl).toBe(url);
+    expect(init.headers.authorization).toBe("Bearer tok");
+    expect(init.headers["Access-Token"]).toBeUndefined();
+  });
+
+  it("5xx 重试一次后成功（attempts=2）", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("err", { status: 500 }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    const attempt = await sendCapiBatch(
+      "facebook",
+      "https://graph.facebook.com/v23.0/1/events",
+      "t",
+      { data: [] },
+      ["e1"],
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(attempt.attempts).toBe(2);
+    expect(attempt.ok).toBe(true);
+    expect(attempt.status).toBe(200);
+  });
+
+  it("连续失败 → ok=false，保留错误与最后一次状态", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("boom", { status: 500 }));
+    const attempt = await sendCapiBatch(
+      "tiktok",
+      "https://business-api.tiktok.com/open_api/v1.3/event/track/",
+      "t",
+      { data: [] },
+      [],
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(attempt.ok).toBe(false);
+    expect(attempt.error).toBe("boom");
+    expect(attempt.status).toBe(500);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("调度（fake store）", () => {
+  function fakeStore(events: CapiConversionEventInput[]): { store: CapiStore; advance: string[]; logs: unknown[] } {
+    const advance: string[] = [];
+    const logs: unknown[] = [];
+    return {
+      store: {
+        loadConversions: vi.fn().mockResolvedValue(events),
+        log: vi.fn().mockImplementation(async (entry: unknown) => logs.push(entry)),
+        advanceCursor: vi.fn().mockImplementation(async (_platform: string, cursor: string) => advance.push(cursor)),
+      },
+      advance,
+      logs,
+    };
+  }
+
+  it("未配置/无令牌 → not-configured，不发请求", async () => {
+    const { store } = fakeStore([]);
+    const summary = await runCapiDispatch({}, "facebook", DEFAULT_CAPI_CONFIG, "USD", {}, store);
+    expect(summary.error).toBe("not-configured");
+    expect(summary.attempted).toBe(false);
+  });
+
+  it("成功批次：推进游标到最大 created_at，记录日志，请求含全部 event_id", async () => {
+    const { store, advance, logs } = fakeStore([
+      conversion({ conversionId: "a", createdAt: "2026-11-30T01:00:00.000Z" }),
+      conversion({ conversionId: "b", createdAt: "2026-11-30T02:00:00.000Z" }),
+    ]);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const summary = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(summary.delivered).toBe(true);
+    expect(summary.conversions).toBe(2);
+    expect(advance).toEqual(["2026-11-30T02:00:00.000Z"]);
+    expect(logs).toHaveLength(1);
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as {
+      data: Array<{ event_id: string }>;
+    };
+    expect(body.data.map((e) => e.event_id)).toEqual(["a", "b"]);
+  });
+
+  it("失败批次：游标不动（下次重试），日志记录错误", async () => {
+    const { store, advance, logs } = fakeStore([conversion()]);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("provider err", { status: 400 }));
+    const summary = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(summary.delivered).toBe(false);
+    expect(summary.status).toBe(400);
+    expect(advance).toEqual([]);
+    expect((logs[0] as { error?: string }).error).toContain("provider err");
+  });
+
+  it("窗口内无转化 → attempted=false，不发请求", async () => {
+    const { store } = fakeStore([]);
+    const fetchMock = vi.fn();
+    const summary = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(summary.attempted).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("测试事件：event_id=test-*，不推进游标；未配置直接 not-configured", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const attempt = await sendTestEvent(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      () => 1_700_000_000_000,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(attempt.ok).toBe(true);
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as {
+      data: Array<{ event_id: string }>;
+    };
+    expect(body.data[0].event_id).toBe("test-1700000000000");
+    const disabled = await sendTestEvent(
+      TOKEN_ENV,
+      "facebook",
+      DEFAULT_CAPI_CONFIG,
+      "USD",
+      () => 1,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(disabled.error).toBe("not-configured");
+  });
+});
+
+describe("D1 store 集成（真实 SQLite D1）", async () => {
+  it("配置读写、游标推进与转化扫描、admin_logs 落痕", async () => {
+    const db = await createTestD1();
+    const config = enabledConfig("facebook", "pixel-1");
+    await saveCapiConfig(db, config);
+    expect((await readCapiConfig(db)).facebook.sourceId).toBe("pixel-1");
+
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+      )
+      .bind("conv-d1", "click-d1", "11", "21", 9.99, "2026-11-30T01:00:00.000Z")
+      .run();
+
+    const store = createD1CapiStore(db);
+    const events = await store.loadConversions("2026-01-01T00:00:00.000Z", 25);
+    expect(events).toHaveLength(1);
+    expect(events[0].conversionId).toBe("conv-d1");
+    expect(events[0].revenue).toBe(9.99);
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const summary = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      config,
+      "USD",
+      { since: "2026-01-01T00:00:00.000Z", fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(summary.delivered).toBe(true);
+
+    const after = await readCapiConfig(db);
+    expect(after.facebook.cursor).toBe("2026-11-30T01:00:00.000Z");
+
+    // 游标已推进：再次调度不带 since → 无新转化
+    const again = await runCapiDispatch(TOKEN_ENV, "facebook", after, "USD", {}, store);
+    expect(again.attempted).toBe(false);
+    expect(again.conversions).toBe(0);
+
+    // admin_logs 有 capi 出站记录
+    const rows = await db.prepare("SELECT category, action, status FROM admin_logs WHERE category = 'capi'").all();
+    expect(rows.results).toHaveLength(1);
+    expect((rows.results?.[0] as { action: string }).action).toBe("outbound_event");
+  });
+
+  it("rejected 转化不进入调度窗口", async () => {
+    const db = await createTestD1();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'rejected', ?, ?)`,
+      )
+      .bind("conv-rej", "click-rej", "11", "21", 1, "2026-11-30T01:00:00.000Z")
+      .run();
+    const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 25);
+    expect(events).toHaveLength(0);
+  });
+});
