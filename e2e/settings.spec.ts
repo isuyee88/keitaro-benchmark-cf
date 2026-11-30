@@ -41,6 +41,30 @@ test("Main：默认值、脏检查与 PUT 载荷", async ({ page }) => {
   expect(state.saves[0].value).toMatchObject({ currency: "EUR", autosave: true, landingPath: "lander" });
 });
 
+test("#499 Main：保存 → 刷新/重开与 API 读回一致（round-trip）", async ({ page }) => {
+  const state = await open(page, "/settings/main");
+  await expect(page.getByTestId("settings-save")).toBeDisabled();
+  await page.getByLabel("Currency").selectOption("JPY");
+  await page.getByLabel("S2S postback timeout").fill("30");
+  await save(page);
+  expect(state.saves).toHaveLength(1);
+
+  // 刷新：mock 有状态（PUT 已并入 GET 数据源），表单重开即读回已保存值。
+  await page.reload();
+  await expect(page.getByLabel("Currency")).toHaveValue("JPY");
+  await expect(page.getByLabel("S2S postback timeout")).toHaveValue("30");
+  expect(state.data.settings.main.currency).toBe("JPY");
+  expect(state.data.settings.main.s2sTimeoutSeconds).toBe(30);
+
+  // 重开（离开再回来）：仍是保存后的值；无新 PUT。
+  await page.goto("/settings/system");
+  await expect(page.getByLabel("Archive retention")).toBeVisible();
+  await page.goto("/settings/main");
+  await expect(page.getByLabel("Currency")).toHaveValue("JPY");
+  await expect(page.getByLabel("S2S postback timeout")).toHaveValue("30");
+  expect(state.saves).toHaveLength(1);
+});
+
 test("Main：Global aliases 展开 17 槽并可保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
   await page.getByRole("button", { name: /Global aliases for parameters/ }).click();
@@ -332,12 +356,14 @@ test("#272 Received postbacks uses Approved/Rejected conversion states with no i
   // #528：检索已下沉服务端——桩必须按 filters 过滤，四卡才会随检索联动。
   await page.route("**/api/admin/conversions**", (r) => {
     const url = new URL(r.request().url());
+    // #528+：日志检索已下沉服务端——维护页发送 q=<id>（idSearch），桩必须按 q 过滤，四卡才会随检索联动。
+    const q = url.searchParams.get("q");
     const rules = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
       field: string;
       operator: string;
       values: string[];
     }>;
-    const hit = rules.find((rule) => rule.field === "conversionId" && rule.operator === "CONTAINS")?.values[0];
+    const hit = rules.find((rule) => rule.field === "conversionId" && rule.operator === "CONTAINS")?.values[0] ?? q;
     const payload = {
       ok: true,
       since: "2026-10-29T00:00:00.000Z",

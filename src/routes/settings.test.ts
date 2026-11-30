@@ -440,3 +440,30 @@ describe("#613 设置审计 view 投影（最近 25 条、脱敏、权限）", (
     }
   });
 });
+
+describe("#530 Maintenance 删除策略边界（只读 limits 披露、删除端点不存在）", () => {
+  it("GET /api/admin/maintenance/limits：d1Clearable 恒空、AE 不可逐行删、正确拼写 advice 披露", async () => {
+    const res = await call("GET", "/api/admin/maintenance/limits");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(body.ae).toMatchObject({ perRowDelete: false });
+    expect(body.d1Clearable).toEqual([]);
+    // 兼容字段 adivce 保留；正确拼写 advice 供新消费者使用。
+    expect(typeof body.adivce).toBe("string");
+    expect(typeof body.advice).toBe("string");
+    expect(body.advice).not.toMatch(/can be cleared/);
+  });
+
+  it("POST /api/admin/maintenance/delete-stats 恒为 404（旧删除端点经 API 兜底下线，零写入）", async () => {
+    const res = await call("POST", "/api/admin/maintenance/delete-stats", {
+      objects: ["rollup"],
+      confirm: "DELETE",
+      apply: true,
+    });
+    expect(res.status).toBe(404);
+    const rows = (await DB.prepare("SELECT COUNT(*) AS n FROM app_settings").first()) as { n: number } | null;
+    expect(Number(rows?.n ?? 0)).toBe(0);
+  });
+});
