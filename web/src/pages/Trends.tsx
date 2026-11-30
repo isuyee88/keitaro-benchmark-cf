@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import { useSearchParams } from "react-router";
 
@@ -115,6 +116,7 @@ type TrendRow = TimeSeriesPoint | TrendDimensionPoint;
 
 export default function Trends() {
   useDisplayCurrency();
+  const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   // #141：URL 是唯一事实源——parse 派生粒度/筛选/日期，后退/前进自然恢复，避免镜像 state 漂移。
   const queryState = useMemo(() => parseTrendsQuery(params), [params]);
@@ -563,6 +565,11 @@ export default function Trends() {
           onExport={exportCsv}
           exportDisabled={data.length === 0}
         />
+
+        {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径）。 */}
+        <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
+          {t("report.sampling.notice")}
+        </p>
       </section>
     </TcMantineProvider>
   );

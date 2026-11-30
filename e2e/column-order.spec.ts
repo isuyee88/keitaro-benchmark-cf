@@ -1,5 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 async function dragColumn(page: Page, from: Locator, to: Locator) {
   const start = (await from.boundingBox())!;

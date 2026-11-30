@@ -1,4 +1,4 @@
-import type { Bucket, MetricConversionType, ReportQuery } from "./report";
+import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
   conversionMetricConditions,
@@ -50,7 +50,7 @@ class ReportGroupLimitError extends Error {
 /** Complete aggregation or a visible error: never publish a truncated object total. */
 export async function queryAllClickGroups(
   ai: AnalyticsSQLBinding,
-  dims: Dim[],
+  dims: GroupingDim[],
   since: string,
   filters?: ReportFilters,
   until?: string,

@@ -33,17 +33,20 @@ import {
   dimensionReportQuery,
   dimensionRangeQuery,
   groupedDimensionQuery,
+  isGroupingDim,
   timeSeriesReportQuery,
   queryReport,
   mapRows,
   mapDimensionRows,
   mapGroupRows,
   type GroupedRow,
+  type GroupingDim,
   type ReportFilters,
   type ReportRow,
   type Dim,
   type Bucket,
   DIMS,
+  TIME_DIMS,
   BUCKETS,
 } from "../lib/report";
 import {
@@ -60,6 +63,7 @@ export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
 
 const MAX_CAMPAIGN_ID = 128;
+const GROUPING_DIMS_JOIN = [...DIMS, ...TIME_DIMS].join(",");
 
 // M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
 // F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
@@ -458,8 +462,8 @@ report.get("/group", async (c) => {
   if (dims.length === 0 || dims.length > 5) {
     return c.json({ ok: false, error: "need ?dims= 1..5 comma-separated dimensions" }, 400);
   }
-  if (dims.some((d) => !DIMS.includes(d as Dim))) {
-    return c.json({ ok: false, error: `bad ?dims=, one of ${DIMS.join(",")}` }, 400);
+  if (dims.some((d) => !isGroupingDim(d))) {
+    return c.json({ ok: false, error: `bad ?dims=, one of ${GROUPING_DIMS_JOIN}` }, 400);
   }
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
@@ -508,7 +512,7 @@ report.get("/group", async (c) => {
           metrics && c.env.DB
             ? await queryGroupedConversions(
                 c.env.DB,
-                dims as Dim[],
+                dims as GroupingDim[],
                 since,
                 filters,
                 until,
@@ -516,7 +520,14 @@ report.get("/group", async (c) => {
               )
             : null;
         if (conv) {
-          const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until, dataset);
+          const clicks = await queryAllClickGroups(
+            c.env.ANALYTICS_SQL,
+            dims as GroupingDim[],
+            since,
+            filters,
+            until,
+            dataset,
+          );
           const merged = mergeGroupedMetrics(clicks, conv).sort(
             (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
           );
@@ -524,10 +535,10 @@ report.get("/group", async (c) => {
         }
         const ae = await queryReport<Record<string, unknown>>(
           c.env.ANALYTICS_SQL,
-          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until, dataset),
+          groupedDimensionQuery(dims as GroupingDim[], since, filters, { limit, offset }, until, dataset),
         );
         const hasMore = ae.length > limit;
-        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
+        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);
         if (!metrics || !c.env.DB) return { page: base, hasMore };
         return { page: base, hasMore };
       },
