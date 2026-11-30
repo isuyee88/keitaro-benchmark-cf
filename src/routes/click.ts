@@ -15,7 +15,7 @@ import {
 } from "../lib/live-config-cache";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
-import { createOfferResponse } from "../lib/click-response";
+import { createOfferResponseAsync } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams, type NetworkOfferParameter } from "../lib/network-offer-parameters";
@@ -1871,7 +1871,7 @@ export async function executeClick(
         cost: decimalClickCost(clickCost),
       }),
     );
-    response = createOfferResponse(targetUrl, offer.redirectType);
+    response = await createOfferResponseAsync(targetUrl, offer.redirectType);
   }
   // #perf 真实用户时长回读：302 是在 Server-Timing 打出时定型的，d7 必须记「生成首跳响应前的
   // worker 耗时」，否则该指标无量可读（此前只有 flow-v2 分支写 d7，主 302 路径恒为 0）。

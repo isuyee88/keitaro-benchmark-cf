@@ -1,16 +1,45 @@
 import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
 import { CTA_TOKEN_MAX_LENGTH } from "./cta-token";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
+import * as ipaddr from "ipaddr.js";
 
 // #348（A1 差异表 #12）：redirect 类型补 REMOTE/FormSubmit/CURL。
 // 口径出处：docs.keitaro.io/en/campaigns-and-streams/redirects.html
 // - REMOTE：请求 URL → 取响应体作为下一跳 URL → HTTP 302 到新 URL
 // - FormSubmit：输出 method=POST 的 HTML 表单并自动提交
 // - CURL：服务端抓取外部页面内容直接输出（无重定向）
-// REMOTE/CURL 语义需要服务端 fetch（异步）；点击主链 click.ts 仍调用同步 creator
-//（该文件属 sub-347 域禁碰）——同步路径对 remote/curl 保守回落 302 直跳，
-// 完整语义见 createOfferResponseAsync，接线后即生效。[design-decision-needed]
+// REMOTE/CURL 语义需要服务端 fetch；点击主链已切换到 createOfferResponseAsync（#108）。
+// 同步 creator 仍保留给旧调用点/快照兼容：对 remote/curl 保守回落 302 直跳。
 export type OfferRedirectType = "301" | "302" | "meta" | "js" | "remote" | "formsubmit" | "curl";
+
+/** 服务端可抓取目标（#108 SSRF 守卫）：必须是公网 http(s) 地址。
+ *  IP 字面量经 ipaddr.js 分类，回环/私网/链路本地/ULA/CGNAT 等一律拒绝；
+ *  主机名无法在 Workers 内解析 DNS，仅按可判定形式放行 —— 解析到内网的情形不在本守卫
+ *  覆盖范围（真实 DNS 行为缺口如实记账）。 */
+export function isPublicHttpUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return false;
+  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const ipLiteral = /^[0-9a-f:.]+$/.test(bare) && (bare.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(bare));
+  if (!ipLiteral) return true;
+  try {
+    let address: ipaddr.IPv4 | ipaddr.IPv6 = ipaddr.parse(bare);
+    if (address.kind() === "ipv6") {
+      const v6 = address as ipaddr.IPv6;
+      if (v6.isIPv4MappedAddress()) address = v6.toIPv4Address();
+    }
+    return address.range() === "unicast";
+  } catch {
+    return false;
+  }
+}
 
 /** Old KV snapshots have no redirectType; keep their HTTP 302 behavior. */
 export function normalizeRedirectType(value: unknown): OfferRedirectType {
@@ -60,8 +89,8 @@ export function createOfferResponse(targetUrl: string, redirectType: unknown): R
       headers: { Location: targetUrl, "Cache-Control": "no-store" },
     });
   }
-  // REMOTE/CURL 的服务端 fetch 语义在同步 Response 里无法 await：接线（click.ts 切换
-  // createOfferResponseAsync）前回落 302 直跳原目标，语义损失最小且不破坏既有断言。
+  // REMOTE/CURL 的服务端 fetch 语义在同步 Response 里无法 await；点击主链已切换
+  // createOfferResponseAsync（#108），此处保留给旧调用点/快照兼容：回落 302 直跳原目标。
   if (type === "remote" || type === "curl") {
     return new Response(null, { status: 302, headers: { Location: targetUrl, "Cache-Control": "no-store" } });
   }
@@ -102,25 +131,20 @@ function createFormSubmitResponse(targetUrl: string): Response {
 
 type FetchLike = (input: string, init?: { redirect?: "follow" | "manual" | "error" }) => Promise<Response>;
 
-/** REMOTE/CURL 的完整服务端语义（Keitaro redirects.html 原文）：
+/** REMOTE/CURL 的完整服务端语义（Keitaro redirects.html 原文），点击主链已接线（#108）：
  * - remote：请求 targetUrl，取响应体（trim 后）作为下一跳 URL，302 过去；
- *   解析失败/网络错误回落 302 直跳原目标 [design-decision-needed]（Keitaro 未定义失败分支）。
+ *   解析失败/网络错误回落 302 直跳原目标（Keitaro 未定义失败分支，回落为现状决策）。
  * - curl：抓取页面内容 200 直接输出（无重定向）；上游非 2xx 或网络错误 → 404 no-store。
  * 响应体经 text() 读入——上游 content-length 超 4KB 的 REMOTE 响应视为无效（防大包拖垮 Worker）。
- * 点击主链切换本函数前，同步 creator 对 remote/curl 回落 302（见上方注释）。 */
+ * #108 SSRF：目标与 REMOTE 解析出的下一跳都必须过 isPublicHttpUrl（内网/回环拒绝，fail closed）。 */
 export async function createOfferResponseAsync(
   targetUrl: string,
   redirectType: unknown,
   fetchImpl: FetchLike = fetch,
 ): Promise<Response> {
-  let protocol: string;
-  try {
-    protocol = new URL(targetUrl).protocol;
-  } catch {
-    return notFoundResponse();
-  }
-  if (protocol !== "https:" && protocol !== "http:") return notFoundResponse();
   const type = normalizeRedirectType(redirectType);
+  if (type !== "remote" && type !== "curl") return createOfferResponse(targetUrl, redirectType);
+  if (!isPublicHttpUrl(targetUrl)) return notFoundResponse();
   if (type === "remote") {
     let nextUrl: string | null = null;
     try {
@@ -128,11 +152,10 @@ export async function createOfferResponseAsync(
       const length = Number(upstream.headers.get("content-length") ?? "0");
       const text = (await upstream.text()).trim();
       if (!text || text.length > 4096 || (Number.isFinite(length) && length > 4096)) throw new Error("bad remote body");
-      const parsed = new URL(text);
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("bad remote url");
-      nextUrl = parsed.toString();
+      if (!isPublicHttpUrl(text)) throw new Error("bad remote url");
+      nextUrl = new URL(text).toString();
     } catch {
-      // 回落：直跳原目标（已通过 http(s) 校验）
+      // 回落：直跳原目标（已通过公网校验）
     }
     return new Response(null, {
       status: 302,

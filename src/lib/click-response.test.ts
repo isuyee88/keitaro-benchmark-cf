@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createOfferResponse, createOfferResponseAsync, normalizeRedirectType } from "./click-response";
+import {
+  createOfferResponse,
+  createOfferResponseAsync,
+  isPublicHttpUrl,
+  normalizeRedirectType,
+} from "./click-response";
 
 describe("Offer redirect response", () => {
   it.each(["301", "302", "meta", "js"])("normalizes supported %s without changing its value", (value) => {
@@ -105,9 +110,9 @@ describe("Offer redirect response", () => {
       expect(html).not.toContain('value="</script>');
     });
 
-    it("keeps the sync path on HTTP 302 for REMOTE/CURL until the async click wiring lands", () => {
-      // [design-decision-needed] REMOTE/CURL 完整语义需要服务端 fetch（见 createOfferResponseAsync）；
-      // 点击主链仍调用同步 creator（click.ts 属 sub-347 域），同步路径保守回落 302 直跳。
+    it("keeps the sync creator on HTTP 302 for REMOTE/CURL (legacy callers; the click main chain uses the async path)", () => {
+      // 点击主链已切换到 createOfferResponseAsync（#108）；同步 creator 仅保留给旧调用点/快照兼容，
+      // 对 remote/curl 仍保守回落 302 直跳。
       for (const type of ["remote", "curl"]) {
         const response = createOfferResponse("https://offer.example/land", type);
         expect(response.status).toBe(302);
@@ -178,6 +183,40 @@ describe("Offer redirect response", () => {
         expect(response.status).toBe(404);
         expect(fetchMock).not.toHaveBeenCalled();
       }
+    });
+
+    it.each([
+      "http://127.0.0.1/x",
+      "http://[::1]/x",
+      "http://localhost/x",
+      "http://10.0.0.8/x",
+      "http://172.16.5.5/x",
+      "http://192.168.1.10/x",
+      "http://169.254.169.254/latest/meta-data",
+      "http://[fd00::8]/x",
+      "http://[fe80::1]/x",
+    ])("#108 rejects private/loopback server-fetch target %s (SSRF guard)", async (target) => {
+      for (const type of ["remote", "curl"] as const) {
+        const fetchMock = vi.fn();
+        const response = await createOfferResponseAsync(target, type, fetchMock);
+        expect(response.status).toBe(404);
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+    });
+
+    it("#108 treats IPv4-mapped private literals as private", () => {
+      expect(isPublicHttpUrl("http://[::ffff:192.168.1.1]/x")).toBe(false);
+      expect(isPublicHttpUrl("https://8.8.8.8/x")).toBe(true);
+      expect(isPublicHttpUrl("http://example.com/x")).toBe(true);
+    });
+
+    it("#108 falls back to the direct 302 when a REMOTE next hop resolves to a private target", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response("http://169.254.169.254/latest/meta-data", { status: 200 }));
+      const response = await createOfferResponseAsync("https://rotator.example/pick", "remote", fetchMock);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://rotator.example/pick");
     });
   });
 });
