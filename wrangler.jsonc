@@ -23,7 +23,8 @@
       "persist": true,
     },
     "issues": { "enabled": true },
-  },：p.isuyee.com 为 Workers 自定义域（deploy 时自动建 DNS 记录）。
+  },
+  // 生产入口：p.isuyee.com 为 Workers 自定义域（deploy 时自动建 DNS 记录）。
   // 注意：staging 与 prod 是同一 Worker（单 worker + ENVIRONMENT var），
   // 任何一次 deploy 都会同时影响 workers.dev 与 p.isuyee.com——发布时务必用 prod 入口。
   "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],

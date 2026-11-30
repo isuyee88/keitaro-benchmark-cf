@@ -20,6 +20,14 @@ function runWorkerFirstValues(): string[][] {
 }
 
 describe("assets routing config", () => {
+  it("wrangler.jsonc parses as strict JSONC (same parser as the release DO-lifecycle check)", async () => {
+    // @ts-ignore Worker typecheck excludes Node types.
+    const ts = (await import("typescript")).default;
+    const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", readFileSync("wrangler.jsonc", "utf8"));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.config?.name).toBe("keitaro-benchmark-cf");
+  });
+
   it("run_worker_first is an array: /* first, assets bypass exactly matches the isAssetPath whitelist", () => {
     const values = runWorkerFirstValues();
     expect(values.length).toBeGreaterThan(0);
