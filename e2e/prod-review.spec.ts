@@ -256,7 +256,7 @@ const summary = {
   negative: { total: 0, failed: 0 },
 };
 
-function annotate(testInfo: Parameters<Parameters<typeof test>[0]>[1], level: "smoke" | "interaction" | "negative") {
+function annotate(testInfo: import("@playwright/test").TestInfo, level: "smoke" | "interaction" | "negative") {
   testInfo.annotations.push({ type: "evidence-level", description: level });
 }
 
