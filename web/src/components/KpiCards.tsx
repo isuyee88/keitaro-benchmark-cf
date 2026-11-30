@@ -2,6 +2,7 @@ import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
 import { deltaText } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
+import { KPI_FOREGROUND } from "../lib/kpi-card-contrast";
 import type { Delta } from "../lib/comparison";
 import type { Summary } from "../lib/stats";
 
@@ -38,7 +39,11 @@ export default function KpiCards({
   deltas?: Delta[];
 }) {
   useDisplayCurrency();
-  const palette = CHART_SERIES[useChartTheme()];
+  const theme = useChartTheme();
+  const palette = CHART_SERIES[theme];
+  // A02（#549）：每 tile 前景按 (解析主题, 下标) 取自 KPI_FOREGROUND，替代固定白字；
+  // label/value/delta 三行继承 article 前景（子元素无 color 覆写），单色覆盖三行文字。
+  const foreground = KPI_FOREGROUND[theme];
   const s: Summary =
     summary ??
     ({
@@ -67,8 +72,8 @@ export default function KpiCards({
               <article
                 key={k.key}
                 data-testid={`kpi-${k.key}`}
-                className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
-                style={{ backgroundColor: palette[i] }}
+                className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1"
+                style={{ backgroundColor: palette[i], color: foreground[i] }}
                 // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
                 title={
                   s.currencies && s.currencies.length > 1

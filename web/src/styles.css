@@ -13,7 +13,8 @@
   --tc-border: #e0e0e0;
   --tc-active: #f5f5f5;
   --tc-primary: #65c367;
-  --tc-link: #1e88e5;
+  /* #549 A01：浅色链接加深至 #1565c0（与 theme.ts ACCENT_VALUES.blue.light.link 同源），白/soft 底 ≥4.5:1。 */
+  --tc-link: #1565c0;
 
   /* ── #56 语义 token 总表（明色=Keitaro v11 实测基线；暗色档在 [data-theme=dark] 覆盖）──
      surface 系列：surface=卡片/行底 | surface-muted=表头底 | surface-muted2=次级面板 | active=选中/hover 面
@@ -29,10 +30,16 @@
   --tc-topbar: #2c2c2e;
   --tc-topbar-text: #e0e0e0;
   --tc-topbar-input: #424242;
+  /* #549 A01：顶栏输入弱文字/占位（桌面搜索），on #424242 ≈4.9259:1（≥4.5 普通文字口径；
+     图标同值亦 ≥3）；顶栏恒深，任何主题档都用同值，不随表面档变化。 */
+  --tc-topbar-input-muted: #b2b6ba;
   --tc-text-strong: #333333;
-  --tc-text-muted: #9e9e9e;
+  /* #549 A01：必要提示/弱文字加深（白与 soft surface 均 ≥4.5:1）；占位仍用 --tc-text-faint。 */
+  --tc-text-muted: #616161;
   --tc-text-faint: #bdbdbd;
   --tc-text-invert: #ffffff;
+  /* #549 A01：实底绿（success/primary）上的前景，四档一致（#65c367 上 ≥4.5:1）。 */
+  --tc-on-success: #0b0b0c;
   --tc-border-strong: #bdbdbd;
   --tc-border-divider: #d6d6d6;
   --tc-divider: #f0f0f0;
@@ -64,7 +71,8 @@
   --tc-text: #e6e6e9;
   --tc-text-strong: #fafafa;
   --tc-muted: #a3a7ab;
-  --tc-text-muted: #8d9195;
+  /* #549：弱文字在 CheckCard 面（--tc-active #3a3a3e）上需 ≥4.5；#b0b4b8 在 active 面 ≈5.25:1。 */
+  --tc-text-muted: #b0b4b8;
   --tc-text-faint: #6e7276;
   --tc-border: #3a3a3e;
   --tc-border-strong: #57575c;
@@ -239,8 +247,8 @@ textarea {
 .tc-btn-primary {
   border-color: var(--tc-primary);
   background: var(--tc-primary);
-  /* #57：按钮文本用 invert（白）而非 surface——暗色档 surface 变深，文本须保持反白。 */
-  color: var(--tc-text-invert);
+  /* #549 A01：主按钮前景改深（--tc-on-success），替代反白（原 #fff/#65c367 2.20:1 不达标）。 */
+  color: var(--tc-on-success);
 }
 .tc-btn-primary:hover:not(:disabled) {
   background: var(--tc-primary);

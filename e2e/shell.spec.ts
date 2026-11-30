@@ -211,6 +211,22 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   expect(topbarBg).toBe("rgb(44, 44, 46)");
 });
 
+test("页面标题覆盖 /reports/trends 精确映射与邻近路径（含英文）", async ({ page }) => {
+  await mockShell(page);
+  // E 当前入口：/reports/trends 必须显示 Trends · Reports，而不是错父级/仅品牌名。
+  await page.goto("/reports/trends");
+  await expect(page).toHaveTitle("趋势 · 报表 · Traffic Console");
+  // 邻近路径不受影响：顶层 Trends 与 Clicks 日志的既有父级标题保持。
+  await page.goto("/trends");
+  await expect(page).toHaveTitle("趋势 · Traffic Console");
+  await page.goto("/reports/clicks");
+  await expect(page).toHaveTitle("点击日志 · 报表 · Traffic Console");
+  // 语言切换后标题跟随 i18n 标签。
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  await page.goto("/reports/trends");
+  await expect(page).toHaveTitle("Trends · Reports · Traffic Console");
+});
+
 test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
@@ -293,7 +309,7 @@ for (const viewport of [
 test("中文全局搜索能直达报表，英文术语仍可检索", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
-  const search = page.getByRole("textbox", { name: "全局搜索" });
+  const search = page.getByRole("combobox", { name: "全局搜索" });
   await search.fill("点击日志");
   await expect(page.getByRole("option", { name: "点击日志", exact: true })).toBeVisible();
   await search.press("Enter");
