@@ -46,7 +46,9 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
     ...Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, (v ?? []).map((r) => ({ ...r }))])),
   };
 
-  await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
+  await page.route("**/api/admin/auth/me**", (r) =>
+    json(r, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+  );
   await mockSettingsApi(page);
   // Campaign header tracking link: unmocked it would hit the real preview, 401, and redirect to /login.
   await page.route("**/api/admin/tracking-links", (route) =>
@@ -136,12 +138,24 @@ async function mockObjects(page: Page, seed: Partial<Record<string, Row[]>>) {
         const bv = b[sort] == null ? "" : String(b[sort]);
         return av === bv ? 0 : (av < bv ? -1 : 1) * dir;
       });
+    // #486：Campaigns 列表带 include_flow_counts=1 时随行下发 flow_count（服务端投影语义：关联 + 镜像回退）。
+    const pageRows = filtered.slice(offset, offset + limit);
+    if (name === "campaigns" && url.searchParams.get("include_flow_counts") === "1") {
+      const flowsStore = store.flows ?? [];
+      for (const row of pageRows) {
+        const id = String(row.id);
+        row.flow_count = flowsStore.filter((flow) => {
+          const associated = Array.isArray(flow.campaign_ids) ? (flow.campaign_ids as unknown[]) : [];
+          return associated.length > 0 ? associated.includes(id) : String(flow.campaign_id ?? "") === id;
+        }).length;
+      }
+    }
     return json(route, 200, {
       ok: true,
       limit,
       offset,
       total: filtered.length,
-      rows: filtered.slice(offset, offset + limit),
+      rows: pageRows,
     });
   });
 
@@ -472,6 +486,128 @@ test("Campaigns 列表：统计列/Flows 数/搜索/分页/Export", async ({ pag
   expect(download.suggestedFilename()).toBe("campaigns-24h.csv");
   expect(store.campaigns).toHaveLength(30);
   await expect(page.getByTestId("column-picker")).toBeVisible();
+});
+
+test("#486 legacy Campaigns 列表：Flows 列隐藏时零投影/目录读取，显示后按页面投影计数", async ({ page }) => {
+  const store = await mockObjects(page, {
+    campaigns: [campaign(1), campaign(2)],
+    flows: [
+      { id: "f1", campaign_id: "c1", campaign_ids: ["c1"], name: "Flow 1" },
+      { id: "f2", campaign_id: "c1", campaign_ids: ["c1", "c2"], name: "Flow 2" },
+    ],
+  });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  const flowsReads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/admin/flows") flowsReads.push(request.url());
+  });
+  await page.goto("/campaigns");
+  await expect(page.getByTestId("entity-table")).toBeVisible();
+  // 列隐藏：零目录读取（不再有 /api/admin/flows）。
+  expect(flowsReads).toEqual([]);
+  // 显示 Flows 列 → 列表请求带 include_flow_counts=1 → c1=2（共享 f2 各计一）、c2=1。
+  await page.getByTestId("column-picker").click();
+  await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+  await page.getByTestId("column-picker").click();
+  await expect(page.getByTestId("flows-c1")).toHaveText("2");
+  await expect(page.getByTestId("flows-c2")).toHaveText("1");
+  expect(flowsReads).toEqual([]);
+  expect(store.campaigns).toHaveLength(2);
+  // #486 返工：列可见时全量 CSV 的分页请求携带投影，导出保留真实计数（不导成假 0）。
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  const content = readFileSync((await download.path())!, "utf8");
+  const lines = content.split("\r\n");
+  const header = lines[0].split(",").map((cell) => cell.replaceAll('"', ""));
+  const flowsIndex = header.indexOf("Flows");
+  expect(flowsIndex).toBeGreaterThanOrEqual(0);
+  const rowC1 = lines.find((line) => line.startsWith("c1,"));
+  expect(rowC1).toBeTruthy();
+  expect((rowC1 ?? "").split(",")[flowsIndex]).toBe("2"); // Flows 列保留真实计数 2
+  expect(flowsReads).toEqual([]);
+});
+
+test("#538 legacy interrupted assignment blocks re-dispatch until read-only reconciliation", async ({ page }) => {
+  await mockObjects(page, {
+    campaigns: Array.from({ length: 201 }, (_, i) => ({ ...campaign(i + 1), id: String(i + 1), group_name: null })),
+    groups: [{ id: "g-a", name: "Group A", notes: "" }],
+  });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  const writes: Array<{ ids: string[]; group: string | null }> = [];
+  // 对账只读：unknown 项（201）详情 404 → 归入 missing 并继续；其余返回实际归属。
+  await page.route(/\/api\/admin\/campaigns\/\d+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+    if (id === "201") return json(route, 404, { ok: false, status: 404, error: "not found" });
+    return json(route, 200, { ok: true, row: { id, name: `Campaign ${id}`, group_name: "Group A" } });
+  });
+  // 后注册优先：第一片 1 个已知失败；第二片传输中断（结果未知）。
+  await page.route("**/api/admin/campaigns/bulk-group", (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as { ids?: string[]; group?: string | null };
+    const ids = body.ids ?? [];
+    writes.push({ ids, group: body.group ?? null });
+    if (writes.length === 2) return json(route, 502, { ok: false, error: "synthetic interruption" });
+    const failed = ids.length ? [{ id: ids[0], reason: "update failed" }] : [];
+    return json(route, 200, { ok: true, updated: ids.length - failed.length, failed });
+  });
+  await page.goto("/campaigns");
+  await page.getByRole("checkbox", { name: "选择 1", exact: true }).check();
+  await page.getByTestId("bulk-select-all").click();
+  await expect(page.getByTestId("bulk-count")).toHaveText("201 selected");
+  await page.getByTestId("bulk-group-select").selectOption("Group A");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByTestId("bulk-assign").click();
+  await expect(page.getByTestId("bulk-unknown")).toContainText("1 results unknown");
+  await expect(page.getByTestId("bulk-failed-details")).toContainText("1 (update failed)");
+  expect(writes.map((call) => call.ids.length)).toEqual([200, 1]);
+  // unknown 未对账：Assign 必须禁用（禁止对账前重发），且不再产生新 PATCH。
+  await expect(page.getByTestId("bulk-assign")).toBeDisabled();
+  await page.getByTestId("bulk-reconcile").click();
+  // 404 落为 missing 并继续（不抛错）：0 已在原组、0 待处理、1 missing。
+  await expect(page.getByTestId("bulk-reconciled")).toContainText("1 missing");
+  // missing（详情已确认不存在）不并入重试：仅保留最初那条已知失败。
+  await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
+  await expect(page.getByTestId("bulk-assign")).toBeEnabled();
+  expect(writes.length).toBe(2);
+});
+
+test("#538 legacy: clearing the selection during an in-flight PATCH still registers unknown (no re-dispatch)", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockObjects(page, {
+    campaigns: [campaign(1), campaign(2)],
+    groups: [{ id: "g-vip", name: "VIP", notes: "" }],
+  });
+  const writes: string[][] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let firstSeen!: () => void;
+  const sawFirst = new Promise<void>((resolve) => (firstSeen = resolve));
+  await page.route("**/api/admin/campaigns/bulk-group", async (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+    writes.push(body.ids ?? []);
+    if (writes.length === 1) {
+      firstSeen();
+      await gate;
+      return json(route, 502, { ok: false, error: "synthetic interruption" });
+    }
+    return json(route, 200, { ok: true, updated: (body.ids ?? []).length, failed: [] });
+  });
+  await page.goto("/campaigns");
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await page.getByRole("checkbox", { name: "选择 c2", exact: true }).check();
+  await page.getByTestId("bulk-group-select").selectOption("VIP");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByTestId("bulk-assign").click();
+  await sawFirst; // 第一分片 PATCH 已在飞
+  await page.getByTestId("bulk-clear").click(); // PATCH 期间清空选择（epoch 变化）
+  release(); // 502 回执
+  // 未知写入账本独立于选择代次：pending 提示出现；重选同 ID 后 Assign 仍禁用且无第二次 PATCH。
+  await expect(page.getByTestId("bulk-unknown-pending")).toBeVisible();
+  await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
+  await expect(page.getByTestId("bulk-assign")).toBeDisabled();
+  // 分组下拉同样被未对账账本锁住（排除“仅因目标组为空而禁用”的歧义）。
+  await expect(page.getByTestId("bulk-group-select")).toBeDisabled();
+  await expect.poll(() => writes.length).toBe(1);
 });
 
 test("#438 selects a signed destination and copies the generated channel URL", async ({ page }) => {
@@ -1271,6 +1407,8 @@ test("#22 Groups：创建 Group → 对象分配 → 列表按 Group 过滤", as
 });
 
 test("#23 批量动作条：跨页选择、全选/反选、批量分配 Group", async ({ page }) => {
+  // 夹具固定语言：本用例按英文结果文案断言（中文断言见 campaigns-page zh 用例）。
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
   const store = await mockObjects(page, {
     campaigns: Array.from({ length: 30 }, (_, i) => campaign(i + 1)),
     groups: [{ id: "g-vip", name: "VIP", notes: "" }],
@@ -1282,17 +1420,17 @@ test("#23 批量动作条：跨页选择、全选/反选、批量分配 Group", 
   // 跨页选择：第 1 页选 c1，翻到第 2 页选 c26，计数累计；返回第 1 页勾选状态保持。
   await page.getByRole("checkbox", { name: "选择 c1", exact: true }).check();
   await expect(page.getByTestId("bulk-count")).toHaveText("1 selected");
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: "Next page" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26 - 30 of 30");
   await page.getByRole("checkbox", { name: "选择 c26", exact: true }).check();
   await expect(page.getByTestId("bulk-count")).toHaveText("2 selected");
-  await page.getByRole("button", { name: "上一页" }).click();
+  await page.getByRole("button", { name: "Previous page" }).click();
   await expect(page.getByRole("checkbox", { name: "选择 c1", exact: true })).toBeChecked();
 
   // 搜索（过滤器）变更会清空选择，避免对不可见行执行批量动作。
-  await list.getByLabel("搜索").fill("Campaign 01");
+  await list.getByLabel("Search").fill("Campaign 01");
   await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
-  await list.getByLabel("搜索").fill("");
+  await list.getByLabel("Search").fill("");
   await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
 
   // 反选本页：25 行中选中 1 行 → 24 行。
@@ -1324,6 +1462,8 @@ test("#23 批量动作条：跨页选择、全选/反选、批量分配 Group", 
 });
 
 test("#23 批量分配部分失败：显示成功/失败计数并保留失败项", async ({ page }) => {
+  // 夹具固定语言：本用例按英文结果文案断言（中文断言见 campaigns-page zh 用例）。
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
   await mockObjects(page, {
     campaigns: [campaign(1), campaign(2)],
     groups: [{ id: "g-vip", name: "VIP", notes: "" }],

@@ -516,6 +516,8 @@ export interface EntityListQuery {
   campaignId?: string;
   favourite?: boolean;
   includeCapacity?: boolean;
+  /** #486：仅 Campaigns 工作台实际显示 Flows 列时携带，服务器随行返回 flow_count 投影。 */
+  includeFlowCounts?: boolean;
   /** 管理端写后强制主库读取；缺省由写后新鲜窗口决定。 */
   fresh?: boolean;
   sort?: string;
@@ -543,6 +545,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
   if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
+  if (params.includeFlowCounts) qs.set("include_flow_counts", "1");
   if (params.fresh ?? isFreshReadWindow()) qs.set("fresh", "1");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);

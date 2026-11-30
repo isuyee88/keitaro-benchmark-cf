@@ -49,6 +49,22 @@ describe("Flow membership snapshot", () => {
     }
   });
 
+  it("#486 campaign flow counts ride the same selected replica session as the list", async () => {
+    // 主库上 Campaign 1 有可见 Flow（关联 f10 + 镜像 f40），副本上没有 Flow —— 投影必须读副本，
+    // 否则会与列表行（副本的 name='Replica'）自相矛盾。
+    const replica = await createTestD1();
+    replica.raw.exec("INSERT INTO campaigns(id,name) VALUES(1,'Replica');");
+    DB.withSession = vi.fn(() => replica);
+    try {
+      const response = await adminRequest("/api/admin/campaigns?include_flow_counts=1&limit=1", {}, { DB });
+      expect(response.status).toBe(200);
+      const result = (await response.json()) as any;
+      expect(result.rows[0]).toMatchObject({ id: "1", name: "Replica", flow_count: 0 });
+    } finally {
+      replica.close();
+    }
+  });
+
   it("looks up each paged Flow membership using the flow_id index", () => {
     const query = listEntityPaged(ENTITIES.flows, 1, 0);
     const plan = DB.raw.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...query.params) as Array<{ detail: string }>;

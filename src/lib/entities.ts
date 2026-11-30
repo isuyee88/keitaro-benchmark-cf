@@ -952,6 +952,82 @@ export async function readDomainCampaignCounts(
 }
 
 /**
+ * #486：Campaigns 列表的 Flows 列计数 = 该 Campaign 名下「可见」Flow 的数量。
+ *
+ * 可见性必须与 flow-visibility.ts 的四读取器同源：① (C, flow) 关联存在；② Flow 全局无任何关联时
+ * 镜像列 flows.campaign_id = C 才回退。关联存在的 Flow 忽略镜像列（哪怕镜像指向别的 Campaign）；
+ * 已归档 Flow 不计（对齐目录可见性）。仅按列表实际返回的当前页 ID 查询（每块 ≤99 绑定变量），
+ * 禁止全目录（10_000 行）读取。
+ *
+ * **索引成本防线（专项反馈 2026-11-30）**：不能按 Campaign 逐行对整张 flows 做相关 COUNT(*)——
+ * 无关 Flow 目录增长会让每页工作量按 O(页 × 全表) 放大（25 Campaign × 9998 无关 Flow ≈ 99 倍）。
+ * 两条支路都走点查索引：
+ *   ① 关联支路：campaign_flows 主键 (campaign_id, flow_id) 按本页 campaign_id 取关联行，
+ *      JOIN flows 主键点查排除已归档（关联行数 = 该 Campaign 实际关联数，通常个位数）。
+ *   ② 镜像回退支路：flows(campaign_id) 索引按本页 campaign_id 取候选，逐候选以
+ *      idx_campaign_flows_flow **同类型 flow_id 点查**（`CAST(f.id AS TEXT)`，与 flowCampaignIdsSql 同款；
+ *      TEXT/INTEGER 混比会让优化器退化为覆盖索引 SCAN）排除任何权威关联（无关联的 Campaign 该支路 0 次反查）。
+ * 两段天然不相交（② 要求全局无关联），无重复计数。EXPLAIN 由
+ * `src/lib/campaign-flow-counts.test.ts` 钉死（禁止对 flows/campaign_flows 的 SCAN）。
+ *
+ * 返回值只来自成功查询：`Map` 里没有的 Campaign 表示该次查询未覆盖，路由层不得填 0；
+ * 真实 0 由 `flow_count = 0` 表示。查询失败异常上抛，由路由层标记 unavailable（≠真实 0）。
+ */
+export function campaignFlowCountsQuery(ids: ReadonlyArray<string>): EntityQuery | null {
+  const chunk = Array.from(new Set(ids.map((id) => String(id ?? "").trim()).filter(Boolean)));
+  if (chunk.length === 0) return null;
+  return {
+    sql: `WITH c(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
+      SELECT c.id AS id,
+        (SELECT COUNT(*) FROM campaign_flows cf
+           JOIN flows f ON f.id = cf.flow_id
+          WHERE cf.campaign_id = CAST(c.id AS TEXT)
+            AND f.archived_at IS NULL)
+        + (SELECT COUNT(*) FROM flows f
+           WHERE f.campaign_id = CAST(c.id AS TEXT)
+             AND f.archived_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf
+                              WHERE any_cf.flow_id = CAST(f.id AS TEXT)))
+        AS flow_count
+      FROM c`,
+    params: chunk,
+  };
+}
+
+/**
+ * 把读取器返回的原值规范化为非负安全整数计数；**只接受原生 number**（D1 INTEGER → Number）。
+ * 数字字符串（"0"/" 00 "/"7"）不转换——否则无法与查询成功的真实 0 区分；非法值返回 null，
+ * 调用方保留 Map 缺项，路由层据此标 unavailable。
+ */
+export function nonNegativeCount(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+}
+
+export async function readCampaignFlowCounts(
+  db: D1Database,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<Map<string, number>> {
+  const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const CHUNK = 99;
+  for (let offset = 0; offset < ids.length; offset += CHUNK) {
+    const query = campaignFlowCountsQuery(ids.slice(offset, offset + CHUNK));
+    if (!query) continue;
+    const res = await db
+      .prepare(query.sql)
+      .bind(...query.params)
+      .all<{ id: string; flow_count: number }>();
+    for (const row of res.results ?? []) {
+      // 先验原值（非负安全整数），再写入；非法值不降级为 0（路由层对该行标 unavailable）。
+      const n = nonNegativeCount(row.flow_count);
+      if (n !== null) out.set(String(row.id).trim(), n);
+    }
+  }
+  return out;
+}
+
+/**
  * Shared Flow model: the Campaigns a Flow is visible under, as ids (archived Campaigns excluded).
  *
  * Membership must come from `campaign_flows`, never from the derived mirror `flows.campaign_id`:
