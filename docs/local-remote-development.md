@@ -48,6 +48,8 @@ if (-not $env:CLOUDFLARE_API_TOKEN) {
 
 2026-11-23 直连对照：加载既有令牌后 `whoami` 退出 0，远端 D1 CLI 只读查询退出 0（`schema_version=1.33.0`），`dev:remote` 也启动成功；但本机 `/api/health` 仍为 `degraded/db=unreachable`，不能把认证成功计为绑定验收。该次本机 `7897` 代理并未监听。
 
+2026-11-30 直连对照（G1 #443 根因更新，全部用 Node/undici，schannel 在本机不可信）：生产 `/api/health` 直连 fetch 200、`status=ok`、`db=1.60.0`、`cloudflareVersion=gh-2980c650063ef6eb580f6c0b27bca20570225f10`；Wrangler CLI `whoami` 经用户级 `CLOUDFLARE_API_TOKEN` 退出 0（邮箱 suyee88@163.com）。绑定链路断点仍在本机出站而非凭据：`7897` 端口可连，但 CONNECT `p.isuyee.com` 失败（`ProxyAgent`/`curl -x` 均 000/超时），此前记录的 `*.workers.dev` SNI 层 RST 仍适用于 workerd 原生 fetch 的边缘交换（edge-preview exchange），因此 `dev:remote` 的 D1/KV/AE 绑定传输仍可能不可达，`/api/health` 表现为 `degraded/db=unreachable`。诊断顺序：① `whoami`（认证）→ ② 生产直连 health（出站/域名）→ ③ 远端 D1 CLI 只读查询（API 层）→ ④ `dev:remote` 本地 health（本地 binding 传输，workerd 原生 fetch 不受 Node 代理环境变量影响）。①–③ 全绿不能代替 ④；④ 绿的唯一判据是 `status=ok` 且 `db=实际 schema_version`。`mk-prod-storage.mjs` 硬编码 `ProxyAgent(http://127.0.0.1:7897)`，在本机代理失效时登录失败；直连（清除 dispatcher）可登录，token 仅写 `tmp/prod-storage.json`。
+
 同日只读 D1 核查：`d1-drift-check.mjs` 和 `expand-only-guard.mjs` 均退出 0，台账记录 57 条、最新为 `0056`，待应用 `0057`–`0061`。但 `sqlite_master` 中的 `users` 建表定义已与 `0057` 一致，而该迁移没有台账记录；`0057` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`。实际库仍保留 Offer URL 唯一索引，域名 NS 和 Flow 自定义 UA 列尚不存在。当时的门禁只检查文件名和受限语句，未识别这类差异。现在 [expand-only 守卫](../ops/scripts/dev/expand-only-guard.mjs) 在同一次只读查询中读取台账和 `users` 对象是否存在：`0057` 待应用且已有同名对象时退出 1，证据无法取得或格式无效时退出 2。更新后真实远端复验：文件名对照退出 0，expand-only 守卫按预期退出 1，未运行迁移。该专项检查不代替完整的结构漂移对账。对账处置经过独立审查前，不运行整批迁移、不手填迁移记录。
 
 同一候选的 `npm test` 在本地完整迁移链上以退出码 0 完成（主项目 4,930 项，Landing QA 16 项）。本地末版校验为 `1.59.0`，并验证 Flow UA 列存在；这是本地测试结果，不是远端已迁移或绑定联调证据。
