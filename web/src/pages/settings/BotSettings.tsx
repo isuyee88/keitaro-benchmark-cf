@@ -1,9 +1,11 @@
 // BotSettings.tsx —— Settings → Bot lists。
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
 import BotUaCatalog from "../../components/BotUaCatalog";
+import { normalizeBotIpList } from "../../../../src/routes/bot-ua-settings";
 
 function splitEntries(raw: string): string[] {
   return raw
@@ -64,7 +66,7 @@ function EntryEditor({
           }}
         />
         <button type="button" className="tc-btn" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
-          + Add
+          + {addLabel}
         </button>
       </div>
       {entries.length > 0 && (
@@ -81,7 +83,7 @@ function EntryEditor({
                 aria-label={`${removeLabel} ${entry}`}
                 onClick={() => remove(entry)}
               >
-                − Remove
+                − {removeLabel}
               </button>
             </li>
           ))}
@@ -104,6 +106,7 @@ export default function BotSettings({
   saved: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation();
   // #84：props 变化重置草稿用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [draft, setDraft] = useState<BotValue>(initial);
   const [prevInitial, setPrevInitial] = useState<BotValue>(initial);
@@ -114,63 +117,69 @@ export default function BotSettings({
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initial), [draft, initial]);
   const set = <K extends keyof BotValue>(key: K, value: BotValue[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
+  // #500：保存时归一 IP 名单（去重、显式 IPv4 CIDR 重叠/相邻合并）；runtime 读取不做归并。
+  const saveWithNormalizedIps = () =>
+    onSave({
+      ...draft,
+      extraIpList: normalizeBotIpList(draft.extraIpList),
+      trustedIpList: normalizeBotIpList(draft.trustedIpList),
+    });
+
   return (
     <SettingsShell
-      title="Bot lists"
-      help="How to work with bot lists?"
+      title={t("settings.bots.title")}
+      help={t("settings.bots.help")}
       helpTopic="botlists"
       dirty={dirty}
       saving={saving}
       saved={saved}
       error={error}
-      onSave={() => onSave(draft)}
+      onSave={saveWithNormalizedIps}
     >
       <CheckCard>
         <CheckLine checked={draft.enableUserAgentList} onChange={(v) => set("enableUserAgentList", v)}>
-          Enable additional User-Agent bot list
+          {t("settings.bots.enableUaList")}
         </CheckLine>
         <CheckLine checked={draft.enableIpList} onChange={(v) => set("enableIpList", v)}>
-          Enable Bot IP list
+          {t("settings.bots.enableIpList")}
         </CheckLine>
         <CheckLine checked={draft.emptyUaAsBot} onChange={(v) => set("emptyUaAsBot", v)}>
-          Consider empty user-agent as a bot
+          {t("settings.bots.emptyUaAsBot")}
         </CheckLine>
         <CheckLine
           checked={draft.skipBotCost}
           onChange={(v) => set("skipBotCost", v)}
-          hint="When updating costs, bot-marked clicks will be skipped by default unless specified otherwise"
+          hint={t("settings.bots.skipBotCostHint")}
         >
-          Skip bot traffic in cost updates
+          {t("settings.bots.skipBotCost")}
         </CheckLine>
       </CheckCard>
 
-      <div className="mb-2 text-sm">Connect additional Bot IP list</div>
+      <div className="mb-2 text-sm">{t("settings.bots.connectIpList")}</div>
       <EntryEditor
-        label="Connect additional Bot IP list"
-        placeholder="Connect additional Bot IP list"
-        inputLabel="New Bot IP"
-        addLabel="Add Bot IP"
-        removeLabel="Remove Bot IP"
+        label={t("settings.bots.connectIpList")}
+        placeholder={t("settings.bots.ipListPlaceholder")}
+        inputLabel={t("settings.bots.newIp")}
+        addLabel={t("settings.bots.addIp")}
+        removeLabel={t("settings.bots.removeIp")}
         value={draft.extraIpList}
         onChange={(v) => set("extraIpList", v)}
       />
-      <p className="mb-6 text-xs text-[var(--tc-text-muted)]">
-        One IP or CIDR per line. Use “+ Add” for a single entry or edit the textarea in bulk.
+      <p className="mb-6 text-xs text-[var(--tc-text-muted)]" data-testid="settings-bots-ip-note">
+        {t("settings.bots.ipListHint")}
       </p>
 
-      <div className="mb-2 text-sm">Connect additional Bot signatures</div>
+      <div className="mb-2 text-sm">{t("settings.bots.connectSignatures")}</div>
       <EntryEditor
-        label="Connect additional Bot signatures"
-        placeholder="Connect additional Bot signatures"
-        inputLabel="New Bot signature"
-        addLabel="Add Bot signature"
-        removeLabel="Remove Bot signature"
+        label={t("settings.bots.connectSignatures")}
+        placeholder={t("settings.bots.signaturesPlaceholder")}
+        inputLabel={t("settings.bots.newSignature")}
+        addLabel={t("settings.bots.addSignature")}
+        removeLabel={t("settings.bots.removeSignature")}
         value={draft.extraSignatures}
         onChange={(v) => set("extraSignatures", v)}
       />
-      <p className="text-xs text-[var(--tc-text-muted)]">
-        Bot signature is a part of the User-Agent string. One per line.
-      </p>
+      <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.signaturesHint")}</p>
 
       <BotUaCatalog
         value={draft.uaRules ?? []}
@@ -184,15 +193,12 @@ export default function BotSettings({
         }
       />
 
-      {/* #446：多信号证据档位。默认 shadow（只观察）；enforce 需先用历史样本回放确认误杀率。 */}
+      {/* #446/#500：多信号证据档位 + enforce 前的回放报告入口（只读 CLI，样本量限制见文案）。 */}
       <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">Multi-signal enforcement</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
-          shadow records bot_reason/bot_score without changing the decision. enforce marks a click as Bot once the
-          evidence score reaches the threshold. BOT_ENFORCEMENT=off is an immediate kill switch.
-        </p>
+        <div className="mb-1 text-sm font-medium">{t("settings.bots.multiSignalTitle")}</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.multiSignalDesc")}</p>
         <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
-          Evidence mode
+          {t("settings.bots.evidenceModeLabel")}
         </label>
         <select
           id="bot-evidence-mode"
@@ -200,76 +206,77 @@ export default function BotSettings({
           value={draft.evidenceMode}
           onChange={(e) => set("evidenceMode", e.target.value as "shadow" | "enforce")}
         >
-          <option value="shadow">shadow (observe only)</option>
-          <option value="enforce">enforce</option>
+          <option value="shadow">{t("settings.bots.evidenceModeShadow")}</option>
+          <option value="enforce">{t("settings.bots.evidenceModeEnforce")}</option>
         </select>
-        <div className="mb-1 mt-2 text-sm">Evidence threshold</div>
+        <div className="mb-1 mt-2 text-sm">{t("settings.bots.thresholdLabel")}</div>
         <input
           type="number"
           className="tc-input w-[120px]"
           min={1}
           max={100}
-          aria-label="Evidence threshold"
+          aria-label={t("settings.bots.thresholdLabel")}
           value={draft.evidenceThreshold}
           onChange={(e) => set("evidenceThreshold", Number(e.target.value))}
         />
+        <div className="mt-3 rounded-md bg-[var(--tc-active)] px-3 py-2" data-testid="bot-replay-entry">
+          <div className="text-sm font-medium">{t("settings.bots.replayTitle")}</div>
+          <p className="mt-1 text-xs text-[var(--tc-text-muted)]">
+            {t("settings.bots.replayDesc")}{" "}
+            <code className="rounded bg-[var(--tc-surface)] px-1.5 py-0.5">node ops/scripts/dev/bot-replay.mjs</code>
+          </p>
+        </div>
       </div>
 
       <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">Datacenter ASN list</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
-          Built-in cloud/hosting ASN list plus your own. Shadow-only observation (#304): recorded as
-          bot_reason/bot_score, never changes the isBot decision in this phase.
-        </p>
+        <div className="mb-1 text-sm font-medium">{t("settings.bots.datacenterTitle")}</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.datacenterDesc")}</p>
         <CheckLine checked={draft.enableDatacenterAsnList} onChange={(v) => set("enableDatacenterAsnList", v)}>
-          Enable datacenter ASN list
+          {t("settings.bots.enableDatacenterAsn")}
         </CheckLine>
-        <div className="mb-1 mt-2 text-sm">Additional datacenter ASNs (numbers only)</div>
+        <div className="mb-1 mt-2 text-sm">{t("settings.bots.additionalAsnsTitle")}</div>
         <EntryEditor
-          label="Additional datacenter ASNs"
-          placeholder="One ASN number per line"
-          inputLabel="New ASN"
-          addLabel="Add ASN"
-          removeLabel="Remove ASN"
+          label={t("settings.bots.additionalAsns")}
+          placeholder={t("settings.bots.asnPlaceholder")}
+          inputLabel={t("settings.bots.newAsn")}
+          addLabel={t("settings.bots.addAsn")}
+          removeLabel={t("settings.bots.removeAsn")}
           value={draft.customAsnList}
           onChange={(v) => set("customAsnList", v)}
         />
-        <p className="text-xs text-[var(--tc-text-muted)]">ASN is a registration number (e.g. 16509); no CIDR.</p>
+        <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.asnHint")}</p>
       </div>
 
       <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">Trusted ASN / IP exclusion</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">
-          Takes precedence over list-based rejection. Also shadow-only in this phase.
-        </p>
+        <div className="mb-1 text-sm font-medium">{t("settings.bots.trustedTitle")}</div>
+        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.trustedDesc")}</p>
         <CheckLine checked={draft.enableTrustedBotList} onChange={(v) => set("enableTrustedBotList", v)}>
-          Enable trusted ASN / IP exclusion list
+          {t("settings.bots.enableTrustedList")}
         </CheckLine>
-        <div className="mb-1 mt-2 text-sm">Trusted ASNs (numbers only)</div>
+        <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedAsnsTitle")}</div>
         <EntryEditor
-          label="Trusted ASNs"
-          placeholder="One ASN number per line"
-          inputLabel="New trusted ASN"
-          addLabel="Add ASN"
-          removeLabel="Remove ASN"
+          label={t("settings.bots.trustedAsns")}
+          placeholder={t("settings.bots.trustedAsnPlaceholder")}
+          inputLabel={t("settings.bots.newTrustedAsn")}
+          addLabel={t("settings.bots.addAsn")}
+          removeLabel={t("settings.bots.removeAsn")}
           value={draft.trustedAsnList}
           onChange={(v) => set("trustedAsnList", v)}
         />
-        <div className="mb-1 mt-2 text-sm">Trusted IPs / CIDRs</div>
+        <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedIpsTitle")}</div>
         <EntryEditor
-          label="Trusted IPs / CIDRs"
-          placeholder="One IP or CIDR per line"
-          inputLabel="New trusted IP"
-          addLabel="Add IP"
-          removeLabel="Remove IP"
+          label={t("settings.bots.trustedIpsTitle")}
+          placeholder={t("settings.bots.trustedIpPlaceholder")}
+          inputLabel={t("settings.bots.newTrustedIp")}
+          addLabel={t("settings.bots.addTrustedIp")}
+          removeLabel={t("settings.bots.removeTrustedIp")}
           value={draft.trustedIpList}
           onChange={(v) => set("trustedIpList", v)}
         />
       </div>
 
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        Consumed by the click hot path: empty-UA rule, UA signatures, IP/CIDR list and ASN/trust lists (add/remove
-        supported above). Bot evidence is recorded for shadow observation; interception is a later phase (#304).
+        {t("settings.bots.runtimeNote")}
       </p>
     </SettingsShell>
   );
