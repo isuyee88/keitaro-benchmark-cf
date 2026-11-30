@@ -83,6 +83,47 @@ test("#613：空态（无已记录变更）", async ({ page }) => {
   await expect(page.getByTestId("settings-audit-empty")).toContainText("No settings changes recorded yet");
 });
 
+test("#613：3 次受控写入按最新优先呈现（DOM 顺序 = 服务端顺序），区分首存/字段变化", async ({ page }) => {
+  const rows = [
+    {
+      id: 3,
+      actor: "admin",
+      key: "system",
+      changedAt: "2026-11-29T03:00:00.000Z",
+      firstSave: false,
+      changedFields: ["archiveRetentionDays"],
+    },
+    {
+      id: 2,
+      actor: "admin",
+      key: "main",
+      changedAt: "2026-11-29T02:00:00.000Z",
+      firstSave: false,
+      changedFields: ["currency"],
+    },
+    {
+      id: 1,
+      actor: "ops",
+      key: "main",
+      changedAt: "2026-11-29T01:00:00.000Z",
+      firstSave: true,
+      changedFields: [],
+    },
+  ];
+  await open(page, "/settings/audit", { status: 200, rows });
+  const list = page.getByTestId("settings-audit-list");
+  await expect(list).toBeVisible();
+  const items = list.locator("li");
+  await expect(items).toHaveCount(3);
+  // 最新优先：首行是 id=3（字段变化，非首存），末行是 id=1（首存，无字段差异）。
+  await expect(items.nth(0)).toContainText("archiveRetentionDays");
+  await expect(items.nth(0)).not.toContainText("First save");
+  await expect(items.nth(1)).toContainText("currency");
+  await expect(items.nth(1)).toContainText("main");
+  await expect(items.nth(2)).toContainText("First save");
+  await expect(items.nth(2)).toContainText("ops");
+});
+
 test("#613：读失败不伪装空，Retry 后恢复", async ({ page }) => {
   const stub: AuditStub = { status: 500, rows: null };
   await open(page, "/settings/audit", stub);
