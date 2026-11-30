@@ -17,11 +17,13 @@ import {
   overlayCosts,
   queryAllClickGroups,
   queryAllDimensionClicks,
+  queryTrendDimensionPage,
   readWorkbenchIds,
   readWorkbenchMetrics,
   workbenchReadError,
   workbenchWindow,
   workbenchHasMembers,
+  type TrendDimensionRow,
 } from "../lib/report-object";
 import { workbenchEntityFilter, type WorkbenchEntityName } from "../lib/entities";
 import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
@@ -147,6 +149,80 @@ report.get("/over", async (c) => {
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   }
   const until = rawUntil || undefined;
+
+  // #498 维度分组趋势：?bucket=..&dim=.. 同时存在时按「维度值 × 时间桶」出对比序列（默认 Top-10）。
+  // 与时间序列分支同源校验（since/until/过滤器/指标旗标）；dim 必须命中 DIMS 白名单。
+  const groupDim = c.req.query("dim") as Dim | undefined;
+  if (bucket && groupDim) {
+    if (!DIMS.includes(groupDim)) {
+      return c.json({ ok: false, error: `bad ?dim=, one of ${DIMS.join(",")}` }, 400);
+    }
+    const rawLimit = c.req.query("limit");
+    const limit = rawLimit ? Number(rawLimit) : 10;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      return c.json({ ok: false, error: "bad ?limit=, 1..20" }, 400);
+    }
+    const filters = parseFilters(c);
+    if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+    const campaignId = c.req.query("campaign_id");
+    if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
+      return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
+    }
+    if (campaignId && filters.campaignId && campaignId !== filters.campaignId) {
+      return c.json({ ok: false, error: "conflicting campaign filters" }, 400);
+    }
+    const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
+    const conversionTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
+    try {
+      const { rows, values } = await cachedRows<{ rows: TrendDimensionRow[]; values: string[] }>(
+        c.env.AE_STATS_CACHE,
+        await reportCacheKey("trends-dim", c.env.ENVIRONMENT, [
+          bucket,
+          groupDim,
+          since,
+          until,
+          metrics,
+          await filterCacheKey(selectedFilters),
+          limit,
+        ]),
+        CACHE_TTL.reportKv,
+        () =>
+          queryTrendDimensionPage(
+            c.env.ANALYTICS_SQL,
+            c.env.DB,
+            groupDim,
+            bucket,
+            since,
+            until,
+            metrics,
+            selectedFilters,
+            limit,
+            conversionTypes,
+            dataset,
+          ),
+      );
+      let labels: Record<string, Record<string, string>> = {};
+      const labelTable = ENTITY_DIM_TABLES[groupDim];
+      if (labelTable && c.env.DB && values.length > 0) {
+        const entityLabels = await loadEntityLabels(c.env.DB, { [labelTable]: values });
+        labels = { [groupDim]: entityLabels[labelTable] ?? {} };
+      }
+      return c.json({
+        ok: true,
+        dim: groupDim,
+        bucket,
+        since,
+        until: until ?? null,
+        metrics,
+        limit,
+        conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([groupDim], selectedFilters),
+        rows,
+        labels,
+      });
+    } catch {
+      return c.json({ ok: false, ...safeQueryError(c) }, 502);
+    }
+  }
 
   // G7b 时间序列模式：?bucket=hour|day|month|weekday，返回全局时间桶序列（dim 不参与分组，可省略）。
   // F4：metrics=1 时并行读 D1 conversions（approved），按桶合并 revenue/conversions。

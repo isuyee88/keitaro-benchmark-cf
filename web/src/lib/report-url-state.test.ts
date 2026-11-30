@@ -71,6 +71,46 @@ describe("trends query state", () => {
   });
 });
 
+// #498：维度分组状态入 URL（dim=白名单维度；缺省/非法键回落全局时序，不写 dim 参数）。
+describe("#498 trends dimension grouping URL state", () => {
+  it("parses a whitelisted dim and ignores unknown or empty values", () => {
+    expect(parseTrendsQuery(new URLSearchParams("dim=campaignId")).dim).toBe("campaignId");
+    expect(parseTrendsQuery(new URLSearchParams("dim=bogus")).dim).toBeUndefined();
+    expect(parseTrendsQuery(new URLSearchParams("dim=")).dim).toBeUndefined();
+  });
+
+  it("writes dim only when set and removes stale dim on clear", () => {
+    const withDim = trendsQueryParams(new URLSearchParams("keep=1"), {
+      segmentKey: "days",
+      filters: {},
+      dim: "sourceId",
+    });
+    expect(withDim.get("dim")).toBe("sourceId");
+    expect(withDim.get("keep")).toBe("1");
+    const cleared = trendsQueryParams(new URLSearchParams("dim=campaignId&keep=1"), {
+      segmentKey: "days",
+      filters: {},
+      dim: null,
+    });
+    expect(cleared.get("dim")).toBeNull();
+    expect(cleared.get("keep")).toBe("1");
+  });
+
+  it("round-trips dim together with filters and segment", () => {
+    const params = trendsQueryParams(new URLSearchParams(), {
+      segmentKey: "days",
+      filters: { country: "US" },
+      dim: "campaignId",
+    });
+    expect(params.get("dim")).toBe("campaignId");
+    expect(params.get("filter_country")).toBe("US");
+    const parsed = parseTrendsQuery(params);
+    expect(parsed.dim).toBe("campaignId");
+    expect(parsed.filters).toEqual({ country: "US" });
+    expect(parsed.segmentKey).toBe("days");
+  });
+});
+
 describe("create report applied state", () => {
   it("round-trips dims and filters", () => {
     const applied = { dims: ["offerId", "country"] as Array<(typeof DIMS)[number]>, filters: { os: "iOS" } };

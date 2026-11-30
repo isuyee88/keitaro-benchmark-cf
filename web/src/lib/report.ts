@@ -148,7 +148,7 @@ interface RawReport {
   rows: Array<Record<string, unknown>>;
 }
 
-function num(v: unknown): number {
+export function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 }
@@ -175,7 +175,7 @@ export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "netwo
   };
 }
 
-function buildQs(params: Record<string, string | undefined>): string {
+export function buildQs(params: Record<string, string | undefined>): string {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, v);
   return qs.toString();
