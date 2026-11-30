@@ -24,6 +24,10 @@
     },
     "issues": { "enabled": true },
   },
+  // CPU 上限（#665 M1）：M0 基线 7 天实测 cron 峰值 CPU 491ms（P99 65ms）、fetch 峰值 456ms
+  // （docs/evidence/2026-12-cf-baseline.md）。取「峰值 ×3 且不低于 30000」= 30000ms，显式锁定，
+  // 防失控循环按默认上限计费；调低前须先复测峰值。
+  "limits": { "cpu_ms": 30000 },
   // 生产入口：p.isuyee.com 为 Workers 自定义域（deploy 时自动建 DNS 记录）。
   // 注意：staging 与 prod 是同一 Worker（单 worker + ENVIRONMENT var），
   // 任何一次 deploy 都会同时影响 workers.dev 与 p.isuyee.com——发布时务必用 prod 入口。
