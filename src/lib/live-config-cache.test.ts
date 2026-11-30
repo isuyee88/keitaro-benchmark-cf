@@ -1,6 +1,7 @@
 // live-config-cache.test.ts —— #379 P1：版本化 live-config + landing HTML 边缘缓存单元测试。
 // 覆盖：memo/CacheAPI/KV 命中不触 D1、miss 回源填缓存、损坏/抛错回源、版本缺失降级、
 //     版本 bump 失效、landing 缓存、Cache API 不可用/解析失败、invalidate、TTL 可配。
+// #630：Campaign 定向失效代次化键、旧热 Cache API、迟到 loader/put、无关 memo 保留、两次保存、失败回退。
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type { Env } from "../types";
@@ -12,6 +13,7 @@ import {
   readLiveConfigVersion,
   resetLiveConfigCacheMemos,
   liveConfigCacheKey,
+  liveConfigEpochKey,
   landingHtmlCacheKey,
   liveConfigVersionKey,
   type LiveConfig,
@@ -38,7 +40,7 @@ const landing = (over: Partial<LandingHtmlValue> = {}): LandingHtmlValue => ({
 /** KV 双面：cache.* 可调用；getMock/putMock/delMock 用于断言。 */
 function memKv() {
   const store = new Map<string, string>();
-  const getMock = vi.fn(async (k: string) => store.get(k) ?? null);
+  const getMock = vi.fn(async (k: string, _o?: unknown) => store.get(k) ?? null);
   const putMock = vi.fn(async (k: string, v: string, _o?: unknown) => {
     store.set(k, v);
   });
@@ -46,8 +48,10 @@ function memKv() {
     store.delete(k);
   });
   const cache = {
-    get: (k: string) => getMock(k),
-    put: (k: string, v: string, o?: unknown) => putMock(k, v, o),
+    // 只在实际提供第二参数时转发：保持真实调用形状（未传 opts 的记录 1/2 个参数，
+    // 传了 { cacheTtl } 的记录它）——不允许夹具吞掉 opts，也不允许多余的 undefined。
+    get: (k: string, o?: unknown) => (o === undefined ? getMock(k) : getMock(k, o)),
+    put: (k: string, v: string, o?: unknown) => (o === undefined ? putMock(k, v) : putMock(k, v, o)),
     delete: (k: string) => delMock(k),
   };
   return { store, cache, getMock, putMock, delMock };
@@ -388,9 +392,10 @@ describe("Cache API L1", () => {
     expect(result).toEqual(cfg());
     expect(loader).not.toHaveBeenCalled();
     expect(t.sources).toContain("cache");
-    // 仅版本 KV 读（1 次）；未读 config KV → Cache API 短路。
-    expect(kv.getMock).toHaveBeenCalledTimes(1);
-    expect(kv.getMock).toHaveBeenCalledWith(liveConfigVersionKey);
+    // 版本 KV 1 次 + 代次 KV 1 次（#630 代次化；无代次时仍用旧键，未读 config KV）。
+    expect(kv.getMock).toHaveBeenCalledTimes(2);
+    expect(kv.getMock).toHaveBeenNthCalledWith(1, liveConfigVersionKey);
+    expect(kv.getMock).toHaveBeenNthCalledWith(2, liveConfigEpochKey("C2"), { cacheTtl: 30 });
   });
 
   it("Cache API 解析失败 → 删除条目并回源", async () => {
@@ -1065,5 +1070,292 @@ describe("#622 dependency classification: complete-empty / complete non-empty / 
     expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
     expect(versionPutCount(kv)).toBe(versionPutsBefore + 1);
     expect(kv.delMock).not.toHaveBeenCalled();
+  });
+});
+
+// #630：Campaign 路由定向失效的传播契约。
+// 机制：每个 Campaign 一个 KV 失效代次；读取把代次并入 memo/KV/Cache 键。定向失效只换受影响代次，
+// 旧代条目与迟到旧填因此不可见；无关键层级不动。跨 colo/isolate 的 KV/Cache 传播不作为本地证据。
+describe("#630 定向失效代次化键（本地契约）", () => {
+  const snap = (id: string, defaultOffer: string) =>
+    ({
+      campaign: { id: Number(id), default_offer_id: defaultOffer, default_source_id: "src-1" },
+      campaignConfig: { campaignId: id, state: "active", flowRotation: "weighted" },
+      flows: [],
+      runtimeSettings: { main: {}, bots: {}, privacy: { allowCollectingData: false } },
+      sourceAliases: {},
+    }) as unknown as LiveConfig;
+  const refs = (...campaignIds: string[]) =>
+    ({
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => ({
+            results: sql.includes("flow_offer_pool") ? [] : campaignIds.map((campaign_id) => ({ campaign_id })),
+            success: true,
+          }),
+        }),
+      }),
+    }) as unknown as Env["DB"];
+  const readAs = async (
+    env: Env,
+    campaignId: string,
+    loader: (db: unknown, id: string) => Promise<LiveConfig>,
+    cacheBase?: string,
+  ) => {
+    const t = tracked();
+    const value = await readLiveClickConfigCached(env, campaignId, "replica", loader as never, t.onSource, cacheBase);
+    const campaign = (value as { campaign?: { default_offer_id?: string | null } } | null)?.campaign;
+    return { source: t.sources.at(-1), defaultOfferId: campaign?.default_offer_id ?? null };
+  };
+  const epochOf = (kv: MemKv, campaignId: string) => (kv.store.get(liveConfigEpochKey(campaignId)) ?? "").trim();
+  const currentKvKey = (kv: MemKv, campaignId: string) =>
+    `livecfg:v2:v1:${epochOf(kv, campaignId)}:${campaignId}`;
+
+  it("定向失效后受影响 Campaign 立即新值（旧热 Cache API 不再命中）；无关键保留 memo，版本不 bump", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    const { api } = fakeCaches();
+    await seedVersion(kv, "v1");
+    const targets = new Map([["A", "11"], ["C", "33"]]);
+    const loader = (id: string) => async () => snap(id, targets.get(id)!);
+    expect(await readAs(env, "A", loader("A"))).toEqual({ source: "d1", defaultOfferId: "11" });
+    expect(await readAs(env, "C", loader("C"))).toEqual({ source: "d1", defaultOfferId: "33" });
+    targets.set("A", "22");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    const apiMatchBefore = api.match.mock.calls.length;
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(epochOf(kv, "A")).toMatch(/^[0-9a-f-]{20,}$/);
+    const affected = await readAs(env, "A", loader("A"));
+    const unrelated = await readAs(env, "C", loader("C"));
+    expect(affected).toEqual({ source: "d1", defaultOfferId: "22" });
+    expect(unrelated).toEqual({ source: "memo", defaultOfferId: "33" });
+    // C 的旧键仍在；版本未 bump；新读只使用代次化 URL（旧 URL 不再被 match）。
+    expect(kv.store.has(liveConfigCacheKey("v1", "C"))).toBe(true);
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+    const newMatches = api.match.mock.calls.slice(apiMatchBefore).map(([u]) => String(u));
+    expect(newMatches.some((u) => u.includes(`/v2/v1/${epochOf(kv, "A")}/A`))).toBe(true);
+    expect(newMatches.some((u) => u.endsWith("/v2/v1/A"))).toBe(false);
+  });
+
+  it("迟到旧 loader 回填后新请求不回退；当前代 KV 保持新值", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const blocked = new Promise<void>((r) => (started = r));
+    let calls = 0;
+    const loader = (id: string) => async () => {
+      calls += 1;
+      if (calls === 1) {
+        started();
+        await gate;
+        return snap(id, "11");
+      }
+      return snap(id, "22");
+    };
+    const old = readAs(env, "A", loader("A"));
+    await blocked;
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    const fresh = await readAs(env, "A", loader("A"));
+    expect(fresh).toEqual({ source: "d1", defaultOfferId: "22" });
+    expect(JSON.parse(kv.store.get(currentKvKey(kv, "A")) ?? "null").campaign.default_offer_id).toBe("22");
+    release();
+    await old; // 旧请求自身可返回旧值；其回填必须只落旧代键
+    const after = await readAs(env, "A", loader("A"));
+    expect(after).toEqual({ source: "memo", defaultOfferId: "22" });
+    expect(JSON.parse(kv.store.get(currentKvKey(kv, "A")) ?? "null").campaign.default_offer_id).toBe("22");
+  });
+
+  it("定向失效不清无关 memo：C 仍 memo 命中且无 KV 读", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    await seedVersion(kv, "v1");
+    const loader = (id: string) => async () => snap(id, "33");
+    await readAs(env, "A", loader("A"));
+    await readAs(env, "C", loader("C"));
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    kv.getMock.mockClear();
+    const c = await readAs(env, "C", loader("C"));
+    expect(c).toEqual({ source: "memo", defaultOfferId: "33" });
+    expect(kv.getMock).not.toHaveBeenCalled();
+  });
+
+  it("两次连续保存：中间迟到旧读不复活，终值为第二次保存值", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    const targets = new Map([["A", "11"]]);
+    const loader = (id: string) => async () => snap(id, targets.get(id)!);
+    await readAs(env, "A", loader("A"));
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    targets.set("A", "22");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(await readAs(env, "A", loader("A"))).toEqual({ source: "d1", defaultOfferId: "22" });
+    targets.set("A", "33");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(await readAs(env, "A", loader("A"))).toEqual({ source: "d1", defaultOfferId: "33" });
+  });
+
+  it("代次写失败 → 保守全局 bump（不回退静默旧值）", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    await readAs(env, "A", async (_db, id) => snap(id, "11"));
+    const originalPut = kv.cache.put!;
+    kv.cache.put = async (k: string, v: string, o?: unknown) => {
+      if (k === liveConfigEpochKey("A")) throw new Error("epoch kv down");
+      return originalPut(k, v, o);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { invalidateConfigForEntity } = await import("./live-config-cache");
+      await invalidateConfigForEntity(env, "offers", "7");
+    } finally {
+      warn.mockRestore();
+      kv.cache.put = originalPut;
+    }
+    expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1"); // 全局回退
+    expect(await readAs(env, "A", async (_db, id) => snap(id, "22"))).toEqual({ source: "d1", defaultOfferId: "22" });
+  });
+
+  it("代次读失败 → 回源 D1 且不写缓存（不用空代次冒充）", async () => {
+    const { kv, env } = makeEnv();
+    await seedVersion(kv, "v1");
+    kv.putMock.mockClear();
+    const originalGet = kv.cache.get!;
+    kv.cache.get = async (k: string) => {
+      if (k === liveConfigEpochKey("A")) throw new Error("epoch kv down");
+      return originalGet(k);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await readAs(env, "A", async (_db, id) => snap(id, "22"))).toEqual({ source: "d1", defaultOfferId: "22" });
+    } finally {
+      warn.mockRestore();
+      kv.cache.get = originalGet;
+    }
+    expect(kv.putMock).not.toHaveBeenCalled();
+  });
+
+  it("允许 origin 与无 origin：代次轮换后旧 URL 不命中", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    await seedVersion(kv, "v1");
+    const { api, store } = fakeCaches();
+    const targets = new Map([["A", "11"]]);
+    const loader = async (_db: unknown, id: string) => snap(id, targets.get(id)!);
+    await readAs(env, "A", loader as never);
+    const urls = api.put.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.startsWith("https://livecfg.internal/__livecfg/v2/v1/"))).toBe(true);
+    // 真实轮换：保存 → 新代次；独立 isolate（清 memo/Cache）用另一个允许 origin 读取，必须命中新键而非旧热值。
+    targets.set("A", "22");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    expect(epochOf(kv, "A")).not.toBe("");
+    store.clear();
+    resetLiveConfigCacheMemos();
+    kv.store.delete(liveConfigCacheKey("v1", "A"));
+    const afterOrigin = await readAs(env, "A", loader as never, "https://allowed.invalid");
+    expect(afterOrigin).toEqual({ source: "d1", defaultOfferId: "22" });
+    const withOrigin = api.put.mock.calls.map(([u]) => String(u));
+    expect(withOrigin.some((u) => u.startsWith(`https://allowed.invalid/__livecfg/v2/v1/${epochOf(kv, "A")}/`))).toBe(true);
+  });
+
+  it("#630-B1 旧代次读取暂停后保存：回包不得回写旧代次/旧 memo，后续读保持新值", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const blocked = new Promise<void>((r) => (started = r));
+    const originalGet = kv.cache.get!;
+    let paused = false;
+    kv.cache.get = async (k: string, o?: unknown) => {
+      if (k === liveConfigEpochKey("A") && !paused) {
+        paused = true;
+        const oldValue = kv.store.get(k) ?? null; // 保存前快照：旧负查
+        started();
+        await gate;
+        return oldValue; // 迟到的旧回包
+      }
+      return originalGet(k, o);
+    };
+    const targets = new Map([["A", "11"]]);
+    const loader = (id: string) => async () => snap(id, targets.get(id)!);
+    const oldRead = readAs(env, "A", loader("A"));
+    await blocked;
+    targets.set("A", "22");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "offers", "7");
+    const fresh = await readAs(env, "A", loader("A"));
+    expect(fresh).toEqual({ source: "d1", defaultOfferId: "22" });
+    release();
+    await oldRead; // 旧请求本身可以旧；其回包不得成为后续可见状态
+    kv.cache.get = originalGet;
+    const after = await readAs(env, "A", loader("A"));
+    expect(after.defaultOfferId).toBe("22");
+    expect(JSON.parse(kv.store.get(currentKvKey(kv, "A")) ?? "null").campaign.default_offer_id).toBe("22");
+  });
+
+  it("#630-B2 KV 边缘旧负查 + 无本地延寿：31s 读到新代次（本地只保留 KV 自身窗口）", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A") });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    let nowMs = 100_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const originalGet = kv.cache.get!;
+    let edgeValue: string | null = null;
+    let edgeUntil = -1;
+    kv.cache.get = async (k: string, o?: unknown) => {
+      if (k !== liveConfigEpochKey("A")) return originalGet(k, o);
+      if (nowMs < edgeUntil) return edgeValue; // KV 边缘仍返回旧负查（保存前已缓存）
+      edgeValue = kv.store.get(k) ?? null;
+      edgeUntil = nowMs + 30_000; // KV cacheTtl 最小 30s
+      return edgeValue;
+    };
+    const loader = async () => snap("A", "11");
+    try {
+      expect(await readAs(env, "A", loader as never)).toEqual({ source: "d1", defaultOfferId: "11" });
+      const { invalidateConfigForEntity } = await import("./live-config-cache");
+      await invalidateConfigForEntity(env, "offers", "7"); // 保存：写新 token
+      nowMs = 100_000 + 29_999; // 保存后 29.999s：新 isolate 读到边缘旧负查
+      resetLiveConfigCacheMemos();
+      const stale = await readAs(env, "A", async () => snap("A", "22"));
+      expect(stale.defaultOfferId).toBe("11"); // KV 自身窗口内仍可能旧（不本地叠加延寿）
+      nowMs = 100_000 + 31_000; // 边缘 30s 到期后：读新代次
+      resetLiveConfigCacheMemos();
+      const fresh = await readAs(env, "A", async () => snap("A", "22"));
+      expect(fresh).toEqual({ source: "d1", defaultOfferId: "22" });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("#630-B3 最大允许 config TTL + 迟到填充 + 持久标记：标记不因到期回退旧键", async () => {
+    const { kv, env } = makeEnv({ DB: refs("A"), CLICK_CONFIG_CACHE_TTL: 86400 });
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    let nowMs = 200_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    try {
+      const loader = async (_db: unknown, id: string) => snap(id, "11");
+      await readAs(env, "A", loader as never);
+      const { invalidateConfigForEntity } = await import("./live-config-cache");
+      await invalidateConfigForEntity(env, "offers", "7");
+      // 旧 isolate 迟到填充：保存后仍向旧(无 token)键写 11，config TTL 用合法最大值 86400s。
+      await kv.cache.put(liveConfigCacheKey("v1", "A"), JSON.stringify(snap("A", "11")), { expirationTtl: 86400 });
+      nowMs = 200_000 + 86_400_001; // 超过历史上任何固定标记 TTL / config TTL
+      resetLiveConfigCacheMemos();
+      const read = await readAs(env, "A", async () => snap("A", "22"));
+      expect(read).toEqual({ source: "d1", defaultOfferId: "22" });
+      // 标记是持久写入（无 expirationTtl），因此不会到期回退到尚存的旧键。
+      const epochPut = kv.putMock.mock.calls.find(([k]) => String(k) === liveConfigEpochKey("A"));
+      expect(epochPut).toHaveLength(2);
+      expect(kv.store.has(liveConfigEpochKey("A"))).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
