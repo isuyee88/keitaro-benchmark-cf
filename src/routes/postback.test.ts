@@ -26,6 +26,8 @@ function makeDb(
   runResults: Array<{ meta: { changes: number } }>,
   firstRow: { conversion_type: string | null } | null = null,
   offerRow: Record<string, unknown> | null = null,
+  fallbackRow: Record<string, unknown> | null = null,
+  fallbackFails = false,
 ) {
   const calls: string[][] = [];
   let currentStatus: string | null = firstRow?.conversion_type ?? null;
@@ -50,9 +52,14 @@ function makeDb(
             },
             // #49：流转校验用 SELECT ... first()；SELECT 不计入 calls（不影响既有 INSERT 断言）。
             // #290：offer 结算策略行（SELECT ... FROM offers）按 fixture 返回，缺省 null（现行为）。
+            // #545：过期归因的 D1 兜底读（conversion_attribution）按 fixture 返回。
             first: async () => {
               if (sql.includes("SELECT conversion_type")) return firstRow;
               if (sql.includes("FROM offers")) return offerRow;
+              if (sql.includes("FROM conversion_attribution a")) {
+                if (fallbackFails) throw new Error("fallback read failure");
+                return fallbackRow;
+              }
               return null;
             },
           };
@@ -881,11 +888,11 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
+    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
     expect((env.DB as any).__calls).toEqual([]);
   });
 
-  it("rejects an expired attribution record without writing", async () => {
+  it("#545 rejects an expired attribution record as an explicit missing context without writing", async () => {
     const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
     const env = envOver({ CLICK_CONTEXT_DO: attributionDo({ status: "expired" }) });
     const res = await postBody(
@@ -893,6 +900,74 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "attribution_context_expired" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("#545 attributes through the D1 fallback when the DO record expired but the click already converted", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        null,
+        {
+          campaignId: "d1-camp",
+          offerId: "d1-offer",
+          flowId: "d1-flow",
+          landingId: "d1-landing",
+          sourceId: "d1-source",
+          clickAt: new Date(Date.now() - 86_400_000).toISOString(), // 1 天前：窗口内
+        },
+      ),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-fallback", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      meta: { clickId, conversionId: "c-fallback", campaignId: "d1-camp", changes: 1 },
+    });
+    // 兜底读取确实发生（SELECT ... FROM conversion_attribution a ... 不计入 __calls，从落库断言成败）。
+    expect((env.DB as any).__calls.some((call: string[]) => call[0].includes("INSERT INTO conversions"))).toBe(true);
+  });
+
+  it("#545 rejects a D1-fallback click whose first conversion predates the configured window", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb([], null, null, {
+        campaignId: "d1-camp",
+        offerId: "d1-offer",
+        flowId: "",
+        landingId: "",
+        sourceId: "",
+        clickAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), // 8 天前：窗口外
+      }),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-window", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("#545 returns 503 when the D1 fallback read itself fails", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb([], null, null, null, true),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-outage", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: "attribution storage unavailable" });
     expect((env.DB as any).__calls).toEqual([]);
   });
 
