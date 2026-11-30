@@ -9,19 +9,25 @@
   "observability": {
     "enabled": true,
     "redact_query_string": true,
+    // 成本（#665 M1）：点击明细已写 AE，日志只需代表性样本。错误/慢请求的 console 行由 request-log.ts
+    // 只在 status>=400 或 >=1s 时输出；上线后按计划核验 Workers Issues 是否受采样影响（不足则提到 0.2）。
     "logs": {
       "enabled": true,
       "invocation_logs": true,
-      "head_sampling_rate": 1,
+      "head_sampling_rate": 0.05,
       "persist": true,
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 0.1,
+      "head_sampling_rate": 0.01,
       "persist": true,
     },
     "issues": { "enabled": true },
   },
+  // CPU 上限（#665 M1）：M0 基线 7 天实测 cron 峰值 CPU 491ms（P99 65ms）、fetch 峰值 456ms
+  // （docs/evidence/2026-12-cf-baseline.md）。取「峰值 ×3 且不低于 30000」= 30000ms，显式锁定，
+  // 防失控循环按默认上限计费；调低前须先复测峰值。
+  "limits": { "cpu_ms": 30000 },
   // 生产入口：p.isuyee.com 为 Workers 自定义域（deploy 时自动建 DNS 记录）。
   // 注意：staging 与 prod 是同一 Worker（单 worker + ENVIRONMENT var），
   // 任何一次 deploy 都会同时影响 workers.dev 与 p.isuyee.com——发布时务必用 prod 入口。
@@ -38,14 +44,26 @@
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
   // not_found_handling=SPA：未命中静态资产的深链返回 index.html，供 React Router 接管。
-  // run_worker_first: true —— 所有请求先过 Worker。原因：Host 策略（admin_dashboard gate /
-  // catch_not_found / robots / noindex / https）必须能看见真实入口；若只在部分路径 worker-first，
-  // 其余路径由资产层直接响应，策略就是死代码（2026-11-16 QA 发现的真实缺陷）。
-  // Worker 兜底用 env.ASSETS.fetch 显式服务静态资产与 SPA fallback，见 src/app.ts notFound。
+  // run_worker_first（数组）—— 除 isAssetPath 白名单外，所有请求先过 Worker。原因：Host 策略（admin_dashboard
+  // gate / catch_not_found / robots / noindex / https）必须能看见真实入口；若把 SPA 外壳也交给资产层直出，
+  // 策略就是死代码（2026-11-16 QA 发现的真实缺陷）。白名单（/assets/* 与 favicon/manifest）在中间件里本就
+  // 无条件放行，绕过 Worker 后免费且不改访问控制；列表须与 src/lib/host-policy.ts 的 ASSET_BYPASS_PATTERNS
+  // 一致（src/lib/assets-routing-config.test.ts 守卫）。
+  // Worker 兜底用 env.ASSETS.fetch 显式服务 SPA fallback，见 src/app.ts notFound。
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": true,
-    // Worker 通过 env.ASSETS 显式服务资产与 SPA fallback —— run_worker_first=true 时必须声明 binding。
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/favicon.ico",
+      "!/favicon.svg",
+      "!/favicon-16x16.png",
+      "!/favicon-32x32.png",
+      "!/apple-touch-icon.png",
+      "!/site.webmanifest",
+      "!/manifest.webmanifest",
+    ],
+    // Worker 通过 env.ASSETS 显式服务 SPA fallback —— run_worker_first 命中时必须声明 binding。
     "binding": "ASSETS",
   },
   "d1_databases": [
@@ -89,7 +107,6 @@
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
-    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" },
     { "binding": "IP_DB_CACHE", "id": "6be399cf7b0944ce9304b74a346cf64c" },
   ],
   // 4.x 限流：只挂写/敏感端点 /api/postback。值为 baseline 占位（超高护栏防失控循环），
@@ -154,7 +171,6 @@
     "kv_namespaces": [
       { "binding": "DOMAIN_CONFIG_CACHE", "id": "972ab29ad0e2450d9c5ce83b7758a02e" },
       { "binding": "LANDING_PAGE_CACHE", "id": "47f0f096d0ac4b0081c8db5c0f188305" },
-      { "binding": "AE_STATS_CACHE", "id": "0837dbb4140747eba483bcc07439eaf6" },
       { "binding": "IP_DB_CACHE", "id": "3eeb6a2357934b84b3e9bb6ab168db63" },
     ],
     "analytics_engine_datasets": [

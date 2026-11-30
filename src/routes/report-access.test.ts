@@ -1,8 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi, afterEach } from "vitest";
 
 import { app } from "../app";
 import { JWT_TTL_SECONDS, signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 const since = "2026-11-01T00:00:00Z";
@@ -58,7 +64,7 @@ describe("#230 report access boundary", () => {
             ADMIN_JWT_SECRET: SECRET,
             ANALYTICS_SQL: { query },
             DB: { prepare },
-            AE_STATS_CACHE: { get },
+            ...withEdgeCache({ get }),
             DOMAIN_CONFIG_CACHE: { get: settingsGet },
           } as any,
         );
@@ -88,12 +94,12 @@ describe("#230 report access boundary", () => {
         ADMIN_JWT_SECRET: SECRET,
         ANALYTICS_SQL: { query },
         DB: database,
-        AE_STATS_CACHE: {
+        ...withEdgeCache({
           get,
           put: vi.fn(async (key: string, value: string) => {
             entries.set(key, value);
           }),
-        },
+        }),
         DOMAIN_CONFIG_CACHE: { get: vi.fn().mockResolvedValue(null) },
       } as any;
       const request = { headers: { authorization: `Bearer ${token}` } };
@@ -154,7 +160,7 @@ describe("#230 report access boundary", () => {
         ADMIN_JWT_SECRET: SECRET,
         ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) },
         DB: database,
-        AE_STATS_CACHE: { get, put },
+        ...withEdgeCache({ get, put }),
       } as any);
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");

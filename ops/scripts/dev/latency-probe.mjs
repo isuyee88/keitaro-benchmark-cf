@@ -4,7 +4,12 @@
 // return 302 to the given origin/path and client P95 must be <300 ms.
 // Exit: 0 diagnostic or acceptance pass, 1 failed, 2 invalid arguments.
 
-import { STRICT_P95_MS, strictProbePasses } from "./latency-probe-evidence.mjs";
+import {
+  MIN_ACCEPTANCE_SAMPLES,
+  STRICT_P95_MS,
+  sampleTemperature,
+  strictProbePasses,
+} from "./latency-probe-evidence.mjs";
 
 const rawUrl = process.argv[2];
 const n = Number(process.argv[3] ?? 20);
@@ -102,6 +107,7 @@ const workerSamples = [];
 const statusCounts = {};
 const failures = { http_status: 0, timeout: 0, network_error: 0 };
 const bySource = { memo: [], cache: [], kv: [], d1: [], unknown: [] };
+const byTemperature = { hot: [], cold: [], unknown: [] };
 let wrongDestination = 0;
 for (let i = 0; i < n; i++) {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -124,6 +130,7 @@ for (let i = 0; i < n; i++) {
     ttfbSamples.push(ttfb);
     const timing = headers.get("server-timing");
     if (expected) bySource[configSource(timing)].push(ttfb);
+    byTemperature[sampleTemperature(timing)].push(ttfb);
     const duration = workerDuration(timing);
     if (duration !== null) workerSamples.push(duration);
   } else {
@@ -149,7 +156,12 @@ console.log(
       ...client,
       ...(expected
         ? {
-            acceptance: { passed, p95_below_ms: STRICT_P95_MS, wrong_destination: wrongDestination },
+            acceptance: {
+              passed,
+              p95_below_ms: STRICT_P95_MS,
+              min_samples: MIN_ACCEPTANCE_SAMPLES,
+              wrong_destination: wrongDestination,
+            },
             by_config_source: Object.fromEntries(
               Object.entries(bySource).map(([source, samples]) => [
                 source,
@@ -158,6 +170,11 @@ console.log(
             ),
           }
         : {}),
+      by_temperature: {
+        hot: { n: byTemperature.hot.length, ...summarize(byTemperature.hot) },
+        cold: { n: byTemperature.cold.length, ...summarize(byTemperature.cold) },
+        unknown: byTemperature.unknown.length,
+      },
       worker_ms: {
         n: workerSamples.length,
         missing: ttfbSamples.length - workerSamples.length,
