@@ -29,8 +29,9 @@ import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlow
 import { writeFlow } from "../lib/flow-drafts";
 import { listFlowCampaigns } from "../lib/campaign-flows";
 import { readOfferCapacities, readOfferCapacity } from "../lib/offer-capacity";
-import { readDomainCampaignCounts, readLandingOfferCounts } from "../lib/entities";
+import { readDomainCampaignCounts, readCampaignFlowCounts, readLandingOfferCounts } from "../lib/entities";
 import { withFlowMembership } from "../lib/flow-visibility";
+import { mayReadAdminObject } from "../lib/auth";
 import { removeLandingConfig, syncLandingConfig } from "../lib/landing-config";
 import { checkDomain, writeDomainCheck } from "../lib/domain-check";
 import {
@@ -169,6 +170,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const includeCapacity = c.req.query("include_capacity");
     if (includeCapacity !== undefined && (name !== "offers" || !["0", "1"].includes(includeCapacity)))
       return c.json({ ok: false, status: 400, error: "bad ?include_capacity=, 0|1 (Offers only)" }, 400);
+    // #486：仅 Campaigns 工作台实际显示 Flows 列时才携带；投影读取另受 Flows 读取权限复核。
+    const rawIncludeFlowCounts = c.req.query("include_flow_counts");
+    if (rawIncludeFlowCounts !== undefined && (name !== "campaigns" || !["0", "1"].includes(rawIncludeFlowCounts)))
+      return c.json({ ok: false, status: 400, error: "bad ?include_flow_counts=, 0|1 (Campaigns only)" }, 400);
+    const includeFlowCounts = rawIncludeFlowCounts === "1";
     // 写后新鲜读：fresh=1 强制主库，避免副本延迟看不到自己的写入。
     const rawFresh = c.req.query("fresh");
     if (rawFresh !== undefined && !["0", "1"].includes(rawFresh))
@@ -294,6 +300,27 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         // #620：关联查询失败≠真实 0——省略数字字段并显式标记，前端据此显示“不可用”而非误导性的 0。
         for (const row of payloadRows) row["campaigns_count_status"] = "unavailable";
+      }
+    }
+    if (name === "campaigns" && payloadRows.length > 0 && includeFlowCounts) {
+      // #486：投影随 Campaigns 列表返回前复核 Flows 读取权——未授权不得触发计数 DB 读取或得到数值。
+      // 状态三态可区分：正常给出数字（含真实 0）；查询失败 unavailable；无权限 denied（不写数字）。
+      if (!mayReadAdminObject(c, "flows")) {
+        for (const row of payloadRows) row["flow_count_status"] = "denied";
+      } else {
+        try {
+          const counts = await readCampaignFlowCounts(db, rows);
+          // #620 同语义：计数成功才写数字（含真实 0）；读取器缺某页行/非法值时不对该行补 0，
+          // 而是标 unavailable——成功返回值里没有该行 = 未知，与真实 0 可区分。
+          for (const row of payloadRows) {
+            const value = counts.get(String(row["id"]).trim());
+            if (value === undefined) row["flow_count_status"] = "unavailable";
+            else row["flow_count"] = value;
+          }
+        } catch {
+          // 关联查询失败≠真实 0（也非无权限）——省略数字字段并显式标记，前端据此显示“不可用”而非误导性的 0。
+          for (const row of payloadRows) row["flow_count_status"] = "unavailable";
+        }
       }
     }
     return c.json({

@@ -30,6 +30,11 @@ const GROUPS = [
   { id: "1", name: "Group A" },
   { id: "2", name: "Group B" },
 ];
+// #486：Campaigns 列表随行投影的 flow_count（服务端权威；目录读取已移除）。
+const FLOW_PROJECTION = new Map([
+  ["1", 1],
+  ["2", 300],
+]);
 
 async function mockApi(page: Page) {
   const listRequests: URL[] = [];
@@ -48,7 +53,9 @@ async function mockApi(page: Page) {
   await page.route("**/api/health", (route) =>
     route.fulfill({ json: { ok: true, status: "ok", environment: "test", db: "ok", version: "test" } }),
   );
-  await page.route("**/api/admin/auth/me**", (route) => route.fulfill({ json: { ok: true, sub: "admin" } }));
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } }),
+  );
 
   await page.route("**/api/admin/sources?**", (route) =>
     route.fulfill({ json: { ok: true, rows: SOURCES, total: SOURCES.length } }),
@@ -119,8 +126,15 @@ async function mockApi(page: Page) {
         (!group || row.group_name === group) &&
         (!source || row.default_source_id === source),
     );
+    const pageRows = filtered.slice(offset, offset + limit);
+    if (url.searchParams.get("include_flow_counts") === "1") {
+      for (const row of pageRows) {
+        // 真实 0 也随成功查询下发；本 fixture 只给部分行配计数。
+        (row as Row & { flow_count?: number }).flow_count = FLOW_PROJECTION.get(String(row.id)) ?? 0;
+      }
+    }
     return route.fulfill({
-      json: { ok: true, total: filtered.length, rows: filtered.slice(offset, offset + limit) },
+      json: { ok: true, total: filtered.length, rows: pageRows },
     });
   });
 
@@ -567,31 +581,27 @@ test.describe("campaigns page option catalogs", () => {
     await expect.poll(() => new URL(page.url()).searchParams.get("source")).toBe("300");
   });
 
-  test("flows column counts flows beyond the first 250", async ({ page }) => {
+  test("flows column shows per-page server projection counts; hidden column issues zero directory/projection reads", async ({
+    page,
+  }) => {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);
-    // Campaign membership comes from the server-derived `campaign_ids` (campaign_flows associations).
-    // `campaign_id` is only a mirror naming one of them, so a shared Flow must still count under both.
-    const flows = [
-      { id: "f1", campaign_id: "1", campaign_ids: ["1", "2"], name: "Flow 1" },
-      ...Array.from({ length: 299 }, (_, index) => ({
-        id: `f${index + 2}`,
-        campaign_id: "2",
-        campaign_ids: ["2"],
-        name: `Flow ${index + 2}`,
-      })),
-    ];
-    await page.route("**/api/admin/flows?**", (route) => {
-      const url = new URL(route.request().url());
-      const offset = Number(url.searchParams.get("offset") ?? 0);
-      const limit = Number(url.searchParams.get("limit") ?? 250);
-      return route.fulfill({ json: { ok: true, total: flows.length, rows: flows.slice(offset, offset + limit) } });
+    const flowsReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/admin/flows") flowsReads.push(request.url());
     });
     await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
+    // 隐藏 Flows 列：零全目录读取（旧实现会 GET /api/admin/flows 上限 10_000 行）。
+    expect(flowsReads).toEqual([]);
     await page.getByTestId("campaigns-columns").click();
     await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    // 显示后只读当前页投影计数（flow_count 随列表返回），仍无目录读取。
     await expect(page.getByTestId("flows-1")).toHaveText("1");
     await expect(page.getByTestId("flows-2")).toHaveText("300");
+    await expect(page.getByTestId("flows-3")).toHaveText("0"); // 真实 0 来自成功查询
+    expect(flowsReads).toEqual([]);
   });
 });
 
@@ -642,5 +652,439 @@ test.describe("campaigns route cutover", () => {
     await page.goto("/campaigns?ui=legacy");
     await expect(page.getByTestId("entity-table")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
+  });
+});
+
+test.describe("campaigns workbench #486/#538", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+  });
+
+  test("#486 projection follows the current page (limit/offset carry include_flow_counts)", async ({ page }) => {
+    const reads: Array<{ offset: number; include: boolean }> = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname !== "/api/admin/campaigns") return;
+      reads.push({
+        offset: Number(url.searchParams.get("offset") ?? 0),
+        include: url.searchParams.get("include_flow_counts") === "1",
+      });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    await expect(page.getByTestId("flows-1")).toHaveText("1");
+    await page.getByTestId("campaigns-pagination").getByRole("button", { name: "2", exact: true }).click();
+    await expect(page.getByTestId("campaigns-table")).toContainText("Campaign 26");
+    await expect.poll(() => reads.some((read) => read.offset === 25 && read.include)).toBe(true);
+  });
+
+  test("#486 count failure is distinguishable from a real zero and recovers via Refresh", async ({ page }) => {
+    let unavailable = true;
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (url.searchParams.get("include_flow_counts") !== "1") {
+        return route.fulfill({ json: { ok: true, total: ROWS.length, rows: ROWS.slice(offset, offset + limit) } });
+      }
+      const rows = ROWS.slice(offset, offset + limit).map((row) =>
+        row.id === "1"
+          ? { ...row, ...(unavailable ? { flow_count_status: "unavailable" } : { flow_count: 5 }) }
+          : { ...row, flow_count: Number(row.id) },
+      );
+      return route.fulfill({ json: { ok: true, total: ROWS.length, rows } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    await expect(page.getByTestId("campaigns-count-unavailable-1")).toHaveText("Count unavailable");
+    await expect(page.getByTestId("flows-2")).toHaveText("2"); // 其余行数值不受影响
+    unavailable = false;
+    await page.getByTestId("campaigns-refresh").click();
+    await expect(page.getByTestId("campaigns-count-unavailable-1")).toHaveCount(0);
+    await expect(page.getByTestId("flows-1")).toHaveText("5");
+  });
+
+  test("#486 denied (no Flows read permission) stays a distinct state", async ({ page }) => {
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (url.searchParams.get("include_flow_counts") !== "1") {
+        return route.fulfill({ json: { ok: true, total: ROWS.length, rows: ROWS.slice(offset, offset + limit) } });
+      }
+      const rows = ROWS.slice(offset, offset + limit).map((row) =>
+        row.id === "1" ? { ...row, flow_count_status: "denied" } : { ...row, flow_count: Number(row.id) },
+      );
+      return route.fulfill({ json: { ok: true, total: ROWS.length, rows } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    await expect(page.getByTestId("campaigns-count-denied-1")).toHaveText("Flows access required");
+    await expect(page.getByTestId("flows-2")).toHaveText("2");
+  });
+
+  test("#538 same-scope page changes keep the selection", async ({ page }) => {
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+    await page.getByTestId("campaigns-pagination").getByRole("button", { name: "2", exact: true }).click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+    await page.getByTestId("campaigns-pagination").getByRole("button", { name: "1", exact: true }).click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+  });
+
+  test("#538 keyboard completes select-all of the matching set without duplicates", async ({ page }) => {
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("campaigns-bulk-select-all").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("60 selected");
+  });
+
+  test("#538 a late select-all response never refills the selection after the filter changes", async ({ page }) => {
+    const { bulkBodies } = await mockApi(page);
+    const ids = Array.from({ length: 300 }, (_, index) => String(index + 1));
+    const row = (id: string) => ({ id, name: `Campaign ${id}`, state: "active", created_at: "" });
+    let gateSecondPage = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let secondPageSeen!: () => void;
+    const sawSecond = new Promise<void>((resolve) => (secondPageSeen = resolve));
+    await page.route("**/api/admin/campaigns?**", async (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const q = url.searchParams.get("q") ?? "";
+      if (url.searchParams.get("include_flow_counts") === "1" || q) {
+        return route.fulfill({ json: { ok: true, total: ids.length, rows: [], limit, offset } });
+      }
+      if (gateSecondPage && offset === 250) {
+        secondPageSeen();
+        await gate;
+      }
+      return route.fulfill({
+        json: { ok: true, total: ids.length, rows: ids.slice(offset, offset + limit).map(row), limit, offset },
+      });
+    });
+    await page.route("**/api/admin/campaigns/bulk-group", (route) => {
+      const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+      bulkBodies.push(body.ids ?? []);
+      return route.fulfill({ json: { ok: true, updated: body.ids?.length ?? 0, failed: [] } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    gateSecondPage = true;
+    await page.getByTestId("campaigns-bulk-select-all").click();
+    await sawSecond; // select-all 的第二页请求已被闸住
+    await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
+    await page.getByRole("option", { name: "active", exact: true }).click();
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+    release();
+    // 旧响应到达后不得回填选择，也不得产生任何 PATCH。
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+    await expect.poll(() => bulkBodies.length).toBe(0);
+  });
+
+  test("#538 confirmed failures keep masked reasons and retry only the failed ids", async ({ page }) => {
+    const { bulkBodies } = await mockApi(page);
+    await page.route("**/api/admin/campaigns/bulk-group", (route) => {
+      const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+      bulkBodies.push(body.ids ?? []);
+      const failed = (body.ids ?? []).filter((id) => id === "2");
+      return route.fulfill({
+        json: {
+          ok: true,
+          updated: (body.ids?.length ?? 0) - failed.length,
+          failed: failed.map((id) => ({ id, reason: "not found" })),
+        },
+      });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(0).check();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("campaigns-bulk-assign").click();
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Assigned 1 of 2");
+    await expect(page.getByTestId("campaigns-bulk-failed-details")).toContainText("2 (not found)");
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected"); // 只保留已确认失败
+    // 重试只发失败 ID，已成功的不重复提交。
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("campaigns-bulk-assign").click();
+    await expect.poll(() => bulkBodies.length).toBe(2);
+    expect(bulkBodies[0]).toEqual(["1", "2"]);
+    expect(bulkBodies[1]).toEqual(["2"]);
+  });
+
+  test("#538 interrupted bulk separates unknown from untried, never auto-resends, and reconciles read-only", async ({
+    page,
+  }) => {
+    const { bulkBodies } = await mockApi(page);
+    const ids = Array.from({ length: 300 }, (_, index) => String(index + 1));
+    const row = (id: string) => ({ id, name: `Campaign ${id}`, state: "active", created_at: "" });
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (url.searchParams.get("include_flow_counts") === "1" || url.searchParams.get("q")) {
+        return route.fulfill({ json: { ok: true, total: ids.length, rows: [], limit, offset } });
+      }
+      return route.fulfill({
+        json: { ok: true, total: ids.length, rows: ids.slice(offset, offset + limit).map(row), limit, offset },
+      });
+    });
+    let chunks = 0;
+    await page.route("**/api/admin/campaigns/*", (route) => {
+      // 对账读取：返回“已在目标组”的实际归属。
+      const id = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+      return route.fulfill({ json: { ok: true, row: { id, name: `Campaign ${id}`, group_name: "Group A" } } });
+    });
+    await page.route("**/api/admin/campaigns/bulk-group", (route) => {
+      const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+      const idsChunk = body.ids ?? [];
+      chunks += 1;
+      bulkBodies.push(idsChunk);
+      if (chunks === 2) return route.fulfill({ status: 502, json: { ok: false, error: "connection reset" } });
+      // 第一片：1 个已确认失败（保留在选项中验证重试不重复），其余成功。
+      const failed = idsChunk.length ? [{ id: idsChunk[0], reason: "update failed" }] : [];
+      return route.fulfill({ json: { ok: true, updated: idsChunk.length - failed.length, failed } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("campaigns-bulk-select-all").click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("300 selected");
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("campaigns-bulk-assign").click();
+    // 第二分片（100 个）传输中断：结果未知、无自动重发（恰好两次分片请求）。
+    await expect(page.getByTestId("campaigns-bulk-unknown")).toContainText("Interrupted");
+    await expect(page.getByTestId("campaigns-bulk-unknown")).toContainText("100 results unknown");
+    await expect.poll(() => bulkBodies.length).toBe(2);
+    // unknown 未对账：保留已确认失败的选择，但 Assign 必须被阻断（禁止对账前重发）。
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+    await expect(page.getByTestId("campaigns-bulk-assign")).toBeDisabled();
+    // 清空选择再重选同一 ID：unknown 证据（对账集合）不被抹掉，Assign 仍禁用。
+    await page.getByTestId("campaigns-bulk-clear").click();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-assign")).toBeDisabled();
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toBeVisible();
+    // 只读对账：读实际归属，已在目标组的计入已应用，不发任何新 PATCH；对账后 Assign 恢复可用。
+    await page.getByTestId("campaigns-bulk-reconcile").click();
+    await expect(page.getByTestId("campaigns-bulk-reconciled")).toContainText("100 already in group");
+    // 对账完成 → pending 证据收起；Clear 已清掉目标组，需手动重选组后 Assign 才恢复可用。
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toHaveCount(0);
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    await expect(page.getByTestId("campaigns-bulk-assign")).toBeEnabled();
+    await expect.poll(() => bulkBodies.length).toBe(2); // 全程仍只允许原来两个 PATCH
+  });
+
+  test("#538 clearing the selection during an in-flight PATCH still registers unknown (no re-dispatch)", async ({
+    page,
+  }) => {
+    const { bulkBodies } = await mockApi(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let firstSeen!: () => void;
+    const sawFirst = new Promise<void>((resolve) => (firstSeen = resolve));
+    await page.route("**/api/admin/campaigns/bulk-group", async (route) => {
+      const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+      bulkBodies.push(body.ids ?? []);
+      if (bulkBodies.length === 1) {
+        firstSeen();
+        await gate;
+        return route.fulfill({ status: 502, json: { ok: false, error: "synthetic interruption" } });
+      }
+      return route.fulfill({ json: { ok: true, updated: (body.ids ?? []).length, failed: [] } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(0).check();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("campaigns-bulk-assign").click();
+    await sawFirst; // 第一分片 PATCH 已在飞
+    await page.getByTestId("campaigns-bulk-clear").click(); // PATCH 期间清空选择（epoch 变化）
+    release(); // 502 回执
+    // 未知写入账本独立于选择代次：pending 提示出现；重选同 ID 后 Assign 仍禁用且无第二次 PATCH。
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toBeVisible();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-assign")).toBeDisabled();
+    // 分组下拉同样被未对账账本锁住（排除“仅因目标组为空而禁用”的歧义）。
+    await expect(page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox")).toBeDisabled();
+    await expect.poll(() => bulkBodies.length).toBe(1);
+  });
+
+  test("#538/#486 account switch: the new session never renders the previous account's cached Flow counts", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    let role: "administrator" | "member" = "administrator";
+    await mockApi(page);
+    // auth/me 必须后于 mockApi 注册（LIFO 优先），否则默认 admin fixture 覆盖测试角色（复评发现）。
+    await page.route("**/api/admin/auth/me**", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          sub: role === "administrator" ? "admin-a" : "member-b",
+          role,
+          ...(role === "member" ? { permissions: { campaigns: ["read"] } } : {}),
+        },
+      }),
+    );
+    // 账号 A（administrator）：显示 Flows 列并读到计数（进查询缓存）。
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const pageRows = ROWS.slice(offset, offset + limit);
+      if (url.searchParams.get("include_flow_counts") === "1") {
+        const served = pageRows.map((row) =>
+          role === "member"
+            ? { ...row, flow_count_status: "denied" }
+            : { ...row, flow_count: FLOW_PROJECTION.get(String(row.id)) ?? 0 },
+        );
+        return route.fulfill({ json: { ok: true, total: ROWS.length, rows: served } });
+      }
+      return route.fulfill({ json: { ok: true, total: ROWS.length, rows: pageRows } });
+    });
+    await page.goto("/campaigns");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    await expect(page.getByTestId("flows-1")).toHaveText("1");
+    // 同一文档切成账号 B（无 Flows 读取权）：列偏好仍可见，但 B 不得命中 A 的缓存计数，只能见 denied。
+    role = "member";
+    await page.evaluate(() => localStorage.setItem("admin.token", "token-b"));
+    // Groups 在 main 内容区（campaigns 工具条的 groups-link），Campaigns 在 sidebar；同文档 SPA 往返。
+    await page.getByTestId("groups-link").locator('a[href="/groups"]').click();
+    await page.getByTestId("app-sidebar").locator('a[href="/campaigns"]').click();
+    await expect(page.getByTestId("campaigns-count-denied-1")).toHaveText("Flows access required");
+    await expect(page.getByTestId("flows-1")).toHaveCount(0);
+    await expect(page.getByTestId("flows-2")).toHaveCount(0);
+  });
+
+  test("#486 campaign export aborts when the session changes mid-flight (zero further pages/download/history)", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    const { exportBodies } = await mockApi(page);
+    let role: "administrator" | "member" = "administrator";
+    await page.route("**/api/admin/auth/me**", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          sub: role === "administrator" ? "admin-a" : "member-b",
+          role,
+          ...(role === "member" ? { permissions: { campaigns: ["read"] } } : {}),
+        },
+      }),
+    );
+    const rows = Array.from({ length: 600 }, (_, index) => ({
+      id: String(index + 1),
+      name: `Campaign ${index + 1}`,
+      state: "active",
+      created_at: "",
+    }));
+    // 请求同步 barrier：导出分页请求（limit=250）到达才换账号，取代固定 sleep。
+    const exportOffsets: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let secondPageSeen!: () => void;
+    const sawSecondPage = new Promise<void>((resolve) => (secondPageSeen = resolve));
+    await page.route("**/api/admin/campaigns?**", async (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (limit === 250) exportOffsets.push(offset);
+      if (limit === 250 && offset >= 250) {
+        secondPageSeen(); // 已收到 A 账号的第二页请求 → 才允许换号
+        await gate;
+      }
+      return route.fulfill({
+        json: { ok: true, total: rows.length, rows: rows.slice(offset, offset + limit), limit, offset },
+      });
+    });
+    await page.goto("/campaigns");
+    const exportClick = page.getByTestId("campaigns-export").click();
+    await sawSecondPage;
+    role = "member";
+    await page.evaluate(() => localStorage.setItem("admin.token", "token-b"));
+    release();
+    // 旧任务必须中止：仅 A 的 offset 0/250 分页发出；零后续分页、零下载、零导出历史；具体会话拒绝提示。
+    await expect(page.getByTestId("campaigns-export-error")).toContainText("campaign session changed");
+    await expect.poll(() => exportBodies.length).toBe(0);
+    await expect(page.waitForEvent("download", { timeout: 2000 })).rejects.toThrow();
+    expect(exportOffsets).toEqual([0, 250]);
+    await exportClick;
+  });
+
+  test("#486 full CSV carries the projected Flow counts when the Flows column is shown", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const projectedReads: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/admin/campaigns" && url.searchParams.get("include_flow_counts") === "1") {
+        projectedReads.push(url.searchParams.get("offset") ?? "0");
+      }
+    });
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const pageRows = ROWS.slice(offset, offset + limit);
+      if (url.searchParams.get("include_flow_counts") === "1") {
+        const served = pageRows.map((row) => ({
+          ...row,
+          flow_count: String(row.id) === "1" ? 7 : Number(row.id),
+        }));
+        return route.fulfill({ json: { ok: true, total: ROWS.length, rows: served } });
+      }
+      return route.fulfill({ json: { ok: true, total: ROWS.length, rows: pageRows } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-columns").click();
+    await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+    await page.getByTestId("campaigns-columns").click();
+    await expect(page.getByTestId("flows-1")).toHaveText("7");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("campaigns-export").click()]);
+    const content = await readFile((await download.path())!, "utf8");
+    const lines = content.split("\r\n");
+    const header = lines[0].split(",").map((cell) => cell.replaceAll('"', ""));
+    const flowsIndex = header.indexOf("Flows");
+    expect(flowsIndex).toBeGreaterThanOrEqual(0);
+    const row1 = lines.find((line) => line.startsWith("1,"));
+    expect(row1).toBeTruthy();
+    expect((row1 ?? "").split(",")[flowsIndex]).toBe("7");
+    // 全量导出的分页请求确实带了受权限的投影（否则会把正数导成假 0）。
+    expect(projectedReads.length).toBeGreaterThan(0);
+  });
+
+  test("#538 zh keyboard cancel of the assign confirmation sends zero PATCHes", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "zh-CN"));
+    const { bulkBodies } = await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
+    await page.getByRole("option", { name: "Group A", exact: true }).click();
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("Group A");
+      await dialog.dismiss(); // 键盘取消（Esc）→ 零 PATCH
+    });
+    await page.getByTestId("campaigns-bulk-assign").focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => bulkBodies.length).toBe(0);
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 已选"); // 取消后选择保留，可再发起
   });
 });

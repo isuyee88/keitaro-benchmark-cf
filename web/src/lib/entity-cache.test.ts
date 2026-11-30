@@ -29,6 +29,24 @@ describe("entity mutation cache contract", () => {
     }
   });
 
+  it("#209 evicts identity-keyed editor details so a reopen refetches the refreshed row", async () => {
+    // 编辑器详情键带会话身份（["entity",name,id,identity]）：按 id 失效必须前缀匹配（非 exact），
+    // 否则 60s 新鲜期内重开会读到改组前的旧值（Group 为空——#209 根因）。
+    client.setQueryData(["entities", "offers"], [{ id: "saved" }]); // 先 seed 两个列表缓存（断言其失效状态）
+    client.setQueryData(["entities", "campaigns"], [{ id: "c1" }]);
+    const withIdentity = ["entity", "offers", "saved", "session-x"];
+    const plain = ["entity", "offers", "saved"];
+    client.setQueryData(withIdentity, { id: "saved", group_name: null });
+    client.setQueryData(plain, { id: "saved", group_name: "old" });
+    await refreshEntityCache(client, "offers", ["saved"]);
+    // 带身份键的详情被移除（重新挂载会重新拉取），无身份的历史键也被移除。
+    expect(client.getQueryData(withIdentity)).toBeUndefined();
+    expect(client.getQueryData(plain)).toBeUndefined();
+    // 列表前缀同时失效，其他实体不受影响（两列表已 seed，断言不是 undefined）。
+    expect(client.getQueryState(["entities", "offers"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["entities", "campaigns"])?.isInvalidated).toBe(false);
+  });
+
   it("invalidates only the Mantine option catalogs affected by a mutation", async () => {
     const catalogs = [["mantine-sources"], ["mantine-groups"], ["mantine-network-options"]] as const;
 
@@ -118,6 +136,24 @@ describe("entity mutation cache contract", () => {
     for (const id of ["c1", "c2"]) {
       expect(client.getQueryState(["entities", "flows", "campaign", id])?.isInvalidated).toBe(true);
     }
+  });
+
+  it("#486 confirmed Flow writes retire both Campaign workbench list variants (count projection)", async () => {
+    const mantine = ["entities", "campaigns", "mantine", { flowCounts: true, page: 0 }];
+    const legacy = ["entities", "campaigns", 0, 25, "", "", "", "", "", "", "created_at", "desc"];
+    const others = ["entities", "offers", "mantine", { flowCounts: true, page: 0 }];
+    for (const key of [mantine, legacy, others]) client.setQueryData(key, []);
+    // attach/detach/Flow 编辑（flows 写入）完成后：Campaigns 两个变体的列表缓存全部失效。
+    await refreshEntityCache(client, "flows", ["f1"]);
+    expect(client.getQueryState(mantine)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(legacy)?.isInvalidated).toBe(true);
+    // 其他实体的工作台列表不受 Flow 写入影响。
+    expect(client.getQueryState(others)?.isInvalidated).toBe(false);
+    // 不带 ids 的全局失效也覆盖（如 Flow 归档路径）。
+    client.clear();
+    client.setQueryData(mantine, []);
+    await refreshEntityCache(client, "flows");
+    expect(client.getQueryState(mantine)?.isInvalidated).toBe(true);
   });
 
   it("discards cascading Group references and all details after purge-all", async () => {

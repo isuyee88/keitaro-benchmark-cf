@@ -5,6 +5,10 @@ import type { EntityName } from "./entities";
 export async function refreshEntityCache(client: QueryClient, name?: EntityName, ids: readonly string[] = []) {
   // Group renames cascade to object references; purge-all can affect any cached detail.
   const affectsAll = !name || (name === "groups" && ids.length > 0);
+  // #486：Flow 关联（attach/detach/创建/归档/编辑）确认成功后，Campaigns 列表随行返回的 Flow
+  // 计数投影会变——随 flows 写入一并失效 ["entities","campaigns"] 前缀（覆盖 Mantine 与 Legacy 两种
+  // 工作台列表键；affectsAll 时全局 ["entities"] 前缀已覆盖，无需重复）。
+  const flowCountProjection = name === "flows";
   // Mounted editors must retain their snapshot until they leave: eviction can
   // otherwise request a just-archived record during the mutation rerender.
   const discardDetail = (queryKey: readonly string[], exact = false) => {
@@ -15,7 +19,9 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
   };
   if (affectsAll) discardDetail(["entity"]);
   else {
-    for (const id of ids) discardDetail(["entity", name, id], true);
+    // 按 id 失效用前缀匹配（非 exact）：编辑器详情键带会话身份（["entity",name,id,identity]），
+    // exact 三元素键匹配不到 → 60s 新鲜期内重开会读旧值（#209 Group 空值根因）。
+    for (const id of ids) discardDetail(["entity", name, id]);
   }
   const optionCatalogs = !name
     ? [["mantine-sources"], ["mantine-groups"], ["mantine-network-options"]]
@@ -35,5 +41,6 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
     client.invalidateQueries({ queryKey: ["archive"] }),
     ...optionCatalogs.map((queryKey) => client.invalidateQueries({ queryKey })),
     ...(affectsAll || name === "campaigns" ? [client.invalidateQueries({ queryKey: ["dash", "campaigns"] })] : []),
+    ...(flowCountProjection ? [client.invalidateQueries({ queryKey: ["entities", "campaigns"] })] : []),
   ]);
 }
