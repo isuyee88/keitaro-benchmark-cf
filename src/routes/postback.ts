@@ -12,6 +12,7 @@ import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
+import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
 import {
@@ -257,31 +258,59 @@ postback.on(["GET", "POST"], "/", async (c) => {
     if (lookup.status === "unavailable") {
       return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
     }
-    // invalid/pending（重读后仍 pending）/记录不存在/expired 一律 422（无法区分「从未写入」与「伪造」）；
-    // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
-    if (lookup.status !== "captured") {
-      const error =
-        lookup.status === "pending"
-          ? "attribution_pending_after_recovery"
-          : "invalid_click_token_or_outside_attribution_window";
-      return c.json({ ok: false, status: 422, error }, 422);
+    if (lookup.status === "expired") {
+      // #545 越界转换的处理决策：DO 归因记录 7 天硬 TTL 已过。已转化过的点击由 D1 派生归因
+      // （conversion_attribution，与转化同批物化）兜底——配置窗口内继续按 clickId 归因；
+      // 无 D1 映射 → 显式「上下文缺失」（attribution_context_expired），绝不静默丢归因。
+      const fallback = await readClickAttributionFallback(env.DB, shortClickId);
+      if (fallback.status === "unavailable") {
+        return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+      }
+      if (fallback.status === "missing") {
+        return c.json({ ok: false, status: 422, error: "attribution_context_expired" }, 422);
+      }
+      const clickAt = Date.parse(fallback.record.clickAt);
+      if (!Number.isFinite(clickAt) || Date.now() - clickAt > windowMs) {
+        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
+      }
+      clickPayload = {
+        clickId: shortClickId,
+        campaignId: fallback.record.campaignId,
+        offerId: fallback.record.offerId,
+        flowId: fallback.record.flowId,
+        landingId: fallback.record.landingId,
+        variant: "",
+        sourceId: fallback.record.sourceId,
+        issuedAt: fallback.record.clickAt,
+        attributionLocked: true,
+      };
+    } else {
+      // invalid/pending（重读后仍 pending）/记录不存在 一律 422（无法区分「从未写入」与「伪造」）；
+      // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
+      if (lookup.status !== "captured") {
+        const error =
+          lookup.status === "pending"
+            ? "attribution_pending_after_recovery"
+            : "invalid_click_token_or_outside_attribution_window";
+        return c.json({ ok: false, status: 422, error }, 422);
+      }
+      const record = lookup.record;
+      if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
+        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
+      }
+      // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
+      clickPayload = {
+        clickId: shortClickId,
+        campaignId: record.campaignId,
+        offerId: record.offerId,
+        flowId: record.flowId,
+        landingId: record.landingId,
+        variant: "",
+        sourceId: record.sourceId,
+        issuedAt: record.capturedAt,
+        attributionLocked: true,
+      };
     }
-    const record = lookup.record;
-    if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
-      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
-    }
-    // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
-    clickPayload = {
-      clickId: shortClickId,
-      campaignId: record.campaignId,
-      offerId: record.offerId,
-      flowId: record.flowId,
-      landingId: record.landingId,
-      variant: "",
-      sourceId: record.sourceId,
-      issuedAt: record.capturedAt,
-      attributionLocked: true,
-    };
   } else {
     clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, windowMs);
     if (!clickPayload) {
