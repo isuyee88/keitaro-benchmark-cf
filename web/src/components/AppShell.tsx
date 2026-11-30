@@ -18,15 +18,7 @@ import { useTranslation } from "react-i18next";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
-import { fmtDateTime } from "../lib/report";
-import {
-  NOTIFICATION_ROUTES,
-  fetchNotifications,
-  readSeenAt,
-  unreadCount,
-  writeSeenAt,
-  type NotificationKind,
-} from "../lib/notifications";
+import { HeaderMenu } from "./HeaderMenu";
 import GlobalSearch from "./GlobalSearch";
 import {
   applyTheme,
@@ -48,6 +40,7 @@ const PostbackModal = lazy(() => import("./PostbackModal"));
 const StatusModal = lazy(() => import("./StatusModal"));
 const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
+const NotificationMenu = lazy(() => import("./NotificationMenu"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -171,137 +164,6 @@ function isGroupActive(group: Group, pathname: string): boolean {
   return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
 }
 
-function HeaderMenu({
-  label,
-  icon,
-  children,
-  menu = true,
-  badge,
-  onOpen,
-}: {
-  label: string;
-  icon: IconName;
-  /** 是否声明菜单语义；通知等静态面板用 false（无 menuitem、不设 aria-haspopup）。 */
-  menu?: boolean;
-  /** 触发器内的角标（如通知未读数）；装饰性，计数在 aria-label 里表达。 */
-  badge?: ReactNode;
-  /** 菜单打开时回调（通知面板用于写入已读标记）。 */
-  onOpen?: () => void;
-  /** 第二参数为触发器 ref：帮助详情关闭后需还焦到仍挂载的顶栏按钮（菜单项会卸载）。 */
-  children: (close: () => void, trigger: RefObject<HTMLButtonElement | null>) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  // #611 C03：ArrowUp 打开时聚焦菜单末项（W3C APG menu-button）。
-  const focusLastRef = useRef(false);
-
-  const close = useCallback(() => setOpen(false), []);
-  const openNow = useCallback(() => {
-    onOpen?.();
-    setOpen(true);
-  }, [onOpen]);
-  const toggle = useCallback(() => {
-    if (open) setOpen(false);
-    else openNow();
-  }, [open, openNow]);
-  const closeReturnFocus = useCallback(() => {
-    setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
-  // #611 C03：打开后聚焦首项（ArrowUp 则为末项）；无 menuitem 的静态面板（通知空态）不夺焦。
-  useEffect(() => {
-    if (!open) return;
-    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
-    if (items.length > 0) items[focusLastRef.current ? items.length - 1 : 0].focus();
-    focusLastRef.current = false;
-  }, [open]);
-
-  const menuitems = () => menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
-  const moveFocus = (delta: number) => {
-    const items = menuitems();
-    if (items.length === 0) return;
-    const current = document.activeElement;
-    let idx = Array.prototype.indexOf.call(items, current);
-    if (idx < 0) idx = delta > 0 ? -1 : items.length;
-    items[(idx + delta + items.length) % items.length].focus();
-  };
-
-  const onTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      focusLastRef.current = e.key === "ArrowUp";
-      openNow();
-    } else if (e.key === "Escape") {
-      setOpen(false);
-    } else if (e.key === "Tab") {
-      // 焦点将离开触发器：关闭菜单，不抢焦点（浏览器继续默认 Tab 顺序）。
-      setOpen(false);
-    }
-  };
-
-  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      moveFocus(1);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      moveFocus(-1);
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      menuitems()[0]?.focus();
-    } else if (e.key === "End") {
-      e.preventDefault();
-      const items = menuitems();
-      items[items.length - 1]?.focus();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      closeReturnFocus();
-    } else if (e.key === "Tab") {
-      setOpen(false);
-    }
-  };
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label={label}
-        aria-expanded={open}
-        aria-haspopup={menu ? "menu" : undefined}
-        onClick={toggle}
-        onKeyDown={onTriggerKeyDown}
-        className="relative grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
-      >
-        <Icon name={icon} width={24} height={24} />
-        {badge}
-      </button>
-      {open && (
-        <div
-          ref={menuRef}
-          role={menu ? "menu" : undefined}
-          onKeyDown={onMenuKeyDown}
-          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
-        >
-          {children(close, triggerRef)}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function HealthBadge() {
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
@@ -383,116 +245,6 @@ function DeployIdentity() {
         {copyLabel}
       </button>
     </div>
-  );
-}
-
-/** #541 通知中心：真实信号列表 + 未读角标 + 来源页跳转。
- * 数据源：/api/admin/notifications（只读聚合 rollup/postback/domain 失败事实）。
- * 未读标记存 localStorage（打开面板即写入），服务端零写入（验收「不引入新的写放大」）。
- * 读取失败（含会话 401）→ 明确「不可用」空态，不中断会话、不伪造通知。
- * 有条目时按菜单语义渲染（menuitem 可键盘循环），空态保持静态 status 面板。 */
-const NOTIFICATION_KIND_TITLES: Record<NotificationKind, string> = {
-  rollup: "shell.notifications.kind.rollup",
-  postback: "shell.notifications.kind.postback",
-  domain: "shell.notifications.kind.domain",
-};
-
-function NotificationMenu() {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const query = useQuery({
-    queryKey: ["notifications"],
-    queryFn: fetchNotifications,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchInterval: 60_000,
-  });
-  const items = query.isSuccess ? query.data : [];
-  const [seenAt, setSeenAt] = useState<string | null>(() => readSeenAt());
-  const unread = unreadCount(items, seenAt);
-  // 打开面板即视为已读：写入当前时刻标记，角标随后归零；列表仍展示全部条目。
-  const markSeen = useCallback(() => {
-    const now = new Date().toISOString();
-    writeSeenAt(now);
-    setSeenAt(now);
-  }, []);
-  const hasItems = items.length > 0;
-  const label =
-    unread > 0
-      ? t("shell.notifications.withCount", {
-          count: unread,
-          defaultValue: "Notifications ({{count}} unread)",
-        })
-      : t("shell.notifications");
-
-  return (
-    <HeaderMenu
-      label={label}
-      icon="bell"
-      menu={hasItems}
-      onOpen={markSeen}
-      badge={
-        unread > 0 ? (
-          <span
-            aria-hidden="true"
-            data-testid="notifications-badge"
-            className="absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[var(--tc-danger)] px-0.5 text-[10px] font-semibold leading-none text-[var(--tc-text-invert)] ring-2 ring-[var(--tc-topbar)]"
-          >
-            {unread > 9 ? "9+" : unread}
-          </span>
-        ) : undefined
-      }
-    >
-      {(close) => {
-        if (query.isPending) {
-          return (
-            <div role="status" className="px-3 py-2 text-[var(--tc-muted)]">
-              {t("shell.notifications.loading")}
-            </div>
-          );
-        }
-        if (query.isError || !hasItems) {
-          return (
-            <div role="status" data-testid="notifications-empty" className="px-3 py-2 text-[var(--tc-muted)]">
-              {query.isError ? t("shell.notifications.unavailable") : t("shell.noNotifications")}
-            </div>
-          );
-        }
-        return (
-          <div role="none" className="max-h-80 overflow-y-auto py-1">
-            {items.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitem"
-                data-testid={`notification-${item.kind}`}
-                onClick={() => {
-                  close();
-                  navigate(NOTIFICATION_ROUTES[item.kind]);
-                }}
-                className="flex w-full min-w-64 items-start gap-2 px-3 py-2 text-left hover:bg-[var(--tc-active)]"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                    item.severity === "error" ? "bg-[var(--tc-danger)]" : "bg-[var(--tc-warning-text)]"
-                  }`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-[var(--tc-text)]">
-                      {t(NOTIFICATION_KIND_TITLES[item.kind])}
-                    </span>
-                    <span className="shrink-0 text-xs text-[var(--tc-muted)]">{fmtDateTime(item.at)}</span>
-                  </span>
-                  <span className="block truncate text-xs text-[var(--tc-text-muted)]">{item.detail}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        );
-      }}
-    </HeaderMenu>
   );
 }
 
@@ -615,7 +367,9 @@ export default function AppShell() {
           <HeaderMenu label={t("shell.help")} icon="help">
             {(close, trigger) => <HelpMenu onClose={close} triggerRef={trigger} />}
           </HeaderMenu>
-          <NotificationMenu />
+          <Suspense fallback={null}>
+            <NotificationMenu />
+          </Suspense>
           <HeaderMenu label={t("shell.account")} icon="account">
             {(close) => (
               <div className="py-1">
