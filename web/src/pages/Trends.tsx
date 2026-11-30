@@ -21,7 +21,6 @@ import {
   DIM_LABEL,
   DIMS,
   fetchTimeSeriesReportPage,
-  fetchTrendDimensionReport,
   reportFiltersToRules,
   reportRulesToFilters,
   fmtInt,
@@ -29,13 +28,16 @@ import {
   fmtPct,
   presetRange,
   RANGES,
-  trendDimensionLabel,
   type Bucket,
   type Dim,
   type TimeSeriesPoint,
+} from "../lib/report";
+import {
+  fetchTrendDimensionReport,
+  trendDimensionLabel,
   type TrendDimensionPoint,
   type TrendMetricRow,
-} from "../lib/report";
+} from "../lib/report-dimension";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 // #141：分组粒度与筛选入 URL（日期键沿用 range/since/until，由本页管理）。

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "./api";
-import { fetchTrendDimensionReport, normalizeTrendDimensionPoint, trendDimensionLabel } from "./report";
+import { fetchTrendDimensionReport, normalizeTrendDimensionPoint, trendDimensionLabel } from "./report-dimension";
 
 vi.mock("./api", () => ({ apiFetch: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
