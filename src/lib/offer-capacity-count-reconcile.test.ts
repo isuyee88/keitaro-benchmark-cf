@@ -31,36 +31,44 @@ describe("#379 offer capacity counters", () => {
   });
 
   it("postback 转化与转化写入同一批次递增；跨民事日按 Offer 时区拆分 day_key/day_used", async () => {
-    await offer();
-    await writePostbackConversion(DB, {
-      conversionId: "c1",
-      clickId: "k1",
-      campaignId: "1",
-      offerId: "1",
-      status: "sale",
-      createdAt: "2026-11-10T00:00:00.000Z", // 上海 11-10 08:00
-    });
-    expect(await counter("1")).toEqual({ total_used: 1, day_key: "2026-11-10", day_used: 1 });
-    // 同一天第二笔：day_used 累加
-    await writePostbackConversion(DB, {
-      conversionId: "c2",
-      clickId: "k2",
-      campaignId: "1",
-      offerId: "1",
-      status: "sale",
-      createdAt: "2026-11-10T06:00:00.000Z",
-    });
-    expect(await counter("1")).toEqual({ total_used: 2, day_key: "2026-11-10", day_used: 2 });
-    // 跨到不同民事日：day_key 翻转、day_used 重置为 1、total_used 继续累加
-    await writePostbackConversion(DB, {
-      conversionId: "c3",
-      clickId: "k3",
-      campaignId: "1",
-      offerId: "1",
-      status: "sale",
-      createdAt: "2026-11-11T00:00:00.000Z", // 上海 11-11
-    });
-    expect(await counter("1")).toEqual({ total_used: 3, day_key: "2026-11-11", day_used: 1 });
+    // #633 写路径以"请求构建时今天"为界：该测试把写入端今天固定到 11-11（上海），
+    // 使 11-10 两笔为"昨日/迟到"、11-11 一笔为"今天"——验证正向切换与累积语义。
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-11T02:00:00.000Z"));
+    try {
+      await offer();
+      await writePostbackConversion(DB, {
+        conversionId: "c1",
+        clickId: "k1",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: "2026-11-10T00:00:00.000Z", // 上海 11-10 08:00
+      });
+      expect(await counter("1")).toEqual({ total_used: 1, day_key: "2026-11-10", day_used: 1 });
+      // 同一天第二笔：day_used 累加
+      await writePostbackConversion(DB, {
+        conversionId: "c2",
+        clickId: "k2",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: "2026-11-10T06:00:00.000Z",
+      });
+      expect(await counter("1")).toEqual({ total_used: 2, day_key: "2026-11-10", day_used: 2 });
+      // 跨到不同民事日（今天 11-11）：day_key 前向切换、day_used 重算、total_used 继续累加
+      await writePostbackConversion(DB, {
+        conversionId: "c3",
+        clickId: "k3",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: "2026-11-11T00:00:00.000Z", // 上海 11-11
+      });
+      expect(await counter("1")).toEqual({ total_used: 3, day_key: "2026-11-11", day_used: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("只对新增的 capacity_counted=1 转化递增：重复回放、非计数状态、金额更新都不重复计数", async () => {
