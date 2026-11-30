@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EDGE_CACHE_MAX_BYTES, edgeCache, edgeCacheUrl } from "./edge-cache";
+import {
+  EDGE_CACHE_MAX_BYTES,
+  EDGE_CACHE_NAME,
+  edgeCache,
+  edgeCacheUrl,
+  observeEdgeCache,
+  serverTimingRecorder,
+} from "./edge-cache";
 import { reportCacheKey } from "./report-cache-key";
 
 /** Minimal in-memory Cache API double: stores Responses by URL and records put metadata. */
@@ -60,11 +67,40 @@ describe("edgeCache (Cache API adapter with a KV-shaped surface)", () => {
     await expect(kv.put("small", "1", { expirationTtl: 60 })).resolves.toBeUndefined();
   });
 
-  it("uses caches.default by default", async () => {
-    const { cache, spy } = memoryCache();
-    vi.stubGlobal("caches", { default: cache });
+  it("uses the named edge-cache-v1 cache by default, never the zone-shared caches.default", async () => {
+    const named = memoryCache();
+    const shared = memoryCache();
+    const open = vi.fn(async () => named.cache);
+    vi.stubGlobal("caches", { default: shared.cache, open });
     await edgeCache()!.put("k", "1", { expirationTtl: 60 });
-    expect(spy.put).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(EDGE_CACHE_NAME);
+    expect(named.spy.put).toHaveBeenCalledOnce();
+    expect(shared.spy.put).not.toHaveBeenCalled();
+    expect(await edgeCache()!.get("k")).toBe("1");
+  });
+
+  it("treats a failing caches.open as a miss and never throws", async () => {
+    vi.stubGlobal("caches", { open: vi.fn(async () => Promise.reject(new Error("no cache"))) });
+    const kv = edgeCache()!;
+    expect(await kv.get("k", "json")).toBeNull();
+    await expect(kv.put("k", "1", { expirationTtl: 60 })).resolves.toBeUndefined();
+  });
+
+  it("observeEdgeCache reports hit, miss and off for every read", async () => {
+    const { cache } = memoryCache();
+    const outcomes: string[] = [];
+    const kv = observeEdgeCache(edgeCache(cache), (outcome) => outcomes.push(outcome))!;
+    expect(await kv.get("k", "json")).toBeNull();
+    await kv.put("k", JSON.stringify({ a: 1 }), { expirationTtl: 60 });
+    expect(await kv.get("k", "json")).toEqual({ a: 1 });
+    expect(observeEdgeCache(undefined, (outcome) => outcomes.push(outcome))).toBeUndefined();
+    expect(outcomes).toEqual(["miss", "hit", "off"]);
+  });
+
+  it("serverTimingRecorder appends an rc entry per outcome", () => {
+    const header = vi.fn();
+    serverTimingRecorder({ header })("hit");
+    expect(header).toHaveBeenCalledWith("Server-Timing", "rc;desc=hit", { append: true });
   });
 
   it("staging and production report keys never collide (shared Worker)", async () => {

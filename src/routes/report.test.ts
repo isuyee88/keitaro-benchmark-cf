@@ -239,8 +239,13 @@ describe("GET /api/report 路由", () => {
     const env = { ANALYTICS_SQL: { query: mockQuery }, ...withEdgeCache(kv) };
     const url = "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z";
 
-    expect((await adminRequest(url, {}, env)).status).toBe(200);
-    expect((await adminRequest(url, {}, env)).status).toBe(200);
+    const first = await adminRequest(url, {}, env);
+    const second = await adminRequest(url, {}, env);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    // 上线核验信号（#665 M1 终审）：Cache API 是否真命中必须能从响应观测。
+    expect(first.headers.get("server-timing")).toContain("rc;desc=miss");
+    expect(second.headers.get("server-timing")).toContain("rc;desc=hit");
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:campaign:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 120,

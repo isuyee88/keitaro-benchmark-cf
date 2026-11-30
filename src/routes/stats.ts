@@ -1,4 +1,4 @@
-import { edgeCache } from "../lib/edge-cache";
+import { edgeCache, observeEdgeCache, serverTimingRecorder } from "../lib/edge-cache";
 import { reportCacheKey } from "../lib/report-cache-key";
 // routes/stats.ts —— G7 汇总读端点（只读）：AE 点击 + D1 转化/收入。
 // GET /api/stats/summary?since_iso=&until_iso=&campaign_id= → clicks/conversions/revenue over [since, until).
@@ -74,7 +74,7 @@ stats.get("/summary", async (c) => {
     return c.json({ ok: false, error: "bad ?campaign_id= (1..128 characters required)" }, 400);
   }
   const cacheKey = await reportCacheKey("summary", c.env.ENVIRONMENT, [since, until ?? null, campaignId ?? null]);
-  const kv = edgeCache();
+  const kv = observeEdgeCache(edgeCache(), serverTimingRecorder(c));
 
   // 内部 KV 汇总 TTL 60s；HTTP no-store，且鉴权先于本次缓存读取。
   if (kv) {
