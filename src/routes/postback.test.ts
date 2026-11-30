@@ -1,5 +1,5 @@
-/// <reference types="node" />
 import { describe, it, expect, vi, beforeEach } from "vitest";
+// @ts-ignore Node-only test timer; repo tsconfig restricts types to workers types.
 import { setTimeout as realSetTimeout } from "node:timers/promises";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
