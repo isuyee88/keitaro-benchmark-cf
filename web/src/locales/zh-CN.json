@@ -354,5 +354,15 @@
   "shell.identity.copy": "复制部署标识",
   "shell.identity.deploy": "部署",
   "shell.identity.noMetadata": "（无部署元数据）",
-  "shell.identity.unavailable": "版本不可用"
+  "shell.identity.unavailable": "版本不可用",
+  "shell.action.delete.description": "删除统计数据已有意禁用：未开放数据删除端点，因此管理界面无法抹除已记录的流量。",
+  "shell.action.ok": "确定",
+  "shell.integrations.suggest": "建议新增集成",
+  "shell.integrations.note": "卡片对齐参考站的集成目录。账户连接与花费、转化同步尚未实现；每张卡片打开只读详情页。",
+  "shell.integrations.card.google-ads": "接收广告花费并向 Google Ads 回传转化",
+  "shell.integrations.card.tiktok": "接收广告花费并向 TikTok 回传转化",
+  "shell.integrations.card.facebook-cost": "通过 API 从 Facebook 接收广告活动花费",
+  "shell.integrations.card.facebook-conversion": "通过 API 向 Facebook 回传转化",
+  "shell.integrations.card.cloudflare": "域名代理与边缘分发",
+  "shell.integrations.card.namecheap": "经济实惠的域名注册商"
 }

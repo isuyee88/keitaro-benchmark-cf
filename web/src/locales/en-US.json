@@ -354,5 +354,15 @@
   "shell.identity.copy": "Copy deployment identity",
   "shell.identity.deploy": "Deploy",
   "shell.identity.noMetadata": "(No deployment metadata)",
-  "shell.identity.unavailable": "Version unavailable"
+  "shell.identity.unavailable": "Version unavailable",
+  "shell.action.delete.description": "Deleting statistics is intentionally disabled: no data-deletion endpoint is exposed, so recorded traffic cannot be erased from the admin UI.",
+  "shell.action.ok": "OK",
+  "shell.integrations.suggest": "Suggest integration",
+  "shell.integrations.note": "Cards mirror the reference integration catalog. Account connection and cost/conversion sync are not implemented yet; each card opens a read-only detail page.",
+  "shell.integrations.card.google-ads": "Receiving costs and sending conversions to Google Ads",
+  "shell.integrations.card.tiktok": "Receiving costs and sending conversions to TikTok",
+  "shell.integrations.card.facebook-cost": "Setting up integration to receive ad campaign costs from Facebook via API",
+  "shell.integrations.card.facebook-conversion": "Setting up integration to send conversions to Facebook via the API",
+  "shell.integrations.card.cloudflare": "Domain proxying and edge delivery",
+  "shell.integrations.card.namecheap": "Affordable domain registrar"
 }

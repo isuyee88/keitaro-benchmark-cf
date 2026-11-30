@@ -1,15 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
@@ -120,30 +109,17 @@ const NAV: TopLevel[] = [
   { kind: "link", label: "Integrations", to: "/integrations", icon: "integrations" },
 ];
 
-const ACTION_META: Record<ActionName, { title: string; description: string }> = {
-  blacklist: {
-    title: "Click filtering lists",
-    description:
-      "Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer. These rules are also available in the campaign Lists tab.",
-  },
-  postback: {
-    title: "Postback URL",
-    description: "",
-  },
-  status: {
-    title: "Status",
-    description: "",
-  },
-  simulate: {
-    title: "Simulate traffic",
-    description:
-      "Run a test click from a chosen IP and User-Agent through the real routing decision (dry run; no statistics, uniqueness or Flow-cap side effects).",
-  },
-  delete: {
-    title: "Delete statistics",
-    description:
-      "Deleting statistics is intentionally disabled: no data-deletion endpoint is exposed, so recorded traffic cannot be erased from the admin UI.",
-  },
+// #474：动作名 → 既有导航标签键（标题跟随语言）。四个动作弹层由各自惰性组件渲染，
+// shell 内联 fallback Modal 目前只覆盖 delete；标题/说明/按钮均走 i18n，不残留英文常量。
+const ACTION_TITLE_KEYS: Record<ActionName, string> = {
+  blacklist: "shell.nav.Click filtering lists",
+  postback: "shell.nav.Postback URL",
+  status: "shell.nav.Status",
+  simulate: "shell.nav.Simulate traffic",
+  delete: "shell.nav.Delete statistics",
+};
+const ACTION_DESCRIPTION_KEYS: Partial<Record<ActionName, string>> = {
+  delete: "shell.action.delete.description",
 };
 
 // `label` is the stable English source key, not the rendered text.
@@ -305,6 +281,7 @@ export default function AppShell() {
   );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [action, setAction] = useState<ActionName | null>(null);
+  const actionDescriptionKey = action ? ACTION_DESCRIPTION_KEYS[action] : undefined;
 
   useEffect(() => {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
@@ -522,15 +499,15 @@ export default function AppShell() {
         {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
       {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
-        <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
-          <p className="text-sm text-[var(--tc-muted)]">{ACTION_META[action].description}</p>
+        <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
+          {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
           <div className="mt-6 flex justify-end">
             <button
               type="button"
               onClick={() => setAction(null)}
               className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
             >
-              OK
+              {t("shell.action.ok")}
             </button>
           </div>
         </Modal>

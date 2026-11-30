@@ -18,7 +18,7 @@ const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/users", heading: "Users" },
   { path: "/maintenance/logs", heading: "Logs" },
-  { path: "/integrations", heading: "Integrations" },
+  { path: "/integrations", heading: "集成" },
   { path: "/login", heading: "管理员登录" },
 ];
 

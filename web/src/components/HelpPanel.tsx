@@ -2,10 +2,37 @@
 // 所有帮助入口（对象列表、设置头、维护页、顶部 帮助 菜单）经 useHelp 打开本弹层，
 // 内容来自 lib/help.ts 的 HELP_TOPICS，落点始终在站内。
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { HELP_MENU, HELP_TOPICS, type HelpTopic } from "../lib/help";
 
 import Modal from "./Modal";
+
+/** #474：帮助主题 → 既有导航标签键（复用 shell.nav / ui 键，避免重复文案）。
+ * 正文段落仍由 lib/help.ts 提供（不在本包写集），本包只收口菜单标签与弹层标题。 */
+const HELP_TOPIC_LABEL_KEYS: Record<HelpTopic, string> = {
+  campaigns: "shell.nav.Campaigns",
+  offers: "shell.nav.Offers",
+  landings: "shell.nav.Landing Pages",
+  flows: "shell.nav.Flows",
+  sources: "shell.nav.Traffic Sources",
+  networks: "shell.nav.Affiliate Networks",
+  domains: "shell.nav.Domains",
+  groups: "ui.Groups",
+  settings: "shell.nav.Settings",
+  botlists: "shell.nav.Bot lists",
+  system: "shell.nav.System",
+  privacy: "shell.nav.Privacy",
+  branding: "shell.nav.Branding",
+  appearance: "shell.nav.Appearance",
+  "custom-metrics": "shell.nav.Custom metrics",
+  "conversion-types": "shell.nav.Conversion types",
+  "geo-dbs": "shell.nav.Geo DBs",
+  "geo-profiles": "shell.nav.Geo profiles",
+  archive: "shell.nav.Archive",
+  logs: "shell.nav.Logs",
+  import: "shell.nav.Import conversions",
+};
 
 interface HelpApi {
   /** 打开帮助主题；returnFocus 为关闭后应还焦的元素（缺省取调用时的 activeElement）。 */
@@ -48,6 +75,8 @@ function HelpPanel({
   onClose: () => void;
 }) {
   const content = HELP_TOPICS[topic];
+  const { t } = useTranslation();
+  const title = t(HELP_TOPIC_LABEL_KEYS[topic], { defaultValue: content.title });
   // #611：弹层卸载（Esc 或关闭按钮）后把焦点还给仍挂载的帮助触发器；
   // 若调用方 opener 已卸载/不可连接则退回 dialog-layer 的默认行为（不抢焦点）。
   useEffect(() => {
@@ -56,7 +85,7 @@ function HelpPanel({
     };
   }, [returnFocus]);
   return (
-    <Modal title={`Help · ${content.title}`} onClose={onClose}>
+    <Modal title={`${t("shell.help")} · ${title}`} onClose={onClose}>
       <div className="space-y-3 text-sm text-[var(--tc-text)]">
         {content.paragraphs.map((paragraph) => (
           <p key={paragraph}>{paragraph}</p>
@@ -76,6 +105,7 @@ export function HelpMenu({
   triggerRef?: { current: HTMLButtonElement | null };
 }) {
   const help = useHelp();
+  const { t } = useTranslation();
   return (
     <div className="py-1">
       {HELP_MENU.map(({ topic, label }) => (
@@ -89,7 +119,7 @@ export function HelpMenu({
             onClose?.();
           }}
         >
-          {label}
+          {t(HELP_TOPIC_LABEL_KEYS[topic], { defaultValue: label })}
         </button>
       ))}
     </div>

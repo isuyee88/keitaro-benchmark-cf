@@ -500,7 +500,7 @@ export const PARITY_PAGES: ParityPage[] = [
   { path: "/domains", slug: "domains", heading: "Domains", testId: "object-list-domains" },
   { path: "/domains/d-demo", slug: "domain-editor", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", slug: "users", heading: "Users", testId: "users-page" },
-  { path: "/integrations", slug: "integrations", heading: "Integrations" },
+  { path: "/integrations", slug: "integrations", heading: "集成" },
   { path: "/integrations/google-ads", slug: "integration-detail", heading: "How to integrate with Google Ads?" },
   { path: "/settings/main", slug: "settings-main", heading: "Main settings", widths: [1280, 1440] },
   { path: "/settings/bots", slug: "settings-bots", heading: "Bot lists" },
