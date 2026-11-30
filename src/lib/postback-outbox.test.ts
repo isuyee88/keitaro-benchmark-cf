@@ -336,6 +336,70 @@ describe("durable postback outbox", () => {
       db.close();
     }
   });
+
+  it("#629 supersedes an older-version retry once a newer version reached the same target", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 })) // v0 首发失败（退避）
+      .mockResolvedValueOnce(new Response(null, { status: 204 })); // v1 送达
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const base = Date.now() + 60_000;
+      let now = base;
+      await writePostbackConversion(db, conversion, [delivery]); // v0 -> target_index 0
+      const first = await drainPostbackOutbox(db, { now: () => now, timeoutMs: 25 });
+      expect(first).toMatchObject({ attempted: 1, delivered: 0, deferred: 1 });
+      // 同一 tid 的合法修订：新版本任务 target_index = MAX_POSTBACK_TARGETS
+      const changed = await writePostbackConversion(db, { ...conversion, status: "rejected" }, [delivery]);
+      expect(changed).toMatchObject({ inserted: false, changes: 1 });
+      // v1 立即投递；v0 退避中（available_at = base+15s）本轮只处理 v1
+      const second = await drainPostbackOutbox(db, {
+        now: () => now,
+        timeoutMs: 25,
+        conversionId: conversion.conversionId,
+      });
+      expect(second).toMatchObject({ attempted: 1, delivered: 1 });
+      // v0 到期后：新版本已 delivered —— 旧状态不得补发覆盖，作废但保留审计
+      now += 60_000;
+      const third = await drainPostbackOutbox(db, { now: () => now });
+      expect(third).toMatchObject({ attempted: 1, delivered: 0, failed: 1 });
+      expect(third.results[0]).toMatchObject({ error: "superseded_by_newer_version", entityType: "campaign_id" });
+      const rows = await db
+        .prepare("SELECT target_index, state, last_error FROM postback_outbox ORDER BY target_index")
+        .all();
+      expect(rows.results).toEqual([
+        expect.objectContaining({ target_index: 0, state: "failed", last_error: "superseded_by_newer_version" }),
+        expect.objectContaining({ target_index: MAX_POSTBACK_TARGETS, state: "delivered" }),
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(2); // 旧版本只发出首发（503），重试不再发出
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#629 does not reclaim an older version while a newer one is actively in flight", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writePostbackConversion(db, conversion, [delivery]);
+      await writePostbackConversion(db, { ...conversion, status: "rejected" }, [delivery]);
+      await db
+        .prepare(
+          "UPDATE postback_outbox SET state='in_flight', lease_token='other-worker', lease_expires_at=? WHERE target_index=?",
+        )
+        .bind(new Date(Date.now() + 120_000).toISOString(), MAX_POSTBACK_TARGETS)
+        .run();
+      const drain = await drainPostbackOutbox(db, { now: () => Date.now() + 60_000, timeoutMs: 25 });
+      expect(drain).toMatchObject({ attempted: 0 }); // 旧版本被投递中的新版本挡在领取之外
+      expect(fetchMock).not.toHaveBeenCalled();
+      const v0 = await db.prepare("SELECT state FROM postback_outbox WHERE target_index = 0").first();
+      expect(v0).toMatchObject({ state: "pending" });
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe("#640 bounded outbox scope (import batch)", () => {

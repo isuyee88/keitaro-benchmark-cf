@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setTimeout as realSetTimeout } from "node:timers/promises";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { encodeUuidToOutboundSubId } from "../lib/crockford-base32";
 import { buildClickAttribution, type ClickAttributionV1 } from "../../shared/click-attribution";
 import type { Ct3TokenPayload } from "../types";
+import { ATTRIBUTION_LOOKUP_RECOVERY_MS } from "./postback";
 
 // 回传端点单元测试（M4 真写）：POST /api/postback → conversions 幂等落库。
 // - POSTBACK_KEY 鉴权（401）
@@ -903,6 +905,68 @@ describe("short click reference resolution", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ error: "attribution storage unavailable" });
     expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("#572 recovers a pending short-reference lookup once the deferred write lands within the budget", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    let reads = 0;
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => {
+            reads += 1;
+            // 前两次表现「写仍在落盘」，随后捕获成功（回传先于 waitUntil 写完成到达的合法竞态）。
+            if (reads < 3) return { status: "pending" };
+            return { status: "captured", record: attributionRecord(clickId) };
+          },
+        }),
+      },
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-recovered", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ meta: { clickId, conversionId: "c-recovered", changes: 1 } });
+    expect(reads).toBe(3); // 1 次初始读 + 2 次恢复重读
+    expect((env.DB as any).__calls.length).toBeGreaterThan(0);
+  });
+
+  it("#572 classifies a reference still pending past the recovery budget instead of calling it invalid", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    let reads = 0;
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => {
+            reads += 1;
+            return { status: "pending" }; // 写入从未完成（或从未发出）
+          },
+        }),
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = postBody(
+        { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-pending-fail", status: "sale" },
+        env,
+      );
+      // 路由进入重试循环前有真实事件循环 I/O（请求体流读取）：先用真实定时器让路由
+      // 走到第一个 sleep，再推进假定时器把整个恢复窗口跑完。
+      await realSetTimeout(150);
+      await vi.advanceTimersByTimeAsync(ATTRIBUTION_LOOKUP_RECOVERY_MS + 500);
+      const res = await pending;
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: "attribution_pending_after_recovery" });
+      expect(reads).toBeGreaterThan(1);
+      expect((env.DB as any).__calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects body attribution that conflicts with the stored record", async () => {

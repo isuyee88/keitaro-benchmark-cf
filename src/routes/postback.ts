@@ -25,6 +25,33 @@ import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 
 const ct3 = createCt3();
 
+// #572 短引用归因竞态：点击在 302 前已发出 26 位引用，归因写入经 `waitUntil` 异步落盘（上限 5s）。
+// 回传可以先于写入完成到达，此时 DO 读返回 pending —— pending 不等于非法引用。
+// 入站侧在「与写入同一量级」的有界预算内重读（预算对齐点击侧 5s 写入上限），写落盘即 200；
+// 预算耗尽仍 pending 才按「已发出但归因未落盘/写入失败」显式分类 422（区别于从未发出/过期）。
+// 只对 pending 重试：unavailable（存储故障）立即 503 交给对端重试，expired 立即 422。
+export const ATTRIBUTION_LOOKUP_RECOVERY_MS = 5000;
+export const ATTRIBUTION_LOOKUP_RETRY_INTERVAL_MS = 250;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 有界预算内重读 pending 归因；返回与 getClickAttribution 同形的状态联合。 */
+export async function readAttributionWithRecovery(
+  env: Env,
+  clickId: string,
+  options: { budgetMs?: number; intervalMs?: number } = {},
+): Promise<Awaited<ReturnType<typeof getClickAttribution>>> {
+  const budgetMs = options.budgetMs ?? ATTRIBUTION_LOOKUP_RECOVERY_MS;
+  const intervalMs = options.intervalMs ?? ATTRIBUTION_LOOKUP_RETRY_INTERVAL_MS;
+  const deadline = Date.now() + budgetMs;
+  let lookup = await getClickAttribution(env, clickId);
+  while (lookup.status === "pending" && Date.now() < deadline) {
+    await sleep(Math.min(intervalMs, Math.max(1, deadline - Date.now())));
+    lookup = await getClickAttribution(env, clickId);
+  }
+  return lookup;
+}
+
 export const postback = new Hono<{ Bindings: Env }>();
 
 // 回传规范载荷（与 conversions 表对齐；conversionId = 幂等事务键）
@@ -219,14 +246,25 @@ postback.on(["GET", "POST"], "/", async (c) => {
   const shortClickId = decodeOutboundSubIdToUuid(body.clickId);
   let clickPayload: Ct3TokenPayload | null;
   if (shortClickId) {
-    const lookup = await getClickAttribution(env, shortClickId);
+    let lookup = await getClickAttribution(env, shortClickId);
     // 存储不可用（DO 异常/超时）≠ 令牌非法：503 可重试，避免把写入失败误报成永久 422。
     if (lookup.status === "unavailable") {
       return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
     }
-    // invalid/pending/记录不存在/expired 一律 422（无法区分「从未写入」与「伪造」）。
+    // #572：合法短引用的归因写入仍在落盘（waitUntil 异步）→ 有界预算内重读；
+    // 预算耗尽仍 pending 才显式分类为「待归因未落盘/写入失败」，不再与从未发出混为一谈。
+    if (lookup.status === "pending") lookup = await readAttributionWithRecovery(env, shortClickId);
+    if (lookup.status === "unavailable") {
+      return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+    }
+    // invalid/pending（重读后仍 pending）/记录不存在/expired 一律 422（无法区分「从未写入」与「伪造」）；
+    // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
     if (lookup.status !== "captured") {
-      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+      const error =
+        lookup.status === "pending"
+          ? "attribution_pending_after_recovery"
+          : "invalid_click_token_or_outside_attribution_window";
+      return c.json({ ok: false, status: 422, error }, 422);
     }
     const record = lookup.record;
     if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
