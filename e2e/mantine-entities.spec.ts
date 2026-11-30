@@ -359,6 +359,43 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
       expect(await readFile((await download.path())!, "utf8")).toContain(name === "groups" ? "Group A" : "One");
     });
 
+    test("#552 groups occupancy count column shows total and per-type detail", async ({ page }) => {
+      test.skip(name !== "groups");
+      await page.route(new RegExp("/api/admin/groups(\\?|$)"), (route) =>
+        route.fulfill({
+          json: {
+            ok: true,
+            total: 2,
+            rows: [
+              {
+                id: "1",
+                name: "Group A",
+                notes: "first",
+                occupancy: {
+                  total: 3,
+                  byEntity: { campaigns: 2, offers: 1, landings: 0, domains: 0, sources: 0, networks: 0 },
+                },
+              },
+              {
+                id: "2",
+                name: "Group B",
+                notes: "second",
+                occupancy: {
+                  total: 0,
+                  byEntity: { campaigns: 0, offers: 0, landings: 0, domains: 0, sources: 0, networks: 0 },
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto("/groups");
+      await expect(page.getByTestId("groups-table").locator("thead th", { hasText: "Count" })).toBeVisible();
+      await expect(page.getByTestId("group-occupancy-1")).toHaveText("3");
+      await expect(page.getByTestId("group-occupancy-1")).toHaveAttribute("title", /2 campaigns/);
+      await expect(page.getByTestId("group-occupancy-2")).toHaveText("0");
+    });
+
     if (name === "sources" || name === "landings") {
       test("#538 capability matrix exposes Clone/Delete and executes one bulk request each", async ({ page }) => {
         // 共享夹具的 /auth/me 缺 role（#614 写入口门禁需 administrator）；本用例需写权。

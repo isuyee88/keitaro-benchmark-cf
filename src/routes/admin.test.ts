@@ -2291,3 +2291,71 @@ describe("#540 Sources With clicks（服务端窗口内 clicks > 0 过滤）", (
     expect(((await net.json()) as any).total).toBe(1);
   });
 });
+
+describe("#552 Groups 占用计数", () => {
+  it("列表随行下发 occupancy（总占用 + 按类型分解）；真实 0；归档后引用归零", async () => {
+    await call("POST", "/api/admin/groups", { name: "Occupied Group" });
+    await call("POST", "/api/admin/groups", { name: "Empty Group" });
+    const c1 = (await (
+      await call("POST", "/api/admin/campaigns", { name: "GC1", group_name: "Occupied Group" })
+    ).json()) as any;
+    await call("POST", "/api/admin/offers", { name: "GO1", url: "https://occ.test/", group_name: "Occupied Group" });
+    await call("POST", "/api/admin/sources", { name: "GS1", group_name: "Occupied Group" });
+
+    const list = (await (await call("GET", "/api/admin/groups")).json()) as any;
+    const occupied = list.rows.find((r: any) => r.name === "Occupied Group");
+    expect(occupied.occupancy).toEqual({
+      total: 3,
+      byEntity: expect.objectContaining({ campaigns: 1, offers: 1, sources: 1 }),
+    });
+    const empty = list.rows.find((r: any) => r.name === "Empty Group");
+    expect(empty.occupancy).toEqual({ total: 0, byEntity: expect.any(Object) });
+
+    // 归档其中一个引用 → 占用随之归零。
+    await call("DELETE", `/api/admin/campaigns/${c1.row.id}`);
+    const after = (await (await call("GET", "/api/admin/groups")).json()) as any;
+    const occupiedAfter = after.rows.find((r: any) => r.name === "Occupied Group");
+    expect(occupiedAfter.occupancy.total).toBe(2);
+    expect(occupiedAfter.occupancy.byEntity.campaigns).toBe(0);
+  });
+});
+
+describe("#544 Offer CSV 批量导入（K4）", () => {
+  it("dry-run 只校验不写；提交幂等（name+network 同键跳过）；逐行失败原因", async () => {
+    const net = (await (await call("POST", "/api/admin/networks", { name: "Net A" })).json()) as any;
+    const rows = [
+      { name: "Imp 1", url: "https://i1.test/" },
+      { name: "Imported Offer Two", url: "https://i2.test/", network_id: net.row.id },
+      { name: "", url: "https://bad.test/" },
+    ];
+    const dry = await call("POST", "/api/admin/offers/import", { rows, dryRun: true });
+    expect(dry.status).toBe(200);
+    const dryBody = (await dry.json()) as any;
+    expect(dryBody).toMatchObject({ ok: true, valid: 2, inserted: 0, skipped: [], dryRun: true, total: 3 });
+    expect(dryBody.failed[0]).toMatchObject({ index: 2 });
+    expect(dryBody.failed[0].reason).toContain("name");
+
+    const commit = (await (await call("POST", "/api/admin/offers/import", { rows, dryRun: false })).json()) as any;
+    expect(commit.inserted).toBe(2);
+    expect(commit.failed.length).toBe(1);
+    const list = (await (await call("GET", "/api/admin/offers?q=Imp")).json()) as any;
+    expect(list.total).toBe(2);
+
+    // 幂等：重复导入同键行 → skipped，不重复创建。
+    const again = (await (
+      await call("POST", "/api/admin/offers/import", {
+        rows: [{ name: "Imp 1", url: "https://i1.test/" }],
+        dryRun: false,
+      })
+    ).json()) as any;
+    expect(again.inserted).toBe(0);
+    expect(again.skipped).toEqual([{ index: 0, reason: "duplicate (idempotent skip)" }]);
+
+    // 参数护栏。
+    expect((await call("POST", "/api/admin/offers/import", { rows: [] })).status).toBe(400);
+    expect(
+      (await call("POST", "/api/admin/offers/import", { rows: Array.from({ length: 201 }, () => ({})) })).status,
+    ).toBe(400);
+    expect((await call("POST", "/api/admin/landings/import", { rows: [{ name: "x" }] })).status).toBe(404);
+  });
+});
