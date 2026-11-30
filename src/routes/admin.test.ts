@@ -7,6 +7,12 @@ import { signJwt } from "../lib/jwt";
 import { runDomainChecks } from "../lib/domain-check";
 import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 let AUTH: { headers: { authorization: string } };
@@ -1885,7 +1891,7 @@ const WORKBENCH_SINCE = "2026-11-01T00:00:00.000Z";
 const WORKBENCH_UNTIL = "2026-11-02T00:00:00.000Z";
 
 function workbenchRequest(path: string, analytics: unknown) {
-  return app.request(path, { headers: AUTH.headers }, { ...env(), ANALYTICS_SQL: analytics, AE_STATS_CACHE: KV });
+  return app.request(path, { headers: AUTH.headers }, { ...env(), ANALYTICS_SQL: analytics, ...withEdgeCache(KV) });
 }
 
 function workbenchParams() {
