@@ -6,6 +6,7 @@ import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { CSV_BOM, CSV_EXPORT_MAX_BYTES, fitCsvToByteLimit } from "../../web/src/lib/csv";
+import { D1_MAX_ROW_BYTES, EXPORT_MAX_CONTENT_BYTES } from "../../shared/export-limits";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 let AUTH: { headers: { authorization: string } };
@@ -52,6 +53,22 @@ describe("GET /api/admin/exports", () => {
 });
 
 describe("POST /api/admin/exports", () => {
+  it("export content limit leaves headroom under the D1 2,000,000-byte row limit (#667)", () => {
+    expect(D1_MAX_ROW_BYTES).toBe(2_000_000);
+    expect(EXPORT_MAX_CONTENT_BYTES).toBe(1_900_000);
+    expect(EXPORT_MAX_CONTENT_BYTES).toBeLessThanOrEqual(D1_MAX_ROW_BYTES - 100_000);
+    expect(CSV_EXPORT_MAX_BYTES).toBe(EXPORT_MAX_CONTENT_BYTES);
+  });
+
+  it("rejects 1,999,999-byte content with 413 instead of a D1 row-size 500 (#667)", async () => {
+    const res = await call("POST", "/api/admin/exports", {
+      fileName: "edge.csv",
+      format: "csv",
+      content: "x".repeat(1_999_999),
+    });
+    expect(res.status).toBe(413);
+  });
+
   it("stores and redownloads the frontend's fitted BOM bytes at exactly the server limit", async () => {
     const rows = ["x".repeat(CSV_EXPORT_MAX_BYTES - 6), "overflow"];
     const fitted = fitCsvToByteLimit(rows, (items) => ["h", ...items].join("\r\n"));
