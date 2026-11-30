@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "requestedModel": "[\"taotokennet\",\"deepseek-flash\"]",
+  "acceptedExecutedModels": ["zai-org/GLM-5.3-Flash"]
+}

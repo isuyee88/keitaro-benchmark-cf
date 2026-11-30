@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-11-30T06:35:00.000Z",
+  "provider": "acpRegistry_deepseekharness",
+  "requestedModel": "[\"taotokennet\",\"deepseek-flash\"]",
+  "executedModel": null,
+  "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A7fee89ce-6e96-43a0-b601-fe3bf0d959be%253Adelegate-task%253Aprobe-g1-605-dsh-flash:ordinal:1",
+  "taskId": "node:delegated-task:command%3Amcp%3A7fee89ce-6e96-43a0-b601-fe3bf0d959be%3Adelegate-task%3Aprobe-g1-605-dsh-flash",
+  "status": "completed",
+  "source": "t3.task_status",
+  "result": "{\"probe\":\"ok\",\"requestedModel\":\"deepseek-flash\"}"
+}

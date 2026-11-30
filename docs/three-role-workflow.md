@@ -102,6 +102,8 @@ T3 试点请求使用 acpRegistry_deepseekharness / taotokennet, deepseek-flash�
 
 回执字段：`schemaVersion=1`、`handoffId`、`runId`、`candidateId`、`status=completed`。ID与终态必须从真实执行服务观察；JSON格式本身不证明来源。CLI不发起任务，只有声明验证能力，没有执行幂等队列能力。相同输入重复核验只读；不表示已实现T3重启恢复/只执行一次。调用方另存原始服务输出、授权、子任务终态、证据/产物内容哈希和审查决定。
 
+幂等与拒收由协调器登记的交接台账承担（2026-11-30 G1，#606）：`ops/scripts/dev/handoff-ledger.mjs` 的 `claim/check/close/status` 在绝对路径、checkout 之外的 append-only JSONL 上实现「同 ID 同候选（及指纹）→ duplicate 不重复执行；同 ID 异候选/异指纹 → conflict 拒收；close 单向终态、重复 close 幂等」。损坏行直接失败，不跳过。台账不发起任务、不合并、不部署、不关票；恢复/超时场景先由台账去重，再核对原 run 与子任务终态。T3 provider 路由按 `provider-route-probe.mjs`（#605）门禁：`executedModel` 为空/缺失/未 completed/未命中快照一律停止交接，不把请求型号当成执行证明。
+
 指纹绑定实际root/gitDir/commonDir、base/HEAD/tree、索引及全部受Git跟踪/非忽略新增文件的原始内容。忽略文件不进入源码指纹；产物须另存独立哈希。未合并索引、submodule、源码符号链接及父目录穿透链接拒收，不能用链接目标文本冒充目标内容认证。捕获不是并发编辑的原子快照，交接期间必须停写。该CLI只核对origin的owner/repo路径（允许SSH别名），不认证远端主机、账号、Issue或agent身份；真实GitHub URL、授权与运行身份仍由协调器独立回读。
 
 ## 设计评审取舍
