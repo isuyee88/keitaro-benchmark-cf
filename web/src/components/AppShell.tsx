@@ -1,4 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
@@ -135,13 +146,16 @@ const ACTION_META: Record<ActionName, { title: string; description: string }> = 
 
 // `label` is the stable English source key, not the rendered text.
 function titleRoutes(labelFor: (label: string) => string) {
-  return NAV.flatMap((node) =>
+  const fromNav = NAV.flatMap((node) =>
     node.kind === "link"
       ? [{ label: labelFor(node.label), to: node.to }]
       : node.children.flatMap((child) =>
           "to" in child ? [{ label: `${labelFor(child.label)} · ${labelFor(node.label)}`, to: child.to }] : [],
         ),
   );
+  // E 当前入口：/reports/trends 与顶层 Trends 同页；补精确映射（pageTitleFor 最长前缀），
+  // 避免落到 Reports 容器或错父级标题；/trends 的既有映射保留。
+  return [...fromNav, { label: `${labelFor("Trends")} · ${labelFor("Reports")}`, to: "/reports/trends" }];
 }
 
 function isGroupActive(group: Group, pathname: string): boolean {
@@ -152,13 +166,27 @@ function HeaderMenu({
   label,
   icon,
   children,
+  menu = true,
 }: {
   label: string;
   icon: IconName;
-  children: (close: () => void) => ReactNode;
+  /** 是否声明菜单语义；通知等静态面板用 false（无 menuitem、不设 aria-haspopup）。 */
+  menu?: boolean;
+  /** 第二参数为触发器 ref：帮助详情关闭后需还焦到仍挂载的顶栏按钮（菜单项会卸载）。 */
+  children: (close: () => void, trigger: RefObject<HTMLButtonElement | null>) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // #611 C03：ArrowUp 打开时聚焦菜单末项（W3C APG menu-button）。
+  const focusLastRef = useRef(false);
+
+  const close = useCallback(() => setOpen(false), []);
+  const closeReturnFocus = useCallback(() => {
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -169,24 +197,81 @@ function HeaderMenu({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
+  // #611 C03：打开后聚焦首项（ArrowUp 则为末项）；无 menuitem 的静态面板（通知空态）不夺焦。
+  useEffect(() => {
+    if (!open) return;
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+    if (items.length > 0) items[focusLastRef.current ? items.length - 1 : 0].focus();
+    focusLastRef.current = false;
+  }, [open]);
+
+  const menuitems = () => menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+  const moveFocus = (delta: number) => {
+    const items = menuitems();
+    if (items.length === 0) return;
+    const current = document.activeElement;
+    let idx = Array.prototype.indexOf.call(items, current);
+    if (idx < 0) idx = delta > 0 ? -1 : items.length;
+    items[(idx + delta + items.length) % items.length].focus();
+  };
+
+  const onTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      focusLastRef.current = e.key === "ArrowUp";
+      setOpen(true);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    } else if (e.key === "Tab") {
+      // 焦点将离开触发器：关闭菜单，不抢焦点（浏览器继续默认 Tab 顺序）。
+      setOpen(false);
+    }
+  };
+
+  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveFocus(1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveFocus(-1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      menuitems()[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      const items = menuitems();
+      items[items.length - 1]?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeReturnFocus();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    }
+  };
+
   return (
     <div ref={ref} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         aria-label={label}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup={menu ? "menu" : undefined}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={onTriggerKeyDown}
         className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name={icon} width={24} height={24} />
       </button>
       {open && (
         <div
-          role="menu"
+          ref={menuRef}
+          role={menu ? "menu" : undefined}
+          onKeyDown={onMenuKeyDown}
           className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
         >
-          {children(() => setOpen(false))}
+          {children(close, triggerRef)}
         </div>
       )}
     </div>
@@ -209,6 +294,71 @@ function HealthBadge() {
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
       <span data-testid="health-status">{label}</span>
     </span>
+  );
+}
+
+/** #541 D09：账户菜单内的部署身份对账。
+ * 复用 HealthBadge 的同一 useQuery(["health"])（React Query 同 key 去重，不新增第二次请求）；
+ * 三态：有云元数据（显示真实 id/tag/timestamp 并可复制）/ 无元数据（明示，不伪造 tag）/
+ * 健康读取失败（显示版本不可用，不伪造版本）。
+ * 复制项恒渲染为账户菜单首项 menuitem（无元数据时 aria-disabled 仍可聚焦、点击 no-op），
+ * 稳定首项/占位顺序：health 未到/失败时首项不是退出项，ArrowDown/Enter 不会直接登出；
+ * health 结果异步到达时不抢用户当前焦点。 */
+function DeployIdentity() {
+  const { t } = useTranslation();
+  const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
+  const cf = data?.cloudflareVersion;
+  const copyLabel = t("shell.identity.copy", { defaultValue: "复制部署标识" });
+  const copy = () => {
+    if (!cf) return;
+    const pending = navigator.clipboard?.writeText(`tag: ${cf.tag}\ntimestamp: ${cf.timestamp}`);
+    pending?.catch(() => {
+      // 剪贴板不可用时静默：菜单行为不受影响，不伪称复制成功。
+    });
+  };
+
+  return (
+    <div className="mt-1">
+      {isLoading ? null : error || !data ? (
+        <p data-testid="deploy-identity-unavailable" className="text-xs text-[var(--tc-text-muted)]">
+          {t("shell.identity.unavailable", { defaultValue: "版本不可用" })}
+        </p>
+      ) : cf ? (
+        <div data-testid="deploy-identity">
+          <p className="flex items-center gap-1.5 text-xs text-[var(--tc-text)]">
+            <span className="text-[var(--tc-text-muted)]">{t("shell.identity.deploy", { defaultValue: "部署" })}</span>
+            <code data-testid="deploy-tag" className="break-all">
+              {cf.tag}
+            </code>
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-timestamp">
+            {cf.timestamp}
+          </p>
+        </div>
+      ) : (
+        <div data-testid="deploy-identity-fallback">
+          <p className="text-xs text-[var(--tc-text)]" data-testid="deploy-product-version">
+            {data.version} · {data.environment ?? "unknown"}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-no-metadata">
+            {t("shell.identity.noMetadata", { defaultValue: "（无部署元数据）" })}
+          </p>
+        </div>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        aria-label={copyLabel}
+        aria-disabled={!cf}
+        onClick={copy}
+        data-testid="deploy-copy"
+        className={`mt-1 rounded border border-[var(--tc-border)] px-1.5 py-0.5 text-xs ${
+          cf ? "text-[var(--tc-text-muted)] hover:bg-[var(--tc-active)]" : "cursor-default opacity-50"
+        }`}
+      >
+        {copyLabel}
+      </button>
+    </div>
   );
 }
 
@@ -329,10 +479,14 @@ export default function AppShell() {
           <LanguageSwitcher />
           <ThemeToggle />
           <HeaderMenu label={t("shell.help")} icon="help">
-            {(close) => <HelpMenu onClose={close} />}
+            {(close, trigger) => <HelpMenu onClose={close} triggerRef={trigger} />}
           </HeaderMenu>
-          <HeaderMenu label={t("shell.notifications")} icon="bell">
-            {() => <p className="px-3 py-2 text-[var(--tc-muted)]">{t("shell.noNotifications")}</p>}
+          <HeaderMenu label={t("shell.notifications")} icon="bell" menu={false}>
+            {() => (
+              <div role="status" className="px-3 py-2 text-[var(--tc-muted)]">
+                {t("shell.noNotifications")}
+              </div>
+            )}
           </HeaderMenu>
           <HeaderMenu label={t("shell.account")} icon="account">
             {(close) => (
@@ -342,6 +496,7 @@ export default function AppShell() {
                   <div className="mt-1">
                     <HealthBadge />
                   </div>
+                  <DeployIdentity />
                 </div>
                 <button
                   type="button"
@@ -491,7 +646,7 @@ export default function AppShell() {
             <button
               type="button"
               onClick={() => setAction(null)}
-              className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-text-invert)] hover:brightness-95"
+              className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
             >
               OK
             </button>

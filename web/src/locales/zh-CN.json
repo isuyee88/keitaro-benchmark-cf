@@ -313,5 +313,9 @@
   "queryError.request": "无法完成此查询，请检查筛选条件后重试。",
   "queryError.session": "登录已过期，请重新登录。",
   "queryError.retry": "重试",
-  "queryError.retrying": "正在重试…"
+  "queryError.retrying": "正在重试…",
+  "shell.identity.copy": "复制部署标识",
+  "shell.identity.deploy": "部署",
+  "shell.identity.noMetadata": "（无部署元数据）",
+  "shell.identity.unavailable": "版本不可用"
 }

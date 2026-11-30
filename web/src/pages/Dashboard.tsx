@@ -501,7 +501,8 @@ export default function Dashboard() {
         </div>
 
         <section className="tc-panel mt-4">
-          <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-muted)]">
+          {/* #549：标题用语义正文色（原 --tc-muted 在 soft 的 --tc-surface-muted #f0f0f3 上仅 4.32:1）。 */}
+          <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-text)]">
             Recent Clicks
           </h2>
           {recentColumns.length === 0 ? (
