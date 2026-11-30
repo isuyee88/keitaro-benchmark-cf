@@ -1095,3 +1095,134 @@ describe("short click reference resolution", () => {
     expect(await res.json()).toMatchObject({ meta: { clickId: payload.clickId, conversionId: "c-legacy" } });
   });
 });
+
+describe("#UnifiedClickId resolution ladder", () => {
+  // stable(10 hex) + "." + time(9 base36) + random(10 base36) = 30 字符。
+  const unifiedId = "a1b2c3d4e5.nh0r8kqlt0123456789";
+
+  it("attributes a unified id through the stored record (key = the id itself)", async () => {
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        {
+          status: "captured",
+          record: attributionRecord(unifiedId, { campaignId: "12", offerId: "34" }),
+        },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId: unifiedId, conversionId: "c-unified", status: "sale", payout: 10 }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { clickId: string } };
+    expect(body.meta.clickId).toBe(unifiedId);
+    expect(seen).toEqual([unifiedId]);
+  });
+
+  it("rejects a unified id with no stored record without writing", async () => {
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => ({ status: "pending" }), // 记录从未发出/未落盘
+        }),
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = postBody({ clickId: unifiedId, conversionId: "c-unified-miss", status: "sale" }, env);
+      await realSetTimeout(150);
+      await vi.advanceTimersByTimeAsync(ATTRIBUTION_LOOKUP_RECOVERY_MS + 500);
+      const res = await pending;
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: "attribution_pending_after_recovery" });
+      expect((env.DB as any).__calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves a raw 32-hex UUID (no dashes) to the canonical click UUID", async () => {
+    const uuid32 = "09753e5e73f9d182709c7d26c23c5692";
+    const canonical = "09753e5e-73f9-d182-709c-7d26c23c5692";
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        { status: "captured", record: attributionRecord(canonical, { campaignId: "12" }) },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId: uuid32, conversionId: "c-uuid32", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([canonical]);
+    expect((await res.json()) as { meta: { clickId: string } }).toMatchObject({ meta: { clickId: canonical } });
+  });
+
+  it("resolves a dashed UUID directly", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        { status: "captured", record: attributionRecord(clickId, { campaignId: "12" }) },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId, conversionId: "c-uuid36", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([clickId]);
+  });
+
+  it("rejects a UUID with no stored record without writing", async () => {
+    const uuid32 = "09753e5e73f9d182709c7d26c23c5692";
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => ({ status: "pending" }),
+        }),
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = postBody({ clickId: uuid32, conversionId: "c-uuid-miss", status: "sale" }, env);
+      await realSetTimeout(150);
+      await vi.advanceTimersByTimeAsync(ATTRIBUTION_LOOKUP_RECOVERY_MS + 500);
+      const res = await pending;
+      expect(res.status).toBe(422);
+      expect((env.DB as any).__calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#572 recovers a pending unified-id lookup once the deferred write lands", async () => {
+    let reads = 0;
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => {
+            reads += 1;
+            if (reads < 3) return { status: "pending" };
+            return { status: "captured", record: attributionRecord(unifiedId, { campaignId: "12" }) };
+          },
+        }),
+      },
+    });
+    const res = await postBody({ clickId: unifiedId, conversionId: "c-unified-recovered", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      meta: { clickId: unifiedId, conversionId: "c-unified-recovered", changes: 1 },
+    });
+    expect(reads).toBe(3);
+  });
+
+  it("falls back to ct3 verification for anything that is not unified/crockford/uuid", async () => {
+    const env = envOver();
+    const res = await postBody({ clickId: "not-a-ct3-token", conversionId: "c-other", status: "sale" }, env);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
+  });
+});

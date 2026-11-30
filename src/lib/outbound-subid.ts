@@ -17,9 +17,11 @@ export interface OutboundAttribution {
 export type DeferTask = (task: Promise<unknown>) => void;
 
 /**
- * Emits the outbound `subid`: a 26-char click reference plus its attribution record.
- * Mode `ct3` returns the legacy token unchanged and writes nothing (rollback switch).
- * `dryRun`（Simulate traffic）在 DO acquire 前短路：仍返回 26 字符纯编码，但不解析/写入归因 DO。
+ * Emits the outbound `subid`:
+ * - `CLICK_ID_FORMAT=unified`：subid = clickId 原样（统一 ID，一套字符串贯穿点击/出站/回传）；
+ * - 否则回落到 26 位 Crockford click 引用（#567 方案），并写归因记录；
+ * - `OUTBOUND_SUBID_MODE=ct3` 返回旧令牌原样且不写归因（上一轮回滚开关）。
+ * `dryRun`（Simulate traffic）在 DO acquire 前短路：仍返回纯编码/原值，但不解析/写入归因 DO。
  * Attribution persistence is best-effort: failures are logged, never blocking the redirect.
  * `defer` is required: the DO write must never sit on the click response path.
  */
@@ -31,7 +33,9 @@ export async function emitOutboundSubId(
   dryRun = false,
 ): Promise<string> {
   if (env.OUTBOUND_SUBID_MODE === "ct3") return legacyToken;
-  const subId = encodeUuidToOutboundSubId(attribution.clickId);
+  // #UnifiedClickId：同一串 = 内部 Click ID = 出站 SubID = 回传标识；不再编成另一套格式。
+  const subId =
+    env.CLICK_ID_FORMAT === "unified" ? attribution.clickId : encodeUuidToOutboundSubId(attribution.clickId);
   // #530：dry-run 不触 DO——跳过 attributionStub acquire（真实 get）与 putAttribution（真实写入）。
   if (dryRun) return subId;
   const record = buildClickAttribution(attribution);

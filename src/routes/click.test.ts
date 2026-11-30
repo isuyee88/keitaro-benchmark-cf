@@ -107,6 +107,36 @@ describe("click test environment isolation", () => {
   });
 });
 
+// #UnifiedClickId：CLICK_ID_FORMAT=unified 时，Click ID == 出站 SubID == {click_id} 宏展开，同一串点分两段 ≤32。
+describe("#UnifiedClickId generation", () => {
+  it("emits one dotted id as clickId, outbound subid and {click_id} macro", async () => {
+    const token = await ct3.sign(makePayload({ landingId: "" }), SECRET);
+    const { env, writeDataPoint } = makeEnv(
+      {
+        CLICK_ID_FORMAT: "unified",
+        CLICK_CONTEXT_DO: {
+          idFromName: () => "attr",
+          get: () => ({ putAttribution: async () => "captured" }),
+        },
+      },
+      JSON.stringify({
+        ...JSON.parse(OFFER_JSON),
+        url: "https://offer.example/path",
+        networkOfferParameters: [{ name: "tid", value: "{click_id}" }],
+      }),
+    );
+    const response = await app.request(`/c/${token}`, {}, env);
+    expect(response.status).toBe(302);
+    const url = new URL(response.headers.get("location")!);
+    const subid = url.searchParams.get("subid")!;
+    expect(subid).toMatch(/^[0-9a-f]{10}\.[0-9a-z]{19}$/);
+    expect(subid.length).toBeLessThanOrEqual(32);
+    expect(url.searchParams.get("tid")).toBe(subid);
+    const clickId = writeDataPoint.mock.calls[0][0].blobs[0] as string;
+    expect(clickId).toBe(subid);
+  });
+});
+
 describe("GET /c/:token 点击热路径", () => {
   it("appends Network Offer parameters to legacy redirects with final signed attribution and one URL encoding", async () => {
     const token = await ct3.sign(makePayload({ landingId: "" }), SECRET);
