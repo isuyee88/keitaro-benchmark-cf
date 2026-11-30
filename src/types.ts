@@ -67,7 +67,6 @@ export interface Env {
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   /** 出站 subid 模式：默认 short（26 位 Crockford Base32 点击引用）；设为 ct3 回退旧 526 字符 token。 */
   OUTBOUND_SUBID_MODE?: string;
-  AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破

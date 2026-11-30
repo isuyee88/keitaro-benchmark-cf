@@ -102,7 +102,6 @@
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
-    { "binding": "AE_STATS_CACHE", "id": "159092ab1d164db2862f776ddf1ee2ab" },
     { "binding": "IP_DB_CACHE", "id": "6be399cf7b0944ce9304b74a346cf64c" },
   ],
   // 4.x 限流：只挂写/敏感端点 /api/postback。值为 baseline 占位（超高护栏防失控循环），
@@ -167,7 +166,6 @@
     "kv_namespaces": [
       { "binding": "DOMAIN_CONFIG_CACHE", "id": "972ab29ad0e2450d9c5ce83b7758a02e" },
       { "binding": "LANDING_PAGE_CACHE", "id": "47f0f096d0ac4b0081c8db5c0f188305" },
-      { "binding": "AE_STATS_CACHE", "id": "0837dbb4140747eba483bcc07439eaf6" },
       { "binding": "IP_DB_CACHE", "id": "3eeb6a2357934b84b3e9bb6ab168db63" },
     ],
     "analytics_engine_datasets": [

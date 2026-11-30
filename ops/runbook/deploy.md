@@ -299,7 +299,7 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 
 **回滚**：同 API 置 `{"value":"off"}`，或 dashboard → Caching → Tiered Cache 关闭；管理数据仍必须 `no-store`，不能恢复旧公开报表访问策略。
 
-**注意**：Cache API（`caches.default`）与 Tiered Cache 的 `cache.put` 不兼容，本仓不使用 Cache API；报表合并回源由 KV `AE_STATS_CACHE` 承担。
+**注意**：Tiered Cache 不作用于 `cache.put` 写入的条目（Cache API 仅本 colo 可见）。自 #665 M1 起报表/统计结果的合并回源由 Cache API（`src/lib/edge-cache.ts`，键含环境与数据集）承担，不再使用 KV；原 `ae-stats-cache` 命名空间已解绑但未删除，删除须另行授权。
 
 ## 10. CI 自动部署通道（CI-5 #78 / CI-7 #80）
 
