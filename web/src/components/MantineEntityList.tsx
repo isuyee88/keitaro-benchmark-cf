@@ -283,6 +283,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [source, setSource] = useState<string | null>(init.source || null);
   const [network, setNetwork] = useState<string | null>(init.network || null);
   const [page, setPage] = useState(init.page);
+  // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
+  const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
   // #539：记录“本次导航”时刻；越界纠偏只信任该时刻之后到达的响应，避免陈旧缓存 total 误纠偏。
   const pageNavRef = useRef(0);
   // #539：真实用户翻页标记：仅实际 page 变化置位，由 committed key 上的 effect 消费一次。
@@ -333,6 +335,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     updated: number;
     failed: Array<{ id: string; reason: string }>;
     error?: string;
+    /** #538：本次批量动作类型（决定结果文案与确认语义）。 */
+    action?: "assign" | "state" | "clone" | "delete";
     /** 分片中断后结果未知的对象（先只读对账）。 */
     unknown?: string[];
     /** 分片中断后尚未尝试的对象。 */
@@ -366,6 +370,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   } | null>(null);
   const supportsReplaceDomain = name === "offers";
   const supportsGroup = config.fields.some((field) => field.key === "group_name");
+  // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
+  const supportsBulkState = name === "campaigns";
+  const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
+  const supportsBulkDelete = supportsBulkClone || name === "domains";
 
   // Persist visibility/order immediately; width drags also converge through this effect.
   useEffect(() => {
@@ -385,6 +393,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         source: source ?? "",
         network: network ?? "",
         dns: "",
+        clicks: withClicks ? "1" : "",
         page,
         size: pageSize,
         sort,
@@ -405,6 +414,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     group,
     source,
     network,
+    withClicks,
     page,
     pageSize,
     sort,
@@ -423,12 +433,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     group: group || undefined,
     source: source || undefined,
     network: network || undefined,
+    // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
+    clicks: withClicks || undefined,
   };
   const sortOptions = {
     sort,
     order,
-    sinceIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? since : undefined,
-    untilIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? until : undefined,
+    // #540：With clicks 需要统计窗口判定，任何时候开启都携带 since/until（不限于指标排序）。
+    sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? since : undefined,
+    untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? until : undefined,
   };
   // #486：只有 Campaigns 实际显示 Flows 列才携带投影计数（隐藏时目录/投影读取均为 0）。
   const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
@@ -445,6 +458,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           group: listFilters.group,
           source: listFilters.source,
           network: listFilters.network,
+          clicks: listFilters.clicks,
           sort,
           order,
           sinceIso: sortOptions.sinceIso,
@@ -462,6 +476,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       listFilters.group,
       listFilters.source,
       listFilters.network,
+      listFilters.clicks,
       sort,
       order,
       sortOptions.sinceIso,
@@ -530,7 +545,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const statsScope = name === "networks" ? undefined : workbenchScope[name];
   const hasMetrics = !!ui.dim || name === "networks";
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter, ...(offersIdentity ? [offersIdentity] : [])],
+    queryKey: [
+      "entity-stats",
+      name,
+      ui.dim,
+      since,
+      until,
+      entityFilter,
+      ...(offersIdentity ? [offersIdentity] : []),
+      // #46：Campaigns 列表同样按会话隔离（受 Flow 读取权限门控的投影），Σ 不得跨账号复用 60s 新鲜缓存。
+      ...(campaignsIdentity ? [campaignsIdentity] : []),
+    ],
     queryFn: () =>
       name === "networks"
         ? fetchNetworkReport(since, until, entityFilter)
@@ -550,7 +575,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     return map;
   }, [statsQ.data]);
 
-  const totals = statsQ.data ?? [];
+  const totals = useMemo(
+    // #540：With clicks 时 Σ 只统计窗口内 clicks > 0 的匹配对象（与服务端列表谓词同源 AE 数据）。
+    () => (statsQ.data ?? []).filter((row) => !withClicks || Number(row.clicks ?? 0) > 0),
+    [statsQ.data, withClicks],
+  );
   const totalsReady = statsQ.isSuccess;
 
   const sourceNames = useMemo(
@@ -810,6 +839,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         untried: outcome.untried,
         error: outcome.error,
         targetGroup,
+        action: "assign",
       });
       // 只保留已确认失败的 ID（可只重试这些）；unknown 独立入 ledger 并阻断自动重发（按钮禁用）。
       setSelected(failed.map((f) => f.id));
@@ -976,6 +1006,121 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       setBulkBusy(false);
       if (succeeded.length && offersIdentity === sessionIdentity()) void refreshEntityCache(qc, name, succeeded);
     }
+  };
+
+  // #538：通用批量动作执行器——确认 → 分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
+  // 与批量 Assign 共用 runBulkGroupAssignment（确认成功/结果未知/尚未尝试三分 + 代次/会话校验）。
+  const runBulkAction = async ({
+    action,
+    endpoint,
+    payload,
+    confirmText,
+  }: {
+    action: "state" | "clone" | "delete";
+    endpoint: string;
+    payload: (chunk: string[]) => Record<string, unknown>;
+    confirmText: string;
+  }) => {
+    if (selected.length === 0 || !scopeActionable || unknownUnresolved || bulkBusy || selectAllBusy) return;
+    if (!window.confirm(confirmText)) return;
+    const epoch = selectionEpoch.current();
+    setBulkBusy(true);
+    setBulkResult(null);
+    try {
+      const outcome = await runBulkGroupAssignment({
+        ids: selected,
+        epoch,
+        isCurrent: selectionEpoch.isCurrent,
+        assign: async (chunk) => {
+          assertListSession();
+          const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
+            endpoint,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload(chunk)),
+            },
+          );
+          assertListSession();
+          return { updated: Number(data.updated ?? 0), failed: data.failed ?? [] };
+        },
+      });
+      // 写入完成仍可按确认成功的 ID 刷新受影响缓存（即使范围已变/离开页面）。
+      const sessionIntact =
+        (name !== "offers" || offersIdentity === sessionIdentity()) &&
+        (name !== "campaigns" || campaignsIdentity === sessionIdentity());
+      try {
+        if (sessionIntact && outcome.confirmedSuccess.length) {
+          await refreshEntityCache(qc, name, outcome.confirmedSuccess);
+        }
+      } catch {
+        /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
+      }
+      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
+      if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
+      setBulkResult({
+        updated: outcome.updated,
+        failed,
+        unknown: outcome.unknown,
+        untried: outcome.untried,
+        error: outcome.error,
+        action,
+      });
+      // 只保留已确认失败的对象（可只重试这些）。
+      setSelected(failed.map((f) => f.id));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkEnable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "active" }),
+      confirmText: i18n.t("bulk.enableConfirm", {
+        defaultValue: `Enable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDisable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "inactive" }),
+      confirmText: i18n.t("bulk.disableConfirm", {
+        defaultValue: `Disable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkClone = () => {
+    void runBulkAction({
+      action: "clone",
+      endpoint: `/api/admin/${name}/bulk-clone`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.cloneConfirm", {
+        defaultValue: `Clone {{count}} selected ${name}? Copies get "(copy)" in their name.`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDelete = () => {
+    void runBulkAction({
+      action: "delete",
+      endpoint: `/api/admin/${name}/bulk-delete`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.deleteConfirm", {
+        defaultValue: `Delete {{count}} selected ${name}? They are archived and can be restored from Archive.`,
+        count: selected.length,
+        name,
+      }),
+    });
   };
 
   const exportCsv = async () => {
@@ -1477,6 +1622,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 </div>
               );
             })}
+          {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
+          {name === "sources" && (
+            <div className="pt-7" data-testid={`${name}-filter-clicks`}>
+              <Checkbox
+                label={L("With clicks")}
+                checked={withClicks}
+                onChange={(event) => {
+                  setWithClicks(event.currentTarget.checked);
+                  clearSelection();
+                  resetPage();
+                }}
+              />
+            </div>
+          )}
           <div data-testid={`${name}-page-size`}>
             <Select
               label={L("Rows")}
@@ -1690,6 +1849,56 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             <Button size="xs" variant="default" data-testid={`${name}-bulk-clear`} onClick={clearSelection}>
               {L("Clear")}
             </Button>
+            {/* #538：对象能力矩阵渲染的批量动作（Keitaro 双端矩阵；Enable/Disable 仅 Campaigns）。 */}
+            {supportsBulkState && writable && (
+              <>
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-bulk-enable`}
+                  loading={bulkBusy}
+                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                  onClick={runBulkEnable}
+                >
+                  {L("Enable")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-bulk-disable`}
+                  loading={bulkBusy}
+                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                  onClick={runBulkDisable}
+                >
+                  {L("Disable")}
+                </Button>
+              </>
+            )}
+            {supportsBulkClone && writable && (
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-clone`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkClone}
+              >
+                {L("Clone")}
+              </Button>
+            )}
+            {supportsBulkDelete && writable && (
+              <Button
+                size="xs"
+                variant="default"
+                color="red"
+                data-testid={`${name}-bulk-delete`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkDelete}
+              >
+                {L("Delete")}
+              </Button>
+            )}
             {supportsReplaceDomain && writable && (
               <>
                 <input
@@ -1753,11 +1962,29 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   defaultValue: "Bulk action stopped: {{error}}",
                   error: bulkResult.error,
                 })
-              : i18n.t("bulk.assigned", {
-                  defaultValue: "Assigned {{updated}} of {{total}}",
-                  updated: bulkResult.updated,
-                  total: bulkResult.updated + bulkResult.failed.length,
-                })}
+              : bulkResult.action === "state"
+                ? i18n.t("bulk.stateDone", {
+                    defaultValue: "State updated on {{updated}} of {{total}}",
+                    updated: bulkResult.updated,
+                    total: bulkResult.updated + bulkResult.failed.length,
+                  })
+                : bulkResult.action === "clone"
+                  ? i18n.t("bulk.clonedDone", {
+                      defaultValue: "Cloned {{updated}} of {{total}}",
+                      updated: bulkResult.updated,
+                      total: bulkResult.updated + bulkResult.failed.length,
+                    })
+                  : bulkResult.action === "delete"
+                    ? i18n.t("bulk.deletedDone", {
+                        defaultValue: "Deleted {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })
+                    : i18n.t("bulk.assigned", {
+                        defaultValue: "Assigned {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })}
             {bulkResult.failed.length > 0 && (
               <div data-testid={`${name}-bulk-failed-details`}>
                 {L("Failed")}: {bulkResult.failed.map((failure) => `${failure.id} (${failure.reason})`).join(", ")}

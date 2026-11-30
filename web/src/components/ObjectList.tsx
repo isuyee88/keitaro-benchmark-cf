@@ -169,6 +169,8 @@ interface ListUrlState {
   order: "asc" | "desc";
   /** #47：时间区间入 URL，刷新/分享可恢复。 */
   range: string;
+  /** #540：With clicks（Sources）——URL clicks=1 恢复。 */
+  clicks: boolean;
 }
 
 function parseUrlState(
@@ -195,6 +197,7 @@ function parseUrlState(
     sort: sortable.has(sort) ? sort : "created_at",
     order: (sp.get("order") ?? "").toLowerCase() === "asc" ? "asc" : "desc",
     range: RANGES.some((r) => r.key === range) ? range : "24h",
+    clicks: sp.get("clicks") === "1",
   };
 }
 
@@ -277,6 +280,11 @@ function ObjectListBody({ name }: { name: EntityName }) {
   });
   const [dateOpen, setDateOpen] = useState(false);
   const [page, setPage] = useState(init.page);
+  // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
+  const [withClicks, setWithClicks] = useState(() => init.clicks);
+  // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
+  // 提到列表查询键之前计算：#540 的 With clicks 需要窗口进 queryKey。
+  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const [pageSize, setPageSize] = useState(init.size);
   // #539：记录“本次导航”时刻；越界纠偏只信任该时刻之后到达的响应，避免陈旧缓存 total 误纠偏。
   const pageNavRef = useRef(0);
@@ -309,6 +317,8 @@ function ObjectListBody({ name }: { name: EntityName }) {
     updated: number;
     failed: Array<{ id: string; reason: string }>;
     error?: string;
+    /** #538：本次批量动作类型（决定结果文案与确认语义）。 */
+    action?: "assign" | "state" | "clone" | "delete";
     /** 分片中断后结果未知的对象（先只读对账）。 */
     unknown?: string[];
     /** 分片中断后尚未尝试的对象。 */
@@ -333,6 +343,10 @@ function ObjectListBody({ name }: { name: EntityName }) {
   const [cfError, setCfError] = useState<string | null>(null);
   // #63：Replace Domain——仅 offers（landings 无 url 字段，HTML 内换域不在本期范围）。
   const supportsReplaceDomain = name === "offers";
+  // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
+  const supportsBulkState = name === "campaigns";
+  const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
+  const supportsBulkDelete = supportsBulkClone || name === "domains";
   const [replaceDomain, setReplaceDomain] = useState("");
   const [replacePreview, setReplacePreview] = useState<null | {
     applied: number;
@@ -352,6 +366,7 @@ function ObjectListBody({ name }: { name: EntityName }) {
     groupFilter,
     sourceFilter,
     networkFilter,
+    withClicks,
     favouriteOnly,
     pageSize,
     sort,
@@ -381,6 +396,8 @@ function ObjectListBody({ name }: { name: EntityName }) {
     if (groupFilter) next.set("group", groupFilter);
     if (sourceFilter) next.set("source", sourceFilter);
     if (networkFilter) next.set("network", networkFilter);
+    // #540：With clicks（Sources）——URL clicks=1 可复现。
+    if (withClicks) next.set("clicks", "1");
     if (name === "flows" && favouriteOnly) next.set("favourite", "1");
     if (page > 0) next.set("page", String(page));
     if (pageSize !== defaultPageSize) next.set("size", String(pageSize));
@@ -399,6 +416,7 @@ function ObjectListBody({ name }: { name: EntityName }) {
     groupFilter,
     sourceFilter,
     networkFilter,
+    withClicks,
     favouriteOnly,
     name,
     page,
@@ -428,6 +446,8 @@ function ObjectListBody({ name }: { name: EntityName }) {
         groupFilter,
         sourceFilter,
         networkFilter,
+        // #540：With clicks 需要统计窗口进 key（Range 变化触发重查）。
+        ...(withClicks ? ["withClicks", since, until] : []),
         favouriteOnly,
         sort,
         order,
@@ -444,6 +464,9 @@ function ObjectListBody({ name }: { name: EntityName }) {
       groupFilter,
       sourceFilter,
       networkFilter,
+      withClicks,
+      since,
+      until,
       favouriteOnly,
       sort,
       order,
@@ -465,6 +488,10 @@ function ObjectListBody({ name }: { name: EntityName }) {
         group: groupFilter || undefined,
         source: sourceFilter || undefined,
         network: networkFilter || undefined,
+        // #540：With clicks（Sources）——服务端在统计窗口内过滤 clicks > 0。
+        clicks: withClicks || undefined,
+        sinceIso: withClicks ? since : undefined,
+        untilIso: withClicks ? until : undefined,
         favourite: name === "flows" && favouriteOnly ? true : undefined,
         includeCapacity: name === "offers" ? true : undefined,
         includeFlowCounts: flowsColumnVisible ? true : undefined,
@@ -480,7 +507,6 @@ function ObjectListBody({ name }: { name: EntityName }) {
   });
 
   // #53：since/until 统一走 DateRangeValue；until 设了上界（日界预设/custom），hours 预设无上界（旧行为）。
-  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
   const hasMetrics = !!ui.dim || name === "networks";
   // #46 E01：Legacy 与 Mantine 同口径——五实体都按全匹配集汇总（source/network 谓词与列表一致）。
   const scopedTotals =
@@ -502,7 +528,17 @@ function ObjectListBody({ name }: { name: EntityName }) {
   };
   const statsScope = name === "networks" ? undefined : workbenchScope[name];
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter, ...(offersIdentity ? [offersIdentity] : [])],
+    queryKey: [
+      "entity-stats",
+      name,
+      ui.dim,
+      since,
+      until,
+      entityFilter,
+      ...(offersIdentity ? [offersIdentity] : []),
+      // #46：Campaigns 列表同样按会话隔离（受 Flow 读取权限门控的投影），Σ 不得跨账号复用 60s 新鲜缓存。
+      ...(campaignsIdentity ? [campaignsIdentity] : []),
+    ],
     queryFn: () =>
       name === "networks"
         ? fetchNetworkReport(since, until, entityFilter)
@@ -521,7 +557,8 @@ function ObjectListBody({ name }: { name: EntityName }) {
     return m;
   }, [statsQ.data]);
 
-  const totalRows = statsQ.data ?? [];
+  // #540：With clicks 时 Σ 只统计窗口内 clicks > 0 的匹配对象（与服务端列表谓词同源 AE 数据）。
+  const totalRows = (statsQ.data ?? []).filter((row) => !withClicks || Number(row.clicks ?? 0) > 0);
 
   // #486：Flows 计数随 Campaigns 列表投影下发（隐藏时不再发起全目录读取）；移除旧 flowsQ 目录消费者。
 
@@ -1152,6 +1189,121 @@ function ObjectListBody({ name }: { name: EntityName }) {
     }
   };
 
+  // #538：通用批量动作执行器——确认 → 分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
+  // 与批量 Assign 共用 runBulkGroupAssignment（确认成功/结果未知/尚未尝试三分 + 代次/会话校验）。
+  const runBulkAction = async ({
+    action,
+    endpoint,
+    payload,
+    confirmText,
+  }: {
+    action: "state" | "clone" | "delete";
+    endpoint: string;
+    payload: (chunk: string[]) => Record<string, unknown>;
+    confirmText: string;
+  }) => {
+    if (selected.length === 0 || !scopeActionable || unknownUnresolved || bulkBusy || selectAllBusy) return;
+    if (!window.confirm(confirmText)) return;
+    const epoch = selectionEpoch.current();
+    setBulkBusy(true);
+    setBulkResult(null);
+    try {
+      const outcome = await runBulkGroupAssignment({
+        ids: selected,
+        epoch,
+        isCurrent: selectionEpoch.isCurrent,
+        assign: async (chunk) => {
+          assertListSession();
+          const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
+            endpoint,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload(chunk)),
+            },
+          );
+          assertListSession();
+          return { updated: Number(data.updated ?? 0), failed: data.failed ?? [] };
+        },
+      });
+      // 写入完成仍可按确认成功的 ID 刷新受影响缓存（即使范围已变/离开页面）。
+      const sessionIntact =
+        (name !== "offers" || offersIdentity === sessionIdentity()) &&
+        (name !== "campaigns" || campaignsIdentity === sessionIdentity());
+      try {
+        if (sessionIntact && outcome.confirmedSuccess.length) {
+          await refreshEntityCache(qc, name, outcome.confirmedSuccess);
+        }
+      } catch {
+        /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
+      }
+      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
+      if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
+      setBulkResult({
+        updated: outcome.updated,
+        failed,
+        unknown: outcome.unknown,
+        untried: outcome.untried,
+        error: outcome.error,
+        action,
+      });
+      // 只保留已确认失败的对象（可只重试这些）。
+      setSelected(failed.map((f) => f.id));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkEnable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "active" }),
+      confirmText: i18n.t("bulk.enableConfirm", {
+        defaultValue: `Enable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDisable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "inactive" }),
+      confirmText: i18n.t("bulk.disableConfirm", {
+        defaultValue: `Disable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkClone = () => {
+    void runBulkAction({
+      action: "clone",
+      endpoint: `/api/admin/${name}/bulk-clone`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.cloneConfirm", {
+        defaultValue: `Clone {{count}} selected ${name}? Copies get "(copy)" in their name.`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDelete = () => {
+    void runBulkAction({
+      action: "delete",
+      endpoint: `/api/admin/${name}/bulk-delete`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.deleteConfirm", {
+        defaultValue: `Delete {{count}} selected ${name}? They are archived and can be restored from Archive.`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["entities", name] });
     if (hasMetrics) void qc.invalidateQueries({ queryKey: ["entity-stats", name, ui.dim] });
@@ -1276,6 +1428,18 @@ function ObjectListBody({ name }: { name: EntityName }) {
             </div>
           );
         })}
+        {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
+        {name === "sources" && (
+          <label className="inline-flex items-center gap-1 text-sm" data-testid="filter-clicks">
+            <input
+              type="checkbox"
+              checked={withClicks}
+              onChange={(e) => setWithClicks(e.target.checked)}
+              className="tc-checkbox"
+            />
+            {L("With clicks")}
+          </label>
+        )}
         {ui.range && (
           // #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。
           <div className="relative">
@@ -1375,6 +1539,51 @@ function ObjectListBody({ name }: { name: EntityName }) {
           >
             Clear
           </button>
+          {/* #538：对象能力矩阵渲染的批量动作（Keitaro 双端矩阵；Enable/Disable 仅 Campaigns）。 */}
+          {supportsBulkState && writable && (
+            <>
+              <button
+                type="button"
+                className="tc-btn"
+                data-testid="bulk-enable"
+                disabled={bulkBusy || !scopeActionable || unknownUnresolved || selectAllBusy}
+                onClick={runBulkEnable}
+              >
+                {L("Enable")}
+              </button>
+              <button
+                type="button"
+                className="tc-btn"
+                data-testid="bulk-disable"
+                disabled={bulkBusy || !scopeActionable || unknownUnresolved || selectAllBusy}
+                onClick={runBulkDisable}
+              >
+                {L("Disable")}
+              </button>
+            </>
+          )}
+          {supportsBulkClone && writable && (
+            <button
+              type="button"
+              className="tc-btn"
+              data-testid="bulk-clone"
+              disabled={bulkBusy || !scopeActionable || unknownUnresolved || selectAllBusy}
+              onClick={runBulkClone}
+            >
+              {L("Clone")}
+            </button>
+          )}
+          {supportsBulkDelete && writable && (
+            <button
+              type="button"
+              className="tc-btn"
+              data-testid="bulk-delete"
+              disabled={bulkBusy || !scopeActionable || unknownUnresolved || selectAllBusy}
+              onClick={runBulkDelete}
+            >
+              {L("Delete")}
+            </button>
+          )}
           {supportsGroup && writable && (
             <>
               <select
@@ -1446,11 +1655,29 @@ function ObjectListBody({ name }: { name: EntityName }) {
                   defaultValue: "Bulk action stopped after {{updated}} update(s)",
                   updated: bulkResult.updated,
                 })}${bulkResult.failed.length > 0 ? i18n.t("bulk.notAppliedSuffix", { defaultValue: "; {{count}} not applied", count: bulkResult.failed.length }) : ""}: ${bulkResult.error}`
-              : `${i18n.t("bulk.assigned", {
-                  defaultValue: "Assigned {{updated}} of {{total}}",
-                  updated: bulkResult.updated,
-                  total: bulkResult.updated + bulkResult.failed.length,
-                })}${bulkResult.failed.length > 0 ? i18n.t("bulk.assignedFailedSuffix", { defaultValue: "; {{count}} failed", count: bulkResult.failed.length }) : ""}`}
+              : bulkResult.action === "state"
+                ? `${i18n.t("bulk.stateDone", {
+                    defaultValue: "State updated on {{updated}} of {{total}}",
+                    updated: bulkResult.updated,
+                    total: bulkResult.updated + bulkResult.failed.length,
+                  })}${bulkResult.failed.length > 0 ? i18n.t("bulk.assignedFailedSuffix", { defaultValue: "; {{count}} failed", count: bulkResult.failed.length }) : ""}`
+                : bulkResult.action === "clone"
+                  ? `${i18n.t("bulk.clonedDone", {
+                      defaultValue: "Cloned {{updated}} of {{total}}",
+                      updated: bulkResult.updated,
+                      total: bulkResult.updated + bulkResult.failed.length,
+                    })}${bulkResult.failed.length > 0 ? i18n.t("bulk.assignedFailedSuffix", { defaultValue: "; {{count}} failed", count: bulkResult.failed.length }) : ""}`
+                  : bulkResult.action === "delete"
+                    ? `${i18n.t("bulk.deletedDone", {
+                        defaultValue: "Deleted {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })}${bulkResult.failed.length > 0 ? i18n.t("bulk.assignedFailedSuffix", { defaultValue: "; {{count}} failed", count: bulkResult.failed.length }) : ""}`
+                    : `${i18n.t("bulk.assigned", {
+                        defaultValue: "Assigned {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })}${bulkResult.failed.length > 0 ? i18n.t("bulk.assignedFailedSuffix", { defaultValue: "; {{count}} failed", count: bulkResult.failed.length }) : ""}`}
           </p>
           {bulkResult.failed.length > 0 && (
             <p className="m-0" data-testid="bulk-failed-details">

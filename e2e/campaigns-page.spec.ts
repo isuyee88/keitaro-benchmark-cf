@@ -1088,3 +1088,158 @@ test.describe("campaigns workbench #486/#538", () => {
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 已选"); // 取消后选择保留，可再发起
   });
 });
+
+test.describe("campaigns page #538 bulk actions and #539 pager", () => {
+  test("#538 bulk enable/disable/clone/delete each send one request after confirm (capability matrix)", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const stateBodies: unknown[] = [];
+    const cloneBodies: unknown[] = [];
+    const deleteBodies: unknown[] = [];
+    await page.route("**/api/admin/campaigns/bulk-state", (route) => {
+      stateBodies.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+    });
+    await page.route("**/api/admin/campaigns/bulk-clone", (route) => {
+      cloneBodies.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+    });
+    await page.route("**/api/admin/campaigns/bulk-delete", (route) => {
+      deleteBodies.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+    });
+    await page.goto("/campaigns-mantine");
+    const selectFirst = () => page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await selectFirst();
+    // Campaigns 能力矩阵：Enable / Disable / Clone / Delete。
+    await expect(page.getByTestId("campaigns-bulk-enable")).toBeVisible();
+    await expect(page.getByTestId("campaigns-bulk-disable")).toBeVisible();
+    await expect(page.getByTestId("campaigns-bulk-clone")).toBeVisible();
+    await expect(page.getByTestId("campaigns-bulk-delete")).toBeVisible();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-disable").click();
+    await expect.poll(() => stateBodies.length).toBe(1);
+    expect(stateBodies[0]).toEqual({ ids: ["1"], state: "inactive" });
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("State updated on 1 of 1");
+
+    // 成功后清空选择 → 再执行下一动作需重新勾选。
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+    await selectFirst();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-enable").click();
+    await expect.poll(() => stateBodies.length).toBe(2);
+    expect(stateBodies[1]).toMatchObject({ ids: ["1"], state: "active" });
+
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+    await selectFirst();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-clone").click();
+    await expect.poll(() => cloneBodies.length).toBe(1);
+    expect(cloneBodies[0]).toEqual({ ids: ["1"] });
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Cloned 1 of 1");
+
+    await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
+    await selectFirst();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-delete").click();
+    await expect.poll(() => deleteBodies.length).toBe(1);
+    expect(deleteBodies[0]).toEqual({ ids: ["1"] });
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Deleted 1 of 1");
+  });
+
+  test("#538 cancelling the delete confirmation sends zero requests and keeps the selection", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const deleteBodies: unknown[] = [];
+    await page.route("**/api/admin/campaigns/bulk-delete", (route) => {
+      deleteBodies.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.getByTestId("campaigns-bulk-delete").click();
+    await expect.poll(() => deleteBodies.length).toBe(0);
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
+  });
+
+  test("#538 bulk delete failures keep masked reasons, stay selected and block nothing else", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const deleteBodies: unknown[] = [];
+    await page.route("**/api/admin/campaigns/bulk-delete", (route) => {
+      deleteBodies.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          ok: true,
+          updated: 0,
+          failed: [{ id: "1", reason: "Offer is used by active delivery; replace it first" }],
+        },
+      });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-delete").click();
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Deleted 0 of 1");
+    await expect(page.getByTestId("campaigns-bulk-failed-details")).toContainText(
+      "1 (Offer is used by active delivery; replace it first)",
+    );
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected"); // 失败行保留可重试
+  });
+
+  test("#539 jump-to-page Go button and total-pages expression navigate exactly", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    const { listRequests } = await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    await expect(page.getByTestId("page-total")).toHaveText("1 / 3"); // 60 rows / 25
+    await page.getByTestId("page-jump-input").fill("3");
+    const request = page.waitForRequest((candidate) => {
+      const url = new URL(candidate.url());
+      return url.pathname === "/api/admin/campaigns" && url.searchParams.get("offset") === "50";
+    });
+    await page.getByTestId("page-jump-go").click();
+    await request;
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("offset") === "50")).toBe(true);
+    await expect(page.getByTestId("page-total")).toHaveText("3 / 3");
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").last()).toContainText("Campaign 60");
+  });
+
+  test("#46 campaigns Σ collapses to zero on a no-match search (scope-aware totals)", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    // 报表 mock 按 q 过滤（服务端 entity_scope 语义）：无匹配 → 空行 → Σ 归零。
+    await page.route("**/api/report/over**", (route) => {
+      const url = new URL(route.request().url());
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const matching = ROWS.filter((row) => !q || row.name.toLowerCase().includes(q)).slice(0, 3);
+      const rows = matching.map((row, index) => ({
+        campaignId: row.id,
+        clicks: 10 + index,
+        uniques: 3 + index,
+        conversions: 2,
+        revenue: 12.5,
+        cost: 5,
+        profit: 7.5,
+        roi: 1.5,
+        cr: 0.2,
+        epc: 1.25,
+        payout: 12.5,
+        sales: 1,
+        leads: 1,
+        rejected: 0,
+      }));
+      return route.fulfill({ json: { ok: true, rows } });
+    });
+    await page.goto("/campaigns-mantine");
+    const totals = page.getByTestId("campaigns-totals");
+    await expect(totals).toContainText("Clicks: 33"); // 10+11+12
+    await page.getByRole("textbox", { name: "Search", exact: true }).fill("__audit_no_match_46__");
+    await expect(page.getByTestId("campaigns-mantine-empty")).toBeVisible();
+    await expect(totals).toContainText("Clicks: 0");
+    await expect(totals).toContainText("Revenue (confirmed): $0.00");
+  });
+});

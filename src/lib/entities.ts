@@ -1256,6 +1256,27 @@ export function workbenchEntityRows(
   };
 }
 
+/** #540：在给定匹配 ID 集合内按白名单排序列分页（With clicks 且非指标排序时用）。 */
+export function workbenchEntityPage(
+  name: WorkbenchEntityName,
+  filter: WorkbenchEntityFilter,
+  ids: string[],
+  sort: string,
+  order: "asc" | "desc",
+  limit: number,
+  offset: number,
+): EntityQuery {
+  const def = ENTITIES[name];
+  const where = listWhere(def, filter);
+  const dir = order === "asc" ? "ASC" : "DESC";
+  return {
+    sql: `SELECT * FROM ${def.table} WHERE ${where.sql}
+      AND id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+      ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`,
+    params: [...where.params, JSON.stringify(ids), limit, offset],
+  };
+}
+
 export type WorkbenchEntityName = "sources" | "networks" | "campaigns" | "offers" | "landings";
 export type WorkbenchEntityFilter = Pick<EntityListFilter, "search" | "state" | "group" | "source" | "network">;
 

@@ -2118,3 +2118,176 @@ describe("Sources and Networks workbench metrics", () => {
     }
   });
 });
+
+describe("#538 批量动作（bulk-state / bulk-clone / bulk-delete）", () => {
+  it("bulk-state：仅 Campaigns；启用需激活守卫，停用直接落库；已在目标状态计成功", async () => {
+    // 无 Offer/Flow 的裸 campaign：启用被激活守卫拒绝。
+    const bare = ((await (await call("POST", "/api/admin/campaigns", { name: "Bare" })).json()) as any).row;
+    const disabled = (await (
+      await call("POST", "/api/admin/campaigns/bulk-state", { ids: [bare.id], state: "inactive" })
+    ).json()) as any;
+    expect(disabled).toMatchObject({ ok: true, updated: 1, failed: [] }); // 已在 inactive：不写、计成功
+    const rejectEnable = (await (
+      await call("POST", "/api/admin/campaigns/bulk-state", { ids: [bare.id], state: "active" })
+    ).json()) as any;
+    expect(rejectEnable.updated).toBe(0);
+    expect(rejectEnable.failed[0]).toMatchObject({ id: bare.id });
+    expect(rejectEnable.failed[0].reason).toContain("Campaign requires");
+
+    // 带有效默认 Offer 的 campaign：启用成功、状态落库。
+    const offer = (
+      (await (
+        await call("POST", "/api/admin/offers", { name: "Bulk Offer", url: "https://offer.test/" })
+      ).json()) as any
+    ).row;
+    const ready = (
+      (await (await call("POST", "/api/admin/campaigns", { name: "Ready", default_offer_id: offer.id })).json()) as any
+    ).row;
+    const enabled = (await (
+      await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id, bare.id], state: "active" })
+    ).json()) as any;
+    expect(enabled.updated).toBe(1);
+    const readyFailure = enabled.failed.find((f: any) => f.id === ready.id);
+    expect(readyFailure).toBeUndefined();
+    expect(enabled.failed.some((f: any) => f.id === bare.id && f.reason.includes("Campaign requires"))).toBe(true);
+    const after = (await (await call("GET", `/api/admin/campaigns/${ready.id}`)).json()) as any;
+    expect(after.row.state).toBe("active");
+
+    // 停用与参数校验。
+    const deactivated = (await (
+      await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id], state: "inactive" })
+    ).json()) as any;
+    expect(deactivated.updated).toBe(1);
+    expect((await call("POST", "/api/admin/offers/bulk-state", { ids: [offer.id], state: "active" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id], state: "bogus" })).status).toBe(
+      400,
+    );
+    expect((await call("POST", "/api/admin/campaigns/bulk-state", { ids: [], state: "active" })).status).toBe(400);
+  });
+
+  it("bulk-clone：Campaigns/Offers/Landings/Sources 复制成功，缺行与不支持对象按契约失败", async () => {
+    const offer = (
+      (await (
+        await call("POST", "/api/admin/offers", { name: "Clone Source", url: "https://clone.test/" })
+      ).json()) as any
+    ).row;
+    const landing = (
+      (await (
+        await call("POST", "/api/admin/landings", { name: "Clone Landing", type: "local", html: "<p>hi</p>" })
+      ).json()) as any
+    ).row;
+    const source = ((await (await call("POST", "/api/admin/sources", { name: "Clone Source Row" })).json()) as any).row;
+    const clone = (await (
+      await call("POST", "/api/admin/sources/bulk-clone", { ids: [source.id, "missing-id"] })
+    ).json()) as any;
+    expect(clone.updated).toBe(1);
+    expect(clone.failed).toEqual([{ id: "missing-id", reason: "not found" }]);
+    const list = (await (await call("GET", "/api/admin/sources?q=Clone")).json()) as any;
+    expect(list.total).toBe(2);
+    expect(list.rows.map((r: any) => r.name)).toEqual(expect.arrayContaining(["Clone Source Row (copy)"]));
+
+    expect((await call("POST", "/api/admin/networks/bulk-clone", { ids: [source.id] })).status).toBe(400);
+    expect((await call("POST", "/api/admin/groups/bulk-clone", { ids: [source.id] })).status).toBe(400);
+    // 未命中行按行级失败返回（HTTP 200 + failed），不做整体回滚。
+    const crossEntity = (await (
+      await call("POST", "/api/admin/campaigns/bulk-clone", { ids: [offer.id] })
+    ).json()) as any;
+    expect(crossEntity.updated).toBe(0);
+    expect(crossEntity.failed).toEqual([{ id: offer.id, reason: "not found" }]);
+    // 复制 Offer/Landing 也走同一管线。
+    const offerClone = (await (await call("POST", "/api/admin/offers/bulk-clone", { ids: [offer.id] })).json()) as any;
+    expect(offerClone.updated).toBe(1);
+    const landingClone = (await (
+      await call("POST", "/api/admin/landings/bulk-clone", { ids: [landing.id] })
+    ).json()) as any;
+    expect(landingClone.updated).toBe(1);
+  });
+
+  it("bulk-delete：归档选中行、逐行冲突（在用 Offer 409）、缺行 failed 且不回滚其余", async () => {
+    const offerUsed = (
+      (await (await call("POST", "/api/admin/offers", { name: "Used Offer", url: "https://used.test/" })).json()) as any
+    ).row;
+    const offerFree = (
+      (await (await call("POST", "/api/admin/offers", { name: "Free Offer", url: "https://free.test/" })).json()) as any
+    ).row;
+    const activeCampaign = (
+      (await (
+        await call("POST", "/api/admin/campaigns", {
+          name: "Active Ref",
+          state: "active",
+          default_offer_id: offerUsed.id,
+        })
+      ).json()) as any
+    ).row;
+
+    const bulk = (await (
+      await call("POST", "/api/admin/offers/bulk-delete", { ids: [offerUsed.id, offerFree.id, "missing-id"] })
+    ).json()) as any;
+    expect(bulk.updated).toBe(1); // 仅 Free 归档成功
+    expect(bulk.failed.length).toBe(2);
+    expect(bulk.failed.find((f: any) => f.id === "missing-id")?.reason).toBe("not found");
+    expect(bulk.failed.find((f: any) => f.id === offerUsed.id)?.reason).toContain("Offer");
+    const remaining = (await (await call("GET", "/api/admin/offers?q=Free")).json()) as any;
+    expect(remaining.total).toBe(0); // 已归档不再出现在列表
+    expect((await call("POST", "/api/admin/flows/bulk-delete", { ids: [activeCampaign.id] })).status).toBe(400);
+  });
+});
+
+describe("#540 Sources With clicks（服务端窗口内 clicks > 0 过滤）", () => {
+  function seedWithClicks() {
+    DB.raw.exec(`
+      INSERT INTO sources(id,name,status,group_name) VALUES (1,'Click','active','Paid'),(2,'Zero','active','Paid'),(3,'Paused Click','paused','Paid'),(4,'Other Group','active','Organic');
+      INSERT INTO offers(id,name,url) VALUES (10,'O','https://o.test/');
+    `);
+    const query = vi.fn(async () => ({
+      data: [
+        { blob5: "1", clicks: "5" },
+        { blob5: "3", clicks: "2" },
+      ],
+    }));
+    return query;
+  }
+
+  it("clicks=1 只返回窗口内 clicks > 0 的 Sources，可与生命周期状态取交集，无需指标排序", async () => {
+    const query = seedWithClicks();
+    const range = workbenchParams();
+    const all = (await (
+      await workbenchRequest(`/api/admin/sources?clicks=1&sort=name&order=asc&${range}`, { query })
+    ).json()) as any;
+    // Click(5) 与 Paused Click(2) 有 clicks；Zero 无；分页前按 name 排序。
+    expect(all.total).toBe(2);
+    expect(all.rows.map((r: any) => r.id)).toEqual(["1", "3"]);
+
+    // 与生命周期状态取交集：paused + clicks > 0 被排除。
+    const andState = (await (
+      await workbenchRequest(`/api/admin/sources?clicks=1&state=paused&sort=id&${range}`, { query })
+    ).json()) as any;
+    console.log("DEBUG andState", JSON.stringify(andState));
+    expect(andState.total).toBe(1);
+    expect(andState.rows.map((r: any) => r.id)).toEqual(["3"]);
+
+    // 分页与 Σ 口径一致：limit=1 offset=1（order=asc → id 升序第二页 = Paused Click）。
+    const page1 = (await (
+      await workbenchRequest(`/api/admin/sources?clicks=1&limit=1&offset=1&sort=id&order=asc&${range}`, { query })
+    ).json()) as any;
+    expect(page1.total).toBe(2);
+    expect(page1.rows.map((r: any) => r.id)).toEqual(["3"]);
+  });
+
+  it("clicks=1 缺省窗口沿用默认窗口（与指标排序同契约）；非法窗口 400；AE 失败 502；非 Sources 忽略", async () => {
+    const query = seedWithClicks();
+    // 无 since/until：与 sources 指标排序一致，工作台窗口取默认值，不 400。
+    const defaulted = await workbenchRequest("/api/admin/sources?clicks=1", { query });
+    expect(defaulted.status).toBe(200);
+    expect(((await defaulted.json()) as any).total).toBe(2);
+    expect((await workbenchRequest("/api/admin/sources?clicks=1&since_iso=invalid", { query })).status).toBe(400);
+    const failing = vi.fn().mockRejectedValue(new Error("ae down"));
+    const up = await workbenchRequest(`/api/admin/sources?clicks=1&${workbenchParams()}`, { query: failing });
+    expect(up.status).toBe(502);
+    // networks 不受 clicks 影响（参数被忽略，走原列表路径）。
+    DB.raw.exec("INSERT INTO networks(id,name) VALUES (5,'Net')");
+    const net = await workbenchRequest(`/api/admin/networks?clicks=1`, { query });
+    expect(net.status).toBe(200);
+    expect(((await net.json()) as any).total).toBe(1);
+  });
+});

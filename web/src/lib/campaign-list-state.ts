@@ -17,6 +17,8 @@ export interface CampaignListState {
   range: string;
   since: string;
   until: string;
+  /** #540：With clicks（Sources 专属；"1" = 仅统计窗口内 clicks > 0 的对象，与生命周期状态取交集）。 */
+  clicks?: string;
 }
 
 export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
@@ -42,6 +44,7 @@ const MANAGED_KEYS = [
   "source",
   "network",
   "dns",
+  "clicks",
   "page",
   "size",
   "sort",
@@ -89,6 +92,7 @@ export function parseCampaignListState(
     range: RANGES.some((entry) => entry.key === rawRange) ? rawRange : DEFAULT_CAMPAIGN_LIST_STATE.range,
     since: custom ? (params.get("since") ?? "") : "",
     until: custom ? (params.get("until") ?? "") : "",
+    clicks: params.get("clicks") === "1" ? "1" : undefined,
   };
 }
 
@@ -108,6 +112,7 @@ export function writeCampaignListState(
   if (state.source) next.set("source", state.source);
   if (state.network) next.set("network", state.network);
   if (state.dns) next.set("dns", state.dns);
+  if (state.clicks === "1") next.set("clicks", "1");
   if (state.page > 0) next.set("page", String(state.page));
   if (state.size !== defaultSize) next.set("size", String(state.size));
   if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);
