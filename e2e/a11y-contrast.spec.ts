@@ -170,6 +170,9 @@ async function openPage(page: Page, item: (typeof FIVE_PAGES)[number], theme: "l
   await page.goto(item.path);
   if (item.testId) await expect(page.getByTestId(item.testId)).toBeVisible();
   else await expect(page.getByRole("heading", { name: item.heading!, exact: true })).toBeVisible();
+  // Settings·Main：等表单挂载（Save 按钮/运行时提示）后再扫 axe，避免扫描落在
+  // 设置 bundle 尚未渲染完的瞬态（偶发对比度假阳性从一开始就与数据行等待一致）。
+  if (item.path === "/settings/main") await expect(page.getByTestId("settings-save")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expectDataRows(page, item.path);
 }
@@ -177,7 +180,9 @@ async function openPage(page: Page, item: (typeof FIVE_PAGES)[number], theme: "l
 test.describe("#549 A01 五页 color-contrast（axe，serious 归 0）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  for (const theme of ["light", "dark"] as const) {
+  // 四解析主题全覆盖（原票浅/深 + A01 评审补 soft/dark-hc）：每主题 5 页，每页等待
+  // 真实数据行渲染后再扫，避免空页绿数；axe 规则限定 color-contrast。
+  for (const theme of ["light", "soft", "dark", "dark-hc"] as const) {
     for (const item of FIVE_PAGES) {
       test(`${theme}: ${item.path} color-contrast violations = 0`, async ({ page }) => {
         await openPage(page, item, theme);
@@ -267,6 +272,59 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
       }
     }
   });
+});
+
+test.describe("#549 A10 Integrations 品牌名对比（4 主题 ≥3:1 大字口径；TikTok ≥4.5:1）", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  const CARDS = [
+    { slug: "google-ads", name: "Google Ads" },
+    { slug: "tiktok", name: "TikTok" },
+    { slug: "facebook-cost", name: "Facebook" },
+    { slug: "cloudflare", name: "Cloudflare" },
+    { slug: "namecheap", name: "Namecheap" },
+  ];
+
+  for (const theme of ["light", "soft", "dark", "dark-hc"] as const) {
+    test(`${theme}: 全部卡片名可视、对比达标，TikTok 无暗色黑字回退`, async ({ page }) => {
+      await stubApp(page);
+      await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
+      await page.goto("/integrations");
+      await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      for (const cardDef of CARDS) {
+        // 平台名 span 为 text-2xl font-semibold（≈24px 粗体 = WCAG 大字口径 ≥3:1）。
+        const card = page.getByTestId(`integration-${cardDef.slug}`);
+        const row = await card.evaluate((el, expected) => {
+          const cs = getComputedStyle(el);
+          const nameEl = [...el.querySelectorAll("span")].find((span) => (span.textContent ?? "").trim() === expected);
+          if (!nameEl) return null;
+          const tcs = getComputedStyle(nameEl);
+          return {
+            text: nameEl.textContent,
+            color: tcs.color,
+            background: cs.backgroundColor,
+          };
+        }, cardDef.name);
+        expect(row, `${theme} ${cardDef.name} card missing name span`).not.toBeNull();
+        expect(
+          contrastOf(row!.color, row!.background),
+          `${theme} ${cardDef.name} color=${row!.color} bg=${row!.background}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      // TikTok 专用断言：深色档必须使用反白文字（不是 #111111 黑字回退），且 ≥4.5:1。
+      const tiktok = page.getByTestId("integration-tiktok");
+      const tiktokColors = await tiktok.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const nameEl = [...el.querySelectorAll("span")].find((s) => (s.textContent ?? "").trim() === "TikTok")!;
+        const tcs = getComputedStyle(nameEl);
+        return { color: tcs.color, background: cs.backgroundColor };
+      });
+      expect(contrastOf(tiktokColors.color, tiktokColors.background), `${theme} TikTok name`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    });
+  }
 });
 
 test.describe("#549 Appearance 5 主题档冒烟（不回归）", () => {

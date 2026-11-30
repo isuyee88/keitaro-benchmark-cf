@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "../helpers";
+import {
+  mockArchiveApi,
+  mockBrandingApi,
+  mockCampaignClickApiMetadata,
+  mockNotificationsApi,
+  mockSettingsApi,
+} from "../helpers";
 
 // M6.5 PA-3/PA-7：视觉与六态基线只使用固定 fixture。
 // 所有接口返回固定值，页面不得依赖真实 D1/AE，也不得出现时间/随机数文本。
@@ -403,6 +409,7 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await mockCampaignClickApiMetadata(page);
   await mockBrandingApi(page);
   await mockArchiveApi(page);
+  await mockNotificationsApi(page);
   return state;
 }
 

@@ -14,7 +14,9 @@ const CARDS = [
     slug: "tiktok",
     name: "TikTok",
     tiles: ["T"],
-    tone: "text-[#111111]",
+    // #549 A10：浅色保留品牌黑 #111111；深色/高对比深色改用主题反白文字
+    //（#111111 在 #2a2a2e/#141416 上仅 ≈1.3:1 / 1.0:1，远低于大字 3:1）。
+    tone: "text-[#111111] dark:text-[var(--tc-text-invert)]",
     description: "Receiving costs and sending conversions to TikTok",
   },
   {
@@ -35,7 +37,9 @@ const CARDS = [
     slug: "cloudflare",
     name: "Cloudflare",
     tiles: ["C"],
-    tone: "text-[#F38020]",
+    // #549 A10：浅色用加深品牌橙（#C2410C 在 #fff/#fafafa 上 ≈5.0:1）；
+    // 深色/高对比深色保留品牌橙 #F38020（在 #232326/#141416 上 ≈6.1:1 起）。
+    tone: "text-[#C2410C] dark:text-[#F38020]",
     description: "Domain proxying and edge delivery",
   },
   {
