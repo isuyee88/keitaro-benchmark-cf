@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { setTimeout as realSetTimeout } from "node:timers/promises";
 import { app } from "../app";
