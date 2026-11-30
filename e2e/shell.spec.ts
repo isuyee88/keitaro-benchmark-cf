@@ -99,7 +99,15 @@ async function mockShell(page: import("@playwright/test").Page) {
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({
+        ok: true,
+        sub: "admin",
+        // #614-C21：权限模型要求 administrator role 才放行 Offer 直达编辑器；
+        // 与 mockDashboardApi 的 me 桩对齐，否则 /offers/o-demo 落入读取拒绝态。
+        role: "administrator",
+        iat: 1,
+        exp: 9999999999,
+      }),
     }),
   );
   await page.route("**/api/admin/users", (r) => r.fulfill({ json: { ok: true, users: [] } }));

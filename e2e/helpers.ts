@@ -1,7 +1,21 @@
 import type { Locator, Page } from "@playwright/test";
 
+/** #541 通知中心默认空态桩：壳层在大多数页面都会拉一次只读通知列表；
+ *  不桩的话 preview 对 /api/admin/notifications 真实 500 → 浏览器 console error，
+ *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。 */
+export async function mockNotificationsApi(page: Page): Promise<void> {
+  await page.route("**/api/admin/notifications*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+    }),
+  );
+}
+
 /** Mock Dashboard shell (stats, recent clicks/conversions, auth/me, health). */
 export async function mockDashboardApi(page: Page): Promise<void> {
+  await mockNotificationsApi(page);
   await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
@@ -111,6 +125,7 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
 }
 
 export async function mockEntityApi(page: Page): Promise<void> {
+  await mockNotificationsApi(page);
   await page.addInitScript(() => {
     for (const name of ["offers", "landings", "sources", "networks", "groups", "domains"])
       localStorage.setItem(`${name}.ui`, "legacy");
@@ -163,6 +178,7 @@ export async function mockArchiveApi(page: Page): Promise<void> {
 /** F7 #6：品牌资产空态桩。壳层/登录页会拉公开元数据，Branding 页还会拉 admin 元数据；
  *  不桩的话 e2e-token 不是合法 JWT，401 会触发 apiFetch 清 token 并跳登录。 */
 export async function mockBrandingApi(page: Page): Promise<void> {
+  await mockNotificationsApi(page);
   await page.route("**/api/admin/branding**", (r) =>
     r.fulfill({
       status: 200,
@@ -194,6 +210,7 @@ export interface SettingsMockState {
 }
 
 export async function mockSettingsApi(page: Page, overrides: Record<string, unknown> = {}): Promise<SettingsMockState> {
+  await mockNotificationsApi(page);
   // Existing editor fixtures need a default for the separately paginated history endpoint.
   await page.route("**/api/admin/flows/*/monitoring-events?**", (route) =>
     route.fulfill({ json: { ok: true, total: 0, limit: 20, offset: 0, events: [] } }),

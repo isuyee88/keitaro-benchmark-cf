@@ -8,6 +8,7 @@ tmp/
 .iptmp2/
 .iptmp3/
 shots/
+.esbuild-tmp/
 *.log
 *.jsonl
 .wrangler/
