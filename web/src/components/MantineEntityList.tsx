@@ -32,6 +32,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
+import EntityRefLink from "../components/EntityRefLink";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
 import TcMantineProvider from "./TcMantineProvider";
@@ -585,6 +586,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const sourceNames = useMemo(
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
+  );
+
+  // #678：Offers 列表「Aff. Network」列显示联盟名称而非原始 ID；缺失时回落 ID（不显示空白）。
+  const networkNames = useMemo(
+    () => new Map((networksQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
+    [networksQ.data],
   );
 
   const rows = offersReadable ? (listQ.data?.rows ?? []) : [];
@@ -1270,6 +1277,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         );
       case "group":
         return String(row.group_name ?? "—");
+      case "network_id":
+        // #678：CSV 与单元格同口径输出联盟名称；联盟缺失时回落 ID。
+        return (
+          networkNames.get(String(row.network_id ?? "")) ?? (row.network_id == null ? "—" : String(row.network_id))
+        );
       default:
         return row[column.key] == null ? "—" : String(row[column.key]);
     }
@@ -1460,10 +1472,18 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             );
           }
           return entityCellText(column, row);
-        case "source":
-          return (
-            sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
-          );
+        case "source": {
+          // #677：Source 引用可点击直达 `/sources/:id`，标签沿用名称回退。
+          const sourceId = String(row.default_source_id ?? row.source ?? "");
+          const sourceLabel = sourceNames.get(sourceId) ?? String(row.source ?? row.default_source_id ?? "—");
+          return <EntityRefLink entity="sources" id={sourceId} label={sourceLabel} />;
+        }
+        case "network_id": {
+          // #678 + #677：联盟名称 + 直达 `/networks/:id`。
+          const networkId = String(row.network_id ?? "");
+          const networkLabel = networkNames.get(networkId) ?? (networkId || "—");
+          return <EntityRefLink entity="networks" id={networkId} label={networkLabel} />;
+        }
         case "group":
           return String(row.group_name ?? "—");
         default:

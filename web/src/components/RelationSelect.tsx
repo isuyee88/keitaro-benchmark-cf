@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -30,6 +31,7 @@ export default function RelationSelect({
   excludeIds = [],
   valueKey = "id",
   allowCreate = false,
+  allowEntityLinks = true,
   testId,
   emptyLabel = "—",
 }: {
@@ -43,6 +45,8 @@ export default function RelationSelect({
   excludeIds?: readonly string[];
   valueKey?: "id" | "name";
   allowCreate?: boolean;
+  /** Show "Open" (edit selected) and "New" (create a new entity in its own editor) links. */
+  allowEntityLinks?: boolean;
   testId?: string;
   emptyLabel?: string;
 }) {
@@ -217,6 +221,35 @@ export default function RelationSelect({
           } else if (event.key === "Tab") close();
         }}
       />
+      {allowEntityLinks && (value || !creatable.has(entity)) && (
+        <div
+          className="mt-1 flex flex-wrap items-center gap-3 text-xs"
+          data-testid={testId ? `${testId}-entity-links` : undefined}
+        >
+          {value && valueKey === "id" && (
+            <Link
+              className="tc-link tc-entity-ref"
+              to={`${ENTITY_CONFIGS[entity].path}/${value}`}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open this ${singular.toLowerCase()} in a new tab`}
+            >
+              Open {singular}
+            </Link>
+          )}
+          {!creatable.has(entity) && (
+            <Link
+              className="tc-link"
+              to={`${ENTITY_CONFIGS[entity].path}/new`}
+              target="_blank"
+              rel="noreferrer"
+              title={`Create a new ${singular.toLowerCase()} in a new tab`}
+            >
+              New {singular}
+            </Link>
+          )}
+        </div>
+      )}
       {value && valueKey === "id" && detail.isLoading && (
         <span role="status" className="text-xs">
           Loading selected {singular.toLowerCase()}…

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import DimensionValue from "../components/DimensionValue";
+import EntityRefLink from "../components/EntityRefLink";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { countryCode, countryLabel } from "../../../shared/countries";
@@ -62,7 +63,12 @@ const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
     },
   },
   { key: "ts", label: "Date and time", render: (row) => fmtDateTime(row.ts) },
-  { key: "campaign", label: "Campaign", render: (row) => row.campaignId },
+  {
+    key: "campaign",
+    label: "Campaign",
+    // #677：管理首页的 Campaign 引用直达编辑页；标签沿用服务端 labels 回退。
+    render: (row) => <EntityRefLink entity="campaigns" id={row.campaignId} label={row.labels?.campaign} />,
+  },
   { key: "os", label: "OS Logo", render: (row) => <DimensionValue kind="os" value={row.os} /> },
   { key: "browser", label: "Browser", render: (row) => <DimensionValue kind="browser" value={row.browser} /> },
   {
@@ -70,7 +76,11 @@ const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
     label: RECENT_CLICK_IP.label,
     render: (row) => <span className="whitespace-nowrap font-mono text-xs">{RECENT_CLICK_IP.value(row)}</span>,
   },
-  { key: "dest", label: "Destination", render: (row) => row.offerId ?? "—" },
+  {
+    key: "dest",
+    label: "Destination",
+    render: (row) => <EntityRefLink entity="offers" id={row.offerId} label={row.labels?.offer} />,
+  },
 ];
 
 function PanelTable({
