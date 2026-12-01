@@ -34,6 +34,19 @@ export function logEntityForColumn(key: string): EntityName | undefined {
   return LOG_ENTITY_COLUMNS[key];
 }
 
+/** 报表实体维度 → 目标实体（与 report.ts 的 ENTITY_DIMENSION_KEYS 同集合）。 */
+export const DIMENSION_ENTITY: Readonly<Record<string, EntityName>> = Object.freeze({
+  campaignId: "campaigns",
+  offerId: "offers",
+  flowId: "flows",
+  landingId: "landings",
+  sourceId: "sources",
+});
+
+export function dimensionEntity(dim: string): EntityName | undefined {
+  return DIMENSION_ENTITY[dim];
+}
+
 /** 计数类单元格的目标列表 + 筛选参数（同列表读取该 query 参数）。 */
 export function filteredListHref(path: string, param: string, id: string | number | null | undefined): string | null {
   const value = id == null ? "" : String(id).trim();

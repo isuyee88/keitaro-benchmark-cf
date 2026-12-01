@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 
 import EntityRefLink from "../components/EntityRefLink";
-import { entityHref, entityCreateHref, filteredListHref, logEntityForColumn } from "./entity-link";
+import { entityHref, entityCreateHref, filteredListHref, logEntityForColumn, dimensionEntity } from "./entity-link";
 
 describe("entityHref", () => {
   it("maps each entity to its router edit URL", () => {
@@ -50,6 +50,18 @@ describe("filteredListHref", () => {
     expect(filteredListHref("/campaigns", "group", "a b")).toBe("/campaigns?group=a%20b");
     expect(filteredListHref("/offers", "network", "")).toBeNull();
     expect(filteredListHref("/offers", "network", null)).toBeNull();
+  });
+});
+
+describe("dimensionEntity", () => {
+  it("maps report entity dimensions to their entity, non-entity dims to undefined", () => {
+    expect(dimensionEntity("campaignId")).toBe("campaigns");
+    expect(dimensionEntity("offerId")).toBe("offers");
+    expect(dimensionEntity("flowId")).toBe("flows");
+    expect(dimensionEntity("landingId")).toBe("landings");
+    expect(dimensionEntity("sourceId")).toBe("sources");
+    expect(dimensionEntity("country")).toBeUndefined();
+    expect(dimensionEntity("subId1")).toBeUndefined();
   });
 });
 
