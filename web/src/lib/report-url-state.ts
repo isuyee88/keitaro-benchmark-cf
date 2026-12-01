@@ -1,4 +1,4 @@
-import { DIMS, type Dim, type ReportFilters } from "./report";
+import { DIMS, GROUPING_DIMS, type Dim, type GroupingDim, type ReportFilters } from "./report";
 
 /**
  * #141：报表查询状态入 URL。Dashboard 已有 dashboard-state 承载日期/比较/Campaign；
@@ -63,18 +63,18 @@ export function trendsQueryParams(existing: URLSearchParams, state: TrendsUrlSta
   return next;
 }
 
-/** CreateReport applied 状态：分组维度（≤5，白名单去重）+ 筛选。日期键由页面既有逻辑管理。 */
+/** CreateReport applied 状态：分组维度（≤5，白名单去重，含 #492 时间分组维度）+ 筛选。日期键由页面既有逻辑管理。 */
 export interface CreateReportUrlState {
-  dims: Dim[];
+  dims: GroupingDim[];
   filters: ReportFilters;
 }
 
 export function parseCreateReportQuery(params: URLSearchParams): CreateReportUrlState | null {
   const raw = params.get("dims") ?? "";
-  const dims: Dim[] = [];
+  const dims: GroupingDim[] = [];
   for (const token of raw.split(",")) {
-    const dim = token as Dim;
-    if (DIMS.includes(dim) && !dims.includes(dim)) dims.push(dim);
+    const dim = token as GroupingDim;
+    if (GROUPING_DIMS.includes(dim) && !dims.includes(dim)) dims.push(dim);
     if (dims.length >= 5) break;
   }
   if (dims.length === 0) return null;

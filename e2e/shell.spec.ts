@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -132,6 +132,8 @@ async function mockShell(page: import("@playwright/test").Page) {
 for (const route of ROUTES) {
   test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
     await mockShell(page);
+    // 报表/创建/导出页双语：仅在这两页固定英文 heading 断言；其余路由保持默认（zh）锚点。
+    if (route.path === "/reports/create" || route.path === "/reports/exported") await seedLocale(page);
     const errors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());

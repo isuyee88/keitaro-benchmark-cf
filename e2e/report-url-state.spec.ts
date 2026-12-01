@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 // #141：报表查询状态入 URL——改筛选/分组 → URL 更新 → reload 恢复同视图 → 后退恢复上一状态。
 // Dashboard 已由 dashboard-state 覆盖；本 spec 覆盖 Trends 与 CreateReport 的缺口。

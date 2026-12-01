@@ -2,6 +2,8 @@ import type { MetricAst } from "./custom-metrics";
 
 /** Only these dimensions are captured in the D1 conversion attribution snapshot. */
 const CONVERSION_DIMENSIONS = new Set(["campaignId", "offerId", "flowId", "landingId", "sourceId"]);
+// #492 时间分组维度：按 created_at 桶聚合转化，与归因维度的转化可用性等价（D1 侧有同格式桶表达式）。
+const TIME_CONVERSION_DIMENSIONS = new Set(["year", "month", "week", "weekday", "day", "hour"]);
 const CONVERSION_METRICS = new Set(["conversions", "revenue", "payout", "profit", "cr", "epc", "roi"]);
 
 export function hasConversionMetrics(
@@ -9,7 +11,7 @@ export function hasConversionMetrics(
   filters: Readonly<Record<string, string | undefined>> = {},
 ): boolean {
   return (
-    dimensions.every((dim) => CONVERSION_DIMENSIONS.has(dim)) &&
+    dimensions.every((dim) => CONVERSION_DIMENSIONS.has(dim) || TIME_CONVERSION_DIMENSIONS.has(dim)) &&
     Object.entries(filters).every(([dim, value]) => !value || CONVERSION_DIMENSIONS.has(dim))
   );
 }

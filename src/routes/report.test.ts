@@ -98,23 +98,45 @@ describe("report.ts SQL 模板（加权口径）", () => {
     });
     expect(paged.sql).toContain("LIMIT 2001");
     expect(paged.sql).toContain("OFFSET 2000");
-    expect(paged.sql).toContain("GROUP BY blob6, blob2"); // 白名单列不受分页影响
+    // #492：分组查询统一以 d0..dN 别名输出（白名单列不受分页影响）。
+    expect(paged.sql).toContain("GROUP BY d0, d1");
+    expect(paged.sql).toContain("blob6 AS d0,\n  blob2 AS d1");
   });
 
   it("#105 groupedDimensionQuery 含 bots 聚合（blob10=is_bot 加权 CASE SUM）；mapGroupRows 归一", () => {
     const q = groupedDimensionQuery(["flowId"], "2026-11-01T00:00:00Z");
-    expect(q.sql).toContain("blob3,");
-    expect(q.sql).not.toContain("AS d0");
+    expect(q.sql).toContain("blob3 AS d0");
+    expect(q.sql).not.toContain("OFFSET");
     expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
     const rows = mapGroupRows(
       [
-        { blob3: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        { d0: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        // 旧未别名行（d0 缺失）→ DIM_COL 回退取值，保持兼容。
         { blob3: "f2", clicks: 5, uniques: 5, cost: 0 }, // bots 缺失 → 0 兜底
       ],
       ["flowId"],
     );
     expect(rows[0]).toMatchObject({ values: ["f1"], clicks: 10, uniques: 8, bots: 3 });
-    expect(rows[1].bots).toBe(0);
+    expect(rows[1]).toMatchObject({ values: ["f2"], bots: 0 });
+  });
+
+  it("#492 时间分组维度输出日历桶表达式（AE 方言白名单）", () => {
+    const exprs: Record<string, string> = {
+      year: "toYear(timestamp) AS d0",
+      month: "toStartOfMonth(timestamp) AS d0",
+      week: "toStartOfWeek(timestamp) AS d0",
+      weekday: "toDayOfWeek(timestamp) AS d0",
+      day: "toStartOfInterval(timestamp, INTERVAL '1' DAY) AS d0",
+      hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS d0",
+    };
+    for (const [dim, expr] of Object.entries(exprs)) {
+      const q = groupedDimensionQuery([dim as never], "2026-11-01T00:00:00Z");
+      expect(q.sql).toContain(expr);
+      expect(q.sql).toContain("GROUP BY d0");
+    }
+    // 时间维度与实体维度可混排，行值按 dims 顺序由 d0..dN 映射。
+    const mixed = mapGroupRows([{ d0: "2026", d1: "US", clicks: 3 }], ["year", "country"]);
+    expect(mixed[0].values).toEqual(["2026", "US"]);
   });
 });
 

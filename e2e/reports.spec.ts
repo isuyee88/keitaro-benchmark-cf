@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 // M6.2 报表线 UI：参考 Keitaro 的 Dashboard / Trends / Create report 布局与指标口径。
 // 用路由拦截喂固定 fixture，断言确定性渲染与空/错三态；后端加权口径由单测覆盖。
@@ -188,6 +188,7 @@ test("Trends column selector exposes payout without changing default columns", a
 
 test("Create report selector exposes bot and payout values including totals", async ({ page }) => {
   await mockReport(page);
+  await seedLocale(page);
   await page.goto("/reports/create");
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
@@ -567,6 +568,7 @@ test("#229 DateRange remains usable on a narrow viewport", async ({ page }) => {
 
 test("#30 Settings currency drives report money formatting", async ({ page }) => {
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/runtime/currency**", (route) =>
     route.fulfill({
       status: 200,
@@ -584,6 +586,7 @@ test("Create report: grouping select, Create and grouped table", async ({ page }
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/report/group**", (route) => {
     requests.push(new URL(route.request().url()));
     return route.fulfill({
@@ -627,6 +630,7 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/report/group**", (route) => {
     requests.push(new URL(route.request().url()));
     return route.fulfill({
@@ -658,6 +662,7 @@ test("Create report: filter chips travel to the grouped API", async ({ page }) =
 test("Create report: Filters can be edited before grouping and reach the grouped API", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);
+  await seedLocale(page);
   const requests: URL[] = [];
   await page.route("**/api/report/group**", (route) => {
     requests.push(new URL(route.request().url()));
@@ -791,6 +796,7 @@ test("unsupported conversion dimensions show unavailable cells, totals and CSV w
   page,
 }) => {
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/admin/exports**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
   await page.route("**/api/runtime/custom-metrics**", (route) =>
     route.fulfill({
@@ -873,6 +879,7 @@ test("#36 Create report: grouped results beyond one page are loop-fetched until 
   const errors = collectErrors(page);
   const requests: URL[] = [];
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/report/group**", (route) => {
     const url = new URL(route.request().url());
     requests.push(url);
@@ -951,6 +958,7 @@ test("#36 Create report: grouped results beyond one page are loop-fetched until 
 
 test("#210 export history refreshes after an export from another page", async ({ page }) => {
   await mockReport(page);
+  await seedLocale(page);
   await mockSettingsApi(page);
   const exports: Array<Record<string, unknown>> = [];
   await page.route("**/api/admin/exports**", async (route) => {
@@ -964,9 +972,9 @@ test("#210 export history refreshes after an export from another page", async ({
   });
   await page.goto("/reports/exported");
   await expect(page.getByTestId("exports-empty")).toBeVisible();
-  const sidebar = page.getByLabel("主导航");
-  await sidebar.getByTestId("app-nav-reports").click();
-  await sidebar.locator('a[href="/reports/create"]').click();
+  const sidebar = page; // 侧栏定位不受语言影响：nav 项 testid/href 全局唯一
+  await page.getByTestId("app-nav-reports").click();
+  await page.locator('a[href="/reports/create"]').click();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("report-table")).toBeVisible();
@@ -975,12 +983,13 @@ test("#210 export history refreshes after an export from another page", async ({
   );
   await page.getByTestId("export").click();
   await recorded;
-  await sidebar.locator('a[href="/reports/exported"]').click();
+  await page.locator('a[href="/reports/exported"]').click();
   await expect(page.getByTestId("exports-row-fresh-export")).toBeVisible();
 });
 
 test("#210 report builder refreshes runtime metrics after settings save", async ({ page }) => {
   await mockReport(page);
+  await seedLocale(page);
   const state = await mockSettingsApi(page, { custom_metrics: { items: [] } });
   await page.route("**/api/runtime/custom-metrics**", (route) =>
     route.fulfill({ json: { ok: true, items: state.data.settings.custom_metrics.items } }),
@@ -989,9 +998,9 @@ test("#210 report builder refreshes runtime metrics after settings save", async 
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("report-table")).toBeVisible();
-  const sidebar = page.getByLabel("主导航");
-  await sidebar.getByTestId("app-nav-settings").click();
-  await sidebar.locator('a[href="/settings/custom-metrics"]').click();
+  const sidebar = page; // 侧栏定位不受语言影响：nav 项 testid/href 全局唯一
+  await page.getByTestId("app-nav-settings").click();
+  await page.locator('a[href="/settings/custom-metrics"]').click();
   await page.getByTestId("custom-metric-add").click();
   const dialog = page.getByRole("dialog", { name: "Custom metric", exact: true });
   await dialog.getByLabel("Name", { exact: true }).fill("Fresh metric");
@@ -1002,8 +1011,8 @@ test("#210 report builder refreshes runtime metrics after settings save", async 
   );
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  await sidebar.getByTestId("app-nav-reports").click();
-  await sidebar.locator('a[href="/reports/create"]').click();
+  await page.getByTestId("app-nav-reports").click();
+  await page.locator('a[href="/reports/create"]').click();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByTestId("column-picker").click();
@@ -1013,6 +1022,7 @@ test("#210 report builder refreshes runtime metrics after settings save", async 
 test("Create report: custom metric columns are evaluated per row (#14)", async ({ page }) => {
   const errors = collectErrors(page);
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/runtime/currency**", (route) =>
     route.fulfill({
       status: 200,
@@ -1174,6 +1184,7 @@ test("#51 对比区间：KPI 差值 ▲▼ + 图表虚线叠加 + URL 恢复", a
 
 test("#140 Create report exposes distinct sales/leads/rejected and CPC", async ({ page }) => {
   await mockReport(page);
+  await seedLocale(page);
   await page.route("**/api/report/group**", (r) =>
     r.fulfill({
       status: 200,

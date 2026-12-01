@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 // #498/#141/C01（E 模块）：Trends 同屏口径（图例/表头/tooltip 各自断言）+ 成本精度
 // （表格与 tooltip 4 位、CSV 保留原 2 位）+ 查询签名变化回首页 + 后退恢复。
