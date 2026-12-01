@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi, type MockIn
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
+import { sha256Hex } from "../lib/network-postback-key";
 import { runDomainChecks } from "../lib/domain-check";
 import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
@@ -64,6 +65,70 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 const OFFER = { name: "Offer A", url: "https://example.com/a", payout: 12.5 };
+
+describe("#666 A2 Network 回传密钥管理", () => {
+  async function newNetwork() {
+    return ((await (await call("POST", "/api/admin/networks", { name: "net-key" })).json()) as any).row;
+  }
+  const stored = (id: string) =>
+    DB.prepare("SELECT postback_key_hash, postback_key_prefix FROM networks WHERE id = ?").bind(id).first();
+
+  it("生成密钥：明文只返回一次，库内只存摘要，读取接口不泄露摘要", async () => {
+    const net = await newNetwork();
+    const res = await call("POST", `/api/admin/networks/${net.id}/postback-key`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const body = (await res.json()) as any;
+    expect(body.key).toMatch(/^npk_[0-9a-f]{64}$/);
+    expect(body.prefix).toBe(body.key.slice(0, 12));
+    const row = await stored(net.id);
+    expect(row.postback_key_hash).toBe(await sha256Hex(body.key));
+    expect(JSON.stringify(row)).not.toContain(body.key);
+    const detail = (await (await call("GET", `/api/admin/networks/${net.id}`)).json()) as any;
+    expect(detail.row.postback_key_prefix).toBe(body.prefix);
+    expect(detail.row).not.toHaveProperty("postback_key_hash");
+    const list = JSON.stringify(await (await call("GET", "/api/admin/networks")).json());
+    expect(list).not.toContain("postback_key_hash");
+    expect(list).not.toContain(row.postback_key_hash);
+  });
+
+  it("轮换：再次生成得到新密钥，旧摘要被替换", async () => {
+    const net = await newNetwork();
+    const first = (await (await call("POST", `/api/admin/networks/${net.id}/postback-key`)).json()) as any;
+    const second = (await (await call("POST", `/api/admin/networks/${net.id}/postback-key`)).json()) as any;
+    expect(second.key).not.toBe(first.key);
+    const row = await stored(net.id);
+    expect(row.postback_key_hash).toBe(await sha256Hex(second.key));
+    expect(row.postback_key_hash).not.toBe(await sha256Hex(first.key));
+  });
+
+  it("吊销：清空摘要与前缀，之后可重新生成", async () => {
+    const net = await newNetwork();
+    await call("POST", `/api/admin/networks/${net.id}/postback-key`);
+    const res = await call("DELETE", `/api/admin/networks/${net.id}/postback-key`);
+    expect(res.status).toBe(200);
+    const row = await stored(net.id);
+    expect(row.postback_key_hash).toBeNull();
+    expect(row.postback_key_prefix).toBeNull();
+    expect((await call("POST", `/api/admin/networks/${net.id}/postback-key`)).status).toBe(200);
+  });
+
+  it("不存在的 Network → 404（生成与吊销）", async () => {
+    expect((await call("POST", "/api/admin/networks/99999/postback-key")).status).toBe(404);
+    expect((await call("DELETE", "/api/admin/networks/99999/postback-key")).status).toBe(404);
+  });
+
+  it("已归档 Network 不可生成密钥 → 404", async () => {
+    const net = await newNetwork();
+    expect((await call("DELETE", `/api/admin/networks/${net.id}`)).status).toBe(200);
+    expect((await call("POST", `/api/admin/networks/${net.id}/postback-key`)).status).toBe(404);
+  });
+
+  it("其他对象没有该端点", async () => {
+    DB.raw.exec("INSERT INTO offers(id,name,url) VALUES(41,'O','https://o.test')");
+    expect((await call("POST", "/api/admin/offers/41/postback-key")).status).toBe(404);
+  });
+});
 
 function seedFlowTargets() {
   DB.raw.exec(

@@ -65,6 +65,7 @@ import {
 
 import { sortWorkbenchIds, workbenchMetricSort } from "../lib/entity-metric-sort";
 import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWindow } from "../lib/report-object";
+import { generateNetworkPostbackKey } from "../lib/network-postback-key";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -1275,6 +1276,40 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (!task) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const outcome = await runMonitoringTask(c.env, task, { requestUrl: c.req.url });
       return c.json({ ok: true, run: outcome, task: await taskById(c.env, id, taskId) });
+    });
+  }
+
+  if (name === "networks") {
+    // #666 A2：生成/轮换每 Network 回传密钥。库内只存 SHA-256 摘要，明文仅在本次响应返回一次。
+    r.post("/:id/postback-key", async (c) => {
+      const id = c.req.param("id");
+      const generated = await generateNetworkPostbackKey();
+      let changes: number;
+      try {
+        const res = await c.env.DB.prepare(
+          "UPDATE networks SET postback_key_hash = ?, postback_key_prefix = ?, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
+        )
+          .bind(generated.hash, generated.prefix, id)
+          .run();
+        changes = Number(res.meta?.changes ?? 0);
+      } catch (e) {
+        if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+        throw e;
+      }
+      if (changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      c.header("Cache-Control", "no-store");
+      return c.json({ ok: true, key: generated.key, prefix: generated.prefix });
+    });
+    // 吊销：清空摘要后旧密钥立即失效（下一次回传即 401）。
+    r.delete("/:id/postback-key", async (c) => {
+      const res = await c.env.DB.prepare(
+        "UPDATE networks SET postback_key_hash = NULL, postback_key_prefix = NULL, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
+      )
+        .bind(c.req.param("id"))
+        .run();
+      if (Number(res.meta?.changes ?? 0) === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      c.header("Cache-Control", "no-store");
+      return c.json({ ok: true });
     });
   }
 

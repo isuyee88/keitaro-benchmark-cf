@@ -775,6 +775,138 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
   });
 });
 
+describe("#666 A2 每 Network 回传密钥", () => {
+  const NET_KEY = "npk_" + "a".repeat(64);
+  const digest = async (value: string) =>
+    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+
+  /** 在 makeDb 之上拦截 Network 密钥摘要查询与 offer→network 归属查询，其余 SQL 走原 mock。 */
+  async function envNet(
+    opts: { knownKey?: string | null; ownerNetworkId?: string | null; networkStatus?: string; mode?: string } = {},
+  ) {
+    const { knownKey = NET_KEY, ownerNetworkId = "7", networkStatus = "active", mode } = opts;
+    const knownHash = knownKey ? await digest(knownKey) : null;
+    const db = makeDb([
+      { meta: { changes: 1 } },
+      { meta: { changes: 0 } },
+      { meta: { changes: 1 } },
+      { meta: { changes: 1 } },
+    ]) as any;
+    const inner = db.prepare;
+    db.prepare = (sql: string) => {
+      if (sql.includes("FROM networks WHERE postback_key_hash")) {
+        return {
+          bind: (hash: string) => ({
+            first: async () => (hash === knownHash ? { id: 7, status: networkStatus } : null),
+          }),
+        };
+      }
+      if (sql.includes("SELECT network_id FROM offers")) {
+        return { bind: () => ({ first: async () => ({ network_id: ownerNetworkId }) }) };
+      }
+      return inner(sql);
+    };
+    return envOver({ DB: db, POSTBACK_GLOBAL_KEY_MODE: mode });
+  }
+
+  async function post(key: string | null, env: Record<string, unknown>, path = "/api/postback") {
+    const clickId = await ct3.sign({ ...makePayload(), offerId: "offer-1" }, SECRET);
+    return app.request(
+      path,
+      {
+        method: "POST",
+        headers: { ...(key ? { "x-postback-key": key } : {}), "content-type": "application/json" },
+        body: JSON.stringify({ clickId, conversionId: `net-${Math.random().toString(36).slice(2)}` }),
+      },
+      env,
+    );
+  }
+
+  const wrote = (env: Record<string, unknown>) =>
+    ((env.DB as any).__calls as string[][]).some((call) => call[0].includes("INSERT INTO conversions"));
+
+  it("Network 密钥 + 点击归属该 Network → 200 并入账", async () => {
+    const env = await envNet();
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(200);
+    expect(wrote(env)).toBe(true);
+  });
+
+  it("Network 密钥回传其他 Network 的点击 → 403 且不写 conversions", async () => {
+    const env = await envNet({ ownerNetworkId: "8" });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "postback key not authorized for this click" });
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("Network 密钥回传未归属任何 Network 的 offer → 403", async () => {
+    const env = await envNet({ ownerNetworkId: null });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(403);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("已吊销/未知的 npk_ 密钥 → 401（不回落到全局密钥放行）", async () => {
+    const env = await envNet({ knownKey: null });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(401);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("Network 已停用（status≠active）→ 密钥 401", async () => {
+    const env = await envNet({ networkStatus: "paused" });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(401);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("全局密钥 allow（默认）→ 200", async () => {
+    const env = await envNet();
+    expect((await post(POSTBACK_KEY, env)).status).toBe(200);
+  });
+
+  it("全局密钥 warn → 200 并告警计数", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = await envNet({ mode: "warn" });
+    expect((await post(POSTBACK_KEY, env)).status).toBe(200);
+    expect(warn).toHaveBeenCalledWith("[postback] global key used", { via: "header" });
+  });
+
+  it("全局密钥 deny → 401 且不写 conversions；Network 密钥不受影响", async () => {
+    const denied = await envNet({ mode: "deny" });
+    const res = await post(POSTBACK_KEY, denied);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: "global postback key disabled" });
+    expect(wrote(denied)).toBe(false);
+
+    const viaNetwork = await envNet({ mode: "deny" });
+    expect((await post(NET_KEY, viaNetwork)).status).toBe(200);
+  });
+
+  it("错误的全局密钥在任何模式下都是 401", async () => {
+    for (const mode of ["allow", "warn", "deny"]) {
+      const env = await envNet({ mode });
+      expect((await post("wrong", env)).status).toBe(401);
+    }
+  });
+
+  it("?key= 查询参数仍兼容但每次使用都告警（废弃计划第一阶段）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = await envNet();
+    const res = await post(null, env, `/api/postback?key=${NET_KEY}`);
+    expect(res.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith("[postback] deprecated query key used");
+  });
+
+  it("缺少密钥 → 401", async () => {
+    const env = await envNet();
+    expect((await post(null, env)).status).toBe(401);
+  });
+});
+
 describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () => {
   it("限流未触发 → 放行到鉴权（mock success:true）", async () => {
     const env = envOver();

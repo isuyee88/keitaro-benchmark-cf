@@ -26,6 +26,7 @@ import {
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { safeEqual } from "../lib/auth";
+import { globalKeyMode, resolveNetworkByPostbackKey } from "../lib/network-postback-key";
 
 const ct3 = createCt3();
 
@@ -164,12 +165,31 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
   }
 
-  // 1) POSTBACK_KEY 鉴权（fail → 401）
+  // 1) 回传密钥鉴权（fail → 401）。#666 A2：优先按 Network 密钥（npk_ 前缀，摘要点查）；
+  //    否则回落全局 POSTBACK_KEY，并受 POSTBACK_GLOBAL_KEY_MODE（allow|warn|deny）灰度约束。
   const requestUrl = new URL(c.req.url);
-  const auth = c.req.header("x-postback-key") || c.req.header("authorization") || requestUrl.searchParams.get("key");
-  // #666 A1：常量时间比较（safeEqual）——避免 `!==` 造成逐字符时序侧信道（密钥长度/前缀不同可被探测）。
-  if (!auth || !safeEqual(auth, env.POSTBACK_KEY)) {
-    return c.json({ ok: false, status: 401 }, 401);
+  const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
+  const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
+  const auth = headerKey || queryKey;
+  if (!auth) return c.json({ ok: false, status: 401 }, 401);
+  // ?key= 会让密钥进入联盟侧/代理日志：仍兼容，但每次使用都告警计数，供下线评估。
+  if (queryKey) console.warn("[postback] deprecated query key used");
+  let authNetworkId: string | null = null;
+  let networkKey: Awaited<ReturnType<typeof resolveNetworkByPostbackKey>>;
+  try {
+    networkKey = await resolveNetworkByPostbackKey(env.DB, auth);
+  } catch {
+    return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
+  }
+  if (networkKey) {
+    if (networkKey.status !== "active") return c.json({ ok: false, status: 401 }, 401);
+    authNetworkId = networkKey.networkId;
+  } else {
+    // #666 A1：常量时间比较（safeEqual）——避免 `!==` 造成逐字符时序侧信道。
+    if (!safeEqual(auth, env.POSTBACK_KEY)) return c.json({ ok: false, status: 401 }, 401);
+    const mode = globalKeyMode(env.POSTBACK_GLOBAL_KEY_MODE);
+    if (mode === "deny") return c.json({ ok: false, status: 401, error: "global postback key disabled" }, 401);
+    if (mode === "warn") console.warn("[postback] global key used", { via: queryKey ? "query" : "header" });
   }
 
   // 2) body 校验（结构非法 → 400）
@@ -334,6 +354,24 @@ postback.on(["GET", "POST"], "/", async (c) => {
     )
   ) {
     return c.json({ ok: false, status: 400, error: "signed attribution cannot be overridden" }, 400);
+  }
+
+  // #666 A2：Network 密钥只能回传归属本 Network 的点击（点击 → offer → network_id），防跨联盟伪造。
+  if (authNetworkId !== null) {
+    const ownerOfferId = body.offerId ?? clickPayload.offerId;
+    let owner: { network_id: string | number | null } | null;
+    try {
+      owner = ownerOfferId
+        ? await env.DB.prepare("SELECT network_id FROM offers WHERE id = ?")
+            .bind(ownerOfferId)
+            .first<{ network_id: string | number | null }>()
+        : null;
+    } catch {
+      return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
+    }
+    if (!owner || owner.network_id == null || String(owner.network_id) !== authNetworkId) {
+      return c.json({ ok: false, status: 403, error: "postback key not authorized for this click" }, 403);
+    }
   }
 
   // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。

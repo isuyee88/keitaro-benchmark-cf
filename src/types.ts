@@ -84,4 +84,6 @@ export interface Env {
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
   POSTBACK_KEY: string;
+  // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
+  POSTBACK_GLOBAL_KEY_MODE?: string;
 }
