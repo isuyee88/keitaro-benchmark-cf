@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { MantineProvider } from "@mantine/core";
 
 import "@mantine/core/styles.layer.css";
+import { MANTINE_THEME } from "../lib/mantine-theme";
 
 export function useTcColorScheme(): "light" | "dark" {
   const read = () =>
@@ -19,10 +20,7 @@ export function useTcColorScheme(): "light" | "dark" {
 export default function TcMantineProvider({ children }: { children: ReactNode }) {
   const scheme = useTcColorScheme();
   return (
-    <MantineProvider
-      forceColorScheme={scheme}
-      theme={{ fontFamily: "inherit", primaryColor: "blue", defaultRadius: "sm" }}
-    >
+    <MantineProvider forceColorScheme={scheme} theme={MANTINE_THEME}>
       {children}
     </MantineProvider>
   );
