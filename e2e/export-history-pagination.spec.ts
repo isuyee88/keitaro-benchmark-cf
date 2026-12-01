@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockBrandingApi } from "./helpers";
+import { mockBrandingApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 const CREATED = "2026-11-10T12:00:00.000Z";
 const CSV = "\uFEFFcurrency,date,name\r\nEUR,2026-11-10,报告\r\n";
@@ -114,10 +118,11 @@ test("#194 retries the selected failed page without silently returning to the fi
   await expect(page.getByTestId("exports-row-121")).toBeVisible();
   state.setFailOffset(25);
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("报表加载失败");
+  // #497 双语后：QueryErrorNotice 随页语言（本文件固定 en-US），用英文文案断言。
+  await expect(page.getByRole("alert")).toContainText("Unable to load the report");
   await expect(page.getByRole("alert")).not.toContainText("History unavailable");
   state.setFailOffset(null);
-  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByTestId("exports-page-range")).toHaveText("26–50 of 121");
   await expect(page.getByTestId("exports-row-96")).toBeVisible();
   expect(state.unexpected).toEqual([]);

@@ -84,6 +84,9 @@ const MIGRATIONS = [
   "0062_ip_db_state.sql",
   "0063_campaign_flows.sql",
   "0064_conversion_status_history.sql",
+  "0065_users_token_version.sql",
+  // #666 A2：每 Network 回传密钥摘要列（expand-only ADD COLUMN + 唯一索引）。
+  "0066_network_postback_key.sql",
 ];
 
 interface SqliteStatement {

@@ -100,8 +100,8 @@ test("#530：Delete statistics 保持禁用（仅提示，无 delete-stats 请�
   await page.getByTestId("app-nav-maintenance").click();
   await page.getByTestId("app-nav-action-delete").click();
 
-  const dialog = page.getByRole("dialog", { name: "Delete statistics" });
+  const dialog = page.getByRole("dialog", { name: "删除统计数据" });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(/intentionally disabled/);
+  await expect(dialog).toContainText(/已有意禁用/);
   expect(forbidden()).toBe(0);
 });

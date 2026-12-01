@@ -402,6 +402,9 @@ export const reattachDomain = attachDomain;
  * 注意：attach 成功后 CF 异步签发证书（status pending→active）；host 可访问需 active，
  * 本模块 cf_status="attached" 表示 CF 已接受创建（非证书 active），异步就绪见报告说明。
  */
+/** #679：Cloudflare API 出站调用超时（与 createCloudflareSecurityReader 同为 8s）。 */
+const CF_API_TIMEOUT_MS = 8_000;
+
 export function createCloudflareClient(env: Env): CloudflareClient {
   const secrets = env as unknown as Record<string, string | undefined>;
   const token = secrets.CF_API_TOKEN || secrets.CF_DOMAIN_TOKEN || secrets.CLOUDFLARE_API_TOKEN;
@@ -420,6 +423,14 @@ export function createCloudflareClient(env: Env): CloudflareClient {
 
   const base = "https://api.cloudflare.com/client/v4";
   const headers = { Authorization: `Bearer ${token!}`, "Content-Type": "application/json" };
+  // #679：所有 Cloudflare API 出站调用统一 8s 超时；超时返回可区分错误，写操作提示远端状态未知（不自动重试写入）。
+  const cfSignal = () => AbortSignal.timeout(CF_API_TIMEOUT_MS);
+  const thrownText = (e: unknown, write = false): string => {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      return `Cloudflare API timeout after ${CF_API_TIMEOUT_MS}ms${write ? " (result unknown; verify remote state)" : ""}`;
+    }
+    return e instanceof Error ? e.message : String(e);
+  };
   const errorText = (body: { errors?: { message?: string; code?: number }[] } | null, status: number): string => {
     const joined = (body?.errors ?? [])
       .filter((e) => e?.message)
@@ -433,7 +444,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
     hostname: string,
   ): Promise<{ ok: true; zoneId: string } | { ok: false; error: string }> => {
     try {
-      const res = await fetch(`${base}/zones?per_page=100`, { headers });
+      const res = await fetch(`${base}/zones?per_page=100`, { headers, signal: cfSignal() });
       const body = (await res.json().catch(() => null)) as {
         success?: boolean;
         result?: { id: string; name: string }[];
@@ -447,7 +458,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
       if (!match) return { ok: false, error: `no owned Cloudflare zone for hostname '${hostname}'` };
       return { ok: true, zoneId: match.id };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, error: thrownText(e) };
     }
   };
 
@@ -456,7 +467,10 @@ export function createCloudflareClient(env: Env): CloudflareClient {
     { ok: true; domains: { id: string; hostname: string; service?: string }[] } | { ok: false; error: string }
   > => {
     try {
-      const res = await fetch(`${base}/accounts/${accountId}/workers/domains?per_page=100`, { headers });
+      const res = await fetch(`${base}/accounts/${accountId}/workers/domains?per_page=100`, {
+        headers,
+        signal: cfSignal(),
+      });
       const body = (await res.json().catch(() => null)) as {
         success?: boolean;
         result?: { id: string; hostname: string; service?: string }[];
@@ -465,7 +479,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
       if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
       return { ok: true, domains: body.result ?? [] };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, error: thrownText(e) };
     }
   };
 
@@ -479,6 +493,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
         const res = await fetch(`${base}/accounts/${accountId}/workers/domains`, {
           method: "PUT",
           headers,
+          signal: cfSignal(),
           body: JSON.stringify({
             hostname,
             service: workerName,
@@ -498,7 +513,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
           domainId: body.result?.id ?? body.result?.hostname ?? hostname,
         };
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        return { ok: false, error: thrownText(e, true) };
       }
     },
     ensureDetached: async (hostname, opts) => {
@@ -522,6 +537,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
         const res = await fetch(`${base}/accounts/${accountId}/workers/domains/${encodeURIComponent(idToDelete)}`, {
           method: "DELETE",
           headers,
+          signal: cfSignal(),
         });
         // 仅真实 404（已移除/不存在）才幂等 ok；其余错误据实回显。
         if (res.status === 404) return { ok: true };
@@ -532,7 +548,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
         if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
         return { ok: true };
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        return { ok: false, error: thrownText(e, true) };
       }
     },
   };

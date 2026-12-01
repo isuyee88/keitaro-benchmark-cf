@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { flowMatches } from "./click";
@@ -7,6 +7,12 @@ import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { liveConfigCacheKey, liveConfigVersionKey, resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 // 点击热路径单元测试：全 mock binding（无网络/无真实资源）。
 // - AE 本地丢弃 datapoint → 用 vi.fn 捕获 writeDataPoint 槽位，断言 §2 AE 契约严格一致。
@@ -98,6 +104,36 @@ describe("click test environment isolation", () => {
     expect(earlier.uniqueStub).not.toBe(later.uniqueStub);
     expect(namespace(earlier.env).get({})).toBe(earlier.uniqueStub);
     expect(namespace(later.env).get({})).toBe(later.uniqueStub);
+  });
+});
+
+// #UnifiedClickId：CLICK_ID_FORMAT=unified 时，Click ID == 出站 SubID == {click_id} 宏展开，同一串点分两段 ≤32。
+describe("#UnifiedClickId generation", () => {
+  it("emits one dotted id as clickId, outbound subid and {click_id} macro", async () => {
+    const token = await ct3.sign(makePayload({ landingId: "" }), SECRET);
+    const { env, writeDataPoint } = makeEnv(
+      {
+        CLICK_ID_FORMAT: "unified",
+        CLICK_CONTEXT_DO: {
+          idFromName: () => "attr",
+          get: () => ({ putAttribution: async () => "captured" }),
+        },
+      },
+      JSON.stringify({
+        ...JSON.parse(OFFER_JSON),
+        url: "https://offer.example/path",
+        networkOfferParameters: [{ name: "tid", value: "{click_id}" }],
+      }),
+    );
+    const response = await app.request(`/c/${token}`, {}, env);
+    expect(response.status).toBe(302);
+    const url = new URL(response.headers.get("location")!);
+    const subid = url.searchParams.get("subid")!;
+    expect(subid).toMatch(/^[0-9a-f]{10}\.[0-9a-z]{19}$/);
+    expect(subid.length).toBeLessThanOrEqual(32);
+    expect(url.searchParams.get("tid")).toBe(subid);
+    const clickId = writeDataPoint.mock.calls[0][0].blobs[0] as string;
+    expect(clickId).toBe(subid);
   });
 });
 
@@ -1934,7 +1970,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
       put: vi.fn().mockResolvedValue(undefined),
     };
     const { env, writeDataPoint } = makeEnv(
-      { ANALYTICS_SQL: analyticsSql, AE_STATS_CACHE: statsCache },
+      { ANALYTICS_SQL: analyticsSql, ...withEdgeCache(statsCache) },
       OFFER_JSON,
       null,
       flows,

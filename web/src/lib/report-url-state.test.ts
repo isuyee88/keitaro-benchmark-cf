@@ -130,6 +130,14 @@ describe("create report applied state", () => {
   it("returns null state without dims", () => {
     expect(parseCreateReportQuery(new URLSearchParams("filter_os=iOS"))).toBeNull();
   });
+
+  it("#492 parses time grouping dims alongside entity dims and filters", () => {
+    const state = parseCreateReportQuery(new URLSearchParams("dims=year,offerId&filter_country=US"));
+    expect(state?.dims).toEqual(["year", "offerId"]);
+    expect(state?.filters).toEqual({ country: "US" });
+    // 未知时间维度名不进入白名单。
+    expect(parseCreateReportQuery(new URLSearchParams("dims=fortnight"))).toBeNull();
+  });
 });
 
 describe("qa-batch1 F4: special character round-trip", () => {

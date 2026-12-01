@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { seedLocale } from "./helpers";
 
 async function closeSidebar(page: Page) {
-  const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+  // 语言无关：创建页用例固定 en-US，其余用例默认 zh；两种侧栏开关文案都匹配。
+  const toggle = page.getByRole("button", { name: /^(切换侧栏|Toggle sidebar)$/ });
   if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
 }
 
@@ -53,6 +55,8 @@ for (const path of [
 }
 
 test("create report grouping controls wrap without widening the document", async ({ page }) => {
+  // 创建页双语后固定英文（Grouping N 锚点）。
+  await seedLocale(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/reports/create");
   await closeSidebar(page);

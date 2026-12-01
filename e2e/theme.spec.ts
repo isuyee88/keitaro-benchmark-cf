@@ -186,7 +186,7 @@ for (const width of [1440, 375]) {
     await expect(settings.getByRole("heading", { name: "外观" })).toBeVisible();
     await expect.poll(viewportFits).toBe(true);
     await settings.getByRole("link", { name: "主题", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Help · Appearance" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "帮助 · 外观" })).toBeVisible();
   });
 }
 

@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 const protectedPaths = [
   "/api/report?campaign=1",

@@ -19,9 +19,9 @@ describe("#140 complete click group collection", () => {
     expect(new Set(rows.map((r) => r.values[0])).size).toBe(2002);
     expect(rows[0].values).toEqual(["0"]);
     expect(query).toHaveBeenCalledTimes(2);
-    expect(query.mock.calls[0][0].query).toContain("blob2,");
-    expect(query.mock.calls[0][0].query).not.toContain("AS d0");
-    expect(query.mock.calls[0][0].query).toContain("ORDER BY clicks DESC, blob2");
+    expect(query.mock.calls[0][0].query).toContain("blob2 AS d0");
+    expect(query.mock.calls[0][0].query).toContain("GROUP BY d0");
+    expect(query.mock.calls[0][0].query).toContain("ORDER BY clicks DESC, d0");
     expect(query.mock.calls[0][0].params).toEqual({ since: "2026-11-01", until: "2026-11-03", f_campaignId: "c1" });
   });
   it("collects a single dimension beyond the old 200-row limit", async () => {

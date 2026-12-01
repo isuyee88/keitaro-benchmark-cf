@@ -155,23 +155,44 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
-  const ledger = await runFlowClickLedger(env, { nowMs });
-  console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
-  const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
-  const results = await runRollup(env, hours);
-  const failed = results.filter((r) => !r.ok);
-  // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
-  console.log(
-    JSON.stringify({
-      event: "rollup",
-      cron: controller.cron,
-      at: new Date(nowMs).toISOString(),
-      hours,
-      rows: results.reduce((n, r) => n + r.rows, 0),
-      failed: failed.length,
-      results,
-    }),
-  );
+  // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
+  try {
+    const ledger = await runFlowClickLedger(env, { nowMs });
+    console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
+  } catch (e) {
+    console.error(
+      JSON.stringify({
+        event: "flow-click-ledger-failed",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+  try {
+    const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
+    const results = await runRollup(env, hours);
+    const failed = results.filter((r) => !r.ok);
+    // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
+    console.log(
+      JSON.stringify({
+        event: "rollup",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        hours,
+        rows: results.reduce((n, r) => n + r.rows, 0),
+        failed: failed.length,
+        results,
+      }),
+    );
+  } catch (e) {
+    console.error(
+      JSON.stringify({
+        event: "rollup-failed",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
 
   // #50 Domains 健康探测：同一落点串行执行（免费档 cron 唯一落点原则，不加第二条 crons）。
   // 探测失败不抛——域名不可达是待运营处置的数据，不是流水线故障；结果结构化落日志。

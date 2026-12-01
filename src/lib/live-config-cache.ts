@@ -302,12 +302,7 @@ function epochScopedNames(
     : { memoKey: `${version}:${campaignId}`, kvKey: liveConfigCacheKey(version, campaignId) };
 }
 
-function epochScopedApiUrl(
-  version: string,
-  token: string | null,
-  campaignId: string,
-  base?: string,
-): string {
+function epochScopedApiUrl(version: string, token: string | null, campaignId: string, base?: string): string {
   return token
     ? `${base ?? DEFAULT_CACHE_BASE}/__livecfg/v2/${version}/${token}/${campaignId}`
     : configApiUrl(version, campaignId, base);

@@ -1,9 +1,11 @@
 // ExportedReports.tsx —— Reports → Exported reports（F7 #34）。
 // 列出已导出报表（名称/格式/日期/大小），支持重下载与删除；空态有提示。
+// #497：整页双语（report.exported.*）；导出命名/保留策略见 PR 说明。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import QueryErrorNotice from "../../components/QueryErrorNotice";
 import { useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
 
@@ -19,6 +21,7 @@ function when(iso: string): string {
 }
 
 export default function ExportedReports() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const rawPage = Number(params.get("page") ?? 1);
@@ -88,12 +91,12 @@ export default function ExportedReports() {
   const columns: DataTableColumn<ExportRecord>[] = [
     {
       accessor: "file_name",
-      title: "File name",
+      title: t("report.exported.colFileName"),
       render: (row) => <span className="font-medium break-all">{row.file_name}</span>,
     },
     {
       accessor: "format",
-      title: "Format",
+      title: t("report.exported.colFormat"),
       width: 110,
       render: (row) => (
         <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs uppercase text-[var(--tc-muted)]">
@@ -101,11 +104,21 @@ export default function ExportedReports() {
         </span>
       ),
     },
-    { accessor: "size_bytes", title: "Size", width: 110, render: (row) => formatBytes(row.size_bytes) },
-    { accessor: "created_at", title: "Created at", width: 220, render: (row) => when(row.created_at) },
+    {
+      accessor: "size_bytes",
+      title: t("report.exported.colSize"),
+      width: 110,
+      render: (row) => formatBytes(row.size_bytes),
+    },
+    {
+      accessor: "created_at",
+      title: t("report.exported.colCreatedAt"),
+      width: 220,
+      render: (row) => when(row.created_at),
+    },
     {
       accessor: "actions",
-      title: "Actions",
+      title: t("report.exported.colActions"),
       width: 190,
       textAlign: "right",
       render: (row) => (
@@ -117,7 +130,7 @@ export default function ExportedReports() {
             disabled={download.isPending}
             onClick={() => download.mutate(row)}
           >
-            {download.isPending ? "Downloading…" : "Download"}
+            {download.isPending ? t("report.exported.downloading") : t("report.exported.download")}
           </button>
           <button
             type="button"
@@ -125,11 +138,11 @@ export default function ExportedReports() {
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
             onClick={() => {
-              if (!window.confirm(`Delete "${row.file_name}" from the export history? This cannot be undone.`)) return;
+              if (!window.confirm(t("report.exported.deleteConfirm", { name: row.file_name }))) return;
               del.mutate(row.id);
             }}
           >
-            Delete
+            {t("report.exported.delete")}
           </button>
         </>
       ),
@@ -140,11 +153,8 @@ export default function ExportedReports() {
     <TcMantineProvider>
       <section data-testid="exported-reports">
         <header className="mb-6">
-          <h1 className="page-title">Exported reports</h1>
-          <p className="text-sm text-[var(--tc-muted)]">
-            Reports you export from any page are recorded here for re-download. Generating a fresh export downloads a
-            file immediately — this list keeps the history.
-          </p>
+          <h1 className="page-title">{t("report.exported.heading")}</h1>
+          <p className="text-sm text-[var(--tc-muted)]">{t("report.exported.description")}</p>
         </header>
 
         <form
@@ -159,14 +169,14 @@ export default function ExportedReports() {
             key={search}
             name="q"
             type="search"
-            aria-label="Search export history"
+            aria-label={t("report.exported.searchLabel")}
             maxLength={200}
-            placeholder="Search all report file names"
+            placeholder={t("report.exported.searchPlaceholder")}
             className="tc-input w-72"
             defaultValue={search}
           />
           <button type="submit" className="tc-btn" disabled={q.isFetching}>
-            Search
+            {t("report.exported.search")}
           </button>
           <button
             type="button"
@@ -180,14 +190,14 @@ export default function ExportedReports() {
               }
             }}
           >
-            Refresh
+            {t("report.exported.refresh")}
           </button>
         </form>
 
         <QueryErrorNotice scope="report" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
 
         {q.isLoading ? (
-          <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">Loading…</p>
+          <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">{t("report.exported.loading")}</p>
         ) : q.error ? null : rows.length === 0 ? (
           <div
             data-testid="exports-empty"
@@ -195,9 +205,7 @@ export default function ExportedReports() {
           >
             <Icon name="columns" width={32} height={32} className="mx-auto mb-3 text-[var(--tc-text-faint)]" />
             <p className="text-sm text-[var(--tc-text-muted)]">
-              {search
-                ? "No reports match this file name."
-                : "No exported reports yet. Use the Export button on any report, log, or object list page to create one."}
+              {search ? t("report.exported.emptySearch") : t("report.exported.empty")}
             </p>
           </div>
         ) : (
@@ -231,11 +239,11 @@ export default function ExportedReports() {
           showExport={false}
           testId="exports-pagination"
           rangeTestId="exports-page-range"
-          prevLabel="Previous page"
-          nextLabel="Next page"
-          pageSizeLabel="Reports per page"
+          prevLabel={t("report.exported.prevPage")}
+          nextLabel={t("report.exported.nextPage")}
+          pageSizeLabel={t("report.exported.pageSize")}
           rangeSeparator="en"
-          zeroRange="0–0 of 0"
+          zeroRange={t("report.exported.zeroRange")}
         />
 
         {del.error || download.error ? (

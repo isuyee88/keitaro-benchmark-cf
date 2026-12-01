@@ -2,7 +2,7 @@
 // 目标：验证服务端分页（首/末页/页码/页大小）、吸顶表头、冻结名称列、列宽拖拽、
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +32,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
+import EntityRefLink from "../components/EntityRefLink";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
 import TcMantineProvider from "./TcMantineProvider";
@@ -285,6 +286,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [page, setPage] = useState(init.page);
   // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
   const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
+  // #554：表格滚动视口可聚焦（方向键/PageUp/PageDown 键盘滚动），渲染后设置 tabIndex。
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    viewport.tabIndex = 0;
+  }, []);
   // #539：记录“本次导航”时刻；越界纠偏只信任该时刻之后到达的响应，避免陈旧缓存 total 误纠偏。
   const pageNavRef = useRef(0);
   // #539：真实用户翻页标记：仅实际 page 变化置位，由 committed key 上的 effect 消费一次。
@@ -355,6 +363,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // #544 (K4)：Offer CSV 导入——文件解析为 JSON 行 → dry-run 预览 → 确认提交（幂等键 name+network）。
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<null | {
+    total: number;
+    valid: number;
+    skipped: Array<{ index: number; reason: string }>;
+    failed: Array<{ index: number; reason: string }>;
+  }>(null);
+  const [importRows, setImportRows] = useState<Array<Record<string, unknown>>>([]);
   const [duplicateBusyId, setDuplicateBusyId] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [cfBusyId, setCfBusyId] = useState<string | null>(null);
@@ -374,6 +393,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const supportsBulkState = name === "campaigns";
   const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
   const supportsBulkDelete = supportsBulkClone || name === "domains";
+  // #538：批量 Report（矩阵：仅 Campaigns）——报表页经 dims + filter_<dim>=in:… 共享选中集。
+  const supportsBulkReport = name === "campaigns";
+  const navigate = useNavigate();
 
   // Persist visibility/order immediately; width drags also converge through this effect.
   useEffect(() => {
@@ -585,6 +607,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const sourceNames = useMemo(
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
+  );
+
+  // #678：Offers 列表「Aff. Network」列显示联盟名称而非原始 ID；缺失时回落 ID（不显示空白）。
+  const networkNames = useMemo(
+    () => new Map((networksQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
+    [networksQ.data],
   );
 
   const rows = offersReadable ? (listQ.data?.rows ?? []) : [];
@@ -1122,6 +1150,158 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       }),
     });
   };
+  // #538：批量 Report——报表页完全由 URL 派生（dims + filter_<dim>=in:ids），
+  // 不触碰报表路由；服务端 filter 值上限 128 字符，超限明确提示并中止而非静默截断。
+  const runBulkReport = () => {
+    if (selected.length === 0 || !scopeActionable || bulkBusy) return;
+    const dim = REPORT_DIM[name];
+    if (!dim) return;
+    const encoded = `in:${selected.join(",")}`;
+    if (encoded.length > 120) {
+      window.alert(
+        i18n.t("bulk.reportTooMany", {
+          defaultValue:
+            "Selection is too large for a shared report URL (limit 120 characters). Narrow the selection and retry.",
+        }),
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        i18n.t("bulk.reportConfirm", {
+          defaultValue: `Open a report for {{count}} selected ${name}?`,
+          count: selected.length,
+          name,
+        }),
+      )
+    )
+      return;
+    navigate(`/reports/create?dims=${dim}&filter_${dim}=${encodeURIComponent(encoded)}`);
+  };
+
+  // #544：极简 CSV 解析（支持双引号转义 + 首行表头映射列名；未知列忽略）。
+  const parseCsvRows = (text: string): Array<Record<string, string>> => {
+    const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const records: string[][] = [];
+    let row: string[] = [];
+    let cell = "";
+    let quoted = false;
+    for (const ch of normalized) {
+      if (ch === '"') {
+        quoted = !quoted;
+      } else if (ch === "," && !quoted) {
+        row.push(cell);
+        cell = "";
+      } else if (ch === "\n" && !quoted) {
+        row.push(cell);
+        cell = "";
+        records.push(row);
+        row = [];
+      } else {
+        cell += ch;
+      }
+    }
+    if (cell !== "" || row.length > 0) {
+      row.push(cell);
+      records.push(row);
+    }
+    const header = (records.shift() ?? []).map((name) => name.trim().toLowerCase());
+    const alias: Record<string, string> = {
+      name: "name",
+      "offer name": "name",
+      url: "url",
+      "offer url": "url",
+      payout: "payout",
+      currency: "currency",
+      group: "group_name",
+      "group name": "group_name",
+      group_name: "group_name",
+      network: "network_id",
+      "network id": "network_id",
+      network_id: "network_id",
+      "offer type": "offer_type",
+      offer_type: "offer_type",
+      status: "status",
+      notes: "notes",
+    };
+    const out: Array<Record<string, string>> = [];
+    for (const record of records) {
+      if (record.length === 1 && record[0].trim() === "") continue;
+      const object: Record<string, string> = {};
+      for (let index = 0; index < record.length; index += 1) {
+        const key = alias[header[index]];
+        if (!key) continue;
+        const value = record[index].trim();
+        if (value) object[key] = value;
+      }
+      if (Object.keys(object).length > 0) out.push(object);
+    }
+    return out;
+  };
+  const importOffersDryRun = async (rows: Array<Record<string, unknown>>) => {
+    const data = await apiFetch<{
+      ok: true;
+      total: number;
+      valid: number;
+      skipped: Array<{ index: number; reason: string }>;
+      failed: Array<{ index: number; reason: string }>;
+    }>(`/api/admin/offers/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rows, dryRun: true }),
+    });
+    return data;
+  };
+  const handleOfferCsvFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportError(null);
+    setImportPreview(null);
+    try {
+      const rows = parseCsvRows(await file.text());
+      if (rows.length === 0) {
+        setImportError(i18n.t("csvImport.empty", { defaultValue: "No rows parsed from the CSV file." }));
+        return;
+      }
+      setImportRows(rows);
+      setImportBusy(true);
+      const preview = await importOffersDryRun(rows);
+      setImportPreview({ ...preview });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "CSV import failed");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const confirmOfferImport = async () => {
+    if (importRows.length === 0 || importBusy || !importPreview) return;
+    setImportBusy(true);
+    try {
+      const result = await apiFetch<{
+        ok: true;
+        total: number;
+        valid: number;
+        inserted: number;
+        skipped: Array<{ index: number; reason: string }>;
+        failed: Array<{ index: number; reason: string }>;
+      }>(`/api/admin/offers/import`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rows: importRows, dryRun: false }),
+      });
+      setImportPreview({
+        total: importPreview.total,
+        valid: result.inserted + result.failed.length,
+        skipped: result.skipped,
+        failed: result.failed,
+      });
+      void refreshEntityCache(qc, "offers");
+      if (csvInputRef.current) csvInputRef.current.value = "";
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "CSV import failed");
+    } finally {
+      setImportBusy(false);
+    }
+  };
 
   const exportCsv = async () => {
     const notify = beginCsvExport(setExportError);
@@ -1205,6 +1385,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+  // #554/C08：列宽键盘调整——分隔符可聚焦，←/→ 按 16px 步进（沿用最小/最大约束并持久化）。
+  const resizeByKey = (key: string, event: React.KeyboardEvent<HTMLElement>) => {
+    const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (direction === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = Math.round(Math.min(600, Math.max(60, columnWidth(key) + direction * 16)));
+    setWidths((current) => ({ ...current, [key]: next }));
+  };
 
   const columnByKey = new Map(ui.columns.map((column) => [column.key, column]));
   const visibleColumns = visibleKeys
@@ -1270,6 +1459,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         );
       case "group":
         return String(row.group_name ?? "—");
+      case "network_id":
+        // #678：CSV 与单元格同口径输出联盟名称；联盟缺失时回落 ID。
+        return (
+          networkNames.get(String(row.network_id ?? "")) ?? (row.network_id == null ? "—" : String(row.network_id))
+        );
       default:
         return row[column.key] == null ? "—" : String(row[column.key]);
     }
@@ -1379,10 +1573,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           <span
             role="separator"
             aria-orientation="vertical"
-            aria-label={`调整列宽 ${L(column.label)}`}
+            aria-label={`调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`}
+            aria-valuenow={columnWidth(column.key)}
+            aria-valuemin={60}
+            aria-valuemax={600}
+            tabIndex={0}
             className="tc-col-resize"
             data-testid={`${name}-col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
+            onKeyDown={(event) => resizeByKey(column.key, event)}
           />
         )}
       </span>
@@ -1460,10 +1659,18 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             );
           }
           return entityCellText(column, row);
-        case "source":
-          return (
-            sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
-          );
+        case "source": {
+          // #677：Source 引用可点击直达 `/sources/:id`，标签沿用名称回退。
+          const sourceId = String(row.default_source_id ?? row.source ?? "");
+          const sourceLabel = sourceNames.get(sourceId) ?? String(row.source ?? row.default_source_id ?? "—");
+          return <EntityRefLink entity="sources" id={sourceId} label={sourceLabel} />;
+        }
+        case "network_id": {
+          // #678 + #677：联盟名称 + 直达 `/networks/:id`。
+          const networkId = String(row.network_id ?? "");
+          const networkLabel = networkNames.get(networkId) ?? (networkId || "—");
+          return <EntityRefLink entity="networks" id={networkId} label={networkLabel} />;
+        }
         case "group":
           return String(row.group_name ?? "—");
         default:
@@ -1473,8 +1680,48 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   }));
 
   const metricColumns = visibleColumns.filter((column) => column.metric);
+  // #552：Groups 占用计数列（服务端随行 occupancy 下发；失败显式「—」以区分真实 0）。
+  const groupsCountColumn: DataTableColumn<EntityRow>[] =
+    name === "groups"
+      ? [
+          {
+            accessor: "occupancy",
+            title: L("Count"),
+            width: 88,
+            resizable: false,
+            sortable: false,
+            render: (row) => {
+              if (row["occupancy_status"] === "unavailable") {
+                return (
+                  <span data-testid={`group-occupancy-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
+                    —
+                  </span>
+                );
+              }
+              const occupancy = row["occupancy"] as {
+                total?: number;
+                byEntity?: Record<string, number>;
+              } | null;
+              const byEntity = occupancy?.byEntity ?? {};
+              const detail = Object.entries(byEntity)
+                .filter(([, n]) => (n ?? 0) > 0)
+                .map(([table, n]) => `${n} ${L(table)}`)
+                .join(", ");
+              return (
+                <span
+                  data-testid={`group-occupancy-${row.id}`}
+                  title={detail ? L("Groups") + ": " + detail : undefined}
+                >
+                  {occupancy?.total ?? 0}
+                </span>
+              );
+            },
+          },
+        ]
+      : [];
   const columnsWithActions: DataTableColumn<EntityRow>[] = [
     ...columns,
+    ...groupsCountColumn,
     {
       accessor: "__actions",
       title: "",
@@ -1544,6 +1791,27 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 {L(ui.createLabel)}
               </Button>
             </span>
+          )}
+          {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
+          {name === "offers" && writable && (
+            <>
+              <input
+                hidden
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                data-testid={`${name}-csv-input`}
+                onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
+              />
+              <Button
+                variant="default"
+                data-testid={`${name}-import-csv`}
+                loading={importBusy}
+                onClick={() => csvInputRef.current?.click()}
+              >
+                {L("Import CSV")}
+              </Button>
+            </>
           )}
           {ui.groups && (
             <span data-testid="groups-link">
@@ -1813,6 +2081,51 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             {duplicateError}
           </Alert>
         )}
+        {/* #544：CSV 导入预览 / 结果（dry-run 后确认；失败逐行原因）。 */}
+        {importError && (
+          <Alert color="red" title="Import failed" withCloseButton onClose={() => setImportError(null)}>
+            {importError}
+          </Alert>
+        )}
+        {importPreview && (
+          <Alert
+            color={importPreview.failed.length > 0 ? "yellow" : "teal"}
+            title={L("Import CSV")}
+            withCloseButton
+            onClose={() => {
+              setImportPreview(null);
+              if (csvInputRef.current) csvInputRef.current.value = "";
+            }}
+          >
+            <Text size="sm">
+              {i18n.t("csvImport.preview", {
+                defaultValue: "{{valid}} valid, {{skipped}} duplicates skipped, {{failed}} errors",
+                valid: importPreview.valid,
+                skipped: importPreview.skipped.length,
+                failed: importPreview.failed.length,
+              })}
+            </Text>
+            {importPreview.failed.length > 0 && (
+              <Text size="xs" mt={4}>
+                {importPreview.failed
+                  .slice(0, 5)
+                  .map((failure) => `#${failure.index + 2}: ${failure.reason}`)
+                  .join("; ")}
+              </Text>
+            )}
+            <Button
+              size="xs"
+              mt={8}
+              variant="filled"
+              data-testid="offers-import-confirm"
+              disabled={importPreview.valid === 0 || importBusy}
+              loading={importBusy}
+              onClick={() => void confirmOfferImport()}
+            >
+              {L("Import")}
+            </Button>
+          </Alert>
+        )}
         <QueryErrorNotice
           scope="metrics"
           error={statsQ.error}
@@ -1897,6 +2210,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 onClick={runBulkDelete}
               >
                 {L("Delete")}
+              </Button>
+            )}
+            {supportsBulkReport && (
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-report`}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy}
+                onClick={runBulkReport}
+              >
+                {L("Report")}
               </Button>
             )}
             {supportsReplaceDomain && writable && (
@@ -2083,6 +2407,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             fetching={listQ.isFetching}
             height="calc(100dvh - 300px)"
             minHeight={420}
+            scrollViewportRef={scrollViewportRef}
             highlightOnHover
             withTableBorder
             pinFirstColumn={false}

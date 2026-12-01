@@ -1166,6 +1166,45 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
   });
 
+  test("#538 bulk Report opens the shared report URL with the selected ids as an in-list filter", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    const selectFirst = () => page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await selectFirst();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("campaigns-bulk-report").click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("filter_campaignId")).toMatch(/^in:1,/);
+    await expect.poll(() => new URL(page.url()).searchParams.get("dims")).toBe("campaignId");
+  });
+
+  test("#554 keyboard column resize steps by 16px, clamps and persists", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    const separator = page.getByTestId("campaigns-col-resize-clicks");
+    await separator.focus();
+    const before = await separator.getAttribute("aria-valuenow");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(separator).toHaveAttribute("aria-valuenow", String(Number(before) + 32));
+    await page.keyboard.press("ArrowLeft");
+    await expect(separator).toHaveAttribute("aria-valuenow", String(Number(before) + 16));
+    const stored = await page.evaluate(() => localStorage.getItem("entity.columns.campaigns.v1"));
+    expect(stored).toContain('"clicks":' + (Number(before) + 16));
+  });
+
+  test("#554 table scroll viewport is keyboard-focusable", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    const viewport = page.locator(".mantine-datatable-scroll-area-viewport").first();
+    await viewport.focus();
+    await expect(viewport).toBeFocused();
+    await expect(viewport).toHaveAttribute("tabindex", "0");
+  });
+
   test("#538 bulk delete failures keep masked reasons, stay selected and block nothing else", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);

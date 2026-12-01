@@ -50,7 +50,7 @@ ClickContextShard 与 UV DO 独立。clickId 的 SHA-256 前两位确定 256 个
 
 ## 3.1 出站短 subid 归因记录（click-attr:v1）
 
-2026-11-25 起出站 `subid` 是 26 位 Crockford Base32 点击引用（见 [短 outbound subid 设计](superpowers/specs/2026-11-25-short-outbound-subid-design.md)）。回传必须先按引用解码出 clickId，再读取独立归因记录。归因记录与入口点击上下文共用 `CLICK_CONTEXT_DO` 绑定，但分片前缀和记录键独立：
+2026-11-25 起出站 `subid` 是 26 位 Crockford Base32 点击引用（见 [短 outbound subid 设计](superpowers/specs/2026-11-25-short-outbound-subid-design.md)）；2026-12-01 起 `CLICK_ID_FORMAT=unified` 时出站 subid 与内部 clickId 是同一串点分两段统一 ID（见 [统一 ID 设计](superpowers/specs/2026-12-01-unified-click-id-design.md)），归因记录键 = clickId 原串。回传按归因键阶梯（统一 ID 原串 → 短引用解码 click UUID → UUID → ct3）读取独立归因记录。归因记录与入口点击上下文共用 `CLICK_CONTEXT_DO` 绑定，但分片前缀和记录键独立：
 
 | 项 | 规则 |
 | --- | --- |
@@ -61,7 +61,7 @@ ClickContextShard 与 UV DO 独立。clickId 的 SHA-256 前两位确定 256 个
 | 容量 | 每分片最多 4,096 条（`CLICK_ATTRIBUTION_MAX_PER_SHARD`）；到限返回 `capacity`，不覆盖未过期记录 |
 | 写入时机 | 每次构造出站 URL（普通 Offer、Direct URL、v2 flow-delivery、CTA 续跳）写一次；同一 clickId 的 CTA 覆盖只更新归因字段，保留首次 `capturedAt` 与过期时间 |
 | 隐私 | 记录只含配置 ID，不含 IP、UA、指纹或 request.cf 事实；`privacy.allowCollectingData=false` 时仍写入 |
-| 失败 | 归因写入失败仍返回 26 位短引用并记录 `attribution_capture_failed`；该次回传按无效/过期引用返回 422，不回退 ct3。写入在 302 之后经 `executionCtx.waitUntil` 完成（5s 上限，冷分片不拖慢响应）；响应路径只做分片定位 |
+| 失败 | 归因写入失败仍返回 26 位短引用（unified 模式返回统一 ID）并记录 `attribution_capture_failed`；该次回传按无效/过期引用返回 422，不回退 ct3。写入在 302 之后经 `executionCtx.waitUntil` 完成（5s 上限，冷分片不拖慢响应）；响应路径只做分片定位 |
 
 回传对短引用返回 422（记录缺失、过期或超窗）或 503（存储不可用）；旧 ct3 回传在过渡期内继续验签。实现入口：`shared/click-attribution.ts`、`src/lib/click-context-store.ts`、`src/durable/ClickContextShard.ts`、`src/lib/outbound-subid.ts`、`src/routes/postback.ts`。
 

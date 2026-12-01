@@ -1,5 +1,6 @@
 import { markAdminWrite } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
+import { clearSessionExpiry } from "./session-expiry";
 import { loginRedirect } from "./login-return";
 
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
@@ -135,6 +136,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       // 当前会话真实 401 的既有清 token/跳转行为保持不变（guard 只在 token 已更换时静默）。
       if (token === getToken()) {
         clearToken();
+        clearSessionExpiry();
         if (typeof window !== "undefined" && window.location.pathname !== "/login") {
           window.location.assign(loginRedirect(window.location));
         }

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 async function prepare(page: Page) {
   await mockDashboardApi(page);
@@ -123,6 +123,8 @@ for (const kind of ["clicks", "conversions"] as const) {
 }
 
 test("grouped report can recover without recreating its applied query", async ({ page }) => {
+  // 创建页双语后固定英文（Grouping 1/Create 锚点）。
+  await seedLocale(page);
   await prepare(page);
   let blocked = true;
   const requests: string[] = [];
@@ -142,7 +144,7 @@ test("grouped report can recover without recreating its applied query", async ({
   const before = page.url();
   const lastRequest = requests.at(-1);
   blocked = false;
-  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await alert.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByRole("cell", { name: "#recovered-offer", exact: true })).toBeVisible();
   expect(page.url()).toBe(before);
   expect(requests.at(-1)).toBe(lastRequest);

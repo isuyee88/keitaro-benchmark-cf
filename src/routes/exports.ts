@@ -8,13 +8,14 @@ import { Hono } from "hono";
 
 import { serializeEntityRows } from "../lib/entities";
 import type { Env } from "../types";
+import { EXPORT_MAX_CONTENT_BYTES } from "../../shared/export-limits";
 
 export const exports = new Hono<{ Bindings: Env }>();
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 100;
 // 单条导出内容上限 ~2 MB；超限拒绝写入，避免 D1 行膨胀。
-const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
+const MAX_CONTENT_BYTES = EXPORT_MAX_CONTENT_BYTES;
 
 interface ExportRow {
   id: string;

@@ -1,4 +1,4 @@
-import type { Bucket, MetricConversionType, ReportQuery } from "./report";
+import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
   conversionMetricConditions,
@@ -37,6 +37,7 @@ import { loadRuntimeSettings } from "./runtime-settings";
 import { applyTrafficLossToRows, loadSourceTrafficLoss } from "./source-traffic-loss";
 import { isValidSince, sinceFromQuery } from "./time";
 import type { Env } from "../types";
+import { edgeCache } from "./edge-cache";
 import { CLICK_AE_DATASETS, clickAeDataset, type ClickAeDataset } from "./ae-dataset";
 
 const PAGE_SIZE = 2000;
@@ -50,7 +51,7 @@ class ReportGroupLimitError extends Error {
 /** Complete aggregation or a visible error: never publish a truncated object total. */
 export async function queryAllClickGroups(
   ai: AnalyticsSQLBinding,
-  dims: Dim[],
+  dims: GroupingDim[],
   since: string,
   filters?: ReportFilters,
   until?: string,
@@ -237,7 +238,7 @@ async function cachedWorkbenchClicks<T>(
   fresh: boolean,
   load: () => Promise<T[]>,
 ): Promise<T[]> {
-  const kv = env.AE_STATS_CACHE;
+  const kv = edgeCache();
   if (fresh || !kv) return load();
   const key = await reportCacheKey("workbench-clicks", env.ENVIRONMENT, [name, window.since, window.until, campaignId]);
   try {

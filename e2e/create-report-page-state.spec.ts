@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 // #141 C01/C04（E 模块）：Create Report 页码随查询签名收敛（后退/前进/刷新/直达），
 // 筛选 Apply 只更新生效筛选、保留草稿分组/日期，随后一次 Create 提交草稿+筛选。
@@ -160,4 +164,21 @@ test("#141/C04：Apply 只更新筛选，保留分组/日期草稿；随后一�
   expect(applied.searchParams.get("dims")).toBe("campaignId");
   expect(applied.searchParams.get("range")).toBe("14d");
   expect(applied.searchParams.get("filter_browser")).toBe("Safari");
+});
+
+test("#492：首屏自动运行上次配置（重登/新会话后创建页直接出数）", async ({ page }) => {
+  const { groupRequests } = await mockCreateReport(page);
+  // 模拟上次 Create 的记忆（dims=campaignId, range=3d）。
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "create-report.last-config.v1",
+      JSON.stringify({ dims: ["campaignId"], filters: {}, range: "3d", since: null, until: null }),
+    ),
+  );
+  await page.goto("/reports/create");
+  // 自动运行：真实请求发出、表格出数、一次性提示可见；URL 保持空白（后退语义不变）。
+  await expect.poll(() => groupRequests.at(-1)?.searchParams.get("dims")).toBe("campaignId");
+  await expect(page.getByTestId("report-table")).toContainText("Campaign One");
+  await expect(page.getByText("Restored your last report configuration.")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("dims")).toBeNull();
 });

@@ -30,7 +30,7 @@ export function isAuthenticated(): boolean {
   return !!getToken();
 }
 
-interface LoginResponse {
+export interface LoginResponse {
   ok: true;
   token: string;
   token_type: string;

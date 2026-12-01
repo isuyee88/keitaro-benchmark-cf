@@ -347,7 +347,15 @@ export function createD1CapiStore(db: D1Database, conversionIds?: string[]): Cap
   };
 }
 
-/** 读取「光标之后待投递的 approved 转化」；测试可注入 store。 */
+/**
+ * 「视为真实转化、应投递给 CAPI」的 conversion-type 值。真实写路径（normalizePostbackStatus）
+ * 会把 approved 回传落库为该转化类型 id（如 'sale'），而旧数据/部分路径仍是计量桶 'approved'。
+ * 与容量计数（migrations/0043）同口径：status 或 conversion_type 命中任一即视为已转化。
+ */
+const CONVERTED_STATUSES = ["approved", "sale", "lead", "registration", "deposit"] as const;
+const CONVERTED_STATUS_IN = `IN (${CONVERTED_STATUSES.map(() => "?").join(",")})`;
+
+/** 读取「光标之后待投递的已转化（approved/sale/...）」；测试可注入 store。 */
 export async function loadConversionsForDispatch(
   db: D1Database,
   sinceIso: string,
@@ -361,14 +369,18 @@ export async function loadConversionsForDispatch(
       FROM conversions c
       LEFT JOIN conversion_click_context ctx
              ON ctx.campaign_id = c.campaign_id AND ctx.click_id = c.click_id
-     WHERE c.status = 'approved'
+     WHERE (c.status ${CONVERTED_STATUS_IN} OR c.conversion_type ${CONVERTED_STATUS_IN})
        AND c.created_at > ?
        ${scope ? "AND c.conversion_id IN (SELECT value FROM json_each(?))" : ""}
      ORDER BY c.created_at ASC
      LIMIT ?`;
   const stmt = scope
-    ? db.prepare(sql).bind(sinceIso, JSON.stringify(scope), limit)
-    : db.prepare(sql).bind(sinceIso, limit);
+    ? db
+        .prepare(sql)
+        .bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit)
+    : db
+        .prepare(sql)
+        .bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit);
   const res = await stmt.all<{
     conversion_id: string;
     click_id: string;

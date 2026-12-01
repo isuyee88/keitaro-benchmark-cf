@@ -91,6 +91,25 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   const claims = await verifyJwt(token, secret);
   if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
 
+  // #666 A3：吊销比对。token 带 token_version 时，向 D1 读活跃用户当前版本；
+  // 不等（改密/改角色/改权限/归档已递增）→ 立即 401（12h 窗口内吊销生效）。
+  // 旧 token（无 token_version）不读 DB（兼容 & 免热路径）；管理流量低频，直接点查可接受。
+  if (claims.token_version !== undefined) {
+    try {
+      const version = await c.env.DB.prepare(
+        "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
+      )
+        .bind(claims.sub)
+        .first<{ token_version: number }>();
+      if (!version || version.token_version !== claims.token_version) {
+        return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
+      }
+    } catch {
+      // DB 不可达：不作为授权事故（fail-open 保留可用性？否——撤销语义要求 fail-closed）。
+      return c.json({ ok: false, status: 503, error: "auth unavailable" }, 503);
+    }
+  }
+
   // #70：对象级权限。旧 token 无 role 视为 administrator（向后兼容）。
   const role = claims.role ?? "administrator";
   // #486：投影读取权复核复用同一份验签结果，不重复验签。

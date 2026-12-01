@@ -1,5 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 
+/** 固定页面语言（i18next 检测顺序 localStorage → navigator；e2e 默认 locale=zh-CN）。
+ * 报表/创建/导出页双语后，依赖英文锚点的规格须先调用本函数（与 campaigns-page 等既有规格同模式）。 */
+export async function seedLocale(page: Page, lng = "en-US"): Promise<void> {
+  await page.addInitScript((value) => localStorage.setItem("i18nextLng", value), lng);
+}
+
 /** #541 通知中心默认空态桩：壳层在大多数页面都会拉一次只读通知列表；
  *  不桩的话 preview 对 /api/admin/notifications 真实 500 → 浏览器 console error，
  *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。 */

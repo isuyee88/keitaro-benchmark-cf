@@ -13,10 +13,12 @@ import {
   type ConversionStatusFilter,
 } from "../lib/conversion-log";
 import { importConversions } from "../lib/import-conversions";
+import type { ConversionRecord } from "../lib/conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { drainPostbackOutbox, MAX_DRAIN_ITEMS } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
 import { parseLogSearch } from "../lib/log-search";
@@ -95,7 +97,26 @@ conversions.post("/import", async (c) => {
     const runtime = await loadRuntimeSettings(c.env);
     // 收集本片实际新增且有目标的 conversionId（私有，不进入响应 JSON；防止无目标的导入去领无关 outbox）。
     const scope: string[] = [];
-    const result = await importConversions(c.env.DB, body.rows, dryRun, runtime.conversionTypes, scope);
+    const result = await importConversions(
+      c.env.DB,
+      body.rows,
+      dryRun,
+      runtime.conversionTypes,
+      scope,
+      // #666-B/缓存收敛 方案 A：导入转化后同步写回容量缓存键（write-through，真实计数）。
+      importWriteback,
+    );
+    async function importWriteback(_db: D1Database, rec: ConversionRecord): Promise<void> {
+      // 尽力对每个已插入 rec 的 offer 写回真实计数。
+      const offerId = rec.offerId;
+      if (!offerId) return;
+      try {
+        const snap = await buildCapacityWritebackFromDb(c.env.DB, offerId, rec);
+        if (snap) void writeCapacityCache(c.env, offerId, snap);
+      } catch {
+        /* 写回失败忽略 */
+      }
+    }
     // #640：只对空集以外的本片真实写入目标做一次受限机会式投递（共享 25 领取上限 + 10s 预算）；
     // 空集合/纯 skipped/dryRun 不触发任何 drain，其余交原 Cron。D1/log 耗时不冒充硬截止。
     if (!dryRun && scope.length > 0) {

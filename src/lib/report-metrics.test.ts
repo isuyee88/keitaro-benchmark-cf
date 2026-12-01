@@ -87,7 +87,8 @@ describe("#53 groupedConversionQuery", () => {
     const q = groupedConversionQuery(["offerId", "campaignId"], "2026-11-01T00:00:00Z")!;
     expect(q.sql).toContain("created_at >= ?");
     expect(q.sql).toContain("status = 'approved'");
-    expect(q.sql).toContain("GROUP BY offer_id, campaign_id");
+    expect(q.sql).toContain("offer_id AS d0");
+    expect(q.sql).toContain("GROUP BY d0, d1");
     expect(q.params).toEqual(["2026-11-01T00:00:00Z"]);
   });
 
@@ -96,6 +97,20 @@ describe("#53 groupedConversionQuery", () => {
     expect(q.sql).toContain("created_at < ?");
     expect(q.params).toEqual(["2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z"]);
     expect(groupedConversionQuery(["country"], "2026-11-01T00:00:00Z")).toBeNull();
+  });
+
+  it("#492 时间分组维度走 D1 时间桶表达式（与 AE 侧同格式，视图按 values 合并）", () => {
+    const day = groupedConversionQuery(["day"], "2026-11-01T00:00:00Z")!;
+    expect(day.sql).toContain("strftime('%Y-%m-%d 00:00:00', created_at) AS d0");
+    expect(day.sql).toContain("GROUP BY d0");
+    const weekday = groupedConversionQuery(["weekday"], "2026-11-01T00:00:00Z")!;
+    expect(weekday.sql).toContain("CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE");
+    const week = groupedConversionQuery(["week"], "2026-11-01T00:00:00Z")!;
+    expect(week.sql).toContain("strftime('%w', created_at)");
+    const year = groupedConversionQuery(["year"], "2026-11-01T00:00:00Z")!;
+    expect(year.sql).toContain("strftime('%Y', created_at)");
+    // 时间 × 归因混排可用；时间桶维度不参与「非归因维度」拒绝。
+    expect(groupedConversionQuery(["hour", "offerId"], "2026-11-01T00:00:00Z")).not.toBeNull();
   });
 });
 

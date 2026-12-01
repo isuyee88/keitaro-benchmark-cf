@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, seedLocale } from "./helpers";
 import { parseCsv } from "../web/src/lib/csv";
 
 const CLICK = {
@@ -242,6 +242,8 @@ test("failed flag resource preserves text and another country recovers on the sa
 });
 
 test("dashboard recent clicks and report grouping use the shared dimension graphics", async ({ page }) => {
+  // 创建页双语后固定英文（Grouping 1 锚点）。
+  await seedLocale(page);
   await mockDimensions(page);
   await page.goto("/");
   const recent = page.getByTestId("recent-clicks");

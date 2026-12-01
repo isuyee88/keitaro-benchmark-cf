@@ -344,4 +344,26 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
     const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 25);
     expect(events).toHaveLength(0);
   });
+
+  it("落库为转换类型 id（status='sale' / conversion_type='lead'）的已转化仍被调度（回归）", async () => {
+    const db = await createTestD1();
+    // 真实写路径（normalizePostbackStatus）把 approved 回传落库为该转换类型 id，例如 'sale'。
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'sale', ?, ?)`,
+      )
+      .bind("conv-sale", "click-sale", "11", "21", 12.34, "2026-11-30T02:00:00.000Z")
+      .run();
+    // 部分路径在 status 保留计量桶 'approved'、把类型写入 conversion_type（如 'lead'）。
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, conversion_type, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', 'lead', ?, ?)`,
+      )
+      .bind("conv-lead", "click-lead", "11", "21", 5, "2026-11-30T03:00:00.000Z")
+      .run();
+    const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 25);
+    expect(events.map((event) => event.conversionId).sort()).toEqual(["conv-lead", "conv-sale"]);
+  });
 });

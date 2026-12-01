@@ -156,7 +156,7 @@ test.describe("#611 C03 顶栏菜单键盘（桌面）", () => {
       await helpTrigger.focus();
       await helpTrigger.press("ArrowDown");
       await page.getByRole("menuitem").first().press("Enter");
-      const dialog = page.getByRole("dialog", { name: /Help · Campaigns/ });
+      const dialog = page.getByRole("dialog", { name: /帮助 · 广告活动/ });
       await expect(dialog).toBeVisible();
       return dialog;
     };
