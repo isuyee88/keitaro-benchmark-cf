@@ -1,3 +1,5 @@
+import { isClickIdIdentity } from "./click-id";
+
 /** Server-side attribution facts resolved from a short click reference. Never contains IP/UA/fingerprint. */
 export const CLICK_ATTRIBUTION_VERSION = 1;
 export const CLICK_ATTRIBUTION_TTL_MS = 7 * 86400_000;
@@ -8,7 +10,6 @@ export const CLICK_ATTRIBUTION_MAX_BYTES = 2048;
 
 const encoder = new TextEncoder();
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ClickAttributionV1 {
   v: 1;
@@ -54,7 +55,8 @@ export function validateClickAttribution(value: unknown): ClickAttributionV1 | n
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
   if (item.v !== CLICK_ATTRIBUTION_VERSION) return null;
-  if (!isField(item.clickId, false) || !UUID.test(item.clickId)) return null;
+  // #UnifiedClickId：clickId 身份可为统一 ID（2026-12-01 起）或历史 UUID（#567 之前及过渡期迁入的记录）。
+  if (!isField(item.clickId, false) || !isClickIdIdentity(item.clickId)) return null;
   if (!isField(item.campaignId, false)) return null;
   if (!isField(item.offerId, true) || !isField(item.flowId, true)) return null;
   if (!isField(item.landingId, true) || !isField(item.sourceId, true)) return null;

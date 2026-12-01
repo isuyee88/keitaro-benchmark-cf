@@ -58,6 +58,8 @@ import {
 import type { FlowCapBatchRequest, FlowCapReleaseRequest, FlowCapResult } from "../durable/UniqueShard";
 import { isBlocked, matchBlockingRule, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
+import { newUnifiedClickId } from "../../shared/click-id";
+import { stableNetworkSignals } from "../lib/click-id-signals";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
 import { requestFilterValues } from "../lib/request-filter-values";
@@ -463,7 +465,8 @@ export async function executeClick(
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
   const ua = header("user-agent");
   const ip = input.ip || header("cf-connecting-ip") || header("x-forwarded-for").split(",")[0]?.trim() || "0.0.0.0";
-  const clickId = crypto.randomUUID();
+  const clickId =
+    env.CLICK_ID_FORMAT === "unified" ? await newUnifiedClickId(stableNetworkSignals(input.cf)) : crypto.randomUUID();
   const requestUrl = input.url;
   const dims = extractDimensions(
     ua,

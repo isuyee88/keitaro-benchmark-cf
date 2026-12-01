@@ -6,6 +6,7 @@ import {
   type ClickAttributionLookup,
   type ClickAttributionV1,
 } from "../../shared/click-attribution";
+import { isClickIdIdentity } from "../../shared/click-id";
 import {
   CLICK_CONTEXT_MAX_BYTES,
   CLICK_CONTEXT_MAX_RECORDS_PER_SHARD,
@@ -17,8 +18,6 @@ import {
 import { contextHash } from "../lib/click-context-store";
 
 const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
-const uuid = (value: unknown): value is string =>
-  typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const expiryKey = (value: ClickContext) => `expiry:${String(value.expiresAt).padStart(13, "0")}:${value.clickId}`;
 const attrExpiryKey = (value: ClickAttributionV1) =>
   `aexpiry:${String(value.expiresAt).padStart(13, "0")}:${value.clickId}`;
@@ -125,7 +124,8 @@ export class ClickContextShard extends DurableObject<{ CLICK_CONTEXT_CLEANUP_ENA
     });
   }
   async getAttribution(clickId: string): Promise<ClickAttributionLookup> {
-    if (!uuid(clickId)) return { status: "pending" };
+    // #UnifiedClickId：归因键可为统一 ID（点分两段）或历史 UUID；其余形态不查、立即 pending。
+    if (!isClickIdIdentity(clickId)) return { status: "pending" };
     const record = validateClickAttribution(await this.ctx.storage.get("attr:" + clickId));
     if (!record) return { status: "pending" };
     if (record.expiresAt <= Date.now()) return { status: "expired" };

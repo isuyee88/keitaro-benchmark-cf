@@ -43,6 +43,9 @@
     // 缓存引擎开关（A/B 双方案承载）：memo-api=现有 Cache API 分层（默认，方案 A）；
     // workers-caching=切 Workers Caching 命名 entrypoint 自环（方案 B）。部署可渐进切换、回滚。
     "CLICK_CACHE_ENGINE": "memo-api",
+    // #UnifiedClickId：点击身份格式。uuid=现状（crypto.randomUUID）；unified=点分两段统一 ID（≤32），
+    // 上线时把此处改为 "unified" 即全量切换；回传解析四种格式（统一 ID/26 位短引用/UUID/ct3）始终在线。
+    "CLICK_ID_FORMAT": "uuid",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
