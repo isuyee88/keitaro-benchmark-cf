@@ -892,7 +892,9 @@ export function insertEntity(def: EntityDef, id: string | undefined, row: Record
  * 且 offer/campaign/landing 的 KV 写穿守卫（typeof row.id === "string"）依赖字符串形态。
  * 引用列本就是 TEXT，不受影响。 */
 export function serializeEntityRow<T extends Record<string, unknown>>(row: T): T {
-  return { ...row, id: String(row.id) };
+  // #666 A2：Network 回传密钥只存摘要，摘要本身也不外泄；API 仅返回展示用前缀。
+  const { postback_key_hash: _hash, ...rest } = row as Record<string, unknown>;
+  return { ...rest, id: String(row.id) } as unknown as T;
 }
 
 export function serializeEntityRows<T extends Record<string, unknown>>(rows: T[]): T[] {
