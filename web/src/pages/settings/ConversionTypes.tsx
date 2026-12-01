@@ -1,5 +1,6 @@
 // ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
 import { newId, type ConversionType } from "../../lib/settings";
@@ -29,6 +30,7 @@ export default function ConversionTypes({
   saving: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation();
   const [items, setItems] = useState(initial);
   const [editing, setEditing] = useState<ConversionType | null>(null);
   const [draft, setDraft] = useState<ConversionType>(EMPTY);
@@ -71,34 +73,38 @@ export default function ConversionTypes({
     setEditing(null);
   };
   const remove = (item: ConversionType) => {
-    if (!window.confirm(`Delete conversion type "${item.name}"?`)) return;
+    if (!window.confirm(t("settings.conversionTypes.confirmDelete", { name: item.name }))) return;
     const next = items.filter((i) => i.id !== item.id);
     setItems(next);
     persist(next);
   };
 
+  const nextNames = (item: ConversionType) =>
+    item.nextStatuses.map((id) => items.find((other) => other.id === id)?.name || id).join(", ");
+
   return (
     <SettingsShell
-      title="Conversion types"
-      help="How to work with conversion types?"
+      title={t("settings.conversionTypes.title")}
+      help={t("settings.conversionTypes.help")}
       helpTopic="conversion-types"
       error={error}
       wide
     >
       <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="conversion-type-add">
-        Add new
+        {t("settings.conversionTypes.addNew")}
       </button>
 
       <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
         <table className="tc-table" data-testid="conversion-types-table">
           <thead>
             <tr>
-              <th className="w-[150px]">Name</th>
-              <th>Parameter values</th>
-              <th className="w-[150px]">Include in conversions</th>
-              <th className="w-[140px]">Include in revenue</th>
-              <th className="w-[170px]">Send postback to traffic source</th>
-              <th>Offer capacity</th>
+              <th className="w-[150px]">{t("settings.conversionTypes.colName")}</th>
+              <th>{t("settings.conversionTypes.colValues")}</th>
+              <th className="w-[150px]">{t("settings.conversionTypes.colInConversions")}</th>
+              <th className="w-[140px]">{t("settings.conversionTypes.colInRevenue")}</th>
+              <th className="w-[170px]">{t("settings.conversionTypes.colSendPostback")}</th>
+              <th className="w-[140px]">{t("settings.conversionTypes.colNextStatuses")}</th>
+              <th>{t("settings.conversionTypes.colOfferCapacity")}</th>
               <th className="w-[60px]" aria-label="actions" />
             </tr>
           </thead>
@@ -124,24 +130,28 @@ export default function ConversionTypes({
                 </td>
                 <td>{item.includeInConversions ? "✓" : "—"}</td>
                 <td>{item.includeInRevenue ? "✓" : "—"}</td>
-                <td>{item.sendPostback ? "Send" : "Do not send"}</td>
+                <td>
+                  {item.sendPostback ? t("settings.conversionTypes.send") : t("settings.conversionTypes.doNotSend")}
+                </td>
+                {/* #480：Next statuses 列——可查看已配置的有向后继流转。 */}
+                <td className="text-[var(--tc-muted)]">{item.nextStatuses.length > 0 ? nextNames(item) : "—"}</td>
                 <td>{offerCapacityEffect(item.id, [item])}</td>
                 <td>
                   <button
                     type="button"
                     className="tc-link"
                     onClick={() => remove(item)}
-                    aria-label={`删除 ${item.name}`}
+                    aria-label={`${t("settings.conversionTypes.delete")} ${item.name}`}
                   >
-                    Delete
+                    {t("settings.conversionTypes.delete")}
                   </button>
                 </td>
               </tr>
             ))}
             {items.length === 0 && (
               <tr>
-                <td colSpan={7} className="text-center text-[var(--tc-text-muted)]">
-                  No data
+                <td colSpan={8} className="text-center text-[var(--tc-text-muted)]">
+                  {t("settings.conversionTypes.noData")}
                 </td>
               </tr>
             )}
@@ -150,28 +160,28 @@ export default function ConversionTypes({
       </div>
 
       {editing && (
-        <Modal title="Conversion type" width={500} onClose={() => setEditing(null)}>
+        <Modal title={t("settings.conversionTypes.dialogTitle")} width={500} onClose={() => setEditing(null)}>
           <div className="space-y-4">
             <label className="block text-sm">
-              <span className="mb-1 block">Name</span>
+              <span className="mb-1 block">{t("settings.conversionTypes.fieldName")}</span>
               <input
                 className="tc-input w-full"
-                aria-label="Name"
+                aria-label={t("settings.conversionTypes.fieldName")}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block">Parameter values</span>
+              <span className="mb-1 block">{t("settings.conversionTypes.fieldValues")}</span>
               <input
                 className="tc-input w-full"
-                aria-label="Parameter values"
+                aria-label={t("settings.conversionTypes.fieldValues")}
                 placeholder="sale, approved, done"
                 value={valuesText}
                 onChange={(e) => setValuesText(e.target.value)}
               />
               <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
-                Comma-separated; used by postback status matching.
+                {t("settings.conversionTypes.fieldValuesHint")}
               </span>
             </label>
             <label className="flex items-center gap-2 text-sm">
@@ -180,7 +190,7 @@ export default function ConversionTypes({
                 checked={draft.includeInConversions}
                 onChange={(e) => setDraft({ ...draft, includeInConversions: e.target.checked })}
               />
-              Include in conversions
+              {t("settings.conversionTypes.fieldInConversions")}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -188,7 +198,7 @@ export default function ConversionTypes({
                 checked={draft.includeInRevenue}
                 onChange={(e) => setDraft({ ...draft, includeInRevenue: e.target.checked })}
               />
-              Include in revenue
+              {t("settings.conversionTypes.fieldInRevenue")}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -196,42 +206,42 @@ export default function ConversionTypes({
                 checked={draft.sendPostback}
                 onChange={(e) => setDraft({ ...draft, sendPostback: e.target.checked })}
               />
-              Send postback to traffic source
+              {t("settings.conversionTypes.fieldSendPostback")}
             </label>
             {/* #296：Tracking 代码片段（Postback URL / Pixel / JS Script）。纯配置持久化，
                 供运营在转化类型编辑器里复制/粘贴，运行时未消费（见 src/lib/settings.ts 注释）。 */}
             <label className="block text-sm">
-              <span className="mb-1 block">Tracking code snippet</span>
+              <span className="mb-1 block">{t("settings.conversionTypes.fieldTrackingSnippet")}</span>
               <textarea
                 className="tc-input w-full font-mono"
-                aria-label="Tracking code snippet"
+                aria-label={t("settings.conversionTypes.fieldTrackingSnippet")}
                 rows={6}
                 placeholder="https://{domain}/api/postback?..."
                 value={draft.trackingSnippet ?? ""}
                 onChange={(e) => setDraft({ ...draft, trackingSnippet: e.target.value })}
               />
               <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
-                Postback URL / pixel / JS script. Stored per conversion type; paste here and save.
+                {t("settings.conversionTypes.fieldTrackingSnippetHint")}
               </span>
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block">Offer capacity</span>
+              <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
               <select
                 className="tc-input w-full"
-                aria-label="Offer capacity"
+                aria-label={t("settings.conversionTypes.fieldOfferCapacity")}
                 value={draft.offerCapacity ?? "ignore"}
                 onChange={(event) =>
                   setDraft({ ...draft, offerCapacity: event.target.value as ConversionType["offerCapacity"] })
                 }
               >
-                <option value="increase">Increase used capacity</option>
-                <option value="decrease">Release used capacity</option>
-                <option value="ignore">No change</option>
+                <option value="increase">{t("settings.conversionTypes.capacityIncrease")}</option>
+                <option value="decrease">{t("settings.conversionTypes.capacityDecrease")}</option>
+                <option value="ignore">{t("settings.conversionTypes.capacityIgnore")}</option>
               </select>
             </label>
-            {/* #49 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
+            {/* #49/#480 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
             <fieldset className="space-y-2">
-              <legend className="block text-sm">Next statuses</legend>
+              <legend className="block text-sm">{t("settings.conversionTypes.fieldNextStatuses")}</legend>
               {items
                 .filter((i) => i.id !== draft.id)
                 .map((i) => (
@@ -253,17 +263,15 @@ export default function ConversionTypes({
                   </label>
                 ))}
               {items.filter((i) => i.id !== draft.id).length === 0 && (
-                <span className="block text-xs text-[var(--tc-text-muted)]">No other conversion types yet.</span>
+                <span className="block text-xs text-[var(--tc-text-muted)]">
+                  {t("settings.conversionTypes.noOtherTypes")}
+                </span>
               )}
             </fieldset>
-            <p className="text-xs text-[var(--tc-text-muted)]">
-              Parameter values determine the conversion type. Include options control report totals. Send postback
-              controls new callbacks to the traffic source, together with its status scope. Campaign callbacks and
-              already queued requests are unaffected. Disabled by default.
-            </p>
+            <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.conversionTypes.semanticsNote")}</p>
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
-                Cancel
+                {t("settings.conversionTypes.cancel")}
               </button>
               <button
                 type="button"
@@ -271,7 +279,7 @@ export default function ConversionTypes({
                 onClick={commit}
                 disabled={saving || !draft.name.trim() || valuesText.trim() === ""}
               >
-                {saving ? "Saving…" : "Save"}
+                {saving ? t("settings.conversionTypes.saving") : t("settings.conversionTypes.save")}
               </button>
             </div>
           </div>

@@ -21,6 +21,7 @@ import { listSettingsAudit, writeSettingsAudit, AUDIT_VIEW_LIMIT, toAuditView } 
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
+import { normalizeBotIpLists } from "./bot-ua-settings";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
@@ -137,6 +138,9 @@ settings.put("/:key", async (c) => {
         extraSignatures: transferred.extraSignatures,
       });
     }
+    // #500：Bot IP 名单保存规范化（前端已先归一；后端权威持久化再归一一次，防止绕过前端直写）。
+    // 仅归一 extraIpList / trustedIpList；runtime 读取不做归并（避免点击热路径额外 CPU）。
+    if (key === "bots") value = normalizeBotIpLists(value);
 
     const saved = await c.env.DB.prepare(
       `INSERT INTO app_settings (key, value)
