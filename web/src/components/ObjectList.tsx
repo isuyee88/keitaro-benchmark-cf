@@ -1,9 +1,16 @@
 // ObjectList.tsx —— M6.3 对象线统一列表模板。
 // 对齐参考：两行工具条（Create/Groups/Search/help + 过滤/刷新/齿轮）、
 // 复选框 + ID + Name 表格、底部 prev/next/页大小/区间 + Export 分裂按钮。
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "./ColumnPicker";
 import { reorderVisibleSlots } from "../lib/column-order";
@@ -341,12 +348,18 @@ function ObjectListBody({ name }: { name: EntityName }) {
   // #147/#303：Cloudflare 附挂行级动作状态。
   const [cfBusyId, setCfBusyId] = useState<string | null>(null);
   const [cfError, setCfError] = useState<string | null>(null);
+  // #617：Domains 行级手动复检状态（按 id 去重；仅写权渲染）。
+  const [recheckBusyIds, setRecheckBusyIds] = useState<Set<string>>(new Set());
+  const [recheckError, setRecheckError] = useState<string | null>(null);
   // #63：Replace Domain——仅 offers（landings 无 url 字段，HTML 内换域不在本期范围）。
   const supportsReplaceDomain = name === "offers";
   // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
   const supportsBulkState = name === "campaigns";
   const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
   const supportsBulkDelete = supportsBulkClone || name === "domains";
+  // #538：批量 Report（矩阵：仅 Campaigns）——报表页经 dims + filter_<dim>=in:… 共享选中集。
+  const supportsBulkReport = name === "campaigns";
+  const navigate = useNavigate();
   const [replaceDomain, setReplaceDomain] = useState("");
   const [replacePreview, setReplacePreview] = useState<null | {
     applied: number;
@@ -564,7 +577,9 @@ function ObjectListBody({ name }: { name: EntityName }) {
 
   // #22：过滤下拉取真实数据——Groups 名称、Campaign 的 Source ID、Offer 的 Network ID。
   const usesGroupFilter = ui.filters.some((f) => f.key === "group");
-  const groupsQ = useFilterOptions("groups", usesGroupFilter || supportsGroup);
+  // #486：分组目录仅在实际需要时拉取——列表有 Group 过滤，或选中行后批量分配才需要；
+  // 纯「支持 group_name 列」不再让 Networks/Sources 首屏白拉 limit=200 分组目录（与 Mantine 同语义）。
+  const groupsQ = useFilterOptions("groups", usesGroupFilter || (supportsGroup && selected.length > 0));
   const sourcesQ = useFilterOptions("sources", name === "campaigns");
   const networksQ = useFilterOptions("networks", name === "offers");
   const groupOptions = useMemo(
@@ -864,6 +879,18 @@ function ObjectListBody({ name }: { name: EntityName }) {
     window.addEventListener("pointerup", onUp);
   };
 
+  /** #554/C08：列宽键盘调整——←/→ 每次 ±16px（沿用最小/最大约束与持久化）。 */
+  const resizeByKey = (key: string, e: ReactKeyboardEvent<HTMLElement>) => {
+    const direction = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (direction === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, colWidth(key) + direction * 16));
+    const next = { ...widths, [key]: w };
+    setWidths(next);
+    savePrefs(name, { visible, order: colOrder, widths: next });
+  };
+
   const resetColumns = () => {
     const next = defaultPrefs(name, allKeys);
     setVisible(next.visible);
@@ -939,6 +966,28 @@ function ObjectListBody({ name }: { name: EntityName }) {
       setCfError((e as Error).message || "cloudflare operation failed");
     } finally {
       setCfBusyId(null);
+    }
+  };
+
+  /** #617：Domains 行级手动复检（与 Mantine 同语义：按 id 去重并发，409 明确提示重试）。 */
+  const recheckDomain = async (row: EntityRow) => {
+    if (name !== "domains" || !writable) return;
+    const id = String(row.id);
+    if (recheckBusyIds.has(id) || isArchived(row)) return;
+    setRecheckBusyIds((cur) => new Set(cur).add(id));
+    setRecheckError(null);
+    try {
+      await apiFetch(`/api/admin/domains/${encodeURIComponent(id)}/check`, { method: "POST" });
+      await qc.invalidateQueries({ queryKey: ["entities", "domains"] });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setRecheckError(L("检查期间域名被修改，请重试"));
+      else setRecheckError(e instanceof Error ? e.message : "recheck failed");
+    } finally {
+      setRecheckBusyIds((cur) => {
+        const next = new Set(cur);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -1303,6 +1352,34 @@ function ObjectListBody({ name }: { name: EntityName }) {
       }),
     });
   };
+  // #538：批量 Report——报表页完全由 URL 派生（dims + filter_<dim>=in:ids），
+  // 不触碰报表路由；服务端 filter 值上限 128 字符，超限明确提示并中止而非静默截断。
+  const runBulkReport = () => {
+    if (selected.length === 0 || !scopeActionable || bulkBusy) return;
+    const dim = ROW_REPORT_DIM[name];
+    if (!dim) return;
+    const encoded = `in:${selected.join(",")}`;
+    if (encoded.length > 120) {
+      window.alert(
+        i18n.t("bulk.reportTooMany", {
+          defaultValue:
+            "Selection is too large for a shared report URL (limit 120 characters). Narrow the selection and retry.",
+        }),
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        i18n.t("bulk.reportConfirm", {
+          defaultValue: `Open a report for {{count}} selected ${name}?`,
+          count: selected.length,
+          name,
+        }),
+      )
+    )
+      return;
+    navigate(`/reports/create?dims=${dim}&filter_${dim}=${encodeURIComponent(encoded)}`);
+  };
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["entities", name] });
@@ -1584,6 +1661,17 @@ function ObjectListBody({ name }: { name: EntityName }) {
               {L("Delete")}
             </button>
           )}
+          {supportsBulkReport && (
+            <button
+              type="button"
+              className="tc-btn"
+              data-testid="bulk-report"
+              disabled={bulkBusy || !scopeActionable || selectAllBusy}
+              onClick={runBulkReport}
+            >
+              {L("Report")}
+            </button>
+          )}
           {supportsGroup && writable && (
             <>
               <select
@@ -1836,18 +1924,29 @@ function ObjectListBody({ name }: { name: EntityName }) {
                           <DragHandle />
                         </button>
                       </span>
-                      {/* #26：列宽拖拽手柄（触控用 pointer 事件）。 */}
+                      {/* #26/#554：列宽拖拽手柄（触控用 pointer 事件；键盘 ←/→ ±16px，可聚焦）。 */}
                       <span
                         role="separator"
                         aria-orientation="vertical"
-                        aria-label={`调整列宽 ${L(c.label)}`}
+                        aria-label={`调整列宽 ${L(c.label)}，当前 ${Math.round(colWidth(c.key))} 像素，←/→ 每次 ±16`}
+                        aria-valuenow={Math.round(colWidth(c.key))}
+                        aria-valuemin={MIN_COL_WIDTH}
+                        aria-valuemax={MAX_COL_WIDTH}
+                        tabIndex={0}
                         className="tc-col-resize"
                         data-testid={`col-resize-${c.key}`}
                         onPointerDown={(e) => startResize(c.key, e)}
+                        onKeyDown={(e) => resizeByKey(c.key, e)}
                       />
                     </th>
                   );
                 })}
+                {/* #552：Groups 占用计数列（服务端随行 occupancy 下发；失败显式「—」）。 */}
+                {name === "groups" && (
+                  <th className="w-[88px] text-right" data-col-key="occupancy">
+                    <span className="block max-w-[84px] truncate">{L("Count")}</span>
+                  </th>
+                )}
                 <th className="w-[68px]">
                   <span className="sr-only">{L("Actions")}</span>
                 </th>
@@ -1970,6 +2069,34 @@ function ObjectListBody({ name }: { name: EntityName }) {
                       )}
                     </td>
                   ))}
+                  {/* #552：Groups 占用计数（随行 occupancy；unavailable 显式「—」以区分真实 0）。 */}
+                  {name === "groups" && (
+                    <td className="text-right">
+                      {row.occupancy_status === "unavailable" ? (
+                        <span title={L("关联计数暂不可用")} data-testid={`group-occupancy-unavailable-${row.id}`}>
+                          —
+                        </span>
+                      ) : (
+                        (() => {
+                          const occupancy = row.occupancy as
+                            { total?: number; byEntity?: Record<string, number> } | null | undefined;
+                          const byEntity = occupancy?.byEntity ?? {};
+                          const detail = Object.entries(byEntity)
+                            .filter(([, n]) => (n ?? 0) > 0)
+                            .map(([table, n]) => `${n} ${L(table)}`)
+                            .join(", ");
+                          return (
+                            <span
+                              title={detail ? `${L("Groups")}: ${detail}` : undefined}
+                              data-testid={`group-occupancy-${row.id}`}
+                            >
+                              {occupancy?.total ?? 0}
+                            </span>
+                          );
+                        })()
+                      )}
+                    </td>
+                  )}
                   <td>
                     {/* #25：行级报表 / 行级 Export；无 AE 维度的对象报表入口禁用并说明原因。 */}
                     <span className="inline-flex items-center gap-1">
@@ -2002,8 +2129,23 @@ function ObjectListBody({ name }: { name: EntityName }) {
                       >
                         <Icon name="download" width={15} height={15} className="text-[var(--tc-muted)]" />
                       </button>
-                      {/* #147/#303：Domains 行级 Cloudflare 附挂/解除（external ≠ attached）。 */}
+                      {/* #617：Domains 行级手动复检（非归档且具写权；与 Mantine 同语义，去重并发）。 */}
+                      {name === "domains" && writable && (
+                        <button
+                          type="button"
+                          className="tc-icon-btn inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--tc-active)]"
+                          aria-label={`重新检查 ${row.id}`}
+                          title={L("重新检查")}
+                          data-testid={`row-recheck-${row.id}`}
+                          disabled={recheckBusyIds.has(String(row.id)) || isArchived(row)}
+                          onClick={() => void recheckDomain(row)}
+                        >
+                          <Icon name="refresh" width={15} height={15} className="text-[var(--tc-muted)]" />
+                        </button>
+                      )}
+                      {/* #147/#303：Domains 行级 Cloudflare 附挂/解除（external ≠ attached）。#614：无写权不渲染。 */}
                       {name === "domains" &&
+                        writable &&
                         (isArchived(row) ? (
                           <button
                             type="button"
@@ -2111,6 +2253,11 @@ function ObjectListBody({ name }: { name: EntityName }) {
       {name === "domains" && cfError && (
         <p role="alert" data-testid="cf-error" className="mt-3 text-sm text-[var(--tc-neg)]">
           Cloudflare: {cfError}
+        </p>
+      )}
+      {name === "domains" && recheckError && (
+        <p role="alert" data-testid="recheck-error" className="mt-3 text-sm text-[var(--tc-neg)]">
+          {recheckError}
         </p>
       )}
       <Pagination
