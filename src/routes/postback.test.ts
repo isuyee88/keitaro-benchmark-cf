@@ -286,6 +286,34 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(res.status).toBe(401);
   });
 
+  it("key 长度不同 → 401（常量时间比较不泄露长度差异为可解差异）", async () => {
+    // 前缀相同但长度不同：非安全 `!==` 会早退泄露；safeEqual 保持恒定。
+    const longKey = `postback-test-${"x".repeat(40)}`;
+    const res = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": longKey, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      envOver(),
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("前缀相同余不同 → 401", async () => {
+    const res = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": `${POSTBACK_KEY.slice(0, -1)}z`, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      envOver(),
+    );
+    expect(res.status).toBe(401);
+  });
+
   it("malformed body → 400", async () => {
     const res = await app.request(
       "/api/postback",
