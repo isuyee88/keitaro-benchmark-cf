@@ -9,7 +9,6 @@ import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
 import { clearSessionExpiry } from "../lib/session-expiry";
 import { HeaderMenu } from "./HeaderMenu";
-import GlobalSearch from "./GlobalSearch";
 import {
   applyTheme,
   loadThemeMode,
@@ -21,9 +20,12 @@ import {
   type ThemeMode,
 } from "../lib/theme";
 import { Icon, type IconName } from "./icons";
-import Modal from "./Modal";
-import { HelpMenu } from "./HelpPanel";
 import { LanguageSwitcher } from "./LanguageSwitcher";
+
+// 全局搜索、帮助菜单、内联 fallback Modal 从首屏 entry 下沉：仅在用户实际需要时加载，腾出入口包体预算。
+const GlobalSearch = lazy(() => import("./GlobalSearch"));
+const HelpMenu = lazy(() => import("./HelpPanel").then((m) => ({ default: m.HelpMenu })));
+const Modal = lazy(() => import("./Modal"));
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
@@ -338,13 +340,19 @@ export default function AppShell() {
           )}
         </NavLink>
 
-        <GlobalSearch actions={searchable} onMobileOpen={() => setSidebarOpen(false)} />
+        <Suspense fallback={null}>
+          <GlobalSearch actions={searchable} onMobileOpen={() => setSidebarOpen(false)} />
+        </Suspense>
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-2 md:gap-1 md:pr-4">
           <LanguageSwitcher />
           <ThemeToggle />
           <HeaderMenu label={t("shell.help")} icon="help">
-            {(close, trigger) => <HelpMenu onClose={close} triggerRef={trigger} />}
+            {(close, trigger) => (
+              <Suspense fallback={null}>
+                <HelpMenu onClose={close} triggerRef={trigger} />
+              </Suspense>
+            )}
           </HeaderMenu>
           <Suspense fallback={null}>
             <NotificationMenu />
@@ -501,18 +509,20 @@ export default function AppShell() {
         {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
       {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
-        <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
-          {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
-          <div className="mt-6 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setAction(null)}
-              className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
-            >
-              {t("shell.action.ok")}
-            </button>
+        <Suspense fallback={null}>
+          <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
+            {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAction(null)}
+                className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
+              >
+                {t("shell.action.ok")}
+              </button>
           </div>
         </Modal>
+        </Suspense>
       )}
     </div>
   );
