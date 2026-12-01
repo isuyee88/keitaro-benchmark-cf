@@ -32,7 +32,12 @@ const RE = /^([0-9a-f]{10})\.([0-9a-z]{9})([0-9a-z]{10})$/;
 const UUID_DASHED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID_HEX32 = /^[0-9a-f]{32}$/;
 
-const encoder = new TextEncoder();
+// TextEncoder 只在涉及密码学摘要/编码的函数里用。保持模块顶层不引用它：reader-floor 的
+// progression schema 校验把本文件放进受限 vm 沙箱（无 Web API），加载即执行顶层代码，
+// 因此绝不能在本文件的模块作用域实例化 TextEncoder / 访问 crypto。
+function textEncoder(): TextEncoder {
+  return new TextEncoder();
+}
 
 export interface UnifiedClickIdParts {
   /** 10 位十六进制：SHA-256(稳定信号) 截断。 */
@@ -79,7 +84,7 @@ export function isUnifiedClickId(value: string): boolean {
  * canonicalSignals 由 src/lib/click-id-signals.ts 从 request.cf 生成（确定性、不含密钥/IP/UA）。
  */
 export async function stableSegmentOf(canonicalSignals: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(canonicalSignals));
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder().encode(canonicalSignals));
   return [...new Uint8Array(digest).slice(0, 5)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
