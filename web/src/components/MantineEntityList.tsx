@@ -58,6 +58,7 @@ import { metricText, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { offerCapacityText } from "../lib/offer-capacity";
+import { networkCellText } from "../lib/network-label";
 import { canRead, canWrite, sessionIdentity, useMe } from "../lib/use-me";
 import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
 import {
@@ -530,7 +531,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const networksQ = useQuery({
     queryKey: ["mantine-network-options"],
     queryFn: () => listAllEntities("networks", {}, { maxRows: 10_000 }),
-    enabled: ui.filters.some((filter) => filter.enabled && filter.key === "network"),
+    enabled: ui.filters.some((filter) => filter.enabled && filter.key === "network") || name === "offers",
     staleTime: 60_000,
   });
 
@@ -585,6 +586,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const sourceNames = useMemo(
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
+  );
+  // #678: Offers list shows the affiliate network name instead of the raw network_id.
+  const networkNames = useMemo(
+    () => new Map((networksQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
+    [networksQ.data],
   );
 
   const rows = offersReadable ? (listQ.data?.rows ?? []) : [];
@@ -1270,6 +1276,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         );
       case "group":
         return String(row.group_name ?? "—");
+      case "network_id":
+        if (name !== "offers") return row[column.key] == null ? "—" : String(row[column.key]);
+        return networkCellText(row.network_id, networkNames, networksQ.isSuccess);
       default:
         return row[column.key] == null ? "—" : String(row[column.key]);
     }
