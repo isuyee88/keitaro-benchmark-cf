@@ -9,9 +9,11 @@ import { createCt3 } from "../lib/ct3";
 import {
   readLandingHtmlCached,
   readLiveClickConfigCached,
+  usesWorkersConfigCache,
   type LandingHtmlValue,
   type LiveConfig,
   type LiveConfigCacheSource,
+  type WorkersConfigCache,
 } from "../lib/live-config-cache";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
@@ -458,6 +460,18 @@ export async function executeClick(
   };
   // Cache API 只能缓存本 zone 内的 URL：用请求 origin 作为缓存 key 前缀。
   const cacheBase = new URL(c.req.url).origin;
+  const workersCacheFor = (campaignId: string): WorkersConfigCache | undefined => {
+    if (options.dryRun || !usesWorkersConfigCache(env, campaignId)) return;
+    const edge: WorkersConfigCache["edge"] = (status) => collectClickSpan(c, `cfg-edge:${status}`, 0);
+    try {
+      const exports = c.executionCtx.exports as { CachedClickConfig?: Pick<WorkersConfigCache, "fetch"> };
+      const binding = exports.CachedClickConfig;
+      if (binding) return { fetch: (url) => binding.fetch(url), edge };
+    } catch {
+      /* Local app.request tests may not provide an execution context. */
+    }
+    edge("fallback");
+  };
   mark("start");
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
@@ -491,6 +505,8 @@ export async function executeClick(
           (s) => {
             cfgSrc = s;
           },
+          usesWorkersConfigCache(env, entryPayload.campaignId) ? cacheBase : undefined,
+          workersCacheFor(entryPayload.campaignId),
         ),
       );
   } catch {

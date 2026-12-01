@@ -97,7 +97,94 @@ const tracked = () => {
   return { sources, onSource };
 };
 
+const experimentDb = (active = true) => ({
+  prepare: () => ({ bind: () => ({ first: async () => (active ? { ok: 1 } : null) }) }),
+});
+
 describe("readLiveClickConfigCached（config 缓存）", () => {
+  it("uses the configured internal entrypoint with Campaign and generation scoping", async () => {
+    const { kv, env } = makeEnv({
+      CLICK_CACHE_ENGINE: "workers-caching",
+      CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID: "1",
+      DB: experimentDb(),
+    });
+    await seedVersion(kv, "vA");
+    await kv.cache.put(liveConfigEpochKey("1"), "epoch-A");
+    const load = vi.fn(async () => cfg());
+    const fetch = vi.fn(async (_url: string) => Response.json(cfg(), { headers: { "CF-Cache-Status": "HIT" } }));
+    const observed = tracked();
+    const edge = vi.fn();
+    const read = () =>
+      readLiveClickConfigCached(env, "1", "replica", load, observed.onSource, "https://p.example", { fetch, edge });
+
+    expect(await read()).toEqual(cfg());
+    expect(observed.sources).toEqual(["cache"]);
+    expect(edge).toHaveBeenCalledWith("hit");
+    const first = new URL(fetch.mock.calls[0][0]);
+    expect(first.pathname).toBe("/__cached-click-config/1");
+    expect(first.searchParams.get("version")).toBe("vA");
+    expect(first.searchParams.get("epoch")).toBe("epoch-A");
+    await kv.cache.put(liveConfigEpochKey("1"), "epoch-B");
+    await read();
+    expect(new URL(fetch.mock.calls[1][0]).searchParams.get("epoch")).toBe("epoch-B");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("keeps primary reads and other Campaigns on A and falls back to A on B failure", async () => {
+    const { kv, env } = makeEnv({
+      CLICK_CACHE_ENGINE: "workers-caching",
+      CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID: "1",
+      DB: experimentDb(),
+    });
+    await seedVersion(kv, "vA");
+    const load = vi.fn(async () => cfg());
+    const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+    const edge = vi.fn();
+    await readLiveClickConfigCached(env, "1", "primary", load, undefined, "https://p.example", { fetch, edge });
+    await readLiveClickConfigCached(env, "2", "replica", load, undefined, "https://p.example", { fetch, edge });
+    expect(fetch).not.toHaveBeenCalled();
+    const observed = tracked();
+    expect(
+      await readLiveClickConfigCached(env, "1", "replica", load, observed.onSource, "https://p.example", {
+        fetch,
+        edge,
+      }),
+    ).toEqual(cfg());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(edge).toHaveBeenCalledWith("fallback");
+    expect(observed.sources).toEqual(["memo"]);
+  });
+
+  it.each([true, false])(
+    "rejects stale routing when primary disallows the Campaign (eligible first: %s)",
+    async (active) => {
+      const { kv, env } = makeEnv({
+        CLICK_CACHE_ENGINE: "workers-caching",
+        CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID: "1",
+        DB: experimentDb(active),
+      });
+      await seedVersion(kv, "vA");
+      await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+      const load = vi.fn(async () => cfg());
+      const fetch = vi.fn(
+        async () =>
+          new Response(null, {
+            status: 404,
+            headers: { "X-Cached-Config-Result": "absent" },
+          }),
+      );
+      const edge = vi.fn();
+      expect(
+        await readLiveClickConfigCached(env, "1", "replica", load, undefined, "https://p.example", {
+          fetch,
+          edge,
+        }),
+      ).toBeNull();
+      expect(fetch).toHaveBeenCalledTimes(active ? 1 : 0);
+      expect(load).not.toHaveBeenCalled();
+    },
+  );
+
   it("命中 KV 不调用 loader、回报 kv", async () => {
     const { kv, env } = makeEnv();
     await seedVersion(kv, "vA");

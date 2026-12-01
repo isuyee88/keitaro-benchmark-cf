@@ -15,6 +15,7 @@ export default {
 
 // DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO / CLICK_CONTEXT_DO / GLOBAL_UNIQUE_DO binding 实例化。
 export { UniqueShard, ClickContextShard, GlobalUniqueShard };
+export { CachedClickConfig } from "./cached-click-config";
 
 // dev 辅助：wrangler dev 下打印注册路由（仅本地开发可见）。
 // 仅 DEV=true 时打印；生产构建 DEV=false 也属于 boolean，不能只检查类型。

@@ -53,6 +53,8 @@ export interface Env {
   ADMIN_READ_MODE?: string;
   /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  CLICK_CACHE_ENGINE?: string;
+  CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID?: string;
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */
   CLICK_CAP_CACHE?: string;
   /** #perf 容量判定缓存 TTL 毫秒（默认 2000，封顶 60000）：打满后最长晚该值才察觉。 */

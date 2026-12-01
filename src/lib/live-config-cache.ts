@@ -44,6 +44,19 @@ export interface LandingHtmlValue {
 /** 缓存命中/回源来源：memo=进程内、cache=Cache API、kv=KV、d1=回源 D1。 */
 export type LiveConfigCacheSource = "memo" | "cache" | "kv" | "d1";
 
+export interface WorkersConfigCache {
+  fetch(url: string): Promise<Response>;
+  edge(status: "hit" | "miss" | "fallback"): void;
+}
+
+export function usesWorkersConfigCache(env: Env, campaignId: string): boolean {
+  return (
+    env.CLICK_CACHE_ENGINE === "workers-caching" &&
+    /^[1-9][0-9]*$/.test(campaignId) &&
+    env.CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID === campaignId
+  );
+}
+
 export type LiveConfigLoader = (
   database: D1Database,
   campaignId: string,
@@ -364,12 +377,49 @@ export async function readLiveClickConfigCached(
   loader: LiveConfigLoader = defaultLoader,
   onSource?: (source: LiveConfigCacheSource) => void,
   cacheBase?: string,
+  workersCache?: WorkersConfigCache,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
+  const edgeCache =
+    readMode === "replica" && cacheBase && usesWorkersConfigCache(env, campaignId) ? workersCache : undefined;
+  if (edgeCache) {
+    const eligible = await hotPathSession(env.DB, "primary")
+      .prepare("SELECT 1 AS ok FROM campaigns WHERE id = ? AND state = 'active' AND archived_at IS NULL")
+      .bind(campaignId)
+      .first<{ ok: number }>();
+    if (!eligible) return null;
+  }
   const version = await readLiveConfigVersion(env);
   if (version === null) {
+    edgeCache?.edge("fallback");
     onSource?.("d1");
     return loader(env.DB, campaignId, readMode);
+  }
+
+  if (edgeCache && cacheBase) {
+    const revision = epochRevision;
+    const epoch = await readCampaignEpoch(env, campaignId);
+    if (epoch.status === "known" && revision === epochRevision) {
+      const url = new URL(`/__cached-click-config/${campaignId}`, cacheBase);
+      url.searchParams.set("version", version);
+      url.searchParams.set("epoch", epoch.token ?? "");
+      try {
+        const response = await edgeCache.fetch(url.href);
+        if (response.status === 404 && response.headers.get("X-Cached-Config-Result") === "absent") return null;
+        if (response.ok) {
+          const value = parseConfig(await response.text());
+          if (value?.campaignConfig?.campaignId === campaignId && revision === epochRevision) {
+            const hit = response.headers.get("CF-Cache-Status") === "HIT";
+            edgeCache.edge(hit ? "hit" : "miss");
+            onSource?.(hit ? "cache" : "d1");
+            return value;
+          }
+        }
+      } catch {
+        /* Keep the established cache and D1 fallback available. */
+      }
+    }
+    edgeCache.edge("fallback");
   }
 
   // memo 与代次无关（命中零 KV；同 isolate 保存在下方定向删除）。跨 isolate 的 memo 陈旧上限=2s。
