@@ -12,6 +12,7 @@ import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
+import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
 import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
@@ -407,6 +408,16 @@ postback.on(["GET", "POST"], "/", async (c) => {
       requests,
       runtime.conversionTypes,
     );
+    // #666-B/缓存收敛 方案 A：转化写 D1 计数成功后，把最新计数同步写回容量缓存键（write-through）。
+    // fire-and-forget（不 await）；失败静默——命中即读到实时计数，先读缓存不再冷读 D1。
+    if ((inserted || changes > 0) && rec.offerId) {
+      try {
+        const snap = await buildCapacityWritebackFromDb(env.DB, rec.offerId, rec);
+        if (snap) void writeCapacityCache(env, rec.offerId, snap);
+      } catch {
+        /* 写回不影响转化提交 */
+      }
+    }
     if (transitionRejected) {
       return c.json(
         {
