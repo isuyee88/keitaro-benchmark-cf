@@ -168,3 +168,119 @@ describe("/api/admin/* guard", () => {
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+// #666 A3：JWT 吊销（token_version）+ #680：refresh 续期。
+describe("A3 revocation (token_version) + #680 refresh", () => {
+  /** db stub 返回指定活跃用户当前 token_version（无 DB → null）。 */
+  function versionDb(currentVersion: number | null, throwDb = false) {
+    return {
+      prepare(_sql: string) {
+        const stmt = {
+          bind: () => stmt,
+          first: async () => {
+            if (throwDb) throw new Error("db down");
+            if (currentVersion === null) return null;
+            return { token_version: currentVersion };
+          },
+        };
+        return stmt;
+      },
+    } as any;
+  }
+
+  it("登录：签名携带 token_version，响应回传 token_version", async () => {
+    const password_hash = await hashPassword(PASS);
+    const e = env({
+      DB: dbWith({
+        users: 1,
+        admins: 1,
+        user: { id: 1, username: "dbadmin", password_hash, role: "administrator", permissions: "{}", token_version: 3 },
+      }),
+    });
+    const r = await login({ username: "dbadmin", password: PASS }, e);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { token: string; token_version: number };
+    expect(body.token_version).toBe(3);
+    const claims = await verifyJwt(body.token, SECRET);
+    expect(claims?.token_version).toBe(3);
+  });
+
+  it("requireAdmin：token_version 与 DB 一致 → 放行；不一致 → 401", async () => {
+    const ok = await app.request(
+      "/api/admin/auth/me",
+      {
+        headers: {
+          authorization: `Bearer ${(await signJwt(USER, SECRET, Date.now(), { role: "administrator", tokenVersion: 2 })).token}`,
+        },
+      },
+      env({ DB: versionDb(2) }),
+    );
+    expect(ok.status).toBe(200);
+
+    const stale = await app.request(
+      "/api/admin/auth/me",
+      {
+        headers: {
+          authorization: `Bearer ${(await signJwt(USER, SECRET, Date.now(), { role: "administrator", tokenVersion: 2 })).token}`,
+        },
+      },
+      env({ DB: versionDb(3) }), // 吊销后版本被递增
+    );
+    expect(stale.status).toBe(401);
+    expect(((await stale.json()) as { error: string }).error).toBe("session revoked");
+  });
+
+  it("requireAdmin：带 token_version 但 DB 不可达 → 503（fail-closed，不误放行）", async () => {
+    const r = await app.request(
+      "/api/admin/auth/me",
+      {
+        headers: {
+          authorization: `Bearer ${(await signJwt(USER, SECRET, Date.now(), { role: "administrator", tokenVersion: 1 })).token}`,
+        },
+      },
+      env({ DB: versionDb(1, true) }),
+    );
+    expect(r.status).toBe(503);
+  });
+
+  it("refresh：带有效版本 → 200 新 token；吊销后 → 401", async () => {
+    const tv2 = (await signJwt(USER, SECRET, Date.now(), { role: "administrator", tokenVersion: 2 })).token;
+    const ok = await app.request(
+      "/api/admin/auth/refresh",
+      { method: "POST", headers: { authorization: `Bearer ${tv2}` } },
+      env({ DB: versionDb(2) }),
+    );
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { token: string; token_version: number };
+    expect(body.token_version).toBe(2);
+    expect((await verifyJwt(body.token, SECRET))?.token_version).toBe(2);
+
+    const stale = await app.request(
+      "/api/admin/auth/refresh",
+      { method: "POST", headers: { authorization: `Bearer ${tv2}` } },
+      env({ DB: versionDb(4) }),
+    );
+    expect(stale.status).toBe(401);
+  });
+
+  it("refresh：旧 token（无 token_version）→ 401（不换发绕过吊销）", async () => {
+    const legacy = (await signJwt(USER, SECRET)).token;
+    const r = await app.request(
+      "/api/admin/auth/refresh",
+      { method: "POST", headers: { authorization: `Bearer ${legacy}` } },
+      env({ DB: versionDb(1) }),
+    );
+    expect(r.status).toBe(401);
+  });
+
+  it("refresh：限流 → 429", async () => {
+    const tv = (await signJwt(USER, SECRET, Date.now(), { role: "administrator", tokenVersion: 1 })).token;
+    const e = env({ DB: versionDb(1), ADMIN_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } });
+    const r = await app.request(
+      "/api/admin/auth/refresh",
+      { method: "POST", headers: { authorization: `Bearer ${tv}` } },
+      e,
+    );
+    expect(r.status).toBe(429);
+  });
+});

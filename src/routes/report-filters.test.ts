@@ -1,9 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { adminRequest } from "../lib/testing/admin-request";
 import { DIMS, timeSeriesReportQuery } from "../lib/report";
 import { conversionBucketQuery, queryConversionBuckets } from "../lib/report-metrics";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { writeConversion } from "../lib/conversions";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 const SINCE = "2026-11-01T00:00:00Z";
 
@@ -115,7 +121,7 @@ describe("report filters across time series", () => {
   it("isolates cache keys for values containing filter separators", async () => {
     const query = vi.fn().mockResolvedValue({ data: [] });
     const put = vi.fn().mockResolvedValue(undefined);
-    const env = { ANALYTICS_SQL: { query }, AE_STATS_CACHE: { get: vi.fn().mockResolvedValue(null), put } };
+    const env = { ANALYTICS_SQL: { query }, ...withEdgeCache({ get: vi.fn().mockResolvedValue(null), put }) };
     const filters = [
       new URLSearchParams({ filter_campaignId: "a&offerId=b" }),
       new URLSearchParams({ filter_campaignId: "a", filter_offerId: "b" }),
@@ -132,7 +138,7 @@ describe("report filters across time series", () => {
   it("keeps filter cache keys within the KV key byte limit", async () => {
     const query = vi.fn().mockResolvedValue({ data: [] });
     const put = vi.fn().mockResolvedValue(undefined);
-    const env = { ANALYTICS_SQL: { query }, AE_STATS_CACHE: { get: vi.fn().mockResolvedValue(null), put } };
+    const env = { ANALYTICS_SQL: { query }, ...withEdgeCache({ get: vi.fn().mockResolvedValue(null), put }) };
     const params = new URLSearchParams(Object.fromEntries(DIMS.map((dim) => [`filter_${dim}`, "界".repeat(128)])));
     for (const endpoint of ["over?bucket=day", "group?dims=offerId"]) {
       expect((await adminRequest(`/api/report/${endpoint}&since_iso=${SINCE}&${params}`, {}, env)).status).toBe(200);
@@ -163,7 +169,7 @@ it("does not share report cache entries between production and staging datasets"
           await adminRequest(
             `/api/report${endpoint}&since_iso=${SINCE}`,
             {},
-            { ENVIRONMENT: environment, AE_STATS_CACHE: kv, ANALYTICS_SQL: { query } },
+            { ENVIRONMENT: environment, ...withEdgeCache(kv), ANALYTICS_SQL: { query } },
           )
         ).status,
       ).toBe(200);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
@@ -6,15 +6,19 @@ import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 const SECRET = "offer-response-test-secret";
 const ct3 = createCt3();
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 async function requestOffer(
   redirectType: unknown,
-  options: { landingHtml?: string; directUrl?: string; rowOffer?: boolean } = {},
+  options: { landingHtml?: string; directUrl?: string; rowOffer?: boolean; offerUrl?: string } = {},
 ) {
   const offer = {
     offerId: "offer",
     alias: "offer",
     campaignId: "campaign",
-    url: "https://offer.example/path?a=1#fragment",
+    url: options.offerUrl ?? "https://offer.example/path?a=1#fragment",
     redirectType,
   };
   const writeDataPoint = vi.fn();
@@ -125,8 +129,7 @@ describe("GET /c Offer redirect_type", () => {
     expect(writeDataPoint).toHaveBeenCalledOnce();
   });
 
-  // #348：新 redirect 类型经 /c 全链路——FormSubmit 输出自动提交 POST 表单（无 Location）；
-  // remote/curl 在同步路径（click.ts 尚未切换异步 creator）保守回落 302 直跳。
+  // #348：新 redirect 类型经 /c 全链路——FormSubmit 输出自动提交 POST 表单（无 Location）。
   it("serves FormSubmit as an auto-submitting POST form without dropping attribution", async () => {
     const { response, writeDataPoint } = await requestOffer("formsubmit");
     expect(response.status).toBe(200);
@@ -138,13 +141,57 @@ describe("GET /c Offer redirect_type", () => {
     expect(writeDataPoint).toHaveBeenCalledOnce();
   });
 
-  it.each(["remote", "curl"])("keeps %j on the sync HTTP 302 fallback before async wiring", async (type) => {
+  // #108：REMOTE/CURL 已接入点击主链（createOfferResponseAsync）——服务端真实抓取，
+  // 不再回落 302 直跳。覆盖成功、失败、SSRF 拒绝，以及它们与普通 302 的响应差异。
+  it.each([
+    ["remote", "https://final.example/next", 302, "https://final.example/next", false],
+    ["curl", "<html><body>landing</body></html>", 200, null, true],
+  ] as const)(
+    "#108 serves %s with the real server-side fetch path (not a plain 302)",
+    async (type, upstreamBody, status, location, html) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          new Response(upstreamBody, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      const { response, writeDataPoint } = await requestOffer(type);
+      expect(response.status).toBe(status);
+      if (location === null) expect(response.headers.get("location")).toBeNull();
+      else expect(response.headers.get("location")).toBe(location);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(writeDataPoint).toHaveBeenCalledOnce();
+      if (html) expect(await response.text()).toBe(upstreamBody);
+    },
+  );
+
+  it.each(["remote", "curl"])("#108 falls back safely when the upstream %s fetch fails", async (type) => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("upstream down"));
+    vi.stubGlobal("fetch", fetchMock);
     const { response, writeDataPoint } = await requestOffer(type);
-    expect(response.status).toBe(302);
-    const target = new URL(response.headers.get("location")!);
-    expect(target.origin + target.pathname).toBe("https://offer.example/path");
-    expect(target.searchParams.get("a")).toBe("1");
-    expect(target.searchParams.getAll("subid")).toHaveLength(1);
-    expect(writeDataPoint).toHaveBeenCalledOnce();
+    if (type === "remote") {
+      expect(response.status).toBe(302);
+      const target = new URL(response.headers.get("location")!);
+      expect(target.origin + target.pathname).toBe("https://offer.example/path");
+      expect(target.searchParams.get("a")).toBe("1");
+      expect(target.searchParams.getAll("subid")).toHaveLength(1);
+    } else {
+      expect(response.status).toBe(404);
+      expect(response.headers.get("location")).toBeNull();
+    }
+    // remote 失败回落仍是一次成功 302（记 AE）；curl 失败 404 在响应前终止（不记 AE）。
+    expect(writeDataPoint).toHaveBeenCalledTimes(type === "remote" ? 1 : 0);
   });
+
+  it.each(["remote", "curl"])(
+    "#108 rejects an internal server-fetch target with 404 and no click write",
+    async (type) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const { response, writeDataPoint } = await requestOffer(type, { offerUrl: "http://127.0.0.1/secret" });
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(writeDataPoint).not.toHaveBeenCalled();
+    },
+  );
 });

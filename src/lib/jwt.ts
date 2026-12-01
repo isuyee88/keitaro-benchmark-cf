@@ -36,6 +36,8 @@ export interface AdminClaims {
   /** #70：账号角色与对象权限；缺省视为旧单管理员（向后兼容）。 */
   role?: "member" | "administrator";
   permissions?: Record<string, string[]>;
+  /** #666 A3：会话吊销版本。登录时取自 users.token_version；requireAdmin 比对 DB 当前值，不等即 401。 */
+  token_version?: number;
 }
 
 export const JWT_TTL_SECONDS = 12 * 3600;
@@ -44,7 +46,11 @@ export async function signJwt(
   sub: string,
   secret: string,
   nowMs = Date.now(),
-  extra?: { role?: AdminClaims["role"]; permissions?: Record<string, string[]> },
+  extra?: {
+    role?: AdminClaims["role"];
+    permissions?: Record<string, string[]>;
+    tokenVersion?: number;
+  },
 ): Promise<{ token: string; expiresIn: number }> {
   const iat = Math.floor(nowMs / 1000);
   const exp = iat + JWT_TTL_SECONDS;
@@ -55,6 +61,7 @@ export async function signJwt(
     exp,
     ...(extra?.role ? { role: extra.role } : {}),
     ...(extra?.permissions ? { permissions: extra.permissions } : {}),
+    ...(extra?.tokenVersion !== undefined ? { token_version: extra.tokenVersion } : {}),
   });
   const data = `${head}.${body}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await key(secret), enc.encode(data)));
@@ -84,6 +91,12 @@ export async function verifyJwt(token: string, secret: string, nowMs = Date.now(
     if (
       claims.permissions !== undefined &&
       (!claims.permissions || typeof claims.permissions !== "object" || Array.isArray(claims.permissions))
+    )
+      return null;
+    // #666 A3：token_version 若存在必须为非负整数；缺省 = 无吊销要求（兼容旧 token）。
+    if (
+      claims.token_version !== undefined &&
+      (typeof claims.token_version !== "number" || !Number.isInteger(claims.token_version) || claims.token_version < 0)
     )
       return null;
     return claims;

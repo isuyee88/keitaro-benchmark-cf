@@ -5,6 +5,14 @@ import { createTestD1 } from "./testing/sqlite-d1";
 import { readFlowLifetimeCounts } from "./flow-click-ledger-lifetime";
 // @ts-expect-error Node-only migration fixture.
 const { readFileSync } = await import("node:fs");
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "./testing/edge-cache-double";
+vi.mock("./edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
+/** Exposes the KV-shaped count-cache double as env.statsCache and installs it as edgeCache(). */
+const statsCacheEnv = <T>(statsCache: T) => ({ statsCache, ...withEdgeCache(statsCache) });
 
 const now = Date.parse("2026-11-10T01:23:45.000Z");
 const scope = { resourceRole: "production", campaignId: "17" } as const;
@@ -39,7 +47,7 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
     DB,
     ENVIRONMENT: "prod",
     ANALYTICS_SQL: { query: vi.fn().mockResolvedValue(envelope(data)) },
-    AE_STATS_CACHE: { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) },
+    ...statsCacheEnv({ get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) }),
   });
 
   it("adds durable completed hours to only the nonoverlapping current-hour tail", async () => {
@@ -126,15 +134,15 @@ describe("permanent Flow counts integrated with bounded live windows", () => {
       now,
       lifetimeFlows: [{ ...lifetimeFlows[0], createdAt: "2026-11-09T23:15:00.000Z" }],
     } as never);
-    expect(env.AE_STATS_CACHE.get.mock.calls[0][0]).not.toEqual(env.AE_STATS_CACHE.get.mock.calls[1][0]);
+    expect(env.statsCache.get.mock.calls[0][0]).not.toEqual(env.statsCache.get.mock.calls[1][0]);
   });
 
   it("retains a validated permanent cache without repeating SQL or D1 work", async () => {
     await publish();
     const env = setup();
     await fetchFlowClickCounts(env as never, "17", { now, lifetimeFlows });
-    const cached = env.AE_STATS_CACHE.put.mock.calls[0][1];
-    env.AE_STATS_CACHE.get.mockResolvedValue(cached);
+    const cached = env.statsCache.put.mock.calls[0][1];
+    env.statsCache.get.mockResolvedValue(cached);
     env.ANALYTICS_SQL.query.mockClear();
     const batch = vi.spyOn(DB, "batch");
     expect((await fetchFlowClickCounts(env as never, "17", { now: now + 1, lifetimeFlows }))?.get("f1")?.all_time).toBe(

@@ -12,10 +12,15 @@ const attr = {
   sourceId: "fb-ads",
 };
 
-function envWith(ctx: { putAttribution: (record: unknown) => Promise<string> }, mode?: string): Env {
+function envWith(
+  ctx: { putAttribution: (record: unknown) => Promise<string> },
+  mode?: string,
+  clickIdFormat?: string,
+): Env {
   return {
     CLICK_CONTEXT_DO: { idFromName: () => "shard", get: () => ({ putAttribution: ctx.putAttribution }) },
     ...(mode === undefined ? {} : { OUTBOUND_SUBID_MODE: mode }),
+    ...(clickIdFormat === undefined ? {} : { CLICK_ID_FORMAT: clickIdFormat }),
   } as unknown as Env;
 }
 
@@ -47,6 +52,39 @@ describe("emitOutboundSubId", () => {
     expect(await emitOutboundSubId(envWith({ putAttribution: put }, "ct3"), attr, "legacy", () => undefined)).toBe(
       "legacy",
     );
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  // #UnifiedClickId：CLICK_ID_FORMAT=unified 时出站 subid = clickId 原样（一套 ID），归因记录仍异步写。
+  it("returns the unified click id unchanged and persists the attribution record", async () => {
+    const unifiedId = "a1b2c3d4e5.nh0r8kqlt0123456789";
+    const put = vi.fn().mockResolvedValue("captured");
+    const scheduled: Promise<unknown>[] = [];
+    const value = await emitOutboundSubId(
+      envWith({ putAttribution: put }, undefined, "unified"),
+      { ...attr, clickId: unifiedId },
+      "ct3-token",
+      (task) => scheduled.push(task),
+    );
+    expect(value).toBe(unifiedId);
+    expect(value).toHaveLength(30);
+    await Promise.all(scheduled);
+    expect(put).toHaveBeenCalledWith(
+      expect.objectContaining({ clickId: unifiedId, offerId: "34", sourceId: "fb-ads" }),
+    );
+  });
+
+  it("does not touch the DO in unified dry-run mode", async () => {
+    const put = vi.fn();
+    const unifiedId = "a1b2c3d4e5.nh0r8kqlt0123456789";
+    const value = await emitOutboundSubId(
+      envWith({ putAttribution: put }, undefined, "unified"),
+      { ...attr, clickId: unifiedId },
+      "ct3-token",
+      () => undefined,
+      true,
+    );
+    expect(value).toBe(unifiedId);
     expect(put).not.toHaveBeenCalled();
   });
 

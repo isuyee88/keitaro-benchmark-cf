@@ -54,7 +54,7 @@ A：索引 migration 只增不改数据；回滚 = 新增 `0005_drop_indexes.sql
 A：四层，从外到内：
 1. **L1 浏览器 HTTP 缓存**：`Cache-Control` 决定重复访问是否再发请求（省 Worker 请求，成本收益最大）。
 2. **L2 Cloudflare 边缘缓存**：响应 `s-maxage` + 未来启用 Workers Caching / Smart Tiered Cache；多个 PoP 回源前先问上层缓存。
-3. **L3 KV 应用缓存**：`AE_STATS_CACHE` / `DOMAIN_CONFIG_CACHE` / `LANDING_PAGE_CACHE`，合并回源 AE/D1。
+3. **L3 应用缓存**：报表结果走 Cache API（`edge-cache.ts`，#665 M1 起取代原 KV 报表缓存）；`DOMAIN_CONFIG_CACHE` / `LANDING_PAGE_CACHE` 走 KV，合并回源 AE/D1。
 4. **L4 AE / D1 源站**：唯一真源，不缓存。
 
 **Q10：哪些数据给长 TTL、哪些短 TTL、哪些不缓存？**
@@ -156,7 +156,7 @@ Cloudflare PoP
   │ L2  管理数据不缓存；公开内容的 Workers Caching/Tiered Cache 另走门禁
 管理员 Bearer 校验（报表/汇总/归因/自定义公式）
   │ 未授权 401，不能访问内部缓存或后端
-KV（AE_STATS_CACHE / DOMAIN_CONFIG_CACHE / LANDING_PAGE_CACHE）
+Cache API（报表结果）/ KV（DOMAIN_CONFIG_CACHE / LANDING_PAGE_CACHE）
   │ L3  expirationTtl（跨 PoP 最终一致，传播上限约 60s）
 AE / D1
   │ L4  唯一真源，不缓存

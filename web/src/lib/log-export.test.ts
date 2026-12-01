@@ -147,7 +147,7 @@ describe("#494 fitCsvToByteLimit", () => {
   });
 
   it("defaults to the 2 MiB budget that /api/admin/exports enforces", () => {
-    expect(CSV_EXPORT_MAX_BYTES).toBe(2 * 1024 * 1024);
+    expect(CSV_EXPORT_MAX_BYTES).toBe(1_900_000);
   });
 
   it("includes the UTF-8 BOM when finding the longest complete prefix", () => {

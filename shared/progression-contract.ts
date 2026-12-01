@@ -1,9 +1,13 @@
 import { z } from "zod";
+import { isClickIdIdentity } from "./click-id";
 import { PROGRESSION_SCHEMA } from "./progression-constants";
 export { PROGRESSION_SCHEMA, PROGRESSION_DATASETS, PROGRESSION_PROBE_PREFIX } from "./progression-constants";
 
 /** Independent of the entry CLICK_AE contract. Slot changes require a new version. */
 export const progressionProbeId = z.uuid();
+
+// #UnifiedClickId：点击身份可为统一 ID（点分两段，2026-12-01 起）或历史 UUID。
+const clickId = z.string().refine((value) => isClickIdIdentity(value), "clickId must be a unified click id or UUID");
 
 // Capture-eligible objects have numeric internal IDs. No truncation or free text.
 const id = z.string().regex(/^[1-9][0-9]{0,19}$/);
@@ -22,7 +26,7 @@ export const progressionEventSchema = z
     schema: z.literal(PROGRESSION_SCHEMA),
     kind: z.enum(["landing_view", "offer_visit"]),
     eventId: z.uuid(),
-    clickId: z.uuid(),
+    clickId,
     campaignId: id,
     flowId: id,
     landingId: optionalId,

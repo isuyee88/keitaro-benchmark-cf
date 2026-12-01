@@ -2010,3 +2010,64 @@ test("#540 legacy sources With clicks narrows the server request and restores fr
   await expect(page.getByTestId("entity-table")).toContainText("Source A");
   await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBeNull();
 });
+
+test("#538 legacy bulk Report navigates to the shared report with an in-list filter", async ({ page }) => {
+  await mockObjects(page, { campaigns: [campaign(1), campaign(2), campaign(3)] });
+  await page.goto("/campaigns?ui=legacy");
+  await page.locator('tbody input[type="checkbox"]').nth(0).check();
+  await page.locator('tbody input[type="checkbox"]').nth(1).check();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("bulk-report").click();
+  await expect(page).toHaveURL(/\/reports\/create\?dims=campaignId&filter_campaignId=in%3A/);
+  expect(new URL(page.url()).searchParams.get("filter_campaignId")).toMatch(/^in:c1,c2$/);
+});
+
+test("#554 legacy keyboard column resize steps by 16px and persists", async ({ page }) => {
+  await mockObjects(page, { campaigns: [campaign(1)] });
+  await page.goto("/campaigns?ui=legacy");
+  const separator = page.getByTestId("col-resize-name");
+  await separator.focus();
+  const before = Number(await separator.getAttribute("aria-valuenow"));
+  await page.keyboard.press("ArrowLeft");
+  await expect(separator).toHaveAttribute("aria-valuenow", String(before - 16));
+  const stored = await page.evaluate(() => localStorage.getItem("entity.columns.campaigns.v1"));
+  expect(stored).toContain(`"name":${before - 16}`);
+});
+
+test("#617 legacy domains row recheck entry is available to writable roles", async ({ page }) => {
+  await mockObjects(page, {
+    domains: [
+      { id: "d1", hostname: "demo.example.com", status: "active", campaign_id: null, is_primary: 0, cf_status: null },
+    ],
+  });
+  await page.goto("/domains?ui=legacy");
+  await expect(page.getByTestId("row-recheck-d1")).toBeVisible();
+});
+
+test("#552 legacy groups occupancy count column renders totals from row data", async ({ page }) => {
+  await mockObjects(page, {
+    groups: [
+      {
+        id: "1",
+        name: "Group A",
+        notes: "",
+        occupancy: {
+          total: 2,
+          byEntity: { campaigns: 1, offers: 1, landings: 0, domains: 0, sources: 0, networks: 0 },
+        },
+      },
+      {
+        id: "2",
+        name: "Group B",
+        notes: "",
+        occupancy: {
+          total: 0,
+          byEntity: { campaigns: 0, offers: 0, landings: 0, domains: 0, sources: 0, networks: 0 },
+        },
+      },
+    ],
+  });
+  await page.goto("/groups?ui=legacy");
+  await expect(page.getByTestId("group-occupancy-1")).toHaveText("2");
+  await expect(page.getByTestId("group-occupancy-2")).toHaveText("0");
+});

@@ -9,7 +9,6 @@ const createdAt = "2026-11-09T17:15:00.000Z";
 
 describe("bounded permanent Flow ledger Cron work", () => {
   let DB: Awaited<ReturnType<typeof createTestD1>>;
-  let cache: Map<string, string>;
   let env: ReturnType<typeof setup>;
   function setup() {
     return {
@@ -22,13 +21,11 @@ describe("bounded permanent Flow ledger Cron work", () => {
           statistics: { elapsed_ms: 1, rows_read: 1, bytes_read: 2 },
         }),
       },
-      AE_STATS_CACHE: {
-        get: vi.fn(async (key: string) => cache.get(key) ?? null),
-        put: vi.fn(async (key: string, value: string) => {
-          cache.set(key, value);
-        }),
-      },
     };
+  }
+  /** Scheduling cursor persisted in D1 app_meta (#665 M1: no KV binding). */
+  function cursor(role = "production"): string | undefined {
+    return DB.raw.prepare("SELECT value FROM app_meta WHERE key=?").get(`flow-click-ledger:cursor:${role}`)?.value;
   }
   function campaign(id: number, date = createdAt) {
     DB.raw.prepare("INSERT INTO campaigns(id,name) VALUES (?,?)").run(id, `Campaign ${id}`);
@@ -40,7 +37,6 @@ describe("bounded permanent Flow ledger Cron work", () => {
     DB = await createTestD1();
     if (!DB.raw.prepare("SELECT name FROM sqlite_master WHERE name='flow_click_ledger_hours'").get())
       DB.exec(readFileSync("migrations/0041_flow_click_ledger.sql", "utf8"));
-    cache = new Map();
     env = setup();
   });
   afterEach(() => {
@@ -81,33 +77,54 @@ describe("bounded permanent Flow ledger Cron work", () => {
         campaigns: 1,
         published: 1,
       });
-      expect(cache.get("flow-click-ledger:cursor:production")).toBe(expected);
+      expect(cursor()).toBe(expected);
     }
   });
 
-  it("#627 spaces same-key cursor writes so a second Campaign is never aborted by the KV 1s limit", async () => {
+  it("first run with no D1 cursor starts from 0 and persists progress in app_meta", async () => {
+    campaign(1, "2026-11-10T00:15:00.000Z");
+    expect(cursor()).toBeUndefined();
+    expect(await runFlowClickLedger(env as never, { nowMs })).toMatchObject({ campaigns: 1, published: 1 });
+    const row = DB.raw
+      .prepare("SELECT value, updated_at FROM app_meta WHERE key='flow-click-ledger:cursor:production'")
+      .get();
+    expect(row.value).toBe("1");
+    expect(Number.isFinite(Date.parse(row.updated_at))).toBe(true);
+  });
+
+  it("never reads or writes KV even if a legacy KV cursor exists", async () => {
+    campaign(1, "2026-11-10T00:15:00.000Z");
+    campaign(2, "2026-11-10T00:15:00.000Z");
+    const legacy = { get: vi.fn(async () => "1"), put: vi.fn(async () => undefined) };
+    const result = await runFlowClickLedger({ ...env, AE_STATS_CACHE: legacy } as never, { nowMs, maxCampaigns: 1 });
+    expect(result).toMatchObject({ campaigns: 1, published: 1 });
+    expect(result.code).toBeUndefined();
+    expect(cursor()).toBe("1");
+    expect(legacy.get).not.toHaveBeenCalled();
+    expect(legacy.put).not.toHaveBeenCalled();
+  });
+
+  it("resumes from the stored cursor on the next run without reprocessing earlier campaigns", async () => {
+    campaign(1, "2026-11-10T00:15:00.000Z");
+    campaign(2, "2026-11-10T00:15:00.000Z");
+    DB.raw.prepare("INSERT INTO app_meta(key,value) VALUES ('flow-click-ledger:cursor:production','1')").run();
+    expect(await runFlowClickLedger(env as never, { nowMs, maxCampaigns: 1 })).toMatchObject({ campaigns: 1 });
+    expect(env.ANALYTICS_SQL.query.mock.calls.every(([query]) => query.params.campaign === "2")).toBe(true);
+    expect(cursor()).toBe("2");
+  });
+
+  it("#627 advances the cursor for every Campaign in one run without same-key write spacing", async () => {
     campaign(1, "2026-11-10T01:05:00.000Z"); // brand-new hour: entered, no work
     campaign(2, "2026-11-10T00:15:00.000Z"); // one closed hour to publish
-    const writes: number[] = [];
-    const put = vi.fn(async (key: string, value: string) => {
-      const now = Date.now();
-      const gap = writes.length ? now - writes[writes.length - 1] : Infinity;
-      if (gap < 1000) throw new Error("429 (modeled same-key write limit)");
-      writes.push(now);
-      cache.set(key, value);
+    const started = Date.now();
+    expect(await runFlowClickLedger(env as never, { nowMs })).toEqual({
+      campaigns: 2,
+      attempted: 1,
+      published: 1,
+      failed: 0,
     });
-    env.AE_STATS_CACHE.put = put;
-    const result = await runFlowClickLedger(env as never, { nowMs });
-    expect(result).toEqual({ campaigns: 2, attempted: 1, published: 1, failed: 0 });
-    // 覆盖证据在小时表而非游标；同轮内游标推进到第二个 Campaign，且没有触发 429。
-    expect(cache.get("flow-click-ledger:cursor:production")).toBe("2");
-    expect(writes).toHaveLength(2);
-    expect(writes[1] - writes[0]).toBeGreaterThanOrEqual(1000);
-    // 下一轮从该游标继续也可收敛（不再重复发布已闭合小时；recent 小时按既有语义幂等重算）。
-    // 生产为小时级 Cron，轮间远超 KV 1s 限流窗口；此处清空写入时间戳模拟轮间窗口已过。
-    writes.length = 0;
-    expect(await runFlowClickLedger(env as never, { nowMs })).toMatchObject({ campaigns: 2 });
-    expect(cache.get("flow-click-ledger:cursor:production")).toBe("2");
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(cursor()).toBe("2");
   });
 
   it("never treats expired prehistory as an empty source hour", async () => {
@@ -151,21 +168,21 @@ describe("bounded permanent Flow ledger Cron work", () => {
       published: 0,
       failed: 1,
     });
-    expect(cache.get("flow-click-ledger:cursor:production")).toBe("1");
+    expect(cursor()).toBe("1");
     expect(DB.raw.prepare("SELECT COUNT(*) n FROM flow_click_ledger_snapshots").get().n).toBe(0);
   });
 
   it("isolates Preview publication and cursor identity", async () => {
     campaign(1, "2026-11-10T00:15:00.000Z");
     await runFlowClickLedger({ ...env, ENVIRONMENT: "preview" } as never, { nowMs });
-    expect(cache.get("flow-click-ledger:cursor:preview")).toBe("1");
+    expect(cursor("preview")).toBe("1");
     expect(env.ANALYTICS_SQL.query.mock.calls[0][0].query).toContain("keitaro_click_events_preview");
     expect(DB.raw.prepare("SELECT resource_role FROM flow_click_ledger_hours").get().resource_role).toBe("preview");
   });
 
   it("cannot start source work if cursor persistence is unavailable", async () => {
     campaign(1, "2026-11-10T00:15:00.000Z");
-    env.AE_STATS_CACHE.put.mockRejectedValue(new Error("private KV error"));
+    DB.exec("CREATE TRIGGER app_meta_ro BEFORE INSERT ON app_meta BEGIN SELECT RAISE(ABORT,'private D1 error'); END;");
     expect(await runFlowClickLedger(env as never, { nowMs })).toMatchObject({
       code: "schedule_unavailable",
       published: 0,
@@ -173,21 +190,22 @@ describe("bounded permanent Flow ledger Cron work", () => {
     expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
 
-  it.each(["cache", "database"])("applies its whole-run deadline while %s is stalled", async (target) => {
+  it("applies its whole-run deadline while the database is stalled", async () => {
     vi.useFakeTimers();
     let resolve!: (value: never) => void;
     const pending = new Promise<never>((done) => {
       resolve = done;
     });
-    if (target === "cache") env.AE_STATS_CACHE.get.mockReturnValue(pending);
-    else vi.spyOn(DB, "prepare").mockReturnValue({ bind: () => ({ all: () => pending }) });
+    vi.spyOn(DB, "prepare").mockReturnValue({
+      bind: () => ({ all: () => pending, first: () => pending, run: () => pending }),
+    });
     let settled: unknown;
     void runFlowClickLedger(env as never, { nowMs, deadlineMs: 10 }).then((result) => {
       settled = result;
     });
     await vi.advanceTimersByTimeAsync(10);
     expect(settled).toMatchObject({ code: "schedule_unavailable", attempted: 0 });
-    resolve((target === "cache" ? null : { success: true, results: [] }) as never);
+    resolve({ success: true, results: [] } as never);
     await vi.advanceTimersByTimeAsync(1);
     expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
@@ -204,6 +222,6 @@ describe("bounded permanent Flow ledger Cron work", () => {
     ])
       expect(await runFlowClickLedger(env as never, options)).toMatchObject({ code: "invalid_options" });
     expect(await runFlowClickLedger({} as never, { nowMs })).toMatchObject({ code: "binding_missing" });
-    expect(env.AE_STATS_CACHE.get).not.toHaveBeenCalled();
+    expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
   });
 });

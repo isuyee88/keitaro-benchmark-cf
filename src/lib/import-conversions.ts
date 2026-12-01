@@ -6,7 +6,8 @@ import type { D1Database } from "@cloudflare/workers-types";
 
 import { validateImportRow, type ImportError } from "../../shared/import-conversions";
 export { validateImportRow, type ImportError } from "../../shared/import-conversions";
-import { writeConversion, type ConversionOutboxRequest, type ConversionRecord } from "./conversions";
+import { writeConversion, type ConversionOutboxRequest } from "./conversions";
+import type { ConversionRecord } from "./conversions";
 import { buildPostbackRequests, loadSourcePostback, type CampaignEntity } from "./postback-outbound";
 import { normalizeConversionStatus, type ConversionType } from "./settings";
 
@@ -62,6 +63,11 @@ export async function importConversions(
    * dryRun、全 skipped、失败或无目标不会写入。
    */
   scope?: string[],
+  /**
+   * #666-B/缓存收敛 方案 A：转化写入后同步写回容量缓存键的可选回调。
+   * route 层持有 env 时传入 (db, rec)，在 res.inserted 后触发 write-through，命中即读到实时计数。
+   */
+  onInserted?: (db: D1Database, rec: ConversionRecord) => Promise<void> | void,
 ): Promise<ImportResult> {
   const errors: ImportError[] = [];
   const valid: Array<{ rec: ConversionRecord; row: number }> = [];
@@ -127,6 +133,14 @@ export async function importConversions(
       if (res.inserted) {
         inserted++;
         if (requests.length > 0) scope?.push(rec.conversionId);
+        // #666-B/缓存收敛 方案 A：write-through 写回容量缓存（fire-and-forget，失败不影响导入）。
+        if (onInserted && rec.offerId) {
+          try {
+            await onInserted(db, rec);
+          } catch {
+            /* 写回失败忽略 */
+          }
+        }
       } else skipped++;
     } catch (e: any) {
       writeFailed++;

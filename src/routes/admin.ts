@@ -65,6 +65,7 @@ import {
 
 import { sortWorkbenchIds, workbenchMetricSort } from "../lib/entity-metric-sort";
 import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWindow } from "../lib/report-object";
+import { generateNetworkPostbackKey } from "../lib/network-postback-key";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -584,6 +585,39 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         for (const row of payloadRows) row["campaigns_count_status"] = "unavailable";
       }
     }
+    if (name === "groups" && payloadRows.length > 0) {
+      // #552：Groups 列表随行下发占用计数（总占用 + 按对象类型分解，与对象实际引用一致）。
+      // 计数成功才写数字（含真实 0）；查询失败显式标 unavailable，前端以「—」呈现而非误导性 0。
+      try {
+        const byEntity: Record<string, Map<string, number>> = {};
+        const statements = GROUP_REF_TABLES.map((table) =>
+          c.env.DB.prepare(
+            `SELECT group_name, COUNT(*) AS n FROM ${table} WHERE archived_at IS NULL GROUP BY group_name`,
+          ),
+        );
+        const results = await c.env.DB.batch(statements);
+        GROUP_REF_TABLES.forEach((table, index) => {
+          const map = new Map<string, number>();
+          for (const row of (results[index]?.results ?? []) as Record<string, unknown>[]) {
+            if (row.group_name != null) map.set(String(row.group_name), Number(row.n ?? 0));
+          }
+          byEntity[table] = map;
+        });
+        for (const row of payloadRows) {
+          const groupName = String(row["name"] ?? "");
+          let total = 0;
+          const counts: Record<string, number> = {};
+          for (const table of GROUP_REF_TABLES) {
+            const n = byEntity[table].get(groupName) ?? 0;
+            counts[table] = n;
+            total += n;
+          }
+          row["occupancy"] = { total, byEntity: counts };
+        }
+      } catch {
+        for (const row of payloadRows) row["occupancy_status"] = "unavailable";
+      }
+    }
     if (name === "campaigns" && payloadRows.length > 0 && includeFlowCounts) {
       // #486：投影随 Campaigns 列表返回前复核 Flows 读取权——未授权不得触发计数 DB 读取或得到数值。
       // 状态三态可区分：正常给出数字（含真实 0）；查询失败 unavailable；无权限 denied（不写数字）。
@@ -873,6 +907,69 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         return c.json({ ok: false, status: 503, error: "Offer capacity unavailable" }, 503);
       }
+    });
+
+    // #544 (K4)：Offer CSV 批量导入。客户端把 CSV 解析为 JSON 行（≤200/请求）提交；
+    // dry_run=1 只校验不写；幂等键 = name + network_id（同键重复 = skipped，不重复创建）。
+    // 逐行走 createEntityObject 单行管线（与手建同守卫/发布/失效），任一行失败不中断其余。
+    r.post("/import", async (c) => {
+      const body = await readObject(c);
+      if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+      const rawRows = body.rows;
+      if (!Array.isArray(rawRows) || rawRows.length === 0 || rawRows.length > 200)
+        return c.json({ ok: false, status: 400, error: "rows must be an array of 1..200 objects" }, 400);
+      const dryRun = body.dryRun === true;
+      const scan = (row: unknown): Record<string, unknown> =>
+        row !== null && typeof row === "object" ? (row as Record<string, unknown>) : {};
+      const def = ENTITIES.offers;
+      let valid = 0;
+      const skipped: Array<{ index: number; reason: string }> = [];
+      const failed: Array<{ index: number; reason: string }> = [];
+      let inserted = 0;
+      for (let index = 0; index < rawRows.length; index += 1) {
+        const raw = scan(rawRows[index]);
+        const nameValue = String(raw.name ?? "").trim();
+        const networkValue = raw.network_id == null || raw.network_id === "" ? null : String(raw.network_id).trim();
+        if (!nameValue) {
+          failed.push({ index, reason: "name is required" });
+          continue;
+        }
+        const payload: Record<string, unknown> = {};
+        for (const key of def.fields) {
+          const value = raw[key];
+          if (value !== undefined && value !== null && String(value).trim() !== "") payload[key] = value;
+        }
+        payload.name = nameValue;
+        if (networkValue !== null) payload.network_id = networkValue;
+        const existing = await c.env.DB.prepare(
+          `SELECT id FROM offers WHERE name = ? AND ${networkValue === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
+        )
+          .bind(...(networkValue === null ? [nameValue] : [nameValue, networkValue]))
+          .first();
+        if (existing) {
+          skipped.push({ index, reason: "duplicate (idempotent skip)" });
+          continue;
+        }
+        const parsed = def.schema.safeParse(payload);
+        if (!parsed.success) {
+          failed.push({ index, reason: parsed.error.issues.map((issue) => issue.message).join("; ") });
+          continue;
+        }
+        valid += 1;
+        if (dryRun) continue;
+        try {
+          const response = await createEntityObject(c, "offers", parsed.data as Record<string, unknown>);
+          if (response.status >= 400) {
+            const res = (await response.json().catch(() => ({}))) as { error?: string };
+            failed.push({ index, reason: res.error ?? `import failed (${response.status})` });
+          } else {
+            inserted += 1;
+          }
+        } catch {
+          failed.push({ index, reason: "import failed" });
+        }
+      }
+      return c.json({ ok: true, total: rawRows.length, valid, inserted, skipped, failed, dryRun });
     });
   }
 
@@ -1179,6 +1276,40 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (!task) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const outcome = await runMonitoringTask(c.env, task, { requestUrl: c.req.url });
       return c.json({ ok: true, run: outcome, task: await taskById(c.env, id, taskId) });
+    });
+  }
+
+  if (name === "networks") {
+    // #666 A2：生成/轮换每 Network 回传密钥。库内只存 SHA-256 摘要，明文仅在本次响应返回一次。
+    r.post("/:id/postback-key", async (c) => {
+      const id = c.req.param("id");
+      const generated = await generateNetworkPostbackKey();
+      let changes: number;
+      try {
+        const res = await c.env.DB.prepare(
+          "UPDATE networks SET postback_key_hash = ?, postback_key_prefix = ?, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
+        )
+          .bind(generated.hash, generated.prefix, id)
+          .run();
+        changes = Number(res.meta?.changes ?? 0);
+      } catch (e) {
+        if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+        throw e;
+      }
+      if (changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      c.header("Cache-Control", "no-store");
+      return c.json({ ok: true, key: generated.key, prefix: generated.prefix });
+    });
+    // 吊销：清空摘要后旧密钥立即失效（下一次回传即 401）。
+    r.delete("/:id/postback-key", async (c) => {
+      const res = await c.env.DB.prepare(
+        "UPDATE networks SET postback_key_hash = NULL, postback_key_prefix = NULL, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
+      )
+        .bind(c.req.param("id"))
+        .run();
+      if (Number(res.meta?.changes ?? 0) === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      c.header("Cache-Control", "no-store");
+      return c.json({ ok: true });
     });
   }
 

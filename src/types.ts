@@ -67,7 +67,9 @@ export interface Env {
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   /** 出站 subid 模式：默认 short（26 位 Crockford Base32 点击引用）；设为 ct3 回退旧 526 字符 token。 */
   OUTBOUND_SUBID_MODE?: string;
-  AE_STATS_CACHE: KVNamespace; // M3.5 报表聚合缓存（ae-stats-cache，读合并刷新）
+  /** #UnifiedClickId：点击身份格式。默认 uuid（crypto.randomUUID 现状）；设为 unified 启用点分两段统一 ID
+   * （Click ID == 出站 SubID == 回传标识，≤32，见 shared/click-id.ts）。回传解析四种格式始终在线。 */
+  CLICK_ID_FORMAT?: string;
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
@@ -82,4 +84,6 @@ export interface Env {
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
   POSTBACK_KEY: string;
+  // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
+  POSTBACK_GLOBAL_KEY_MODE?: string;
 }

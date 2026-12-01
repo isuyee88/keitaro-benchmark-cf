@@ -23,6 +23,22 @@ export interface CapacityCountReconcileResult {
   pages: number;
 }
 
+/** #632 原子重算：聚合与写回同一条语句（写回时刻重算，杜绝"旧聚合覆盖并发已提交回传"）。
+ *  双守卫（都在 D1 写入边界求值）：
+ *   ① 时区快照未变（conversion_timezone 与对账读取时一致）——时区编辑后的旧窗口不得覆盖新事实；
+ *   ② 日桶不回退（day_key IS NULL OR 对账日 >= 已提交桶日）——对账跨日执行时保留新日已写入的桶。
+ *  注意：INSERT … SELECT 的 UPSERT 写法要求 SELECT 带 WHERE 子句以消歧（SQLite 语义）。 */
+const RECONCILE_UPSERT_SQL = `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+  SELECT ?, COUNT(*), ?, COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0), ?
+  FROM conversions WHERE offer_id = ? AND capacity_counted = 1
+  ON CONFLICT(offer_id) DO UPDATE SET
+    total_used = excluded.total_used,
+    day_key = excluded.day_key,
+    day_used = excluded.day_used,
+    updated_at = excluded.updated_at
+  WHERE (SELECT conversion_timezone FROM offers WHERE id = ?) IS ?
+    AND (offer_capacity_counters.day_key IS NULL OR ? >= offer_capacity_counters.day_key)`;
+
 /** 有 counted 转化的 Offer 的主键分页游标。 */
 const COUNTED_OFFERS_PAGE_SQL = `SELECT offer_id
   FROM (SELECT offer_id FROM conversions WHERE capacity_counted = 1 GROUP BY offer_id)
@@ -65,18 +81,23 @@ async function reconcileOneOffer(
     Number(existing.day_used) === dayUsed
   )
     return "unchanged";
-  await db
-    .prepare(
-      `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(offer_id) DO UPDATE SET
-         total_used = excluded.total_used,
-         day_key = excluded.day_key,
-         day_used = excluded.day_used,
-         updated_at = excluded.updated_at`,
+  // #632：漂移修正走单条原子重算（聚合在写回语句内重新执行），并发已提交的回传不会被旧值覆盖。
+  // 时区/日桶守卫不满足时 UPDATE 为 0：明确跳过（保留更新的事实，交给下一轮完整对账收敛）。
+  const applied = await db
+    .prepare(RECONCILE_UPSERT_SQL)
+    .bind(
+      offerId,
+      window.localDate,
+      window.since,
+      window.until,
+      new Date(nowMs).toISOString(),
+      offerId,
+      offerId,
+      offer.conversion_timezone ?? null,
+      window.localDate,
     )
-    .bind(offerId, totalUsed, window.localDate, dayUsed, new Date(nowMs).toISOString())
     .run();
+  if (Number(applied?.meta?.changes ?? 0) === 0) return "skipped";
   return "updated";
 }
 
@@ -123,13 +144,18 @@ export async function reconcileCapacityCounters(
       const offerId = String(row.offer_id);
       if (counted.has(offerId)) continue;
       if (Number(row.total_used) !== 0 || Number(row.day_used) !== 0) {
-        await db
+        // #632 分页/预算安全：逐行 NOT EXISTS 原子复核；本轮未扫描到的页或扫描快照后新增的
+        // counted 转化不会被误清零；reset 仅在确实归零时计数。
+        const reset = await db
           .prepare(
-            "UPDATE offer_capacity_counters SET total_used = 0, day_key = NULL, day_used = 0, updated_at = ? WHERE offer_id = ?",
+            `UPDATE offer_capacity_counters
+             SET total_used = 0, day_key = NULL, day_used = 0, updated_at = ?
+             WHERE offer_id = ?
+               AND NOT EXISTS (SELECT 1 FROM conversions WHERE offer_id = ? AND capacity_counted = 1)`,
           )
-          .bind(new Date(nowMs).toISOString(), offerId)
+          .bind(new Date(nowMs).toISOString(), offerId, offerId)
           .run();
-        result.reset += 1;
+        if (Number(reset?.meta?.changes ?? 0) > 0) result.reset += 1;
       }
     }
     counterOffset += Math.max(rows.length, 1);

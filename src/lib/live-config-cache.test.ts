@@ -1108,14 +1108,16 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     return { source: t.sources.at(-1), defaultOfferId: campaign?.default_offer_id ?? null };
   };
   const epochOf = (kv: MemKv, campaignId: string) => (kv.store.get(liveConfigEpochKey(campaignId)) ?? "").trim();
-  const currentKvKey = (kv: MemKv, campaignId: string) =>
-    `livecfg:v2:v1:${epochOf(kv, campaignId)}:${campaignId}`;
+  const currentKvKey = (kv: MemKv, campaignId: string) => `livecfg:v2:v1:${epochOf(kv, campaignId)}:${campaignId}`;
 
   it("定向失效后受影响 Campaign 立即新值（旧热 Cache API 不再命中）；无关键保留 memo，版本不 bump", async () => {
     const { kv, env } = makeEnv({ DB: refs("A") });
     const { api } = fakeCaches();
     await seedVersion(kv, "v1");
-    const targets = new Map([["A", "11"], ["C", "33"]]);
+    const targets = new Map([
+      ["A", "11"],
+      ["C", "33"],
+    ]);
     const loader = (id: string) => async () => snap(id, targets.get(id)!);
     expect(await readAs(env, "A", loader("A"))).toEqual({ source: "d1", defaultOfferId: "11" });
     expect(await readAs(env, "C", loader("C"))).toEqual({ source: "d1", defaultOfferId: "33" });
@@ -1259,7 +1261,9 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     const afterOrigin = await readAs(env, "A", loader as never, "https://allowed.invalid");
     expect(afterOrigin).toEqual({ source: "d1", defaultOfferId: "22" });
     const withOrigin = api.put.mock.calls.map(([u]) => String(u));
-    expect(withOrigin.some((u) => u.startsWith(`https://allowed.invalid/__livecfg/v2/v1/${epochOf(kv, "A")}/`))).toBe(true);
+    expect(withOrigin.some((u) => u.startsWith(`https://allowed.invalid/__livecfg/v2/v1/${epochOf(kv, "A")}/`))).toBe(
+      true,
+    );
   });
 
   it("#630-B1 旧代次读取暂停后保存：回包不得回写旧代次/旧 memo，后续读保持新值", async () => {

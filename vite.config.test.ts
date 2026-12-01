@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { progressionDataset } from "./src/lib/progression-query";
 import { clickAeDataset } from "./src/lib/ae-dataset";
 import config from "./vite.config";
+import { ASSET_BYPASS_PATTERNS } from "./src/lib/host-policy";
 
 vi.mock("@cloudflare/vite-plugin", () => ({ cloudflare: vi.fn(() => ({ name: "cloudflare" })) }));
 vi.mock("@vitejs/plugin-react", () => ({ default: () => ({ name: "react" }) }));
@@ -26,9 +27,9 @@ async function bindingOptions(command: "serve" | "build", mode: string, isPrevie
 describe("local remote bindings stay within development sessions", () => {
   it("routes every continuation through the Worker before the production and development SPA fallback", async () => {
     const release = unstable_readConfig({ config: "wrangler.jsonc" });
-    // #147：run_worker_first=true —— 所有路径先过 Worker（Host 策略必须能看见真实入口），
-    // 静态资产与 SPA 深链由 Worker 通过 env.ASSETS 显式服务，而不是资产层绕过中间件。
-    expect(release.assets?.run_worker_first).toBe(true);
+    // #147 / #665 M1：除 isAssetPath 白名单（/assets/* 与 favicon/manifest）外所有路径先过 Worker
+    // （Host 策略必须能看见真实入口）；SPA 深链由 Worker 通过 env.ASSETS 显式服务。
+    expect(release.assets?.run_worker_first).toEqual(["/*", ...ASSET_BYPASS_PATTERNS]);
     expect(release.assets?.binding).toBe("ASSETS");
     await bindingOptions("serve", "remote");
     const remote = JSON.parse(readFileSync(new URL("./.wrangler.dev-remote.jsonc", import.meta.url), "utf8"));

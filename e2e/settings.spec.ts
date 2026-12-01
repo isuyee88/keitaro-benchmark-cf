@@ -5,6 +5,11 @@ import { mockSettingsApi, type SettingsMockState } from "./helpers";
 // M6.4：Settings / Maintenance / Users / Integrations 主路径。
 // 设置接口用有状态桩（GET 全量 + PUT 单页），断言真实发往 /api/admin/settings/:key 的载荷。
 
+// #474/#480/#500：本 spec 以英文文案/标签断言；统一固定 en-US（zh 双语断言见各用例内显式切换）。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 async function open(page: Page, path: string, overrides: Record<string, unknown> = {}): Promise<SettingsMockState> {
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
@@ -181,6 +186,8 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   const state = await open(page, "/settings/conversion-types");
   await expect(page.getByTestId("conversion-types-table")).toContainText("Sale");
   expect((await page.getByTestId("conversion-types-table").boundingBox())!.width).toBeGreaterThan(900);
+  // #480：Next statuses 列可见（可查看有向后继流转）。
+  await expect(page.getByRole("columnheader", { name: "Next statuses", exact: true })).toBeVisible();
 
   await page.getByTestId("conversion-type-add").click();
   const dialog = page.getByRole("dialog", { name: "Conversion type" });
@@ -188,6 +195,8 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   await dialog.getByLabel("Parameter values", { exact: true }).fill("signup, reg");
   await dialog.getByLabel("Send postback to traffic source").check();
   await dialog.getByLabel("Offer capacity", { exact: true }).selectOption("increase");
+  // #480：勾选后继流转（sale），保存载荷应包含 nextStatuses。
+  await dialog.getByTestId("next-status-sale").check();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(dialog).toBeHidden();
@@ -195,6 +204,8 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
   await expect(table).toContainText("Signup");
   await expect(table).toContainText("signup");
   await expect(table).toContainText("Send");
+  // Next statuses 列在 Signup 行展示后继类型名（Sale）。
+  await expect(table.getByRole("row").filter({ hasText: "Signup" })).toContainText("Sale");
 
   const saved = state.saves.at(-1);
   expect(saved?.key).toBe("conversion_types");
@@ -205,6 +216,7 @@ test("Conversion types：Add new 后即时 PUT 并保留默认类型", async ({ 
     values: ["signup", "reg"],
     sendPostback: true,
     offerCapacity: "increase",
+    nextStatuses: ["sale"],
   });
 });
 
@@ -218,7 +230,7 @@ test("Templates 独立页已下线：/settings/templates 重定向到 Main", asy
 
 test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
-  const sidebar = page.getByLabel("主导航");
+  const sidebar = page.getByTestId("app-sidebar");
   await sidebar.getByTestId("app-nav-settings").click();
   await sidebar.getByTestId("app-nav-action-postback").click();
 
@@ -252,7 +264,7 @@ test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }
 
 test("Status：展示真实运行时计数与组件表", async ({ page }) => {
   await open(page, "/settings/main");
-  const sidebar = page.getByLabel("主导航");
+  const sidebar = page.getByTestId("app-sidebar");
   await sidebar.getByTestId("app-nav-maintenance").click();
   await sidebar.getByTestId("app-nav-action-status").click();
 
@@ -836,4 +848,36 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
   await expect(page.getByTestId("branding-logo-empty")).toBeVisible();
   await expect(page.getByTestId("branding-logo-preview")).toHaveCount(0);
   await expect(page.getByTestId("brand-logo")).toHaveCount(0);
+});
+
+test("#500 Bots：保存时前端归一载荷（裸 IP 去重排序、显式 CIDR 重叠/相邻合并，其余保留）", async ({ page }) => {
+  const state = await open(page, "/settings/bots");
+  await page
+    .getByLabel("Connect additional Bot IP list", { exact: true })
+    .fill("10.11.29.0/30\n10.11.29.4/30\n10.11.29.4\n10.11.29.4\n1.2.3.4\n1.2.3.4\n2001:db8::9\n2001:db8::9");
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(state.saves.at(-1)?.key).toBe("bots");
+  expect((state.saves.at(-1)?.value as any).extraIpList).toBe("10.11.29.0/29\n1.2.3.4\n10.11.29.4\n2001:db8::9");
+  // ipListHint 说明保存时归一（英文）。
+  await expect(page.getByTestId("settings-bots-ip-note")).toContainText("merged into canonical ranges");
+  // #500：replay 报告入口可见（Multi-signal enforcement 区块内，只读 CLI）。
+  await expect(page.getByTestId("bot-replay-entry")).toContainText("bot-replay.mjs");
+});
+
+test("#480/#500 双语：Conversion types 与 Bot lists 中文渲染，切回英文还原", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "zh-CN"));
+  await open(page, "/settings/conversion-types");
+  await expect(page.getByRole("heading", { name: "转化类型", exact: true })).toBeVisible();
+  await expect(page.getByTestId("conversion-type-add")).toHaveText("新增");
+  await expect(page.getByRole("columnheader", { name: "后继状态", exact: true })).toBeVisible();
+  await page.goto("/settings/bots");
+  await expect(page.getByRole("heading", { name: "Bot 名单", exact: true })).toBeVisible();
+  await expect(page.getByLabel("连接附加 Bot IP 名单", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("bot-replay-entry")).toContainText("回放报告");
+
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Bot lists", exact: true })).toBeVisible();
+  await expect(page.getByTestId("bot-replay-entry")).toContainText("Replay report");
 });

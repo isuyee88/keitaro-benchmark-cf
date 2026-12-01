@@ -613,6 +613,20 @@ export async function deleteEntity(name: EntityName, id: string): Promise<void> 
   await apiFetch(`/api/admin/${name}/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+/** #666 A2：生成/轮换 Network 回传密钥；明文只在本次响应中返回一次。 */
+export async function generateNetworkPostbackKey(id: string): Promise<{ key: string; prefix: string }> {
+  const data = await apiFetch<{ ok: true; key: string; prefix: string }>(
+    `/api/admin/networks/${encodeURIComponent(id)}/postback-key`,
+    { method: "POST" },
+  );
+  return { key: data.key, prefix: data.prefix };
+}
+
+/** #666 A2：吊销 Network 回传密钥，旧密钥下一次回传即 401。 */
+export async function revokeNetworkPostbackKey(id: string): Promise<void> {
+  await apiFetch(`/api/admin/networks/${encodeURIComponent(id)}/postback-key`, { method: "DELETE" });
+}
+
 /** #23：批量分配 Group 的结果；failed 里是未命中/已归档的 ID。 */
 export interface BulkGroupResult {
   updated: number;

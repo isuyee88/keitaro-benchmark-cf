@@ -1,23 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchFlowClickCounts } from "./flow-click-counts";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "./testing/edge-cache-double";
+vi.mock("./edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
+/** Exposes the KV-shaped count-cache double as env.statsCache and installs it as edgeCache(). */
+const statsCacheEnv = <T>(statsCache: T) => ({ statsCache, ...withEdgeCache(statsCache) });
 
 const now = Date.parse("2026-11-10T01:23:45.000Z");
 const row = { flowId: "f1", per_hour: 2, rolling_24h: 10, all_time: null };
 const setup = (result: unknown = { data: [row] }) => ({
   ENVIRONMENT: "prod",
   ANALYTICS_SQL: { query: vi.fn().mockResolvedValue(result) },
-  AE_STATS_CACHE: { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) },
+  ...statsCacheEnv({ get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) }),
 });
 afterEach(() => vi.useRealTimers());
 
 describe("bounded multiwindow Flow counters", () => {
   it("bypasses both cached reads and writes for live routing", async () => {
     const env = setup();
-    env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, per_hour: 1 }] }));
+    env.statsCache.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, per_hour: 1 }] }));
     expect((await fetchFlowClickCounts(env as never, "c1", { now, bypassCache: true }))?.get("f1")?.per_hour).toBe(2);
     expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
-    expect(env.AE_STATS_CACHE.get).not.toHaveBeenCalled();
-    expect(env.AE_STATS_CACHE.put).not.toHaveBeenCalled();
+    expect(env.statsCache.get).not.toHaveBeenCalled();
+    expect(env.statsCache.put).not.toHaveBeenCalled();
     env.ANALYTICS_SQL.query.mockRejectedValue(new Error("private SQL failure"));
     expect(await fetchFlowClickCounts(env as never, "c1", { now, bypassCache: true })).toBeNull();
   });
@@ -67,7 +75,7 @@ describe("bounded multiwindow Flow counters", () => {
   ])("returns unavailable for unverifiable or truncated counters: %j", async (result) => {
     const env = setup(result);
     expect(await fetchFlowClickCounts(env as never, "c1", { now })).toBeNull();
-    expect(env.AE_STATS_CACHE.put).not.toHaveBeenCalled();
+    expect(env.statsCache.put).not.toHaveBeenCalled();
   });
   it("never treats a rejected SQL binding as a successful zero", async () => {
     const env = setup();
@@ -76,11 +84,11 @@ describe("bounded multiwindow Flow counters", () => {
   });
   it("uses a validated five-second cache isolated by dataset and campaign", async () => {
     const env = setup();
-    env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now - 4999, data: [row] }));
+    env.statsCache.get.mockResolvedValue(JSON.stringify({ at: now - 4999, data: [row] }));
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
     await fetchFlowClickCounts({ ...env, ENVIRONMENT: "preview" } as never, "c2", { now });
-    expect(env.AE_STATS_CACHE.get.mock.calls.map((call) => call[0])).toEqual([
+    expect(env.statsCache.get.mock.calls.map((call) => call[0])).toEqual([
       "flow-click-counts:v3:keitaro_click_events:c1:short",
       "flow-click-counts:v3:keitaro_click_events_preview:c2:short",
     ]);
@@ -93,20 +101,20 @@ describe("bounded multiwindow Flow counters", () => {
     "x".repeat(1024 * 1024 + 1),
   ])("ignores malformed, expired or future cache", async (raw) => {
     const env = setup();
-    env.AE_STATS_CACHE.get.mockResolvedValue(raw);
+    env.statsCache.get.mockResolvedValue(raw);
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
   });
   it("rejects a cached lifetime total that contradicts its trailing count", async () => {
     const env = setup();
-    env.AE_STATS_CACHE.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, all_time: 0 }] }));
+    env.statsCache.get.mockResolvedValue(JSON.stringify({ at: now, data: [{ ...row, all_time: 0 }] }));
     expect((await fetchFlowClickCounts(env as never, "c1", { now }))?.get("f1")?.all_time).toBeNull();
     expect(env.ANALYTICS_SQL.query).toHaveBeenCalledOnce();
   });
   it("tolerates cache outages and schedules only a handled cache write", async () => {
     const env = setup();
-    env.AE_STATS_CACHE.get.mockRejectedValue(new Error("cache unavailable"));
-    env.AE_STATS_CACHE.put.mockRejectedValue(new Error("cache write unavailable"));
+    env.statsCache.get.mockRejectedValue(new Error("cache unavailable"));
+    env.statsCache.put.mockRejectedValue(new Error("cache write unavailable"));
     const pending: Promise<unknown>[] = [];
     expect(
       (await fetchFlowClickCounts(env as never, "c1", { now, waitUntil: (task) => pending.push(task) }))?.get("f1")
@@ -136,13 +144,13 @@ describe("bounded multiwindow Flow counters", () => {
     expect(await request).toBeNull();
     resolve({ data: [row] });
     await vi.advanceTimersByTimeAsync(1);
-    expect(env.AE_STATS_CACHE.put).not.toHaveBeenCalled();
+    expect(env.statsCache.put).not.toHaveBeenCalled();
   });
   it("does not start SQL after the deadline expires while cache is stalled", async () => {
     vi.useFakeTimers();
     const env = setup();
     let resolve!: (value: null) => void;
-    env.AE_STATS_CACHE.get.mockReturnValue(
+    env.statsCache.get.mockReturnValue(
       new Promise((done) => {
         resolve = done;
       }),
