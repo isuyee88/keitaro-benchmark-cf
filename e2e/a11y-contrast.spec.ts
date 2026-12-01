@@ -290,7 +290,7 @@ test.describe("#549 A10 Integrations 品牌名对比（4 主题 ≥3:1 大字口
       await stubApp(page);
       await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
       await page.goto("/integrations");
-      await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "集成", exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       for (const cardDef of CARDS) {
         // 平台名 span 为 text-2xl font-semibold（≈24px 粗体 = WCAG 大字口径 ≥3:1）。

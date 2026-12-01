@@ -1,5 +1,7 @@
 // Integrations.tsx —— 一级导航 Integrations（参考为 6 张卡片 + Suggest integration）。
 // 第三方品牌只以文字出现，不使用其 logo/商标素材。
+// #474：标题/说明/建议链接/页脚跟随语言（品牌名保持原文）；A10 品牌名前景色同时满足 4 主题对比度。
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 const CARDS = [
@@ -9,6 +11,7 @@ const CARDS = [
     tiles: ["G"],
     tone: "text-[#4285F4]",
     description: "Receiving costs and sending conversions to Google Ads",
+    descriptionKey: "shell.integrations.card.google-ads",
   },
   {
     slug: "tiktok",
@@ -18,6 +21,7 @@ const CARDS = [
     //（#111111 在 #2a2a2e/#141416 上仅 ≈1.3:1 / 1.0:1，远低于大字 3:1）。
     tone: "text-[#111111] dark:text-[var(--tc-text-invert)]",
     description: "Receiving costs and sending conversions to TikTok",
+    descriptionKey: "shell.integrations.card.tiktok",
   },
   {
     slug: "facebook-cost",
@@ -25,6 +29,7 @@ const CARDS = [
     tiles: ["F"],
     tone: "text-[#1877F2]",
     description: "Setting up integration to receive ad campaign costs from Facebook via API",
+    descriptionKey: "shell.integrations.card.facebook-cost",
   },
   {
     slug: "facebook-conversion",
@@ -32,6 +37,7 @@ const CARDS = [
     tiles: ["F"],
     tone: "text-[#1877F2]",
     description: "Setting up integration to send conversions to Facebook via the API",
+    descriptionKey: "shell.integrations.card.facebook-conversion",
   },
   {
     slug: "cloudflare",
@@ -41,6 +47,7 @@ const CARDS = [
     // 深色/高对比深色保留品牌橙 #F38020（在 #232326/#141416 上 ≈6.1:1 起）。
     tone: "text-[#C2410C] dark:text-[#F38020]",
     description: "Domain proxying and edge delivery",
+    descriptionKey: "shell.integrations.card.cloudflare",
   },
   {
     slug: "namecheap",
@@ -48,19 +55,21 @@ const CARDS = [
     tiles: ["N"],
     tone: "text-[#DE3723]",
     description: "Affordable domain registrar",
+    descriptionKey: "shell.integrations.card.namecheap",
   },
 ];
 
 export default function Integrations() {
+  const { t } = useTranslation();
   return (
     <section data-testid="integrations-page">
       <header className="mb-5 flex items-center gap-4">
-        <h1 className="page-title mb-0">Integrations</h1>
+        <h1 className="page-title mb-0">{t("shell.nav.Integrations")}</h1>
         <a
           className="tc-link ml-auto inline-flex items-center gap-1"
           href="mailto:support@example.com?subject=Suggest%20integration"
         >
-          Suggest integration
+          {t("shell.integrations.suggest")}
         </a>
       </header>
 
@@ -80,15 +89,14 @@ export default function Integrations() {
               </span>
               <span className={`text-2xl font-semibold ${c.tone}`}>{c.name}</span>
             </div>
-            <p className="mt-4 text-sm leading-5 text-[var(--tc-text)]">{c.description}</p>
+            <p className="mt-4 text-sm leading-5 text-[var(--tc-text)]">
+              {t(c.descriptionKey, { defaultValue: c.description })}
+            </p>
           </Link>
         ))}
       </div>
 
-      <p className="mt-6 text-xs text-[var(--tc-text-muted)]">
-        Cards mirror the reference integration catalog. Account connection and cost/conversion sync are not implemented
-        yet; each card opens a read-only detail page.
-      </p>
+      <p className="mt-6 text-xs text-[var(--tc-text-muted)]">{t("shell.integrations.note")}</p>
     </section>
   );
 }

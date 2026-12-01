@@ -27,7 +27,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/domains", heading: "Domains", testId: "object-list-domains" },
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", heading: "Users" },
-  { path: "/integrations", heading: "Integrations" },
+  { path: "/integrations", heading: "集成" },
   { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
   { path: "/settings", heading: "Main settings" },
   { path: "/settings/main", heading: "Main settings" },

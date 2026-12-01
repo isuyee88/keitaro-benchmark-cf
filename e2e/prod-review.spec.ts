@@ -113,7 +113,7 @@ const ROUTES: RouteReview[] = [
   { path: "/networks", slug: "networks", titleZh: "联盟平台", content: MANTINE_TABLE },
   { path: "/domains", slug: "domains", titleZh: "域名", content: MANTINE_TABLE },
   { path: "/users", slug: "users", titleZh: "用户", content: 'h1.page-title:has-text("Users")' },
-  { path: "/integrations", slug: "integrations", titleZh: "集成", content: 'h1.page-title:has-text("Integrations")' },
+  { path: "/integrations", slug: "integrations", titleZh: "集成", content: 'h1.page-title:has-text("集成")' },
   { path: "/settings/main", slug: "settings-main", titleZh: "常规", content: "h1.page-title" },
   { path: "/settings/bots", slug: "settings-bots", titleZh: "机器人名单", content: "h1.page-title" },
   { path: "/settings/system", slug: "settings-system", titleZh: "系统", content: "h1.page-title" },
