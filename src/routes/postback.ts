@@ -23,6 +23,7 @@ import {
 } from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
+import { safeEqual } from "../lib/auth";
 
 const ct3 = createCt3();
 
@@ -164,7 +165,8 @@ postback.on(["GET", "POST"], "/", async (c) => {
   // 1) POSTBACK_KEY 鉴权（fail → 401）
   const requestUrl = new URL(c.req.url);
   const auth = c.req.header("x-postback-key") || c.req.header("authorization") || requestUrl.searchParams.get("key");
-  if (!auth || auth !== env.POSTBACK_KEY) {
+  // #666 A1：常量时间比较（safeEqual）——避免 `!==` 造成逐字符时序侧信道（密钥长度/前缀不同可被探测）。
+  if (!auth || !safeEqual(auth, env.POSTBACK_KEY)) {
     return c.json({ ok: false, status: 401 }, 401);
   }
 
