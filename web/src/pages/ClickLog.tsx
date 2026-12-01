@@ -8,7 +8,9 @@ import LogRecordDetails from "../components/LogRecordDetails";
 import { clickDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
+import EntityRefLink from "../components/EntityRefLink";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
+import { logEntityForColumn } from "../lib/entity-link";
 import { useLogQuery } from "../lib/use-log-query";
 import { parseClickCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
@@ -211,14 +213,20 @@ function ClickLogView({
     width: logWidths[column.key] ?? 140,
     sortable: CLICK_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
-    render: (row) =>
-      column.missing ? (
+    render: (row) => {
+      const entity = logEntityForColumn(column.key);
+      if (!column.missing && entity) {
+        const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
+        return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
+      }
+      return column.missing ? (
         <span title="Not collected for this click">—</span>
       ) : dimensionKindForColumn(column.key) ? (
         <DimensionValue kind={dimensionKindForColumn(column.key)!} value={column.value(row)} />
       ) : (
         String(column.value(row))
-      ),
+      );
+    },
   }));
 
   // Do not expose a transient empty table while an old URL is being canonicalized.

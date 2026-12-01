@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { edgeCache } from "./edge-cache";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
 import { readFlowLifetimeCounts, validLifetimeFlows, type FlowClickLifetimeFlow } from "./flow-click-ledger-lifetime";
 import { FLOW_CLICK_HOUR_MS, flowClickId, ledgerNumber } from "./flow-click-ledger-query";
@@ -52,7 +53,7 @@ export interface FlowClickCountOptions {
 
 /** Short-window AE estimates plus receipt-backed permanent history; unknown lifetime stays null. */
 export async function fetchFlowClickCounts(
-  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "AE_STATS_CACHE" | "DB">>,
+  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "DB">>,
   campaignId: string,
   options: FlowClickCountOptions = {},
 ): Promise<FlowClickCountMap | null> {
@@ -86,9 +87,10 @@ export async function fetchFlowClickCounts(
       : "short";
     const cacheKey = `flow-click-counts:v3:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}:${identity}`;
     if (expired) return null;
-    if (env.AE_STATS_CACHE && !options.bypassCache) {
+    const statsCache = options.bypassCache ? undefined : edgeCache();
+    if (statsCache) {
       try {
-        const raw = await env.AE_STATS_CACHE.get(cacheKey);
+        const raw = await statsCache.get(cacheKey);
         if (raw && raw.length <= 1024 * 1024) {
           const cached = JSON.parse(raw);
           if (Number.isFinite(cached.at) && cached.at <= now && now - cached.at < CACHE_AGE_MS) {
@@ -147,11 +149,9 @@ export async function fetchFlowClickCounts(
       });
     }
     const counts = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
-    if (env.AE_STATS_CACHE && !options.bypassCache) {
+    if (statsCache) {
       const data = [...counts].map(([flowId, count]) => ({ flowId, ...count }));
-      const write = env.AE_STATS_CACHE.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(
-        () => {},
-      );
+      const write = statsCache.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(() => {});
       if (options.waitUntil) options.waitUntil(write);
       else await write;
     }

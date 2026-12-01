@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch } from "./api";
+import { CSV_EXPORT_MAX_BYTES } from "./csv";
 import { queryClient } from "./query";
 import {
   csvBlob,
@@ -46,14 +47,14 @@ it("fits complete quoted CSV rows including the BOM and records exactly the down
   expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/Exported 1 matching rows;.*limit/));
 });
 
-it("accepts exactly 2 MiB including the BOM without discarding the last row", () => {
+it("accepts exactly the export byte limit including the BOM without discarding the last row", () => {
   mockDownload();
   const onNotice = vi.fn();
   vi.mocked(apiFetch).mockResolvedValue({ ok: true, row: { id: "1" } });
-  const row = "x".repeat(2 * 1024 * 1024 - 6);
+  const row = "x".repeat(CSV_EXPORT_MAX_BYTES - 6);
   downloadRowsCsvAndRecord("boundary.csv", [row], (rows) => ["h", ...rows].join("\r\n"), { onNotice });
   const { content } = JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body));
-  expect(new TextEncoder().encode(content).byteLength).toBe(2 * 1024 * 1024);
+  expect(new TextEncoder().encode(content).byteLength).toBe(CSV_EXPORT_MAX_BYTES);
   expect(onNotice).toHaveBeenCalledWith("Exported 1 matching row(s).");
 });
 

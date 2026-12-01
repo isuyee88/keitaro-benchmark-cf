@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { clearSessionExpiry } from "../lib/session-expiry";
 import { HeaderMenu } from "./HeaderMenu";
 import GlobalSearch from "./GlobalSearch";
 import {
@@ -328,6 +329,7 @@ export default function AppShell() {
   );
   const logout = () => {
     clearToken();
+    clearSessionExpiry();
     navigate("/login", { replace: true });
   };
 

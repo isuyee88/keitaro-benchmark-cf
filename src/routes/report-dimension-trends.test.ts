@@ -1,7 +1,7 @@
 // report-dimension-trends.test.ts —— #498 Trends 维度分组（?bucket + ?dim）：
 // SQL 白名单/镜像契约 + 合并口径 + 路由校验/缓存/标签。AE 全部 mock（报告加权口径由 report.test.ts
 // 既有模板测试锁定），D1 转化面用真实迁移内存库（createTestD1）。
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { adminRequest } from "../lib/testing/admin-request";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { writeConversion } from "../lib/conversions";
@@ -15,6 +15,12 @@ import {
 } from "../lib/report-object";
 import { DIMS, type Bucket, type Dim } from "../lib/report";
 import { CLICK_AE_DATASETS } from "../lib/ae-dataset";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 const SINCE = "2026-11-01T00:00:00Z";
 
@@ -212,7 +218,7 @@ describe("#498 trend dimension query contracts (mirrors lib/report.ts + report-m
 describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () => {
   function mockAnalytics(rowsByQuery: (sql: string) => Array<Record<string, unknown>>) {
     const query = vi.fn((input: { query: string }) => ({ data: rowsByQuery(input.query) }));
-    return { ANALYTICS_SQL: { query }, AE_STATS_CACHE: {} };
+    return { ANALYTICS_SQL: { query }, ...withEdgeCache({}) };
   }
 
   function dimensionMock(): ReturnType<typeof mockAnalytics> {
@@ -280,7 +286,7 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
     const response = await adminRequest(
       `/api/report/over?bucket=day&dim=country&metrics=1&since_iso=${SINCE}`,
       {},
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: {}, DB: db },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache({}), DB: db },
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as { conversion_metrics_available: boolean };
@@ -290,7 +296,7 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
 
   it("rejects invalid dims, limits and conflicting campaign filters with 400", async () => {
     const query = vi.fn();
-    const base = { ANALYTICS_SQL: { query }, AE_STATS_CACHE: {} };
+    const base = { ANALYTICS_SQL: { query }, ...withEdgeCache({}) };
     const badDim = await adminRequest(`/api/report/over?bucket=day&dim=notADim&since_iso=${SINCE}`, {}, base);
     expect(badDim.status).toBe(400);
     const badLimit = await adminRequest(
@@ -326,7 +332,7 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
   it("keeps dimension-trend cache keys distinct from plain time series", async () => {
     const put = vi.fn().mockResolvedValue(undefined);
     const query = vi.fn().mockResolvedValue({ data: [] });
-    const env = { ANALYTICS_SQL: { query }, AE_STATS_CACHE: { get: vi.fn().mockResolvedValue(null), put } };
+    const env = { ANALYTICS_SQL: { query }, ...withEdgeCache({ get: vi.fn().mockResolvedValue(null), put }) };
     for (const endpoint of ["over?bucket=day", "over?bucket=day&dim=campaignId", "over?bucket=day&dim=country"]) {
       expect((await adminRequest(`/api/report/${endpoint}&since_iso=${SINCE}`, {}, env)).status).toBe(200);
     }

@@ -9,7 +9,9 @@ import ColumnPicker from "../components/ColumnPicker";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DimensionValue from "../components/DimensionValue";
+import EntityRefLink from "../components/EntityRefLink";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
+import { dimensionEntity } from "../lib/entity-link";
 import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import MantinePager from "../components/MantinePager";
@@ -843,9 +845,16 @@ export default function CreateReport() {
                 render: (r: GroupedRow) => (
                   <span className="block max-w-[260px] truncate">
                     {ENTITY_DIMENSION_KEYS.has(d as Dim) ? (
-                      entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])
+                      <EntityRefLink
+                        entity={dimensionEntity(d)!}
+                        id={r.values[i]}
+                        label={entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])}
+                      />
                     ) : dimensionKindForColumn(d as Dim) ? (
-                      <DimensionValue kind={dimensionKindForColumn(d as Dim)!} value={r.values[i] || "—"} />
+                      <DimensionValue
+                        kind={dimensionKindForColumn(d as Dim)!}
+                        value={r.values[i] || t("report.unknownDimension")}
+                      />
                     ) : (
                       groupingValueText(d, r.values[i] ?? "", t) || "—"
                     )}

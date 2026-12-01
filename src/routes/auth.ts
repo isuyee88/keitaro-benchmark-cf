@@ -64,8 +64,18 @@ auth.post("/login", async (c) => {
     const { token, expiresIn } = await signJwt(user.username, env.ADMIN_JWT_SECRET, Date.now(), {
       role: user.role,
       permissions: parsePermissions(user.permissions) as Record<string, string[]>,
+      // #666 A3：登录签发当前 token_version；后续吊销比对基于它。
+      tokenVersion: user.token_version,
     });
-    return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn, role: user.role });
+    return c.json({
+      ok: true,
+      token,
+      token_type: "Bearer",
+      expires_in: expiresIn,
+      role: user.role,
+      // #680：前端续期判断依据。
+      token_version: user.token_version,
+    });
   }
 
   const userOk = safeEqual(body.username, env.ADMIN_USERNAME);
@@ -101,5 +111,51 @@ auth.get("/me", async (c) => {
     exp: claims.exp,
     role: claims.role ?? "administrator",
     permissions: claims.permissions ?? {},
+    // #680：前端据此在到期前静默续期；#666 A3：服务端吊销后 /me 也 401。
+    token_version: claims.token_version,
+  });
+});
+
+// #680：静默续期 —— 凭有效且未吊销的会话令牌换取新令牌（刷新窗口不拉长超时，只平滑动窗口）。
+// 受 requireAdmin（login 之外 /api/admin/* 全守卫）保护；启用前与吊销语义正交：
+// 吊销后（token_version 不等）requireAdmin 先 401，refresh 不会放行。
+auth.post("/refresh", async (c) => {
+  const env = c.env;
+  const token = bearerToken(c.req.header("authorization"));
+  if (!token) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+  // 与 login 同限流缓冲（防续期端点被成对打爆）。
+  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const rl = await env.ADMIN_RATE_LIMITER.limit({ key: `admin-refresh:${ip}` });
+  if (!rl.success) return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
+  if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32)
+    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
+
+  const claims = await verifyJwt(token, env.ADMIN_JWT_SECRET);
+  // requireAdmin 已保证吊销比对通过；这里再验声明过期与结构。
+  if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
+
+  // 旧 token（无 token_version）不允许刷新：换发必须携带版本语义，否则会绕过吊销增强。
+  if (claims.token_version === undefined)
+    return c.json({ ok: false, status: 401, error: "token refresh not available for legacy session" }, 401);
+
+  // 重新从头部取当前 token_version 并重签（sub/role/permissions 沿用 claims，刷新不重复凭据输入）。
+  const version = await env.DB.prepare("SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL")
+    .bind(claims.sub)
+    .first<{ token_version: number }>();
+  if (!version || version.token_version !== claims.token_version) {
+    return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
+  }
+
+  const { token: nextToken, expiresIn } = await signJwt(claims.sub, env.ADMIN_JWT_SECRET, Date.now(), {
+    role: claims.role,
+    permissions: claims.permissions,
+    tokenVersion: version.token_version,
+  });
+  return c.json({
+    ok: true,
+    token: nextToken,
+    token_type: "Bearer",
+    expires_in: expiresIn,
+    token_version: version.token_version,
   });
 });

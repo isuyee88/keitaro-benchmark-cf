@@ -8,10 +8,13 @@ import { drainConversionContexts } from "../lib/conversion-context";
 import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
+import { resolveClickIdLookupKey } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
+import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
+import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus } from "../lib/postback-status";
 import {
@@ -22,6 +25,8 @@ import {
 } from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
+import { safeEqual } from "../lib/auth";
+import { globalKeyMode, resolveNetworkByPostbackKey } from "../lib/network-postback-key";
 
 const ct3 = createCt3();
 
@@ -160,11 +165,31 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
   }
 
-  // 1) POSTBACK_KEY 鉴权（fail → 401）
+  // 1) 回传密钥鉴权（fail → 401）。#666 A2：优先按 Network 密钥（npk_ 前缀，摘要点查）；
+  //    否则回落全局 POSTBACK_KEY，并受 POSTBACK_GLOBAL_KEY_MODE（allow|warn|deny）灰度约束。
   const requestUrl = new URL(c.req.url);
-  const auth = c.req.header("x-postback-key") || c.req.header("authorization") || requestUrl.searchParams.get("key");
-  if (!auth || auth !== env.POSTBACK_KEY) {
-    return c.json({ ok: false, status: 401 }, 401);
+  const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
+  const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
+  const auth = headerKey || queryKey;
+  if (!auth) return c.json({ ok: false, status: 401 }, 401);
+  // ?key= 会让密钥进入联盟侧/代理日志：仍兼容，但每次使用都告警计数，供下线评估。
+  if (queryKey) console.warn("[postback] deprecated query key used");
+  let authNetworkId: string | null = null;
+  let networkKey: Awaited<ReturnType<typeof resolveNetworkByPostbackKey>>;
+  try {
+    networkKey = await resolveNetworkByPostbackKey(env.DB, auth);
+  } catch {
+    return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
+  }
+  if (networkKey) {
+    if (networkKey.status !== "active") return c.json({ ok: false, status: 401 }, 401);
+    authNetworkId = networkKey.networkId;
+  } else {
+    // #666 A1：常量时间比较（safeEqual）——避免 `!==` 造成逐字符时序侧信道。
+    if (!safeEqual(auth, env.POSTBACK_KEY)) return c.json({ ok: false, status: 401 }, 401);
+    const mode = globalKeyMode(env.POSTBACK_GLOBAL_KEY_MODE);
+    if (mode === "deny") return c.json({ ok: false, status: 401, error: "global postback key disabled" }, 401);
+    if (mode === "warn") console.warn("[postback] global key used", { via: queryKey ? "query" : "header" });
   }
 
   // 2) body 校验（结构非法 → 400）
@@ -238,50 +263,82 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: false, status: 400, error: "isUnique must be boolean" }, 400);
   }
 
-  // 3) clickId 有效性：短点击引用（26 位 Crockford Base32）先解码为 click UUID 并读归因记录；
-  //    非短串回落旧 ct3 验签路径（过渡期兼容，回传双格式始终在线——见 spec §5.6）。
+  // 3) clickId 有效性归因键阶梯（#UnifiedClickId，回传全格式在线）：
+  //    ① 统一 ID（点分两段，2026-12-01 起新点击）→ 键 = 原串；
+  //    ② 26 位 Crockford 短引用（#567-#574 历史）→ 解码 click UUID → 键；
+  //    ③ UUID（32 hex / 36 带横线）→ 规范化 UUID → 键；
+  //    ④ 其余回落旧 ct3 验签（最老令牌过渡期兼容）。
+  // 归因记录键 = ①/②/③ 解析出的键；④仍验签取其 payload.clickId。
   // #444：归因窗口可配置（Settings → Main，分钟）。超窗与签名非法同样拒绝，
   // 但错误文案区分「窗口外」与「令牌无效」，便于联盟侧排查；两者都不回显签名细节。
   const windowMs = runtime.main.attributionWindowMinutes * 60_000;
-  const shortClickId = decodeOutboundSubIdToUuid(body.clickId);
+  const clickKey = resolveClickIdLookupKey(body.clickId) ?? decodeOutboundSubIdToUuid(body.clickId);
   let clickPayload: Ct3TokenPayload | null;
-  if (shortClickId) {
-    let lookup = await getClickAttribution(env, shortClickId);
+  if (clickKey) {
+    let lookup = await getClickAttribution(env, clickKey);
     // 存储不可用（DO 异常/超时）≠ 令牌非法：503 可重试，避免把写入失败误报成永久 422。
     if (lookup.status === "unavailable") {
       return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
     }
-    // #572：合法短引用的归因写入仍在落盘（waitUntil 异步）→ 有界预算内重读；
+    // #572：合法引用的归因写入仍在落盘（waitUntil 异步）→ 有界预算内重读；
     // 预算耗尽仍 pending 才显式分类为「待归因未落盘/写入失败」，不再与从未发出混为一谈。
-    if (lookup.status === "pending") lookup = await readAttributionWithRecovery(env, shortClickId);
+    if (lookup.status === "pending") lookup = await readAttributionWithRecovery(env, clickKey);
     if (lookup.status === "unavailable") {
       return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
     }
-    // invalid/pending（重读后仍 pending）/记录不存在/expired 一律 422（无法区分「从未写入」与「伪造」）；
-    // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
-    if (lookup.status !== "captured") {
-      const error =
-        lookup.status === "pending"
-          ? "attribution_pending_after_recovery"
-          : "invalid_click_token_or_outside_attribution_window";
-      return c.json({ ok: false, status: 422, error }, 422);
+    if (lookup.status === "expired") {
+      // #545 越界转换的处理决策：DO 归因记录 7 天硬 TTL 已过。已转化过的点击由 D1 派生归因
+      // （conversion_attribution，与转化同批物化）兜底——配置窗口内继续按 clickId 归因；
+      // 无 D1 映射 → 显式「上下文缺失」（attribution_context_expired），绝不静默丢归因。
+      const fallback = await readClickAttributionFallback(env.DB, clickKey);
+      if (fallback.status === "unavailable") {
+        return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+      }
+      if (fallback.status === "missing") {
+        return c.json({ ok: false, status: 422, error: "attribution_context_expired" }, 422);
+      }
+      const clickAt = Date.parse(fallback.record.clickAt);
+      if (!Number.isFinite(clickAt) || Date.now() - clickAt > windowMs) {
+        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
+      }
+      clickPayload = {
+        clickId: clickKey,
+        campaignId: fallback.record.campaignId,
+        offerId: fallback.record.offerId,
+        flowId: fallback.record.flowId,
+        landingId: fallback.record.landingId,
+        variant: "",
+        sourceId: fallback.record.sourceId,
+        issuedAt: fallback.record.clickAt,
+        attributionLocked: true,
+      };
+    } else {
+      // invalid/pending（重读后仍 pending）/记录不存在 一律 422（无法区分「从未写入」与「伪造」）；
+      // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
+      if (lookup.status !== "captured") {
+        const error =
+          lookup.status === "pending"
+            ? "attribution_pending_after_recovery"
+            : "invalid_click_token_or_outside_attribution_window";
+        return c.json({ ok: false, status: 422, error }, 422);
+      }
+      const record = lookup.record;
+      if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
+        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
+      }
+      // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
+      clickPayload = {
+        clickId: clickKey,
+        campaignId: record.campaignId,
+        offerId: record.offerId,
+        flowId: record.flowId,
+        landingId: record.landingId,
+        variant: "",
+        sourceId: record.sourceId,
+        issuedAt: record.capturedAt,
+        attributionLocked: true,
+      };
     }
-    const record = lookup.record;
-    if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
-      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
-    }
-    // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
-    clickPayload = {
-      clickId: shortClickId,
-      campaignId: record.campaignId,
-      offerId: record.offerId,
-      flowId: record.flowId,
-      landingId: record.landingId,
-      variant: "",
-      sourceId: record.sourceId,
-      issuedAt: record.capturedAt,
-      attributionLocked: true,
-    };
   } else {
     clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, windowMs);
     if (!clickPayload) {
@@ -297,6 +354,24 @@ postback.on(["GET", "POST"], "/", async (c) => {
     )
   ) {
     return c.json({ ok: false, status: 400, error: "signed attribution cannot be overridden" }, 400);
+  }
+
+  // #666 A2：Network 密钥只能回传归属本 Network 的点击（点击 → offer → network_id），防跨联盟伪造。
+  if (authNetworkId !== null) {
+    const ownerOfferId = body.offerId ?? clickPayload.offerId;
+    let owner: { network_id: string | number | null } | null;
+    try {
+      owner = ownerOfferId
+        ? await env.DB.prepare("SELECT network_id FROM offers WHERE id = ?")
+            .bind(ownerOfferId)
+            .first<{ network_id: string | number | null }>()
+        : null;
+    } catch {
+      return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
+    }
+    if (!owner || owner.network_id == null || String(owner.network_id) !== authNetworkId) {
+      return c.json({ ok: false, status: 403, error: "postback key not authorized for this click" }, 403);
+    }
   }
 
   // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。
@@ -376,6 +451,16 @@ postback.on(["GET", "POST"], "/", async (c) => {
       requests,
       runtime.conversionTypes,
     );
+    // #666-B/缓存收敛 方案 A：转化写 D1 计数成功后，把最新计数同步写回容量缓存键（write-through）。
+    // fire-and-forget（不 await）；失败静默——命中即读到实时计数，先读缓存不再冷读 D1。
+    if ((inserted || changes > 0) && rec.offerId) {
+      try {
+        const snap = await buildCapacityWritebackFromDb(env.DB, rec.offerId, rec);
+        if (snap) void writeCapacityCache(env, rec.offerId, snap);
+      } catch {
+        /* 写回不影响转化提交 */
+      }
+    }
     if (transitionRejected) {
       return c.json(
         {

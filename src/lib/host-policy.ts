@@ -87,6 +87,13 @@ export function isAssetPath(path: string): boolean {
   return p.startsWith("/assets/") || ASSET_EXACT.has(p);
 }
 
+/** wrangler `assets.run_worker_first` 的绕过模式：与 isAssetPath 同源，命中的请求直接由静态资源层免费响应。
+ *  中间件对这些路径本就无条件放行（见下方 step 3），绕过 Worker 只少了静态资源上的 X-Robots-Tag。 */
+export const ASSET_BYPASS_PATTERNS: readonly string[] = Object.freeze([
+  "!/assets/*",
+  ...[...ASSET_EXACT].map((path) => `!${path}`),
+]);
+
 /** 纯策略判定：把 domain row + 请求映射为 Host 决策。不触 DB，任何边界都显式回退。 */
 export function resolveHostPolicy(domain: HostTrackingDomainRow | null, req: HostRequestInfo): HostPolicy {
   if (!domain || domain.hostname !== req.host) {

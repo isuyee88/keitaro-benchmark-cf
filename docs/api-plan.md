@@ -37,7 +37,7 @@
 | 路径前缀 | 域 | 鉴权 | 缓存红线 | 已实现 |
 |---|---|---|---|---|
 | `/c/:token` | 点击热路径（公网） | ct3 验签（无状态） | **不缓存** | ✅ M2 |
-| `/api/postback` | 转化回传（联盟/调用方→跟踪平台） | 共享 `POSTBACK_KEY` | **不缓存** | GET / POST 真写 D1；现行契约见 §1.1 |
+| `/api/postback` | 转化回传（联盟/调用方→跟踪平台） | 每 Network 密钥（`npk_`）或灰度期全局 `POSTBACK_KEY` | **不缓存** | GET / POST 真写 D1；现行契约见 §1.1 |
 | `/api/health` | 健康探针（公网只读） | 无 | **不缓存**（探针需反映实时 DB 状态） | ✅ M1 |
 | `/api/report` 及全部子路径 | 报表读查询（管理员只读） | 管理员 JWT；先鉴权再访问 KV/AE/D1 | HTTP `no-store`；内部 KV 沿用既有 TTL（普通 120s，range 300s/历史 3600s） | ✅ M3.3/3.5、#230 |
 | `/api/attribution` | 归因读回查（管理员只读） | 管理员 JWT | `no-store` | ✅ M3.4、#230 |
@@ -93,7 +93,7 @@ GET 也使用上述国家规范化；其他设置字段的契约保持各自定�
 | 入参 | 必需 `clickId`（合法 ct3）、`conversionId`（事务键）；可选 `status`、`revenue`、`payout`、`cost`、`currency`。GET query，POST JSON 或 `application/x-www-form-urlencoded` |
 | 成功 | **200** `{ok:true,status:200,meta:{conversionId,clickId,campaignId,inserted,changes,attribution}}`；全等重放 `changes=0` |
 | 错误 | 限流 **429**；无 key/错 key **401**；非法字段/状态转移 **400**；clickId 非合法 ct3 **422**；事务键归因冲突 **409**；出站配置读取失败 **503**；写入失败 **502** |
-| 鉴权 | header `x-postback-key`、`authorization` 或 query `key`，按此前顺序取首个非空值并与共享 `POSTBACK_KEY` 比较；示例优先使用 header，勿记录密钥 URL |
+| 鉴权 | header `x-postback-key`、`authorization` 或 query `key`，按此前顺序取首个非空值；`npk_` 前缀密钥按 SHA-256 摘要匹配 Network（只能回传该 Network 的点击），否则与全局 `POSTBACK_KEY` 常量时间比较并受 `POSTBACK_GLOBAL_KEY_MODE` 约束；`?key=` 已废弃（每次使用告警），示例优先使用 header，勿记录密钥 URL |
 | 幂等 | 同一 `conversionId` 全等重放不改数据、不创建新出站版本；允许的状态/金额变化原子更新已有转化及版本化出站任务；归因冲突拒绝 |
 | 缓存 | **禁止**（红线：postback 不缓存） |
 
@@ -312,11 +312,13 @@ Received另保留context_snapshot_iso；Reload/切tab重建窗口并回首页。
 
 | 方案 | 说明 | 优点 | 缺点 | 采纳 |
 |---|---|---|---|---|
-| **A. 共享 `POSTBACK_KEY`（现状）** | header `x-postback-key` / `authorization` 携带；常量时间比对 | 实现简单、无轮换 | 静态密钥、无轮换/无租户隔离；泄漏则全网回传可伪造 | ✅ **已定案（用户拍板）**：M2-M4 均维持 A |
-| **B. 每网络独立 key（M4）** | `affiliate_network → postback_key` 表，按来源校验 | 租户隔离、可吊销单方 | 多一条 D1 表 + 查询 | ❌ **不采纳**（用户拍板；M4 数据面保留 affiliate_network 关系但鉴权不拆） |
+| **A. 共享 `POSTBACK_KEY`（现状）** | header `x-postback-key` / `authorization` 携带；常量时间比对 | 实现简单、无轮换 | 静态密钥、无轮换/无租户隔离；泄漏则全网回传可伪造 | ⚠️ **已被 2026-12-01 修订取代**：M2-M4 曾维持 A；现仅作灰度期兜底（`POSTBACK_GLOBAL_KEY_MODE`：allow → warn → deny） |
+| **B. 每网络独立 key（M4）** | `affiliate_network → postback_key` 表，按来源校验 | 租户隔离、可吊销单方 | 多一条 D1 表 + 查询 | ✅ **2026-12-01 采纳（用户拍板，#666 A2）**：`networks.postback_key_hash`（SHA-256 摘要，迁移 0066）+ 展示前缀；明文仅在生成/轮换时返回一次；Network 密钥只能回传归属该 Network 的点击（click → offer → network_id），否则 403；`DELETE /api/admin/networks/:id/postback-key` 吊销即时生效 |
 | **C. ct3 签名回传 token** | 派发一次性签名 URL 参数 | 无状态、可过期 | 需要给网络方派发机制 | ⬜ 备选（复杂，M4 若需） |
 
-**权衡结论（已拍板 2026-11-04）**：**维持方案 A（共享 `POSTBACK_KEY`）**，不升级 B。M4 数据面仍推进 `affiliate_network` 关系（供来源维度与报表），但鉴权继续共享单一 key——多网络隔离以 报表/来源区分 + postback 幂等（`ON CONFLICT`）+ clickId 验签 兜底，不引入每网络 key 的维护成本。C（ct3 签名回传）保留为高安全场景备选。
+**权衡结论（2026-12-01 修订，用户拍板，#666 A2）**：改为**方案 B（每 Network 独立密钥）+ 全局 `POSTBACK_KEY` 灰度下线**。灰度开关 `POSTBACK_GLOBAL_KEY_MODE`：`allow`（默认，现状）→ `warn`（放行并告警计数）→ `deny`（拒绝全局密钥）；仅在告警计数确认无存量调用后才切 `deny`。`?key=` 查询参数仍兼容但每次使用都告警，作为下线评估依据；密钥进入联盟侧/代理日志的风险靠先改用 header 再下线 query 路径消除。
+
+> 历史结论（2026-11-04，已被上条取代）：**维持方案 A（共享 `POSTBACK_KEY`）**，不升级 B。M4 数据面仍推进 `affiliate_network` 关系（供来源维度与报表），但鉴权继续共享单一 key——多网络隔离以 报表/来源区分 + postback 幂等（`ON CONFLICT`）+ clickId 验签 兜底，不引入每网络 key 的维护成本。C（ct3 签名回传）保留为高安全场景备选。
 
 ### 3.3 管理侧：JWT（✅ FE4 已实现）
 - 登录：`POST /api/admin/auth/login`，契约见 §1.3；凭据来自 Worker secret/var `ADMIN_USERNAME` / `ADMIN_PASSWORD`（不入库），登录页只负责提交。
@@ -417,7 +419,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 | # | 待决事项 | 影响 | 状态 |
 |---|---|---|---|
 | 1 | admin login 端点的**具体签发流程/路径**（90-PLAN 只声明 JWT，未细规划） | 阻塞 M3 CRUD 鉴权闭环 | ✅ **已交付**：`POST /api/admin/auth/login` + HS256 + `ADMIN_JWT_SECRET`（FE4 2026-11-04）；`GET /api/admin/auth/me` 已于 M4.1 补齐（服务端验签返回 `sub/iat/exp`，用于设置页会话自检） |
-| 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | ✅ **已拍板**：维持共享 `POSTBACK_KEY`，不升级 B |
+| 2 | postback 鉴权：M4 是否升级 **B（每网络独立 key）** | 回传安全 + 租户隔离 | ✅ **2026-12-01 改判**：升级 B（每 Network 密钥）+ 全局密钥灰度下线（原 2026-11-04 结论已取代） |
 | 3 | 是否加 **Keitaro postback 兼容别名路径**（让 Keitaro 网络方可直发） | 迁移便利 vs 攻击面扩张 | ⬜ **待决（延 M4）**：现状不加，M4 按需评估 |
 | 4 | 十槽保存与至少五槽独立筛选 | 参数血缘、存储容量与筛选正确性 | 范围于 2026-11-11 确认；实施待办 Issue #276，具体布局见 db-plan §2.2 |
 | 5 | 报表维度是否补 `landing_clicked_datetime` 等时间子维度（Keitaro Trends 有） | 报表能力 | ⬜ **待决（延 M3.5 完结后/M4）**：加「按转化日期」子维度对齐 Conversion Log |
@@ -499,7 +501,7 @@ Keitaro 用 **30 个 sub_id 槽位 + 全局别名**（keyword/cost/currency/exte
 ### 用户拍板回填（2026-11-04）
 
 **已定（写入契约，从待决收敛）：**
-- #2 postback 鉴权：**维持共享 `POSTBACK_KEY`**（不升级每网络 key）。M4 数据面仍推进 `affiliate_network` 关系（供来源维度），但**鉴权继续共享单一 key**——多网络隔离以报表/来源区分 + postback 幂等兜底，不引入每网络 key 维护成本。
+- #2 postback 鉴权：**2026-12-01 改判为每 Network 密钥 + 全局密钥灰度下线**（#666 A2；以下为 2026-11-04 历史结论，已被取代）：维持共享 `POSTBACK_KEY`（不升级每网络 key）。M4 数据面仍推进 `affiliate_network` 关系（供来源维度），但**鉴权继续共享单一 key**——多网络隔离以报表/来源区分 + postback 幂等兜底，不引入每网络 key 维护成本。
 - #4 Sub ID：历史范围记录已由 2026-11-11 十槽/至少五槽可筛选契约替代；运行时未完成，跟踪 Issue #276。
 - #6 rate-limit：**先测基线再设限，不硬阻断**。真实流量基线未定前不设数值；基线测到后按 hit-click 实测档位设。
 

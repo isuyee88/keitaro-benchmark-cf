@@ -2,6 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adminRequest } from "../lib/testing/admin-request";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
 
 function mockDb(row: unknown, rows: unknown[] = []) {
   const first = vi.fn().mockResolvedValue(row);
@@ -109,12 +115,12 @@ describe("GET /api/stats/summary", () => {
     ];
     for (const variant of variants) {
       expect(
-        (await adminRequest(base + variant, {}, { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv })).status,
+        (await adminRequest(base + variant, {}, { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) })).status,
       ).toBe(200);
     }
     expect(query).toHaveBeenCalledTimes(variants.length);
     expect(values.size).toBe(variants.length);
-    await adminRequest(base + variants[4], {}, { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv });
+    await adminRequest(base + variants[4], {}, { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) });
     expect(query).toHaveBeenCalledTimes(variants.length);
   });
 
@@ -242,7 +248,7 @@ describe("GET /api/stats/summary", () => {
     const r = await adminRequest(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
-      { ANALYTICS_SQL: { query }, DB: mockDb({}), AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, DB: mockDb({}), ...withEdgeCache(kv) },
     );
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual(cached);
@@ -257,7 +263,7 @@ describe("GET /api/stats/summary", () => {
     const r = await adminRequest(
       "/api/stats/summary?since_iso=2026-11-01T00:00:00Z",
       {},
-      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) },
     );
     expect(r.status).toBe(200);
     expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:summary:[a-f0-9]{64}$/), expect.any(String), {
@@ -279,8 +285,13 @@ it("isolates summaries across environments and bounds multibyte campaign cache k
   const url = "/api/stats/summary?since_iso=2026-11-01T00:00:00Z&campaign_id=" + encodeURIComponent("界".repeat(128));
   for (const environment of ["production", "staging", "production"]) {
     expect(
-      (await adminRequest(url, {}, { ENVIRONMENT: environment, ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv }))
-        .status,
+      (
+        await adminRequest(
+          url,
+          {},
+          { ENVIRONMENT: environment, ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) },
+        )
+      ).status,
     ).toBe(200);
   }
   expect(query).toHaveBeenCalledTimes(2);

@@ -2,10 +2,15 @@ import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { login, LoginError, type LoginFailure } from "../lib/auth";
+import { login, LoginError, type LoginFailure, type LoginResponse } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { loginReturnTarget } from "../lib/login-return";
+import { recordSessionExpiry } from "../lib/session-expiry";
+
+function recordExpiry(res: LoginResponse): void {
+  if (res.expires_in > 0) recordSessionExpiry(res.expires_in);
+}
 
 export default function Login() {
   const { t } = useTranslation();
@@ -23,7 +28,8 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      await login(username, password);
+      const res = await login(username, password);
+      recordExpiry(res);
       navigate(loginReturnTarget(params.get("next"), location.hash), { replace: true });
     } catch (err) {
       setError(err instanceof LoginError ? err.reason : "unavailable");

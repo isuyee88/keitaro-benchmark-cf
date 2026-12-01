@@ -1,19 +1,27 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
+import { SLOW_REQUEST_MS, shouldLogRequest } from "./request-log";
 
 const log = vi.spyOn(console, "log").mockImplementation(() => {});
+const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 let app: typeof import("../app").app;
 
 beforeAll(async () => {
   // Import after installing the spy: Hono's default logger captures console.log at construction.
   app = (await import("../app")).app;
 });
-beforeEach(() => log.mockClear());
-afterAll(() => log.mockRestore());
+beforeEach(() => {
+  log.mockClear();
+  errorLog.mockClear();
+});
+afterAll(() => {
+  log.mockRestore();
+  errorLog.mockRestore();
+});
 
-function requestLog() {
-  expect(log).toHaveBeenCalledTimes(1);
-  const record = log.mock.calls[0][0] as Record<string, unknown>;
+function requestLog(sink = log) {
+  expect(sink).toHaveBeenCalledTimes(1);
+  const record = sink.mock.calls[0][0] as Record<string, unknown>;
   // #298：reason 为真实分支的可读文本（见 log-reasons.ts），每次请求必带。
   expect(Object.keys(record).sort()).toEqual(["durationMs", "event", "method", "reason", "route", "status"]);
   expect(record).toMatchObject({ event: "request", durationMs: expect.any(Number) });
@@ -23,11 +31,21 @@ function requestLog() {
 }
 
 describe("application request logs", () => {
-  it("keeps successful request diagnostics without query strings", async () => {
+  it("does not emit a request log for fast successful requests (cost: Workers Logs events)", async () => {
     const res = await app.request("/api/health?postback_key=query-secret-sentinel", {}, { ENVIRONMENT: "test" });
     expect(res.status).toBe(200);
+    expect(log).not.toHaveBeenCalledWith(expect.objectContaining({ event: "request" }));
     expect(JSON.stringify(log.mock.calls)).not.toContain("query-secret-sentinel");
-    expect(requestLog()).toMatchObject({ method: "GET", route: "/api/health", status: 200 });
+  });
+
+  it("decides which requests must be logged: errors and slow requests only", () => {
+    expect(shouldLogRequest(302, 40)).toBe(false);
+    expect(shouldLogRequest(200, SLOW_REQUEST_MS - 1)).toBe(false);
+    expect(shouldLogRequest(200, SLOW_REQUEST_MS)).toBe(true);
+    expect(shouldLogRequest(404, 5)).toBe(true);
+    expect(shouldLogRequest(429, 5)).toBe(true);
+    expect(shouldLogRequest(500, 5)).toBe(true);
+    expect(SLOW_REQUEST_MS).toBe(1000);
   });
 
   it("does not log click tokens or attribution query values", async () => {
@@ -79,8 +97,8 @@ describe("application request logs", () => {
       {},
     );
     expect(res.status).toBe(500);
-    expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
-    expect(requestLog()).toMatchObject({ route: "/api/admin/flows/:id", status: 500 });
+    expect(JSON.stringify(log.mock.calls) + JSON.stringify(errorLog.mock.calls)).not.toContain("sentinel");
+    expect(requestLog(errorLog)).toMatchObject({ route: "/api/admin/flows/:id", status: 500 });
   });
 
   // #298：request log 的 reason 必须来自实际响应分支（log-reasons.ts），不虚构步骤。

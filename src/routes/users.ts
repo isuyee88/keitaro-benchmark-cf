@@ -75,7 +75,7 @@ async function currentUsername(c: {
 users.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const res = await c.env.DB.prepare(
-    "SELECT id, username, password_hash, role, permissions FROM users WHERE archived_at IS NULL ORDER BY id ASC",
+    "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE archived_at IS NULL ORDER BY id ASC",
   ).all<UserRow>();
   const rows = res.results ?? [];
   // Login falls back to ADMIN_USERNAME only while the table has no active user (routes/auth.ts).
@@ -118,7 +118,7 @@ users.post("/", async (c) => {
     throw error;
   }
   const row = await c.env.DB.prepare(
-    "SELECT id, username, password_hash, role, permissions FROM users WHERE username = ?",
+    "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ?",
   )
     .bind(parsed.data.username)
     .first<UserRow>();
@@ -130,7 +130,7 @@ users.put("/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
   const existing = await c.env.DB.prepare(
-    "SELECT id, username, password_hash, role, permissions FROM users WHERE id = ? AND archived_at IS NULL",
+    "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ? AND archived_at IS NULL",
   )
     .bind(id)
     .first<UserRow>();
@@ -159,21 +159,27 @@ users.put("/:id", async (c) => {
     }
   }
   const passwordHash = body.password ? await hashPassword(body.password) : undefined;
+  // #666 A3：只要发生角色/权限/口令/用户名变更，就递增 token_version 吊销该用户所有旧会话令牌。
+  const revoke =
+    body.password || body.role !== undefined || body.permissions !== undefined || body.username !== undefined;
   await c.env.DB.prepare(
     `UPDATE users SET
       username = COALESCE(?, username),
       password_hash = COALESCE(?, password_hash),
       role = COALESCE(?, role),
       permissions = COALESCE(?, permissions),
+      token_version = token_version + ${revoke ? 1 : 0},
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
      WHERE id = ? AND archived_at IS NULL`,
   )
     .bind(body.username ?? null, passwordHash ?? null, body.role ?? null, permissions ?? null, id)
     .run();
-  const row = await c.env.DB.prepare("SELECT id, username, password_hash, role, permissions FROM users WHERE id = ?")
+  const savedRow = await c.env.DB.prepare(
+    "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ?",
+  )
     .bind(id)
     .first<UserRow>();
-  return c.json({ ok: true, user: row ? publicUser(row) : null });
+  return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
 });
 
 users.delete("/:id", async (c) => {
@@ -190,7 +196,7 @@ users.delete("/:id", async (c) => {
   if (existing.role === "administrator" && (await adminCount(c)) <= 1)
     return c.json({ ok: false, status: 409, error: "cannot archive the last administrator" }, 409);
   await c.env.DB.prepare(
-    "UPDATE users SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+    "UPDATE users SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), token_version = token_version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
   )
     .bind(id)
     .run();

@@ -4,7 +4,7 @@ import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from ".
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
-import { createOfferResponse } from "./click-response";
+import { createOfferResponseAsync } from "./click-response";
 import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
@@ -318,7 +318,7 @@ export async function prepareRuntimeOfferResponse(
       title: macros.keyword,
     }),
   );
-  const response = createOfferResponse(url, actual.redirectType);
+  const response = await createOfferResponseAsync(url, actual.redirectType);
   if (response.status === 404) return unavailable();
   observe(
     env,

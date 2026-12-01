@@ -44,8 +44,9 @@ import { ipDbs } from "./routes/ip-dbs";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
-// run_worker_first=true（wrangler.jsonc）：所有请求先过 Worker，静态资产与 SPA 深链由 notFound 显式
-// 走 env.ASSETS；只有这样 Host 策略（admin gate/catch/robots/noindex/https）才能看见真实入口。
+// run_worker_first（wrangler.jsonc，数组）：除 isAssetPath 白名单（/assets/*、favicon/manifest）由资产层免费直出外，
+// 所有请求先过 Worker；SPA 深链由 notFound 显式走 env.ASSETS，Host 策略（admin gate/catch/robots/noindex/https）
+// 因此仍能看见真实入口。
 export type AppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
 export const app = new Hono<AppEnv>();
 

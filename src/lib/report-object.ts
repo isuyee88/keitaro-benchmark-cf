@@ -37,6 +37,7 @@ import { loadRuntimeSettings } from "./runtime-settings";
 import { applyTrafficLossToRows, loadSourceTrafficLoss } from "./source-traffic-loss";
 import { isValidSince, sinceFromQuery } from "./time";
 import type { Env } from "../types";
+import { edgeCache } from "./edge-cache";
 import { CLICK_AE_DATASETS, clickAeDataset, type ClickAeDataset } from "./ae-dataset";
 
 const PAGE_SIZE = 2000;
@@ -237,7 +238,7 @@ async function cachedWorkbenchClicks<T>(
   fresh: boolean,
   load: () => Promise<T[]>,
 ): Promise<T[]> {
-  const kv = env.AE_STATS_CACHE;
+  const kv = edgeCache();
   if (fresh || !kv) return load();
   const key = await reportCacheKey("workbench-clicks", env.ENVIRONMENT, [name, window.since, window.until, campaignId]);
   try {

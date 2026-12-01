@@ -26,6 +26,8 @@ function makeDb(
   runResults: Array<{ meta: { changes: number } }>,
   firstRow: { conversion_type: string | null } | null = null,
   offerRow: Record<string, unknown> | null = null,
+  fallbackRow: Record<string, unknown> | null = null,
+  fallbackFails = false,
 ) {
   const calls: string[][] = [];
   let currentStatus: string | null = firstRow?.conversion_type ?? null;
@@ -50,9 +52,14 @@ function makeDb(
             },
             // #49：流转校验用 SELECT ... first()；SELECT 不计入 calls（不影响既有 INSERT 断言）。
             // #290：offer 结算策略行（SELECT ... FROM offers）按 fixture 返回，缺省 null（现行为）。
+            // #545：过期归因的 D1 兜底读（conversion_attribution）按 fixture 返回。
             first: async () => {
               if (sql.includes("SELECT conversion_type")) return firstRow;
               if (sql.includes("FROM offers")) return offerRow;
+              if (sql.includes("FROM conversion_attribution a")) {
+                if (fallbackFails) throw new Error("fallback read failure");
+                return fallbackRow;
+              }
               return null;
             },
           };
@@ -272,6 +279,34 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       {
         method: "POST",
         headers: { "x-postback-key": "wrong", "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      envOver(),
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("key 长度不同 → 401（常量时间比较不泄露长度差异为可解差异）", async () => {
+    // 前缀相同但长度不同：非安全 `!==` 会早退泄露；safeEqual 保持恒定。
+    const longKey = `postback-test-${"x".repeat(40)}`;
+    const res = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": longKey, "content-type": "application/json" },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      envOver(),
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("前缀相同余不同 → 401", async () => {
+    const res = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": `${POSTBACK_KEY.slice(0, -1)}z`, "content-type": "application/json" },
         body: JSON.stringify({ clickId: "x", conversionId: "y" }),
       },
       envOver(),
@@ -740,6 +775,138 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
   });
 });
 
+describe("#666 A2 每 Network 回传密钥", () => {
+  const NET_KEY = "npk_" + "a".repeat(64);
+  const digest = async (value: string) =>
+    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+
+  /** 在 makeDb 之上拦截 Network 密钥摘要查询与 offer→network 归属查询，其余 SQL 走原 mock。 */
+  async function envNet(
+    opts: { knownKey?: string | null; ownerNetworkId?: string | null; networkStatus?: string; mode?: string } = {},
+  ) {
+    const { knownKey = NET_KEY, ownerNetworkId = "7", networkStatus = "active", mode } = opts;
+    const knownHash = knownKey ? await digest(knownKey) : null;
+    const db = makeDb([
+      { meta: { changes: 1 } },
+      { meta: { changes: 0 } },
+      { meta: { changes: 1 } },
+      { meta: { changes: 1 } },
+    ]) as any;
+    const inner = db.prepare;
+    db.prepare = (sql: string) => {
+      if (sql.includes("FROM networks WHERE postback_key_hash")) {
+        return {
+          bind: (hash: string) => ({
+            first: async () => (hash === knownHash ? { id: 7, status: networkStatus } : null),
+          }),
+        };
+      }
+      if (sql.includes("SELECT network_id FROM offers")) {
+        return { bind: () => ({ first: async () => ({ network_id: ownerNetworkId }) }) };
+      }
+      return inner(sql);
+    };
+    return envOver({ DB: db, POSTBACK_GLOBAL_KEY_MODE: mode });
+  }
+
+  async function post(key: string | null, env: Record<string, unknown>, path = "/api/postback") {
+    const clickId = await ct3.sign({ ...makePayload(), offerId: "offer-1" }, SECRET);
+    return app.request(
+      path,
+      {
+        method: "POST",
+        headers: { ...(key ? { "x-postback-key": key } : {}), "content-type": "application/json" },
+        body: JSON.stringify({ clickId, conversionId: `net-${Math.random().toString(36).slice(2)}` }),
+      },
+      env,
+    );
+  }
+
+  const wrote = (env: Record<string, unknown>) =>
+    ((env.DB as any).__calls as string[][]).some((call) => call[0].includes("INSERT INTO conversions"));
+
+  it("Network 密钥 + 点击归属该 Network → 200 并入账", async () => {
+    const env = await envNet();
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(200);
+    expect(wrote(env)).toBe(true);
+  });
+
+  it("Network 密钥回传其他 Network 的点击 → 403 且不写 conversions", async () => {
+    const env = await envNet({ ownerNetworkId: "8" });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "postback key not authorized for this click" });
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("Network 密钥回传未归属任何 Network 的 offer → 403", async () => {
+    const env = await envNet({ ownerNetworkId: null });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(403);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("已吊销/未知的 npk_ 密钥 → 401（不回落到全局密钥放行）", async () => {
+    const env = await envNet({ knownKey: null });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(401);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("Network 已停用（status≠active）→ 密钥 401", async () => {
+    const env = await envNet({ networkStatus: "paused" });
+    const res = await post(NET_KEY, env);
+    expect(res.status).toBe(401);
+    expect(wrote(env)).toBe(false);
+  });
+
+  it("全局密钥 allow（默认）→ 200", async () => {
+    const env = await envNet();
+    expect((await post(POSTBACK_KEY, env)).status).toBe(200);
+  });
+
+  it("全局密钥 warn → 200 并告警计数", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = await envNet({ mode: "warn" });
+    expect((await post(POSTBACK_KEY, env)).status).toBe(200);
+    expect(warn).toHaveBeenCalledWith("[postback] global key used", { via: "header" });
+  });
+
+  it("全局密钥 deny → 401 且不写 conversions；Network 密钥不受影响", async () => {
+    const denied = await envNet({ mode: "deny" });
+    const res = await post(POSTBACK_KEY, denied);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ error: "global postback key disabled" });
+    expect(wrote(denied)).toBe(false);
+
+    const viaNetwork = await envNet({ mode: "deny" });
+    expect((await post(NET_KEY, viaNetwork)).status).toBe(200);
+  });
+
+  it("错误的全局密钥在任何模式下都是 401", async () => {
+    for (const mode of ["allow", "warn", "deny"]) {
+      const env = await envNet({ mode });
+      expect((await post("wrong", env)).status).toBe(401);
+    }
+  });
+
+  it("?key= 查询参数仍兼容但每次使用都告警（废弃计划第一阶段）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = await envNet();
+    const res = await post(null, env, `/api/postback?key=${NET_KEY}`);
+    expect(res.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith("[postback] deprecated query key used");
+  });
+
+  it("缺少密钥 → 401", async () => {
+    const env = await envNet();
+    expect((await post(null, env)).status).toBe(401);
+  });
+});
+
 describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () => {
   it("限流未触发 → 放行到鉴权（mock success:true）", async () => {
     const env = envOver();
@@ -881,11 +1048,11 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
+    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
     expect((env.DB as any).__calls).toEqual([]);
   });
 
-  it("rejects an expired attribution record without writing", async () => {
+  it("#545 rejects an expired attribution record as an explicit missing context without writing", async () => {
     const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
     const env = envOver({ CLICK_CONTEXT_DO: attributionDo({ status: "expired" }) });
     const res = await postBody(
@@ -893,6 +1060,74 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "attribution_context_expired" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("#545 attributes through the D1 fallback when the DO record expired but the click already converted", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        null,
+        {
+          campaignId: "d1-camp",
+          offerId: "d1-offer",
+          flowId: "d1-flow",
+          landingId: "d1-landing",
+          sourceId: "d1-source",
+          clickAt: new Date(Date.now() - 86_400_000).toISOString(), // 1 天前：窗口内
+        },
+      ),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-fallback", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      meta: { clickId, conversionId: "c-fallback", campaignId: "d1-camp", changes: 1 },
+    });
+    // 兜底读取确实发生（SELECT ... FROM conversion_attribution a ... 不计入 __calls，从落库断言成败）。
+    expect((env.DB as any).__calls.some((call: string[]) => call[0].includes("INSERT INTO conversions"))).toBe(true);
+  });
+
+  it("#545 rejects a D1-fallback click whose first conversion predates the configured window", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb([], null, null, {
+        campaignId: "d1-camp",
+        offerId: "d1-offer",
+        flowId: "",
+        landingId: "",
+        sourceId: "",
+        clickAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), // 8 天前：窗口外
+      }),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-window", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
+    expect((env.DB as any).__calls).toEqual([]);
+  });
+
+  it("#545 returns 503 when the D1 fallback read itself fails", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
+      DB: makeDb([], null, null, null, true),
+    });
+    const res = await postBody(
+      { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-outage", status: "sale" },
+      env,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: "attribution storage unavailable" });
     expect((env.DB as any).__calls).toEqual([]);
   });
 
@@ -990,5 +1225,136 @@ describe("short click reference resolution", () => {
     const res = await postBody({ clickId: token, conversionId: "c-legacy", status: "sale" }, envOver());
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ meta: { clickId: payload.clickId, conversionId: "c-legacy" } });
+  });
+});
+
+describe("#UnifiedClickId resolution ladder", () => {
+  // stable(10 hex) + "." + time(9 base36) + random(10 base36) = 30 字符。
+  const unifiedId = "a1b2c3d4e5.nh0r8kqlt0123456789";
+
+  it("attributes a unified id through the stored record (key = the id itself)", async () => {
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        {
+          status: "captured",
+          record: attributionRecord(unifiedId, { campaignId: "12", offerId: "34" }),
+        },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId: unifiedId, conversionId: "c-unified", status: "sale", payout: 10 }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { meta: { clickId: string } };
+    expect(body.meta.clickId).toBe(unifiedId);
+    expect(seen).toEqual([unifiedId]);
+  });
+
+  it("rejects a unified id with no stored record without writing", async () => {
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => ({ status: "pending" }), // 记录从未发出/未落盘
+        }),
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = postBody({ clickId: unifiedId, conversionId: "c-unified-miss", status: "sale" }, env);
+      await realSetTimeout(150);
+      await vi.advanceTimersByTimeAsync(ATTRIBUTION_LOOKUP_RECOVERY_MS + 500);
+      const res = await pending;
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: "attribution_pending_after_recovery" });
+      expect((env.DB as any).__calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves a raw 32-hex UUID (no dashes) to the canonical click UUID", async () => {
+    const uuid32 = "09753e5e73f9d182709c7d26c23c5692";
+    const canonical = "09753e5e-73f9-d182-709c-7d26c23c5692";
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        { status: "captured", record: attributionRecord(canonical, { campaignId: "12" }) },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId: uuid32, conversionId: "c-uuid32", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([canonical]);
+    expect((await res.json()) as { meta: { clickId: string } }).toMatchObject({ meta: { clickId: canonical } });
+  });
+
+  it("resolves a dashed UUID directly", async () => {
+    const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
+    const seen: string[] = [];
+    const env = envOver({
+      CLICK_CONTEXT_DO: attributionDo(
+        { status: "captured", record: attributionRecord(clickId, { campaignId: "12" }) },
+        seen,
+      ),
+    });
+    const res = await postBody({ clickId, conversionId: "c-uuid36", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([clickId]);
+  });
+
+  it("rejects a UUID with no stored record without writing", async () => {
+    const uuid32 = "09753e5e73f9d182709c7d26c23c5692";
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => ({ status: "pending" }),
+        }),
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = postBody({ clickId: uuid32, conversionId: "c-uuid-miss", status: "sale" }, env);
+      await realSetTimeout(150);
+      await vi.advanceTimersByTimeAsync(ATTRIBUTION_LOOKUP_RECOVERY_MS + 500);
+      const res = await pending;
+      expect(res.status).toBe(422);
+      expect((env.DB as any).__calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#572 recovers a pending unified-id lookup once the deferred write lands", async () => {
+    let reads = 0;
+    const env = envOver({
+      CLICK_CONTEXT_DO: {
+        idFromName: () => "attribution",
+        get: () => ({
+          putAttribution: async () => "captured",
+          getAttribution: async () => {
+            reads += 1;
+            if (reads < 3) return { status: "pending" };
+            return { status: "captured", record: attributionRecord(unifiedId, { campaignId: "12" }) };
+          },
+        }),
+      },
+    });
+    const res = await postBody({ clickId: unifiedId, conversionId: "c-unified-recovered", status: "sale" }, env);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      meta: { clickId: unifiedId, conversionId: "c-unified-recovered", changes: 1 },
+    });
+    expect(reads).toBe(3);
+  });
+
+  it("falls back to ct3 verification for anything that is not unified/crockford/uuid", async () => {
+    const env = envOver();
+    const res = await postBody({ clickId: "not-a-ct3-token", conversionId: "c-other", status: "sale" }, env);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
   });
 });
