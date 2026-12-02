@@ -15,3 +15,10 @@ worker-configuration.d.ts
 .claude/
 .github/
 .gstack/
+# 嵌套 git worktree（见 eslint.config.js 同一条说明）与本地抓取/会话临时产物：
+# 各自有自己的格式化门禁，不应被外层扫描重复覆盖。
+.agents/worktrees/
+.tmp-fetch/
+.tmp-esbuild/
+.playwright-cli/
+_issue*.json
