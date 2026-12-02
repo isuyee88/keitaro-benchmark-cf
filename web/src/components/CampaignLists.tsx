@@ -2,8 +2,10 @@
 // 结构化编辑黑/白名单规则，序列化为 JSON 写入 campaign 表单；
 // 前端预校验与后端同口径，存在错误时父组件禁用保存。
 import { useEffect, useRef, useState } from "react";
+import type { DataTableColumn } from "mantine-datatable";
 
 import { Icon } from "./icons";
+import TcDataTable from "./TcDataTable";
 import {
   LIST_IP_CLASS_VALUES,
   LIST_TYPES,
@@ -84,71 +86,82 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
           Add rule
         </button>
       </div>
-      {rows.length === 0 ? (
-        <p className="text-sm text-[var(--tc-text-muted)]">No rules.</p>
-      ) : (
-        <table className="tc-table" data-testid={`${key}-rules`}>
-          <thead>
-            <tr>
-              <th className="w-[180px]">Type</th>
-              <th>Value</th>
-              <th className="w-[70px]" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((rule, i) => {
-              const error = ruleError(rule);
-              return (
-                <tr key={i} data-testid={`${key}-row-${i}`}>
-                  <td>
-                    <select
-                      aria-label={`${label} rule ${i + 1} type`}
-                      className="tc-select w-full"
-                      value={rule.type}
-                      onChange={(e) => updateRule(key, rows, i, { type: e.target.value as ListRule["type"] })}
-                    >
-                      {LIST_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {rule.type === "ip_class" ? (
-                      <select
-                        aria-label={`${label} rule ${i + 1} value`}
-                        className="tc-select w-full"
-                        value={rule.value}
-                        onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
-                      >
-                        <option value="">Choose a class…</option>
-                        {LIST_IP_CLASS_VALUES.map((value) => (
-                          <option key={value} value={value}>
-                            {value}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        aria-label={`${label} rule ${i + 1} value`}
-                        className="tc-input w-full"
-                        placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
-                        value={rule.value}
-                        onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
-                      />
-                    )}
-                    {error && (
-                      <p
-                        role="alert"
-                        data-testid={`${key}-error-${i}`}
-                        className="mt-1 text-xs text-[var(--tc-danger)]"
-                      >
-                        {error}
-                      </p>
-                    )}
-                  </td>
-                  <td className="text-right">
+      <div data-testid={`${key}-rules`}>
+        <TcDataTable<ListRule & { __i: number }>
+          rows={rows.map((rule, i) => ({ ...rule, __i: i }))}
+          getKey={(rule) => String(rule.__i)}
+          emptyText="No rules."
+          columns={
+            [
+              {
+                accessor: "type",
+                title: "Type",
+                width: 180,
+                render: (rule, i) => (
+                  <select
+                    data-testid={`${key}-row-${i}`}
+                    aria-label={`${label} rule ${i + 1} type`}
+                    className="tc-select w-full"
+                    value={rule.type}
+                    onChange={(e) => updateRule(key, rows, i, { type: e.target.value as ListRule["type"] })}
+                  >
+                    {LIST_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                ),
+              },
+              {
+                accessor: "value",
+                title: "Value",
+                render: (rule, i) => {
+                  const error = ruleError(rule);
+                  return (
+                    <>
+                      {rule.type === "ip_class" ? (
+                        <select
+                          aria-label={`${label} rule ${i + 1} value`}
+                          className="tc-select w-full"
+                          value={rule.value}
+                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                        >
+                          <option value="">Choose a class…</option>
+                          {LIST_IP_CLASS_VALUES.map((value) => (
+                            <option key={value} value={value}>
+                              {value}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          aria-label={`${label} rule ${i + 1} value`}
+                          className="tc-input w-full"
+                          placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
+                          value={rule.value}
+                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                        />
+                      )}
+                      {error && (
+                        <p
+                          role="alert"
+                          data-testid={`${key}-error-${i}`}
+                          className="mt-1 text-xs text-[var(--tc-danger)]"
+                        >
+                          {error}
+                        </p>
+                      )}
+                    </>
+                  );
+                },
+              },
+              {
+                accessor: "__actions",
+                title: "",
+                width: 70,
+                render: (rule, i) => (
+                  <div className="text-right">
                     <button
                       type="button"
                       aria-label={`Remove ${label} rule ${i + 1}`}
@@ -162,13 +175,13 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                     >
                       <Icon name="close" width={16} height={16} />
                     </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
+                  </div>
+                ),
+              },
+            ] satisfies DataTableColumn<ListRule & { __i: number }>[]
+          }
+        />
+      </div>
     </section>
   );
 
