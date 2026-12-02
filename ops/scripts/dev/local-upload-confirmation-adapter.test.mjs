@@ -778,7 +778,10 @@ test("original and confirmation archive readers reject directory junctions inclu
     renameSync(path, moved);
     symlinkSync(moved, path, "junction");
     assert.throws(f.authority, /symlink_path/);
-    rmSync(path);
+    // 跨平台：此 symlink 以 "junction" 类型创建（Windows 概念），在 WSL/Linux 下
+    // rmSync(path) 无选项会把它当目录解析而 ERR_FS_EISDIR；recursive+force 对 symlink
+    // 用 lstat 语义直接 unlink，不会递归进 moved 真实目录，和第 40 行清理写法一致。
+    rmSync(path, { recursive: true, force: true });
     renameSync(moved, path);
   }
 });
