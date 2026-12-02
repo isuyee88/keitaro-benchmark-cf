@@ -1,7 +1,9 @@
 // CustomMetrics.tsx —— Settings → Custom metrics（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
+import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
+import TcDataTable from "../../components/TcDataTable";
 import { newId, type CustomMetric } from "../../lib/settings";
 import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../../../shared/custom-metrics";
 import { SettingsShell } from "./SettingsShell";
@@ -70,47 +72,46 @@ export default function CustomMetrics({
         Add new
       </button>
 
-      <div className="mt-3 border-y border-[var(--tc-border)]">
-        <table className="tc-table" data-testid="custom-metrics-table">
-          <thead>
-            <tr>
-              <th className="w-[80px]">ID</th>
-              <th>Name</th>
-              <th>Formula</th>
-              <th className="w-[120px]">Format</th>
-              <th className="w-[100px]">Decimals</th>
-              <th className="w-[130px]">Highlighting</th>
-              <th className="w-[60px]" aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 && (
-              <tr>
-                <td colSpan={7} className="text-center text-[var(--tc-text-muted)]">
-                  No data
-                </td>
-              </tr>
-            )}
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td>{item.id}</td>
-                <td>
+      <div className="mt-3" data-testid="custom-metrics-table">
+        <TcDataTable<CustomMetric>
+          rows={items}
+          getKey={(item) => item.id}
+          emptyText="No data"
+          columns={
+            [
+              { accessor: "id", title: "ID", width: 80 },
+              {
+                accessor: "name",
+                title: "Name",
+                render: (item) => (
                   <button type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
                   </button>
-                </td>
-                <td>{item.formula}</td>
-                <td>{item.format}</td>
-                <td>{item.decimals}</td>
-                {/* #48：规则摘要（neg=红/pos=绿）；空 = 无高亮。 */}
-                <td className="text-xs text-[var(--tc-muted)]">
-                  {item.highlighting.length === 0
-                    ? "—"
-                    : item.highlighting
-                        .map((r) => `${r.tone === "neg" ? "red" : "green"} ${r.op} ${r.threshold}`)
-                        .join("; ")}
-                </td>
-                <td>
+                ),
+              },
+              { accessor: "formula", title: "Formula" },
+              { accessor: "format", title: "Format", width: 120 },
+              { accessor: "decimals", title: "Decimals", width: 100 },
+              {
+                accessor: "highlighting",
+                title: "Highlighting",
+                width: 130,
+                // #48：规则摘要（neg=红/pos=绿）；空 = 无高亮。
+                render: (item) => (
+                  <span className="text-xs text-[var(--tc-muted)]">
+                    {item.highlighting.length === 0
+                      ? "—"
+                      : item.highlighting
+                          .map((r) => `${r.tone === "neg" ? "red" : "green"} ${r.op} ${r.threshold}`)
+                          .join("; ")}
+                  </span>
+                ),
+              },
+              {
+                accessor: "__actions",
+                title: "",
+                width: 60,
+                render: (item) => (
                   <button
                     type="button"
                     className="tc-link"
@@ -119,11 +120,11 @@ export default function CustomMetrics({
                   >
                     Delete
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                ),
+              },
+            ] satisfies DataTableColumn<CustomMetric>[]
+          }
+        />
       </div>
 
       {editing && (
