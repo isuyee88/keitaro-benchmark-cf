@@ -36,7 +36,17 @@ describe("shared Flow attachment API", () => {
     const attached = await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["1", "2"] });
     expect(attached.status).toBe(201);
     expect(await attached.json()).toEqual({ ok: true, attached: 2, skipped: 0 });
-    expect(put.mock.calls.map((callArgs) => callArgs[0]).sort()).toEqual(["flows:1", "flows:2"]);
+    expect(put.mock.calls.map(([key]) => key).sort()).toEqual([
+      "flows:1",
+      "flows:2",
+      "livecfg:v1:epoch:1",
+      "livecfg:v1:epoch:2",
+    ]);
+    const epochValues = put.mock.calls
+      .filter(([key]) => String(key).startsWith("livecfg:v1:epoch:"))
+      .map(([, value]) => value);
+    expect(epochValues).toHaveLength(2);
+    expect(epochValues.every((value) => typeof value === "string" && value.length > 0)).toBe(true);
 
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({
       ok: true,
