@@ -2,7 +2,9 @@
 // 仅 administrator 可 Create/Manage；member 只读列表（后端 403 会兜底）。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import type { DataTableColumn } from "mantine-datatable";
 
+import TcDataTable from "../components/TcDataTable";
 import { fetchMe } from "../lib/session";
 import {
   AUTH_OBJECTS,
@@ -10,6 +12,7 @@ import {
   createUser,
   fetchUsers,
   updateUser,
+  type EnvironmentAdmin,
   type PermissionMap,
   type User,
 } from "../lib/users";
@@ -18,6 +21,11 @@ type EditorState = { user: User | null } | null;
 
 const ROLE_LABEL: Record<User["role"], string> = { member: "Member", administrator: "Administrator" };
 const ACTION_KEYS = ["read", "write"] as const;
+
+/** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户。 */
+type TableRow =
+  | { kind: "environment-admin"; admin: EnvironmentAdmin }
+  | { kind: "user"; user: User };
 
 export default function Users() {
   const queryClient = useQueryClient();
@@ -34,6 +42,14 @@ export default function Users() {
     onSuccess: refresh,
     onError: (e) => setError((e as Error).message),
   });
+
+  const rows: TableRow[] = [];
+  if (users.data?.environmentAdmin) {
+    rows.push({ kind: "environment-admin", admin: users.data.environmentAdmin });
+  }
+  for (const user of users.data?.users ?? []) {
+    rows.push({ kind: "user", user });
+  }
 
   if (me.isLoading || users.isLoading) return <section data-testid="users-page">Loading…</section>;
   if (users.error) {
@@ -67,73 +83,80 @@ export default function Users() {
         </p>
       )}
 
-      <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
-        <table className="tc-table" data-testid="users-table">
-          <thead>
-            <tr>
-              <th>Username</th>
-              <th>Role</th>
-              <th>Access</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.data?.environmentAdmin && (
-              <tr data-testid="users-environment-admin">
-                <td>{users.data.environmentAdmin.username}</td>
-                <td>{ROLE_LABEL.administrator}</td>
-                <td className="text-xs text-[var(--tc-muted)]">All objects (read/write)</td>
-                <td className="text-xs text-[var(--tc-muted)]">
-                  Environment account. Create an administrator to manage it here.
-                </td>
-              </tr>
-            )}
-            {users.data && users.data.users.length === 0 && !users.data.environmentAdmin && (
-              <tr data-testid="users-empty">
-                <td colSpan={4} className="text-center text-[var(--tc-muted)]">
-                  No data
-                </td>
-              </tr>
-            )}
-            {users.data?.users.map((user) => (
-              <tr key={user.id}>
-                <td className="text-[var(--tc-link)]">{user.username}</td>
-                <td>{ROLE_LABEL[user.role]}</td>
-                <td className="text-xs text-[var(--tc-muted)]">
-                  {user.role === "administrator"
-                    ? "All objects (read/write)"
-                    : `${
-                        Object.entries(user.permissions ?? {})
-                          .map(([obj, actions]) => `${label(obj)}:${actions.join("/")}`)
-                          .join(", ") || "—"
-                      }`}
-                </td>
-                <td>
-                  {isAdmin && (
+      <div
+        className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]"
+        data-testid="users-table"
+      >
+        <TcDataTable<TableRow>
+          rows={rows}
+          getKey={(row) => (row.kind === "environment-admin" ? "environment-admin" : String(row.user.id))}
+          emptyText="No data"
+          columns={
+            [
+              {
+                accessor: "username",
+                title: "Username",
+                render: (row) =>
+                  row.kind === "environment-admin" ? (
+                    row.admin.username
+                  ) : (
+                    <span className="text-[var(--tc-link)]">{row.user.username}</span>
+                  ),
+              },
+              {
+                accessor: "role",
+                title: "Role",
+                render: (row) => ROLE_LABEL[row.kind === "environment-admin" ? row.admin.role : row.user.role],
+              },
+              {
+                accessor: "access",
+                title: "Access",
+                render: (row) => {
+                  const isAdmin =
+                    row.kind === "environment-admin" || row.user.role === "administrator";
+                  return (
+                    <span className="text-xs text-[var(--tc-muted)]">
+                      {isAdmin
+                        ? "All objects (read/write)"
+                        : `${Object.entries(row.user.permissions ?? {})
+                            .map(([obj, actions]) => `${label(obj)}:${actions.join("/")}`)
+                            .join(", ") || "—"}`}
+                    </span>
+                  );
+                },
+              },
+              {
+                accessor: "__actions",
+                title: "Actions",
+                render: (row) =>
+                  row.kind === "environment-admin" ? (
+                    <span className="text-xs text-[var(--tc-muted)]">
+                      Environment account. Create an administrator to manage it here.
+                    </span>
+                  ) : isAdmin ? (
                     <div className="flex gap-2">
-                      <button type="button" className="tc-link" onClick={() => setEditor({ user })}>
+                      <button type="button" className="tc-link" onClick={() => setEditor({ user: row.user })}>
                         Edit
                       </button>
-                      {user.role !== "administrator" && (
+                      {row.user.role !== "administrator" && (
                         <button
                           type="button"
                           className="tc-link text-[var(--tc-neg)]"
                           onClick={() => {
                             if (archive.isPending) return;
                             setError(null);
-                            archive.mutate(user.id);
+                            archive.mutate(row.user.id);
                           }}
                         >
                           {archive.isPending ? "…" : "Archive"}
                         </button>
                       )}
                     </div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  ) : null,
+              },
+            ] satisfies DataTableColumn<TableRow>[]
+          }
+        />
       </div>
 
       {editor && (
