@@ -1,6 +1,8 @@
 // GeoDbs.tsx —— Settings → Geo & IP DBs：数据库目录/状态（GET /api/admin/ip-dbs）+ 自动更新设置（PUT ip_dbs）。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Table } from "@mantine/core";
+import type { DataTableColumn } from "mantine-datatable";
 
 import {
   IP_DB_SOURCES,
@@ -9,6 +11,7 @@ import {
   type IpDbSourceSetting,
 } from "../../../../shared/ip-db-sources";
 import type { IpProxyClass, IpReputationSettings } from "../../../../shared/ip-reputation";
+import TcDataTable from "../../components/TcDataTable";
 import { formatBytes } from "../../lib/exports";
 import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry, type IpDbState } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
@@ -62,6 +65,22 @@ const CLOUDFLARE_ROWS = [
     updated: "—",
   },
 ];
+
+/** Unified row for the TcDataTable —— merges the static Cloudflare capability rows with the live catalog entries. */
+type GeoDbRow = {
+  key: string;
+  /** Present only on live catalog rows (drives the per-row testid and the Update action). */
+  entryId?: string;
+  name: string;
+  attribution?: string;
+  statusText: string;
+  statusClass: string;
+  typeText: string;
+  updated: string;
+  sizeText: string;
+  recordsText: string;
+  recordsNote?: string;
+};
 
 function neverState(sourceId: string): IpDbState {
   return {
@@ -173,6 +192,38 @@ export default function GeoDbs({
 
   const anyEnabled = catalog.some((e) => e.enabled);
 
+  const rows: GeoDbRow[] = [
+    ...CLOUDFLARE_ROWS.map((r) => ({
+      key: `cf-${r.name}`,
+      name: r.name,
+      attribution: undefined,
+      statusText: r.status,
+      statusClass: r.statusClass,
+      typeText: r.type,
+      updated: r.updated,
+      sizeText: "—",
+      recordsText: "—",
+      recordsNote: undefined,
+    })),
+    ...catalog.map((entry) => {
+      const status = statusOf(entry, now);
+      const st = entry.state;
+      return {
+        key: entry.id,
+        entryId: entry.id,
+        name: entry.name,
+        attribution: entry.attribution,
+        statusText: STATUS_LABEL[status],
+        statusClass: STATUS_CLASS[status],
+        typeText: KIND_LABEL[entry.kind],
+        updated: formatUpdated(st.lastSuccessAt),
+        sizeText: typeof st.bytes === "number" ? formatBytes(st.bytes) : "—",
+        recordsText: typeof st.records === "number" ? st.records.toLocaleString() : "—",
+        recordsNote: st.error?.startsWith("count:") ? "record count unavailable" : undefined,
+      };
+    }),
+  ];
+
   const setSource = (id: string, patch: Partial<IpDbSourceSetting>) =>
     setDraft((d) => ({ ...d, sources: { ...d.sources, [id]: { ...d.sources[id], ...patch } } }));
 
@@ -246,64 +297,78 @@ export default function GeoDbs({
           )}
 
           <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
-            <table className="tc-table" data-testid="geo-dbs-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th className="w-[130px]">Status</th>
-                  <th className="w-[150px]">Type</th>
-                  <th className="w-[170px]">Updated</th>
-                  <th className="w-[90px]">Size</th>
-                  <th className="w-[100px]">Records</th>
-                  <th className="w-[120px]">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {CLOUDFLARE_ROWS.map((r) => (
-                  <tr key={r.name}>
-                    <td>{r.name}</td>
-                    <td className={r.statusClass}>{r.status}</td>
-                    <td>{r.type}</td>
-                    <td>{r.updated}</td>
-                    <td>—</td>
-                    <td>—</td>
-                    <td />
-                  </tr>
-                ))}
-                {catalog.map((entry) => {
-                  const status = statusOf(entry, now);
-                  const st = entry.state;
-                  return (
-                    <tr key={entry.id} data-testid={`ipdb-row-${entry.id}`}>
-                      <td>
-                        <div>{entry.name}</div>
-                        <div className="text-xs text-[var(--tc-text-muted)]">{entry.attribution}</div>
-                      </td>
-                      <td className={STATUS_CLASS[status]}>{STATUS_LABEL[status]}</td>
-                      <td>{KIND_LABEL[entry.kind]}</td>
-                      <td>{formatUpdated(st.lastSuccessAt)}</td>
-                      <td>{typeof st.bytes === "number" ? formatBytes(st.bytes) : "—"}</td>
-                      <td>
-                        {typeof st.records === "number" ? st.records.toLocaleString() : "—"}
-                        {st.error?.startsWith("count:") ? (
-                          <div className="text-xs text-[var(--tc-text-muted)]">record count unavailable</div>
-                        ) : null}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="tc-btn"
-                          onClick={() => update.mutate([entry.id])}
-                          disabled={update.isPending}
-                        >
-                          {pendingId === entry.id ? "Updating…" : "Update"}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div data-testid="geo-dbs-table">
+              <TcDataTable<GeoDbRow>
+                rows={rows}
+                getKey={(row) => row.key}
+                emptyText="No sources"
+                columns={
+                  [
+                    {
+                      accessor: "name",
+                      title: "Name",
+                      render: (row) => (
+                        <div>
+                          <div>{row.name}</div>
+                          {row.attribution ? (
+                            <div className="text-xs text-[var(--tc-text-muted)]">{row.attribution}</div>
+                          ) : null}
+                        </div>
+                      ),
+                    },
+                    {
+                      accessor: "status",
+                      title: "Status",
+                      width: 130,
+                      render: (row) => <span className={row.statusClass}>{row.statusText}</span>,
+                    },
+                    { accessor: "type", title: "Type", width: 150, render: (row) => row.typeText },
+                    { accessor: "updated", title: "Updated", width: 170, render: (row) => row.updated },
+                    { accessor: "size", title: "Size", width: 90, render: (row) => row.sizeText },
+                    {
+                      accessor: "records",
+                      title: "Records",
+                      width: 100,
+                      render: (row) => (
+                        <>
+                          {row.recordsText}
+                          {row.recordsNote ? (
+                            <div className="text-xs text-[var(--tc-text-muted)]">{row.recordsNote}</div>
+                          ) : null}
+                        </>
+                      ),
+                    },
+                    {
+                      accessor: "actions",
+                      title: "Actions",
+                      width: 120,
+                      render: (row) => {
+                        const id = row.entryId;
+                        if (!id) return null;
+                        return (
+                          <button
+                            type="button"
+                            className="tc-btn"
+                            onClick={() => update.mutate([id])}
+                            disabled={update.isPending}
+                          >
+                            {pendingId === id ? "Updating…" : "Update"}
+                          </button>
+                        );
+                      },
+                    },
+                  ] satisfies DataTableColumn<GeoDbRow>[]
+                }
+                rowFactory={({ record, children, rowProps }) => (
+                  <Table.Tr
+                    {...rowProps}
+                    {...(record.entryId ? { "data-testid": `ipdb-row-${record.entryId}` } : {})}
+                  >
+                    {children}
+                  </Table.Tr>
+                )}
+              />
+            </div>
           </div>
         </>
       ) : (

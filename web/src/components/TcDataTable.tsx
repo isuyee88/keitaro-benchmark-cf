@@ -1,5 +1,5 @@
 import React from "react";
-import { DataTable, type DataTableColumn } from "mantine-datatable";
+import { DataTable, type DataTableColumn, type DataTableProps } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
@@ -14,6 +14,8 @@ interface TcDataTableProps<T> {
   maxHeight?: string | number;
   /** Pin the first column (e.g. a frozen name column); defaults false like the native variants. */
   pinFirst?: boolean;
+  /** Optional custom <tr> renderer (e.g. to add per-row data-testid); forwarded to DataTable. */
+  rowFactory?: DataTableProps<T>["rowFactory"];
 }
 
 /**
@@ -31,6 +33,7 @@ export default function TcDataTable<T>({
   emptyText,
   maxHeight,
   pinFirst = false,
+  rowFactory,
 }: TcDataTableProps<T>) {
   return (
     <div data-testid={testId} className="tc-datatable">
@@ -48,6 +51,7 @@ export default function TcDataTable<T>({
         noRecordsText={emptyText}
         {...(maxHeight ? { maxHeight } : {})}
         pinFirstColumn={pinFirst}
+        rowFactory={rowFactory}
       />
     </div>
   );
