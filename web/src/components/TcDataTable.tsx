@@ -11,6 +11,12 @@ interface TcDataTableProps<T> {
   testId?: string;
   fetching?: boolean;
   emptyText: string;
+  /**
+   * Optional node replacing the default empty-state box. Pages whose e2e relies on a real table
+   * `cell` role (or who must suppress the empty render on error/loading) can pass their own empty
+   * content; the default keeps the shared centred-text box.
+   */
+  emptyState?: React.ReactNode;
   maxHeight?: string | number;
   /** Pin the first column (e.g. a frozen name column); defaults false like the native variants. */
   pinFirst?: boolean;
@@ -29,6 +35,7 @@ export default function TcDataTable<T>({
   testId,
   fetching = false,
   emptyText,
+  emptyState,
   maxHeight,
   pinFirst = false,
 }: TcDataTableProps<T>) {
@@ -44,7 +51,7 @@ export default function TcDataTable<T>({
         horizontalSpacing="md"
         loaderType="dots"
         fetching={fetching}
-        emptyState={<div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
+        emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
         {...(maxHeight ? { maxHeight } : {})}
         pinFirstColumn={pinFirst}
