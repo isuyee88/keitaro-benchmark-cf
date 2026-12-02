@@ -114,10 +114,7 @@ export default function TcDataTable<T>({
   const sortedRows = useMemo(() => sortRows<T>(rows, sortStatus), [rows, sortStatus]);
 
   const sortableColumns = useMemo(
-    () =>
-      columns.map((col) =>
-        col.sortable === false || col.accessor == null ? col : { ...col, sortable: true },
-      ),
+    () => columns.map((col) => (col.sortable === false || col.accessor == null ? col : { ...col, sortable: true })),
     [columns],
   );
 
@@ -129,9 +126,7 @@ export default function TcDataTable<T>({
   // ourselves in `handleSort` (asc -> desc -> none) and let the header click through every state, so
   // onSortStatusChange is always provided. The "none" state simply means we pass no sortStatus.
   const sortProps =
-    sortStatus !== null
-      ? { sortStatus, onSortStatusChange: handleSort }
-      : { onSortStatusChange: handleSort };
+    sortStatus !== null ? { sortStatus, onSortStatusChange: handleSort } : { onSortStatusChange: handleSort };
 
   return (
     <div data-testid={testId} className="tc-datatable">
@@ -146,9 +141,7 @@ export default function TcDataTable<T>({
           horizontalSpacing="md"
           loaderType="dots"
           fetching={fetching}
-          emptyState={
-            emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>
-          }
+          emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
           noRecordsText={emptyText}
           {...(maxHeight ? { maxHeight } : {})}
           pinFirstColumn={pinFirst}

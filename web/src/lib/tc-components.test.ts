@@ -108,14 +108,17 @@ describe("TcDataTable (#676 primitive)", () => {
 
   const renderTable = (rows: unknown, props: Record<string, unknown> = {}) =>
     withTheme(
-      createElement(TcDataTable as never, {
-        rows,
-        columns,
-        getKey: (r: { id: string }) => r.id,
-        emptyText: "No data",
-        testId: "tc-demo",
-        ...props,
-      } as never),
+      createElement(
+        TcDataTable as never,
+        {
+          rows,
+          columns,
+          getKey: (r: { id: string }) => r.id,
+          emptyText: "No data",
+          testId: "tc-demo",
+          ...props,
+        } as never,
+      ),
     );
 
   it("renders rows and the column headers", () => {

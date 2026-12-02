@@ -187,7 +187,11 @@ export default function S2SLogs() {
             <TcDataTable<S2SLogRow>
               rows={data.rows}
               getKey={(row) => String(row.id)}
-              emptyText={view === "queue" ? "No delivery tasks match these filters." : "No delivery attempts match these filters."}
+              emptyText={
+                view === "queue"
+                  ? "No delivery tasks match these filters."
+                  : "No delivery attempts match these filters."
+              }
               columns={
                 [
                   { accessor: "id", title: "ID" },

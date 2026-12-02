@@ -23,9 +23,7 @@ const ROLE_LABEL: Record<User["role"], string> = { member: "Member", administrat
 const ACTION_KEYS = ["read", "write"] as const;
 
 /** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户。 */
-type TableRow =
-  | { kind: "environment-admin"; admin: EnvironmentAdmin }
-  | { kind: "user"; user: User };
+type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind: "user"; user: User };
 
 export default function Users() {
   const queryClient = useQueryClient();
@@ -83,10 +81,7 @@ export default function Users() {
         </p>
       )}
 
-      <div
-        className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]"
-        data-testid="users-table"
-      >
+      <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="users-table">
         <TcDataTable<TableRow>
           rows={rows}
           getKey={(row) => (row.kind === "environment-admin" ? "environment-admin" : String(row.user.id))}
@@ -112,15 +107,16 @@ export default function Users() {
                 accessor: "access",
                 title: "Access",
                 render: (row) => {
-                  const isAdmin =
-                    row.kind === "environment-admin" || row.user.role === "administrator";
+                  const isAdmin = row.kind === "environment-admin" || row.user.role === "administrator";
                   return (
                     <span className="text-xs text-[var(--tc-muted)]">
                       {isAdmin
                         ? "All objects (read/write)"
-                        : `${Object.entries(row.user.permissions ?? {})
-                            .map(([obj, actions]) => `${label(obj)}:${actions.join("/")}`)
-                            .join(", ") || "—"}`}
+                        : `${
+                            Object.entries(row.user.permissions ?? {})
+                              .map(([obj, actions]) => `${label(obj)}:${actions.join("/")}`)
+                              .join(", ") || "—"
+                          }`}
                     </span>
                   );
                 },

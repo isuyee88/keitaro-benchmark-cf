@@ -11,7 +11,7 @@ describe("MANTINE_THEME (#676 theme defaultProps)", () => {
 
   it("pins Anchor, Badge, Modal, Pagination, Tooltip and Table defaultProps", () => {
     const comps = MANTINE_THEME.components ?? {};
-    const get = <C,>(key: string): C => comps[key as never] as C;
+    const get = <C>(key: string): C => comps[key as never] as C;
     expect(get<{ defaultProps?: { underline?: string } }>("Anchor")?.defaultProps?.underline).toBe("hover");
     expect(get<{ defaultProps?: { radius?: string } }>("Badge")?.defaultProps?.radius).toBe("sm");
     expect(get<{ defaultProps?: { centered?: boolean } }>("Modal")?.defaultProps?.centered).toBe(true);
