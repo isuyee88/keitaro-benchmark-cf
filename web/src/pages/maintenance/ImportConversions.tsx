@@ -22,6 +22,7 @@ import {
   summarizeRun,
   toImportRows,
   validateRows,
+  type ImportInput,
   type ImportMapping,
   type ImportResult,
   type ImportRunState,
@@ -391,24 +392,20 @@ export default function ImportConversions() {
           )}
 
           <div className="mb-4 overflow-x-auto" data-testid="import-preview">
-            <table className="tc-table">
-              <thead>
-                <tr>
-                  {IMPORT_FIELDS.map((f) => (
-                    <th key={f.key}>{f.label}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, 5).map((r, i) => (
-                  <tr key={i}>
-                    {IMPORT_FIELDS.map((f) => (
-                      <td key={f.key}>{r[f.key] || "—"}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TcDataTable<ImportInput & { __i: number }>
+              rows={rows.slice(0, 5).map((r, i) => ({ ...r, __i: i }))}
+              getKey={(r) => String(r.__i)}
+              emptyText="No rows to preview."
+              columns={
+                [
+                  ...IMPORT_FIELDS.map((f) => ({
+                    accessor: f.key,
+                    title: f.label,
+                    render: (r: ImportInput & { __i: number }) => <>{r[f.key] || "—"}</>,
+                  })),
+                ] satisfies DataTableColumn<ImportInput & { __i: number }>[]
+              }
+            />
           </div>
 
           <div className="mb-4 flex items-center gap-3">
