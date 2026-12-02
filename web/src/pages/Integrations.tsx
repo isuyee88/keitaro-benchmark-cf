@@ -71,9 +71,9 @@ const CARDS: Card[] = [
     slug: "tiktok",
     name: "TikTok",
     tiles: ["T"],
-    // #549 A10：浅色保留品牌黑 #111111；深色/高对比深色改用主题反白文字
-    //（#111111 在 #2a2a2e/#141416 上仅 ≈1.3:1 / 1.0:1，远低于大字 3:1）。
-    tone: "text-[#111111] dark:text-[var(--tc-text-invert)]",
+    // #549 A10：浅色/深色/高对比深色统一用语义令牌（替代硬编码 #111111，在
+    // #2a2a2e/#141416 上仅 ≈1.3:1 / 1.0:1，远低于大字 3:1 要求）。
+    tone: "text-[var(--tc-text-strong)]",
     description: "Sending conversions to TikTok via TikTok Events API",
   },
   {

@@ -1,7 +1,7 @@
 // EntityEditor.tsx —— M6.3 对象编辑器。
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FocusEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
 import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -205,8 +205,28 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
   },
 };
 
-/** 结构化多行字段（[{name,value}] JSON）的标签。 */
-const ROW_FIELDS: Partial<Record<EntityName, Record<string, { label: string; urlValues?: boolean }>>> = {
+/** 常用点击态宏（点击时展开的占位符）：Offer 参数 / 源参数的值输入框下方一键追加。
+ * 运行时替换见 src/lib/click-url.ts（{subid}/{click_id}）与 src/lib/network-offer-parameters.ts（token 载荷宏）。
+ * 必须先于 ROW_FIELDS 声明：ROW_FIELDS 是顶层 const 初始化时就引用本常量（TDZ）。 */
+const CLICK_MACROS = [
+  "{click_id}",
+  "{subid}",
+  "{sub_id_1}",
+  "{sub_id_2}",
+  "{sub_id_3}",
+  "{external_id}",
+  "{source}",
+  "{keyword}",
+  "{cost}",
+  "{currency}",
+  "{creative_id}",
+  "{ad_campaign_id}",
+];
+
+/** 结构化多行字段（[{name,value}] JSON）的标签；macros 提供行值输入框下方的常用宏快捷追加（网络 Offer parameters / 源 Parameters）。 */
+const ROW_FIELDS: Partial<
+  Record<EntityName, Record<string, { label: string; urlValues?: boolean; macros?: string[] }>>
+> = {
   campaigns: {
     parameters: { label: "Parameter" },
     s2s_postbacks: { label: "S2S postback", urlValues: true },
@@ -216,10 +236,10 @@ const ROW_FIELDS: Partial<Record<EntityName, Record<string, { label: string; url
     // country 由 CountryJsonField 承载（上述分支在 formBody 内显式拦截）。
   },
   sources: {
-    api_config: { label: "Parameter" },
+    api_config: { label: "Parameter", macros: CLICK_MACROS },
   },
   networks: {
-    offer_parameters: { label: "Offer parameter" },
+    offer_parameters: { label: "Offer parameter", macros: CLICK_MACROS },
   },
 };
 
@@ -654,26 +674,56 @@ function RowsEditor({
   urlValues,
   value,
   onChange,
+  macros,
 }: {
   label: string;
   urlValues?: boolean;
   value: string;
   onChange: (next: string) => void;
+  /** 常用宏标记（如 {click_id}）：下方一键追加到“最近编辑”行的 value；无行时新建一行。 */
+  macros?: string[];
 }) {
   // 本地保留空行，避免“点 Add 后尚未命名就被序列化过滤掉”。
   const [rows, setRows] = useState<RowEntry[]>(() => parseRows(value));
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [prevValue, setPrevValue] = useState(value);
+  // 记录最近聚焦的 value 输入行：宏点击追加到该行，避免总是塞进最后一行。
+  const [activeIdx, setActiveIdx] = useState<number>(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
   if (prevValue !== value) {
     setPrevValue(value);
     setRows(parseRows(value));
   }
+  // 焦点真正离开整个编辑器才重置目标行；宏 chip / Add / Remove 都在容器内，
+  // 点击时不触发重置（blur-before-click 时序下 onBlur 直接重置会让宏恒追加末行）。
+  // relatedTarget 为 null（如 Safari 点击 button 不收焦）按"未知"保留目标行，避免误重置。
+  const keepRowFocus = (e: FocusEvent<HTMLDivElement>) => {
+    if (e.relatedTarget && !containerRef.current?.contains(e.relatedTarget as Node)) setActiveIdx(-1);
+  };
   const commit = (next: RowEntry[]) => {
     setRows(next);
     onChange(rowsToJson(next));
   };
+  const appendMacro = (token: string) => {
+    const target = activeIdx >= 0 && activeIdx < rows.length ? activeIdx : rows.length - 1;
+    if (target < 0) {
+      const first = [{ name: "", value: token }];
+      setRows(first);
+      setActiveIdx(0);
+      onChange(rowsToJson(first));
+      return;
+    }
+    const next = rows.map((r, i) => (i === target ? { ...r, value: r.value + token } : r));
+    setRows(next);
+    onChange(rowsToJson(next));
+  };
   return (
-    <div className="space-y-2" data-testid={`rows-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+    <div
+      ref={containerRef}
+      onBlur={keepRowFocus}
+      className="space-y-2"
+      data-testid={`rows-${label.toLowerCase().replace(/\s+/g, "-")}`}
+    >
       {rows.map((row, idx) => (
         <div key={idx} className="flex items-center gap-2">
           <input
@@ -688,6 +738,7 @@ function RowsEditor({
             className="tc-input min-w-0 flex-1"
             placeholder={urlValues ? "https://…" : "value"}
             value={row.value}
+            onFocus={() => setActiveIdx(idx)}
             onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
           />
           <button
@@ -708,6 +759,25 @@ function RowsEditor({
       >
         Add row
       </button>
+      {macros && macros.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          data-testid={`macros-${label.toLowerCase().replace(/\s+/g, "-")}`}
+        >
+          <span className="text-xs text-[var(--tc-muted)]">Macros:</span>
+          {macros.map((token) => (
+            <button
+              key={token}
+              type="button"
+              className="rounded border border-[var(--tc-border)] px-1.5 py-0.5 font-mono text-xs text-[var(--tc-text)] hover:bg-[var(--tc-hover)]"
+              aria-label={`Append macro ${token}`}
+              onClick={() => appendMacro(token)}
+            >
+              {token}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -2166,6 +2236,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <RowsEditor
                 label={rowField.label}
                 urlValues={rowField.urlValues}
+                macros={rowField.macros}
                 value={String(form[key] ?? "")}
                 onChange={(next) => setForm((s) => ({ ...s, [key]: next }))}
               />

@@ -1,0 +1,165 @@
+- generic [ref=f1e4]:
+  - banner [ref=f1e5]:
+    - button "切换侧栏" [expanded] [ref=f1e6]
+    - link "Traffic Console" [ref=f1e9] [cursor=pointer]:
+      - /url: /
+    - search [ref=f1e12]:
+      - textbox "全局搜索" [ref=f1e13]:
+        - /placeholder: 搜索
+    - generic [ref=f1e14]:
+      - button "Switch to English" [ref=f1e15]
+      - button "切换主题（当前浅色，跟随系统）" [ref=f1e19]
+      - button "帮助" [ref=f1e24]
+      - button "通知" [ref=f1e30]
+      - button "账户" [ref=f1e34]
+  - complementary "主导航" [ref=f1e38]:
+    - navigation [ref=f1e39]:
+      - list [ref=f1e40]:
+        - listitem [ref=f1e41]:
+          - link "仪表盘" [ref=f1e42] [cursor=pointer]:
+            - /url: /
+        - listitem [ref=f1e49]:
+          - link "广告活动" [ref=f1e50] [cursor=pointer]:
+            - /url: /campaigns
+        - listitem [ref=f1e56]:
+          - link "落地页" [ref=f1e57] [cursor=pointer]:
+            - /url: /landings
+        - listitem [ref=f1e62]:
+          - link "联盟平台" [ref=f1e63] [cursor=pointer]:
+            - /url: /networks
+        - listitem [ref=f1e70]:
+          - link "推广产品" [ref=f1e71] [cursor=pointer]:
+            - /url: /offers
+        - listitem [ref=f1e76]:
+          - link "流量来源" [ref=f1e77] [cursor=pointer]:
+            - /url: /sources
+        - listitem [ref=f1e84]:
+          - button "报表" [ref=f1e85]
+        - listitem [ref=f1e91]:
+          - link "趋势" [ref=f1e92] [cursor=pointer]:
+            - /url: /trends
+        - listitem [ref=f1e97]:
+          - link "域名" [ref=f1e98] [cursor=pointer]:
+            - /url: /domains
+        - listitem [ref=f1e103]:
+          - link "用户" [ref=f1e104] [cursor=pointer]:
+            - /url: /users
+        - listitem [ref=f1e109]:
+          - button "设置" [ref=f1e110]
+        - listitem [ref=f1e117]:
+          - button "维护" [expanded] [ref=f1e118]
+          - list [ref=f1e196]:
+            - listitem [ref=f1e197]:
+              - link "地理配置" [ref=f1e198] [cursor=pointer]:
+                - /url: /maintenance/geo-profiles
+            - listitem [ref=f1e199]:
+              - button "状态" [ref=f1e200]
+            - listitem [ref=f1e201]:
+              - link "日志" [ref=f1e202] [cursor=pointer]:
+                - /url: /maintenance/logs
+            - listitem [ref=f1e203]:
+              - link "归档" [ref=f1e204] [cursor=pointer]:
+                - /url: /maintenance/archive
+            - listitem [ref=f1e205]:
+              - link "导入转化" [ref=f1e206] [cursor=pointer]:
+                - /url: /maintenance/import
+            - listitem [ref=f1e207]:
+              - button "模拟流量" [ref=f1e208]
+            - listitem [ref=f1e209]:
+              - button "删除统计数据" [ref=f1e210]
+        - listitem [ref=f1e124]:
+          - link "集成" [ref=f1e125] [cursor=pointer]:
+            - /url: /integrations
+  - main [ref=f1e132]:
+    - generic [ref=f1e133]:
+      - generic [ref=f1e134]:
+        - heading "Dashboard" [level=1] [ref=f1e135]
+        - generic [ref=f1e136]:
+          - combobox "Campaigns" [ref=f1e137]:
+            - option "Campaigns" [selected]
+          - button "时间范围" [ref=f1e139]:
+            - generic [ref=f1e140]: Today
+          - combobox "对比区间" [ref=f1e143]:
+            - option "不对比" [selected]
+            - option "上一周期"
+            - option "自定义…"
+          - button "刷新" [ref=f1e144] [cursor=pointer]
+          - button "仪表盘设置" [ref=f1e148] [cursor=pointer]
+      - alert [ref=f1e152]: "Campaign list failed: Cannot read properties of null (reading 'rows')"
+      - generic [ref=f1e156]:
+        - article [ref=f1e157]:
+          - generic [ref=f1e158]: Clicks
+          - generic [ref=f1e159]: "0"
+        - article [ref=f1e160]:
+          - generic [ref=f1e161]: UC (campaign)
+          - generic [ref=f1e162]: "0"
+        - article [ref=f1e163]:
+          - generic [ref=f1e164]: Conv.
+          - generic [ref=f1e165]: "0"
+        - article [ref=f1e166]:
+          - generic [ref=f1e167]: Cost
+          - generic [ref=f1e168]: $0.0000
+        - article [ref=f1e169]:
+          - generic [ref=f1e170]: Revenue (confirmed)
+          - generic [ref=f1e171]: $0.00
+        - article [ref=f1e172]:
+          - generic [ref=f1e173]: Profit/Loss (confirmed)
+          - generic [ref=f1e174]: $0.00
+        - article [ref=f1e175]:
+          - generic [ref=f1e176]: ROI (confirmed)
+          - generic [ref=f1e177]: 0.00%
+      - alert [ref=f1e179]: "Chart failed: Cannot read properties of null (reading 'conversion_metrics_available')"
+      - generic [ref=f1e180]:
+        - generic [ref=f1e181]:
+          - heading "Campaign" [level=2] [ref=f1e182]
+          - alert [ref=f1e183]: "Campaign failed: Cannot read properties of null (reading 'rows')"
+        - generic [ref=f1e184]:
+          - heading "Landing page" [level=2] [ref=f1e185]
+          - alert [ref=f1e186]: "Landing page failed: Cannot read properties of null (reading 'rows')"
+        - generic [ref=f1e187]:
+          - heading "Offer" [level=2] [ref=f1e188]
+          - alert [ref=f1e189]: "Offer failed: Cannot read properties of null (reading 'rows')"
+        - generic [ref=f1e190]:
+          - heading "Source" [level=2] [ref=f1e191]
+          - alert [ref=f1e192]: "Source failed: Cannot read properties of null (reading 'rows')"
+      - generic [ref=f1e193]:
+        - heading "Recent Clicks" [level=2] [ref=f1e194]
+        - alert [ref=f1e195]: "Recent clicks failed: Cannot read properties of null (reading 'rows')"
+  - dialog "Simulate traffic" [ref=f1e212]:
+    - banner [ref=f1e213]:
+      - heading "Simulate traffic" [level=2] [ref=f1e214]
+      - generic [ref=f1e215]:
+        - generic [ref=f1e216]: Documentation
+        - button "关闭" [active] [ref=f1e217]
+    - generic [ref=f1e220]:
+      - paragraph [ref=f1e221]: "Runs the real click decision for the given visitor IP and User-Agent. Dry run: nothing is written to statistics, uniqueness or Flow caps."
+      - generic [ref=f1e222]:
+        - generic [ref=f1e223]:
+          - generic [ref=f1e224]: Campaign ID
+          - textbox "Simulate campaign ID" [ref=f1e225]: "1"
+        - generic [ref=f1e226]:
+          - generic [ref=f1e227]: Visitor IP
+          - textbox "Simulate IP" [ref=f1e228]: 203.0.113.10
+        - generic [ref=f1e229]:
+          - generic [ref=f1e230]: User-Agent
+          - textbox "Simulate user agent" [ref=f1e231]: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+        - generic [ref=f1e232]:
+          - generic [ref=f1e233]: Referrer
+          - textbox "Simulate referrer" [ref=f1e234]
+        - generic [ref=f1e235]:
+          - generic [ref=f1e236]: Language
+          - textbox "Simulate language" [ref=f1e237]: en-US
+        - generic [ref=f1e238]:
+          - generic [ref=f1e239]: Source
+          - textbox "Simulate source" [ref=f1e240]
+        - generic [ref=f1e241]:
+          - generic [ref=f1e242]: Keyword
+          - textbox "Simulate keyword" [ref=f1e243]
+        - generic [ref=f1e244]:
+          - generic [ref=f1e245]: Sub ID 1
+          - textbox "Simulate Sub ID 1" [ref=f1e246]
+        - generic [ref=f1e247]:
+          - generic [ref=f1e248]: Parameters
+          - textbox "Simulate parameters" [ref=f1e249]:
+            - /placeholder: key=value&other=value
+      - button "Simulate" [ref=f1e251] [cursor=pointer]

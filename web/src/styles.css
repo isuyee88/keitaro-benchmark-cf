@@ -12,7 +12,7 @@
   --tc-muted: #6d7174;
   --tc-border: #e0e0e0;
   --tc-active: #f5f5f5;
-  --tc-primary: #65c367;
+  --tc-primary: #1b7a3d;
   /* #549 A01：浅色链接加深至 #1565c0（与 theme.ts ACCENT_VALUES.blue.light.link 同源），白/soft 底 ≥4.5:1。 */
   --tc-link: #1565c0;
 
@@ -34,8 +34,9 @@
      图标同值亦 ≥3）；顶栏恒深，任何主题档都用同值，不随表面档变化。 */
   --tc-topbar-input-muted: #b2b6ba;
   --tc-text-strong: #333333;
-  /* #549 A01：必要提示/弱文字加深（白与 soft surface 均 ≥4.5:1）；占位仍用 --tc-text-faint。 */
-  --tc-text-muted: #616161;
+  /* #718 V-01：必要提示/弱文字加深至 #595d62（白/soft surface 均 >6:1，优于 4.5:1 门禁）；
+     占位仍用 --tc-text-faint。 */
+  --tc-text-muted: #595d62;
   --tc-text-faint: #bdbdbd;
   --tc-text-invert: #ffffff;
   /* #549 A01：实底绿（success/primary）上的前景，四档一致（#65c367 上 ≥4.5:1）。 */
@@ -555,4 +556,15 @@ textarea {
 .tc-report-scroll {
   max-height: calc(100vh - 220px);
   overflow: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,26 +1,87 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { MantineProvider } from "@mantine/core";
+import { MantineProvider, type CSSVariablesResolver } from "@mantine/core";
 
 import "@mantine/core/styles.layer.css";
 import { MANTINE_THEME } from "../lib/mantine-theme";
 
+type TcThemeState = {
+  scheme: "light" | "dark";
+  accent: "blue" | "green" | "violet";
+};
+
+function readTcThemeState(): TcThemeState {
+  if (typeof document === "undefined") return { scheme: "light", accent: "blue" };
+  const theme = document.documentElement.dataset.theme ?? "";
+  const rawAccent = document.documentElement.dataset.accent;
+  const accent = rawAccent === "green" || rawAccent === "violet" ? rawAccent : "blue";
+  return {
+    scheme: theme.startsWith("dark") ? "dark" : "light",
+    accent,
+  };
+}
+
 export function useTcColorScheme(): "light" | "dark" {
-  const read = () =>
-    (document.documentElement.dataset.theme ?? "").startsWith("dark") ? ("dark" as const) : ("light" as const);
-  const [scheme, setScheme] = useState<"light" | "dark">(read);
+  const [scheme, setScheme] = useState<"light" | "dark">(() => readTcThemeState().scheme);
   useEffect(() => {
-    const observer = new MutationObserver(() => setScheme(read()));
+    const observer = new MutationObserver(() => setScheme(readTcThemeState().scheme));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   }, []);
   return scheme;
 }
 
+const MANTINE_PRIMARY_BY_ACCENT: Record<TcThemeState["accent"], string> = {
+  blue: "blue",
+  green: "green",
+  violet: "violet",
+};
+
+const tcVariablesResolver: CSSVariablesResolver = () => ({
+  variables: {
+    "--mantine-color-body": "var(--tc-surface)",
+    "--mantine-color-text": "var(--tc-text)",
+    "--mantine-color-dimmed": "var(--tc-muted)",
+    "--mantine-color-anchor": "var(--tc-link)",
+    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-primary-color-filled": "var(--tc-accent)",
+  },
+  light: {
+    "--mantine-color-body": "var(--tc-surface)",
+    "--mantine-color-text": "var(--tc-text)",
+    "--mantine-color-default": "var(--tc-surface)",
+    "--mantine-color-default-hover": "var(--tc-active)",
+    "--mantine-color-default-color": "var(--tc-text)",
+    "--mantine-color-default-border": "var(--tc-border)",
+  },
+  dark: {
+    "--mantine-color-body": "var(--tc-surface)",
+    "--mantine-color-text": "var(--tc-text)",
+    "--mantine-color-default": "var(--tc-surface-muted)",
+    "--mantine-color-default-hover": "var(--tc-active)",
+    "--mantine-color-default-color": "var(--tc-text)",
+    "--mantine-color-default-border": "var(--tc-border)",
+  },
+});
+
 /** Shared Mantine root for every lazy page chunk; keeps the entry bundle free of Mantine core. */
 export default function TcMantineProvider({ children }: { children: ReactNode }) {
-  const scheme = useTcColorScheme();
+  const [state, setState] = useState<TcThemeState>(readTcThemeState);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setState(readTcThemeState()));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-accent"],
+    });
+    return () => observer.disconnect();
+  }, []);
   return (
-    <MantineProvider forceColorScheme={scheme} theme={MANTINE_THEME}>
+    <MantineProvider
+      forceColorScheme={state.scheme}
+      cssVariablesResolver={tcVariablesResolver}
+      // #718 M-01 的主题/Accent 接线 + #676 的组件 defaultProps 单一真源（MANTINE_THEME）
+      // 必须同时生效：spread 基础主题，仅覆盖按 accent 变化的 primaryColor。
+      theme={{ ...MANTINE_THEME, primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent] }}
+    >
       {children}
     </MantineProvider>
   );

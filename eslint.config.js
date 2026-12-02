@@ -20,6 +20,10 @@ export default tseslint.config(
       "keitaro-shots/",
       "node_modules/",
       "worker-configuration.d.ts",
+      // 嵌套 git worktree（.agents/worktrees/<name>/ 下还可能再嵌套同名目录，
+      // 每层都是独立注册的完整仓库副本）：各自有自己的 lint 门禁，不应被外层
+      // 扫描重复覆盖——否则其他分支/会话的代码会污染本次 lint 结果与 pre-push 门禁。
+      ".agents/worktrees/",
     ],
   },
   eslint.configs.recommended,

@@ -3,11 +3,13 @@
 // #497：整页双语（report.exported.*）；导出命名/保留策略见 PR 说明。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import QueryErrorNotice from "../../components/QueryErrorNotice";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
+
+import ConfirmDialog from "../../components/ConfirmDialog";
 
 import MantinePager from "../../components/MantinePager";
 import TcMantineProvider from "../../components/TcMantineProvider";
@@ -68,6 +70,7 @@ export default function ExportedReports() {
     }
   }, [q.data, page, pageSize, search, snapshotId, qc, change]);
 
+  const [pendingDelete, setPendingDelete] = useState<ExportRecord | null>(null);
   const del = useMutation({
     mutationFn: (id: string) => deleteExport(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["exports"] }),
@@ -137,10 +140,7 @@ export default function ExportedReports() {
             className="tc-link text-[var(--tc-danger-accent)]"
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
-            onClick={() => {
-              if (!window.confirm(t("report.exported.deleteConfirm", { name: row.file_name }))) return;
-              del.mutate(row.id);
-            }}
+            onClick={() => setPendingDelete(row)}
           >
             {t("report.exported.delete")}
           </button>
@@ -251,6 +251,19 @@ export default function ExportedReports() {
             {((del.error || download.error) as Error).message}
           </p>
         ) : null}
+        <ConfirmDialog
+          open={pendingDelete !== null}
+          title="Delete export"
+          message={pendingDelete ? t("report.exported.deleteConfirm", { name: pendingDelete.file_name }) : ""}
+          confirmLabel="Delete"
+          tone="danger"
+          busy={del.isPending}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            if (!pendingDelete) return;
+            del.mutate(pendingDelete.id, { onSettled: () => setPendingDelete(null) });
+          }}
+        />
       </section>
     </TcMantineProvider>
   );

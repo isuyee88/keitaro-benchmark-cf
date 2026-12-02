@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import TcDataTable from "../../components/TcDataTable";
 import { newId, type CustomMetric } from "../../lib/settings";
 import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../../../shared/custom-metrics";
@@ -23,6 +24,7 @@ export default function CustomMetrics({
 }) {
   const [items, setItems] = useState(initial);
   const [editing, setEditing] = useState<CustomMetric | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CustomMetric | null>(null);
   const [draft, setDraft] = useState<CustomMetric>(EMPTY);
 
   // #84：props 变化重置列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -54,10 +56,7 @@ export default function CustomMetrics({
     setEditing(null);
   };
   const remove = (item: CustomMetric) => {
-    if (!window.confirm(`Delete custom metric "${item.name}"?`)) return;
-    const next = items.filter((i) => i.id !== item.id);
-    setItems(next);
-    persist(next);
+    setPendingDelete(item);
   };
 
   return (
@@ -282,6 +281,22 @@ export default function CustomMetrics({
           </div>
         </Modal>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete custom metric"
+        message={pendingDelete ? `Delete custom metric "${pendingDelete.name}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const next = items.filter((i) => i.id !== pendingDelete.id);
+          setItems(next);
+          persist(next);
+          setPendingDelete(null);
+        }}
+      />
     </SettingsShell>
   );
 }

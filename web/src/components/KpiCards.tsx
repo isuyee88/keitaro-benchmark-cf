@@ -2,7 +2,6 @@ import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
 import { deltaText } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
-import { KPI_FOREGROUND } from "../lib/kpi-card-contrast";
 import type { Delta } from "../lib/comparison";
 import type { Summary } from "../lib/stats";
 
@@ -41,9 +40,8 @@ export default function KpiCards({
   useDisplayCurrency();
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
-  // A02（#549）：每 tile 前景按 (解析主题, 下标) 取自 KPI_FOREGROUND，替代固定白字；
-  // label/value/delta 三行继承 article 前景（子元素无 color 覆写），单色覆盖三行文字。
-  const foreground = KPI_FOREGROUND[theme];
+  // #718 V-02：卡片本体改为语义令牌背景（--tc-surface），不再按主题色/逐 tile 前景色匹配；
+  // 顶部 3px 色条仍用 palette 标识系列（见下方 92 行），KPI_FOREGROUND（#549/A02）不再消费。
   const s: Summary =
     summary ??
     ({
@@ -62,7 +60,7 @@ export default function KpiCards({
 
   return (
     <div data-testid="dashboard-kpis-wrap">
-      <div className="flex gap-2" data-testid="dashboard-kpis">
+      <div className="flex flex-wrap gap-2" data-testid="dashboard-kpis">
         {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
           .filter(({ k }) => !hidden.includes(k.key))
           .map(({ k, i }) => {
@@ -72,8 +70,7 @@ export default function KpiCards({
               <article
                 key={k.key}
                 data-testid={`kpi-${k.key}`}
-                className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1"
-                style={{ backgroundColor: palette[i], color: foreground[i] }}
+                className="relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]"
                 // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
                 title={
                   s.currencies && s.currencies.length > 1
@@ -81,10 +78,20 @@ export default function KpiCards({
                     : undefined
                 }
               >
-                <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
-                <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-[3px]"
+                  style={{ backgroundColor: palette[i] }}
+                />
+                <span className="text-center text-[13px] leading-[18px] text-[var(--tc-muted)]">{k.label}</span>
+                <span className="mt-0.5 text-center text-[18px] font-semibold leading-[20px] tabular-nums text-[var(--tc-text)]">
+                  {k.value(s)}
+                </span>
                 {text && (
-                  <span className="truncate text-[11px] leading-[13px] tabular-nums" data-testid={`kpi-delta-${k.key}`}>
+                  <span
+                    className="mt-0.5 text-center text-[11px] leading-[13px] tabular-nums text-[var(--tc-muted)]"
+                    data-testid={`kpi-delta-${k.key}`}
+                  >
                     {text}
                   </span>
                 )}

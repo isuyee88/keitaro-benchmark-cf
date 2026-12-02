@@ -39,7 +39,7 @@ export default function Login() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-8">
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
       <div className="absolute right-4 top-4">
         <LanguageSwitcher />
       </div>
@@ -52,26 +52,29 @@ export default function Login() {
         />
       )}
       <h1 className="page-title">{t("_7")}</h1>
-      <p className="text-sm text-slate-600 dark:text-slate-300">{t("login.description")}</p>
-      <form onSubmit={onSubmit} className="space-y-4 rounded-xl border border-slate-200 p-6 dark:border-slate-700">
+      <p className="text-sm text-[var(--tc-muted)]">{t("login.description")}</p>
+      <form
+        onSubmit={onSubmit}
+        className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
+      >
         <label className="block space-y-1 text-sm">
-          <span className="font-medium">{t("_8")}</span>
+          <span className="font-medium text-[var(--tc-text)]">{t("_8")}</span>
           <input
             aria-label={t("_8")}
             autoComplete="username"
-            className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+            className="tc-input w-full"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
           />
         </label>
         <label className="block space-y-1 text-sm">
-          <span className="font-medium">{t("_9")}</span>
+          <span className="font-medium text-[var(--tc-text)]">{t("_9")}</span>
           <input
             aria-label={t("_9")}
             type="password"
             autoComplete="current-password"
-            className="w-full rounded-md border border-slate-300 bg-[var(--tc-surface)] px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+            className="tc-input w-full"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -82,15 +85,11 @@ export default function Login() {
             {t(`login.error.${error}`)}
           </p>
         )}
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-[var(--tc-text-invert)] hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
-        >
+        <button type="submit" disabled={busy} className="tc-btn tc-btn-primary w-full font-medium disabled:opacity-50">
           {busy ? t("_11") : t("_12")}
         </button>
       </form>
-      <Link className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" to="/">
+      <Link className="tc-link text-sm font-medium" to="/">
         {t("login.backToDashboard")}
       </Link>
     </main>

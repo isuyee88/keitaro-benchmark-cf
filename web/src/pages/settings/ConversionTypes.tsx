@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import TcDataTable from "../../components/TcDataTable";
 import { newId, type ConversionType } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
@@ -35,6 +36,7 @@ export default function ConversionTypes({
   const { t } = useTranslation();
   const [items, setItems] = useState(initial);
   const [editing, setEditing] = useState<ConversionType | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ConversionType | null>(null);
   const [draft, setDraft] = useState<ConversionType>(EMPTY);
   const [valuesText, setValuesText] = useState("");
 
@@ -75,10 +77,7 @@ export default function ConversionTypes({
     setEditing(null);
   };
   const remove = (item: ConversionType) => {
-    if (!window.confirm(t("settings.conversionTypes.confirmDelete", { name: item.name }))) return;
-    const next = items.filter((i) => i.id !== item.id);
-    setItems(next);
-    persist(next);
+    setPendingDelete(item);
   };
 
   const nextNames = (item: ConversionType) =>
@@ -308,6 +307,22 @@ export default function ConversionTypes({
           </div>
         </Modal>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete conversion type"
+        message={pendingDelete ? t("settings.conversionTypes.confirmDelete", { name: pendingDelete.name }) : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const next = items.filter((i) => i.id !== pendingDelete.id);
+          setItems(next);
+          persist(next);
+          setPendingDelete(null);
+        }}
+      />
     </SettingsShell>
   );
 }

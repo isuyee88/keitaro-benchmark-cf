@@ -158,11 +158,26 @@ export default function ReportGrid<T>({
                 {index < shownColumns.length - 1 && (
                   <span
                     role="separator"
+                    tabIndex={0}
                     aria-orientation="vertical"
                     aria-label={`调整列宽 ${c.label}`}
+                    aria-valuemin={MIN_COL_WIDTH}
+                    aria-valuemax={MAX_COL_WIDTH}
+                    aria-valuenow={widths[c.key] ?? DEFAULT_COL_WIDTH}
                     className="tc-col-resize"
                     data-testid={`col-resize-${c.key}`}
                     onPointerDown={(e) => startResize(c.key, e)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const delta = e.key === "ArrowRight" ? 16 : -16;
+                      const currentW = widths[c.key] ?? DEFAULT_COL_WIDTH;
+                      const next = Math.round(Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, currentW + delta)));
+                      // 复用已有的 setWidths+onWidthsChange 组合封装（见上方 82-85 行），
+                      // 与指针拖拽路径保持同一条写入通道。
+                      applyWidths({ ...widths, [c.key]: next });
+                    }}
                   />
                 )}
               </th>

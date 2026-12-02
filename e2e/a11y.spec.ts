@@ -84,10 +84,10 @@ for (const p of PAGES) {
     }
 
     const results = await new AxeBuilder({ page }).analyze();
-    const critical = results.violations.filter((v) => v.impact === "critical");
+    const blocking = results.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
     expect(
-      critical.map((v) => ({ id: v.id, help: v.help, nodes: v.nodes.map((n) => n.target) })),
-      `critical a11y violations on ${p.path}`,
+      blocking.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.map((n) => n.target) })),
+      `critical/serious a11y violations on ${p.path}`,
     ).toEqual([]);
   });
 }

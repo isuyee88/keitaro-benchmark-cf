@@ -10,6 +10,7 @@ import TcDataTable from "../../components/TcDataTable";
 import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
 import { refreshEntityCache } from "../../lib/entity-cache";
 import { useHelp } from "../../components/HelpPanel";
+import ConfirmDialog from "../../components/ConfirmDialog";
 
 const TABS: Array<{ key: EntityName | "users"; label: string }> = [
   { key: "campaigns", label: "Campaigns" },
@@ -39,6 +40,7 @@ function when(iso: string): string {
 export default function Archive() {
   const help = useHelp();
   const [tab, setTab] = useState<EntityName | "users">("campaigns");
+  const [confirmState, setConfirmState] = useState<{ kind: "all" } | { kind: "row"; row: ArchivedRow } | null>(null);
   const qc = useQueryClient();
   const queryEntity: EntityName = tab === "users" ? "offers" : tab;
   const q = useQuery({
@@ -95,10 +97,7 @@ export default function Archive() {
           hidden={isUsers}
           disabled={busy || total === 0}
           title={total === 0 ? "The archive is empty" : "Permanently delete every archived object"}
-          onClick={() => {
-            if (!window.confirm(`Permanently delete all ${total} archived object(s)? This cannot be undone.`)) return;
-            purgeAll.mutate();
-          }}
+          onClick={() => setConfirmState({ kind: "all" })}
         >
           {purgeAll.isPending ? "Deleting…" : "Delete all archive"}
         </button>
@@ -195,10 +194,7 @@ export default function Archive() {
                       className="tc-link text-[var(--tc-danger-accent)]"
                       data-testid={`archive-purge-${row.id}`}
                       disabled={busy}
-                      onClick={() => {
-                        if (!window.confirm(`Permanently delete "${rowLabel(row)}"? This cannot be undone.`)) return;
-                        purge.mutate(row);
-                      }}
+                      onClick={() => setConfirmState({ kind: "row", row })}
                     >
                       Delete permanently
                     </button>
@@ -215,6 +211,26 @@ export default function Archive() {
           {((restore.error || purge.error || purgeAll.error) as Error).message}
         </p>
       ) : null}
+      <ConfirmDialog
+        open={confirmState !== null}
+        title={confirmState?.kind === "all" ? "Delete all archive" : "Delete permanently"}
+        message={
+          confirmState?.kind === "all"
+            ? `Permanently delete all ${total} archived object(s)? This cannot be undone.`
+            : confirmState
+              ? `Permanently delete "${rowLabel(confirmState.row)}"? This cannot be undone.`
+              : ""
+        }
+        confirmLabel="Delete"
+        tone="danger"
+        busy={busy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (!confirmState) return;
+          if (confirmState.kind === "all") purgeAll.mutate(undefined, { onSettled: () => setConfirmState(null) });
+          else purge.mutate(confirmState.row, { onSettled: () => setConfirmState(null) });
+        }}
+      />
     </section>
   );
 }

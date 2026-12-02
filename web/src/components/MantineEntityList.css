@@ -40,18 +40,9 @@
   flex: 0 0 auto;
 }
 
-/* Readable campaign-name links (WCAG AA on light/dark surfaces). */
+/* Readable campaign-name links (WCAG AA on light/dark surfaces via --tc-link). */
 .tc-campaign-name {
-  color: #1565c0;
-}
-
-[data-theme="dark"] .tc-campaign-name,
-[data-theme="dark-hc"] .tc-campaign-name {
-  color: #8ac2ff;
-}
-
-[data-theme="soft"] .tc-campaign-name {
-  color: #1565c0;
+  color: var(--tc-link);
 }
 
 /* Column header drag reorder (parity with legacy ReportGrid/ObjectList). */

@@ -136,3 +136,37 @@ describe("#615 Campaign Tracking 标签与产物", () => {
     expect(entities).toContain("TrackingLinkTargets");
   });
 });
+
+describe("常用宏一键追加（RowsEditor macros）", () => {
+  it("术语库提供常用点击态宏并挂到网络 Offer parameters / 源 Parameters 的行编辑器", () => {
+    expect(editor).toContain("const CLICK_MACROS = [");
+    for (const token of [
+      "{click_id}",
+      "{subid}",
+      "{sub_id_1}",
+      "{external_id}",
+      "{source}",
+      "{keyword}",
+      "{cost}",
+      "{currency}",
+    ]) {
+      expect(editor).toContain(`"${token}"`);
+    }
+    expect(editor).toContain('sources: {\n    api_config: { label: "Parameter", macros: CLICK_MACROS },');
+    expect(editor).toContain('offer_parameters: { label: "Offer parameter", macros: CLICK_MACROS },');
+  });
+  it("RowsEditor 渲染宏条并切到最近聚焦行追加；无行时新建一行", () => {
+    expect(editor).toContain("macros?: string[]");
+    expect(editor).toContain("const appendMacro = (token: string) => {");
+    expect(editor).toContain("const target = activeIdx >= 0 && activeIdx < rows.length ? activeIdx : rows.length - 1;");
+    expect(editor).toContain("value: r.value + token");
+    expect(editor).toContain('const first = [{ name: "", value: token }];');
+    expect(editor).toContain("setActiveIdx(0);");
+    expect(editor).toContain('data-testid={`macros-${label.toLowerCase().replace(/\\s+/g, "-")}`}');
+    expect(editor).toContain("aria-label={`Append macro ${token}`}");
+    // blur-before-click 时序：焦点离开整个编辑器才重置目标行（宏条在容器内，点击不丢聚焦行）。
+    expect(editor).toContain("const keepRowFocus = (e: FocusEvent<HTMLDivElement>) => {");
+    expect(editor).toContain("containerRef.current?.contains(e.relatedTarget");
+    expect(editor).toContain("onBlur={keepRowFocus}");
+  });
+});

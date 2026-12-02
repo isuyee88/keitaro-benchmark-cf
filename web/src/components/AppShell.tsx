@@ -314,6 +314,12 @@ export default function AppShell() {
 
   return (
     <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
           type="button"
@@ -494,8 +500,10 @@ export default function AppShell() {
       </aside>
 
       <main
+        id="main-content"
+        tabIndex={-1}
         className={[
-          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin]",
+          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >

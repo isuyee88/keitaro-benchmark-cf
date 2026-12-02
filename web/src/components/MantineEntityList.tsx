@@ -9,7 +9,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Checkbox,
   Group,
@@ -449,22 +448,28 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setParams,
   ]);
 
-  const listFilters = {
-    search: deferredSearch.trim() || undefined,
-    state: state || undefined,
-    group: group || undefined,
-    source: source || undefined,
-    network: network || undefined,
-    // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
-    clicks: withClicks || undefined,
-  };
-  const sortOptions = {
-    sort,
-    order,
-    // #540：With clicks 需要统计窗口判定，任何时候开启都携带 since/until（不限于指标排序）。
-    sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? since : undefined,
-    untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? until : undefined,
-  };
+  const listFilters = useMemo(
+    () => ({
+      search: deferredSearch.trim() || undefined,
+      state: state || undefined,
+      group: group || undefined,
+      source: source || undefined,
+      network: network || undefined,
+      // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
+      clicks: withClicks || undefined,
+    }),
+    [deferredSearch, state, group, source, network, withClicks],
+  );
+  const sortOptions = useMemo(
+    () => ({
+      sort,
+      order,
+      // #540：With clicks 需要统计窗口判定，任何时候开启都携带 since/until（不限于指标排序）。
+      sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? since : undefined,
+      untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? until : undefined,
+    }),
+    [sort, order, scopedTotals, since, until, withClicks],
+  );
   // #486：只有 Campaigns 实际显示 Flows 列才携带投影计数（隐藏时目录/投影读取均为 0）。
   const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
   // #539：queryKey 经 useMemo 以原子依赖稳定（query 与精准失效复用同一 key，避免对象身份抖动导致 effect 无休止重跑）。
@@ -740,6 +745,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setBulkGroup("");
   };
 
+  // #718 I6：筛选/排序变化同样是一次"范围已变"，并入 selectionEpoch 这同一套代次保护
+  // （而非再维护一个独立计数器）；listFilters/sortOptions 已用 useMemo 稳定身份，
+  // 只在真实值变化时才 bump，不会每次渲染误触发。
+  useEffect(() => {
+    selectionEpoch.bump();
+  }, [name, listFilters, sortOptions, selectionEpoch]);
+
   const pageIds = rows.map((row) => String(row.id));
 
   const toggleColumn = (key: string, checked: boolean) => {
@@ -778,7 +790,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const selectAllMatching = async () => {
     if (total === 0 || !scopeActionable) return;
-    // #538：覆盖选择产生新代次；绑定本次“有效筛选/排序快照”，旧请求不得回填。
+    // #538：覆盖选择产生新代次；绑定本次"有效筛选/排序快照"，旧请求不得回填。
     selectionEpoch.bump();
     const epoch = selectionEpoch.current();
     setSelectAllBusy(true);
@@ -1572,12 +1584,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         {index < visibleColumns.length - 1 && (
           <span
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
             aria-label={`调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`}
             aria-valuenow={columnWidth(column.key)}
             aria-valuemin={60}
             aria-valuemax={600}
-            tabIndex={0}
             className="tc-col-resize"
             data-testid={`${name}-col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
@@ -1588,6 +1600,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     ),
     width: columnWidth(column.key),
     textAlign: column.align === "right" ? "right" : undefined,
+    cellsClassName: column.align === "right" || column.kind === "id" ? "tabular-nums" : undefined,
     sortable: sortableKeys.has(column.key),
     resizable: false,
     pinned: column.kind === "name" && !narrow ? "left" : undefined,
@@ -1782,7 +1795,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           <div>
             <Title order={2}>{L(config.title)}</Title>
           </div>
-          <Badge variant="light">Mantine 9 · DataTable 9</Badge>
         </Group>
 
         <Group gap="xs" align="flex-end" wrap="wrap">

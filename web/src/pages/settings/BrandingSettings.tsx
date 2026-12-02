@@ -12,6 +12,7 @@ import {
   uploadBranding,
 } from "../../lib/branding-admin";
 import { SettingsRow, SettingsShell } from "./SettingsShell";
+import ConfirmDialog from "../../components/ConfirmDialog";
 
 const ACCEPT: Record<BrandingKind, string> = {
   logo: ".png,.svg,image/png,image/svg+xml",
@@ -29,6 +30,7 @@ export default function BrandingSettings() {
   const logoInput = useRef<HTMLInputElement>(null);
   const faviconInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<{ kind: BrandingKind; message: string } | null>(null);
+  const [confirmKind, setConfirmKind] = useState<BrandingKind | null>(null);
 
   const invalidate = () =>
     Promise.all([
@@ -103,9 +105,7 @@ export default function BrandingSettings() {
                 className="text-sm text-[var(--tc-danger)]"
                 data-testid={`branding-${kind}-remove`}
                 disabled={pending}
-                onClick={() => {
-                  if (window.confirm(`Remove the current ${kind}?`)) remove.mutate(kind);
-                }}
+                onClick={() => setConfirmKind(kind)}
               >
                 {removing ? "Removing…" : "Remove"}
               </button>
@@ -157,6 +157,19 @@ export default function BrandingSettings() {
           </p>
         </>
       )}
+      <ConfirmDialog
+        open={confirmKind !== null}
+        title={confirmKind ? `Remove ${confirmKind}` : "Remove"}
+        message={confirmKind ? `Remove the current ${confirmKind}?` : ""}
+        confirmLabel="Remove"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setConfirmKind(null)}
+        onConfirm={() => {
+          if (!confirmKind) return;
+          remove.mutate(confirmKind, { onSettled: () => setConfirmKind(null) });
+        }}
+      />
     </SettingsShell>
   );
 }
