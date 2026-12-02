@@ -40,13 +40,16 @@ describe("TcDataTable (#676 primitive)", () => {
       { id: "2", name: "Beta" },
     ] as never;
     const html = withTheme(
-      createElement(TcDataTable as never, {
-        rows,
-        columns,
-        getKey: (r: { id: string }) => r.id,
-        emptyText: "No data",
-        testId: "tc-demo",
-      } as never),
+      createElement(
+        TcDataTable as never,
+        {
+          rows,
+          columns,
+          getKey: (r: { id: string }) => r.id,
+          emptyText: "No data",
+          testId: "tc-demo",
+        } as never,
+      ),
     );
     expect(html).toContain("Alpha");
     expect(html).toContain("Beta");

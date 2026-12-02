@@ -448,7 +448,8 @@ export default function CreateReport() {
   const safePage = Math.min(page, maxPageIndex);
   const pageRows = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
-    hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) && query.data?.conversionMetricsAvailable !== false;
+    hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) &&
+    query.data?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
     ...metric,
     text: (row: GroupedRow) =>
@@ -523,7 +524,8 @@ export default function CreateReport() {
     downloadRowsCsvAndRecord(
       `report-${(activeApplied?.dims ?? []).join("-") || "none"}.csv`,
       rows,
-      (items) => toCsv(items, activeApplied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}, (d) => dimLabel(d, t)),
+      (items) =>
+        toCsv(items, activeApplied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}, (d) => dimLabel(d, t)),
       { onNotice: setExportNote },
     );
   };
