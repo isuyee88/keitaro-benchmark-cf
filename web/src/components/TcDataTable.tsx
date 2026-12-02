@@ -1,6 +1,7 @@
 import React from "react";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
+import TcMantineProvider from "./TcMantineProvider";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 
@@ -41,21 +42,23 @@ export default function TcDataTable<T>({
 }: TcDataTableProps<T>) {
   return (
     <div data-testid={testId} className="tc-datatable">
-      <DataTable<T>
-        idAccessor={getKey}
-        records={rows}
-        columns={columns}
-        withTableBorder
-        highlightOnHover
-        verticalSpacing="sm"
-        horizontalSpacing="md"
-        loaderType="dots"
-        fetching={fetching}
-        emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
-        noRecordsText={emptyText}
-        {...(maxHeight ? { maxHeight } : {})}
-        pinFirstColumn={pinFirst}
-      />
+      <TcMantineProvider>
+        <DataTable<T>
+          idAccessor={getKey}
+          records={rows}
+          columns={columns}
+          withTableBorder
+          highlightOnHover
+          verticalSpacing="sm"
+          horizontalSpacing="md"
+          loaderType="dots"
+          fetching={fetching}
+          emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
+          noRecordsText={emptyText}
+          {...(maxHeight ? { maxHeight } : {})}
+          pinFirstColumn={pinFirst}
+        />
+      </TcMantineProvider>
     </div>
   );
 }
