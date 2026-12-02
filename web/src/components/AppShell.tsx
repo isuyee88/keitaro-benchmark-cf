@@ -520,8 +520,8 @@ export default function AppShell() {
               >
                 {t("shell.action.ok")}
               </button>
-          </div>
-        </Modal>
+            </div>
+          </Modal>
         </Suspense>
       )}
     </div>

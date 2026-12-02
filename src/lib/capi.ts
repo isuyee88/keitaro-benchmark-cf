@@ -375,12 +375,8 @@ export async function loadConversionsForDispatch(
      ORDER BY c.created_at ASC
      LIMIT ?`;
   const stmt = scope
-    ? db
-        .prepare(sql)
-        .bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit)
-    : db
-        .prepare(sql)
-        .bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit);
+    ? db.prepare(sql).bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit)
+    : db.prepare(sql).bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit);
   const res = await stmt.all<{
     conversion_id: string;
     click_id: string;

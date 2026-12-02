@@ -28,5 +28,9 @@ export interface StatusBadgeProps {
 export default function StatusBadge({ state, status, label }: StatusBadgeProps) {
   const value = state ?? status ?? "";
   const text = (label ?? value) || "—";
-  return <Badge color={STATUS_TONES[value] ?? "blue"} variant="light" size="sm">{text}</Badge>;
+  return (
+    <Badge color={STATUS_TONES[value] ?? "blue"} variant="light" size="sm">
+      {text}
+    </Badge>
+  );
 }
