@@ -42,11 +42,13 @@ describe("shared Flow attachment API", () => {
       "livecfg:v1:epoch:1",
       "livecfg:v1:epoch:2",
     ]);
-    const epochValues = put.mock.calls
-      .filter(([key]) => String(key).startsWith("livecfg:v1:epoch:"))
-      .map(([, value]) => value);
-    expect(epochValues).toHaveLength(2);
-    expect(epochValues.every((value) => typeof value === "string" && value.length > 0)).toBe(true);
+    const epochByCampaign = new Map(
+      put.mock.calls
+        .filter(([key]) => String(key).startsWith("livecfg:v1:epoch:"))
+        .map(([key, value]) => [String(key).slice("livecfg:v1:epoch:".length), value]),
+    );
+    expect([...epochByCampaign.keys()].sort()).toEqual(["1", "2"]);
+    expect([...epochByCampaign.values()].every((value) => typeof value === "string" && value.length > 0)).toBe(true);
 
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({
       ok: true,
@@ -62,8 +64,10 @@ describe("shared Flow attachment API", () => {
     });
     expect(put.mock.calls.map(([key]) => key).sort()).toEqual(["flows:2", "livecfg:v1:epoch:2"]);
     const patchedEpoch = put.mock.calls.find(([key]) => key === "livecfg:v1:epoch:2")?.[1];
+    const initialCampaign2Epoch = epochByCampaign.get("2");
     expect(typeof patchedEpoch).toBe("string");
-    expect(patchedEpoch).not.toBe(epochValues[1]);
+    expect(patchedEpoch).not.toBe("");
+    expect(patchedEpoch).not.toBe(initialCampaign2Epoch);
 
     put.mockClear();
     remove.mockClear();
@@ -71,6 +75,7 @@ describe("shared Flow attachment API", () => {
     expect(put.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:epoch:2"]);
     const detachedEpoch = put.mock.calls[0]?.[1];
     expect(typeof detachedEpoch).toBe("string");
+    expect(detachedEpoch).not.toBe("");
     expect(detachedEpoch).not.toBe(patchedEpoch);
     expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v2:current:2"]]);
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({ ok: true, campaigns: ["1"] });
