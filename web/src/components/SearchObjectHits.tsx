@@ -23,10 +23,12 @@ export default function SearchObjectHits({
   query,
   onState,
   onNavigate,
+  activeOptionId,
 }: {
   query: string;
-  onState: (s: { first: ObjectHit | null; busy: boolean }) => void;
+  onState: (s: { first: ObjectHit | null; hits: ObjectHit[]; busy: boolean }) => void;
   onNavigate: (path: string, q: string) => void;
+  activeOptionId?: string | null;
 }) {
   const { t } = useTranslation();
   const [objectHits, setObjectHits] = useState<ObjectHit[]>([]);
@@ -37,11 +39,11 @@ export default function SearchObjectHits({
     if (!query) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setObjectHits([]);
-      onState({ first: null, busy: false });
+      onState({ first: null, hits: [], busy: false });
       return;
     }
     let alive = true;
-    onState({ first: null, busy: true });
+    onState({ first: null, hits: [], busy: true });
     const timer = setTimeout(async () => {
       const out = await Promise.all(
         OBJECT_SEARCH_ENTITIES.map(async (e) => {
@@ -63,12 +65,12 @@ export default function SearchObjectHits({
       if (!alive) return;
       const hits = out.filter((x): x is ObjectHit => x !== null && x.rows.length > 0);
       setObjectHits(hits);
-      onState({ first: hits[0] ?? null, busy: false });
+      onState({ first: hits[0] ?? null, hits, busy: false });
     }, 250);
     return () => {
       alive = false;
       clearTimeout(timer);
-      onState({ first: null, busy: false });
+      onState({ first: null, hits: [], busy: false });
     };
   }, [query, onState]);
 
@@ -80,19 +82,24 @@ export default function SearchObjectHits({
           <p className="px-3 pt-2 pb-0.5 text-xs font-medium text-[var(--tc-muted)]">
             {t(`shell.nav.${OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}`)}
           </p>
-          {hit.rows.map((row) => (
-            <button
-              key={`${hit.entity}-${row.id}`}
-              type="button"
-              role="option"
-              aria-selected={false}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onNavigate(hit.path, row.label)}
-              className="block w-full truncate px-3 py-2 pl-6 text-left hover:bg-[var(--tc-active)]"
-            >
-              {row.label}
-            </button>
-          ))}
+          {hit.rows.map((row) => {
+            const optionId = `search-opt-${hit.entity}-${row.id}`;
+            const selected = activeOptionId === optionId;
+            return (
+              <button
+                key={`${hit.entity}-${row.id}`}
+                id={optionId}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onNavigate(hit.path, row.label)}
+                className={`block w-full truncate px-3 py-2 pl-6 text-left hover:bg-[var(--tc-active)] ${selected ? "bg-[var(--tc-active)]" : ""}`}
+              >
+                {row.label}
+              </button>
+            );
+          })}
         </div>
       ))}
     </>

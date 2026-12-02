@@ -9,7 +9,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Checkbox,
   Group,
@@ -377,19 +376,25 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setParams,
   ]);
 
-  const listFilters = {
-    search: deferredSearch.trim() || undefined,
-    state: state || undefined,
-    group: group || undefined,
-    source: source || undefined,
-    network: network || undefined,
-  };
-  const sortOptions = {
-    sort,
-    order,
-    sinceIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? since : undefined,
-    untilIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? until : undefined,
-  };
+  const listFilters = useMemo(
+    () => ({
+      search: deferredSearch.trim() || undefined,
+      state: state || undefined,
+      group: group || undefined,
+      source: source || undefined,
+      network: network || undefined,
+    }),
+    [deferredSearch, state, group, source, network],
+  );
+  const sortOptions = useMemo(
+    () => ({
+      sort,
+      order,
+      sinceIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? since : undefined,
+      untilIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? until : undefined,
+    }),
+    [sort, order, scopedTotals, since, until],
+  );
   // #539：queryKey 经 useMemo 以原子依赖稳定（query 与精准失效复用同一 key，避免对象身份抖动导致 effect 无休止重跑）。
   const listQueryKey = useMemo(
     () =>
@@ -635,11 +640,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     return () => window.removeEventListener("resize", reposition);
   }, [columnsOpen]);
 
+  const selectionGenRef = useRef(0);
   const clearSelection = () => {
+    selectionGenRef.current += 1;
     setSelected([]);
     setBulkResult(null);
     setBulkGroup("");
   };
+
+  useEffect(() => {
+    selectionGenRef.current += 1;
+  }, [name, listFilters, sortOptions]);
 
   const pageIds = rows.map((row) => String(row.id));
 
@@ -677,6 +688,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const selectAllMatching = async () => {
     if (total === 0) return;
+    const gen = selectionGenRef.current;
     setSelectAllBusy(true);
     setBulkResult(null);
     try {
@@ -689,12 +701,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           ...listFilters,
           ...sortOptions,
         });
+        if (gen !== selectionGenRef.current) return;
         ids.push(...data.rows.map((row) => String(row.id)));
         if (data.rows.length === 0) break;
       }
+      if (gen !== selectionGenRef.current) return;
       assertOfferReadSession();
       setSelected([...new Set(ids)]);
     } catch (error) {
+      if (gen !== selectionGenRef.current) return;
       setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
     } finally {
       setSelectAllBusy(false);
@@ -1091,17 +1106,30 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         {index < visibleColumns.length - 1 && (
           <span
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
             aria-label={`调整列宽 ${L(column.label)}`}
+            aria-valuemin={60}
+            aria-valuemax={600}
+            aria-valuenow={columnWidth(column.key)}
             className="tc-col-resize"
             data-testid={`${name}-col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const delta = event.key === "ArrowRight" ? 16 : -16;
+              const next = Math.round(Math.min(600, Math.max(60, columnWidth(column.key) + delta)));
+              setWidths((current) => ({ ...current, [column.key]: next }));
+            }}
           />
         )}
       </span>
     ),
     width: columnWidth(column.key),
     textAlign: column.align === "right" ? "right" : undefined,
+    cellsClassName: column.align === "right" || column.kind === "id" ? "tabular-nums" : undefined,
     sortable: sortableKeys.has(column.key),
     resizable: false,
     pinned: column.kind === "name" && !narrow ? "left" : undefined,
@@ -1230,7 +1258,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           <div>
             <Title order={2}>{L(config.title)}</Title>
           </div>
-          <Badge variant="light">Mantine 9 · DataTable 9</Badge>
         </Group>
 
         <Group gap="xs" align="flex-end" wrap="wrap">

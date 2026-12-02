@@ -151,39 +151,119 @@ function isGroupActive(group: Group, pathname: string): boolean {
 function HeaderMenu({
   label,
   icon,
+  menuRole = "menu",
   children,
 }: {
   label: string;
   icon: IconName;
+  menuRole?: "menu" | "region";
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<"first" | "last" | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const closeAndReturnFocus = useCallback(() => {
+    setOpen(false);
+    setFocusTarget(null);
+    triggerRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+        setFocusTarget(null);
+      }
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
+  useEffect(() => {
+    if (!open || !focusTarget || menuRole !== "menu") return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (items.length > 0) {
+      (focusTarget === "last" ? items[items.length - 1] : items[0]).focus();
+    }
+    // focusTarget 是一次性触发器（打开菜单时设一次，这里消费后必须同步清空，
+    // 否则下次 open 复用旧值会立即再次抢焦），豁免同 SearchObjectHits.tsx #84。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFocusTarget(null);
+  }, [open, focusTarget, menuRole]);
+
   return (
     <div ref={ref} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         aria-label={label}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup={menuRole === "menu" ? "menu" : "dialog"}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (menuRole !== "menu") {
+            if (e.key === "Escape" && open) {
+              e.preventDefault();
+              closeAndReturnFocus();
+            }
+            return;
+          }
+          if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            if (!open) {
+              e.preventDefault();
+              setFocusTarget("first");
+              setOpen(true);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setFocusTarget("first");
+            }
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setFocusTarget("last");
+            setOpen(true);
+          } else if (e.key === "Escape" && open) {
+            e.preventDefault();
+            closeAndReturnFocus();
+          }
+        }}
         className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name={icon} width={24} height={24} />
       </button>
       {open && (
         <div
-          role="menu"
+          ref={menuRef}
+          role={menuRole}
+          aria-label={menuRole === "region" ? label : undefined}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeAndReturnFocus();
+              return;
+            }
+            if (menuRole !== "menu") return;
+            const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+            if (items.length === 0) return;
+            const idx = items.indexOf(document.activeElement as HTMLElement);
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              items[(idx + 1) % items.length].focus();
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              items[(idx <= 0 ? items.length : idx) - 1].focus();
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              items[0].focus();
+            } else if (e.key === "End") {
+              e.preventDefault();
+              items[items.length - 1].focus();
+            }
+          }}
           className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
         >
           {children(() => setOpen(false))}
@@ -297,6 +377,12 @@ export default function AppShell() {
 
   return (
     <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
           type="button"
@@ -331,7 +417,7 @@ export default function AppShell() {
           <HeaderMenu label={t("shell.help")} icon="help">
             {(close) => <HelpMenu onClose={close} />}
           </HeaderMenu>
-          <HeaderMenu label={t("shell.notifications")} icon="bell">
+          <HeaderMenu label={t("shell.notifications")} icon="bell" menuRole="region">
             {() => <p className="px-3 py-2 text-[var(--tc-muted)]">{t("shell.noNotifications")}</p>}
           </HeaderMenu>
           <HeaderMenu label={t("shell.account")} icon="account">
@@ -470,8 +556,10 @@ export default function AppShell() {
       </aside>
 
       <main
+        id="main-content"
+        tabIndex={-1}
         className={[
-          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin]",
+          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >

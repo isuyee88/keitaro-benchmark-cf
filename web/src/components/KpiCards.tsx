@@ -57,7 +57,7 @@ export default function KpiCards({
 
   return (
     <div data-testid="dashboard-kpis-wrap">
-      <div className="flex gap-2" data-testid="dashboard-kpis">
+      <div className="flex flex-wrap gap-2" data-testid="dashboard-kpis">
         {DASHBOARD_KPIS.map((k, i) => ({ k, i }))
           .filter(({ k }) => !hidden.includes(k.key))
           .map(({ k, i }) => {
@@ -67,19 +67,27 @@ export default function KpiCards({
               <article
                 key={k.key}
                 data-testid={`kpi-${k.key}`}
-                className="flex h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-md px-1 text-[var(--tc-text-invert)]"
-                style={{ backgroundColor: palette[i] }}
-                // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
+                className="relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]"
                 title={
                   s.currencies && s.currencies.length > 1
                     ? `多币种混算：${s.currencies.join(" / ")}（未换汇，金额按原币相加）`
                     : undefined
                 }
               >
-                <span className="truncate text-[14px] leading-[18px]">{k.label}</span>
-                <span className="mt-1 truncate text-[18px] font-medium leading-[18px] tabular-nums">{k.value(s)}</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-[3px]"
+                  style={{ backgroundColor: palette[i] }}
+                />
+                <span className="text-center text-[13px] leading-[18px] text-[var(--tc-muted)]">{k.label}</span>
+                <span className="mt-0.5 text-center text-[18px] font-semibold leading-[20px] tabular-nums text-[var(--tc-text)]">
+                  {k.value(s)}
+                </span>
                 {text && (
-                  <span className="truncate text-[11px] leading-[13px] tabular-nums" data-testid={`kpi-delta-${k.key}`}>
+                  <span
+                    className="mt-0.5 text-center text-[11px] leading-[13px] tabular-nums text-[var(--tc-muted)]"
+                    data-testid={`kpi-delta-${k.key}`}
+                  >
                     {text}
                   </span>
                 )}

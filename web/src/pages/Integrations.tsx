@@ -14,7 +14,7 @@ const CARDS = [
     slug: "tiktok",
     name: "TikTok",
     tiles: ["T"],
-    tone: "text-[#111111]",
+    tone: "text-[var(--tc-text-strong)]",
     description: "Receiving costs and sending conversions to TikTok",
   },
   {

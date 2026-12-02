@@ -119,17 +119,35 @@ export default function MantineLogTable<T>({
         {index < columns.length - 1 && (
           <span
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
             aria-label={`调整列宽 ${column.label}`}
+            aria-valuemin={60}
+            aria-valuemax={600}
+            aria-valuenow={widths[column.key] ?? column.width ?? DEFAULT_WIDTH}
             className="tc-col-resize"
             data-testid={`col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const delta = event.key === "ArrowRight" ? 16 : -16;
+              const currentW = widths[column.key] ?? column.width ?? DEFAULT_WIDTH;
+              const next = Math.round(Math.min(600, Math.max(60, currentW + delta)));
+              // widths 是受控 prop（父组件经 onWidthsChange 回写），非本地 state；
+              // 键盘单步等价于一次完整的指针拖拽起止，同步 bump widthVersion 让
+              // DataTable 重新测量列宽（与 startResize 的 onUp 行为一致，见上方 82 行）。
+              onWidthsChange({ ...widths, [column.key]: next });
+              setWidthVersion((current) => current + 1);
+            }}
           />
         )}
       </span>
     ),
     width: widths[column.key] ?? column.width ?? DEFAULT_WIDTH,
     textAlign: column.align === "right" ? "right" : undefined,
+    cellsClassName: column.align === "right" ? "tabular-nums" : undefined,
     sortable: false,
     resizable: false,
     pinned: pinFirst && column.key === firstKey ? "left" : undefined,

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
 import { readInboundAliasText } from "../lib/flow-filter-form";
 import { applySubIdPreset } from "../lib/inbound-parameters-form";
+import ConfirmDialog from "./ConfirmDialog";
 
 interface Mapping {
   field: string;
@@ -28,6 +29,7 @@ export default function InboundParametersEditor({
   subIdPreset?: boolean;
 }) {
   const [draft, setDraft] = useState(() => readDraft(value));
+  const [confirmPreset, setConfirmPreset] = useState(false);
   if (draft.source !== value) setDraft(readDraft(value));
   const commit = (rows: Mapping[]) => {
     const source = JSON.stringify(
@@ -58,19 +60,7 @@ export default function InboundParametersEditor({
         value. Precedence: Campaign &gt; Source &gt; canonical &gt; global.
       </p>
       {subIdPreset && (
-        <button
-          type="button"
-          data-testid="sub-id-preset"
-          className="tc-btn"
-          onClick={() => {
-            if (!window.confirm("Map T1…T10 to Sub IDs 1–10? Existing mappings are kept.")) return;
-            const result = applySubIdPreset(draft.source);
-            if (result.ok) {
-              setDraft(readDraft(result.value));
-              onChange(result.value);
-            }
-          }}
-        >
+        <button type="button" data-testid="sub-id-preset" className="tc-btn" onClick={() => setConfirmPreset(true)}>
           Map T1…T10
         </button>
       )}
@@ -153,6 +143,21 @@ export default function InboundParametersEditor({
           kept.
         </p>
       )}
+      <ConfirmDialog
+        open={confirmPreset}
+        title="Map T1…T10"
+        message="Map T1…T10 to Sub IDs 1–10? Existing mappings are kept."
+        confirmLabel="Apply"
+        onCancel={() => setConfirmPreset(false)}
+        onConfirm={() => {
+          const result = applySubIdPreset(draft.source);
+          if (result.ok) {
+            setDraft(readDraft(result.value));
+            onChange(result.value);
+          }
+          setConfirmPreset(false);
+        }}
+      />
     </section>
   );
 }

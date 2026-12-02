@@ -2,6 +2,7 @@
 import { useState } from "react";
 
 import Modal from "../../components/Modal";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { newId, type ConversionType } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
 import { offerCapacityEffect } from "../../../../shared/conversion-capacity";
@@ -31,6 +32,7 @@ export default function ConversionTypes({
 }) {
   const [items, setItems] = useState(initial);
   const [editing, setEditing] = useState<ConversionType | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ConversionType | null>(null);
   const [draft, setDraft] = useState<ConversionType>(EMPTY);
   const [valuesText, setValuesText] = useState("");
 
@@ -71,10 +73,7 @@ export default function ConversionTypes({
     setEditing(null);
   };
   const remove = (item: ConversionType) => {
-    if (!window.confirm(`Delete conversion type "${item.name}"?`)) return;
-    const next = items.filter((i) => i.id !== item.id);
-    setItems(next);
-    persist(next);
+    setPendingDelete(item);
   };
 
   return (
@@ -277,6 +276,22 @@ export default function ConversionTypes({
           </div>
         </Modal>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete conversion type"
+        message={pendingDelete ? `Delete conversion type "${pendingDelete.name}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const next = items.filter((i) => i.id !== pendingDelete.id);
+          setItems(next);
+          persist(next);
+          setPendingDelete(null);
+        }}
+      />
     </SettingsShell>
   );
 }

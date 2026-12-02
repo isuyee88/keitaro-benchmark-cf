@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import { useSearchParams } from "react-router";
 
@@ -88,6 +89,7 @@ const COLUMN_PREFERENCES = {
 };
 
 export default function Trends() {
+  const { t } = useTranslation();
   useDisplayCurrency();
   const [params, setParams] = useSearchParams();
   // #141：URL 是唯一事实源——parse 派生粒度/筛选/日期，后退/前进自然恢复，避免镜像 state 漂移。
@@ -226,11 +228,11 @@ export default function Trends() {
   return (
     <TcMantineProvider>
       <section>
-        <h1 className="sr-only">Trends</h1>
+        <h1 className="page-title mb-3">Trends</h1>
         {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
             内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label="时间粒度">
+          <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}>
             {SEGMENTS.map((s) => (
               <button
                 key={s.key}
@@ -250,7 +252,7 @@ export default function Trends() {
             <div className="relative">
               <button
                 type="button"
-                aria-label="时间范围"
+                aria-label={t("_3")}
                 className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
                 aria-expanded={dateOpen}
                 onClick={() => setDateOpen((open) => !open)}
@@ -272,7 +274,7 @@ export default function Trends() {
             <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
               Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
             </button>
-            <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
+            <button type="button" aria-label={t("_4")} className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
               <Icon
                 name="refresh"
                 width={18}

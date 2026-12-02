@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "../../components/Modal";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
 import { settingsRetryOptions } from "../../lib/settings-retry";
 import { invalidateGeoProfiles } from "../../lib/geo-profiles";
@@ -18,6 +19,7 @@ export default function GeoProfiles() {
   const [editing, setEditing] = useState<GeoProfile | null>(null);
   const [draft, setDraft] = useState<GeoProfile>({ id: "", name: "", countries: [] });
   const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<GeoProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // #84：查询返回载入列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -62,8 +64,7 @@ export default function GeoProfiles() {
     void persist(next);
   };
   const remove = (item: GeoProfile) => {
-    if (!window.confirm(`Delete geo profile "${item.name}"?`)) return;
-    void persist(items.filter((i) => i.id !== item.id));
+    setPendingDelete(item);
   };
 
   return (
@@ -171,6 +172,21 @@ export default function GeoProfiles() {
           </div>
         </Modal>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete geo profile"
+        message={pendingDelete ? `Delete geo profile "${pendingDelete.name}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={saving}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const target = pendingDelete;
+          setPendingDelete(null);
+          void persist(items.filter((i) => i.id !== target.id));
+        }}
+      />
     </section>
   );
 }
