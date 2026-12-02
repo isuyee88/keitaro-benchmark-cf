@@ -73,14 +73,17 @@ interface MetricColumn {
   render: (r: GroupedRow) => ReactNode;
 }
 
-/** 指标目录 → 列：数值格式按 kind，revenue/profit/roi 走条件染色（ToneValue 红绿+▲▼ 双通道）。 */
+/** 指标目录 → 列：数值格式按 kind，revenue/profit/roi 走条件染色（ToneValue 红绿+▲▼ 双通道）。
+ *  #676：正 profit/roi 用 tc-prof（绿字+喷涂底+左缘），revenue 保持普通 tc-pos。 */
 function catalogColumn(metric: ReportMetric, t: TFunction): MetricColumn {
   const label = t(`report.metric.${metric.key}`, { defaultValue: metric.label });
   const format = (value: number) =>
     metric.kind === "money" ? fmtMoney(value) : metric.kind === "pct" ? fmtPct(value) : fmtInt(value);
   const text = (r: GroupedRow) => format(metric.compute(r));
   const tonal = metric.key === "revenue" || metric.key === "profit" || metric.key === "roi";
-  const render = (r: GroupedRow) => (tonal ? <ToneValue value={metric.compute(r)} text={text(r)} /> : text(r));
+  const prof = metric.key === "profit" || metric.key === "roi";
+  const render = (r: GroupedRow) =>
+    tonal ? <ToneValue value={metric.compute(r)} text={text(r)} prof={prof} /> : text(r);
   return { key: metric.key, label, text, render };
 }
 
@@ -448,7 +451,8 @@ export default function CreateReport() {
   const safePage = Math.min(page, maxPageIndex);
   const pageRows = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
-    hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) && query.data?.conversionMetricsAvailable !== false;
+    hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) &&
+    query.data?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
     ...metric,
     text: (row: GroupedRow) =>
@@ -523,7 +527,8 @@ export default function CreateReport() {
     downloadRowsCsvAndRecord(
       `report-${(activeApplied?.dims ?? []).join("-") || "none"}.csv`,
       rows,
-      (items) => toCsv(items, activeApplied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}, (d) => dimLabel(d, t)),
+      (items) =>
+        toCsv(items, activeApplied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}, (d) => dimLabel(d, t)),
       { onNotice: setExportNote },
     );
   };

@@ -117,7 +117,7 @@ export default function Users() {
                       {user.role !== "administrator" && (
                         <button
                           type="button"
-                          className="tc-link text-[var(--tc-neg)]"
+                          className="tc-btn tc-btn-danger"
                           onClick={() => {
                             if (archive.isPending) return;
                             setError(null);

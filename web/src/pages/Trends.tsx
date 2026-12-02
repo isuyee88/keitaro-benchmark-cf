@@ -13,6 +13,7 @@ import MantinePager from "../components/MantinePager";
 import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
+import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
@@ -67,10 +68,19 @@ const METRICS = [
   { key: "conversions", label: "Conv.", render: (r: TrendMetricRow) => fmtInt(r.conversions) },
   { key: "revenue", label: "Revenue", render: (r: TrendMetricRow) => fmtMoney(r.revenue) },
   { key: "cost", label: "Cost", render: (r: TrendMetricRow) => fmtMoney(r.cost, REPORT_COST_PRECISION) },
-  { key: "profit", label: "Profit/Loss (all)", render: (r: TrendMetricRow) => fmtMoney(r.profit) },
+  // #676：正 profit/roi 用 tc-prof（绿字+喷涂底+左缘），负值 tc-neg。
+  {
+    key: "profit",
+    label: "Profit/Loss (all)",
+    render: (r: TrendMetricRow) => <ToneValue value={r.profit} text={fmtMoney(r.profit)} prof />,
+  },
   { key: "cr", label: "CR", render: (r: TrendMetricRow) => fmtPct(r.cr) },
   { key: "epc", label: "EPC (all)", render: (r: TrendMetricRow) => fmtMoney(r.epc) },
-  { key: "roi", label: "ROI (all)", render: (r: TrendMetricRow) => fmtPct(r.roi) },
+  {
+    key: "roi",
+    label: "ROI (all)",
+    render: (r: TrendMetricRow) => <ToneValue value={r.roi} text={fmtPct(r.roi)} prof />,
+  },
   { key: "payout", label: "Payout", render: (r: TrendMetricRow) => fmtMoney(r.payout) },
   { key: "sales", label: "Sales", render: (r: TrendMetricRow) => fmtInt(r.sales) },
   { key: "leads", label: "Leads", render: (r: TrendMetricRow) => fmtInt(r.leads) },

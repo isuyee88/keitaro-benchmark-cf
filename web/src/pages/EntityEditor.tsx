@@ -2462,7 +2462,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       {!isNew && (
         <button
           type="button"
-          className="mr-auto text-sm text-[var(--tc-danger)]"
+          className="tc-btn tc-btn-danger mr-auto"
           disabled={remove.isPending || offersBlocked}
           title={offersBlocked ? "Offers are read-only for this account" : undefined}
           onClick={() => {
@@ -2739,7 +2739,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     {!isNew && (
                       <button
                         type="button"
-                        className="ml-auto text-sm text-[var(--tc-danger)]"
+                        className="tc-btn tc-btn-danger ml-auto"
                         disabled={remove.isPending || offersBlocked}
                         onClick={() => {
                           if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
