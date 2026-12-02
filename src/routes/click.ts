@@ -49,6 +49,7 @@ import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
+import { generateNetworkClickId, type NetworkClickBasis } from "../lib/click-id-network";
 import {
   bindingTtlSeconds,
   visitorIdentity,
@@ -418,6 +419,32 @@ function visitorShardName(campaignId: string, colo: string, scope: string | unde
   return scope === "global" ? campaignId : `${campaignId}|${colo || "unknown"}`;
 }
 
+/** #676：点击 ID 生成。CLICK_ID_NETWORK=network 时用 md5(request.cf 网络信息) 前缀 +
+ * campaignId + 时间戳 + 随机码的 ≤32 字符点击 ID（见 src/lib/click-id-network.ts）；
+ * 任何失败（campaignId 越界等）或开关未设置都静默回退旧 crypto.randomUUID()——
+ * 点击 302 热路径绝不能因为这段新逻辑抛错或变慢。 */
+export function generateClickId(
+  env: Env,
+  campaignId: string,
+  cf: Record<string, unknown> | undefined,
+  ip: string,
+): string {
+  if (env.CLICK_ID_NETWORK !== "network") return crypto.randomUUID();
+  try {
+    const basis: NetworkClickBasis = {
+      ip,
+      asn: typeof cf?.asn === "string" || typeof cf?.asn === "number" ? cf.asn : undefined,
+      colo: typeof cf?.colo === "string" ? cf.colo : undefined,
+      httpProtocol: typeof cf?.httpProtocol === "string" ? cf.httpProtocol : undefined,
+      tlsVersion: typeof cf?.tlsVersion === "string" ? cf.tlsVersion : undefined,
+    };
+    return generateNetworkClickId(basis, campaignId);
+  } catch {
+    // campaignId 超出 10 字符等边界情况：回退旧格式而不是让点击失败。
+    return crypto.randomUUID();
+  }
+}
+
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(
   c: Context<{ Bindings: Env }>,
@@ -475,9 +502,12 @@ export async function executeClick(
   mark("start");
 
   // 1.1 每击新 clickId（入站 token 的 clickId 只是签发占位）；维度/UA 先解析，供 flow 过滤与抽签。
+  // #676：CLICK_ID_NETWORK=network 时切到 md5(request.cf 网络信息) 前缀 + campaignId + 时间戳 +
+  // 随机码的 ≤32 字符点击 ID（见 src/lib/click-id-network.ts）；任何生成失败（如 campaignId 越界）
+  // 都静默回退旧 crypto.randomUUID()，绝不让点击路径因此报错。默认（空/未设置）走旧格式。
   const ua = header("user-agent");
   const ip = input.ip || header("cf-connecting-ip") || header("x-forwarded-for").split(",")[0]?.trim() || "0.0.0.0";
-  const clickId = crypto.randomUUID();
+  const clickId = generateClickId(env, entryPayload.campaignId, input.cf, ip);
   const requestUrl = input.url;
   const dims = extractDimensions(
     ua,

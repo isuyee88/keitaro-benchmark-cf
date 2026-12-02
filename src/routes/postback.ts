@@ -8,6 +8,7 @@ import { drainConversionContexts } from "../lib/conversion-context";
 import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
+import { isNetworkClickId } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
@@ -243,11 +244,14 @@ postback.on(["GET", "POST"], "/", async (c) => {
   }
 
   // 3) clickId 有效性：短点击引用（26 位 Crockford Base32）先解码为 click UUID 并读归因记录；
-  //    非短串回落旧 ct3 验签路径（过渡期兼容，回传双格式始终在线——见 spec §5.6）。
+  //    新网络点击 ID（≤32）直接按字符串读归因；两者之外的串回落旧 ct3 验签路径
+  //    （过渡期三种格式始终在线——见 spec §5.6）。
   // #444：归因窗口可配置（Settings → Main，分钟）。超窗与签名非法同样拒绝，
   // 但错误文案区分「窗口外」与「令牌无效」，便于联盟侧排查；两者都不回显签名细节。
   const windowMs = runtime.main.attributionWindowMinutes * 60_000;
-  const shortClickId = decodeOutboundSubIdToUuid(body.clickId);
+  const networkClickId = isNetworkClickId(body.clickId) ? body.clickId : null;
+  const decodedBase32 = networkClickId ? null : decodeOutboundSubIdToUuid(body.clickId);
+  const shortClickId = networkClickId ?? decodedBase32;
   let clickPayload: Ct3TokenPayload | null;
   if (shortClickId) {
     let lookup = await getClickAttribution(env, shortClickId);

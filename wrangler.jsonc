@@ -48,6 +48,10 @@
     // Workers Caching 实验只匹配下面的合成测试 Campaign。
     "CLICK_CACHE_ENGINE": "workers-caching",
     "CLICK_CACHE_EXPERIMENT_CAMPAIGN_ID": "59",
+    // #676 click uuid 改造：默认留空＝旧 crypto.randomUUID()；设为 network 才切到
+    // md5(request.cf 网络信息) 前缀 + campaignId + 时间戳 + 随机码的 ≤32 字符点击 ID。
+    // 生产先关闭，待 Preview 验证 postback 匹配率后再逐步放量（见 docs/issue-2-clickid-format-plan.md）。
+    "CLICK_ID_NETWORK": "",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
@@ -170,6 +174,8 @@
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
       // 缓存引擎 A/B 开关：Preview 默认走 memo-api（A），可单独设 workers-caching 验证 B。
       "CLICK_CACHE_ENGINE": "memo-api",
+      // #676 click uuid 改造：Preview 先打开验证新格式 postback 匹配率，prod 仍默认关闭。
+      "CLICK_ID_NETWORK": "network",
     },
     "d1_databases": [
       {

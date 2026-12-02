@@ -69,6 +69,8 @@ export interface Env {
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   /** 出站 subid 模式：默认 short（26 位 Crockford Base32 点击引用）；设为 ct3 回退旧 526 字符 token。 */
   OUTBOUND_SUBID_MODE?: string;
+  /** click uuid 改造：设为 network 时用 md5(request.cf 网络信息) ≤32 点击 ID（#676 click uuid 接线）；缺省回退 crypto.randomUUID()。 */
+  CLICK_ID_NETWORK?: string;
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
