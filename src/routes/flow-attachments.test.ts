@@ -52,6 +52,7 @@ describe("shared Flow attachment API", () => {
       ok: true,
       campaigns: ["1", "2"],
     });
+    put.mockClear();
     expect((await call("PATCH", "/api/admin/flows/10/attach/2", { weight: 25, is_default: 1 })).status).toBe(200);
     expect(
       DB.raw.prepare("SELECT weight,is_default FROM campaign_flows WHERE flow_id=10 AND campaign_id='2'").get(),
@@ -59,9 +60,18 @@ describe("shared Flow attachment API", () => {
       weight: 25,
       is_default: 1,
     });
+    expect(put.mock.calls.map(([key]) => key).sort()).toEqual(["flows:2", "livecfg:v1:epoch:2"]);
+    const patchedEpoch = put.mock.calls.find(([key]) => key === "livecfg:v1:epoch:2")?.[1];
+    expect(typeof patchedEpoch).toBe("string");
+    expect(patchedEpoch).not.toBe(epochValues[1]);
 
+    put.mockClear();
     remove.mockClear();
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(200);
+    expect(put.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:epoch:2"]);
+    const detachedEpoch = put.mock.calls[0]?.[1];
+    expect(typeof detachedEpoch).toBe("string");
+    expect(detachedEpoch).not.toBe(patchedEpoch);
     expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v2:current:2"]]);
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({ ok: true, campaigns: ["1"] });
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(404);
