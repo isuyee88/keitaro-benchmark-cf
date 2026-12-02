@@ -5,6 +5,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { EntityName } from "../../lib/entities";
+import type { DataTableColumn } from "mantine-datatable";
+import TcDataTable from "../../components/TcDataTable";
 import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
 import { refreshEntityCache } from "../../lib/entity-cache";
 import { useHelp } from "../../components/HelpPanel";
@@ -154,49 +156,58 @@ export default function Archive() {
           The {TABS.find((t) => t.key === tab)?.label} archive is empty.
         </p>
       ) : (
-        <table className="tc-table" data-testid="archive-table">
-          <thead>
-            <tr>
-              <th className="text-left">Object</th>
-              <th className="text-left">Archived at</th>
-              <th className="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id} data-testid={`archive-row-${row.id}`}>
-                <td>
-                  <span className="font-medium">{rowLabel(row)}</span>
-                  <span className="ml-2 text-xs text-[var(--tc-text-muted)]">{row.id}</span>
-                </td>
-                <td>{when(row.archived_at)}</td>
-                <td className="text-right">
-                  <button
-                    type="button"
-                    className="tc-link mr-4"
-                    data-testid={`archive-restore-${row.id}`}
-                    disabled={busy}
-                    onClick={() => restore.mutate(row)}
-                  >
-                    Restore
-                  </button>
-                  <button
-                    type="button"
-                    className="tc-link text-[var(--tc-danger-accent)]"
-                    data-testid={`archive-purge-${row.id}`}
-                    disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm(`Permanently delete "${rowLabel(row)}"? This cannot be undone.`)) return;
-                      purge.mutate(row);
-                    }}
-                  >
-                    Delete permanently
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <TcDataTable
+          rows={rows}
+          getKey={(row) => row.id}
+          testId="archive-table"
+          emptyText=""
+          columns={
+            [
+              {
+                accessor: "object",
+                title: "Object",
+                // #676：保留 per-row testid，e2e（settings.spec / parity·object-line）依赖 archive-row-<id>。
+                render: (row) => (
+                  <span data-testid={`archive-row-${row.id}`}>
+                    <span className="font-medium">{rowLabel(row)}</span>
+                    <span className="ml-2 text-xs text-[var(--tc-text-muted)]">{row.id}</span>
+                  </span>
+                ),
+              },
+              { accessor: "archived_at", title: "Archived at", render: (row) => when(row.archived_at) },
+              {
+                accessor: "__actions",
+                title: "Actions",
+                textAlign: "right",
+                render: (row) => (
+                  <span className="flex justify-end gap-4">
+                    <button
+                      type="button"
+                      className="tc-link mr-4"
+                      data-testid={`archive-restore-${row.id}`}
+                      disabled={busy}
+                      onClick={() => restore.mutate(row)}
+                    >
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-link text-[var(--tc-danger-accent)]"
+                      data-testid={`archive-purge-${row.id}`}
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`Permanently delete "${rowLabel(row)}"? This cannot be undone.`)) return;
+                        purge.mutate(row);
+                      }}
+                    >
+                      Delete permanently
+                    </button>
+                  </span>
+                ),
+              },
+            ] satisfies DataTableColumn<ArchivedRow>[]
+          }
+        />
       )}
 
       {restore.error || purge.error || purgeAll.error ? (
