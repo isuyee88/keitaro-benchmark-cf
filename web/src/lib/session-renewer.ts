@@ -1,6 +1,4 @@
-// session-renewer.ts —— #680：到期前静默续期。集中注册一次，避免各页重复 setInterval。
-// 与吊销语义（#666 A3）正交：/refresh 受 requireAdmin + token_version 比对保护，
-// 吊销后 refresh 也 401；apiFetch 的 401s 处理会清 token 并跳登录。失败不清 token、不登出。
+// #680：仅在会话临近到期时尝试静默续期。续期失败后，由正常业务请求确认会话是否失效。
 import { getToken } from "./auth";
 import { refreshSession } from "./session";
 import { sessionExpirySeconds, setTokenAndExpiry } from "./session-expiry";
@@ -9,19 +7,19 @@ const REFRESH_MARGIN_SECONDS = 30 * 60;
 const REFRESH_RETRY_MS = 2 * 60 * 1000;
 
 let renewing = false;
-function renewIfDue(force = false): void {
+function renewIfDue(): void {
   const token = getToken();
   if (!token) return;
   const exp = sessionExpirySeconds();
   if (exp === undefined) return;
   const now = Date.now() / 1000;
-  if (!force && now >= exp - REFRESH_MARGIN_SECONDS) return; // 未到窗口
-  if (now >= exp) return; // 已过期由业务 401 兜底，不再试图续
+  if (now < exp - REFRESH_MARGIN_SECONDS || now >= exp) return;
   if (renewing) return;
   renewing = true;
   refreshSession()
     .then((result) => {
-      const nextExp = Math.floor(Date.now() / 1000 + (result.expires_in ?? 0));
+      if (getToken() !== token) return;
+      const nextExp = Math.floor(Date.now() / 1000 + result.expires_in);
       setTokenAndExpiry(result.token, nextExp);
     })
     .catch(() => {
@@ -40,9 +38,7 @@ export function installSessionRenewer(): void {
     if (document.visibilityState === "visible") renewIfDue();
   };
   run();
-  const iv = setInterval(run, REFRESH_RETRY_MS); // 周期兜底
+  setInterval(run, REFRESH_RETRY_MS);
   window.addEventListener("focus", run);
-  window.addEventListener("visibilitychange", run);
-  // 进程生命周期内持续；非 SPA 卸载自然停止。
-  void iv;
+  document.addEventListener("visibilitychange", run);
 }
