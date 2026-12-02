@@ -72,6 +72,28 @@ export const DIM_LABEL: Record<Dim, string> = {
   browser: "Browser",
 };
 
+/** #492 时间分组维度（Create report Grouping 目录：year/month/week/weekday/day/hour，零后端额度）。
+ * 与 src/lib/report.ts TIME_DIMS 镜像；值格式由服务端日历桶表达式决定（weekday=1..7）。 */
+export type TimeDim = "year" | "month" | "week" | "weekday" | "day" | "hour";
+export const TIME_DIMS: TimeDim[] = ["year", "month", "week", "weekday", "day", "hour"];
+export type GroupingDim = Dim | TimeDim;
+export const GROUPING_DIMS: GroupingDim[] = [...DIMS, ...TIME_DIMS];
+export function isGroupingDim(value: string): value is GroupingDim {
+  return (DIMS as string[]).includes(value) || (TIME_DIMS as string[]).includes(value);
+}
+export const TIME_DIM_LABEL: Record<TimeDim, string> = {
+  year: "Year",
+  month: "Month",
+  week: "Week",
+  weekday: "Weekday",
+  day: "Day",
+  hour: "Hour",
+};
+/** 分组维度显示名（实体/访问者维度走 DIM_LABEL；时间维度走 TIME_DIM_LABEL）。 */
+export function groupingDimLabel(dim: GroupingDim): string {
+  return dim in TIME_DIM_LABEL ? TIME_DIM_LABEL[dim as TimeDim] : DIM_LABEL[dim as Dim];
+}
+
 /** 单维度报表行：点击/成本来自 AE，转化/收入来自 D1 approved（metrics=1）。 */
 export interface ReportRow {
   name: string;
@@ -148,7 +170,7 @@ interface RawReport {
   rows: Array<Record<string, unknown>>;
 }
 
-function num(v: unknown): number {
+export function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 }
@@ -175,7 +197,7 @@ export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "netwo
   };
 }
 
-function buildQs(params: Record<string, string | undefined>): string {
+export function buildQs(params: Record<string, string | undefined>): string {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, v);
   return qs.toString();
@@ -350,7 +372,7 @@ export interface GroupedReportPage {
 }
 
 export async function fetchGroupedReport(
-  dims: Dim[],
+  dims: GroupingDim[],
   sinceIso: string,
   opts: ReportQueryOptions & { filters?: ReportFilters; limit?: number; offset?: number } = {},
 ): Promise<GroupedReportPage> {
@@ -364,7 +386,7 @@ export async function fetchGroupedReport(
   }
   const data = await apiFetch<{
     ok: true;
-    dims: Dim[];
+    dims: GroupingDim[];
     rows: Array<Record<string, unknown>>;
     has_more?: boolean;
     conversion_metrics_available?: boolean;
@@ -400,7 +422,7 @@ export async function fetchGroupedReport(
 
 /** A partial report is explicit; failed or stalled pages never become successful totals. */
 export async function fetchGroupedReportPages(
-  dims: Dim[],
+  dims: GroupingDim[],
   sinceIso: string,
   opts: ReportQueryOptions & { maxRows?: number; pageSize?: number } = {},
 ): Promise<{

@@ -17,11 +17,13 @@ import {
   overlayCosts,
   queryAllClickGroups,
   queryAllDimensionClicks,
+  queryTrendDimensionPage,
   readWorkbenchIds,
   readWorkbenchMetrics,
   workbenchReadError,
   workbenchWindow,
   workbenchHasMembers,
+  type TrendDimensionRow,
 } from "../lib/report-object";
 import { workbenchEntityFilter, type WorkbenchEntityName } from "../lib/entities";
 import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
@@ -31,17 +33,20 @@ import {
   dimensionReportQuery,
   dimensionRangeQuery,
   groupedDimensionQuery,
+  isGroupingDim,
   timeSeriesReportQuery,
   queryReport,
   mapRows,
   mapDimensionRows,
   mapGroupRows,
   type GroupedRow,
+  type GroupingDim,
   type ReportFilters,
   type ReportRow,
   type Dim,
   type Bucket,
   DIMS,
+  TIME_DIMS,
   BUCKETS,
 } from "../lib/report";
 import {
@@ -53,11 +58,17 @@ import {
   queryGroupedConversions,
 } from "../lib/report-metrics";
 import { clickAeDataset } from "../lib/ae-dataset";
+import { edgeCache, observeEdgeCache, serverTimingRecorder, type EdgeJsonCache } from "../lib/edge-cache";
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
 
+/** Report cache with an observable `Server-Timing: rc;desc=hit|miss|off` per read (#665 M1 release check). */
+const reportCache = (c: Parameters<typeof serverTimingRecorder>[0]) =>
+  observeEdgeCache(edgeCache(), serverTimingRecorder(c));
+
 const MAX_CAMPAIGN_ID = 128;
+const GROUPING_DIMS_JOIN = [...DIMS, ...TIME_DIMS].join(",");
 
 // M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
 // F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
@@ -65,7 +76,7 @@ const MAX_CAMPAIGN_ID = 128;
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
 // #36：泛型放宽为 T（group 端点缓存 { page, hasMore } 对象，其余调用方仍是行数组）。
 async function cachedRows<T>(
-  kv: KVNamespace | undefined,
+  kv: EdgeJsonCache | undefined,
   key: string,
   ttl: number,
   compute: () => Promise<T>,
@@ -90,7 +101,7 @@ async function cachedRows<T>(
 }
 
 async function cachedDimension(
-  kv: KVNamespace | undefined,
+  kv: EdgeJsonCache | undefined,
   dim: string,
   since: string,
   compute: () => Promise<ReportRow[]>,
@@ -118,7 +129,7 @@ report.get("/", async (c) => {
   try {
     // campaign 报表也走 KV：键独立命名空间，避免与 /over 维度缓存互撞。
     const rows = await cachedRows(
-      c.env.AE_STATS_CACHE,
+      reportCache(c),
       await reportCacheKey("campaign", c.env.ENVIRONMENT, [campaign, since]),
       CACHE_TTL.reportKv,
       () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, since, dataset)),
@@ -148,6 +159,80 @@ report.get("/over", async (c) => {
   }
   const until = rawUntil || undefined;
 
+  // #498 维度分组趋势：?bucket=..&dim=.. 同时存在时按「维度值 × 时间桶」出对比序列（默认 Top-10）。
+  // 与时间序列分支同源校验（since/until/过滤器/指标旗标）；dim 必须命中 DIMS 白名单。
+  const groupDim = c.req.query("dim") as Dim | undefined;
+  if (bucket && groupDim) {
+    if (!DIMS.includes(groupDim)) {
+      return c.json({ ok: false, error: `bad ?dim=, one of ${DIMS.join(",")}` }, 400);
+    }
+    const rawLimit = c.req.query("limit");
+    const limit = rawLimit ? Number(rawLimit) : 10;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      return c.json({ ok: false, error: "bad ?limit=, 1..20" }, 400);
+    }
+    const filters = parseFilters(c);
+    if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+    const campaignId = c.req.query("campaign_id");
+    if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
+      return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
+    }
+    if (campaignId && filters.campaignId && campaignId !== filters.campaignId) {
+      return c.json({ ok: false, error: "conflicting campaign filters" }, 400);
+    }
+    const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
+    const conversionTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
+    try {
+      const { rows, values } = await cachedRows<{ rows: TrendDimensionRow[]; values: string[] }>(
+        reportCache(c),
+        await reportCacheKey("trends-dim", c.env.ENVIRONMENT, [
+          bucket,
+          groupDim,
+          since,
+          until,
+          metrics,
+          await filterCacheKey(selectedFilters),
+          limit,
+        ]),
+        CACHE_TTL.reportKv,
+        () =>
+          queryTrendDimensionPage(
+            c.env.ANALYTICS_SQL,
+            c.env.DB,
+            groupDim,
+            bucket,
+            since,
+            until,
+            metrics,
+            selectedFilters,
+            limit,
+            conversionTypes,
+            dataset,
+          ),
+      );
+      let labels: Record<string, Record<string, string>> = {};
+      const labelTable = ENTITY_DIM_TABLES[groupDim];
+      if (labelTable && c.env.DB && values.length > 0) {
+        const entityLabels = await loadEntityLabels(c.env.DB, { [labelTable]: values });
+        labels = { [groupDim]: entityLabels[labelTable] ?? {} };
+      }
+      return c.json({
+        ok: true,
+        dim: groupDim,
+        bucket,
+        since,
+        until: until ?? null,
+        metrics,
+        limit,
+        conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([groupDim], selectedFilters),
+        rows,
+        labels,
+      });
+    } catch {
+      return c.json({ ok: false, ...safeQueryError(c) }, 502);
+    }
+  }
+
   // G7b 时间序列模式：?bucket=hour|day|month|weekday，返回全局时间桶序列（dim 不参与分组，可省略）。
   // F4：metrics=1 时并行读 D1 conversions（approved），按桶合并 revenue/conversions。
   if (bucket) {
@@ -163,7 +248,7 @@ report.get("/over", async (c) => {
     const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
     try {
       const rows = await cachedRows(
-        c.env.AE_STATS_CACHE,
+        reportCache(c),
         await reportCacheKey("timeseries", c.env.ENVIRONMENT, [
           bucket,
           since,
@@ -282,7 +367,7 @@ report.get("/over", async (c) => {
   if (until) {
     try {
       const rows = await cachedRows(
-        c.env.AE_STATS_CACHE,
+        reportCache(c),
         await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics]),
         CACHE_TTL.reportKv,
         async () => {
@@ -315,7 +400,7 @@ report.get("/over", async (c) => {
   // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
     const rows = await cachedDimension(
-      c.env.AE_STATS_CACHE,
+      reportCache(c),
       campaignId ? `${dim}@${campaignId}` : dim,
       since,
       async () => {
@@ -382,8 +467,8 @@ report.get("/group", async (c) => {
   if (dims.length === 0 || dims.length > 5) {
     return c.json({ ok: false, error: "need ?dims= 1..5 comma-separated dimensions" }, 400);
   }
-  if (dims.some((d) => !DIMS.includes(d as Dim))) {
-    return c.json({ ok: false, error: `bad ?dims=, one of ${DIMS.join(",")}` }, 400);
+  if (dims.some((d) => !isGroupingDim(d))) {
+    return c.json({ ok: false, error: `bad ?dims=, one of ${GROUPING_DIMS_JOIN}` }, 400);
   }
   const rawSince = c.req.query("since_iso");
   if (!isValidSince(rawSince)) return c.json({ ok: false, error: "bad ?since_iso= (ISO-8601 required)" }, 400);
@@ -424,7 +509,7 @@ report.get("/group", async (c) => {
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
     const { page, hasMore } = await cachedRows<{ page: GroupedRow[]; hasMore: boolean }>(
-      c.env.AE_STATS_CACHE,
+      reportCache(c),
       key,
       CACHE_TTL.reportKv,
       async () => {
@@ -432,7 +517,7 @@ report.get("/group", async (c) => {
           metrics && c.env.DB
             ? await queryGroupedConversions(
                 c.env.DB,
-                dims as Dim[],
+                dims as GroupingDim[],
                 since,
                 filters,
                 until,
@@ -440,7 +525,14 @@ report.get("/group", async (c) => {
               )
             : null;
         if (conv) {
-          const clicks = await queryAllClickGroups(c.env.ANALYTICS_SQL, dims as Dim[], since, filters, until, dataset);
+          const clicks = await queryAllClickGroups(
+            c.env.ANALYTICS_SQL,
+            dims as GroupingDim[],
+            since,
+            filters,
+            until,
+            dataset,
+          );
           const merged = mergeGroupedMetrics(clicks, conv).sort(
             (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
           );
@@ -448,10 +540,10 @@ report.get("/group", async (c) => {
         }
         const ae = await queryReport<Record<string, unknown>>(
           c.env.ANALYTICS_SQL,
-          groupedDimensionQuery(dims as Dim[], since, filters, { limit, offset }, until, dataset),
+          groupedDimensionQuery(dims as GroupingDim[], since, filters, { limit, offset }, until, dataset),
         );
         const hasMore = ae.length > limit;
-        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as Dim[]);
+        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);
         if (!metrics || !c.env.DB) return { page: base, hasMore };
         return { page: base, hasMore };
       },
@@ -524,7 +616,7 @@ report.get("/networks", async (c) => {
   }
   try {
     const rows = await cachedRows(
-      c.env.AE_STATS_CACHE,
+      reportCache(c),
       await reportCacheKey("networks", c.env.ENVIRONMENT, [since, rawUntil]),
       CACHE_TTL.reportKv,
       async () =>
@@ -575,7 +667,7 @@ report.get("/range", async (c) => {
   const historical = Date.parse(until) <= todayStartUtc;
   const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
   const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [dim, since, until]);
-  const kv = c.env.AE_STATS_CACHE;
+  const kv = reportCache(c);
 
   if (kv) {
     try {

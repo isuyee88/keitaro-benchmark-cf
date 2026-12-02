@@ -358,6 +358,89 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
       expect(download.suggestedFilename()).toBe(`${name}-1.csv`);
       expect(await readFile((await download.path())!, "utf8")).toContain(name === "groups" ? "Group A" : "One");
     });
+
+    test("#552 groups occupancy count column shows total and per-type detail", async ({ page }) => {
+      test.skip(name !== "groups");
+      await page.route(new RegExp("/api/admin/groups(\\?|$)"), (route) =>
+        route.fulfill({
+          json: {
+            ok: true,
+            total: 2,
+            rows: [
+              {
+                id: "1",
+                name: "Group A",
+                notes: "first",
+                occupancy: {
+                  total: 3,
+                  byEntity: { campaigns: 2, offers: 1, landings: 0, domains: 0, sources: 0, networks: 0 },
+                },
+              },
+              {
+                id: "2",
+                name: "Group B",
+                notes: "second",
+                occupancy: {
+                  total: 0,
+                  byEntity: { campaigns: 0, offers: 0, landings: 0, domains: 0, sources: 0, networks: 0 },
+                },
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto("/groups");
+      await expect(page.getByTestId("groups-table").locator("thead th", { hasText: "Count" })).toBeVisible();
+      await expect(page.getByTestId("group-occupancy-1")).toHaveText("3");
+      await expect(page.getByTestId("group-occupancy-1")).toHaveAttribute("title", /2 campaigns/);
+      await expect(page.getByTestId("group-occupancy-2")).toHaveText("0");
+    });
+
+    if (name === "sources" || name === "landings") {
+      test("#538 capability matrix exposes Clone/Delete and executes one bulk request each", async ({ page }) => {
+        // 共享夹具的 /auth/me 缺 role（#614 写入口门禁需 administrator）；本用例需写权。
+        await page.route("**/api/admin/auth/me**", (route) =>
+          route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } }),
+        );
+        const cloneBodies: unknown[] = [];
+        const deleteBodies: unknown[] = [];
+        await page.route(`**/api/admin/${name}/bulk-clone`, (route) => {
+          cloneBodies.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+        });
+        await page.route(`**/api/admin/${name}/bulk-delete`, (route) => {
+          deleteBodies.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+        });
+        await page.goto(`/${name}`);
+        await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        await expect(page.getByTestId(`${name}-bulk-clone`)).toBeVisible();
+        await expect(page.getByTestId(`${name}-bulk-delete`)).toBeVisible();
+        await expect(page.getByTestId(`${name}-bulk-enable`)).toHaveCount(0); // Enable/Disable 仅 Campaigns
+
+        page.once("dialog", (dialog) => dialog.accept());
+        await page.getByTestId(`${name}-bulk-clone`).click();
+        await expect.poll(() => cloneBodies.length).toBe(1);
+        expect(cloneBodies[0]).toEqual({ ids: ["1"] });
+        await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Cloned 1 of 1");
+
+        // 成功后清空选择 → 重新勾选再执行 Delete。
+        await expect(page.getByTestId(`${name}-bulk-bar`)).toHaveCount(0);
+        await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        page.once("dialog", (dialog) => dialog.accept());
+        await page.getByTestId(`${name}-bulk-delete`).click();
+        await expect.poll(() => deleteBodies.length).toBe(1);
+        expect(deleteBodies[0]).toEqual({ ids: ["1"] });
+        await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Deleted 1 of 1");
+      });
+    } else {
+      test("#538 capability matrix keeps unintended bulk write buttons hidden", async ({ page }) => {
+        await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        await expect(page.getByTestId(`${name}-bulk-clone`)).toHaveCount(0);
+        await expect(page.getByTestId(`${name}-bulk-delete`)).toHaveCount(0);
+        await expect(page.getByTestId(`${name}-bulk-enable`)).toHaveCount(0);
+      });
+    }
   });
 }
 
@@ -497,3 +580,77 @@ for (const name of ["sources", "networks"] as const) {
     }
   });
 }
+
+test("#540 sources With clicks is server-side, URL-reproducible and narrows list and Σ", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockEntity(page, "sources");
+  // 零点击来源（仅窗口外点击/转化独有）：With clicks 应排除其行与 Σ 贡献。
+  const sourceRows = [
+    { id: "1", name: "Source One", status: "active", group_name: "Group A" },
+    { id: "2", name: "Source Two", status: "active", group_name: "Group B" },
+    { id: "4", name: "Source No Clicks", status: "active", group_name: "Group A" },
+  ];
+  const clicksById: Record<string, number> = { "1": 10, "2": 5, "4": 0 };
+  const reportRows = sourceRows.map((row) => ({
+    sourceId: row.id,
+    clicks: clicksById[String(row.id)] ?? 0,
+    revenue: (clicksById[String(row.id)] ?? 0) > 0 ? 12.5 : 3,
+    cost: 1,
+    sales: 0,
+    leads: 0,
+    rejected: 0,
+    conversions: 0,
+    cr: 0,
+    roi: 0,
+    epc: 0,
+    profit: 2,
+    uniques: 0,
+    payout: 0,
+    cpc: 0,
+  }));
+  await page.route("**/api/admin/sources?**", (route) => {
+    const url = new URL(route.request().url());
+    const filtered = sourceRows.filter(
+      (row) =>
+        (!url.searchParams.get("state") || row.status === url.searchParams.get("state")) &&
+        (url.searchParams.get("clicks") !== "1" || (clicksById[String(row.id)] ?? 0) > 0),
+    );
+    return route.fulfill({ json: { ok: true, total: filtered.length, rows: filtered } });
+  });
+  await page.route("**/api/report/over**", (route) => route.fulfill({ json: { ok: true, rows: reportRows } }));
+  await page.goto("/sources");
+  const table = page.getByTestId("sources-table");
+  const totals = page.getByTestId("sources-totals");
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(totals).toContainText("Clicks: 15");
+  await expect(totals).toContainText("Revenue: $28.00"); // 含零点击来源的 $3.00
+
+  // 勾选 With clicks：列表请求带 clicks=1 与统计窗口。
+  const scoped = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/admin/sources" &&
+      url.searchParams.get("clicks") === "1" &&
+      Boolean(url.searchParams.get("since_iso")) &&
+      Boolean(url.searchParams.get("until_iso"))
+    );
+  });
+  await page.getByTestId("sources-filter-clicks").getByRole("checkbox").check();
+  await scoped;
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await expect(table.locator("tbody")).not.toContainText("Source No Clicks");
+  // Σ 与列表同口径：排除零点击来源。
+  await expect(totals).toContainText("Clicks: 15");
+  await expect(totals).toContainText("Revenue: $25.00");
+  await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBe("1");
+
+  // 刷新/直达 URL 恢复。
+  await page.reload();
+  await expect(page.getByTestId("sources-filter-clicks").getByRole("checkbox")).toBeChecked();
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+
+  // 清空恢复：不再携带 clicks 参数。
+  await page.getByTestId("sources-filter-clicks").getByRole("checkbox").uncheck();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBeNull();
+});

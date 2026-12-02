@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +7,8 @@ import { useTranslation } from "react-i18next";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
-import GlobalSearch from "./GlobalSearch";
+import { clearSessionExpiry } from "../lib/session-expiry";
+import { HeaderMenu } from "./HeaderMenu";
 import {
   applyTheme,
   loadThemeMode,
@@ -19,15 +20,19 @@ import {
   type ThemeMode,
 } from "../lib/theme";
 import { Icon, type IconName } from "./icons";
-import Modal from "./Modal";
-import { HelpMenu } from "./HelpPanel";
 import { LanguageSwitcher } from "./LanguageSwitcher";
+
+// 全局搜索、帮助菜单、内联 fallback Modal 从首屏 entry 下沉：仅在用户实际需要时加载，腾出入口包体预算。
+const GlobalSearch = lazy(() => import("./GlobalSearch"));
+const HelpMenu = lazy(() => import("./HelpPanel").then((m) => ({ default: m.HelpMenu })));
+const Modal = lazy(() => import("./Modal"));
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
 const StatusModal = lazy(() => import("./StatusModal"));
 const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
+const NotificationMenu = lazy(() => import("./NotificationMenu"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -107,170 +112,35 @@ const NAV: TopLevel[] = [
   { kind: "link", label: "Integrations", to: "/integrations", icon: "integrations" },
 ];
 
-const ACTION_META: Record<ActionName, { title: string; description: string }> = {
-  blacklist: {
-    title: "Click filtering lists",
-    description:
-      "Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer. These rules are also available in the campaign Lists tab.",
-  },
-  postback: {
-    title: "Postback URL",
-    description: "",
-  },
-  status: {
-    title: "Status",
-    description: "",
-  },
-  simulate: {
-    title: "Simulate traffic",
-    description:
-      "Run a test click from a chosen IP and User-Agent through the real routing decision (dry run; no statistics, uniqueness or Flow-cap side effects).",
-  },
-  delete: {
-    title: "Delete statistics",
-    description:
-      "Deleting statistics is intentionally disabled: no data-deletion endpoint is exposed, so recorded traffic cannot be erased from the admin UI.",
-  },
+// #474：动作名 → 既有导航标签键（标题跟随语言）。四个动作弹层由各自惰性组件渲染，
+// shell 内联 fallback Modal 目前只覆盖 delete；标题/说明/按钮均走 i18n，不残留英文常量。
+const ACTION_TITLE_KEYS: Record<ActionName, string> = {
+  blacklist: "shell.nav.Click filtering lists",
+  postback: "shell.nav.Postback URL",
+  status: "shell.nav.Status",
+  simulate: "shell.nav.Simulate traffic",
+  delete: "shell.nav.Delete statistics",
+};
+const ACTION_DESCRIPTION_KEYS: Partial<Record<ActionName, string>> = {
+  delete: "shell.action.delete.description",
 };
 
 // `label` is the stable English source key, not the rendered text.
 function titleRoutes(labelFor: (label: string) => string) {
-  return NAV.flatMap((node) =>
+  const fromNav = NAV.flatMap((node) =>
     node.kind === "link"
       ? [{ label: labelFor(node.label), to: node.to }]
       : node.children.flatMap((child) =>
           "to" in child ? [{ label: `${labelFor(child.label)} · ${labelFor(node.label)}`, to: child.to }] : [],
         ),
   );
+  // E 当前入口：/reports/trends 与顶层 Trends 同页；补精确映射（pageTitleFor 最长前缀），
+  // 避免落到 Reports 容器或错父级标题；/trends 的既有映射保留。
+  return [...fromNav, { label: `${labelFor("Trends")} · ${labelFor("Reports")}`, to: "/reports/trends" }];
 }
 
 function isGroupActive(group: Group, pathname: string): boolean {
   return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
-}
-
-function HeaderMenu({
-  label,
-  icon,
-  menuRole = "menu",
-  children,
-}: {
-  label: string;
-  icon: IconName;
-  menuRole?: "menu" | "region";
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const [focusTarget, setFocusTarget] = useState<"first" | "last" | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  const closeAndReturnFocus = useCallback(() => {
-    setOpen(false);
-    setFocusTarget(null);
-    triggerRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-        setFocusTarget(null);
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !focusTarget || menuRole !== "menu") return;
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-    if (items.length > 0) {
-      (focusTarget === "last" ? items[items.length - 1] : items[0]).focus();
-    }
-    // focusTarget 是一次性触发器（打开菜单时设一次，这里消费后必须同步清空，
-    // 否则下次 open 复用旧值会立即再次抢焦），豁免同 SearchObjectHits.tsx #84。
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setFocusTarget(null);
-  }, [open, focusTarget, menuRole]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label={label}
-        aria-expanded={open}
-        aria-haspopup={menuRole === "menu" ? "menu" : "dialog"}
-        onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) => {
-          if (menuRole !== "menu") {
-            if (e.key === "Escape" && open) {
-              e.preventDefault();
-              closeAndReturnFocus();
-            }
-            return;
-          }
-          if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-            if (!open) {
-              e.preventDefault();
-              setFocusTarget("first");
-              setOpen(true);
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setFocusTarget("first");
-            }
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setFocusTarget("last");
-            setOpen(true);
-          } else if (e.key === "Escape" && open) {
-            e.preventDefault();
-            closeAndReturnFocus();
-          }
-        }}
-        className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
-      >
-        <Icon name={icon} width={24} height={24} />
-      </button>
-      {open && (
-        <div
-          ref={menuRef}
-          role={menuRole}
-          aria-label={menuRole === "region" ? label : undefined}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              closeAndReturnFocus();
-              return;
-            }
-            if (menuRole !== "menu") return;
-            const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-            if (items.length === 0) return;
-            const idx = items.indexOf(document.activeElement as HTMLElement);
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              items[(idx + 1) % items.length].focus();
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              items[(idx <= 0 ? items.length : idx) - 1].focus();
-            } else if (e.key === "Home") {
-              e.preventDefault();
-              items[0].focus();
-            } else if (e.key === "End") {
-              e.preventDefault();
-              items[items.length - 1].focus();
-            }
-          }}
-          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
-        >
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function HealthBadge() {
@@ -289,6 +159,71 @@ function HealthBadge() {
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
       <span data-testid="health-status">{label}</span>
     </span>
+  );
+}
+
+/** #541 D09：账户菜单内的部署身份对账。
+ * 复用 HealthBadge 的同一 useQuery(["health"])（React Query 同 key 去重，不新增第二次请求）；
+ * 三态：有云元数据（显示真实 id/tag/timestamp 并可复制）/ 无元数据（明示，不伪造 tag）/
+ * 健康读取失败（显示版本不可用，不伪造版本）。
+ * 复制项恒渲染为账户菜单首项 menuitem（无元数据时 aria-disabled 仍可聚焦、点击 no-op），
+ * 稳定首项/占位顺序：health 未到/失败时首项不是退出项，ArrowDown/Enter 不会直接登出；
+ * health 结果异步到达时不抢用户当前焦点。 */
+function DeployIdentity() {
+  const { t } = useTranslation();
+  const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
+  const cf = data?.cloudflareVersion;
+  const copyLabel = t("shell.identity.copy", { defaultValue: "复制部署标识" });
+  const copy = () => {
+    if (!cf) return;
+    const pending = navigator.clipboard?.writeText(`tag: ${cf.tag}\ntimestamp: ${cf.timestamp}`);
+    pending?.catch(() => {
+      // 剪贴板不可用时静默：菜单行为不受影响，不伪称复制成功。
+    });
+  };
+
+  return (
+    <div className="mt-1">
+      {isLoading ? null : error || !data ? (
+        <p data-testid="deploy-identity-unavailable" className="text-xs text-[var(--tc-text-muted)]">
+          {t("shell.identity.unavailable", { defaultValue: "版本不可用" })}
+        </p>
+      ) : cf ? (
+        <div data-testid="deploy-identity">
+          <p className="flex items-center gap-1.5 text-xs text-[var(--tc-text)]">
+            <span className="text-[var(--tc-text-muted)]">{t("shell.identity.deploy", { defaultValue: "部署" })}</span>
+            <code data-testid="deploy-tag" className="break-all">
+              {cf.tag}
+            </code>
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-timestamp">
+            {cf.timestamp}
+          </p>
+        </div>
+      ) : (
+        <div data-testid="deploy-identity-fallback">
+          <p className="text-xs text-[var(--tc-text)]" data-testid="deploy-product-version">
+            {data.version} · {data.environment ?? "unknown"}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-no-metadata">
+            {t("shell.identity.noMetadata", { defaultValue: "（无部署元数据）" })}
+          </p>
+        </div>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        aria-label={copyLabel}
+        aria-disabled={!cf}
+        onClick={copy}
+        data-testid="deploy-copy"
+        className={`mt-1 rounded border border-[var(--tc-border)] px-1.5 py-0.5 text-xs ${
+          cf ? "text-[var(--tc-text-muted)] hover:bg-[var(--tc-active)]" : "cursor-default opacity-50"
+        }`}
+      >
+        {copyLabel}
+      </button>
+    </div>
   );
 }
 
@@ -349,6 +284,7 @@ export default function AppShell() {
   );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [action, setAction] = useState<ActionName | null>(null);
+  const actionDescriptionKey = action ? ACTION_DESCRIPTION_KEYS[action] : undefined;
 
   useEffect(() => {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
@@ -372,6 +308,7 @@ export default function AppShell() {
   );
   const logout = () => {
     clearToken();
+    clearSessionExpiry();
     navigate("/login", { replace: true });
   };
 
@@ -409,17 +346,23 @@ export default function AppShell() {
           )}
         </NavLink>
 
-        <GlobalSearch actions={searchable} onMobileOpen={() => setSidebarOpen(false)} />
+        <Suspense fallback={null}>
+          <GlobalSearch actions={searchable} onMobileOpen={() => setSidebarOpen(false)} />
+        </Suspense>
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-2 md:gap-1 md:pr-4">
           <LanguageSwitcher />
           <ThemeToggle />
           <HeaderMenu label={t("shell.help")} icon="help">
-            {(close) => <HelpMenu onClose={close} />}
+            {(close, trigger) => (
+              <Suspense fallback={null}>
+                <HelpMenu onClose={close} triggerRef={trigger} />
+              </Suspense>
+            )}
           </HeaderMenu>
-          <HeaderMenu label={t("shell.notifications")} icon="bell" menuRole="region">
-            {() => <p className="px-3 py-2 text-[var(--tc-muted)]">{t("shell.noNotifications")}</p>}
-          </HeaderMenu>
+          <Suspense fallback={null}>
+            <NotificationMenu />
+          </Suspense>
           <HeaderMenu label={t("shell.account")} icon="account">
             {(close) => (
               <div className="py-1">
@@ -428,6 +371,7 @@ export default function AppShell() {
                   <div className="mt-1">
                     <HealthBadge />
                   </div>
+                  <DeployIdentity />
                 </div>
                 <button
                   type="button"
@@ -573,18 +517,20 @@ export default function AppShell() {
         {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
       {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
-        <Modal title={ACTION_META[action].title} onClose={() => setAction(null)}>
-          <p className="text-sm text-[var(--tc-muted)]">{ACTION_META[action].description}</p>
-          <div className="mt-6 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setAction(null)}
-              className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-text-invert)] hover:brightness-95"
-            >
-              OK
-            </button>
-          </div>
-        </Modal>
+        <Suspense fallback={null}>
+          <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
+            {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAction(null)}
+                className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
+              >
+                {t("shell.action.ok")}
+              </button>
+            </div>
+          </Modal>
+        </Suspense>
       )}
     </div>
   );

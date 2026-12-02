@@ -1,4 +1,4 @@
-import { DIMS, type Dim, type ReportFilters } from "./report";
+import { DIMS, GROUPING_DIMS, type Dim, type GroupingDim, type ReportFilters } from "./report";
 
 /**
  * #141：报表查询状态入 URL。Dashboard 已有 dashboard-state 承载日期/比较/Campaign；
@@ -28,24 +28,28 @@ export function appendReportFilterParams(target: URLSearchParams, filters: Repor
 
 function removeOwnedKeys(target: URLSearchParams): void {
   const keys = [...target.keys()].filter(
-    (key) => key === "segment" || key === "dims" || key.startsWith(FILTER_KEY_PREFIX),
+    (key) => key === "segment" || key === "dims" || key === "dim" || key.startsWith(FILTER_KEY_PREFIX),
   );
   for (const key of keys) target.delete(key);
 }
 
-/** Trends 应入 URL 的状态：分组粒度 + 报表筛选（日期键由页面既有逻辑管理）。 */
+/** Trends 应入 URL 的状态：分组粒度 + 维度分组（#498）+ 报表筛选（日期键由页面既有逻辑管理）。 */
 export interface TrendsUrlState {
   segmentKey: string;
   filters: ReportFilters;
+  /** #498：非时间分组维度（undefined/缺省 = 全局时间序列）。 */
+  dim?: Dim | null;
 }
 
 export const TRENDS_SEGMENT_KEYS = ["months", "weekdays", "days", "hours"] as const;
 
 export function parseTrendsQuery(params: URLSearchParams): TrendsUrlState {
   const segment = params.get("segment") as (typeof TRENDS_SEGMENT_KEYS)[number] | null;
+  const rawDim = params.get("dim") as Dim | null;
   return {
     segmentKey: segment && TRENDS_SEGMENT_KEYS.includes(segment) ? segment : "days",
     filters: reportFiltersFromParams(params),
+    dim: rawDim && DIMS.includes(rawDim) ? rawDim : undefined,
   };
 }
 
@@ -54,22 +58,23 @@ export function trendsQueryParams(existing: URLSearchParams, state: TrendsUrlSta
   const next = new URLSearchParams(existing);
   removeOwnedKeys(next);
   if (state.segmentKey !== "days") next.set("segment", state.segmentKey);
+  if (state.dim) next.set("dim", state.dim);
   appendReportFilterParams(next, state.filters);
   return next;
 }
 
-/** CreateReport applied 状态：分组维度（≤5，白名单去重）+ 筛选。日期键由页面既有逻辑管理。 */
+/** CreateReport applied 状态：分组维度（≤5，白名单去重，含 #492 时间分组维度）+ 筛选。日期键由页面既有逻辑管理。 */
 export interface CreateReportUrlState {
-  dims: Dim[];
+  dims: GroupingDim[];
   filters: ReportFilters;
 }
 
 export function parseCreateReportQuery(params: URLSearchParams): CreateReportUrlState | null {
   const raw = params.get("dims") ?? "";
-  const dims: Dim[] = [];
+  const dims: GroupingDim[] = [];
   for (const token of raw.split(",")) {
-    const dim = token as Dim;
-    if (DIMS.includes(dim) && !dims.includes(dim)) dims.push(dim);
+    const dim = token as GroupingDim;
+    if (GROUPING_DIMS.includes(dim) && !dims.includes(dim)) dims.push(dim);
     if (dims.length >= 5) break;
   }
   if (dims.length === 0) return null;

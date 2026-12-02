@@ -8,8 +8,10 @@ import {
   type Bucket,
   type Dim,
   type GroupedRow,
+  type GroupingDim,
   type ReportFilters,
   type ReportRow,
+  type TimeDim,
   type MetricConversionType,
 } from "./report";
 
@@ -313,16 +315,32 @@ export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketR
     });
 }
 
-/** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列内 → null（不伪造）。 */
+/** #492 时间分组维度的 D1 侧桶表达式（与 AE 侧 TIME_DIM_EXPR 同格式，视图按 values 合并：
+ *  month/day/hour 同 conversionBucketQuery；weekday 归一到 1..7；week 以周日为起点）。 */
+const TIME_CONV_EXPR: Record<TimeDim, string> = {
+  year: "CAST(strftime('%Y', created_at) AS TEXT)",
+  month: "strftime('%Y-%m-01 00:00:00', created_at)",
+  week: "date(created_at, '-' || CAST(strftime('%w', created_at) AS TEXT) || ' days') || ' 00:00:00'",
+  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
+  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
+  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
+};
+
+/** 分组维度 → D1 conversions 表达式（时间桶或归因列）；不支持 → undefined（不伪造）。 */
+export function conversionGroupingExpr(dim: GroupingDim): string | undefined {
+  return dim in TIME_CONV_EXPR ? TIME_CONV_EXPR[dim as TimeDim] : CONVERSION_DIM_COL[dim as Dim];
+}
+
+/** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列或时间桶内 → null（不伪造）。 */
 export function groupedConversionQuery(
-  dims: Dim[],
+  dims: GroupingDim[],
   sinceISO: string,
   filters?: ReportFilters,
   untilISO?: string,
   types?: MetricConversionType[],
 ): MetricQuery | null {
   const { conversions, revenue } = conversionMetricConditions(types);
-  const cols = dims.map((d) => CONVERSION_DIM_COL[d]);
+  const cols = dims.map((d) => conversionGroupingExpr(d));
   if (cols.some((c) => !c)) return null;
   if (filters) {
     for (const [dim, value] of Object.entries(filters)) {
@@ -345,7 +363,7 @@ export function groupedConversionQuery(
     }
   }
   const select = cols.map((c, i) => `${c} AS d${i}`).join(",\n  ");
-  const groupBy = cols.join(", ");
+  const groupBy = dims.map((_, i) => `d${i}`).join(", ");
   return {
     sql: `
 SELECT
@@ -445,7 +463,7 @@ export async function queryConversionCurrencies(
 
 export async function queryGroupedConversions(
   db: D1Database,
-  dims: Dim[],
+  dims: GroupingDim[],
   sinceISO: string,
   filters?: ReportFilters,
   untilISO?: string,

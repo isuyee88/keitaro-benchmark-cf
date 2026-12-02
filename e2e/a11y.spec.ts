@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 // F06 可访问性门禁：关键页 axe 扫描，阻断 critical（serious/moderate 记录不阻断）。
 // 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
@@ -18,7 +18,7 @@ const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/users", heading: "Users" },
   { path: "/maintenance/logs", heading: "Logs" },
-  { path: "/integrations", heading: "Integrations" },
+  { path: "/integrations", heading: "集成" },
   { path: "/login", heading: "管理员登录" },
 ];
 
@@ -74,6 +74,8 @@ for (const p of PAGES) {
     await mockEntityApi(page);
     await mockSettingsApi(page);
 
+    // /reports/create 双语后：a11y 标题断言固定英文（其余路由保持默认 zh 锚点）。
+    if (p.path === "/reports/create") await seedLocale(page);
     await page.goto(p.path);
     if (p.testId) {
       await expect(page.getByTestId(p.testId)).toBeVisible();

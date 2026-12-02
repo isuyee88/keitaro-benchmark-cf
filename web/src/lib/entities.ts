@@ -513,9 +513,13 @@ export interface EntityListQuery {
   group?: string;
   source?: string;
   network?: string;
+  /** #540：With clicks（Sources）——服务器在所选统计窗口内过滤 clicks > 0；需带 since_iso/until_iso。 */
+  clicks?: boolean;
   campaignId?: string;
   favourite?: boolean;
   includeCapacity?: boolean;
+  /** #486：仅 Campaigns 工作台实际显示 Flows 列时携带，服务器随行返回 flow_count 投影。 */
+  includeFlowCounts?: boolean;
   /** 管理端写后强制主库读取；缺省由写后新鲜窗口决定。 */
   fresh?: boolean;
   sort?: string;
@@ -540,9 +544,11 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.group) qs.set("group", params.group);
   if (params.source) qs.set("source", params.source);
   if (params.network) qs.set("network", params.network);
+  if (params.clicks) qs.set("clicks", "1");
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");
   if (params.includeCapacity !== undefined) qs.set("include_capacity", params.includeCapacity ? "1" : "0");
+  if (params.includeFlowCounts) qs.set("include_flow_counts", "1");
   if (params.fresh ?? isFreshReadWindow()) qs.set("fresh", "1");
   if (params.sort) qs.set("sort", params.sort);
   if (params.order) qs.set("order", params.order);
@@ -605,6 +611,20 @@ export async function updateEntity(name: EntityName, id: string, body: Record<st
 
 export async function deleteEntity(name: EntityName, id: string): Promise<void> {
   await apiFetch(`/api/admin/${name}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** #666 A2：生成/轮换 Network 回传密钥；明文只在本次响应中返回一次。 */
+export async function generateNetworkPostbackKey(id: string): Promise<{ key: string; prefix: string }> {
+  const data = await apiFetch<{ ok: true; key: string; prefix: string }>(
+    `/api/admin/networks/${encodeURIComponent(id)}/postback-key`,
+    { method: "POST" },
+  );
+  return { key: data.key, prefix: data.prefix };
+}
+
+/** #666 A2：吊销 Network 回传密钥，旧密钥下一次回传即 401。 */
+export async function revokeNetworkPostbackKey(id: string): Promise<void> {
+  await apiFetch(`/api/admin/networks/${encodeURIComponent(id)}/postback-key`, { method: "DELETE" });
 }
 
 /** #23：批量分配 Group 的结果；failed 里是未命中/已归档的 ID。 */

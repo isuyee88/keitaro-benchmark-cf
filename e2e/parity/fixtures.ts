@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "../helpers";
+import {
+  mockArchiveApi,
+  mockBrandingApi,
+  mockCampaignClickApiMetadata,
+  mockNotificationsApi,
+  mockSettingsApi,
+} from "../helpers";
 
 // M6.5 PA-3/PA-7：视觉与六态基线只使用固定 fixture。
 // 所有接口返回固定值，页面不得依赖真实 D1/AE，也不得出现时间/随机数文本。
@@ -403,6 +409,7 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await mockCampaignClickApiMetadata(page);
   await mockBrandingApi(page);
   await mockArchiveApi(page);
+  await mockNotificationsApi(page);
   return state;
 }
 
@@ -493,7 +500,7 @@ export const PARITY_PAGES: ParityPage[] = [
   { path: "/domains", slug: "domains", heading: "Domains", testId: "object-list-domains" },
   { path: "/domains/d-demo", slug: "domain-editor", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", slug: "users", heading: "Users", testId: "users-page" },
-  { path: "/integrations", slug: "integrations", heading: "Integrations" },
+  { path: "/integrations", slug: "integrations", heading: "集成" },
   { path: "/integrations/google-ads", slug: "integration-detail", heading: "How to integrate with Google Ads?" },
   { path: "/settings/main", slug: "settings-main", heading: "Main settings", widths: [1280, 1440] },
   { path: "/settings/bots", slug: "settings-bots", heading: "Bot lists" },

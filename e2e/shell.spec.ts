@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -27,7 +27,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/domains", heading: "Domains", testId: "object-list-domains" },
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "entity-modal" },
   { path: "/users", heading: "Users" },
-  { path: "/integrations", heading: "Integrations" },
+  { path: "/integrations", heading: "集成" },
   { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
   { path: "/settings", heading: "Main settings" },
   { path: "/settings/main", heading: "Main settings" },
@@ -99,7 +99,15 @@ async function mockShell(page: import("@playwright/test").Page) {
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({
+        ok: true,
+        sub: "admin",
+        // #614-C21：权限模型要求 administrator role 才放行 Offer 直达编辑器；
+        // 与 mockDashboardApi 的 me 桩对齐，否则 /offers/o-demo 落入读取拒绝态。
+        role: "administrator",
+        iat: 1,
+        exp: 9999999999,
+      }),
     }),
   );
   await page.route("**/api/admin/users", (r) => r.fulfill({ json: { ok: true, users: [] } }));
@@ -124,6 +132,8 @@ async function mockShell(page: import("@playwright/test").Page) {
 for (const route of ROUTES) {
   test(`route ${route.path} renders "${route.heading}" without console errors`, async ({ page }) => {
     await mockShell(page);
+    // 报表/创建/导出页双语：仅在这两页固定英文 heading 断言；其余路由保持默认（zh）锚点。
+    if (route.path === "/reports/create" || route.path === "/reports/exported") await seedLocale(page);
     const errors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
@@ -211,6 +221,22 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   expect(topbarBg).toBe("rgb(44, 44, 46)");
 });
 
+test("页面标题覆盖 /reports/trends 精确映射与邻近路径（含英文）", async ({ page }) => {
+  await mockShell(page);
+  // E 当前入口：/reports/trends 必须显示 Trends · Reports，而不是错父级/仅品牌名。
+  await page.goto("/reports/trends");
+  await expect(page).toHaveTitle("趋势 · 报表 · Traffic Console");
+  // 邻近路径不受影响：顶层 Trends 与 Clicks 日志的既有父级标题保持。
+  await page.goto("/trends");
+  await expect(page).toHaveTitle("趋势 · Traffic Console");
+  await page.goto("/reports/clicks");
+  await expect(page).toHaveTitle("点击日志 · 报表 · Traffic Console");
+  // 语言切换后标题跟随 i18n 标签。
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  await page.goto("/reports/trends");
+  await expect(page).toHaveTitle("Trends · Reports · Traffic Console");
+});
+
 test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
@@ -293,7 +319,7 @@ for (const viewport of [
 test("中文全局搜索能直达报表，英文术语仍可检索", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
-  const search = page.getByRole("textbox", { name: "全局搜索" });
+  const search = page.getByRole("combobox", { name: "全局搜索" });
   await search.fill("点击日志");
   await expect(page.getByRole("option", { name: "点击日志", exact: true })).toBeVisible();
   await search.press("Enter");

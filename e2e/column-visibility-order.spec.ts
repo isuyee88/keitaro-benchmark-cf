@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { seedLocale } from "./helpers";
 import { readFile } from "node:fs/promises";
 
 async function mockApis(page: Page) {
@@ -40,6 +41,7 @@ for (const [path, tableId, target, targetKey] of [
 ] as const) {
   test(`${path}: hidden columns retain their full order across reload and CSV export`, async ({ page }) => {
     await mockApis(page);
+    if (path === "/reports/create") await seedLocale(page);
     await page.goto(path);
     if (path === "/reports/create") {
       await page.getByLabel("Grouping 1").selectOption("offerId");

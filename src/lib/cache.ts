@@ -1,6 +1,6 @@
 // cache.ts —— 分层缓存策略单一真源（PERF1）。
 // L1 浏览器（Cache-Control max-age）→ L2 Cloudflare 边缘（s-maxage，配合 Workers Caching / Tiered Cache）
-// → L3 KV（AE_STATS_CACHE / DOMAIN_CONFIG_CACHE / LANDING_PAGE_CACHE）→ L4 AE / D1 源站。
+// → L3 应用缓存（报表结果走 Cache API edge-cache.ts；DOMAIN_CONFIG_CACHE / LANDING_PAGE_CACHE 走 KV）→ L4 AE / D1 源站。
 // 改 TTL 必须同步 docs/perf-ssr-plan.md §6.1 的矩阵；实时/鉴权路径一律 no-store。
 import type { Context } from "hono";
 

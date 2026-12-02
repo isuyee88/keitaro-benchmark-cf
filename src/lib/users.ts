@@ -32,6 +32,8 @@ export interface UserRow {
   password_hash: string;
   role: Role;
   permissions: string;
+  /** #666 A3：会话吊销版本。登录签发进 JWT；改密/改角色/改权限/归档时递增，旧 token 即刻失效。 */
+  token_version: number;
 }
 
 const ITERATIONS = 100_000;
@@ -123,7 +125,7 @@ export function userPublic(row: UserRow): {
 export async function findUserByUsername(db: D1Database, username: string): Promise<UserRow | null> {
   const row = await db
     .prepare(
-      "SELECT id, username, password_hash, role, permissions FROM users WHERE username = ? AND archived_at IS NULL",
+      "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ? AND archived_at IS NULL",
     )
     .bind(username)
     .first<UserRow>();

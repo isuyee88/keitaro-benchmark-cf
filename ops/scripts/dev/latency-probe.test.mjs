@@ -84,7 +84,7 @@ test("strict 302 rejects partial success and separates cache sources", async (t)
   assert.doesNotMatch(stdout + stderr, /private|unexpected/);
 });
 
-test("strict 302 measures matching responses and reports its threshold decision and unknown cache source", async (t) => {
+test("strict 302 reports the 200ms/200-sample contract and never passes with fewer samples", async (t) => {
   let requests = 0;
   const origin = await serve(t, (_req, res) => {
     requests++;
@@ -97,13 +97,32 @@ test("strict 302 measures matching responses and reports its threshold decision 
   assert.equal(result.successful, 3);
   assert.equal(result.failed, 0);
   assert.ok(Number.isFinite(result.p95) && result.p95 >= 0);
-  assert.equal(result.acceptance.p95_below_ms, 300);
-  // This integration exercises real HTTP, not the workstation's performance.
+  assert.equal(result.acceptance.p95_below_ms, 200);
+  assert.equal(result.acceptance.min_samples, 200);
   // Exact threshold boundaries are covered deterministically in latency-probe-evidence.test.mjs.
-  assert.equal(result.acceptance.passed, result.p95 < 300);
-  assert.equal(code, result.acceptance.passed ? 0 : 1);
+  assert.equal(result.acceptance.passed, false);
+  assert.equal(code, 1);
   assert.equal(result.by_config_source.unknown.n, 3);
+  assert.equal(result.by_temperature.unknown, 3);
   assert.equal(result.worker_ms.missing, 3);
+});
+
+test("splits samples into hot and cold by config/capacity source", async (t) => {
+  let requests = 0;
+  const origin = await serve(t, (_req, res) => {
+    requests++;
+    const timing =
+      requests === 1
+        ? "worker;dur=9, cfg-src:d1;dur=0, cap-src:memo;dur=0"
+        : "worker;dur=2, cfg-src:memo;dur=0, cap-src:cache;dur=0";
+    res.writeHead(302, { location: "/fixture", "server-timing": timing });
+    res.end();
+  });
+  const { stdout } = await runProbe(`${origin}/c/fixture`, "3", "2000", `${origin}/fixture`);
+  const result = JSON.parse(stdout);
+  assert.equal(result.by_temperature.cold.n, 1);
+  assert.equal(result.by_temperature.hot.n, 2);
+  assert.equal(result.by_temperature.unknown, 0);
 });
 
 test("strict 302 uses a strict client P95 threshold, not Worker duration", async (t) => {

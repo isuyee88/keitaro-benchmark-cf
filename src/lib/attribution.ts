@@ -89,3 +89,73 @@ export async function readConversionAttribution(db: D1Database, clickId: string)
     .all<AttributionRow>();
   return (rows.results ?? []).map((r) => ({ ...r, isUnique: 0, ts: null }));
 }
+
+// #545 点击上下文 7 天硬 TTL 的 D1 兜底：DO 归因记录过期后，已转化过的点击仍可在
+// conversion_attribution（与转化同批物化的派生读模型）读到 click→配置映射；而不是
+// 依赖逐点击 D1 写入或改动 DO TTL。clickAt 取该 clickId 最早转化的 click_datetime
+// （legacy 行缺省回退 created_at），用于入站侧按配置窗口复核。
+export interface ClickAttributionFallback {
+  campaignId: string;
+  offerId: string;
+  flowId: string;
+  landingId: string;
+  sourceId: string;
+  /** 该点击最早一次转化的点击时间（ISO）。 */
+  clickAt: string;
+}
+export type ClickAttributionFallbackLookup =
+  { status: "found"; record: ClickAttributionFallback } | { status: "missing" } | { status: "unavailable" };
+
+const fallbackField = (value: unknown, allowEmpty: boolean): string => {
+  if (typeof value !== "string" || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value)) return "";
+  return allowEmpty || value.length > 0 ? value : "";
+};
+
+export async function readClickAttributionFallback(
+  db: D1Database,
+  clickId: string,
+): Promise<ClickAttributionFallbackLookup> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT a.campaign_id AS campaignId, a.offer_id AS offerId, a.flow_id AS flowId,
+                a.landing_id AS landingId, a.source_id AS sourceId,
+                COALESCE(MIN(c.click_datetime), MIN(c.created_at)) AS clickAt
+         FROM conversion_attribution a
+         LEFT JOIN conversions c ON c.click_id = a.click_id
+         WHERE a.click_id = ?
+         GROUP BY a.click_id
+         LIMIT 1`,
+      )
+      .bind(clickId)
+      .first<{
+        campaignId?: unknown;
+        offerId?: unknown;
+        flowId?: unknown;
+        landingId?: unknown;
+        sourceId?: unknown;
+        clickAt?: unknown;
+      }>();
+    const campaignId = fallbackField(row?.campaignId, false);
+    if (!campaignId) return { status: "missing" };
+    const clickAt =
+      typeof row?.clickAt === "string" && Number.isFinite(Date.parse(row.clickAt))
+        ? new Date(Date.parse(row.clickAt)).toISOString()
+        : null;
+    if (!clickAt) return { status: "missing" };
+    return {
+      status: "found",
+      record: {
+        campaignId,
+        offerId: fallbackField(row?.offerId, true),
+        flowId: fallbackField(row?.flowId, true),
+        landingId: fallbackField(row?.landingId, true),
+        sourceId: fallbackField(row?.sourceId, true),
+        clickAt,
+      },
+    };
+  } catch {
+    // 兜底读失败 ≠ 上下文确定缺失：交给入站侧按 503 可重试分类。
+    return { status: "unavailable" };
+  }
+}

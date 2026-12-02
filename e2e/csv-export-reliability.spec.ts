@@ -3,7 +3,11 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parseCsv } from "../web/src/lib/csv";
 import type { ClickRow } from "../web/src/lib/clicks";
 import type { ConversionRow } from "../web/src/lib/conversions";
-import { mockBrandingApi, mockEntityApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 const HISTORY_LIMIT = 2 * 1024 * 1024;
 const HISTORY_FAILURE =

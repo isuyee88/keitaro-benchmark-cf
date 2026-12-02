@@ -38,7 +38,10 @@ export default function KpiCards({
   deltas?: Delta[];
 }) {
   useDisplayCurrency();
-  const palette = CHART_SERIES[useChartTheme()];
+  const theme = useChartTheme();
+  const palette = CHART_SERIES[theme];
+  // #718 V-02：卡片本体改为语义令牌背景（--tc-surface），不再按主题色/逐 tile 前景色匹配；
+  // 顶部 3px 色条仍用 palette 标识系列（见下方 92 行），KPI_FOREGROUND（#549/A02）不再消费。
   const s: Summary =
     summary ??
     ({
@@ -68,6 +71,7 @@ export default function KpiCards({
                 key={k.key}
                 data-testid={`kpi-${k.key}`}
                 className="relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]"
+                // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
                 title={
                   s.currencies && s.currencies.length > 1
                     ? `多币种混算：${s.currencies.join(" / ")}（未换汇，金额按原币相加）`

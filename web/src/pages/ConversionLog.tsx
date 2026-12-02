@@ -4,6 +4,8 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
+import EntityRefLink from "../components/EntityRefLink";
+import { logEntityForColumn } from "../lib/entity-link";
 import LogRecordDetails from "../components/LogRecordDetails";
 import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
@@ -231,8 +233,14 @@ function ConversionLogView({
     width: logWidths[column.key] ?? 140,
     sortable: CONVERSION_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
-    render: (row) =>
-      column.missing ? <span title="Not stored for this conversion">—</span> : String(column.value(row)),
+    render: (row) => {
+      const entity = logEntityForColumn(column.key);
+      if (!column.missing && entity) {
+        const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
+        return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
+      }
+      return column.missing ? <span title="Not stored for this conversion">—</span> : String(column.value(row));
+    },
   }));
 
   if (!log.ready) return null;

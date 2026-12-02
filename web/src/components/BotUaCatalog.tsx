@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import { BOT_UA_RULE_LIMIT, importUaRules, validateUaRules, type BotUaRule } from "../../../shared/bot-ua";
+import type { DataTableColumn } from "mantine-datatable";
+
 import seed from "../../../shared/bot-ua-seed.json";
 import Modal from "./Modal";
+import TcDataTable from "./TcDataTable";
 
 const recommended = seed.rules as BotUaRule[];
 const PAGE_SIZE = 25;
@@ -115,53 +118,70 @@ export default function BotUaCatalog({
         }}
       />
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr>
-              <th>Pattern</th>
-              <th>Match</th>
-              <th>Status</th>
-              <th>Category / Source</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((rule) => (
-              <tr key={rule.id} className="border-t border-[var(--tc-border)]">
-                <td className="max-w-[180px] break-words py-2">{rule.pattern}</td>
-                <td>{rule.match === "exact" ? "Exact" : rule.match === "prefix" ? "Prefix" : "Contains"}</td>
-                <td>{rule.enabled ? "Enabled" : "Disabled"}</td>
-                <td className="max-w-[120px] break-words">
-                  {rule.category}
-                  <br />
-                  {rule.source}
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className="tc-btn"
-                    onClick={() => {
-                      setAdding(false);
-                      setEditing({ ...rule });
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="tc-btn ml-1"
-                    aria-label={`Remove UA rule ${rule.pattern}`}
-                    onClick={() => onChange(value.filter((item) => item.id !== rule.id))}
-                  >
-                    Remove
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <TcDataTable<BotUaRule>
+          rows={filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)}
+          getKey={(rule) => rule.id}
+          emptyText="No matching rules."
+          columns={
+            [
+              {
+                accessor: "pattern",
+                title: "Pattern",
+                width: 220,
+                render: (rule) => <span className="break-words">{rule.pattern}</span>,
+              },
+              {
+                accessor: "match",
+                title: "Match",
+                render: (rule) => (rule.match === "exact" ? "Exact" : rule.match === "prefix" ? "Prefix" : "Contains"),
+              },
+              {
+                accessor: "enabled",
+                title: "Status",
+                render: (rule) => (rule.enabled ? "Enabled" : "Disabled"),
+              },
+              {
+                accessor: "category",
+                title: "Category / Source",
+                width: 180,
+                render: (rule) => (
+                  <>
+                    {rule.category}
+                    <br />
+                    {rule.source}
+                  </>
+                ),
+              },
+              {
+                accessor: "__actions",
+                title: "Actions",
+                render: (rule) => (
+                  <>
+                    <button
+                      type="button"
+                      className="tc-btn"
+                      onClick={() => {
+                        setAdding(false);
+                        setEditing({ ...rule });
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-btn ml-1"
+                      aria-label={`Remove UA rule ${rule.pattern}`}
+                      onClick={() => onChange(value.filter((item) => item.id !== rule.id))}
+                    >
+                      Remove
+                    </button>
+                  </>
+                ),
+              },
+            ] satisfies DataTableColumn<BotUaRule>[]
+          }
+        />
       </div>
-      {!filtered.length && <p className="py-3 text-sm">No matching rules.</p>}
       {filtered.length > PAGE_SIZE && (
         <div className="mt-3 flex items-center gap-2">
           <button type="button" className="tc-btn" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>

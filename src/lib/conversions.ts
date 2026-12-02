@@ -203,15 +203,21 @@ export async function insertConversion(
  * 递增只针对**新插入**的行（等价"INSERT where capacity_counted=1"）：
  *   changes() > 0   —— 前一条语句真的改动了 conversions（因语句紧跟转化写入，读到的即转化行的变化）；
  *   c.outbound_version = 0 —— 该行从未被 postback 更新过（fresh row）——两者共同排除重复回放与金额/状态更新。
- * day_key 取该转化 created_at 在 Offer conversion_timezone 下的民事日（与 offerCapacityDay 同口径）。
- * 插入分支 day_used=1、更新分支同天 +1 / 异天重置；一行只保留"最近一天"。
- * 已存在的转化被回溯标成 counted、或状态翻转等残留由每日对账自愈（见 offer-capacity-count-reconcile）。
+ * #633 日桶政策（单行单桶最小可行）：
+ *   - total_used 对每笔新 counted 转化必增；同一民事日直接 +1（O(1)）。
+ *   - 日桶切换只在 D1 语句执行边界按已提交行判断：
+ *     · 转化日 == 请求构建时"今天" → 可切换（单调不回退，正向跨日）；
+ *     · 转化日 > "今天"（未来） → 仅在当前桶不是今天时前向预填，绝不挤掉今天已用桶；
+ *     · 转化日 < "今天"（迟到） → 不切换（迟到只增总计数，杜绝 #633 回滚当日计数）。
+ *   - 切换时 day_used 由同一语句内当日窗口聚合重算（计入先前已登记的未来日事实）。
+ *   残余边界：今天桶已占时先登记的未来日事实，事件日 00:00–下一次对账/当日首笔写入按 0 计（需
+ *   按日计数表扩展解决，见模块交接；本候选保留为缺项）。历史残留由每日对账自愈。
  * @returns 无 Offer（含 offer 行不存在）时返回 null，跳过该 batch 语句，交对账兜底。
  */
-export async function offerCapacityCounterStatement(
+export async function offerCapacityCounterStatements(
   db: D1Database,
   rec: ConversionRecord,
-): Promise<D1PreparedStatement | null> {
+): Promise<D1PreparedStatement[] | null> {
   if (!rec.offerId) return null;
   // 读 Offer 时区以计算转化所在民事日；Offer 不存在则跳过（对账兜底，不伪造计数）。
   const offer = await db
@@ -221,10 +227,15 @@ export async function offerCapacityCounterStatement(
   if (!offer) return null;
   const createdAtMs =
     rec.createdAt && Number.isFinite(Date.parse(rec.createdAt)) ? Date.parse(rec.createdAt) : Date.now();
-  const dayKey = offerCapacityDay(offer.conversion_timezone || "UTC", createdAtMs).localDate;
+  const timezone = offer.conversion_timezone || "UTC";
+  const window = offerCapacityDay(timezone, createdAtMs);
+  const dayKey = window.localDate;
+  const buildDayKey = offerCapacityDay(timezone, Date.now()).localDate;
+  const today = dayKey === buildDayKey ? 1 : 0;
   const updatedAt = new Date(createdAtMs).toISOString();
   // 注意：本语句紧跟转化写入（outbox 之后），changes() 反映转化写入的真实改动行数。
-  return db
+  // 语句 1：总计数 +1；同一民事日顺带 O(1) 累加 day_used（不触发聚合）。
+  const totals = db
     .prepare(
       `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
       SELECT c.offer_id, 1, ?, 1, ?
@@ -233,13 +244,46 @@ export async function offerCapacityCounterStatement(
         AND c.outbound_version = 0 AND c.capacity_counted = 1
       ON CONFLICT(offer_id) DO UPDATE SET
         total_used = offer_capacity_counters.total_used + 1,
-        day_key = excluded.day_key,
         day_used = CASE WHEN offer_capacity_counters.day_key = excluded.day_key
                         THEN offer_capacity_counters.day_used + 1
-                        ELSE excluded.day_used END,
-        updated_at = excluded.updated_at`,
+                        ELSE offer_capacity_counters.day_used END,
+        updated_at = CASE WHEN offer_capacity_counters.day_key = excluded.day_key
+                          THEN excluded.updated_at
+                          ELSE offer_capacity_counters.updated_at END`,
     )
     .bind(dayKey, updatedAt, rec.conversionId);
+  // 语句 2：仅跨日切换时重算当日桶（执行边界比较已提交行；未来日不得挤占今天桶）。
+  const switchDay = db
+    .prepare(
+      `UPDATE offer_capacity_counters
+       SET day_key = ?,
+           day_used = (SELECT COUNT(*) FROM conversions c2
+                       WHERE c2.offer_id = ? AND c2.capacity_counted = 1
+                         AND c2.created_at >= ? AND c2.created_at < ?),
+           updated_at = ?
+       WHERE offer_id = ? AND changes() > 0 AND (
+         (? = 1 AND (day_key IS NULL OR (day_key <> ? AND ? >= day_key)))
+         OR (? = 0 AND ? > ? AND (day_key IS NULL OR (day_key <> ? AND day_key <> ? AND ? >= day_key)))
+       )`,
+    )
+    .bind(
+      dayKey,
+      rec.offerId,
+      window.since,
+      window.until,
+      updatedAt,
+      rec.offerId,
+      today,
+      dayKey,
+      dayKey,
+      today,
+      dayKey,
+      buildDayKey,
+      buildDayKey,
+      dayKey,
+      dayKey,
+    );
+  return [totals, switchDay];
 }
 
 /** Conversion, immutable attribution and outbox commit atomically. */
@@ -252,8 +296,8 @@ export async function writeConversion(
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounter = await offerCapacityCounterStatement(db, rec);
-  if (capacityCounter) statements.push(capacityCounter);
+  const capacityCounters = await offerCapacityCounterStatements(db, rec);
+  if (capacityCounters) statements.push(...capacityCounters);
   statements.push(
     conversionContextJobStatement(db, rec.conversionId),
     attributionUpsertStatement(db, rec),
@@ -394,8 +438,8 @@ export async function writePostbackConversion(
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, rec, conversionTypes)];
   if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounter = await offerCapacityCounterStatement(db, rec);
-  if (capacityCounter) statements.push(capacityCounter);
+  const capacityCounters = await offerCapacityCounterStatements(db, rec);
+  if (capacityCounters) statements.push(...capacityCounters);
   statements.push(conversionContextJobStatement(db, rec.conversionId));
   const acceptedStatus = conversionTypes.some((type) => type.id === rec.status)
     ? rec.status!

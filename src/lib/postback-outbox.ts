@@ -1,5 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from "./postback-outbound";
+import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 
 interface OutboxRow {
   id: number;
@@ -53,6 +54,17 @@ const DUE_CLAUSE = (q: string) =>
     q,
   );
 
+// #629 目标内顺序合同（领取侧）：同一 (conversion, target) 的不同版本是同一目标上的有序事件，
+// target_index = version * MAX_POSTBACK_TARGETS + target。新版本任务正在被并发投递（in_flight）时，
+// 不能再领取旧版本：并发送达可能让旧状态晚于新状态到达并覆盖它。新版本的送达/终态由发送侧守卫处理
+// （见 drainPostbackOutbox），领取侧只排除「正在投递」，避免无限期滞留。
+const NEWER_IN_FLIGHT_EXCLUSION = (q: string) => ` AND NOT EXISTS (
+    SELECT 1 FROM postback_outbox newer
+    WHERE newer.conversion_id = ${q}conversion_id
+      AND newer.target_index % ? = ${q}target_index % ?
+      AND newer.target_index > ${q}target_index
+      AND newer.state = 'in_flight')`;
+
 async function claimOne(
   db: D1Database,
   nowMs: number | undefined,
@@ -67,7 +79,8 @@ async function claimOne(
 
   let selector: string;
   // 数组不整体重赋值，仅 push —— 用 const 满足 prefer-const。
-  const bindings: (string | null)[] =
+  // 追加的 MAX_POSTBACK_TARGETS 绑定对应 NEWER_IN_FLIGHT_EXCLUSION 里两处 `% ?`（同一值）。
+  const bindings: (string | null | number)[] =
     scope.kind === "set"
       ? [leaseToken, leaseExpiresAt, `+${leaseMs / 1000} seconds`, now, JSON.stringify(scope.ids), now, now]
       : [leaseToken, leaseExpiresAt, `+${leaseMs / 1000} seconds`, now, now, now];
@@ -76,12 +89,14 @@ async function claimOne(
     // 绑定 ID 集合置于 CROSS JOIN 左侧：先扫描 scope，再经唯一索引按 conversion_id=? 点查；
     // 不因全局 outbox 到期总量扫描无关 due。保留 due 判断 + ORDER BY o.id + 原子 UPDATE 领取。
     selector = `SELECT o.id FROM json_each(?) AS scope CROSS JOIN postback_outbox AS o ON o.conversion_id = scope.value
-     WHERE ${DUE_CLAUSE("o.")} ORDER BY o.id LIMIT 1`;
+     WHERE ${DUE_CLAUSE("o.")}${NEWER_IN_FLIGHT_EXCLUSION("o.")} ORDER BY o.id LIMIT 1`;
+    bindings.push(MAX_POSTBACK_TARGETS, MAX_POSTBACK_TARGETS);
   } else {
-    selector = `SELECT id FROM postback_outbox WHERE ${DUE_CLAUSE("")}${
-      scope.kind === "single" ? " AND (? IS NULL OR conversion_id = ?)" : ""
-    } ORDER BY id LIMIT 1`;
+    selector = `SELECT o.id FROM postback_outbox AS o WHERE ${DUE_CLAUSE("o.")}${
+      scope.kind === "single" ? " AND (? IS NULL OR o.conversion_id = ?)" : ""
+    }${NEWER_IN_FLIGHT_EXCLUSION("o.")} ORDER BY o.id LIMIT 1`;
     if (scope.kind === "single") bindings.push(scope.id, scope.id);
+    bindings.push(MAX_POSTBACK_TARGETS, MAX_POSTBACK_TARGETS);
   }
 
   return db
@@ -192,6 +207,63 @@ export async function drainPostbackOutbox(
           attempts: row.attempts - 1,
           error: "Background delivery budget exhausted",
           queueState: Number(update.meta?.changes ?? 0) === 1 ? "deferred" : "lease_lost",
+        };
+      }
+      // #629 目标内顺序合同（发送侧守卫）：旧版本的重试若在新版本已送达/终态之后补发，会覆盖
+      // 接收方已收到的新状态。版本编码于 target_index = version * MAX_POSTBACK_TARGETS + target。
+      // 同一 (conversion, target) 存在更新版本的终态（delivered/failed）→ 本任务作废但保留审计；
+      // 仅存在更新版本正在投递（in_flight）→ 释放租约稍后重估，绝不并发逆序送达。
+      const guardAtMs = now();
+      const target = row.target_index % MAX_POSTBACK_TARGETS;
+      const newerBlocking = await db
+        .prepare(
+          `SELECT state FROM postback_outbox
+           WHERE conversion_id = ? AND target_index % ? = ? AND target_index > ?
+             AND state IN ('delivered', 'failed', 'in_flight')
+           ORDER BY target_index DESC LIMIT 1`,
+        )
+        .bind(row.conversion_id, MAX_POSTBACK_TARGETS, target, row.target_index)
+        .first<{ state: string }>();
+      if (newerBlocking) {
+        const guardAt = new Date(guardAtMs).toISOString();
+        if (newerBlocking.state === "in_flight") {
+          const update = await db
+            .prepare(
+              `UPDATE postback_outbox
+               SET state = 'pending', lease_token = NULL, lease_expires_at = NULL,
+                   attempts = attempts - 1, last_error = ?,
+                   updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+               WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
+            )
+            .bind("newer_version_in_flight", options.now ? guardAt : null, row.id, row.lease_token)
+            .run();
+          return {
+            url: row.url,
+            method: row.method,
+            latency: 0,
+            attempts: row.attempts - 1,
+            error: "newer_version_in_flight",
+            queueState: Number(update.meta?.changes ?? 0) === 1 ? "deferred" : "lease_lost",
+          };
+        }
+        const update = await db
+          .prepare(
+            `UPDATE postback_outbox
+             SET state = 'failed', last_error = ?, lease_token = NULL, lease_expires_at = NULL,
+                 last_status = NULL, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
+          )
+          .bind("superseded_by_newer_version", options.now ? guardAt : null, row.id, row.lease_token)
+          .run();
+        return {
+          url: row.url,
+          method: row.method,
+          latency: 0,
+          attempts: row.attempts,
+          entityType: row.entity_type ?? undefined,
+          entityId: row.entity_id ?? undefined,
+          error: "superseded_by_newer_version",
+          queueState: Number(update.meta?.changes ?? 0) === 1 ? "failed" : "lease_lost",
         };
       }
       const request: PostbackRequest = {

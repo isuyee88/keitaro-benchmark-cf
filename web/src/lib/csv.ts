@@ -1,8 +1,10 @@
 // csv.ts —— CSV 解析/转义（RFC 4180）+ 公式注入防护。
 // Excel/Sheets 会把 = + - @ 开头的单元格当公式执行；导出用户可控字段时必须加前导单引号。
+import { EXPORT_MAX_CONTENT_BYTES } from "../../../shared/export-limits";
+
 export const CSV_BOM = "\uFEFF";
-/** Stored content, including its UTF-8 BOM, must fit the history API's 2 MiB limit. */
-export const CSV_EXPORT_MAX_BYTES = 2 * 1024 * 1024;
+/** Stored content, including its UTF-8 BOM, must fit the history API limit (kept under the D1 row size, #667). */
+export const CSV_EXPORT_MAX_BYTES = EXPORT_MAX_CONTENT_BYTES;
 export const CSV_EXPORT_MAX_ROWS = 5000;
 
 /** Keep the longest prefix of complete rows; never split an escaped cell or UTF-8 character. */

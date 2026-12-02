@@ -1,6 +1,7 @@
-import type { MetricConversionType } from "./report";
+import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
+  conversionMetricConditions,
   groupedDimensionQuery,
   dimensionReportQuery,
   dimensionRangeQuery,
@@ -20,7 +21,9 @@ import {
   queryConversionDimension,
   withDerivedMetrics,
   type ConversionMetricRow,
+  type MetricQuery,
 } from "./report-metrics";
+import { BLOCKED_INDEX_EXCLUSION, clickAeTable } from "./ae-dataset";
 import { loadLedgerOverlay } from "./cost-ledger";
 import {
   workbenchEntityExists,
@@ -34,6 +37,7 @@ import { loadRuntimeSettings } from "./runtime-settings";
 import { applyTrafficLossToRows, loadSourceTrafficLoss } from "./source-traffic-loss";
 import { isValidSince, sinceFromQuery } from "./time";
 import type { Env } from "../types";
+import { edgeCache } from "./edge-cache";
 import { CLICK_AE_DATASETS, clickAeDataset, type ClickAeDataset } from "./ae-dataset";
 
 const PAGE_SIZE = 2000;
@@ -47,7 +51,7 @@ class ReportGroupLimitError extends Error {
 /** Complete aggregation or a visible error: never publish a truncated object total. */
 export async function queryAllClickGroups(
   ai: AnalyticsSQLBinding,
-  dims: Dim[],
+  dims: GroupingDim[],
   since: string,
   filters?: ReportFilters,
   until?: string,
@@ -234,7 +238,7 @@ async function cachedWorkbenchClicks<T>(
   fresh: boolean,
   load: () => Promise<T[]>,
 ): Promise<T[]> {
-  const kv = env.AE_STATS_CACHE;
+  const kv = edgeCache();
   if (fresh || !kv) return load();
   const key = await reportCacheKey("workbench-clicks", env.ENVIRONMENT, [name, window.since, window.until, campaignId]);
   try {
@@ -437,4 +441,445 @@ export async function readWorkbenchMetrics(
   });
   const scopedConversions = conversions.filter((row) => visible.has(row.value));
   return mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim);
+}
+
+// ============================================================================
+// #498 Trends 维度分组：/api/report/over?bucket=..&dim=.. 按「维度值 × 时间桶」出对比序列。
+// 口径与 src/lib/report.ts 一致：点击/唯一/成本走 AE 加权列（COUNT()/SUM(double1)/SUM(double2)），
+// 转化/收入走 D1 approved（conversionMetricConditions 同 CASE 口径），派生指标由 withDerivedMetrics 推导。
+// DIM_COL（lib/report.ts）、BUCKET_EXPR（lib/report.ts 与 report-metrics.ts）与 CONVERSION_DIM_COL
+// （report-metrics.ts）是私有白名单，此处按契约镜像（列名/桶表达式逐字一致）；
+// report-dimension-trends.test.ts 锁定生成 SQL 的列名与桶表达式，任何变更必须三处同步。
+// ============================================================================
+
+const TREND_DIM_COL: Record<Dim, string> = {
+  campaignId: "index1",
+  offerId: "blob2",
+  flowId: "blob3",
+  landingId: "blob4",
+  sourceId: "blob5",
+  subId: "blob13",
+  subId1: "blob14",
+  subId2: "blob15",
+  subId3: "blob16",
+  subId4: "blob17",
+  subId5: "blob18",
+  country: "blob6",
+  device: "blob7",
+  os: "blob8",
+  browser: "blob9",
+};
+
+const TREND_BUCKET_EXPR: Record<Bucket, string> = {
+  hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR)",
+  day: "toStartOfInterval(timestamp, INTERVAL '1' DAY)",
+  month: "toStartOfMonth(timestamp)",
+  weekday: "toDayOfWeek(timestamp)",
+};
+
+/** D1 conversions 的归因列镜像（report-metrics.ts CONVERSION_DIM_COL）。 */
+const TREND_CONV_DIM_COL: Partial<Record<Dim, string>> = {
+  campaignId: "campaign_id",
+  offerId: "offer_id",
+  flowId: "flow_id",
+  landingId: "landing_id",
+  sourceId: "source_id",
+};
+
+/** D1 conversions 的桶表达式镜像（report-metrics.ts BUCKET_EXPR；%w 0=Sunday 归一到 1..7）。 */
+const TREND_D1_BUCKET: Record<Bucket, string> = {
+  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
+  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
+  month: "strftime('%Y-%m-01 00:00:00', created_at)",
+  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
+};
+
+const TREND_OPS = new Set(["eq", "neq", "in", "not_in"]);
+
+function trendSplitValue(raw: string): { op: string; value: string } {
+  const idx = raw.indexOf(":");
+  if (idx > 0) {
+    const op = raw.slice(0, idx).toLowerCase();
+    if (TREND_OPS.has(op)) return { op, value: raw.slice(idx + 1) };
+  }
+  return { op: "eq", value: raw };
+}
+
+/** #141/#170 镜像（lib/report.ts filterClause）：<op>:<value> 前缀（无前缀=eq）→ AE WHERE 片段。
+ * 参数化绑定（$f_<dim> 或 $f_<dim>_<i>），列名走 TREND_DIM_COL 白名单；IN 空集合记为 0 = 1。 */
+export function trendFilterClause(filters: ReportFilters | undefined, params: Record<string, string>): string[] {
+  if (!filters) return [];
+  const where: string[] = [];
+  for (const [dim, raw] of Object.entries(filters)) {
+    if (!raw) continue;
+    const col = TREND_DIM_COL[dim as Dim];
+    if (!col) continue;
+    const { op, value } = trendSplitValue(raw);
+    if (op === "in" || op === "not_in") {
+      const list = value
+        .split(",")
+        .map((token) => token.trim())
+        .filter(Boolean)
+        .slice(0, 100);
+      if (list.length === 0) {
+        where.push("0 = 1");
+        continue;
+      }
+      const placeholders = list.map((item, index) => {
+        const key = `f_${dim}_${index}`;
+        params[key] = item;
+        return `$${key}`;
+      });
+      where.push(`${col} ${op === "in" ? "IN" : "NOT IN"} (${placeholders.join(",")})`);
+      continue;
+    }
+    params[`f_${dim}`] = value;
+    where.push(op === "neq" ? `${col} != $f_${dim}` : `${col} = $f_${dim}`);
+  }
+  return where;
+}
+
+/** D1 侧同名过滤器：列名取调用方传入的 D1 镜像，参数按位置绑定（?）；不支持的列跳过（由
+ * conversion_metrics_available 关闭转化面，与 queryConversionBuckets「不混入未过滤收入」同界）。 */
+export function trendD1FilterClause(
+  filters: ReportFilters | undefined,
+  cols: Partial<Record<Dim, string>>,
+  params: string[],
+): string[] {
+  if (!filters) return [];
+  const where: string[] = [];
+  for (const [dim, raw] of Object.entries(filters)) {
+    if (!raw) continue;
+    const col = cols[dim as Dim];
+    if (!col) continue;
+    const { op, value } = trendSplitValue(raw);
+    if (op === "in" || op === "not_in") {
+      const list = value
+        .split(",")
+        .map((token) => token.trim())
+        .filter(Boolean)
+        .slice(0, 100);
+      if (list.length === 0) {
+        where.push("0 = 1");
+        continue;
+      }
+      const placeholders = list.map((item) => {
+        params.push(item);
+        return "?";
+      });
+      where.push(`${col} ${op === "in" ? "IN" : "NOT IN"} (${placeholders.join(",")})`);
+      continue;
+    }
+    params.push(value);
+    where.push(op === "neq" ? `${col} != ?` : `${col} = ?`);
+  }
+  return where;
+}
+
+/** Top-N 维度值（按点击加权总数降序；只保留非空、非 blocked 的值）。LIMIT 由路由校验为 1..20 字面量。 */
+export function trendDimensionTopQuery(
+  dim: Dim,
+  sinceISO: string,
+  untilISO: string | undefined,
+  filters: ReportFilters | undefined,
+  limit: number,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): ReportQuery {
+  const col = TREND_DIM_COL[dim];
+  const params: Record<string, string> = { since: sinceISO };
+  const where = [
+    "timestamp >= $since",
+    `${col} IS NOT NULL`,
+    `${col} != ''`,
+    ...trendFilterClause(filters, params),
+    BLOCKED_INDEX_EXCLUSION,
+  ];
+  if (untilISO) {
+    where.push("timestamp < $until");
+    params.until = untilISO;
+  }
+  return {
+    sql: `
+SELECT
+  ${col} AS dim_value,
+  COUNT()               AS clicks
+FROM ${clickAeTable(dataset)}
+WHERE ${where.join("\n  AND ")}
+GROUP BY dim_value
+ORDER BY clicks DESC, dim_value ASC
+LIMIT ${limit}`,
+    params,
+  };
+}
+
+/** 给定维度值集合的 (dimValue, bucket) 时序（点击/唯一/成本）；值以 IN 绑定参数传入。 */
+export function trendDimensionSeriesQuery(
+  dim: Dim,
+  bucket: Bucket,
+  sinceISO: string,
+  untilISO: string | undefined,
+  filters: ReportFilters | undefined,
+  values: string[],
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): ReportQuery {
+  const col = TREND_DIM_COL[dim];
+  const params: Record<string, string> = { since: sinceISO };
+  const where = ["timestamp >= $since", ...trendFilterClause(filters, params), BLOCKED_INDEX_EXCLUSION];
+  if (untilISO) {
+    where.push("timestamp < $until");
+    params.until = untilISO;
+  }
+  const placeholders = values.map((value, index) => {
+    const key = `v_${index}`;
+    params[key] = value;
+    return `$${key}`;
+  });
+  where.push(`${col} IN (${placeholders.join(",")})`);
+  return {
+    sql: `
+SELECT
+  ${col}               AS dim_value,
+  ${TREND_BUCKET_EXPR[bucket]} AS bucket,
+  COUNT()               AS clicks,
+  SUM(double1)          AS uniques,
+  SUM(double2)          AS cost
+FROM ${clickAeTable(dataset)}
+WHERE ${where.join("\n  AND ")}
+GROUP BY dim_value, bucket
+ORDER BY dim_value ASC, bucket ASC`,
+    params,
+  };
+}
+
+/** (dimValue, bucket) 的 D1 转化指标；维度或过滤不在 D1 归因列内 → null（不伪造、不混入）。 */
+export function trendDimensionConversionQuery(
+  dim: Dim,
+  bucket: Bucket,
+  sinceISO: string,
+  untilISO: string | undefined,
+  filters: ReportFilters | undefined,
+  types: MetricConversionType[] | undefined,
+): MetricQuery | null {
+  const col = TREND_CONV_DIM_COL[dim];
+  if (!col) return null;
+  if (filters) {
+    for (const [filterDim, value] of Object.entries(filters)) {
+      if (value && !TREND_CONV_DIM_COL[filterDim as Dim]) return null;
+    }
+  }
+  const { conversions, revenue } = conversionMetricConditions(types);
+  const where = ["created_at >= ?"];
+  const params: string[] = [sinceISO];
+  if (untilISO) {
+    where.push("created_at < ?");
+    params.push(untilISO);
+  }
+  where.push(...trendD1FilterClause(filters, TREND_CONV_DIM_COL, params));
+  return {
+    sql: `
+SELECT
+  COALESCE(${col}, '') AS dim_value,
+  ${TREND_D1_BUCKET[bucket]}              AS bucket,
+  SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
+  SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
+FROM conversions
+WHERE ${where.join("\n  AND ")}
+GROUP BY dim_value, bucket`,
+    params,
+  };
+}
+
+export async function queryTrendDimensionConversions(
+  db: D1Database,
+  dim: Dim,
+  bucket: Bucket,
+  sinceISO: string,
+  untilISO: string | undefined,
+  filters: ReportFilters | undefined,
+  types: MetricConversionType[] | undefined,
+): Promise<
+  Array<{
+    dimValue: string;
+    bucket: string;
+    conversions: number;
+    sales: number;
+    leads: number;
+    rejected: number;
+    revenue: number;
+    payout: number;
+  }>
+> {
+  const q = trendDimensionConversionQuery(dim, bucket, sinceISO, untilISO, filters, types);
+  if (!q) return [];
+  const res = await db
+    .prepare(q.sql)
+    .bind(...q.params)
+    .all<Record<string, unknown>>();
+  return (res?.results ?? []).map((r) => ({
+    dimValue: r.dim_value == null ? "" : String(r.dim_value),
+    bucket: r.bucket == null ? "" : String(r.bucket),
+    conversions: Number(r.conversions) || 0,
+    sales: Number(r.sales) || 0,
+    leads: Number(r.leads) || 0,
+    rejected: Number(r.rejected) || 0,
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+  }));
+}
+
+export interface TrendDimensionRow {
+  dimValue: string;
+  bucket: string;
+  clicks: number;
+  uniques: number;
+  cost: number;
+  conversions: number;
+  sales: number;
+  leads: number;
+  rejected: number;
+  cpc: number;
+  revenue: number;
+  payout: number;
+  profit: number;
+  cr: number;
+  epc: number;
+  roi: number;
+}
+
+type TrendClicks = { dimValue: string; bucket: string; clicks: number; uniques: number; cost: number };
+type TrendConversions = {
+  dimValue: string;
+  bucket: string;
+  conversions: number;
+  sales: number;
+  leads: number;
+  rejected: number;
+  revenue: number;
+  payout: number;
+};
+
+/** 合并 AE 点击行与 D1 转化行（只保留 order 内的维度值；同值同桶有转化无点击也成行），
+ * 推导派生指标，按 order 维度值序再桶序输出。 */
+export function mergeTrendDimensionRows(
+  clicks: TrendClicks[],
+  conversions: TrendConversions[] | null,
+  order: string[],
+): TrendDimensionRow[] {
+  const orderSet = new Set(order);
+  const byKey = new Map<string, TrendConversions>();
+  for (const row of conversions ?? []) {
+    if (!orderSet.has(row.dimValue)) continue;
+    byKey.set(`${row.dimValue}\u0000${row.bucket}`, row);
+  }
+  const byBucket = new Map<string, Map<string, TrendClicks>>();
+  for (const row of clicks) {
+    if (!orderSet.has(row.dimValue)) continue;
+    let perValue = byBucket.get(row.dimValue);
+    if (!perValue) {
+      perValue = new Map();
+      byBucket.set(row.dimValue, perValue);
+    }
+    perValue.set(row.bucket, row);
+  }
+  const orderIndex = new Map(order.map((value, index) => [value, index]));
+  const rows: TrendDimensionRow[] = [];
+  for (const [dimValue, buckets] of byBucket) {
+    for (const [bucket, click] of buckets) {
+      const conv = byKey.get(`${dimValue}\u0000${bucket}`);
+      rows.push(mapTrendDimensionRow(dimValue, bucket, click, conv));
+    }
+    // 该维度值有转化但某桶无点击 → 补零点击行（与 mergeBucketMetrics 同界）。
+    for (const [key, conv] of byKey) {
+      const [value, bucket] = key.split("\u0000");
+      if (value === dimValue && !buckets.has(bucket)) {
+        rows.push(mapTrendDimensionRow(dimValue, bucket, { dimValue, bucket, clicks: 0, uniques: 0, cost: 0 }, conv));
+      }
+    }
+  }
+  rows.sort(
+    (a, b) => (orderIndex.get(a.dimValue) ?? 0) - (orderIndex.get(b.dimValue) ?? 0) || a.bucket.localeCompare(b.bucket),
+  );
+  return rows;
+}
+
+function mapTrendDimensionRow(
+  dimValue: string,
+  bucket: string,
+  click: TrendClicks,
+  conv: TrendConversions | undefined,
+): TrendDimensionRow {
+  const base = {
+    dimValue,
+    bucket,
+    clicks: click.clicks || 0,
+    uniques: click.uniques || 0,
+    cost: click.cost || 0,
+    conversions: conv?.conversions ?? 0,
+    sales: conv?.sales ?? 0,
+    leads: conv?.leads ?? 0,
+    rejected: conv?.rejected ?? 0,
+    revenue: conv?.revenue ?? 0,
+    payout: conv?.payout ?? 0,
+  };
+  const derived = withDerivedMetrics(base);
+  return {
+    dimValue: base.dimValue,
+    bucket: base.bucket,
+    clicks: derived.clicks,
+    uniques: derived.uniques,
+    cost: derived.cost,
+    conversions: derived.conversions,
+    sales: derived.sales,
+    leads: derived.leads,
+    rejected: derived.rejected,
+    cpc: derived.cpc,
+    revenue: derived.revenue,
+    payout: derived.payout,
+    profit: derived.profit,
+    cr: derived.cr,
+    epc: derived.epc,
+    roi: derived.roi,
+  };
+}
+
+/** #498：一趟维度时序聚合（Top-N 值 + 系列 + D1 转化合并）。 */
+export async function queryTrendDimensionPage(
+  ai: AnalyticsSQLBinding,
+  db: D1Database | undefined,
+  dim: Dim,
+  bucket: Bucket,
+  since: string,
+  until: string | undefined,
+  metrics: boolean,
+  filters: ReportFilters | undefined,
+  limit: number,
+  types: MetricConversionType[] | undefined,
+  dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+): Promise<{ rows: TrendDimensionRow[]; values: string[] }> {
+  const top = await queryReport<Record<string, unknown>>(
+    ai,
+    trendDimensionTopQuery(dim, since, until, filters, limit, dataset),
+  );
+  const values = top.map((row) => String(row.dim_value ?? "")).filter((value) => value !== "");
+  if (values.length === 0) return { rows: [], values };
+  const raw = await queryReport<Record<string, unknown>>(
+    ai,
+    trendDimensionSeriesQuery(dim, bucket, since, until, filters, values, dataset),
+  );
+  const clicks = raw.map((row) => ({
+    dimValue: String(row.dim_value ?? ""),
+    bucket: String(row.bucket ?? ""),
+    clicks: +(row.clicks as number) || 0,
+    uniques: +(row.uniques as number) || 0,
+    cost: +(row.cost as number) || 0,
+  }));
+  const conversions =
+    metrics && db && TREND_CONV_DIM_COL[dim]
+      ? await queryTrendDimensionConversions(db, dim, bucket, since, until, filters, types)
+      : null;
+  return { rows: mergeTrendDimensionRows(clicks, conversions, values), values };
 }

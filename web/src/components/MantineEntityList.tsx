@@ -2,7 +2,7 @@
 // 目标：验证服务端分页（首/末页/页码/页大小）、吸顶表头、冻结名称列、列宽拖拽、
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,6 +31,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
+import EntityRefLink from "../components/EntityRefLink";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
 import TcMantineProvider from "./TcMantineProvider";
@@ -42,11 +43,18 @@ import {
   type MantineColumnState,
 } from "../lib/mantine-column-state";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
-import { entityConfig, type EntityName } from "../lib/entities";
-import { flowCountByCampaign } from "../lib/flow-membership";
+import { entityConfig, getEntity, type EntityName } from "../lib/entities";
+import {
+  classifyReconciled,
+  makeSelectionEpoch,
+  maskBulkReason,
+  runBulkGroupAssignment,
+  type ReconcileClassification,
+  type SelectionEpoch,
+} from "../lib/bulk-group";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { entityHelpTopic } from "../lib/help";
-import { metricText, totalsText } from "../lib/entity-metrics";
+import { metricText, metricTone, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { offerCapacityText } from "../lib/offer-capacity";
@@ -94,7 +102,6 @@ const REPORT_DIM: Partial<Record<EntityName, Dim>> = {
 };
 const EXPORT_MAX_ROWS = 5000;
 const EXPORT_PAGE_SIZE = 250;
-const BULK_PAGE_SIZE = 200;
 
 const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
 const defaultVisibleKeys = (name: EntityName) =>
@@ -199,7 +206,10 @@ function EntityNameActions({
 
 export default function MantineEntityList({ name }: { name: EntityName }) {
   useLocation();
-  return <MantineEntityListBody key={name === "offers" ? sessionIdentity() : "entity"} name={name} />;
+  // #538/#486：Offers 与 Campaigns（权限门控的 Flows 投影）按会话身份隔离缓存；换账号即整体重挂载。
+  return (
+    <MantineEntityListBody key={name === "offers" || name === "campaigns" ? sessionIdentity() : "entity"} name={name} />
+  );
 }
 
 function MantineEntityListBody({ name }: { name: EntityName }) {
@@ -212,12 +222,24 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const { me: sessionMe, loaded: meLoaded } = useMe();
   // #614：fail-closed——me 加载中/失败一律不渲染写入口（仅服务端确认写权后开放）；服务端 403 仍是最终裁决。
   const writable = meLoaded && canWrite(sessionMe, name);
-  // #614-C21：Offer 列表仅在当前会话已验证可读时读/渲染；身份键隔离列表缓存（同文档切换不被旧账号快照污染）。
+  // #614-C21：Offer 与 Campaign 列表仅在当前会话已验证可读时读/渲染；身份键隔离列表缓存
+  //（含受 Flow 读取权限门控的投影计数：同文档换账号不得命中前一账号的计数/聚合）。
   const offersReadable = name !== "offers" || (meLoaded && canRead(sessionMe, "offers"));
   const offersIdentity = name === "offers" ? sessionIdentity() : undefined;
+  const campaignsIdentity = name === "campaigns" ? sessionIdentity() : undefined;
+  const listIdentity = offersIdentity ?? campaignsIdentity;
   const assertOfferReadSession = () => {
     if (name === "offers" && (!offersReadable || offersIdentity !== sessionIdentity()))
       throw new Error("offers read permission required");
+  };
+  // #486：Campaign 权限门控的 Flow 投影/导出/批量全程绑定发起账号——逐次校验原会话，禁止动态换号续跑旧任务。
+  const assertCampaignReadSession = () => {
+    if (name === "campaigns" && campaignsIdentity !== sessionIdentity())
+      throw new Error("campaign session changed; refresh to continue");
+  };
+  const assertListSession = () => {
+    assertOfferReadSession();
+    assertCampaignReadSession();
   };
   const assertOfferWriteSession = () => {
     assertOfferReadSession();
@@ -261,6 +283,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [source, setSource] = useState<string | null>(init.source || null);
   const [network, setNetwork] = useState<string | null>(init.network || null);
   const [page, setPage] = useState(init.page);
+  // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
+  const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
+  // #554：表格滚动视口可聚焦（方向键/PageUp/PageDown 键盘滚动），渲染后设置 tabIndex。
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    viewport.tabIndex = 0;
+  }, []);
   // #539：记录“本次导航”时刻；越界纠偏只信任该时刻之后到达的响应，避免陈旧缓存 total 误纠偏。
   const pageNavRef = useRef(0);
   // #539：真实用户翻页标记：仅实际 page 变化置位，由 committed key 上的 effect 消费一次。
@@ -282,6 +313,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   });
   const [dateOpen, setDateOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  // #538：选择代次——筛选/排序/清空/覆盖/离页使旧任务失效；同范围翻页保留选择。
+  // 惰性 useState 保证只构造一次且身份稳定，不在 render 期访问 ref。
+  const [selectionEpoch] = useState<SelectionEpoch>(() => makeSelectionEpoch());
+  useEffect(() => () => selectionEpoch.bump(), [selectionEpoch]);
   const [initialColumnState] = useState(() =>
     loadMantineColumnState(
       localStorage,
@@ -307,9 +342,37 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     updated: number;
     failed: Array<{ id: string; reason: string }>;
     error?: string;
+    /** #538：本次批量动作类型（决定结果文案与确认语义）。 */
+    action?: "assign" | "state" | "clone" | "delete";
+    /** 分片中断后结果未知的对象（先只读对账）。 */
+    unknown?: string[];
+    /** 分片中断后尚未尝试的对象。 */
+    untried?: string[];
+    /** 未知项只读对账结果。 */
+    reconciled?: ReconcileClassification;
+    /** 本次确认时选定的目标组（对账必须用原目标，禁止按后来改动的下拉误判）。 */
+    targetGroup?: string;
+  } | null>(null);
+  // #538 C06：未对账的 unknown 证据独立于可关闭/可清空的结果展示与选择状态——dismiss/清空/全选
+  // 不得抹掉未对账集合；同一批对象在对账完成前保持不可重发（Assign/改组禁用）。不引入持久任务系统。
+  const [unresolved, setUnresolved] = useState<{
+    unknown: string[];
+    target: string;
+    failed: Array<{ id: string; reason: string }>;
   } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // #544 (K4)：Offer CSV 导入——文件解析为 JSON 行 → dry-run 预览 → 确认提交（幂等键 name+network）。
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<null | {
+    total: number;
+    valid: number;
+    skipped: Array<{ index: number; reason: string }>;
+    failed: Array<{ index: number; reason: string }>;
+  }>(null);
+  const [importRows, setImportRows] = useState<Array<Record<string, unknown>>>([]);
   const [duplicateBusyId, setDuplicateBusyId] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [cfBusyId, setCfBusyId] = useState<string | null>(null);
@@ -325,6 +388,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   } | null>(null);
   const supportsReplaceDomain = name === "offers";
   const supportsGroup = config.fields.some((field) => field.key === "group_name");
+  // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
+  const supportsBulkState = name === "campaigns";
+  const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
+  const supportsBulkDelete = supportsBulkClone || name === "domains";
+  // #538：批量 Report（矩阵：仅 Campaigns）——报表页经 dims + filter_<dim>=in:… 共享选中集。
+  const supportsBulkReport = name === "campaigns";
+  const navigate = useNavigate();
 
   // Persist visibility/order immediately; width drags also converge through this effect.
   useEffect(() => {
@@ -344,6 +414,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         source: source ?? "",
         network: network ?? "",
         dns: "",
+        clicks: withClicks ? "1" : "",
         page,
         size: pageSize,
         sort,
@@ -364,6 +435,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     group,
     source,
     network,
+    withClicks,
     page,
     pageSize,
     sort,
@@ -383,18 +455,23 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       group: group || undefined,
       source: source || undefined,
       network: network || undefined,
+      // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
+      clicks: withClicks || undefined,
     }),
-    [deferredSearch, state, group, source, network],
+    [deferredSearch, state, group, source, network, withClicks],
   );
   const sortOptions = useMemo(
     () => ({
       sort,
       order,
-      sinceIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? since : undefined,
-      untilIso: scopedTotals && METRIC_SORT_COLUMNS.has(sort) ? until : undefined,
+      // #540：With clicks 需要统计窗口判定，任何时候开启都携带 since/until（不限于指标排序）。
+      sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? since : undefined,
+      untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? until : undefined,
     }),
-    [sort, order, scopedTotals, since, until],
+    [sort, order, scopedTotals, since, until, withClicks],
   );
+  // #486：只有 Campaigns 实际显示 Flows 列才携带投影计数（隐藏时目录/投影读取均为 0）。
+  const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
   // #539：queryKey 经 useMemo 以原子依赖稳定（query 与精准失效复用同一 key，避免对象身份抖动导致 effect 无休止重跑）。
   const listQueryKey = useMemo(
     () =>
@@ -408,13 +485,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           group: listFilters.group,
           source: listFilters.source,
           network: listFilters.network,
+          clicks: listFilters.clicks,
           sort,
           order,
           sinceIso: sortOptions.sinceIso,
           untilIso: sortOptions.untilIso,
           page,
           pageSize,
-          ...(offersIdentity ? { identity: offersIdentity } : {}),
+          ...(name === "campaigns" ? { flowCounts: flowsColumnVisible } : {}),
+          ...(listIdentity ? { identity: listIdentity } : {}),
         },
       ] as const,
     [
@@ -424,13 +503,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       listFilters.group,
       listFilters.source,
       listFilters.network,
+      listFilters.clicks,
       sort,
       order,
       sortOptions.sinceIso,
       sortOptions.untilIso,
       page,
       pageSize,
-      offersIdentity,
+      flowsColumnVisible,
+      listIdentity,
     ],
   );
   const listQ = useQuery({
@@ -443,17 +524,22 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         offset: page * pageSize,
         ...listFilters,
         includeCapacity: name === "offers" ? true : undefined,
+        includeFlowCounts: flowsColumnVisible ? true : undefined,
         ...sortOptions,
         signal,
       });
     },
     placeholderData: (previousData, previousQuery) =>
-      name !== "offers" ||
-      (previousQuery?.queryKey[3] as { identity?: string } | undefined)?.identity === offersIdentity
+      (name !== "offers" && name !== "campaigns") ||
+      (previousQuery?.queryKey[3] as { identity?: string } | undefined)?.identity === listIdentity
         ? previousData
         : undefined,
     retry: false,
   });
+  // #538：placeholder/防抖未决不可操作——行选/批量只作用于“当前请求使用的有效筛选排序快照”。
+  const scopeActionable = !listQ.isPlaceholderData && search === deferredSearch;
+  // #538 C06：存在未对账的 unknown 时阻断重新派发（先只读对账），对账完成前 Assign/改组不可用。
+  const unknownUnresolved = unresolved !== null;
 
   const sourcesQ = useQuery({
     queryKey: ["mantine-sources"],
@@ -467,13 +553,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     enabled:
       ui.filters.some((filter) => filter.enabled && filter.key === "group") || (supportsGroup && selected.length > 0),
     staleTime: 60_000,
-  });
-  const flowsQ = useQuery({
-    queryKey: ["mantine-flows"],
-    queryFn: () => listAllEntities("flows", {}, { maxRows: 10_000 }),
-    enabled: name === "campaigns",
-    staleTime: 60_000,
-    retry: false,
   });
   const networksQ = useQuery({
     queryKey: ["mantine-network-options"],
@@ -493,7 +572,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const statsScope = name === "networks" ? undefined : workbenchScope[name];
   const hasMetrics = !!ui.dim || name === "networks";
   const statsQ = useQuery({
-    queryKey: ["entity-stats", name, ui.dim, since, until, entityFilter, ...(offersIdentity ? [offersIdentity] : [])],
+    queryKey: [
+      "entity-stats",
+      name,
+      ui.dim,
+      since,
+      until,
+      entityFilter,
+      ...(offersIdentity ? [offersIdentity] : []),
+      // #46：Campaigns 列表同样按会话隔离（受 Flow 读取权限门控的投影），Σ 不得跨账号复用 60s 新鲜缓存。
+      ...(campaignsIdentity ? [campaignsIdentity] : []),
+    ],
     queryFn: () =>
       name === "networks"
         ? fetchNetworkReport(since, until, entityFilter)
@@ -513,15 +602,23 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     return map;
   }, [statsQ.data]);
 
-  const totals = statsQ.data ?? [];
+  const totals = useMemo(
+    // #540：With clicks 时 Σ 只统计窗口内 clicks > 0 的匹配对象（与服务端列表谓词同源 AE 数据）。
+    () => (statsQ.data ?? []).filter((row) => !withClicks || Number(row.clicks ?? 0) > 0),
+    [statsQ.data, withClicks],
+  );
   const totalsReady = statsQ.isSuccess;
 
   const sourceNames = useMemo(
     () => new Map((sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
     [sourcesQ.data],
   );
-  // 归属以服务端派生的 campaign_ids（campaign_flows 关联）为准；镜像列只命名其中一个 Campaign。
-  const flowCount = useMemo(() => flowCountByCampaign(flowsQ.data ?? []), [flowsQ.data]);
+
+  // #678：Offers 列表「Aff. Network」列显示联盟名称而非原始 ID；缺失时回落 ID（不显示空白）。
+  const networkNames = useMemo(
+    () => new Map((networksQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
+    [networksQ.data],
+  );
 
   const rows = offersReadable ? (listQ.data?.rows ?? []) : [];
   const total = offersReadable ? (listQ.data?.total ?? 0) : 0;
@@ -640,17 +737,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     return () => window.removeEventListener("resize", reposition);
   }, [columnsOpen]);
 
-  const selectionGenRef = useRef(0);
   const clearSelection = () => {
-    selectionGenRef.current += 1;
+    // #538：清空即新代次——旧 in-flight 全选/分组的 success/error/finally 不得再回填。
+    selectionEpoch.bump();
     setSelected([]);
     setBulkResult(null);
     setBulkGroup("");
   };
 
+  // #718 I6：筛选/排序变化同样是一次"范围已变"，并入 selectionEpoch 这同一套代次保护
+  // （而非再维护一个独立计数器）；listFilters/sortOptions 已用 useMemo 稳定身份，
+  // 只在真实值变化时才 bump，不会每次渲染误触发。
   useEffect(() => {
-    selectionGenRef.current += 1;
-  }, [name, listFilters, sortOptions]);
+    selectionEpoch.bump();
+  }, [name, listFilters, sortOptions, selectionEpoch]);
 
   const pageIds = rows.map((row) => String(row.id));
 
@@ -676,6 +776,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   );
 
   const invertPage = () => {
+    // #538：placeholder/防抖未决不可操作——placeholder 行不产生选择。
+    if (!scopeActionable) return;
     setSelected((current) => {
       const next = new Set(current);
       for (const id of pageIds) {
@@ -687,30 +789,32 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   };
 
   const selectAllMatching = async () => {
-    if (total === 0) return;
-    const gen = selectionGenRef.current;
+    if (total === 0 || !scopeActionable) return;
+    // #538：覆盖选择产生新代次；绑定本次"有效筛选/排序快照"，旧请求不得回填。
+    selectionEpoch.bump();
+    const epoch = selectionEpoch.current();
     setSelectAllBusy(true);
     setBulkResult(null);
     try {
       const ids: string[] = [];
       for (let offset = 0; offset < Math.min(total, EXPORT_MAX_ROWS); offset += EXPORT_PAGE_SIZE) {
-        assertOfferReadSession();
+        assertListSession();
         const data = await listEntitiesPage(name, {
           limit: EXPORT_PAGE_SIZE,
           offset,
           ...listFilters,
           ...sortOptions,
         });
-        if (gen !== selectionGenRef.current) return;
+        assertListSession();
+        if (!selectionEpoch.isCurrent(epoch)) return; // 范围已变：丢弃旧响应，不回填选择
         ids.push(...data.rows.map((row) => String(row.id)));
         if (data.rows.length === 0) break;
       }
-      if (gen !== selectionGenRef.current) return;
-      assertOfferReadSession();
+      assertListSession();
+      if (!selectionEpoch.isCurrent(epoch)) return;
       setSelected([...new Set(ids)]);
     } catch (error) {
-      if (gen !== selectionGenRef.current) return;
-      setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
+      if (selectionEpoch.isCurrent(epoch)) setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
     } finally {
       setSelectAllBusy(false);
     }
@@ -718,35 +822,120 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const runBulkAssign = async () => {
     if (!bulkGroup || selected.length === 0) return;
-    if (!window.confirm(`Assign ${selected.length} selected ${name}(s) to group "${bulkGroup}"?`)) return;
+    if (!scopeActionable) return;
+    if (unknownUnresolved) return; // #538 C06：unknown 未对账前阻断重新派发
+    // 确认前展示实际对象数与目标组（本地化）；取消 = 零次 PATCH（window.confirm 天然阻断）。
+    if (
+      !window.confirm(
+        i18n.t("bulk.assignConfirm", {
+          defaultValue: `Assign {{count}} selected ${name} to group "{{group}}"?`,
+          count: selected.length,
+          name,
+          group: bulkGroup,
+        }),
+      )
+    )
+      return;
+    const epoch = selectionEpoch.current();
+    const targetGroup = bulkGroup;
     setBulkBusy(true);
     setBulkResult(null);
-    let updated = 0;
-    let processed = 0;
-    const succeeded: string[] = [];
-    const failed: Array<{ id: string; reason: string }> = [];
     try {
-      for (let index = 0; index < selected.length; index += BULK_PAGE_SIZE) {
-        assertOfferWriteSession();
-        const ids = selected.slice(index, index + BULK_PAGE_SIZE);
-        const result = await bulkAssignGroup(name, ids, bulkGroup);
-        const failedIds = new Set(result.failed.map((failure) => failure.id));
-        succeeded.push(...ids.filter((id) => !failedIds.has(id)));
-        updated += result.updated;
-        failed.push(...result.failed);
-        processed += ids.length;
+      const outcome = await runBulkGroupAssignment({
+        ids: selected,
+        epoch,
+        isCurrent: selectionEpoch.isCurrent,
+        // 逐分片派发前与回执后校验原会话（换号即中止旧任务），代次由运行器在分片前校验。
+        assign: async (chunk) => {
+          assertListSession();
+          const result = await bulkAssignGroup(name, chunk, targetGroup);
+          assertListSession();
+          return result;
+        },
+      });
+      // #538：代次/会话快照——unknown 账本独立于选择代次；界面回填两重校验。
+      const sessionIntact =
+        (name !== "offers" || offersIdentity === sessionIdentity()) &&
+        (name !== "campaigns" || campaignsIdentity === sessionIdentity());
+      // 写入完成仍可按确认成功的 ID 刷新受影响缓存（即使范围已变/离开页面）。
+      try {
+        if (sessionIntact && outcome.confirmedSuccess.length) {
+          await refreshEntityCache(qc, name, outcome.confirmedSuccess);
+        }
+      } catch {
+        /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
       }
-      setBulkResult({ updated, failed });
-    } catch (error) {
-      failed.push(...selected.slice(processed).map((id) => ({ id, reason: "request failed" })));
-      setBulkResult({ updated, failed, error: (error as Error).message });
+      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      // #538 C06：未知写入账本必须独立于选择 epoch——PATCH 在飞时清空/改选不得抹掉“已尝试但未知”的事实；
+      // 会话未变才登记（禁止把旧账号状态写到新账号 UI），原目标与已确认失败一并保留供只读对账。
+      if (sessionIntact && outcome.unknown.length > 0)
+        setUnresolved({ unknown: outcome.unknown, target: targetGroup, failed });
+      // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
+      if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
+      setBulkResult({
+        updated: outcome.updated,
+        failed,
+        unknown: outcome.unknown,
+        untried: outcome.untried,
+        error: outcome.error,
+        targetGroup,
+        action: "assign",
+      });
+      // 只保留已确认失败的 ID（可只重试这些）；unknown 独立入 ledger 并阻断自动重发（按钮禁用）。
+      setSelected(failed.map((f) => f.id));
+      if (failed.length === 0 && outcome.unknown.length === 0) setBulkGroup("");
     } finally {
       setBulkBusy(false);
     }
-    setSelected(failed.map((failure) => failure.id));
-    if (failed.length === 0) setBulkGroup("");
-    if (succeeded.length && (name !== "offers" || offersIdentity === sessionIdentity()))
-      await refreshEntityCache(qc, name, succeeded);
+  };
+
+  /** #538 C06：未知项只读对账——按确认时原目标组比较；回填前重验代次/会话；404 落 missing 且不并入重试。 */
+  const reconcileUnknown = async () => {
+    if (!unresolved) return;
+    const { unknown: ids, target: targetGroup, failed } = unresolved;
+    const epoch = selectionEpoch.current();
+    setBulkBusy(true);
+    try {
+      const rows: Array<{ id: string; groupName: string | null }> = [];
+      for (const id of ids) {
+        // 逐条派发前/回执后校验原会话；单条 404 落 missing 并继续；非 404 错误保持未完成。
+        assertListSession();
+        try {
+          const row = await getEntity(name, id);
+          assertListSession();
+          rows.push({ id, groupName: (row.group_name as string | null | undefined) ?? null });
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) continue;
+          throw error;
+        }
+      }
+      const classified = classifyReconciled(ids, targetGroup, rows);
+      // 已应用对象刷新受影响缓存（仍允许），随后再核代次才回填界面。
+      try {
+        if (classified.alreadyApplied.length) await refreshEntityCache(qc, name, classified.alreadyApplied);
+      } catch {
+        /* 缓存刷新尽力而为。 */
+      }
+      // 成功回填前重验代次/会话/原结果身份——晚到的旧选择不得恢复。
+      if (!selectionEpoch.isCurrent(epoch)) return;
+      assertListSession();
+      setBulkResult((current) => {
+        // 结果展示可能已被关闭/清空：以最小报告恢复对账结论（不复活旧选择）。
+        const base = current ?? { updated: 0, failed, unknown: ids, untried: [] };
+        return { ...base, reconciled: classified, error: undefined, targetGroup };
+      });
+      // 只把仍待处理的并入选择；missing（详情已确认不存在）不进入重试。
+      const keep = new Set(failed.map((f) => f.id));
+      for (const id of classified.pending) keep.add(id);
+      setSelected([...keep]);
+      setUnresolved(null);
+    } catch (error) {
+      // 失败回填同样只在代次未过期时进行；unknown 边界（unresolved）保持不变。
+      if (selectionEpoch.isCurrent(epoch))
+        setBulkResult((current) => (current ? { ...current, error: (error as Error).message } : current));
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const replaceHost = (url: string, host: string): string | null => {
@@ -859,6 +1048,273 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
+  // #538：通用批量动作执行器——确认 → 分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
+  // 与批量 Assign 共用 runBulkGroupAssignment（确认成功/结果未知/尚未尝试三分 + 代次/会话校验）。
+  const runBulkAction = async ({
+    action,
+    endpoint,
+    payload,
+    confirmText,
+  }: {
+    action: "state" | "clone" | "delete";
+    endpoint: string;
+    payload: (chunk: string[]) => Record<string, unknown>;
+    confirmText: string;
+  }) => {
+    if (selected.length === 0 || !scopeActionable || unknownUnresolved || bulkBusy || selectAllBusy) return;
+    if (!window.confirm(confirmText)) return;
+    const epoch = selectionEpoch.current();
+    setBulkBusy(true);
+    setBulkResult(null);
+    try {
+      const outcome = await runBulkGroupAssignment({
+        ids: selected,
+        epoch,
+        isCurrent: selectionEpoch.isCurrent,
+        assign: async (chunk) => {
+          assertListSession();
+          const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
+            endpoint,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload(chunk)),
+            },
+          );
+          assertListSession();
+          return { updated: Number(data.updated ?? 0), failed: data.failed ?? [] };
+        },
+      });
+      // 写入完成仍可按确认成功的 ID 刷新受影响缓存（即使范围已变/离开页面）。
+      const sessionIntact =
+        (name !== "offers" || offersIdentity === sessionIdentity()) &&
+        (name !== "campaigns" || campaignsIdentity === sessionIdentity());
+      try {
+        if (sessionIntact && outcome.confirmedSuccess.length) {
+          await refreshEntityCache(qc, name, outcome.confirmedSuccess);
+        }
+      } catch {
+        /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
+      }
+      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
+      if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
+      setBulkResult({
+        updated: outcome.updated,
+        failed,
+        unknown: outcome.unknown,
+        untried: outcome.untried,
+        error: outcome.error,
+        action,
+      });
+      // 只保留已确认失败的对象（可只重试这些）。
+      setSelected(failed.map((f) => f.id));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkEnable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "active" }),
+      confirmText: i18n.t("bulk.enableConfirm", {
+        defaultValue: `Enable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDisable = () => {
+    void runBulkAction({
+      action: "state",
+      endpoint: `/api/admin/${name}/bulk-state`,
+      payload: (chunk) => ({ ids: chunk, state: "inactive" }),
+      confirmText: i18n.t("bulk.disableConfirm", {
+        defaultValue: `Disable {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkClone = () => {
+    void runBulkAction({
+      action: "clone",
+      endpoint: `/api/admin/${name}/bulk-clone`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.cloneConfirm", {
+        defaultValue: `Clone {{count}} selected ${name}? Copies get "(copy)" in their name.`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  const runBulkDelete = () => {
+    void runBulkAction({
+      action: "delete",
+      endpoint: `/api/admin/${name}/bulk-delete`,
+      payload: (chunk) => ({ ids: chunk }),
+      confirmText: i18n.t("bulk.deleteConfirm", {
+        defaultValue: `Delete {{count}} selected ${name}? They are archived and can be restored from Archive.`,
+        count: selected.length,
+        name,
+      }),
+    });
+  };
+  // #538：批量 Report——报表页完全由 URL 派生（dims + filter_<dim>=in:ids），
+  // 不触碰报表路由；服务端 filter 值上限 128 字符，超限明确提示并中止而非静默截断。
+  const runBulkReport = () => {
+    if (selected.length === 0 || !scopeActionable || bulkBusy) return;
+    const dim = REPORT_DIM[name];
+    if (!dim) return;
+    const encoded = `in:${selected.join(",")}`;
+    if (encoded.length > 120) {
+      window.alert(
+        i18n.t("bulk.reportTooMany", {
+          defaultValue:
+            "Selection is too large for a shared report URL (limit 120 characters). Narrow the selection and retry.",
+        }),
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        i18n.t("bulk.reportConfirm", {
+          defaultValue: `Open a report for {{count}} selected ${name}?`,
+          count: selected.length,
+          name,
+        }),
+      )
+    )
+      return;
+    navigate(`/reports/create?dims=${dim}&filter_${dim}=${encodeURIComponent(encoded)}`);
+  };
+
+  // #544：极简 CSV 解析（支持双引号转义 + 首行表头映射列名；未知列忽略）。
+  const parseCsvRows = (text: string): Array<Record<string, string>> => {
+    const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const records: string[][] = [];
+    let row: string[] = [];
+    let cell = "";
+    let quoted = false;
+    for (const ch of normalized) {
+      if (ch === '"') {
+        quoted = !quoted;
+      } else if (ch === "," && !quoted) {
+        row.push(cell);
+        cell = "";
+      } else if (ch === "\n" && !quoted) {
+        row.push(cell);
+        cell = "";
+        records.push(row);
+        row = [];
+      } else {
+        cell += ch;
+      }
+    }
+    if (cell !== "" || row.length > 0) {
+      row.push(cell);
+      records.push(row);
+    }
+    const header = (records.shift() ?? []).map((name) => name.trim().toLowerCase());
+    const alias: Record<string, string> = {
+      name: "name",
+      "offer name": "name",
+      url: "url",
+      "offer url": "url",
+      payout: "payout",
+      currency: "currency",
+      group: "group_name",
+      "group name": "group_name",
+      group_name: "group_name",
+      network: "network_id",
+      "network id": "network_id",
+      network_id: "network_id",
+      "offer type": "offer_type",
+      offer_type: "offer_type",
+      status: "status",
+      notes: "notes",
+    };
+    const out: Array<Record<string, string>> = [];
+    for (const record of records) {
+      if (record.length === 1 && record[0].trim() === "") continue;
+      const object: Record<string, string> = {};
+      for (let index = 0; index < record.length; index += 1) {
+        const key = alias[header[index]];
+        if (!key) continue;
+        const value = record[index].trim();
+        if (value) object[key] = value;
+      }
+      if (Object.keys(object).length > 0) out.push(object);
+    }
+    return out;
+  };
+  const importOffersDryRun = async (rows: Array<Record<string, unknown>>) => {
+    const data = await apiFetch<{
+      ok: true;
+      total: number;
+      valid: number;
+      skipped: Array<{ index: number; reason: string }>;
+      failed: Array<{ index: number; reason: string }>;
+    }>(`/api/admin/offers/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rows, dryRun: true }),
+    });
+    return data;
+  };
+  const handleOfferCsvFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImportError(null);
+    setImportPreview(null);
+    try {
+      const rows = parseCsvRows(await file.text());
+      if (rows.length === 0) {
+        setImportError(i18n.t("csvImport.empty", { defaultValue: "No rows parsed from the CSV file." }));
+        return;
+      }
+      setImportRows(rows);
+      setImportBusy(true);
+      const preview = await importOffersDryRun(rows);
+      setImportPreview({ ...preview });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "CSV import failed");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const confirmOfferImport = async () => {
+    if (importRows.length === 0 || importBusy || !importPreview) return;
+    setImportBusy(true);
+    try {
+      const result = await apiFetch<{
+        ok: true;
+        total: number;
+        valid: number;
+        inserted: number;
+        skipped: Array<{ index: number; reason: string }>;
+        failed: Array<{ index: number; reason: string }>;
+      }>(`/api/admin/offers/import`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rows: importRows, dryRun: false }),
+      });
+      setImportPreview({
+        total: importPreview.total,
+        valid: result.inserted + result.failed.length,
+        skipped: result.skipped,
+        failed: result.failed,
+      });
+      void refreshEntityCache(qc, "offers");
+      if (csvInputRef.current) csvInputRef.current.value = "";
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "CSV import failed");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const exportCsv = async () => {
     const notify = beginCsvExport(setExportError);
     setExportBusy(true);
@@ -870,13 +1326,16 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         {
           ...listFilters,
           includeCapacity: name === "offers" ? true : undefined,
+          // #486 返工：列可见并执行全量 CSV 时，各分页请求携带受权限的 Flows 投影，避免把正数导成假 0。
+          includeFlowCounts: flowsColumnVisible ? true : undefined,
           ...sortOptions,
         },
-        { maxRows: EXPORT_MAX_ROWS, beforePage: assertOfferReadSession },
+        { maxRows: EXPORT_MAX_ROWS, beforePage: assertListSession },
       );
-      assertOfferReadSession();
+      assertListSession(); // 末页回执后、生成文件/记录导出历史前再校验原会话
       const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
       const rangeKey = dateValue.kind === "preset" ? dateValue.key : init.range;
+      assertListSession();
       downloadRowsCsvAndRecord(
         `${name}-${rangeKey}.csv`,
         all,
@@ -938,6 +1397,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+  // #554/C08：列宽键盘调整——分隔符可聚焦，←/→ 按 16px 步进（沿用最小/最大约束并持久化）。
+  const resizeByKey = (key: string, event: React.KeyboardEvent<HTMLElement>) => {
+    const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (direction === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = Math.round(Math.min(600, Math.max(60, columnWidth(key) + direction * 16)));
+    setWidths((current) => ({ ...current, [key]: next }));
+  };
 
   const columnByKey = new Map(ui.columns.map((column) => [column.key, column]));
   const visibleColumns = visibleKeys
@@ -989,7 +1457,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     if (column.kind === "name") return String(name === "domains" ? (row.hostname ?? "") : (row.name ?? row.id));
     if (column.kind === "count") {
       if (name !== "campaigns") return "—";
-      return flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0);
+      // #486：计数随列表投影下发；失败（unavailable/denied）与缺字段均为未知，不冒充 0。
+      const status = row.flow_count_status;
+      if (status === "unavailable" || status === "denied") return "—";
+      return row.flow_count == null ? "—" : String(row.flow_count);
     }
     if (column.metric)
       return statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
@@ -1000,6 +1471,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         );
       case "group":
         return String(row.group_name ?? "—");
+      case "network_id":
+        // #678：CSV 与单元格同口径输出联盟名称；联盟缺失时回落 ID。
+        return (
+          networkNames.get(String(row.network_id ?? "")) ?? (row.network_id == null ? "—" : String(row.network_id))
+        );
       default:
         return row[column.key] == null ? "—" : String(row[column.key]);
     }
@@ -1048,11 +1524,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const exportRow = (row: EntityRow) => {
     try {
       assertOfferReadSession();
+      assertCampaignReadSession();
     } catch (error) {
       setExportError((error as Error).message);
       return;
     }
     const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
+    assertListSession(); // 生成文件/记录导出历史前再校验原会话
     downloadRowsCsvAndRecord(
       `${name}-${row.id}.csv`,
       [row],
@@ -1108,21 +1586,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             role="separator"
             tabIndex={0}
             aria-orientation="vertical"
-            aria-label={`调整列宽 ${L(column.label)}`}
+            aria-label={`调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`}
+            aria-valuenow={columnWidth(column.key)}
             aria-valuemin={60}
             aria-valuemax={600}
-            aria-valuenow={columnWidth(column.key)}
             className="tc-col-resize"
             data-testid={`${name}-col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-              event.preventDefault();
-              event.stopPropagation();
-              const delta = event.key === "ArrowRight" ? 16 : -16;
-              const next = Math.round(Math.min(600, Math.max(60, columnWidth(column.key) + delta)));
-              setWidths((current) => ({ ...current, [column.key]: next }));
-            }}
+            onKeyDown={(event) => resizeByKey(column.key, event)}
           />
         )}
       </span>
@@ -1155,17 +1626,35 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       }
       if (column.kind === "count") {
         if (name !== "campaigns") return "—";
-        return (
-          <span data-testid={`flows-${row.id}`}>
-            {flowsQ.error || flowsQ.isLoading ? "—" : String(flowCount.get(String(row.id)) ?? 0)}
-          </span>
+        // #486：三态可区分——数字（含真实 0）、unavailable（查询失败，可刷新恢复）、denied（无 Flow 读取权）；
+        // 投影未取回的占位行/缺字段不冒充 0（"—" 未知，待真实响应落地更新）。
+        const status = row.flow_count_status;
+        if (status === "unavailable") {
+          return (
+            <span data-testid={`${name}-count-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
+              {L("关联计数暂不可用")}
+            </span>
+          );
+        }
+        if (status === "denied") {
+          return (
+            <span data-testid={`${name}-count-denied-${row.id}`} title={L("Flows access required")}>
+              {L("Flows access required")}
+            </span>
+          );
+        }
+        return row.flow_count == null ? (
+          <span data-testid={`flows-${row.id}`}>—</span>
+        ) : (
+          <span data-testid={`flows-${row.id}`}>{String(row.flow_count)}</span>
         );
       }
       if (column.metric) {
         const text = statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
         if (column.metric === "revenue" || column.metric === "profit" || column.metric === "roi") {
           const value = stats.get(String(row.id))?.[column.metric];
-          const tone = value == null || value === 0 ? "" : value > 0 ? "tc-pos" : "tc-neg";
+          // #676：正 profit/roi 走 tc-prof（绿字+喷涂底+左缘），负值 tc-neg，revenue 沿用 tc-pos/tc-neg。
+          const tone = metricTone(column.metric, value);
           return <span className={tone}>{text}</span>;
         }
         return text;
@@ -1184,10 +1673,18 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             );
           }
           return entityCellText(column, row);
-        case "source":
-          return (
-            sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
-          );
+        case "source": {
+          // #677：Source 引用可点击直达 `/sources/:id`，标签沿用名称回退。
+          const sourceId = String(row.default_source_id ?? row.source ?? "");
+          const sourceLabel = sourceNames.get(sourceId) ?? String(row.source ?? row.default_source_id ?? "—");
+          return <EntityRefLink entity="sources" id={sourceId} label={sourceLabel} />;
+        }
+        case "network_id": {
+          // #678 + #677：联盟名称 + 直达 `/networks/:id`。
+          const networkId = String(row.network_id ?? "");
+          const networkLabel = networkNames.get(networkId) ?? (networkId || "—");
+          return <EntityRefLink entity="networks" id={networkId} label={networkLabel} />;
+        }
         case "group":
           return String(row.group_name ?? "—");
         default:
@@ -1197,8 +1694,48 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   }));
 
   const metricColumns = visibleColumns.filter((column) => column.metric);
+  // #552：Groups 占用计数列（服务端随行 occupancy 下发；失败显式「—」以区分真实 0）。
+  const groupsCountColumn: DataTableColumn<EntityRow>[] =
+    name === "groups"
+      ? [
+          {
+            accessor: "occupancy",
+            title: L("Count"),
+            width: 88,
+            resizable: false,
+            sortable: false,
+            render: (row) => {
+              if (row["occupancy_status"] === "unavailable") {
+                return (
+                  <span data-testid={`group-occupancy-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
+                    —
+                  </span>
+                );
+              }
+              const occupancy = row["occupancy"] as {
+                total?: number;
+                byEntity?: Record<string, number>;
+              } | null;
+              const byEntity = occupancy?.byEntity ?? {};
+              const detail = Object.entries(byEntity)
+                .filter(([, n]) => (n ?? 0) > 0)
+                .map(([table, n]) => `${n} ${L(table)}`)
+                .join(", ");
+              return (
+                <span
+                  data-testid={`group-occupancy-${row.id}`}
+                  title={detail ? L("Groups") + ": " + detail : undefined}
+                >
+                  {occupancy?.total ?? 0}
+                </span>
+              );
+            },
+          },
+        ]
+      : [];
   const columnsWithActions: DataTableColumn<EntityRow>[] = [
     ...columns,
+    ...groupsCountColumn,
     {
       accessor: "__actions",
       title: "",
@@ -1267,6 +1804,27 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 {L(ui.createLabel)}
               </Button>
             </span>
+          )}
+          {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
+          {name === "offers" && writable && (
+            <>
+              <input
+                hidden
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                data-testid={`${name}-csv-input`}
+                onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
+              />
+              <Button
+                variant="default"
+                data-testid={`${name}-import-csv`}
+                loading={importBusy}
+                onClick={() => csvInputRef.current?.click()}
+              >
+                {L("Import CSV")}
+              </Button>
+            </>
           )}
           {ui.groups && (
             <span data-testid="groups-link">
@@ -1345,6 +1903,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 </div>
               );
             })}
+          {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
+          {name === "sources" && (
+            <div className="pt-7" data-testid={`${name}-filter-clicks`}>
+              <Checkbox
+                label={L("With clicks")}
+                checked={withClicks}
+                onChange={(event) => {
+                  setWithClicks(event.currentTarget.checked);
+                  clearSelection();
+                  resetPage();
+                }}
+              />
+            </div>
+          )}
           <div data-testid={`${name}-page-size`}>
             <Select
               label={L("Rows")}
@@ -1517,17 +2089,54 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           fetching={listQ.isFetching}
           onRetry={() => listQ.refetch()}
         />
-        {name === "campaigns" && (
-          <QueryErrorNotice
-            scope="flows"
-            error={flowsQ.error}
-            fetching={flowsQ.isFetching}
-            onRetry={() => flowsQ.refetch()}
-          />
-        )}
         {duplicateError && (
           <Alert color="red" title="Duplicate failed" withCloseButton onClose={() => setDuplicateError(null)}>
             {duplicateError}
+          </Alert>
+        )}
+        {/* #544：CSV 导入预览 / 结果（dry-run 后确认；失败逐行原因）。 */}
+        {importError && (
+          <Alert color="red" title="Import failed" withCloseButton onClose={() => setImportError(null)}>
+            {importError}
+          </Alert>
+        )}
+        {importPreview && (
+          <Alert
+            color={importPreview.failed.length > 0 ? "yellow" : "teal"}
+            title={L("Import CSV")}
+            withCloseButton
+            onClose={() => {
+              setImportPreview(null);
+              if (csvInputRef.current) csvInputRef.current.value = "";
+            }}
+          >
+            <Text size="sm">
+              {i18n.t("csvImport.preview", {
+                defaultValue: "{{valid}} valid, {{skipped}} duplicates skipped, {{failed}} errors",
+                valid: importPreview.valid,
+                skipped: importPreview.skipped.length,
+                failed: importPreview.failed.length,
+              })}
+            </Text>
+            {importPreview.failed.length > 0 && (
+              <Text size="xs" mt={4}>
+                {importPreview.failed
+                  .slice(0, 5)
+                  .map((failure) => `#${failure.index + 2}: ${failure.reason}`)
+                  .join("; ")}
+              </Text>
+            )}
+            <Button
+              size="xs"
+              mt={8}
+              variant="filled"
+              data-testid="offers-import-confirm"
+              disabled={importPreview.valid === 0 || importBusy}
+              loading={importBusy}
+              onClick={() => void confirmOfferImport()}
+            >
+              {L("Import")}
+            </Button>
           </Alert>
         )}
         <QueryErrorNotice
@@ -1548,17 +2157,85 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 variant="default"
                 data-testid={`${name}-bulk-select-all`}
                 loading={selectAllBusy}
+                disabled={!scopeActionable}
                 onClick={() => void selectAllMatching()}
               >
                 {L("Select all")} {Math.min(total, EXPORT_MAX_ROWS)}
               </Button>
             )}
-            <Button size="xs" variant="default" data-testid={`${name}-bulk-invert-page`} onClick={invertPage}>
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-bulk-invert-page`}
+              disabled={!scopeActionable}
+              onClick={invertPage}
+            >
               {L("Invert page")}
             </Button>
             <Button size="xs" variant="default" data-testid={`${name}-bulk-clear`} onClick={clearSelection}>
               {L("Clear")}
             </Button>
+            {/* #538：对象能力矩阵渲染的批量动作（Keitaro 双端矩阵；Enable/Disable 仅 Campaigns）。 */}
+            {supportsBulkState && writable && (
+              <>
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-bulk-enable`}
+                  loading={bulkBusy}
+                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                  onClick={runBulkEnable}
+                >
+                  {L("Enable")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-bulk-disable`}
+                  loading={bulkBusy}
+                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                  onClick={runBulkDisable}
+                >
+                  {L("Disable")}
+                </Button>
+              </>
+            )}
+            {supportsBulkClone && writable && (
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-clone`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkClone}
+              >
+                {L("Clone")}
+              </Button>
+            )}
+            {supportsBulkDelete && writable && (
+              <Button
+                size="xs"
+                variant="default"
+                color="red"
+                data-testid={`${name}-bulk-delete`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkDelete}
+              >
+                {L("Delete")}
+              </Button>
+            )}
+            {supportsBulkReport && (
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-report`}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy}
+                onClick={runBulkReport}
+              >
+                {L("Report")}
+              </Button>
+            )}
             {supportsReplaceDomain && writable && (
               <>
                 <input
@@ -1591,6 +2268,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                     placeholder={L("Assign to group...")}
                     data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
                     value={bulkGroup}
+                    disabled={!scopeActionable || bulkBusy || unknownUnresolved}
                     onChange={(value) => setBulkGroup(value ?? "")}
                     w={200}
                     size="xs"
@@ -1599,7 +2277,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 <Button
                   size="xs"
                   data-testid={`${name}-bulk-assign`}
-                  disabled={!bulkGroup || bulkBusy}
+                  disabled={!bulkGroup || bulkBusy || !scopeActionable || unknownUnresolved}
                   loading={bulkBusy}
                   onClick={() => void runBulkAssign()}
                 >
@@ -1617,8 +2295,78 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             onClose={() => setBulkResult(null)}
           >
             {bulkResult.error
-              ? `Bulk action stopped: ${bulkResult.error}`
-              : `Assigned ${bulkResult.updated} of ${bulkResult.updated + bulkResult.failed.length}`}
+              ? i18n.t("bulk.stopped", {
+                  defaultValue: "Bulk action stopped: {{error}}",
+                  error: bulkResult.error,
+                })
+              : bulkResult.action === "state"
+                ? i18n.t("bulk.stateDone", {
+                    defaultValue: "State updated on {{updated}} of {{total}}",
+                    updated: bulkResult.updated,
+                    total: bulkResult.updated + bulkResult.failed.length,
+                  })
+                : bulkResult.action === "clone"
+                  ? i18n.t("bulk.clonedDone", {
+                      defaultValue: "Cloned {{updated}} of {{total}}",
+                      updated: bulkResult.updated,
+                      total: bulkResult.updated + bulkResult.failed.length,
+                    })
+                  : bulkResult.action === "delete"
+                    ? i18n.t("bulk.deletedDone", {
+                        defaultValue: "Deleted {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })
+                    : i18n.t("bulk.assigned", {
+                        defaultValue: "Assigned {{updated}} of {{total}}",
+                        updated: bulkResult.updated,
+                        total: bulkResult.updated + bulkResult.failed.length,
+                      })}
+            {bulkResult.failed.length > 0 && (
+              <div data-testid={`${name}-bulk-failed-details`}>
+                {L("Failed")}: {bulkResult.failed.map((failure) => `${failure.id} (${failure.reason})`).join(", ")}
+              </div>
+            )}
+            {(bulkResult?.unknown?.length ?? 0) > 0 && (
+              <div data-testid={`${name}-bulk-unknown`}>
+                <Text span size="sm">
+                  {L("Interrupted")}: {bulkResult.unknown?.length ?? 0} {L("results unknown")},{" "}
+                  {bulkResult.untried?.length ?? 0} {L("not attempted")}.{" "}
+                  {L("No automatic resend; reconcile before retrying")}.
+                </Text>
+              </div>
+            )}
+            {bulkResult.reconciled && (
+              <div data-testid={`${name}-bulk-reconciled`}>
+                <Text span size="sm">
+                  {L("Reconciled")}: {bulkResult.reconciled.alreadyApplied.length} {L("already in group")},{" "}
+                  {bulkResult.reconciled.pending.length} {L("still pending")}, {bulkResult.reconciled.missing.length}{" "}
+                  {L("missing")}.
+                </Text>
+              </div>
+            )}
+          </Alert>
+        )}
+        {/* #538 C06：未对账 unknown 的持久提示——dismiss/清空/全选不抹掉对账证据与阻断。
+             Reconcile 按钮只在这里宿主（data-testid 保持 />与负控/既有 e2e 对齐）。 */}
+        {unresolved && (
+          <Alert color="yellow" data-testid={`${name}-bulk-unknown-pending`}>
+            <Group gap="sm" wrap="wrap">
+              <Text span size="sm">
+                {L("Interrupted")}: {unresolved.unknown.length} {L("results unknown")}.{" "}
+                {L("No automatic resend; reconcile before retrying")}.
+              </Text>
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-reconcile`}
+                disabled={bulkBusy}
+                loading={bulkBusy}
+                onClick={() => void reconcileUnknown()}
+              >
+                {L("Reconcile & retry")}
+              </Button>
+            </Group>
           </Alert>
         )}
         {replacePreview && (
@@ -1672,6 +2420,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             fetching={listQ.isFetching}
             height="calc(100dvh - 300px)"
             minHeight={420}
+            scrollViewportRef={scrollViewportRef}
             highlightOnHover
             withTableBorder
             pinFirstColumn={false}
@@ -1684,6 +2433,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             }}
             selectedRecords={selectedRecords}
             onSelectedRecordsChange={(records) => {
+              // #538：placeholder/防抖未决时行选不落（placeholder 行不产生选择）。
+              if (!scopeActionable) return;
               const kept = selected.filter((id) => !pageIds.includes(id));
               setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
             }}

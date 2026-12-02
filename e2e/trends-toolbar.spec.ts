@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 import { mockParityApi, stabilize } from "./parity/fixtures";
+import { seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 // #609/B02：Trends 窄屏工具栏几何验收。
 // 视口均为 CSS px；768/800 侧栏默认展开（AppShell innerWidth>=768），320/390 为抽屉态。

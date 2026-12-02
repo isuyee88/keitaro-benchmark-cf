@@ -11,6 +11,7 @@ import CampaignClickApi from "../components/CampaignClickApi";
 import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
+import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import CountryJsonField from "../components/CountryJsonField";
 import OfferSettingsEditor from "../components/OfferSettingsEditor";
 import OfferValuesEditor from "../components/OfferValuesEditor";
@@ -180,7 +181,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     ],
   },
   networks: {
-    "": ["name", "status", "group_name", "template", "postback_url", "offer_parameters", "notes"],
+    "": ["name", "status", "group_name", "template", "postback_url", "postback_key", "offer_parameters", "notes"],
   },
   domains: {
     "": [
@@ -2133,6 +2134,17 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     <div className="space-y-5">
       {keys.map((key) => {
         const f = fieldByKey(key);
+        if (name === "networks" && key === "postback_key") {
+          if (isNew || !id) return null;
+          return (
+            <NetworkPostbackKey
+              key={key}
+              networkId={id}
+              prefix={typeof q.data?.postback_key_prefix === "string" ? q.data.postback_key_prefix : null}
+              onChanged={() => void qc.invalidateQueries({ queryKey: ["entity", "networks", id] })}
+            />
+          );
+        }
         if (!f) return null;
         if (name === "landings") {
           const redirect = form.type === "redirect";
@@ -2521,7 +2533,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       {!isNew && (
         <button
           type="button"
-          className="mr-auto text-sm text-[var(--tc-danger)]"
+          className="tc-btn tc-btn-danger mr-auto"
           disabled={remove.isPending || offersBlocked}
           title={offersBlocked ? "Offers are read-only for this account" : undefined}
           onClick={() => {
@@ -2798,7 +2810,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     {!isNew && (
                       <button
                         type="button"
-                        className="ml-auto text-sm text-[var(--tc-danger)]"
+                        className="tc-btn tc-btn-danger ml-auto"
                         disabled={remove.isPending || offersBlocked}
                         onClick={() => {
                           if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();

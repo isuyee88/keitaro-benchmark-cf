@@ -23,12 +23,16 @@ export default function SearchObjectHits({
   query,
   onState,
   onNavigate,
-  activeOptionId,
+  optionIdBase,
+  activeId,
 }: {
   query: string;
-  onState: (s: { first: ObjectHit | null; hits: ObjectHit[]; busy: boolean }) => void;
+  onState: (s: { first: ObjectHit | null; busy: boolean; hits: ObjectHit[] }) => void;
   onNavigate: (path: string, q: string) => void;
-  activeOptionId?: string | null;
+  /** #611 C09：宿主传给活动项标识（aria-activedescendant）的 id 前缀。 */
+  optionIdBase?: string;
+  /** #611 C09：当前活动选项 id（父组件归属的 combobox 活动项），用于 aria-selected 与高亮。 */
+  activeId?: string;
 }) {
   const { t } = useTranslation();
   const [objectHits, setObjectHits] = useState<ObjectHit[]>([]);
@@ -39,11 +43,11 @@ export default function SearchObjectHits({
     if (!query) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setObjectHits([]);
-      onState({ first: null, hits: [], busy: false });
+      onState({ first: null, busy: false, hits: [] });
       return;
     }
     let alive = true;
-    onState({ first: null, hits: [], busy: true });
+    onState({ first: null, busy: true, hits: [] });
     const timer = setTimeout(async () => {
       const out = await Promise.all(
         OBJECT_SEARCH_ENTITIES.map(async (e) => {
@@ -65,12 +69,12 @@ export default function SearchObjectHits({
       if (!alive) return;
       const hits = out.filter((x): x is ObjectHit => x !== null && x.rows.length > 0);
       setObjectHits(hits);
-      onState({ first: hits[0] ?? null, hits, busy: false });
+      onState({ first: hits[0] ?? null, busy: false, hits });
     }, 250);
     return () => {
       alive = false;
       clearTimeout(timer);
-      onState({ first: null, hits: [], busy: false });
+      onState({ first: null, busy: false, hits: [] });
     };
   }, [query, onState]);
 
@@ -83,18 +87,20 @@ export default function SearchObjectHits({
             {t(`shell.nav.${OBJECT_SEARCH_ENTITIES.find((e) => e.name === hit.entity)?.label}`)}
           </p>
           {hit.rows.map((row) => {
-            const optionId = `search-opt-${hit.entity}-${row.id}`;
-            const selected = activeOptionId === optionId;
+            const id = optionIdBase ? `${optionIdBase}-o-${hit.entity}-${row.id}` : undefined;
             return (
               <button
                 key={`${hit.entity}-${row.id}`}
-                id={optionId}
+                id={id}
                 type="button"
                 role="option"
-                aria-selected={selected}
+                tabIndex={-1}
+                aria-selected={activeId === id}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onNavigate(hit.path, row.label)}
-                className={`block w-full truncate px-3 py-2 pl-6 text-left hover:bg-[var(--tc-active)] ${selected ? "bg-[var(--tc-active)]" : ""}`}
+                className={`block w-full truncate px-3 py-2 pl-6 text-left ${
+                  activeId === id ? "bg-[var(--tc-active)]" : "hover:bg-[var(--tc-active)]"
+                }`}
               >
                 {row.label}
               </button>

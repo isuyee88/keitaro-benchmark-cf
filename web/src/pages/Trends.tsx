@@ -13,12 +13,15 @@ import MantinePager from "../components/MantinePager";
 import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
+import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
 import { downloadRowsCsvAndRecord } from "../lib/exports";
 import {
   bucketLabel,
+  DIM_LABEL,
+  DIMS,
   fetchTimeSeriesReportPage,
   reportFiltersToRules,
   reportRulesToFilters,
@@ -28,8 +31,15 @@ import {
   presetRange,
   RANGES,
   type Bucket,
+  type Dim,
   type TimeSeriesPoint,
 } from "../lib/report";
+import {
+  fetchTrendDimensionReport,
+  trendDimensionLabel,
+  type TrendDimensionPoint,
+  type TrendMetricRow,
+} from "../lib/report-dimension";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 // #141：分组粒度与筛选入 URL（日期键沿用 range/since/until，由本页管理）。
@@ -51,22 +61,31 @@ const SEGMENTS: Array<{ key: Segment; bucket: Bucket }> = [
 ];
 
 const METRICS = [
-  { key: "clicks", label: "Clicks", render: (r: TimeSeriesPoint) => fmtInt(r.clicks) },
+  { key: "clicks", label: "Clicks", render: (r: TrendMetricRow) => fmtInt(r.clicks) },
   // #347 P0：本列数据是 campaign 层判重（AE d1 聚合），旧标签 "UC (global)" 名不副实——
   // global 层为 Phase 2（GLOBAL_UNIQUE_DO）落地前的误标，先修正为实际口径。
-  { key: "uniques", label: "UC (campaign)", render: (r: TimeSeriesPoint) => fmtInt(r.uniques) },
-  { key: "conversions", label: "Conv.", render: (r: TimeSeriesPoint) => fmtInt(r.conversions) },
-  { key: "revenue", label: "Revenue", render: (r: TimeSeriesPoint) => fmtMoney(r.revenue) },
-  { key: "cost", label: "Cost", render: (r: TimeSeriesPoint) => fmtMoney(r.cost, REPORT_COST_PRECISION) },
-  { key: "profit", label: "Profit/Loss (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.profit) },
-  { key: "cr", label: "CR", render: (r: TimeSeriesPoint) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (all)", render: (r: TimeSeriesPoint) => fmtMoney(r.epc) },
-  { key: "roi", label: "ROI (all)", render: (r: TimeSeriesPoint) => fmtPct(r.roi) },
-  { key: "payout", label: "Payout", render: (r: TimeSeriesPoint) => fmtMoney(r.payout) },
-  { key: "sales", label: "Sales", render: (r: TimeSeriesPoint) => fmtInt(r.sales) },
-  { key: "leads", label: "Leads", render: (r: TimeSeriesPoint) => fmtInt(r.leads) },
-  { key: "rejected", label: "Rejected", render: (r: TimeSeriesPoint) => fmtInt(r.rejected) },
-  { key: "cpc", label: "CPC", render: (r: TimeSeriesPoint) => fmtMoney(r.cpc) },
+  { key: "uniques", label: "UC (campaign)", render: (r: TrendMetricRow) => fmtInt(r.uniques) },
+  { key: "conversions", label: "Conv.", render: (r: TrendMetricRow) => fmtInt(r.conversions) },
+  { key: "revenue", label: "Revenue", render: (r: TrendMetricRow) => fmtMoney(r.revenue) },
+  { key: "cost", label: "Cost", render: (r: TrendMetricRow) => fmtMoney(r.cost, REPORT_COST_PRECISION) },
+  // #676：正 profit/roi 用 tc-prof（绿字+喷涂底+左缘），负值 tc-neg。
+  {
+    key: "profit",
+    label: "Profit/Loss (all)",
+    render: (r: TrendMetricRow) => <ToneValue value={r.profit} text={fmtMoney(r.profit)} prof />,
+  },
+  { key: "cr", label: "CR", render: (r: TrendMetricRow) => fmtPct(r.cr) },
+  { key: "epc", label: "EPC (all)", render: (r: TrendMetricRow) => fmtMoney(r.epc) },
+  {
+    key: "roi",
+    label: "ROI (all)",
+    render: (r: TrendMetricRow) => <ToneValue value={r.roi} text={fmtPct(r.roi)} prof />,
+  },
+  { key: "payout", label: "Payout", render: (r: TrendMetricRow) => fmtMoney(r.payout) },
+  { key: "sales", label: "Sales", render: (r: TrendMetricRow) => fmtInt(r.sales) },
+  { key: "leads", label: "Leads", render: (r: TrendMetricRow) => fmtInt(r.leads) },
+  { key: "rejected", label: "Rejected", render: (r: TrendMetricRow) => fmtInt(r.rejected) },
+  { key: "cpc", label: "CPC", render: (r: TrendMetricRow) => fmtMoney(r.cpc) },
 ] as const;
 
 type MetricKey = (typeof METRICS)[number]["key"];
@@ -88,6 +107,23 @@ const COLUMN_PREFERENCES = {
   availableColumns: METRICS.map((column) => column.key),
 };
 
+// #498 维度分组：图表在分组模式下按单个指标跨维度值对比（与 DashboardChart 的 SERIES 键对齐）。
+const GROUP_METRICS = [
+  { key: "clicks", label: "Clicks" },
+  { key: "uniques", label: "UC (campaign)" },
+  { key: "conversions", label: "Conv." },
+  { key: "revenue", label: "Revenue" },
+  { key: "cost", label: "Cost" },
+  { key: "profit", label: "Profit/Loss (all)" },
+] as const;
+
+type GroupMetricKey = (typeof GROUP_METRICS)[number]["key"];
+const GROUP_DEFAULT_METRIC: GroupMetricKey = "clicks";
+const GROUP_LIMIT = 10;
+
+/** 表格/CSV/图表共用的行类型：#498 分组模式行是 TrendDimensionPoint，全局时序行是 TimeSeriesPoint。 */
+type TrendRow = TimeSeriesPoint | TrendDimensionPoint;
+
 export default function Trends() {
   const { t } = useTranslation();
   useDisplayCurrency();
@@ -96,6 +132,8 @@ export default function Trends() {
   const queryState = useMemo(() => parseTrendsQuery(params), [params]);
   const segmentKey = queryState.segmentKey;
   const filters = queryState.filters;
+  // #498：非时间分组维度（缺失/非法键回落全局时序）。
+  const groupDim: Dim | null = queryState.dim ?? null;
   const dateValue: DateRangeValue = useMemo(() => {
     const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
     if (custom) return { kind: "custom", range: custom };
@@ -118,6 +156,8 @@ export default function Trends() {
   };
   const [dateOpen, setDateOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // #498 分组模式下的图表对比指标（本地显示偏好，不入 URL；维度/筛选/粒度才是查询状态）。
+  const [groupMetric, setGroupMetric] = useState<GroupMetricKey>(GROUP_DEFAULT_METRIC);
   // URL 里存小写键；映射回 UI 的 Segment（大小写不同），未知值回落 Days。
   const segment = SEGMENTS.find((s) => s.key.toLowerCase() === segmentKey)?.key ?? "Days";
   const conf = SEGMENTS.find((s) => s.key === segment)!;
@@ -127,7 +167,7 @@ export default function Trends() {
   // #141/E12/E13：筛选键序不影响查询语义——按名排序后再序列化；等价键序 URL（back/forward/规范化）
   // 不构成新签名、第 2 页保持；真实日期/粒度/筛选值变化仍生成新签名并回首页。
   const stableFilters = Object.fromEntries(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)));
-  const querySignature = `${segmentKey}|${since}|${until}|${JSON.stringify(stableFilters)}`;
+  const querySignature = `${segmentKey}|${since}|${until}|${groupDim ?? ""}|${JSON.stringify(stableFilters)}`;
   // #141/C01：切换实际查询时在渲染期清掉旧页（React 官方「state 随 props/签名调整」模式，非 effect → 无
   // set-state-in-effect）；等价 URL/规范化不改变签名则保持当前页，同一查询仍可合法翻页；返回旧签名时
   // 不再复活旧第 2 页。
@@ -158,7 +198,11 @@ export default function Trends() {
     const current = new URLSearchParams(window.location.search);
     const nextSegment = patch.segmentKey ?? segmentKey;
     const nextFilters = patch.filters ?? filters;
-    const next = trendsQueryParams(current, { segmentKey: nextSegment, filters: nextFilters });
+    const next = trendsQueryParams(current, {
+      segmentKey: nextSegment,
+      filters: nextFilters,
+      dim: patch.dim !== undefined ? patch.dim : queryState.dim,
+    });
     applyDateParams(next, patch.dateValue ?? dateValue);
     setParams(next);
   };
@@ -166,10 +210,14 @@ export default function Trends() {
   // 规范化非法/缺失的自有键（对齐 Dashboard 的 canonical 化语义）。
   useEffect(() => {
     if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
-    const canonical = trendsQueryParams(params, { segmentKey, filters });
+    const canonical = trendsQueryParams(params, { segmentKey, filters, dim: queryState.dim });
     applyDateParams(canonical, dateValue);
     if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true });
-  }, [params, segmentKey, filters, dateValue, setParams]);
+  }, [params, segmentKey, filters, queryState.dim, dateValue, setParams]);
+
+  type TrendsReport =
+    | ({ kind: "plain" } & Awaited<ReturnType<typeof fetchTimeSeriesReportPage>>)
+    | ({ kind: "dim" } & Awaited<ReturnType<typeof fetchTrendDimensionReport>>);
 
   const {
     data: report,
@@ -177,45 +225,124 @@ export default function Trends() {
     isLoading,
     refetch,
     isFetching,
-  } = useQuery({
-    queryKey: ["trends", conf.bucket, since, until, filters],
-    queryFn: ({ signal }) =>
-      fetchTimeSeriesReportPage(conf.bucket, since, { metrics: true, untilIso: until, filters, signal }),
+  } = useQuery<TrendsReport>({
+    // 语义键保持既有字面量（trends-toolbar-layout 静态哨兵），#498 维度分组把 groupDim 并入有效键，
+    // 维度切换才会换缓存/重取（相同分组维度不重复请求）。
+    queryKey: ["trends", conf.bucket, since, until, filters].concat(groupDim ? [groupDim] : []),
+    queryFn: async ({ signal }) =>
+      groupDim
+        ? {
+            kind: "dim",
+            ...(await fetchTrendDimensionReport(groupDim, conf.bucket, since, {
+              metrics: true,
+              untilIso: until,
+              filters,
+              limit: GROUP_LIMIT,
+              signal,
+            })),
+          }
+        : {
+            kind: "plain",
+            ...(await fetchTimeSeriesReportPage(conf.bucket, since, {
+              metrics: true,
+              untilIso: until,
+              filters,
+              signal,
+            })),
+          },
     retry: false,
   });
 
-  const data = report?.rows ?? [];
+  const trendRows = groupDim && report?.kind === "dim" ? report.rows : null;
+  const plainRows = !groupDim && report?.kind === "plain" ? report.rows : null;
+  // 实体标签随 report 换引用才更新（稳定的依赖，避免 useMemo 每次渲染重算）。
+  const labels = useMemo(() => (report?.kind === "dim" ? report.labels : {}), [report]);
+  const data: Array<TimeSeriesPoint | TrendDimensionPoint> = trendRows ?? plainRows ?? [];
   // #141/C01：页码按真实行数收敛（safePage），非零结果 from/to 恒满足 1 ≤ from ≤ to ≤ total，0 行为 0–0。
   const maxPageIndex = Math.max(0, Math.ceil(data.length / pageSize) - 1);
   const safePage = Math.min(page, maxPageIndex);
   const pageRows = data.slice(safePage * pageSize, (safePage + 1) * pageSize);
-  const conversionsAvailable = hasConversionMetrics([], filters) && report?.conversionMetricsAvailable !== false;
+  const conversionsAvailable =
+    hasConversionMetrics(groupDim ? [groupDim] : [], filters) && report?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(METRICS, visibleKeys).map((metric) => ({
     ...metric,
-    render: (row: TimeSeriesPoint) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
+    render: (row: TrendMetricRow) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
   }));
+
+  // #498 分组模式：图表按维度值名称（实体维度 → 标签）聚成对比序列，供 DashboardChart 分组渲染。
+  const groupSeries = useMemo(() => {
+    if (!groupDim || !trendRows) return [];
+    const byName = new Map<string, TimeSeriesPoint[]>();
+    for (const row of trendRows) {
+      const name = trendDimensionLabel(groupDim, row.dimValue, labels);
+      const list = byName.get(name) ?? [];
+      list.push({
+        name,
+        bucket: row.bucket,
+        clicks: row.clicks,
+        uniques: row.uniques,
+        cost: row.cost,
+        sales: row.sales,
+        leads: row.leads,
+        rejected: row.rejected,
+        cpc: row.cpc,
+        offers: 0,
+        conversions: row.conversions,
+        revenue: row.revenue,
+        payout: row.payout,
+        profit: row.profit,
+        cr: row.cr,
+        epc: row.epc,
+        roi: row.roi,
+      });
+      byName.set(name, list);
+    }
+    return [...byName.entries()].map(([name, points]) => ({ id: name, name, points }));
+  }, [groupDim, trendRows, labels]);
+
+  // 分组模式图表指标：转化/金额类指标在维度不含 D1 归因时不可用 → 只留点击类。
+  const groupMetricOptions = conversionsAvailable
+    ? GROUP_METRICS
+    : GROUP_METRICS.filter((m) => m.key === "clicks" || m.key === "uniques");
+  const safeGroupMetric = groupMetricOptions.some((m) => m.key === groupMetric) ? groupMetric : GROUP_DEFAULT_METRIC;
 
   const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = () => {
+    // #498 分组模式：首列维度名 + Day；非分组模式保持原「Day + 指标」。
     const catalog = [
-      { key: "day", label: "Day", render: (row: TimeSeriesPoint) => bucketLabel(row.bucket, conf.bucket) },
+      ...(groupDim
+        ? [
+            {
+              key: "dimValue",
+              label: DIM_LABEL[groupDim],
+              render: (row: TrendRow) =>
+                trendDimensionLabel(groupDim, (row as TrendDimensionPoint).dimValue ?? "", labels),
+            },
+          ]
+        : []),
+      {
+        key: "day",
+        label: "Day",
+        render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket),
+      },
       // #498/A07：CSV 保留原 2 位成本格式；4 位精度只用于同屏表格/tooltip 显示。
       ...shown.map((m) => ({
         ...m,
-        render: (row: TimeSeriesPoint) => (m.key === "cost" ? fmtMoney(row.cost) : m.render(row)),
+        render: (row: TrendMetricRow) => (m.key === "cost" ? fmtMoney(row.cost) : m.render(row)),
       })),
     ];
+    const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;
     const columns = orderedColumns(
       catalog,
       resolveGridOrder(
         catalog.map((column) => column.key),
-        gridOrder,
+        tableOrder,
         visibleKeys,
       ),
     );
     const head = columns.map((column) => csvCell(column.label)).join(",");
     downloadRowsCsvAndRecord(
-      `trends-${segmentKey.toLowerCase()}.csv`,
+      `trends-${groupDim ?? "all"}-${segmentKey.toLowerCase()}.csv`,
       data,
       (rows) =>
         [head, ...rows.map((row) => columns.map((column) => csvCell(String(column.render(row)))).join(","))].join(
@@ -224,6 +351,28 @@ export default function Trends() {
       { onNotice: setExportNote },
     );
   };
+
+  // 分组模式表格列序：维度列固定在前（拖拽列序沿用 columns.order 的状态，在 resolveGridOrder 前插入）。
+  const tableColumns = [
+    ...(groupDim
+      ? [
+          {
+            key: "dimValue",
+            label: DIM_LABEL[groupDim],
+            render: (row: TrendRow) =>
+              trendDimensionLabel(groupDim, (row as TrendDimensionPoint).dimValue ?? "", labels),
+          },
+        ]
+      : []),
+    { key: "day", label: "Day", render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket) },
+    ...shown.map((m) => ({
+      key: m.key,
+      label: m.label,
+      align: "right" as const,
+      render: m.render,
+    })),
+  ];
+  const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;
 
   return (
     <TcMantineProvider>
@@ -298,6 +447,45 @@ export default function Trends() {
           </div>
         </div>
 
+        {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
+        <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">
+          <label className="flex items-center gap-2 text-sm text-[var(--tc-muted)]">
+            Group by
+            <select
+              aria-label="Group by"
+              data-testid="trends-group-dim"
+              className="tc-input h-[36px]"
+              value={groupDim ?? ""}
+              onChange={(event) => {
+                const value = event.target.value as Dim | "";
+                updateQuery({ dim: value ? value : null });
+              }}
+            >
+              <option value="">No grouping</option>
+              {DIMS.map((dim) => (
+                <option key={dim} value={dim}>
+                  {DIM_LABEL[dim]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {groupDim && (
+            <div className="tc-seg" role="group" aria-label="对比指标">
+              {groupMetricOptions.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  data-testid="trends-group-metric"
+                  aria-pressed={safeGroupMetric === m.key}
+                  onClick={() => setGroupMetric(m.key)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {filtersOpen && (
           <FilterDialog
             scope="report"
@@ -320,16 +508,31 @@ export default function Trends() {
           </p>
         )}
         <div className="mt-[18px]">
-          <DashboardChart
-            points={data}
-            sinceIso={since}
-            untilIso={until}
-            bucket={conf.bucket}
-            height={250}
-            conversionsAvailable={conversionsAvailable}
-            // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
-            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
-          />
+          {groupDim ? (
+            <DashboardChart
+              points={[]}
+              sinceIso={since}
+              untilIso={until}
+              bucket={conf.bucket}
+              height={250}
+              conversionsAvailable={conversionsAvailable}
+              groupSeries={groupSeries}
+              groupMetricKey={safeGroupMetric}
+              // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
+              seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
+            />
+          ) : (
+            <DashboardChart
+              points={plainRows ?? []}
+              sinceIso={since}
+              untilIso={until}
+              bucket={conf.bucket}
+              height={250}
+              conversionsAvailable={conversionsAvailable}
+              // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
+              seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
+            />
+          )}
         </div>
 
         <div className="mt-[25px]">
@@ -338,20 +541,13 @@ export default function Trends() {
           ) : (
             <ReportGrid
               rows={pageRows}
-              getKey={(r) => r.bucket}
+              // #498 分组模式：行键 = 维度值 + 桶（同值多桶独立成行）。
+              getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
               testId="trends-table"
               handle
-              columnOrder={gridOrder}
+              columnOrder={tableOrder}
               onColumnOrderChange={columns.reorder}
-              columns={[
-                { key: "day", label: "Day", render: (r) => bucketLabel(r.bucket, conf.bucket) },
-                ...shown.map((m) => ({
-                  key: m.key,
-                  label: m.label,
-                  align: "right" as const,
-                  render: m.render,
-                })),
-              ]}
+              columns={tableColumns}
             />
           )}
         </div>
@@ -379,6 +575,11 @@ export default function Trends() {
           onExport={exportCsv}
           exportDisabled={data.length === 0}
         />
+
+        {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径）。 */}
+        <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
+          {t("report.sampling.notice")}
+        </p>
       </section>
     </TcMantineProvider>
   );

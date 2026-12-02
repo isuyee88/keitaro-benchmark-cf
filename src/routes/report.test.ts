@@ -11,9 +11,16 @@ import {
   DIMS,
 } from "../lib/report";
 import { CLICK_AE_DATASETS } from "../lib/ae-dataset";
+import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
+vi.mock("../lib/edge-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/edge-cache")>()),
+  edgeCache: () => edgeCacheDouble.kv,
+}));
+afterEach(resetEdgeCache);
+
 const ENV = {
   ANALYTICS_SQL: {},
-  AE_STATS_CACHE: {},
+  ...withEdgeCache({}),
 };
 
 // —— SQL 模板断言 ——
@@ -91,23 +98,45 @@ describe("report.ts SQL 模板（加权口径）", () => {
     });
     expect(paged.sql).toContain("LIMIT 2001");
     expect(paged.sql).toContain("OFFSET 2000");
-    expect(paged.sql).toContain("GROUP BY blob6, blob2"); // 白名单列不受分页影响
+    // #492：分组查询统一以 d0..dN 别名输出（白名单列不受分页影响）。
+    expect(paged.sql).toContain("GROUP BY d0, d1");
+    expect(paged.sql).toContain("blob6 AS d0,\n  blob2 AS d1");
   });
 
   it("#105 groupedDimensionQuery 含 bots 聚合（blob10=is_bot 加权 CASE SUM）；mapGroupRows 归一", () => {
     const q = groupedDimensionQuery(["flowId"], "2026-11-01T00:00:00Z");
-    expect(q.sql).toContain("blob3,");
-    expect(q.sql).not.toContain("AS d0");
+    expect(q.sql).toContain("blob3 AS d0");
+    expect(q.sql).not.toContain("OFFSET");
     expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
     const rows = mapGroupRows(
       [
-        { blob3: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        { d0: "f1", clicks: 10, uniques: 8, cost: 1, bots: 3 },
+        // 旧未别名行（d0 缺失）→ DIM_COL 回退取值，保持兼容。
         { blob3: "f2", clicks: 5, uniques: 5, cost: 0 }, // bots 缺失 → 0 兜底
       ],
       ["flowId"],
     );
     expect(rows[0]).toMatchObject({ values: ["f1"], clicks: 10, uniques: 8, bots: 3 });
-    expect(rows[1].bots).toBe(0);
+    expect(rows[1]).toMatchObject({ values: ["f2"], bots: 0 });
+  });
+
+  it("#492 时间分组维度输出日历桶表达式（AE 方言白名单）", () => {
+    const exprs: Record<string, string> = {
+      year: "toYear(timestamp) AS d0",
+      month: "toStartOfMonth(timestamp) AS d0",
+      week: "toStartOfWeek(timestamp) AS d0",
+      weekday: "toDayOfWeek(timestamp) AS d0",
+      day: "toStartOfInterval(timestamp, INTERVAL '1' DAY) AS d0",
+      hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS d0",
+    };
+    for (const [dim, expr] of Object.entries(exprs)) {
+      const q = groupedDimensionQuery([dim as never], "2026-11-01T00:00:00Z");
+      expect(q.sql).toContain(expr);
+      expect(q.sql).toContain("GROUP BY d0");
+    }
+    // 时间维度与实体维度可混排，行值按 dims 顺序由 d0..dN 映射。
+    const mixed = mapGroupRows([{ d0: "2026", d1: "US", clicks: 3 }], ["year", "country"]);
+    expect(mixed[0].values).toEqual(["2026", "US"]);
   });
 });
 
@@ -229,11 +258,16 @@ describe("GET /api/report 路由", () => {
         store = JSON.parse(value);
       }),
     };
-    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, ...withEdgeCache(kv) };
     const url = "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z";
 
-    expect((await adminRequest(url, {}, env)).status).toBe(200);
-    expect((await adminRequest(url, {}, env)).status).toBe(200);
+    const first = await adminRequest(url, {}, env);
+    const second = await adminRequest(url, {}, env);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    // 上线核验信号（#665 M1 终审）：Cache API 是否真命中必须能从响应观测。
+    expect(first.headers.get("server-timing")).toContain("rc;desc=miss");
+    expect(second.headers.get("server-timing")).toContain("rc;desc=hit");
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:campaign:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 120,
@@ -262,7 +296,7 @@ describe("GET /api/report 路由", () => {
       ],
     });
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
-    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, ...withEdgeCache(kv) };
     const r = await adminRequest("/api/report/over?bucket=day", {}, env);
     expect(r.status).toBe(200);
     const body: { bucket: string; rows: Array<{ bucket?: string; clicks: number }> } = await r.json();
@@ -281,7 +315,7 @@ describe("GET /api/report 路由", () => {
       data: [{ offerId: "offer-1", clicks: "5", uniques: "2" }],
     });
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
-    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, ...withEdgeCache(kv) };
     const r = await adminRequest("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("no-store");
@@ -293,7 +327,7 @@ describe("GET /api/report 路由", () => {
     const mockQuery = vi.fn();
     const cachedRows = [{ offerId: "offer-1", clicks: 5, uniques: 2 }];
     const kv = { get: vi.fn().mockResolvedValue(cachedRows), put: vi.fn() };
-    const env = { ANALYTICS_SQL: { query: mockQuery }, AE_STATS_CACHE: kv };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, ...withEdgeCache(kv) };
     const r = await adminRequest("/api/report/over?dim=offerId", {}, env);
     expect(r.status).toBe(200);
     expect(mockQuery).not.toHaveBeenCalled(); // 命中即回，不查 AE
@@ -302,7 +336,7 @@ describe("GET /api/report 路由", () => {
   });
 
   it("后端查询抛错 → 502", async () => {
-    const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) }, AE_STATS_CACHE: {} };
+    const env = { ANALYTICS_SQL: { query: vi.fn().mockRejectedValue(new Error("ae down")) }, ...withEdgeCache({}) };
     const r = await adminRequest("/api/report?campaign=camp-1", {}, env);
     expect(r.status).toBe(502);
   });
@@ -316,7 +350,7 @@ describe("GET /api/report 路由", () => {
     });
     const db = { prepare: vi.fn().mockReturnValue({ bind: vi.fn().mockReturnValue({ all }) }) };
     const kv = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
-    const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db, AE_STATS_CACHE: kv };
+    const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db, ...withEdgeCache(kv) };
     const r = await adminRequest("/api/report/over?dim=offerId&metrics=1", {}, env);
     expect(r.status).toBe(200);
     const body: any = await r.json();
@@ -425,7 +459,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report?campaign=camp-1&since_iso=2026-11-01T00:00:00Z",
       { headers: { "cf-ray": "1a2b3c4d5e6f7a8b-HKG" } },
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: {} },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache({}) },
     );
     await expectSafe502(r, "MARKER_E03_REPORT_CAMPAIGN", "1a2b3c4d5e6f7a8b-HKG", "/api/report");
   });
@@ -436,7 +470,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report/over?bucket=day",
       { headers: { "cf-ray": "2b3c4d5e6f7a8b9c-SIN" } },
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_OVER_BUCKET", "2b3c4d5e6f7a8b9c-SIN", "/api/report/over");
   });
@@ -447,7 +481,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report/over?dim=offerId&since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
       { headers: { "cf-ray": "3c4d5e6f7a8b9c0d-FRA" } },
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_OVER_UNTIL", "3c4d5e6f7a8b9c0d-FRA", "/api/report/over");
   });
@@ -458,7 +492,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report/over?dim=offerId",
       { headers: { "cf-ray": "4d5e6f7a8b9c0d1e-NRT" } },
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_OVER_DIM", "4d5e6f7a8b9c0d1e-NRT", "/api/report/over");
   });
@@ -469,7 +503,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z",
       { headers: { "cf-ray": "5e6f7a8b9c0d1e2f-LHR" } },
-      { ANALYTICS_SQL: { query }, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_GROUP", "5e6f7a8b9c0d1e2f-LHR", "/api/report/group");
   });
@@ -485,7 +519,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       "/api/report/networks?since_iso=2026-11-01T00:00:00Z&until_iso=2026-11-02T00:00:00Z",
       { headers: { "cf-ray": "6f7a8b9c0d1e2f30-ORD" } },
-      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_NETWORKS", "6f7a8b9c0d1e2f30-ORD", "/api/report/networks");
   });
@@ -502,7 +536,7 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     const r = await adminRequest(
       `/api/report/range?dim=offerId&since_iso=${new Date(now - 3_600_000).toISOString()}&until_iso=${new Date(now - 60_000).toISOString()}`,
       { headers: { "cf-ray": "7a8b9c0d1e2f3041-JFK" } },
-      { ANALYTICS_SQL: { query }, DB: db, AE_STATS_CACHE: kv },
+      { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) },
     );
     await expectSafe502(r, "MARKER_E03_RANGE", "7a8b9c0d1e2f3041-JFK", "/api/report/range");
   });

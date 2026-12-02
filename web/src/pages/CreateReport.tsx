@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 
 import ColumnPicker from "../components/ColumnPicker";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DimensionValue from "../components/DimensionValue";
+import EntityRefLink from "../components/EntityRefLink";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
+import { dimensionEntity } from "../lib/entity-link";
 import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import MantinePager from "../components/MantinePager";
@@ -28,17 +32,14 @@ import {
   type CompiledMetric,
   type MetricAst,
 } from "../lib/custom-metrics";
+import { displayReportMetric, hasConversionMetrics } from "../../../shared/report-capabilities";
 import {
-  CONVERSION_METRICS_NOTICE,
-  displayReportMetric,
-  hasConversionMetrics,
-} from "../../../shared/report-capabilities";
-import {
-  DIMS,
-  DIM_LABEL,
+  GROUPING_DIMS,
   RANGES,
   ENTITY_DIMENSION_KEYS,
   fetchGroupedReportPages,
+  groupingDimLabel,
+  isGroupingDim,
   reportFiltersToRules,
   reportRulesToFilters,
   fmtInt,
@@ -47,14 +48,21 @@ import {
   presetRange,
   type Dim,
   type GroupedRow,
+  type GroupingDim,
   type ReportFilters,
   type RangeKey,
 } from "../lib/report";
+import {
+  DEFAULT_REPORT_METRIC_KEYS,
+  metricTotalValue,
+  REPORT_METRICS,
+  reportMetricByKey,
+  type ReportMetric,
+} from "../lib/report-catalog";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues } from "../lib/calendar";
 // #141：applied 报表（分组/筛选/日期）入 URL——reload、分享、后退均可恢复同视图。
 import { createReportQueryParams, parseCreateReportQuery } from "../lib/report-url-state";
-import i18n from "../lib/i18n";
 
 interface MetricColumn {
   key: string;
@@ -65,101 +73,27 @@ interface MetricColumn {
   render: (r: GroupedRow) => ReactNode;
 }
 
-// #54 B3：revenue/profit/roi 条件染色（红绿+▲▼ 双通道）；Cost/CR/EPC 保持中性。
-const BASE_METRICS: MetricColumn[] = [
-  { key: "clicks", label: "Clicks", text: (r) => fmtInt(r.clicks), render: (r) => fmtInt(r.clicks) },
-  { key: "uniques", label: "UC (campaign)", text: (r) => fmtInt(r.uniques), render: (r) => fmtInt(r.uniques) },
-  { key: "conversions", label: "Conv.", text: (r) => fmtInt(r.conversions), render: (r) => fmtInt(r.conversions) },
-  ...(["sales", "leads", "rejected"] as const).map((key) => ({
-    key,
-    label: key[0].toUpperCase() + key.slice(1),
-    text: (r: GroupedRow) => fmtInt(r[key]),
-    render: (r: GroupedRow) => fmtInt(r[key]),
-  })),
-  { key: "cpc", label: "CPC", text: (r: GroupedRow) => fmtMoney(r.cpc), render: (r: GroupedRow) => fmtMoney(r.cpc) },
-  { key: "cost", label: "Cost", text: (r) => fmtMoney(r.cost), render: (r) => fmtMoney(r.cost) },
-  {
-    key: "revenue",
-    label: "Revenue (confirmed)",
-    text: (r) => fmtMoney(r.revenue),
-    render: (r) => <ToneValue value={r.revenue} text={fmtMoney(r.revenue)} />,
-  },
-  {
-    key: "profit",
-    label: "Profit/Loss (confirmed)",
-    text: (r) => fmtMoney(r.profit),
-    render: (r) => <ToneValue value={r.profit} text={fmtMoney(r.profit)} />,
-  },
-  {
-    key: "roi",
-    label: "ROI (confirmed)",
-    text: (r) => fmtPct(r.roi),
-    render: (r) => <ToneValue value={r.roi} text={fmtPct(r.roi)} />,
-  },
-  { key: "cr", label: "CR", text: (r) => fmtPct(r.cr), render: (r) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (confirmed)", text: (r) => fmtMoney(r.epc), render: (r) => fmtMoney(r.epc) },
-  { key: "payout", label: "Payout", text: (r) => fmtMoney(r.payout), render: (r) => fmtMoney(r.payout) },
-  { key: "bots", label: "Bots", text: (r) => fmtInt(r.bots), render: (r) => fmtInt(r.bots) },
-];
+/** 指标目录 → 列：数值格式按 kind，revenue/profit/roi 走条件染色（ToneValue 红绿+▲▼ 双通道）。
+ *  #676：正 profit/roi 用 tc-prof（绿字+喷涂底+左缘），revenue 保持普通 tc-pos。 */
+function catalogColumn(metric: ReportMetric, t: TFunction): MetricColumn {
+  const label = t(`report.metric.${metric.key}`, { defaultValue: metric.label });
+  const format = (value: number) =>
+    metric.kind === "money" ? fmtMoney(value) : metric.kind === "pct" ? fmtPct(value) : fmtInt(value);
+  const text = (r: GroupedRow) => format(metric.compute(r));
+  const tonal = metric.key === "revenue" || metric.key === "profit" || metric.key === "roi";
+  const prof = metric.key === "profit" || metric.key === "roi";
+  const render = (r: GroupedRow) =>
+    tonal ? <ToneValue value={metric.compute(r)} text={text(r)} prof={prof} /> : text(r);
+  return { key: metric.key, label, text, render };
+}
 
-// #46：报表 Σ 聚合尾行。计数/金额 = 逐行求和；比率列不能加总——由分子分母重算：
-// CR = Σ 转化/Σ 点击、ROI = Σ profit/Σ cost、EPC = Σ revenue/Σ 点击（口径注释留档）。
-// 自定义指标列公式各异，无法安全聚合，Σ 显示 "—"。
-const REPORT_SUM_KEYS = new Set([
-  "sales",
-  "leads",
-  "rejected",
-  "clicks",
-  "uniques",
-  "conversions",
-  "cost",
-  "revenue",
-  "profit",
-  "payout",
-  "bots",
-]);
-
-function reportTotals(key: string, rows: GroupedRow[]): string {
-  if (rows.length === 0) return "—";
-  if (!REPORT_SUM_KEYS.has(key) && key !== "roi" && key !== "cr" && key !== "epc" && key !== "cpc") return "—";
-  const sum = (pick: (r: GroupedRow) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
-  const clicks = sum((r) => r.clicks);
-  const conversions = sum((r) => r.conversions);
-  const cost = sum((r) => r.cost);
-  const revenue = sum((r) => r.revenue);
-  const profit = sum((r) => r.profit);
-  switch (key) {
-    case "clicks":
-      return fmtInt(clicks);
-    case "uniques":
-      return fmtInt(sum((r) => r.uniques));
-    case "sales":
-    case "leads":
-    case "rejected":
-      return fmtInt(sum((r) => r[key]));
-    case "conversions":
-      return fmtInt(conversions);
-    case "bots":
-      return fmtInt(sum((r) => r.bots));
-    case "payout":
-      return fmtMoney(sum((r) => r.payout));
-    case "cost":
-      return fmtMoney(cost);
-    case "revenue":
-      return fmtMoney(revenue);
-    case "profit":
-      return fmtMoney(profit);
-    case "cr":
-      return clicks > 0 ? fmtPct(conversions / clicks) : "—";
-    case "roi":
-      return cost > 0 ? fmtPct(profit / cost) : "—";
-    case "cpc":
-      return clicks > 0 ? fmtMoney(cost / clicks) : "—";
-    case "epc":
-      return clicks > 0 ? fmtMoney(revenue / clicks) : "—";
-    default:
-      return "—";
-  }
+// #46：报表 Σ 聚合尾行由指标目录统一驱动（metricTotalValue：计数/金额求和、比率按分子分母重算）。
+function totalCell(key: string, rows: GroupedRow[]): string {
+  const metric = reportMetricByKey(key);
+  if (!metric) return "—";
+  const value = metricTotalValue(metric, rows);
+  if (value === null) return "—";
+  return metric.kind === "money" ? fmtMoney(value) : metric.kind === "pct" ? fmtPct(value) : fmtInt(value);
 }
 
 /**
@@ -196,11 +130,11 @@ function customColumn(metric: CompiledMetric): MetricColumn {
 
 // #170：报表过滤操作符（与服务端 eq/neq/in/not_in 及 `<op>:<value>` 编码一致）。
 type ReportFilterOperator = "eq" | "neq" | "in" | "not_in";
-const REPORT_FILTER_OPERATORS: ReadonlyArray<{ value: ReportFilterOperator; label: string }> = [
-  { value: "eq", label: "Equals" },
-  { value: "neq", label: "Not equals" },
-  { value: "in", label: "In list (comma separated)" },
-  { value: "not_in", label: "Not in list (comma separated)" },
+const REPORT_FILTER_OPERATORS: ReadonlyArray<{ value: ReportFilterOperator; i18nKey: string }> = [
+  { value: "eq", i18nKey: "report.chip.eq" },
+  { value: "neq", i18nKey: "report.chip.neq" },
+  { value: "in", i18nKey: "report.chip.in" },
+  { value: "not_in", i18nKey: "report.chip.not_in" },
 ];
 function splitReportFilter(raw: string | undefined): { op: ReportFilterOperator; value: string } {
   if (raw) {
@@ -217,23 +151,23 @@ function encodeReportFilter(op: ReportFilterOperator, value: string): string {
   return op === "eq" ? value : `${op}:${value}`;
 }
 
-const CHIPS: Array<{ dim?: Dim; label: string; disabled?: boolean }> = [
-  { dim: "sourceId", label: "Source" },
-  { dim: "flowId", label: "Flow" },
-  { dim: "country", label: "GEO" },
-  { label: "Connection", disabled: true },
-  { dim: "device", label: "Device" },
-  { label: "IP", disabled: true },
-  { dim: "subId", label: "Sub ID" },
-  { label: "Params", disabled: true },
+const CHIPS: Array<{ i18nKey: string; dim?: Dim; disabled?: boolean }> = [
+  { i18nKey: "report.chip.sourceId", dim: "sourceId" },
+  { i18nKey: "report.chip.flowId", dim: "flowId" },
+  { i18nKey: "report.chip.country", dim: "country" },
+  { i18nKey: "report.chip.connection", disabled: true },
+  { i18nKey: "report.chip.device", dim: "device" },
+  { i18nKey: "report.chip.ip", disabled: true },
+  { i18nKey: "report.chip.subId", dim: "subId" },
+  { i18nKey: "report.chip.params", disabled: true },
 ];
 
 /** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
-const DEFAULT_VISIBLE = ["clicks", "uniques", "conversions", "roi"];
+const DEFAULT_VISIBLE = [...DEFAULT_REPORT_METRIC_KEYS] as string[];
 const COLUMN_PREFERENCES = {
   storageKey: "create-report.columns.v1",
   defaultColumns: DEFAULT_VISIBLE,
-  availableColumns: BASE_METRICS.map((column) => column.key),
+  availableColumns: REPORT_METRICS.map((column) => column.key),
   allowAdditionalKey: (key: string) => key.startsWith("custom:") && key.length > 7,
 };
 
@@ -241,26 +175,30 @@ const COLUMN_PREFERENCES = {
 const REPORT_PAGE_LIMIT = 2000;
 const REPORT_MAX_ROWS = 20_000;
 
+// #492 首屏自动运行：记忆上次 Create 配置（本地持久化；新会话/重登后再次进入自动恢复）。
+const LAST_CONFIG_KEY = "create-report.last-config.v1";
+
 interface Applied {
-  dims: Dim[];
+  dims: GroupingDim[];
   dateRange: DateRangeValue;
   filters: ReportFilters;
 }
 
 function toCsv(
   rows: GroupedRow[],
-  dims: Dim[],
+  dims: GroupingDim[],
   metrics: Array<Pick<MetricColumn, "key" | "label" | "text">>,
   order: readonly string[],
   labels: Record<string, Record<string, string>>,
+  dimLabel: (dim: GroupingDim) => string,
 ): string {
   const catalog = [
     ...dims.map((dim, index) => ({
       key: `dim-${dim}`,
-      label: DIM_LABEL[dim],
+      label: dimLabel(dim),
       text: (row: GroupedRow) => {
         const value = row.values[index] ?? "";
-        return ENTITY_DIMENSION_KEYS.has(dim) ? entityLabel(labels[dim]?.[value], value) : value;
+        return ENTITY_DIMENSION_KEYS.has(dim as Dim) ? entityLabel(labels[dim]?.[value], value) : value;
       },
     })),
     ...metrics,
@@ -278,15 +216,65 @@ function toCsv(
   return [head, ...body].join("\n");
 }
 
+/** 分组维度显示名（实体/访问者/时间桶统一 i18n，English 源回退）。 */
+function dimLabel(d: GroupingDim, t: TFunction): string {
+  return t(`report.dim.${d}`, { defaultValue: groupingDimLabel(d) });
+}
+
+/** 分组维度单元格文本：时间桶值本地化（weekday → 星期名），其余原样。 */
+function groupingValueText(d: GroupingDim, value: string, t: TFunction): string {
+  if (d === "weekday" && /^[1-7]$/.test(value)) {
+    return t(`report.weekday.${value}`, { defaultValue: value });
+  }
+  return value;
+}
+
+/** #492 首屏自动运行：读取上次 Create 配置（损坏/缺字段 → null 保持空白报表）。 */
+function readLastConfig(): { dims: GroupingDim[]; filters: ReportFilters; dateRange: DateRangeValue } | null {
+  try {
+    const raw = localStorage.getItem(LAST_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as { dims?: unknown; filters?: unknown; range?: unknown; since?: unknown; until?: unknown };
+    const storedDims = Array.isArray(record.dims) ? record.dims.filter(isGroupingDim) : [];
+    const dims = [...new Set(storedDims)].slice(0, 5) as GroupingDim[];
+    if (dims.length === 0) return null;
+    const filters: ReportFilters = {};
+    if (record.filters && typeof record.filters === "object") {
+      for (const [dim, value] of Object.entries(record.filters as Record<string, unknown>)) {
+        if (isGroupingDim(dim) && typeof value === "string" && value) filters[dim as Dim] = value;
+      }
+    }
+    let dateRange: DateRangeValue = { kind: "preset", key: "24h" as RangeKey };
+    if (typeof record.range === "string" && presetRange(record.range)) {
+      dateRange = { kind: "preset", key: presetRange(record.range)! };
+    } else if (typeof record.since === "string" && typeof record.until === "string") {
+      const start = Date.parse(record.since);
+      const end = Date.parse(record.until);
+      if (Number.isFinite(start) && Number.isFinite(end) && start < end) {
+        dateRange = {
+          kind: "custom",
+          range: { sinceIso: new Date(start).toISOString(), untilIso: new Date(end).toISOString() },
+        };
+      }
+    }
+    return { dims, filters, dateRange };
+  } catch {
+    return null;
+  }
+}
+
 export default function CreateReport() {
   useDisplayCurrency();
+  const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   // #25：对象列表行级报表入口 `/reports/create?dim=<dim>&value=<id>`。
   // 只接受 AE 维度白名单；非法 dim 忽略并回落到空白报表。
   const prefill = useMemo(() => {
     const dim = params.get("dim") as Dim | null;
     const value = (params.get("value") ?? "").trim().slice(0, 128);
-    return dim && DIMS.includes(dim) && value ? { dim, value } : null;
+    return dim && isGroupingDim(dim) && ENTITY_DIMENSION_KEYS.has(dim) && value ? { dim, value } : null;
   }, [params]);
   const prefillApplied = useMemo<Applied | null>(
     () =>
@@ -314,7 +302,7 @@ export default function CreateReport() {
     }
     return prefillApplied;
   }, [urlState, params, prefillApplied]);
-  const [groups, setGroups] = useState<Array<Dim | "">>(() =>
+  const [groups, setGroups] = useState<Array<GroupingDim | "">>(() =>
     prefill ? [prefill.dim, "", "", "", ""] : ["", "", "", "", ""],
   );
   const [filters, setFilters] = useState<ReportFilters>(() => (prefill ? { [prefill.dim]: prefill.value } : {}));
@@ -329,6 +317,8 @@ export default function CreateReport() {
   const [pageSize, setPageSize] = useState(25);
   const [pageState, setPageState] = useState<{ signature: string; page: number }>({ signature: "", page: 0 });
   const [visible, setVisible] = useState(() => loadColumnPreferences(COLUMN_PREFERENCES));
+  // #492：首屏自动运行「上次配置」时展示一次性说明（不写 URL 状态）。
+  const [autoRan, setAutoRan] = useState(false);
 
   // reload/后退时把 URL 恢复出的 applied 同步回草稿；签名比较避免误覆盖用户未提交的草稿改动。
   const urlSignature = useMemo(() => {
@@ -369,9 +359,9 @@ export default function CreateReport() {
     if (syncedDimsRef.current !== dimsKey) {
       syncedDimsRef.current = dimsKey;
       setGroups((cur) => {
-        const joined = cur.filter((x): x is Dim => Boolean(x)).join(",");
+        const joined = cur.filter((x): x is GroupingDim => Boolean(x)).join(",");
         if (joined === dimsKey) return cur;
-        return [...urlState.dims, "", "", "", ""].slice(0, 5) as Array<Dim | "">;
+        return [...urlState.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">;
       });
     }
     // #141/C04：日期草稿只在 URL 的日期部分实际变化时同步——筛选 Apply 不重置用户未提交的日期。
@@ -386,6 +376,26 @@ export default function CreateReport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlSignature, appliedDateKey]);
 
+  // #492 首屏自动运行：无 URL applied/预填时恢复上次 Create 配置（本地快照自动执行，
+  // 不写 URL——保持「后退到空白」语义；再次 Create 会把草稿提交并记忆）。
+  // 「调整 state 于渲染期」模式（同 Trends 的签名收敛）：autoRunHandled 保证只检查一次。
+  const [autoApplied, setAutoApplied] = useState<Applied | null>(null);
+  const [autoRunHandled, setAutoRunHandled] = useState(false);
+  if (!applied && !prefill && !autoRunHandled) {
+    const last = readLastConfig();
+    setAutoRunHandled(true);
+    if (last) {
+      const snapshot: Applied = { dims: last.dims, dateRange: last.dateRange, filters: last.filters };
+      setAutoApplied(snapshot);
+      setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
+      setFilters(last.filters);
+      setDateRange(last.dateRange);
+      setAutoRan(true);
+    }
+  }
+  /** 有效 applied：URL/预填优先，否则首屏自动运行的本地快照。 */
+  const activeApplied = applied ?? autoApplied;
+
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
     queryKey: ["custom-metrics"],
@@ -393,10 +403,13 @@ export default function CreateReport() {
     staleTime: 60_000,
   });
   const metrics = useMemo(
-    () => [...BASE_METRICS, ...compileMetrics(customMetrics.data ?? []).map(customColumn)],
-    [customMetrics.data],
+    () => [
+      ...REPORT_METRICS.map((metric) => catalogColumn(metric, t)),
+      ...compileMetrics(customMetrics.data ?? []).map(customColumn),
+    ],
+    [t, customMetrics.data],
   );
-  const dimensionKeys = (applied?.dims ?? []).map((dim) => `dim-${dim}`);
+  const dimensionKeys = (activeApplied?.dims ?? []).map((dim) => `dim-${dim}`);
   const columns = useTableColumnOrder(
     "report-table",
     [...dimensionKeys, ...metrics.map((metric) => metric.key)],
@@ -410,24 +423,25 @@ export default function CreateReport() {
     setVisible(saveColumnPreferences(COLUMN_PREFERENCES, keys));
   };
 
-  const dims = useMemo(() => groups.filter((g): g is Dim => Boolean(g)), [groups]);
+  const dims = useMemo(() => groups.filter((g): g is GroupingDim => Boolean(g)), [groups]);
 
   // #36：分组数可超服务端单页上限——循环取页直到取完（安全上限 20k 组）。
   // 取完才把 rows.length 当真实总数；触顶仍未取完时界面明示截断，不再静默丢行。
   const query = useQuery({
-    queryKey: ["create-report", applied],
+    queryKey: ["create-report", activeApplied],
     queryFn: ({ signal }) => {
       const now = Date.now();
-      return fetchGroupedReportPages(applied!.dims, rangeSinceIso(applied!.dateRange, now), {
+      // 用 activeApplied.dims，不用草稿 groups（草稿同步可能在查询发出后才完成）。
+      return fetchGroupedReportPages(activeApplied!.dims, rangeSinceIso(activeApplied!.dateRange, now), {
         signal,
         metrics: true,
-        filters: applied!.filters,
-        untilIso: rangeUntilIso(applied!.dateRange, now),
+        filters: activeApplied!.filters,
+        untilIso: rangeUntilIso(activeApplied!.dateRange, now),
         maxRows: REPORT_MAX_ROWS,
         pageSize: REPORT_PAGE_LIMIT,
       });
     },
-    enabled: Boolean(applied && applied.dims.length > 0),
+    enabled: Boolean(activeApplied && activeApplied.dims.length > 0),
     retry: false,
   });
 
@@ -437,7 +451,8 @@ export default function CreateReport() {
   const safePage = Math.min(page, maxPageIndex);
   const pageRows = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
-    hasConversionMetrics(applied?.dims, applied?.filters) && query.data?.conversionMetricsAvailable !== false;
+    hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) &&
+    query.data?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
     ...metric,
     text: (row: GroupedRow) =>
@@ -465,6 +480,21 @@ export default function CreateReport() {
       next.set("range", dateRange.key);
     }
     setParams(next);
+    // #492：记忆本次配置供下次首屏自动运行（重登/新会话后仍可达）。
+    try {
+      localStorage.setItem(
+        LAST_CONFIG_KEY,
+        JSON.stringify({
+          dims,
+          filters: { ...filters },
+          range: dateRange.kind === "preset" ? dateRange.key : null,
+          since: dateRange.kind === "custom" ? dateRange.range.sinceIso : null,
+          until: dateRange.kind === "custom" ? dateRange.range.untilIso : null,
+        }),
+      );
+    } catch {
+      /* 存储不可用时跳过记忆 */
+    }
   };
 
   const toggleChip = (dim: Dim) => {
@@ -495,36 +525,45 @@ export default function CreateReport() {
   const exportCsv = () => {
     if (query.data?.truncated || query.isFetching || query.error) return;
     downloadRowsCsvAndRecord(
-      `report-${(applied?.dims ?? []).join("-") || "none"}.csv`,
+      `report-${(activeApplied?.dims ?? []).join("-") || "none"}.csv`,
       rows,
-      (items) => toCsv(items, applied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}),
+      (items) =>
+        toCsv(items, activeApplied?.dims ?? [], shown, gridOrder, query.data?.labels ?? {}, (d) => dimLabel(d, t)),
       { onNotice: setExportNote },
     );
   };
+
+  const titleForCreate = dims.length === 0 ? t("report.create.createDisabledTitle") : t("report.create.createTitle");
 
   return (
     <TcMantineProvider>
       <section>
         <header className="relative mb-[30px] h-[30.8px]">
           <h1 className="page-title" style={{ marginBottom: 0 }}>
-            Report
+            {t("report.create.heading")}
           </h1>
           <button
             type="button"
             className="tc-btn tc-btn-primary absolute right-0 top-[8px] w-[72.6px]"
             onClick={create}
             disabled={dims.length === 0}
-            title={dims.length === 0 ? "Select at least one grouping" : "Create report"}
+            title={titleForCreate}
           >
-            Create
+            {t("report.create.create")}
           </button>
         </header>
 
         <div className="flex flex-wrap items-center gap-2">
           {CHIPS.map((chip) =>
             chip.disabled || !chip.dim ? (
-              <button key={chip.label} type="button" className="tc-btn" disabled title={`${chip.label} 未采集`}>
-                {chip.label}
+              <button
+                key={chip.i18nKey}
+                type="button"
+                className="tc-btn"
+                disabled
+                title={t("report.chip.notCaptured", { label: t(chip.i18nKey) })}
+              >
+                {t(chip.i18nKey)}
               </button>
             ) : (
               <div key={chip.dim} className="relative">
@@ -539,7 +578,7 @@ export default function CreateReport() {
                       : undefined
                   }
                 >
-                  {chip.label}
+                  {t(chip.i18nKey)}
                   <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
                     ▾
                   </span>
@@ -547,7 +586,7 @@ export default function CreateReport() {
                 {openChip === chip.dim && (
                   <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
                     <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
-                      {chip.label} — operator
+                      {t("report.chip.operator", { label: t(chip.i18nKey) })}
                     </label>
                     <select
                       id={`chip-op-${chip.dim}`}
@@ -557,12 +596,12 @@ export default function CreateReport() {
                     >
                       {REPORT_FILTER_OPERATORS.map((option) => (
                         <option key={option.value} value={option.value}>
-                          {option.label}
+                          {t(option.i18nKey)}
                         </option>
                       ))}
                     </select>
                     <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
-                      {chip.label} — value
+                      {t("report.chip.value", { label: t(chip.i18nKey) })}
                     </label>
                     <input
                       id={`chip-${chip.dim}`}
@@ -586,10 +625,10 @@ export default function CreateReport() {
                           setOpenChip(null);
                         }}
                       >
-                        Clear
+                        {t("report.chip.clear")}
                       </button>
                       <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
-                        Apply
+                        {t("report.chip.apply")}
                       </button>
                     </div>
                   </div>
@@ -601,7 +640,7 @@ export default function CreateReport() {
           <div className="relative">
             <button
               type="button"
-              aria-label="Calendar"
+              aria-label={t("report.create.calendar")}
               className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
               aria-expanded={dateOpen}
               onClick={() => setDateOpen((v) => !v)}
@@ -615,7 +654,7 @@ export default function CreateReport() {
             </button>
             {dateOpen && (
               <DateRange
-                ariaLabel="Calendar"
+                ariaLabel={t("report.create.calendar")}
                 value={dateRange}
                 onChange={(v) => {
                   setDateRange(v);
@@ -628,16 +667,16 @@ export default function CreateReport() {
 
         <div className="mt-4 flex flex-wrap items-center gap-5">
           <Link to="/reports/clicks" className="tc-link inline-flex items-center gap-1">
-            <Icon name="external" width={14} height={14} /> Clicks log
+            <Icon name="external" width={14} height={14} /> {t("report.create.clicksLog")}
           </Link>
           <Link to="/reports/conversions" className="tc-link inline-flex items-center gap-1">
-            <Icon name="external" width={14} height={14} /> Conversions log
+            <Icon name="external" width={14} height={14} /> {t("report.create.conversionsLog")}
           </Link>
           {Object.keys(filters).length > 0 && (
             <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
-              Filters:{" "}
+              {t("report.create.filtersPrefix")}{" "}
               {Object.entries(filters)
-                .map(([k, v]) => `${DIM_LABEL[k as Dim]}=${v}`)
+                .map(([k, v]) => `${dimLabel(k as GroupingDim, t)}=${v}`)
                 .join(", ")}
             </span>
           )}
@@ -645,32 +684,37 @@ export default function CreateReport() {
 
         <div className="mt-[14px] flex flex-wrap items-center gap-2">
           {groups.map((g, i) => {
-            const used = new Set(groups.filter((x): x is Dim => Boolean(x)));
+            const used = new Set(groups.filter((x): x is GroupingDim => Boolean(x)));
             return (
               <div key={i} className="flex items-center gap-2">
                 {i > 0 && <span className="text-[var(--tc-text-muted)]">›</span>}
                 <select
-                  aria-label={`Grouping ${i + 1}`}
+                  aria-label={t("report.create.groupingLabel", { n: i + 1 })}
                   className="tc-select w-[160px]"
                   value={g}
                   onChange={(e) => {
-                    const value = e.target.value as Dim | "";
+                    const value = e.target.value as GroupingDim | "";
                     setGroups((cur) => cur.map((x, idx) => (idx === i ? value : x)));
                     changePage(0);
                   }}
                 >
-                  <option value="">Grouping</option>
-                  {DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
+                  <option value="">{t("report.create.grouping")}</option>
+                  {GROUPING_DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
                     <option key={d} value={d}>
-                      {DIM_LABEL[d]}
+                      {dimLabel(d, t)}
                     </option>
                   ))}
                 </select>
               </div>
             );
           })}
-          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} title="Edit report filters">
-            Filters
+          <button
+            type="button"
+            className="tc-btn"
+            onClick={() => setFiltersOpen(true)}
+            title={t("report.create.filtersTitle")}
+          >
+            {t("report.create.filters")}
           </button>
         </div>
 
@@ -698,9 +742,9 @@ export default function CreateReport() {
           />
         )}
 
-        {applied && !conversionsAvailable && (
+        {activeApplied && !conversionsAvailable && (
           <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
-            {CONVERSION_METRICS_NOTICE}
+            {t("report.notice.conversionUnavailable")}
           </p>
         )}
 
@@ -719,18 +763,24 @@ export default function CreateReport() {
               columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
             }}
           />
-          <button type="button" className="tc-btn tc-icon-btn" disabled title="Saved reports are not available yet">
+          <button
+            type="button"
+            className="tc-btn tc-icon-btn"
+            disabled
+            title={t("report.create.savedReportsNotAvailable")}
+            aria-label={t("report.create.savedReportsOnPanel")}
+          >
             <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
           </button>
           <button
             type="button"
-            aria-label="刷新"
+            aria-label={t("report.create.refresh")}
             className="tc-btn tc-icon-btn"
             onClick={() => {
               changePage(0);
               void query.refetch();
             }}
-            disabled={!applied || query.isFetching}
+            disabled={!activeApplied || query.isFetching}
           >
             <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
           </button>
@@ -748,51 +798,70 @@ export default function CreateReport() {
             fetching={query.isFetching}
             onRetry={() => query.refetch()}
           />
+          {autoRan && (
+            <p role="status" className="mb-3 text-sm text-[var(--tc-muted)]">
+              {t("report.create.autoRanNote")}
+            </p>
+          )}
           {query.data?.truncated && (
             <p
               role="status"
               className="mb-2 rounded border border-[var(--tc-border-strong)] bg-[var(--tc-active)] p-3 text-sm text-[var(--tc-text-muted)]"
             >
-              Result exceeds {REPORT_MAX_ROWS} groups; showing the first {REPORT_MAX_ROWS}. Narrow it down with Filters.
+              {t("report.create.truncated", { max: REPORT_MAX_ROWS })}
             </p>
           )}
           <ReportGrid
             rows={pageRows}
             getKey={(r) => r.values.join("|")}
-            emptyText={applied ? (query.isLoading ? "Loading…" : "No data") : "Select grouping and press Create"}
+            emptyText={
+              activeApplied
+                ? query.isLoading
+                  ? t("report.create.loading")
+                  : t("report.create.noData")
+                : t("report.create.selectGroupingHint")
+            }
             testId="report-table"
             handle
             columnOrder={gridOrder}
             onColumnOrderChange={columns.reorder}
             totalsRow={
-              applied && shown.length > 0
+              activeApplied && shown.length > 0
                 ? {
                     cells: [
-                      ...(applied.dims ?? []).map((_, i) =>
-                        i === 0 ? (query.data?.truncated ? "Σ (partial)" : "Σ") : "",
+                      ...(activeApplied.dims ?? []).map((_, i) =>
+                        i === 0
+                          ? query.data?.truncated
+                            ? t("report.create.totalsPartial")
+                            : t("report.create.totals")
+                          : "",
                       ),
                       ...shown.map((m) =>
-                        displayReportMetric(m.key, conversionsAvailable, () => reportTotals(m.key, rows), m.ast),
+                        displayReportMetric(m.key, conversionsAvailable, () => totalCell(m.key, rows), m.ast),
                       ),
                     ],
                   }
                 : undefined
             }
             columns={[
-              ...(applied?.dims ?? []).map((d, i) => ({
+              ...(activeApplied?.dims ?? []).map((d, i) => ({
                 key: `dim-${d}`,
-                label: DIM_LABEL[d],
+                label: dimLabel(d, t),
                 render: (r: GroupedRow) => (
                   <span className="block max-w-[260px] truncate">
-                    {ENTITY_DIMENSION_KEYS.has(d) ? (
-                      entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])
-                    ) : dimensionKindForColumn(d) ? (
+                    {ENTITY_DIMENSION_KEYS.has(d as Dim) ? (
+                      <EntityRefLink
+                        entity={dimensionEntity(d)!}
+                        id={r.values[i]}
+                        label={entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])}
+                      />
+                    ) : dimensionKindForColumn(d as Dim) ? (
                       <DimensionValue
-                        kind={dimensionKindForColumn(d)!}
-                        value={r.values[i] || i18n.t("report.unknownDimension")}
+                        kind={dimensionKindForColumn(d as Dim)!}
+                        value={r.values[i] || t("report.unknownDimension")}
                       />
                     ) : (
-                      r.values[i] || i18n.t("report.unknownDimension")
+                      groupingValueText(d, r.values[i] ?? "", t) || "—"
                     )}
                   </span>
                 ),
@@ -825,6 +894,11 @@ export default function CreateReport() {
           onExport={exportCsv}
           exportDisabled={rows.length === 0 || query.data?.truncated || query.isFetching || Boolean(query.error)}
         />
+
+        {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径，不当作结算精确数）。 */}
+        <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
+          {t("report.sampling.notice")}
+        </p>
       </section>
     </TcMantineProvider>
   );

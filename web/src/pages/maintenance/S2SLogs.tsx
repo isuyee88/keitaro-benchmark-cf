@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { DataTableColumn } from "mantine-datatable";
 import {
   ATTEMPT_STATES,
   ENTITY_TYPES,
   TASK_STATES,
   type S2SLogPage,
+  type S2SLogRow,
   type S2SView,
 } from "../../../../shared/postback-log";
+import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 
 const LABELS: Record<string, string> = {
@@ -180,70 +183,86 @@ export default function S2SLogs() {
               </div>
             ))}
           </div>
-          <div className="overflow-x-auto border-y border-[var(--tc-border)]">
-            <table className="tc-table" data-testid="s2s-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Created (UTC)</th>
-                  <th>Entity</th>
-                  <th>Destination</th>
-                  <th>State</th>
-                  <th>HTTP</th>
-                  <th>Attempts</th>
-                  <th>{view === "queue" ? "Task details (UTC)" : "Attempt details"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rows.length === 0 && (
-                  <tr>
-                    <td colSpan={8}>
-                      {view === "queue"
-                        ? "No delivery tasks match these filters."
-                        : "No delivery attempts match these filters."}
-                    </td>
-                  </tr>
-                )}
-                {data.rows.map((row) => (
-                  <tr key={row.id}>
-                    <td>{row.id}</td>
-                    <td>{row.createdAt}</td>
-                    <td>
-                      {row.entityType?.replace("_id", "") ?? "—"} {row.entityId}
-                    </td>
-                    <td>
-                      {row.method} {row.destination}
-                    </td>
-                    <td>{LABELS[row.state] ?? row.state}</td>
-                    <td>
-                      {row.status ?? "—"}
-                      {row.error && <div>{row.error.replaceAll("_", " ")}</div>}
-                    </td>
-                    <td>{row.attempts ?? "—"}</td>
-                    <td className="whitespace-normal">
-                      {view === "queue" ? (
-                        <>
-                          <div>Conversion: {row.conversionId}</div>
-                          <div>Updated: {row.updatedAt}</div>
-                          <div>
-                            {row.state === "waiting" || row.state === "retry_pending"
-                              ? `Available: ${row.availableAt}`
-                              : row.deliveredAt
-                                ? `Delivered: ${row.deliveredAt}`
-                                : ""}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div>{row.latencyMs == null ? "Latency unavailable" : `${row.latencyMs} ms`}</div>
-                          <div>{row.queueState ?? "Legacy attempt"}</div>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="overflow-x-auto border-y border-[var(--tc-border)]" data-testid="s2s-table">
+            <TcDataTable<S2SLogRow>
+              rows={data.rows}
+              getKey={(row) => String(row.id)}
+              emptyText={
+                view === "queue"
+                  ? "No delivery tasks match these filters."
+                  : "No delivery attempts match these filters."
+              }
+              columns={
+                [
+                  { accessor: "id", title: "ID" },
+                  { accessor: "createdAt", title: "Created (UTC)" },
+                  {
+                    accessor: "entityType",
+                    title: "Entity",
+                    render: (row) => (
+                      <>
+                        {row.entityType?.replace("_id", "") ?? "—"} {row.entityId}
+                      </>
+                    ),
+                  },
+                  {
+                    accessor: "destination",
+                    title: "Destination",
+                    render: (row) => (
+                      <>
+                        {row.method} {row.destination}
+                      </>
+                    ),
+                  },
+                  {
+                    accessor: "state",
+                    title: "State",
+                    render: (row) => <>{LABELS[row.state] ?? row.state}</>,
+                  },
+                  {
+                    accessor: "status",
+                    title: "HTTP",
+                    render: (row) => (
+                      <div className="whitespace-normal">
+                        {row.status ?? "—"}
+                        {row.error && <div>{row.error.replaceAll("_", " ")}</div>}
+                      </div>
+                    ),
+                  },
+                  {
+                    accessor: "attempts",
+                    title: "Attempts",
+                    render: (row) => <>{row.attempts ?? "—"}</>,
+                  },
+                  {
+                    accessor: view === "queue" ? "updatedAt" : "queueState",
+                    title: view === "queue" ? "Task details (UTC)" : "Attempt details",
+                    render: (row) => (
+                      <div className="whitespace-normal">
+                        {view === "queue" ? (
+                          <>
+                            <div>Conversion: {row.conversionId}</div>
+                            <div>Updated: {row.updatedAt}</div>
+                            <div>
+                              {row.state === "waiting" || row.state === "retry_pending"
+                                ? `Available: ${row.availableAt}`
+                                : row.deliveredAt
+                                  ? `Delivered: ${row.deliveredAt}`
+                                  : ""}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div>{row.latencyMs == null ? "Latency unavailable" : `${row.latencyMs} ms`}</div>
+                            <div>{row.queueState ?? "Legacy attempt"}</div>
+                          </>
+                        )}
+                      </div>
+                    ),
+                  },
+                ] satisfies DataTableColumn<S2SLogRow>[]
+              }
+            />
           </div>
         </>
       )}

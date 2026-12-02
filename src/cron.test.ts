@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   isReconciliationDue: vi.fn(),
   reconcileCapacityCounters: vi.fn(),
   runIpDbUpdatesDue: vi.fn(),
+  runFlowClickLedger: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -38,6 +39,7 @@ vi.mock("./lib/offer-capacity-count-reconcile", () => ({
   reconcileCapacityCounters: mocks.reconcileCapacityCounters,
 }));
 vi.mock("./lib/ip-dbs", () => ({ runIpDbUpdatesDue: mocks.runIpDbUpdatesDue }));
+vi.mock("./lib/flow-click-ledger-schedule", () => ({ runFlowClickLedger: mocks.runFlowClickLedger }));
 
 import { scheduled } from "./cron";
 import type { Env } from "./types";
@@ -62,6 +64,43 @@ describe("scheduled worker tasks", () => {
     mocks.isReconciliationDue.mockReturnValue(false);
     mocks.reconcileCapacityCounters.mockResolvedValue({ offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 });
     mocks.runIpDbUpdatesDue.mockResolvedValue(null);
+    mocks.runFlowClickLedger.mockResolvedValue({ code: "ok" });
+  });
+
+  const minuteSeven = () =>
+    scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      { DB: {} } as Env,
+      {} as ExecutionContext,
+    );
+
+  it("hourly tasks are isolated: a flow ledger failure does not skip rollup or domain checks (#663 C1)", async () => {
+    mocks.runFlowClickLedger.mockRejectedValueOnce(new Error("boom"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await minuteSeven();
+      expect(mocks.runRollup).toHaveBeenCalledOnce();
+      expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+      expect(JSON.stringify(err.mock.calls)).toContain("flow-click-ledger-failed");
+    } finally {
+      err.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it("hourly tasks are isolated: a rollup failure does not skip domain checks (#663 C1)", async () => {
+    mocks.runRollup.mockRejectedValueOnce(new Error("boom"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await minuteSeven();
+      expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+      expect(JSON.stringify(err.mock.calls)).toContain("rollup-failed");
+    } finally {
+      err.mockRestore();
+      log.mockRestore();
+    }
   });
 
   it("runs a bounded runtime repair page each minute without blocking hourly jobs on failure", async () => {
@@ -165,20 +204,11 @@ describe("scheduled worker tasks", () => {
   });
 
   it("visits the permanent Flow ledger on minute seven through the existing Cron entry", async () => {
-    const DB = {
-      prepare: vi.fn(() => ({
-        bind: vi.fn(() => ({ all: vi.fn().mockResolvedValue({ success: true, results: [] }) })),
-      })),
-    };
-    const AE_STATS_CACHE = { get: vi.fn().mockResolvedValue(null), put: vi.fn().mockResolvedValue(undefined) };
-    const env = { DB, AE_STATS_CACHE, ENVIRONMENT: "prod" } as unknown as Env;
-    await scheduled(
-      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
-      env,
-      {} as ExecutionContext,
-    );
-    expect(DB.prepare).toHaveBeenCalled();
-    expect(AE_STATS_CACHE.get).toHaveBeenCalledWith("flow-click-ledger:cursor:production");
+    const env = { DB: {}, ENVIRONMENT: "prod" } as unknown as Env;
+    const nowMs = Date.parse("2026-11-08T00:07:00.000Z");
+    await scheduled({ cron: "* * * * *", scheduledTime: nowMs } as ScheduledController, env, {} as ExecutionContext);
+    // Cursor storage is covered by flow-click-ledger-schedule.test.ts; Cron only owns the call site.
+    expect(mocks.runFlowClickLedger).toHaveBeenCalledWith(env, { nowMs });
     expect(mocks.runRollup).toHaveBeenCalledOnce();
   });
 

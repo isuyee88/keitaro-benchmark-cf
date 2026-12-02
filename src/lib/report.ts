@@ -301,6 +301,33 @@ const DIM_COL: Record<Dim, string> = {
   browser: "blob9",
 };
 
+// #492 时间分组维度：从 timestamp 推导的日历桶（Create report 的 Grouping 目录，成本零新增额度）。
+// 与 report-metrics.ts 的 D1 侧桶表达式同格式（AE 串 → D1 串需一致，视图按 values 合并）。
+export type TimeDim = "year" | "month" | "week" | "weekday" | "day" | "hour";
+export const TIME_DIMS: TimeDim[] = ["year", "month", "week", "weekday", "day", "hour"];
+const TIME_DIM_EXPR: Record<TimeDim, string> = {
+  // toStartOfWeek 默认 mode 0：以周日为一周起点（与 D1 侧 date(…, %w days) 同界）。
+  year: "toYear(timestamp)",
+  month: "toStartOfMonth(timestamp)",
+  week: "toStartOfWeek(timestamp)",
+  weekday: "toDayOfWeek(timestamp)",
+  day: "toStartOfInterval(timestamp, INTERVAL '1' DAY)",
+  hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR)",
+};
+
+/** 分组维度 = 实体/访问者维度 ∪ 时间桶维度。 */
+export type GroupingDim = Dim | TimeDim;
+export const GROUPING_DIMS: GroupingDim[] = [...DIMS, ...TIME_DIMS];
+
+export function isGroupingDim(value: string): value is GroupingDim {
+  return (DIMS as string[]).includes(value) || (TIME_DIMS as string[]).includes(value);
+}
+
+/** 分组维度 → AE 表达式（白名单：DIM_COL 或 TIME_DIM_EXPR），SELECT/GROUP BY 共用。 */
+export function groupingDimExpr(dim: GroupingDim): string {
+  return dim in TIME_DIM_EXPR ? TIME_DIM_EXPR[dim as TimeDim] : DIM_COL[dim as Dim];
+}
+
 /** Create report 的可选过滤条件（维度 → 精确匹配值）。列名走 DIM_COL 白名单。
  *  #170：值可带操作符前缀 `<op>:<value>`（op ∈ eq/neq/in/not_in；无前缀=eq，向后兼容）。
  *  多维度过滤天然 AND；模糊 contains 与聚合 HAVING（如 ROI<0）属后续设计，此处不臆造方言函数。 */
@@ -357,9 +384,10 @@ export interface GroupQueryOptions {
   offset?: number;
 }
 
-/** 多维度分组查询使用 Analytics Engine 物理列名，结果映射由 mapGroupRows 处理。 */
+/** 多维度分组查询使用 Analytics Engine 物理列名/时间桶表达式；结果以 d0..dN 别名返回，
+ * 由 mapGroupRows 按 dims 顺序映射（#492 时间维度与实体维度同构）。 */
 export function groupedDimensionQuery(
-  dims: Dim[],
+  dims: GroupingDim[],
   sinceISO: string,
   filters?: ReportFilters,
   opts?: GroupQueryOptions,
@@ -372,8 +400,8 @@ export function groupedDimensionQuery(
     where.push("timestamp < $until");
     params.until = untilISO;
   }
-  const select = dims.map((d) => DIM_COL[d]).join(",\n  ");
-  const groupBy = dims.map((d) => DIM_COL[d]).join(", ");
+  const select = dims.map((d, index) => `${groupingDimExpr(d)} AS d${index}`).join(",\n  ");
+  const groupBy = dims.map((_, index) => `d${index}`).join(", ");
   const limit = opts?.limit ?? 500;
   const offset = opts?.offset ?? 0;
   const sql = `
@@ -426,9 +454,13 @@ export interface GroupedRow {
   roi?: number;
 }
 
-export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Dim[]): GroupedRow[] {
+export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: GroupingDim[]): GroupedRow[] {
   return rows.map((r) => {
-    const values = dims.map((dim) => (r[DIM_COL[dim]] == null ? "" : String(r[DIM_COL[dim]])));
+    // groupedDimensionQuery 现按 d0..dN 别名返回；旧调用方（未别名行）回退 DIM_COL 取值。
+    const values = dims.map((dim, index) => {
+      const raw = r[`d${index}`] ?? r[DIM_COL[dim as Dim]];
+      return raw == null ? "" : String(raw);
+    });
     return {
       values,
       clicks: +((r.clicks as number) || 0),

@@ -1,0 +1,259 @@
+import { test, expect, type Page } from "@playwright/test";
+
+import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
+
+// #611 C03 顶栏菜单键盘 + #541 D09 账户部署身份三态（单次 health 请求，菜单展开才发起）。
+// 基线：工作树 27c826b；shell.spec.ts 已覆盖路由/几何/Enter 直达，本 spec 只补键盘与版本对账。
+
+type HealthBody = Record<string, unknown>;
+
+async function openShell(
+  page: Page,
+  health?: HealthBody,
+  healthStatus = 200,
+  healthGate?: () => Promise<void>,
+): Promise<{ healthCount: () => number }> {
+  await mockDashboardApi(page);
+  await mockSettingsApi(page);
+  await mockBrandingApi(page);
+  await mockEntityApi(page);
+  let count = 0;
+  await page.route("**/api/health", async (route) => {
+    count++;
+    if (healthGate) await healthGate();
+    const body: HealthBody = {
+      ok: true,
+      status: "ok",
+      version: "0.1.0",
+      ts: "2026-11-29T08:00:00.000Z",
+      environment: "test",
+      db: "ok",
+      ...health,
+    };
+    return route.fulfill({
+      status: healthStatus,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  return { healthCount: () => count };
+}
+
+/** 剪贴板桩：navigator.clipboard 是 getter-only，须 defineProperty；写入内容记录到 window.__copied。 */
+async function stubClipboard(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__copied", { value: "", writable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => {
+          (window as unknown as { __copied: string }).__copied = text;
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+    });
+  });
+}
+
+const HELP = "帮助"; // 默认中文 locale（shell.nav/help 键）
+const ACCOUNT = "账户";
+const NOTIFICATIONS = "通知";
+
+test.describe("#611 C03 顶栏菜单键盘（桌面）", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("帮助：ArrowDown 打开并聚焦首项，Arrow 循环，Esc 归还触发器，可再次打开", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menu")).toBeVisible();
+    const items = page.getByRole("menuitem");
+    await expect(items.first()).toBeFocused();
+
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(2)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(items.nth(1)).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    await trigger.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+  });
+
+  test("帮助：ArrowUp 打开聚焦末项；Enter 打开同样可用", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.focus();
+    await page.keyboard.press("ArrowUp");
+    const items = page.getByRole("menuitem");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await trigger.press("Enter");
+    await expect(items.first()).toBeFocused();
+  });
+
+  test("账户：复制与退出均为可键盘循环的 menuitem，Esc 归还触发器", async ({ page }) => {
+    await openShell(page, {
+      cloudflareVersion: { id: "deployment-abc", tag: "gh-27c826bdeploy", timestamp: "2026-11-29T08:30:00Z" },
+    });
+    const trigger = page.getByRole("button", { name: ACCOUNT, exact: true });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    const copy = page.getByRole("menuitem", { name: "复制部署标识", exact: true });
+    const logout = page.getByRole("menuitem", { name: "退出登录" });
+    await expect(copy).toBeFocused(); // 首项（身份区在退出之前）
+    await page.keyboard.press("ArrowDown");
+    await expect(logout).toBeFocused();
+    await page.keyboard.press("ArrowDown"); // 循环回首项
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("通知：静态面板无 menu 语义、不进条目循环、Tab 关闭、Esc 归还", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: NOTIFICATIONS, exact: true });
+    await expect(trigger).not.toHaveAttribute("aria-haspopup", /.+/);
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("status")).toBeVisible();
+    await expect(trigger).toBeFocused(); // 无 menuitem → 焦点留在触发器
+    await page.keyboard.press("ArrowDown"); // 无循环目标，不报错
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await trigger.focus();
+    await trigger.press("ArrowDown");
+    await expect(page.getByRole("status")).toBeVisible();
+    await trigger.press("Escape");
+    await expect(page.getByRole("status")).toHaveCount(0);
+  });
+
+  test("外部点击关闭不抢目标焦点", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    // 真实可聚焦目标：全局搜索输入；菜单关闭后焦点停在该输入，不被抢回触发器。
+    const search = page.getByRole("combobox", { name: "全局搜索" });
+    await search.click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(search).toBeFocused();
+  });
+  test("帮助详情：Esc 与关闭按钮两种出口都把焦点还给顶栏帮助触发器", async ({ page }) => {
+    await openShell(page);
+    const helpTrigger = page.getByRole("button", { name: HELP, exact: true });
+    const openFirstTopic = async () => {
+      await helpTrigger.focus();
+      await helpTrigger.press("ArrowDown");
+      await page.getByRole("menuitem").first().press("Enter");
+      const dialog = page.getByRole("dialog", { name: /帮助 · 广告活动/ });
+      await expect(dialog).toBeVisible();
+      return dialog;
+    };
+    // Esc 出口
+    let dialog = await openFirstTopic();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(helpTrigger).toBeFocused();
+    // 关闭按钮出口
+    dialog = await openFirstTopic();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(helpTrigger).toBeFocused();
+  });
+});
+
+test.describe("#611 C03 顶栏菜单键盘（窄屏）", () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+
+  test("窄屏帮助：键盘打开、Esc 归还、再次打开", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.focus();
+    await trigger.press("Enter");
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.press("ArrowDown");
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
+  });
+});
+
+test.describe("#541 D09 账户部署身份三态与单次请求", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("有元数据：菜单展开才发起 health（0→1），显示真实 tag/timestamp 原字节，复制写入精确 payload", async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const api = await openShell(page, {
+      cloudflareVersion: { id: "deployment-abc", tag: "gh-27c826bdeploy", timestamp: "2026-11-29T08:30:00Z" },
+    });
+    // HealthBadge/DeployIdentity 仅在账户菜单展开时挂载：展开前不请求。
+    expect(api.healthCount()).toBe(0);
+    const trigger = page.getByRole("button", { name: ACCOUNT, exact: true });
+    await trigger.click();
+    await expect(page.getByTestId("deploy-identity")).toBeVisible();
+    await expect(page.getByTestId("deploy-tag")).toHaveText("gh-27c826bdeploy");
+    await expect(page.getByTestId("deploy-timestamp")).toHaveText("2026-11-29T08:30:00Z");
+    // 同 key inflight dedupe：两个展示块共享一次请求，保持 1。
+    expect(api.healthCount()).toBe(1);
+    const copy = page.getByRole("menuitem", { name: "复制部署标识", exact: true });
+    await copy.click();
+    await expect(copy).toBeFocused(); // 点击后焦点在按钮本身（页面行为，不强制回触发器）
+    const copied = await page.evaluate(() => (window as unknown as { __copied: string }).__copied);
+    expect(copied).toBe("tag: gh-27c826bdeploy\ntimestamp: 2026-11-29T08:30:00Z");
+    expect(api.healthCount()).toBe(1);
+  });
+
+  test("无元数据：显示产品版本并明示缺少部署元数据，不伪造 tag，复制项禁用", async ({ page }) => {
+    await openShell(page, {});
+    await page.getByRole("button", { name: ACCOUNT, exact: true }).click();
+    await expect(page.getByTestId("deploy-identity-fallback")).toBeVisible();
+    await expect(page.getByTestId("deploy-product-version")).toContainText("0.1.0");
+    await expect(page.getByTestId("deploy-no-metadata")).toBeVisible();
+    await expect(page.getByTestId("deploy-tag")).toHaveCount(0);
+    await expect(page.getByTestId("deploy-copy")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("cold health：首项恒为复制（aria-disabled），resolve 后暖缓存启用且不抢焦点", async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await openShell(
+      page,
+      { cloudflareVersion: { id: "deployment-abc", tag: "gh-27c826bdeploy", timestamp: "2026-11-29T08:30:00Z" } },
+      200,
+      () => gate,
+    );
+    const trigger = page.getByRole("button", { name: ACCOUNT, exact: true });
+    await trigger.click();
+    const copy = page.getByTestId("deploy-copy");
+    await expect(copy).toBeVisible();
+    // health 未到：复制项仍为首项且 aria-disabled（首项不是退出项，ArrowDown/Enter 不会直接登出）。
+    await expect(copy).toHaveAttribute("aria-disabled", "true");
+    await expect(copy).toBeFocused();
+    // 暖缓存：resolve 后启用，且结果到达不抢用户当前焦点。
+    release();
+    await expect(copy).toHaveAttribute("aria-disabled", "false");
+    await expect(copy).toBeFocused();
+  });
+
+  test("健康读取失败：版本不可用，不展示伪造版本", async ({ page }) => {
+    await openShell(page, {}, 500);
+    await page.getByRole("button", { name: ACCOUNT, exact: true }).click();
+    await expect(page.getByTestId("deploy-identity-unavailable")).toBeVisible();
+    await expect(page.getByTestId("deploy-tag")).toHaveCount(0);
+    await expect(page.getByTestId("deploy-identity-fallback")).toHaveCount(0);
+    await expect(page.getByTestId("health-status")).toHaveText("unreachable");
+  });
+});

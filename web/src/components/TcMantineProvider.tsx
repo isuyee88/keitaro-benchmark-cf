@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { MantineProvider, type CSSVariablesResolver } from "@mantine/core";
 
 import "@mantine/core/styles.layer.css";
+import { MANTINE_THEME } from "../lib/mantine-theme";
 
 type TcThemeState = {
   scheme: "light" | "dark";
@@ -77,11 +78,9 @@ export default function TcMantineProvider({ children }: { children: ReactNode })
     <MantineProvider
       forceColorScheme={state.scheme}
       cssVariablesResolver={tcVariablesResolver}
-      theme={{
-        fontFamily: "inherit",
-        primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent],
-        defaultRadius: "sm",
-      }}
+      // #718 M-01 的主题/Accent 接线 + #676 的组件 defaultProps 单一真源（MANTINE_THEME）
+      // 必须同时生效：spread 基础主题，仅覆盖按 accent 变化的 primaryColor。
+      theme={{ ...MANTINE_THEME, primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent] }}
     >
       {children}
     </MantineProvider>

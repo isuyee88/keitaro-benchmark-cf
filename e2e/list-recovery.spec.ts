@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 async function prepare(page: Page) {
   await mockDashboardApi(page);
@@ -123,6 +123,8 @@ for (const kind of ["clicks", "conversions"] as const) {
 }
 
 test("grouped report can recover without recreating its applied query", async ({ page }) => {
+  // 创建页双语后固定英文（Grouping 1/Create 锚点）。
+  await seedLocale(page);
   await prepare(page);
   let blocked = true;
   const requests: string[] = [];
@@ -142,7 +144,7 @@ test("grouped report can recover without recreating its applied query", async ({
   const before = page.url();
   const lastRequest = requests.at(-1);
   blocked = false;
-  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await alert.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByRole("cell", { name: "#recovered-offer", exact: true })).toBeVisible();
   expect(page.url()).toBe(before);
   expect(requests.at(-1)).toBe(lastRequest);
@@ -206,20 +208,63 @@ test("Trends retries its current segment without resetting the report", async ({
 });
 
 for (const mode of ["mantine", "legacy"] as const) {
-  test(`${mode}: Flow counts retry separately from the Campaign list`, async ({ page }) => {
+  test(`${mode}: Flow counts ride the Campaign list (hidden = zero reads; unavailable ≠ 0; refresh restores)`, async ({
+    page,
+  }) => {
     await prepare(page);
-    await page.addInitScript((value) => localStorage.setItem("campaigns.ui", value), mode);
-    let blocked = true;
-    await page.route("**/api/admin/flows?**", (route) =>
-      blocked
-        ? route.fulfill({ status: 503, json: { ok: false, error: "private Flow detail" } })
-        : route.fulfill({ json: { ok: true, rows: [], total: 0 } }),
-    );
+    await page.addInitScript((value: string) => {
+      localStorage.setItem("campaigns.ui", value);
+      localStorage.setItem("i18nextLng", "en-US");
+    }, mode);
+    let flowsRequests = 0;
+    await page.route("**/api/admin/flows?**", (route) => {
+      flowsRequests += 1;
+      return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
+    });
+    let unavailable = true;
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const include = url.searchParams.get("include_flow_counts") === "1";
+      return route.fulfill({
+        json: {
+          ok: true,
+          rows: [
+            {
+              id: "7",
+              name: "Flow Count Campaign",
+              state: "active",
+              created_at: "2026-11-28T00:00:00Z",
+              ...(include ? (unavailable ? { flow_count_status: "unavailable" } : { flow_count: 2 }) : {}),
+            },
+          ],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        },
+      });
+    });
     await page.goto("/campaigns");
-    const alert = page.getByTestId("query-error-flows");
-    await expect(alert).toContainText("Flow 数量加载失败");
-    blocked = false;
-    await alert.getByRole("button", { name: "重试", exact: true }).click();
-    await expect(alert).toHaveCount(0);
+    await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
+    // 列隐藏：零全目录读取、列表请求不带投影参数；隐藏时错误也不出现。
+    expect(flowsRequests).toBe(0);
+    // 显示 Flows 列 → include_flow_counts=1 → 计数不可用（≠真实 0）→ 点击既有 Refresh 恢复数值。
+    if (mode === "mantine") {
+      await page.getByTestId("campaigns-columns").click();
+      await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+      await page.getByTestId("campaigns-columns").click();
+      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count unavailable");
+    } else {
+      await page.getByTestId("column-picker").click();
+      await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
+      await page.getByTestId("column-picker").click();
+      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count unavailable");
+    }
+    expect(flowsRequests).toBe(0);
+    unavailable = false;
+    if (mode === "mantine") await page.getByTestId("campaigns-refresh").click();
+    else await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveCount(0);
+    await expect(page.getByTestId("flows-7")).toHaveText("2");
+    expect(flowsRequests).toBe(0);
   });
 }

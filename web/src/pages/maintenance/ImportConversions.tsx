@@ -6,6 +6,7 @@
 // 旧代 run 永久失效（即使指纹回退），旧请求的晚回执不能回灌。state 一律用新对象提交。
 // 启动一次新文件读取即失效旧实例，只有最近一次选择的读取结果会更新视图。
 import { useMemo, useRef, useState } from "react";
+import type { DataTableColumn } from "mantine-datatable";
 
 import { parseCsv } from "../../lib/csv";
 import {
@@ -21,11 +22,14 @@ import {
   summarizeRun,
   toImportRows,
   validateRows,
+  type ImportInput,
   type ImportMapping,
   type ImportResult,
   type ImportRunState,
+  type LocalIssue,
 } from "../../lib/import-conversions";
 
+import TcDataTable from "../../components/TcDataTable";
 import { useHelp } from "../../components/HelpPanel";
 
 interface CsvFile {
@@ -388,24 +392,20 @@ export default function ImportConversions() {
           )}
 
           <div className="mb-4 overflow-x-auto" data-testid="import-preview">
-            <table className="tc-table">
-              <thead>
-                <tr>
-                  {IMPORT_FIELDS.map((f) => (
-                    <th key={f.key}>{f.label}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, 5).map((r, i) => (
-                  <tr key={i}>
-                    {IMPORT_FIELDS.map((f) => (
-                      <td key={f.key}>{r[f.key] || "—"}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TcDataTable<ImportInput & { __i: number }>
+              rows={rows.slice(0, 5).map((r, i) => ({ ...r, __i: i }))}
+              getKey={(r) => String(r.__i)}
+              emptyText="No rows to preview."
+              columns={
+                [
+                  ...IMPORT_FIELDS.map((f) => ({
+                    accessor: f.key,
+                    title: f.label,
+                    render: (r: ImportInput & { __i: number }) => <>{r[f.key] || "—"}</>,
+                  })),
+                ] satisfies DataTableColumn<ImportInput & { __i: number }>[]
+              }
+            />
           </div>
 
           <div className="mb-4 flex items-center gap-3">
@@ -514,26 +514,19 @@ export default function ImportConversions() {
                   Download error report
                 </button>
               </div>
-              <table className="tc-table">
-                <thead>
-                  <tr>
-                    <th>Row</th>
-                    <th>Conversion ID</th>
-                    <th>Field</th>
-                    <th>Message</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shownErrors.slice(0, 50).map((e, i) => (
-                    <tr key={i}>
-                      <td>{e.row}</td>
-                      <td>{e.conversionId || "—"}</td>
-                      <td>{e.field || "—"}</td>
-                      <td>{e.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <TcDataTable<LocalIssue & { __i: number }>
+                rows={shownErrors.slice(0, 50).map((e, i) => ({ ...e, __i: i }))}
+                getKey={(e) => String(e.__i)}
+                emptyText="No issues found."
+                columns={
+                  [
+                    { accessor: "row", title: "Row", render: (e) => <>{e.row}</> },
+                    { accessor: "conversionId", title: "Conversion ID", render: (e) => <>{e.conversionId || "—"}</> },
+                    { accessor: "field", title: "Field", render: (e) => <>{e.field || "—"}</> },
+                    { accessor: "message", title: "Message", render: (e) => <>{e.message}</> },
+                  ] satisfies DataTableColumn<LocalIssue & { __i: number }>[]
+                }
+              />
             </div>
           )}
         </>

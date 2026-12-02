@@ -1,9 +1,10 @@
 import { markAdminWrite } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
+import { clearSessionExpiry } from "./session-expiry";
 import { loginRedirect } from "./login-return";
 
 // 统一 API 客户端：解析 api-plan §2.1 的统一信封，抛出带 status/code 的 ApiError。
-// 鉴权：自动附加 Bearer token；401 时清 token 并跳登录（登录端点自身除外）。
+// 鉴权：自动附加 Bearer token；普通请求的 401 可清 token 并跳登录。
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -128,13 +129,15 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ApiEnvelope) : undefined;
 
   if (!res.ok || envelope?.ok === false) {
-    if (res.status === 401 && path !== "/api/admin/auth/login") {
+    const authAction = path === "/api/admin/auth/login" || path === "/api/admin/auth/refresh";
+    if (res.status === 401 && !authAction) {
       // 会话失效：仅当前会话发起的 401 才清 token 并回登录页。
       // #619/#614：旧请求（发起后令牌已被更换）的 401 不得清掉新会话或触发当前页跳转——
       // 同一文档下旧 writer 的 me 401 不再把已登录 reader 踢回 login；login 自身 401 仍不跳。
       // 当前会话真实 401 的既有清 token/跳转行为保持不变（guard 只在 token 已更换时静默）。
       if (token === getToken()) {
         clearToken();
+        clearSessionExpiry();
         if (typeof window !== "undefined" && window.location.pathname !== "/login") {
           window.location.assign(loginRedirect(window.location));
         }

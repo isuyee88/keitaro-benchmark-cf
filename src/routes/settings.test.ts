@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
-import { geoProfilesSchema } from "../lib/settings";
+import { geoProfilesSchema, isLegalTransition, normalizeConversionStatus, defaultSettings } from "../lib/settings";
 import * as settingsAuditLib from "../lib/settings-audit";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
@@ -438,5 +438,95 @@ describe("#613 设置审计 view 投影（最近 25 条、脱敏、权限）", (
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("#530 Maintenance 删除策略边界（只读 limits 披露、删除端点不存在）", () => {
+  it("GET /api/admin/maintenance/limits：d1Clearable 恒空、AE 不可逐行删、正确拼写 advice 披露", async () => {
+    const res = await call("GET", "/api/admin/maintenance/limits");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(body.ae).toMatchObject({ perRowDelete: false });
+    expect(body.d1Clearable).toEqual([]);
+    // 兼容字段 adivce 保留；正确拼写 advice 供新消费者使用。
+    expect(typeof body.adivce).toBe("string");
+    expect(typeof body.advice).toBe("string");
+    expect(body.advice).not.toMatch(/can be cleared/);
+  });
+
+  it("POST /api/admin/maintenance/delete-stats 恒为 404（旧删除端点经 API 兜底下线，零写入）", async () => {
+    const res = await call("POST", "/api/admin/maintenance/delete-stats", {
+      objects: ["rollup"],
+      confirm: "DELETE",
+      apply: true,
+    });
+    expect(res.status).toBe(404);
+    const rows = (await DB.prepare("SELECT COUNT(*) AS n FROM app_settings").first()) as { n: number } | null;
+    expect(Number(rows?.n ?? 0)).toBe(0);
+  });
+});
+
+describe("#480 Conversion types 运行语义（nextStatuses 持久化 + 流转/状态归一判定）", () => {
+  it("保存带 nextStatuses 的转化类型并读回（UI 已可配置，契约在保存侧成立）", async () => {
+    const items = [
+      {
+        id: "sale",
+        name: "Sale",
+        values: ["sale"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: true,
+        nextStatuses: ["lead"],
+        offerCapacity: "ignore",
+      },
+      {
+        id: "lead",
+        name: "Lead",
+        values: ["lead"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: ["sale", "rejected"],
+        offerCapacity: "ignore",
+      },
+      {
+        id: "rejected",
+        name: "Rejected",
+        values: ["rejected"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: [],
+        offerCapacity: "ignore",
+      },
+    ];
+    const res = await call("PUT", "/api/admin/settings/conversion_types", { items });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.value.items.find((i: any) => i.id === "lead").nextStatuses).toEqual(["sale", "rejected"]);
+    const read = (await (await call("GET", "/api/admin/settings")).json()) as any;
+    expect(read.settings.conversion_types.items.find((i: any) => i.id === "sale").nextStatuses).toEqual(["lead"]);
+  });
+
+  it("normalizeConversionStatus：大小写不敏感把回传状态映射为类型 id，未知原样保留", () => {
+    const types = (defaultSettings("conversion_types") as any).items;
+    expect(normalizeConversionStatus("Approved", types)).toBe("sale");
+    expect(normalizeConversionStatus("LEAD", types)).toBe("lead");
+    expect(normalizeConversionStatus("REJECTED", types)).toBe("rejected");
+    expect(normalizeConversionStatus("unknown-status", types)).toBe("unknown-status");
+    expect(normalizeConversionStatus(undefined, types)).toBeUndefined();
+  });
+
+  it("isLegalTransition：按已保存配置判定流转（同类/无旧类型放行；不在 nextStatuses 拒绝）", () => {
+    const types = (defaultSettings("conversion_types") as any).items;
+    expect(isLegalTransition(types, "lead", "sale")).toBe(true);
+    expect(isLegalTransition(types, "lead", "rejected")).toBe(true);
+    expect(isLegalTransition(types, "lead", "deposit")).toBe(false);
+    expect(isLegalTransition(types, "sale", "sale")).toBe(true);
+    expect(isLegalTransition(types, null, "anything")).toBe(true);
+    expect(isLegalTransition(types, undefined, "anything")).toBe(true);
+    expect(isLegalTransition([], "ghost", "sale")).toBe(true);
   });
 });

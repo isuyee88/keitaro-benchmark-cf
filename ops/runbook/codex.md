@@ -104,3 +104,34 @@ node "$env:USERPROFILE/.codex/tools/verify-codex-runtime-calls.mjs" memory
 npm run deploy 必须显式传 staging 或 prod 并经 ops/run.mjs。**本地混合联调可直接使用模拟生产 Worker/D1/AE 资源并读写测试数据；删除、purge 和其他不可逆清理由用户单独批准。** 缺失环境与生产确认拒绝由负向测试验证，不实际部署。远程迁移、发布、push/merge按现有明确授权与 runbook 运行，工具配置授权不代替生产操作授权。
 
 本轮运行态证据与未通过项回填 Issue #181。特别是官方 OpenAI 文档端点在当前网络返回403时，保留该缺口，使用已获取的官方源码/schema和本地 help 佐证具体行为；不能关闭检查或声称全链路全绿。
+
+## T3 provider 路由与三角色交接（#605 / #606）
+
+T3 的模型名分三层：**显示名**（catalog label）、**请求 ID**（委托时传入的 catalog model id）、**实际执行元数据**（任务终态 `task_status.executedModel`）。请求 ID 不是执行证明；只有已完成任务上的 executedModel 才是实测。2026-11-30 `orchestrator_capabilities` 实测：`claudeAgent` provider 暴露 `deepseek-v4.1-flash-1017` / `deepseek-flash` 等网关名；`acpRegistry_deepseekharness` 提供 `["taotokennet","deepseek-flash"]` 与 `["taotokennet","glm-5.3-flash"]` 专用通道。型号映射快照与新的 probe 必须分别实测，不把旧快照当配置真理。
+
+路由探针（[#605](https://github.com/isuyee88/keitaro-benchmark-cf/issues/605)）：
+
+```powershell
+node ops/scripts/dev/provider-route-probe.mjs validate --probe <probe.json> [--expect <snapshot.json>]
+```
+
+- probe.json 由执行者从真实 `delegate_task`（taskId）与 `task_status`（runId/executedModel/status）原样保存，不落密钥。
+- executedModel 为空/缺失 → `unknown`，exit 1：该样本不得用于模型质量/成本结论，停止交接。
+- status 非 completed → `not-completed`，exit 1。
+- 提供 `--expect` 快照时 executedModel 未命中 → `mismatch`，exit 1：不静默降级。
+- 无快照仅记录 → `recorded`，exit 0，证明边界=供应商自报元数据（执行者须注明）。
+
+候选交接幂等台账（[#606](https://github.com/isuyee88/keitaro-benchmark-cf/issues/606)）：`agent-handoff.mjs capture/verify` 只做候选身份核验；`handoff-ledger.mjs` 补充**幂等与拒收语义**（协调器串行登记，append-only JSONL，必须绝对路径且在 checkout 之外）：
+
+```powershell
+node ops/scripts/dev/handoff-ledger.mjs claim --ledger <abs.jsonl> --handoff-id <id> --candidate-id <sha256> [--fingerprint <sha256>] [--run-id <id>] [--thread-id <id>]
+node ops/scripts/dev/handoff-ledger.mjs check --ledger <abs.jsonl> --handoff-id <id> --candidate-id <sha256>
+node ops/scripts/dev/handoff-ledger.mjs close --ledger <abs.jsonl> --handoff-id <id> --candidate-id <sha256> --status verified|rejected|released [--receipt-run-id <id>]
+node ops/scripts/dev/handoff-ledger.mjs status --ledger <abs.jsonl> [--handoff-id <id>]
+```
+
+- claim/check：同 ID 首见 → `new`；同 ID 同候选（及指纹）→ `duplicate`（exit 0，**不重复执行**）；同 ID 异候选/异指纹 → `conflict`（exit 1，**拒收**，候选变化必须换新 handoff-id）。
+- close：active → verified/rejected/released 单向；重复 close 同状态幂等；换状态/换候选拒收。
+- 台账行损坏即整体失败（fail closed），不允许跳过。
+
+A→B→C 候选流转边界（与 [三角色协作](../../docs/three-role-workflow.md) 一致）：A/B/C 各自显式绑定 checkout；C 使用冻结候选 + 实际路径/源码指纹核对（`agent-handoff verify`），路径、候选或前置状态不符即拒收；`threadId/runId` 与子任务终态必须来自真实执行服务观察。线程 settle、context transfer（t3_thread_transfer）与代码交接、worktree handoff（t3_worktree_handoff 结束活跃会话）是三种不同操作，不能互相冒充：merge/settle 只结线程状态，代码交接以候选 capture/verify + 台账为准，worktree handoff 之后原会话不再活跃。恢复/超时先查询原 run 与子任务终态，再走台账去重；未实现自动重启恢复的能力时如实记录缺口，不声称故障恢复已通过。

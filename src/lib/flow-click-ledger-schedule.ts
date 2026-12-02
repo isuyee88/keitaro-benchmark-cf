@@ -12,6 +12,11 @@ import {
 export const FLOW_LEDGER_CAMPAIGNS_PER_RUN = 2;
 export const FLOW_LEDGER_HOURS_PER_CAMPAIGN = 6;
 const RUN_DEADLINE_MS = 15_000;
+// 调度游标存 D1 app_meta（#665 M1，原报表缓存 KV 命名空间）：D1 没有 KV 同键 1 次/秒限流（#627），
+// 同轮多个 Campaign 可逐个推进游标，无需写入间隔；每轮至多 maxCampaigns 次单行 upsert。
+const CURSOR_READ_SQL = "SELECT value FROM app_meta WHERE key=?";
+const CURSOR_WRITE_SQL = `INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`;
 interface CampaignBoundary {
   campaignId: string;
   createdAt: string;
@@ -23,7 +28,7 @@ interface ScheduleResult {
   failed: number;
   code?: string;
 }
-type ScheduleEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "AE_STATS_CACHE">>;
+type ScheduleEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT">;
 
 /** Bounded, cursor-rotated work; missing historical hours never become coverage. */
 export async function runFlowClickLedger(
@@ -48,12 +53,7 @@ export async function runFlowClickLedger(
     duration > RUN_DEADLINE_MS
   )
     return { ...summary, code: "invalid_options" };
-  if (
-    typeof env.AE_STATS_CACHE?.get !== "function" ||
-    typeof env.AE_STATS_CACHE?.put !== "function" ||
-    typeof env.DB?.prepare !== "function"
-  )
-    return { ...summary, code: "binding_missing" };
+  if (typeof env.DB?.prepare !== "function") return { ...summary, code: "binding_missing" };
   const role = env.ENVIRONMENT === "preview" ? "preview" : "production";
   const cursorKey = `flow-click-ledger:cursor:${role}`;
   const deadline = Date.now() + duration;
@@ -62,9 +62,14 @@ export async function runFlowClickLedger(
     if (remaining < 1) throw new Error("Scheduling deadline");
     return flowClickDeadline(operation(), remaining);
   }
+  // 游标是调度进度，不是发布覆盖证据（覆盖证据在 flow_click_ledger_hours/snapshots）。
+  async function persistCursor(campaignId: string): Promise<void> {
+    await bounded(() => env.DB.prepare(CURSOR_WRITE_SQL).bind(cursorKey, campaignId).run());
+  }
   try {
-    const rawCursor = await bounded(() => env.AE_STATS_CACHE!.get(cursorKey));
-    const cursor = rawCursor && /^[1-9][0-9]{0,19}$/.test(rawCursor) ? rawCursor : "0";
+    const rawCursor = (await bounded(() => env.DB.prepare(CURSOR_READ_SQL).bind(cursorKey).first<{ value: unknown }>()))
+      ?.value;
+    const cursor = typeof rawCursor === "string" && /^[1-9][0-9]{0,19}$/.test(rawCursor) ? rawCursor : "0";
     const load = async (after: string): Promise<CampaignBoundary[]> => {
       const result = await bounded(() =>
         env.DB.prepare(
@@ -91,7 +96,7 @@ export async function runFlowClickLedger(
       if (!campaign || !/^[1-9][0-9]{0,19}$/.test(campaign.campaignId)) throw new Error("Invalid campaign identity");
       // Advance before potentially slow work, so a repeatedly failing first Campaign cannot starve the rest.
       // This cursor is scheduling progress and never evidence of published coverage.
-      await bounded(() => env.AE_STATS_CACHE!.put(cursorKey, campaign.campaignId));
+      await persistCursor(campaign.campaignId);
       summary.campaigns++;
       if (!ledgerTime(campaign.createdAt) || Date.parse(campaign.createdAt) > nowMs) {
         summary.failed++;

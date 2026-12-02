@@ -1,0 +1,143 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { Icon, type IconName } from "./icons";
+
+/** 顶栏菜单按钮（W3C APG menu-button）：箭头/Home/End/Esc 键盘循环、外点关闭、触发按钮还焦。
+ * 由 AppShell 顶栏的 Help/Account/Notifications 共用；通知面板作为 lazy 子组件引用本件。 */
+export function HeaderMenu({
+  label,
+  icon,
+  children,
+  menu = true,
+  badge,
+  onOpen,
+}: {
+  label: string;
+  icon: IconName;
+  /** 是否声明菜单语义；通知等静态面板用 false（无 menuitem、不设 aria-haspopup）。 */
+  menu?: boolean;
+  /** 触发器内的角标（如通知未读数）；装饰性，计数在 aria-label 里表达。 */
+  badge?: ReactNode;
+  /** 菜单打开时回调（通知面板用于写入已读标记）。 */
+  onOpen?: () => void;
+  /** 第二参数为触发器 ref：帮助详情关闭后需还焦到仍挂载的顶栏按钮（菜单项会卸载）。 */
+  children: (close: () => void, trigger: RefObject<HTMLButtonElement | null>) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // #611 C03：ArrowUp 打开时聚焦菜单末项（W3C APG menu-button）。
+  const focusLastRef = useRef(false);
+
+  const close = useCallback(() => setOpen(false), []);
+  const openNow = useCallback(() => {
+    onOpen?.();
+    setOpen(true);
+  }, [onOpen]);
+  const toggle = useCallback(() => {
+    if (open) setOpen(false);
+    else openNow();
+  }, [open, openNow]);
+  const closeReturnFocus = useCallback(() => {
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  // #611 C03：打开后聚焦首项（ArrowUp 则为末项）；无 menuitem 的静态面板（通知空态）不夺焦。
+  useEffect(() => {
+    if (!open) return;
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+    if (items.length > 0) items[focusLastRef.current ? items.length - 1 : 0].focus();
+    focusLastRef.current = false;
+  }, [open]);
+
+  const menuitems = () => menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+  const moveFocus = (delta: number) => {
+    const items = menuitems();
+    if (items.length === 0) return;
+    const current = document.activeElement;
+    let idx = Array.prototype.indexOf.call(items, current);
+    if (idx < 0) idx = delta > 0 ? -1 : items.length;
+    items[(idx + delta + items.length) % items.length].focus();
+  };
+
+  const onTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      focusLastRef.current = e.key === "ArrowUp";
+      openNow();
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    } else if (e.key === "Tab") {
+      // 焦点将离开触发器：关闭菜单，不抢焦点（浏览器继续默认 Tab 顺序）。
+      setOpen(false);
+    }
+  };
+
+  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveFocus(1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveFocus(-1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      menuitems()[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      const items = menuitems();
+      items[items.length - 1]?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeReturnFocus();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-haspopup={menu ? "menu" : undefined}
+        onClick={toggle}
+        onKeyDown={onTriggerKeyDown}
+        className="relative grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
+      >
+        <Icon name={icon} width={24} height={24} />
+        {badge}
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          role={menu ? "menu" : undefined}
+          onKeyDown={onMenuKeyDown}
+          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
+        >
+          {children(close, triggerRef)}
+        </div>
+      )}
+    </div>
+  );
+}

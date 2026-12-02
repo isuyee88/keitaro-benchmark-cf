@@ -11,6 +11,7 @@ export const LANDING_SCHEMA_FILES = Object.freeze([
   "shared/progression-contract.ts",
   "shared/progression-report-metadata.ts",
   "shared/progression-report-contract.ts",
+  "shared/click-id.ts",
 ]);
 export const LANDING_CAPTURE_SQL =
   "SELECT e.generation,e.resource_role,e.campaign_id,e.flow_id,e.deployment_id,e.enabled_at,e.disabled_at,d.worker_version_id,d.worker_version_tag,d.release_message,d.evidence,d.verified_at,d.revoked_at FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id AND d.resource_role=e.resource_role WHERE e.resource_role='production' AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL";

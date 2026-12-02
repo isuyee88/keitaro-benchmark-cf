@@ -1,11 +1,35 @@
 // auth.ts —— 管理侧鉴权：Bearer JWT 校验中间件 + 常量时间凭据比较。
 // 挂载点见 src/app.ts：/api/admin/* 全局守卫，仅 /api/admin/auth/login 放行。
 import type { MiddlewareHandler } from "hono";
+import type { Context } from "hono";
 
 import type { Env } from "../types";
-import { verifyJwt } from "./jwt";
+import { verifyJwt, type AdminClaims } from "./jwt";
 import { noStore } from "./cache";
-import { canAccess, parsePermissions, type AuthObject } from "./users";
+import { canAccess, parsePermissions, type AuthObject, type Permissions, type Role } from "./users";
+
+/** 中间件把验签后的 claims 放入 context，供处理器复用（不再二次验签）。 */
+const ADMIN_CLAIMS_KEY = "adminClaims";
+
+type ClaimsContext = { get(key: string): unknown; set(key: string, value: unknown): void };
+
+export function adminClaimsOf(c: Context): AdminClaims | null {
+  const value = (c as unknown as ClaimsContext).get(ADMIN_CLAIMS_KEY);
+  return (value as AdminClaims | undefined) ?? null;
+}
+
+/**
+ * #486：Campaigns 列表随行返回 Flows 计数前，复用既有权限原语复核「Flows 读取」授权。
+ * 未授权必须**不触发**计数 DB 读取、不得得到数值；administrator 与旧 token（无 role）全放行。
+ * 仅用于读取类投影；分组 PATCH 等写操作仍服从各自路由的既有授权。
+ */
+export function mayReadAdminObject(c: Context, object: AuthObject): boolean {
+  const claims = adminClaimsOf(c);
+  if (!claims) return false;
+  const role: Role = claims.role ?? "administrator";
+  const permissions: Permissions = parsePermissions(JSON.stringify(claims.permissions ?? {}));
+  return canAccess(role, permissions, object, "read");
+}
 
 /** #70：/api/admin/<segment>/... → 权限对象。未映射的段对 member 一律 403（fail-closed）。 */
 const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
@@ -67,8 +91,29 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   const claims = await verifyJwt(token, secret);
   if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
 
+  // #666 A3：吊销比对。token 带 token_version 时，向 D1 读活跃用户当前版本；
+  // 不等（改密/改角色/改权限/归档已递增）→ 立即 401（12h 窗口内吊销生效）。
+  // 旧 token（无 token_version）不读 DB（兼容 & 免热路径）；管理流量低频，直接点查可接受。
+  if (claims.token_version !== undefined) {
+    try {
+      const version = await c.env.DB.prepare(
+        "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
+      )
+        .bind(claims.sub)
+        .first<{ token_version: number }>();
+      if (!version || version.token_version !== claims.token_version) {
+        return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
+      }
+    } catch {
+      // DB 不可达：不作为授权事故（fail-open 保留可用性？否——撤销语义要求 fail-closed）。
+      return c.json({ ok: false, status: 503, error: "auth unavailable" }, 503);
+    }
+  }
+
   // #70：对象级权限。旧 token 无 role 视为 administrator（向后兼容）。
   const role = claims.role ?? "administrator";
+  // #486：投影读取权复核复用同一份验签结果，不重复验签。
+  (c as unknown as ClaimsContext).set(ADMIN_CLAIMS_KEY, claims);
   if (role !== "administrator") {
     const segment = adminSegment(c.req.path);
     if (segment !== "auth") {

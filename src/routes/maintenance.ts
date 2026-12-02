@@ -79,15 +79,23 @@ maintenance.post("/simulate", async (c) => {
   return c.json({ ok: true, simulated: clicks, campaignId, tag, marker: "sim", clickIds: made });
 });
 
-/** 只读边界：哪些能删、哪些不能、处置与备份提示。删除功能已禁用，d1Clearable 恒为空。 */
+/**
+ * 只读边界：哪些能删、哪些不能、处置与备份提示。删除功能已禁用，d1Clearable 恒为空。
+ * #530 删除策略书面裁决（2026-11-30）：破坏性统计删除不下线端点、不提供 UI 入口；
+ * AE 无逐行 delete（只能整 window 采样聚合），因此统计保留按留存策略自然过期。
+ * `adivce` 为历史拼写错误字段，为兼容既有调用方原样保留；`advice` 为其正确拼写披露。
+ */
 maintenance.get("/limits", (c) => {
   c.header("Cache-Control", "no-store");
+  const advice =
+    "AE statistics cannot be deleted per-row; destructive statistics deletion is disabled, so D1 statistics are retained.";
   return c.json({
     ok: true,
     ae: AE_LIMITS,
     d1Clearable: [...D1_CLEARABLE],
     backupHint: "Statistics deletion is disabled in this deployment; no D1 statistics clear endpoint is exposed.",
-    adivce:
-      "AE statistics cannot be deleted per-row; destructive statistics deletion is disabled, so D1 statistics are retained.",
+    // 兼容字段：早期契约把 advice 误拼为 adivce；保留两者，新消费者应读取 advice。
+    adivce: advice,
+    advice,
   });
 });

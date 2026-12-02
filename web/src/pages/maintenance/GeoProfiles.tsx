@@ -1,9 +1,11 @@
 // GeoProfiles.tsx —— Maintenance → Geo profiles（命名国家组，列表 + Create 弹层）。
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import TcDataTable from "../../components/TcDataTable";
 import { fetchSettings, newId, saveSettings, type GeoProfile } from "../../lib/settings";
 import { settingsRetryOptions } from "../../lib/settings-retry";
 import { invalidateGeoProfiles } from "../../lib/geo-profiles";
@@ -98,32 +100,37 @@ export default function GeoProfiles() {
         Create
       </button>
 
-      <div className="mt-3 border-y border-[var(--tc-border)]">
-        <table className="tc-table" data-testid="geo-profiles-table">
-          <thead>
-            <tr>
-              <th className="w-[190px]">Name</th>
-              <th>Countries</th>
-              <th className="w-[60px]" aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {q.isLoading && (
-              <tr>
-                <td colSpan={3}>Loading…</td>
-              </tr>
-            )}
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td>
+      <div className="mt-3" data-testid="geo-profiles-table">
+        <TcDataTable<GeoProfile>
+          rows={items}
+          getKey={(item) => item.id}
+          emptyText={q.isLoading ? "Loading…" : "No data"}
+          columns={
+            [
+              {
+                accessor: "name",
+                title: "Name",
+                width: 190,
+                render: (item) => (
                   <button type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
                   </button>
-                </td>
-                <td className="whitespace-normal py-2 text-[var(--tc-muted)]">
-                  {normalizeCountryValues(item.countries).map(countryLabel).join(", ")}
-                </td>
-                <td>
+                ),
+              },
+              {
+                accessor: "countries",
+                title: "Countries",
+                render: (item) => (
+                  <span className="text-[var(--tc-muted)]">
+                    {normalizeCountryValues(item.countries).map(countryLabel).join(", ")}
+                  </span>
+                ),
+              },
+              {
+                accessor: "__actions",
+                title: "",
+                width: 60,
+                render: (item) => (
                   <button
                     type="button"
                     className="tc-link"
@@ -132,11 +139,11 @@ export default function GeoProfiles() {
                   >
                     Delete
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                ),
+              },
+            ] satisfies DataTableColumn<GeoProfile>[]
+          }
+        />
       </div>
 
       {editing && (

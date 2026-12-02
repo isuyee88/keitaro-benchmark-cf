@@ -268,6 +268,15 @@ Landing 只接受 `current-independent-v1`：固定 `reader-floor-landing.mjs` �
 
 此 kind 只认原 deployment UUID，同版本重部署、secret successor、restoration 不继承。下一发布若失败，不自动回滚到它创建未经证明的新 deployment；recover-rollback 的成功和失败恢复分支同样在写入恢复归档前拒绝此 kind，保留人工对账。原 strict/confirmed-upload/restoration 语义不变，下一 strict 成功后恢复既有流程。证据未齐时保持 #453 开放，禁止降级、重传或删除现场数据。
 
+### c7c28eb 门禁补齐与 302 P95 复测基线（G1 #443/#453）
+
+2026-11-30 G1 只做证据路径恢复与实测，不改 `ops/run.mjs` 发布门禁（仍由唯一发布协调器维护）。
+
+- 网络/证书链路实测：Node 直连 `https://p.isuyee.com` 200（health `status=ok`、`db=1.60.0`、`cloudflareVersion=gh-2980c65…`）；本机 `7897` 端口开放但 CONNECT 到 `p.isuyee.com` 失败（Node `ProxyAgent`/`curl -x` 均 000/超时），schannel（`curl.exe`/`Invoke-WebRequest`）直连同域 000——本机 HTTP 证据一律用 Node/undici，不用 schannel。
+- `c7c28eb` 的 preflight/stage 补齐必须由协调器在干净 exact-main 上通过 `ops/run.mjs deploy prod`（或受控 `--bypass`，须用户书面授权并如实记录）执行；本包只核验证据链工具（`preflight-evidence.mjs`/`local-release-evidence.mjs` 校验器）并记录缺口，不声称已补齐发布。
+- 302 P95 复测（2026-11-30，严格探针 `ops/scripts/dev/latency-probe.mjs`）：真实活跃链接 `https://p.isuyee.com/c/22` 100/100 次 302，Worker 侧 p50=162ms / p95=198ms / p99=281ms（**worker 达标 <300ms**），客户端 TTFB p50=392ms / p95=944ms（不达标）；`/c/41` 100/100 次 302，客户端 p95=1235ms、worker p95=332ms。客户端 302 P95<300（或三角色契约 200ms）仍未达标，保留给性能模块；历史 355ms Worker 口径已更新为本轮两组实测。
+- 下次发布禁止默认沿用 bypass；需要时重新取得用户明确指示并同步更新本 Issue 与 `release.json` 的 `evidenceMode=bypass` 记录。
+
 ## 7. 隔离的 Landing QA 辅助服务
 
 `keitaro-landing-qa` 是固定在 `landing-qa.isuyee.com` 的验收接收器，不是跟踪 Worker 的替代发布路径。其唯一状态资源为一个 SQLite DO；禁止绑定跟踪平台的 D1、AE、KV、Cron 或其他服务。行为及容量边界见 `docs/parity/landing-qa-acceptance.md`。
