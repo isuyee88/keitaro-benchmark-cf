@@ -249,7 +249,7 @@ export default function FlowMonitoringPanel({
                 </button>
                 <button
                   type="button"
-                  className="tc-btn text-[var(--tc-danger)]"
+                  className="tc-btn tc-btn-danger"
                   data-testid={`monitoring-delete-${task.id}`}
                   disabled={deleteTask.isPending || runTask.isPending}
                   onClick={() => deleteTask.mutate(task.id)}

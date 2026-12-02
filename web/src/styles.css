@@ -53,6 +53,8 @@
   --tc-danger-border: #fecaca;
   --tc-success: #65c367;
   --tc-success-strong: #2e7d32;
+  /* #676：盈利绿专档底（正 profit/roi 单元格的喷涂底，比 surface 略绿但足够浅，不伤 tc-pos 文本对比）。 */
+  --tc-prof-bg: #e7f4ea;
   --tc-warning-text: #8a6d3b;
   --tc-warning-bg: #fff7e6;
   --tc-focus-ring: #64b5f6;
@@ -88,6 +90,7 @@
   --tc-danger-border: #55282c;
   --tc-success: #65c367;
   --tc-success-strong: #6fca76;
+  --tc-prof-bg: #1d2b20;
   --tc-warning-text: #d9a441;
   --tc-warning-bg: #39301c;
   --tc-accent: #3eabdb;
@@ -142,6 +145,7 @@
   --tc-danger-border: #5c2b30;
   --tc-success: #65c367;
   --tc-success-strong: #8ce99a;
+  --tc-prof-bg: #17251a;
   --tc-warning-text: #f0b952;
   --tc-warning-bg: #2e2718;
   --tc-accent: #4cc3ea;
@@ -254,6 +258,35 @@ textarea {
   background: var(--tc-primary);
   filter: brightness(0.96);
 }
+/* #676：动作色约定——Create/primary-success 绿（复刻 tc-btn-primary，语义名），
+   warning/info 黄（soft 黄底+黄字），destructive（删除/归档/清理）红（soft 红底+红边红字）。 */
+.tc-btn-success {
+  border-color: var(--tc-success);
+  background: var(--tc-success);
+  color: var(--tc-on-success);
+}
+.tc-btn-success:hover:not(:disabled) {
+  background: var(--tc-success);
+  filter: brightness(0.96);
+}
+.tc-btn-warning {
+  border-color: var(--tc-warning-text);
+  background: var(--tc-warning-bg);
+  color: var(--tc-warning-text);
+}
+.tc-btn-warning:hover:not(:disabled) {
+  background: var(--tc-warning-bg);
+  filter: brightness(0.96);
+}
+.tc-btn-danger {
+  border-color: var(--tc-danger);
+  background: var(--tc-danger-bg);
+  color: var(--tc-danger-accent);
+}
+.tc-btn-danger:hover:not(:disabled) {
+  background: var(--tc-danger-bg);
+  filter: brightness(0.96);
+}
 .tc-icon-btn {
   width: 36.8px;
   padding: 0;
@@ -358,6 +391,14 @@ textarea {
 }
 .tc-neg {
   color: var(--tc-neg);
+}
+/* #676：盈利绿专档——正 profit/roi 在 tc-pos 绿字外加喷涂底 + 左缘，与普通 tc-pos 区分；负值回落 tc-neg。 */
+.tc-prof {
+  color: var(--tc-pos);
+  background: var(--tc-prof-bg);
+  border-radius: 4px;
+  box-shadow: inset 2px 0 0 var(--tc-pos);
+  padding: 0 6px;
 }
 
 /* #26：列序拖拽手柄（保持六点手柄原样，仅扩展为可聚焦/可拖拽按钮）。 */

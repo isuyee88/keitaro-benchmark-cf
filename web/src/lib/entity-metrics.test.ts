@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { metricText, totalsText } from "./entity-metrics";
+import { metricText, metricTone, totalsText } from "./entity-metrics";
 import { fmtMoney, fmtPct, type ReportRow } from "./report";
 
 const row: ReportRow = {
@@ -62,5 +62,28 @@ describe("object metric values", () => {
     for (const key of ["cr", "roi", "epc", "cpc"] as const) {
       expect(totalsText(key, [{ ...row, clicks: 0, cost: 0 }])).toBe("—");
     }
+  });
+});
+
+describe("metricTone (#676 盈利绿专档)", () => {
+  it("positive profit/roi use the tc-prof green treatment", () => {
+    expect(metricTone("profit", 5)).toBe("tc-prof");
+    expect(metricTone("roi", 1.2)).toBe("tc-prof");
+  });
+  it("negative profit/roi use tc-neg", () => {
+    expect(metricTone("profit", -3)).toBe("tc-neg");
+    expect(metricTone("roi", -0.4)).toBe("tc-neg");
+  });
+  it("revenue keeps the plain tc-pos/neg tone", () => {
+    expect(metricTone("revenue", 10)).toBe("tc-pos");
+    expect(metricTone("revenue", -1)).toBe("tc-neg");
+  });
+  it("zero/null/NaN and non-monetary metrics stay neutral", () => {
+    for (const v of [undefined, null, 0, NaN] as const) {
+      expect(metricTone("profit", v)).toBe("");
+      expect(metricTone("roi", v)).toBe("");
+    }
+    expect(metricTone("clicks", 5)).toBe("");
+    expect(metricTone(undefined, 5)).toBe("");
   });
 });

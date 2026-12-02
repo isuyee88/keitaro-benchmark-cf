@@ -53,7 +53,7 @@ export default function FlowMonitoringDrafts({
             <div className="flex justify-end">
               <button
                 type="button"
-                className="tc-btn text-[var(--tc-danger)]"
+                className="tc-btn tc-btn-danger"
                 aria-label={`Remove task ${index + 1}`}
                 onClick={() => onChange(tasks.filter((current) => current.key !== task.key))}
               >

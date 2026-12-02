@@ -55,7 +55,7 @@ import {
 } from "../lib/bulk-group";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { entityHelpTopic } from "../lib/help";
-import { metricText, totalsText } from "../lib/entity-metrics";
+import { metricText, metricTone, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { offerCapacityText } from "../lib/offer-capacity";
@@ -1640,7 +1640,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         const text = statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
         if (column.metric === "revenue" || column.metric === "profit" || column.metric === "roi") {
           const value = stats.get(String(row.id))?.[column.metric];
-          const tone = value == null || value === 0 ? "" : value > 0 ? "tc-pos" : "tc-neg";
+          // #676：正 profit/roi 走 tc-prof（绿字+喷涂底+左缘），负值 tc-neg，revenue 沿用 tc-pos/tc-neg。
+          const tone = metricTone(column.metric, value);
           return <span className={tone}>{text}</span>;
         }
         return text;

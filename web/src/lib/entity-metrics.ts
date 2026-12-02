@@ -29,6 +29,16 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
   }
 }
 
+/** #676：指标单元格色调类。正 profit/roi 用 tc-prof（绿字+喷涂底+左缘，区别于普通 tc-pos 绿字），
+ *   负 profit/roi 用 tc-neg；revenue 沿用 tc-pos/tc-neg；zero/null 无色调（保持中性）。 */
+export function metricTone(metric: MetricKey | undefined, value: number | null | undefined): string {
+  const v = value == null ? null : Number.isFinite(value) ? value : null;
+  if (v == null || v === 0) return "";
+  if (metric === "profit" || metric === "roi") return v > 0 ? "tc-prof" : "tc-neg";
+  if (metric === "revenue") return v > 0 ? "tc-pos" : "tc-neg";
+  return "";
+}
+
 /** Sum counts and amounts; recompute ratios from their summed operands. */
 export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
   const sum = (key: MetricKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
