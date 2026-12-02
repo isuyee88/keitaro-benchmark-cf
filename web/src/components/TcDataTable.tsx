@@ -1,6 +1,7 @@
 import React from "react";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
+import TcMantineProvider from "./TcMantineProvider";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 
@@ -11,6 +12,12 @@ interface TcDataTableProps<T> {
   testId?: string;
   fetching?: boolean;
   emptyText: string;
+  /**
+   * Optional node replacing the default empty-state box. Pages whose e2e relies on a real table
+   * `cell` role (or who must suppress the empty render on error/loading) can pass their own empty
+   * content; the default keeps the shared centred-text box.
+   */
+  emptyState?: React.ReactNode;
   maxHeight?: string | number;
   /** Pin the first column (e.g. a frozen name column); defaults false like the native variants. */
   pinFirst?: boolean;
@@ -29,26 +36,29 @@ export default function TcDataTable<T>({
   testId,
   fetching = false,
   emptyText,
+  emptyState,
   maxHeight,
   pinFirst = false,
 }: TcDataTableProps<T>) {
   return (
     <div data-testid={testId} className="tc-datatable">
-      <DataTable<T>
-        idAccessor={getKey}
-        records={rows}
-        columns={columns}
-        withTableBorder
-        highlightOnHover
-        verticalSpacing="sm"
-        horizontalSpacing="md"
-        loaderType="dots"
-        fetching={fetching}
-        emptyState={<div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
-        noRecordsText={emptyText}
-        {...(maxHeight ? { maxHeight } : {})}
-        pinFirstColumn={pinFirst}
-      />
+      <TcMantineProvider>
+        <DataTable<T>
+          idAccessor={getKey}
+          records={rows}
+          columns={columns}
+          withTableBorder
+          highlightOnHover
+          verticalSpacing="sm"
+          horizontalSpacing="md"
+          loaderType="dots"
+          fetching={fetching}
+          emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
+          noRecordsText={emptyText}
+          {...(maxHeight ? { maxHeight } : {})}
+          pinFirstColumn={pinFirst}
+        />
+      </TcMantineProvider>
     </div>
   );
 }
