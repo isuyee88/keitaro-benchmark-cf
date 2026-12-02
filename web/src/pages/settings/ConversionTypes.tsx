@@ -1,8 +1,10 @@
 // ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
+import TcDataTable from "../../components/TcDataTable";
 import { newId, type ConversionType } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
 import { offerCapacityEffect } from "../../../../shared/conversion-capacity";
@@ -94,29 +96,27 @@ export default function ConversionTypes({
         {t("settings.conversionTypes.addNew")}
       </button>
 
-      <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
-        <table className="tc-table" data-testid="conversion-types-table">
-          <thead>
-            <tr>
-              <th className="w-[150px]">{t("settings.conversionTypes.colName")}</th>
-              <th>{t("settings.conversionTypes.colValues")}</th>
-              <th className="w-[150px]">{t("settings.conversionTypes.colInConversions")}</th>
-              <th className="w-[140px]">{t("settings.conversionTypes.colInRevenue")}</th>
-              <th className="w-[170px]">{t("settings.conversionTypes.colSendPostback")}</th>
-              <th className="w-[140px]">{t("settings.conversionTypes.colNextStatuses")}</th>
-              <th>{t("settings.conversionTypes.colOfferCapacity")}</th>
-              <th className="w-[60px]" aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td>
+      <div className="mt-3" data-testid="conversion-types-table">
+        <TcDataTable<ConversionType>
+          rows={items}
+          getKey={(item) => item.id}
+          emptyText={t("settings.conversionTypes.noData")}
+          columns={
+            [
+              {
+                accessor: "name",
+                title: t("settings.conversionTypes.colName"),
+                width: 150,
+                render: (item) => (
                   <button type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
                   </button>
-                </td>
-                <td>
+                ),
+              },
+              {
+                accessor: "values",
+                title: t("settings.conversionTypes.colValues"),
+                render: (item) => (
                   <span className="flex flex-wrap gap-1">
                     {item.values.map((v) => (
                       <span
@@ -127,16 +127,50 @@ export default function ConversionTypes({
                       </span>
                     ))}
                   </span>
-                </td>
-                <td>{item.includeInConversions ? "✓" : "—"}</td>
-                <td>{item.includeInRevenue ? "✓" : "—"}</td>
-                <td>
-                  {item.sendPostback ? t("settings.conversionTypes.send") : t("settings.conversionTypes.doNotSend")}
-                </td>
-                {/* #480：Next statuses 列——可查看已配置的有向后继流转。 */}
-                <td className="text-[var(--tc-muted)]">{item.nextStatuses.length > 0 ? nextNames(item) : "—"}</td>
-                <td>{offerCapacityEffect(item.id, [item])}</td>
-                <td>
+                ),
+              },
+              {
+                accessor: "includeInConversions",
+                title: t("settings.conversionTypes.colInConversions"),
+                width: 150,
+                render: (item) => (item.includeInConversions ? "✓" : "—"),
+              },
+              {
+                accessor: "includeInRevenue",
+                title: t("settings.conversionTypes.colInRevenue"),
+                width: 140,
+                render: (item) => (item.includeInRevenue ? "✓" : "—"),
+              },
+              {
+                accessor: "sendPostback",
+                title: t("settings.conversionTypes.colSendPostback"),
+                width: 170,
+                render: (item) =>
+                  item.sendPostback
+                    ? t("settings.conversionTypes.send")
+                    : t("settings.conversionTypes.doNotSend"),
+              },
+              {
+                accessor: "nextStatuses",
+                title: t("settings.conversionTypes.colNextStatuses"),
+                width: 140,
+                // #480：Next statuses 列——可查看已配置的有向后继流转。
+                render: (item) => (
+                  <span className="text-[var(--tc-muted)]">
+                    {item.nextStatuses.length > 0 ? nextNames(item) : "—"}
+                  </span>
+                ),
+              },
+              {
+                accessor: "offerCapacity",
+                title: t("settings.conversionTypes.colOfferCapacity"),
+                render: (item) => offerCapacityEffect(item.id, [item]),
+              },
+              {
+                accessor: "__actions",
+                title: "",
+                width: 60,
+                render: (item) => (
                   <button
                     type="button"
                     className="tc-link"
@@ -145,18 +179,11 @@ export default function ConversionTypes({
                   >
                     {t("settings.conversionTypes.delete")}
                   </button>
-                </td>
-              </tr>
-            ))}
-            {items.length === 0 && (
-              <tr>
-                <td colSpan={8} className="text-center text-[var(--tc-text-muted)]">
-                  {t("settings.conversionTypes.noData")}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+                ),
+              },
+            ] satisfies DataTableColumn<ConversionType>[]
+          }
+        />
       </div>
 
       {editing && (
