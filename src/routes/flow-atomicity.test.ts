@@ -63,7 +63,10 @@ describe("Flow persistence failure boundaries (#195)", () => {
       { weight: 60 },
       { weight: 13 },
     ]);
-    expect(kv.put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").length).toBe(1);
+    expect(kv.put.mock.calls.map(([key]) => key).sort()).toEqual(["flows:1", "livecfg:v1:epoch:1"]);
+    const epochValues = kv.put.mock.calls.filter(([key]) => key === "livecfg:v1:epoch:1").map(([, value]) => value);
+    expect(epochValues).toHaveLength(1);
+    expect(epochValues.every((value) => typeof value === "string" && value.length > 0)).toBe(true);
   });
 
   it("attaches all rows to the returned parent despite different child IDs and deleted high-water IDs", async () => {

@@ -56,7 +56,10 @@ describe("Flow Schema writes are exclusive and atomic", () => {
       direct_url: null,
     });
     expect(DB.raw.prepare("SELECT id FROM flow_schema_rows").all()).toEqual([]);
-    expect(kv.put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").length).toBe(1);
+    expect(kv.put.mock.calls.map(([key]) => key).sort()).toEqual(["flows:1", "livecfg:v1:epoch:1"]);
+    const epochValues = kv.put.mock.calls.filter(([key]) => key === "livecfg:v1:epoch:1").map(([, value]) => value);
+    expect(epochValues).toHaveLength(1);
+    expect(epochValues.every((value) => typeof value === "string" && value.length > 0)).toBe(true);
   });
 
   it("a concurrent row insertion blocks an Action write without changing the parent or KV", async () => {

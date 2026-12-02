@@ -36,12 +36,25 @@ describe("shared Flow attachment API", () => {
     const attached = await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["1", "2"] });
     expect(attached.status).toBe(201);
     expect(await attached.json()).toEqual({ ok: true, attached: 2, skipped: 0 });
-    expect(put.mock.calls.map((callArgs) => callArgs[0]).sort()).toEqual(["flows:1", "flows:2"]);
+    expect(put.mock.calls.map(([key]) => key).sort()).toEqual([
+      "flows:1",
+      "flows:2",
+      "livecfg:v1:epoch:1",
+      "livecfg:v1:epoch:2",
+    ]);
+    const epochByCampaign = new Map(
+      put.mock.calls
+        .filter(([key]) => String(key).startsWith("livecfg:v1:epoch:"))
+        .map(([key, value]) => [String(key).slice("livecfg:v1:epoch:".length), value]),
+    );
+    expect([...epochByCampaign.keys()].sort()).toEqual(["1", "2"]);
+    expect([...epochByCampaign.values()].every((value) => typeof value === "string" && value.length > 0)).toBe(true);
 
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({
       ok: true,
       campaigns: ["1", "2"],
     });
+    put.mockClear();
     expect((await call("PATCH", "/api/admin/flows/10/attach/2", { weight: 25, is_default: 1 })).status).toBe(200);
     expect(
       DB.raw.prepare("SELECT weight,is_default FROM campaign_flows WHERE flow_id=10 AND campaign_id='2'").get(),
@@ -49,9 +62,21 @@ describe("shared Flow attachment API", () => {
       weight: 25,
       is_default: 1,
     });
+    expect(put.mock.calls.map(([key]) => key).sort()).toEqual(["flows:2", "livecfg:v1:epoch:2"]);
+    const patchedEpoch = put.mock.calls.find(([key]) => key === "livecfg:v1:epoch:2")?.[1];
+    const initialCampaign2Epoch = epochByCampaign.get("2");
+    expect(typeof patchedEpoch).toBe("string");
+    expect(patchedEpoch).not.toBe("");
+    expect(patchedEpoch).not.toBe(initialCampaign2Epoch);
 
+    put.mockClear();
     remove.mockClear();
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(200);
+    expect(put.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:epoch:2"]);
+    const detachedEpoch = put.mock.calls[0]?.[1];
+    expect(typeof detachedEpoch).toBe("string");
+    expect(detachedEpoch).not.toBe("");
+    expect(detachedEpoch).not.toBe(patchedEpoch);
     expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v2:current:2"]]);
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({ ok: true, campaigns: ["1"] });
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(404);

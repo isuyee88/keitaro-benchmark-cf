@@ -146,9 +146,7 @@ export default function ConversionTypes({
                 title: t("settings.conversionTypes.colSendPostback"),
                 width: 170,
                 render: (item) =>
-                  item.sendPostback
-                    ? t("settings.conversionTypes.send")
-                    : t("settings.conversionTypes.doNotSend"),
+                  item.sendPostback ? t("settings.conversionTypes.send") : t("settings.conversionTypes.doNotSend"),
               },
               {
                 accessor: "nextStatuses",
@@ -156,9 +154,7 @@ export default function ConversionTypes({
                 width: 140,
                 // #480：Next statuses 列——可查看已配置的有向后继流转。
                 render: (item) => (
-                  <span className="text-[var(--tc-muted)]">
-                    {item.nextStatuses.length > 0 ? nextNames(item) : "—"}
-                  </span>
+                  <span className="text-[var(--tc-muted)]">{item.nextStatuses.length > 0 ? nextNames(item) : "—"}</span>
                 ),
               },
               {
