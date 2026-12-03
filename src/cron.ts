@@ -2,7 +2,7 @@
 // 调度：wrangler.jsonc `triggers.crons`（UTC）。Cron 在整点后触发，汇总「最近 N 个完整小时」，
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
-import { recentCompleteHours, runRollup } from "./lib/rollup";
+import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
@@ -169,7 +169,11 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
   }
   try {
-    const hours = recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS);
+    const failedHours = await failedRollupHours(env.DB, {
+      limit: 6,
+      sinceISO: new Date(nowMs - 7 * 86_400_000).toISOString(),
+    }).catch(() => []);
+    const hours = mergeRollupHours(recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS), failedHours);
     const results = await runRollup(env, hours);
     const failed = results.filter((r) => !r.ok);
     // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。

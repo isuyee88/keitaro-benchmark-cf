@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 // 几何/交互由 e2e 承担；本文件守卫源码关键结构与既有契约，防后续改动误删。
 
 const editor = readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8");
+const rowEditor = readFileSync(fileURLToPath(new URL("../components/RowFieldEditor.tsx", import.meta.url)), "utf8");
 const api = readFileSync(fileURLToPath(new URL("../lib/api.ts", import.meta.url)), "utf8");
 const entities = readFileSync(fileURLToPath(new URL("../lib/entities.ts", import.meta.url)), "utf8");
 const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts", import.meta.url)), "utf8");
@@ -157,16 +158,18 @@ describe("常用宏一键追加（RowsEditor macros）", () => {
   });
   it("RowsEditor 渲染宏条并切到最近聚焦行追加；无行时新建一行", () => {
     expect(editor).toContain("macros?: string[]");
-    expect(editor).toContain("const appendMacro = (token: string) => {");
-    expect(editor).toContain("const target = activeIdx >= 0 && activeIdx < rows.length ? activeIdx : rows.length - 1;");
-    expect(editor).toContain("value: r.value + token");
-    expect(editor).toContain('const first = [{ name: "", value: token }];');
-    expect(editor).toContain("setActiveIdx(0);");
-    expect(editor).toContain('data-testid={`macros-${label.toLowerCase().replace(/\\s+/g, "-")}`}');
-    expect(editor).toContain("aria-label={`Append macro ${token}`}");
+    expect(rowEditor).toContain("const appendMacro = (token: string) => {");
+    expect(rowEditor).toContain(
+      "const target = activeIdx >= 0 && activeIdx < rows.length ? activeIdx : rows.length - 1;",
+    );
+    expect(rowEditor).toContain("value: r.value + token");
+    expect(rowEditor).toContain('const first = [{ name: "", value: token }];');
+    expect(rowEditor).toContain("setActiveIdx(0);");
+    expect(rowEditor).toContain('data-testid={`macros-${label.toLowerCase().replace(/\\s+/g, "-")}`}');
+    expect(rowEditor).toContain("aria-label={`Append macro ${token}`}");
     // blur-before-click 时序：焦点离开整个编辑器才重置目标行（宏条在容器内，点击不丢聚焦行）。
-    expect(editor).toContain("const keepRowFocus = (e: FocusEvent<HTMLDivElement>) => {");
-    expect(editor).toContain("containerRef.current?.contains(e.relatedTarget");
-    expect(editor).toContain("onBlur={keepRowFocus}");
+    expect(rowEditor).toContain("const keepRowFocus = (e: FocusEvent<HTMLDivElement>) => {");
+    expect(rowEditor).toContain("containerRef.current?.contains(e.relatedTarget");
+    expect(rowEditor).toContain("onBlur={keepRowFocus}");
   });
 });

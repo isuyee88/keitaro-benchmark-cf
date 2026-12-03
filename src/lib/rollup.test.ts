@@ -2,7 +2,16 @@
 import { describe, it, expect, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
-import { isHourISO, mapRollupRows, recentCompleteHours, rollupHour, rollupQuery, runRollup } from "./rollup";
+import {
+  failedRollupHours,
+  isHourISO,
+  mapRollupRows,
+  mergeRollupHours,
+  recentCompleteHours,
+  rollupHour,
+  rollupQuery,
+  runRollup,
+} from "./rollup";
 import { CLICK_AE_DATASETS } from "./ae-dataset";
 import { rangeCoverage } from "./stats-range";
 
@@ -241,4 +250,48 @@ it("splits a >10000-group hour and merges repeated tuples before recording succe
   expect(query).toHaveBeenCalledTimes(3);
   expect(query.mock.calls[1][0].params.until).toBe(query.mock.calls[2][0].params.from);
   expect((await db.prepare("SELECT clicks FROM click_stats_hourly WHERE sub_id = '5000'").first()).clicks).toBe(6);
+});
+
+describe("failedRollupHours & mergeRollupHours (#663 C2)", () => {
+  const H1 = "2026-11-04T01:00:00.000Z";
+  const H2 = "2026-11-04T02:00:00.000Z";
+  const H3 = "2026-11-04T03:00:00.000Z";
+  const H4 = "2026-11-04T04:00:00.000Z";
+  const H5 = "2026-11-04T05:00:00.000Z";
+
+  it("queries ok=0 hours sorted ascending, respects sinceISO & limit, and drops recovered hours", async () => {
+    const db = await createTestD1();
+    try {
+      const insertRun = db.prepare(
+        "INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)",
+      );
+      await db.batch([
+        insertRun.bind(H1, 0, 0, "err1", H5),
+        insertRun.bind(H2, 5, 1, null, H5),
+        insertRun.bind(H3, 0, 0, "err3", H5),
+        insertRun.bind(H4, 0, 0, "err4", H5),
+        insertRun.bind("2026-11-04T04:30:00.000Z", 0, 0, "bad-hour", H5),
+      ]);
+
+      expect(await failedRollupHours(db)).toEqual([H1, H3, H4]);
+      expect(await failedRollupHours(db, { sinceISO: H3 })).toEqual([H3, H4]);
+      expect(await failedRollupHours(db, { limit: 2 })).toEqual([H3, H4]);
+      expect(await failedRollupHours(db, { limit: 0 })).toEqual([]);
+
+      // Recovery: re-running H3 succeeds (ok = 1) -> no longer returned
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv([row()]) as any }, H3);
+      expect(await failedRollupHours(db)).toEqual([H1, H4]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("mergeRollupHours deduplicates, sorts ascending, and caps total hours", () => {
+    expect(mergeRollupHours([H4, H5], [H3, H4, H1])).toEqual([H1, H3, H4, H5]);
+    // Cap = 3: preserves recentHours [H4, H5] and takes 1 oldest failed hour [H1]
+    expect(mergeRollupHours([H4, H5], [H1, H2, H3], 3)).toEqual([H1, H4, H5]);
+    // Cap = 2 when recentHours already fills cap: keeps newest recentHours
+    expect(mergeRollupHours([H3, H4, H5], [H1], 2)).toEqual([H4, H5]);
+    expect(mergeRollupHours([H4], [H1], 0)).toEqual([]);
+  });
 });
