@@ -53,7 +53,7 @@ export const app = new Hono<AppEnv>();
 
 // ---------------------------------------------------------------------------
 // #553 管理端安全响应头（P2）：SPA HTML（含 <div id="root"> 的 ASSETS 外壳）加
-// CSP / X-Frame-Options / Referrer-Policy / X-Content-Type-Options。
+// CSP / X-Frame-Options / Referrer-Policy / X-Content-Type-Options / Permissions-Policy（#719 P1 补齐）。
 //
 // 设计取舍：
 //   - 只命中管理端 SPA 外壳（孤立 `<div id="root">` marker），不动落地页/CTA 重定向页
@@ -114,6 +114,13 @@ function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
       if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
       if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
       if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+      // #719 P1：管理端不需要摄像头/麦克风/地理位置/支付等浏览器特权 API，显式拒绝全部。
+      if (!headers.has("Permissions-Policy")) {
+        headers.set(
+          "Permissions-Policy",
+          "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+        );
+      }
     }
     // 必须重建 Response：读取过的 body 不能原样留给调用方（否则二次读取抛
     // "Body has already been read"）；非 SPA HTML 也一并重建以保持语义一致。
@@ -124,6 +131,13 @@ function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
 app.use("*", requestLogger);
 app.use("*", timing());
 app.use("*", createSecurityHeadersMiddleware());
+// #719 P1 结论（已实测否决）：曾尝试在此挂 hono/body-limit 作为全局兜底。该中间件的实现必须
+// 完整读完/等流关闭才放行（见 node_modules/hono body-limit/index.js：逐块读到 done 或超限）。
+// 本仓已有路由（如 progression-rollup-diagnostic.ts 的 parseAttempt）故意不等客户端 EOF、
+// 边读边判、超限立即 reader.cancel()，专门防御「打开连接不关闭」的慢速/恶意客户端占住
+// Worker。全局 body-limit 会卡在它前面等流关闭，实测使该路由的"不等 EOF 拒绝"测试挂死超时
+// （progression-rollup-diagnostic.test.ts）。各路由已各自按自身风险做了合适的 body 处理
+// （branding.ts 512KB 硬检查、本路由增量拒绝），不再引入全局中间件重复且冲突的兜底。
 
 // #147 Host 策略（真实 Host 入口，安全优先）：admin_dashboard 入口 gate / catch_not_found 兜底 /
 // allow_indexing robots / https_only(ssl_redirect)。未命中已登记 tracking 域时完全 passthrough。

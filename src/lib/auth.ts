@@ -65,7 +65,14 @@ export function bearerToken(header: string | undefined): string | null {
   return m ? m[1] : null;
 }
 
-/** 常量时间字符串比较：用于用户名/密码，避免逐字符短路泄露。 */
+/**
+ * 常量时间字符串比较：用于用户名/密码，避免逐字符短路泄露。
+ * #719 P1 结论（已实测否决原计划）：`crypto.subtle.timingSafeEqual` 是 workers-types 声明的
+ * Cloudflare Workers 运行时扩展，但本仓单测跑在 Node 环境（vitest.config.ts：
+ * environment: "node"，直接 import src/app 用 app.request()，非 workerd），Node 的
+ * WebCrypto 未实现该方法——实测会在本地测试中抛 `timingSafeEqual is not a function`
+ * （4 个 auth.test.ts 用例 500）。保留手写实现，避免测试环境与生产运行时行为分裂。
+ */
 export function safeEqual(a: string, b: string): boolean {
   const ea = new TextEncoder().encode(a);
   const eb = new TextEncoder().encode(b);

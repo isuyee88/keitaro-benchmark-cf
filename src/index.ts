@@ -1,5 +1,3 @@
-import { showRoutes } from "hono/dev";
-
 // src/index.ts：Worker 装配入口（把路由 app 导出为 CF Worker 默认 fetch 处理器）。
 // 保持极薄：只做装配，不放业务逻辑。
 import { app } from "./app";
@@ -18,6 +16,7 @@ export { UniqueShard, ClickContextShard, GlobalUniqueShard };
 
 // dev 辅助：wrangler dev 下打印注册路由（仅本地开发可见）。
 // 仅 DEV=true 时打印；生产构建 DEV=false 也属于 boolean，不能只检查类型。
+// #719 P1：动态 import 而非顶层静态导入——避免 hono/dev 调试代码被打包进生产 bundle。
 if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true) {
-  showRoutes(app);
+  void import("hono/dev").then(({ showRoutes }) => showRoutes(app));
 }

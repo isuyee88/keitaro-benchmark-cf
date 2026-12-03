@@ -76,4 +76,75 @@ export default tseslint.config(
       "no-empty": ["error", { allowEmptyCatch: true }],
     },
   },
+  {
+    // #719 P1：体量/复杂度护栏（棘轮机制——规划文档 docs/architecture-governance-and-
+    // stack-unification-plan-2026-12-02.md §四）。
+    //
+    // 现状实测（2026-12-03，probe 配置对 src/web/src/shared 全量跑一遍）：
+    //   文件级 max-lines(>400)：65 处（37 业务文件 + 28 测试文件）
+    //   max-lines-per-function(>80)：369 处
+    //   complexity(>15)：228 处
+    // 规模远超一次性清零的范围，不能直接设 error（会让现有 PR 全部卡死）。先落地为
+    // warn（不阻断 lint/pre-push），建立可见度；下面的 overrides 白名单只豁免下方列出
+    // 的 37 个已超标业务文件本身——新建文件与新函数不受豁免，自动 100% 执行新规则。
+    // 真正的 error 级棘轮（diff-aware：只挡新增/变更的超标行）需要专门的 git-diff 比对
+    // 脚本，不是 ESLint flat config 能单独表达的，留给独立 Issue。
+    // 测试文件（**/*.test.ts）整体排除：巨型 describe/fixture 块是测试风格而非架构债。
+    files: ["src/**/*.ts", "web/src/**/*.{ts,tsx}", "shared/**/*.ts"],
+    ignores: ["**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      "max-lines": ["warn", { max: 400, skipBlankLines: true, skipComments: true }],
+      "max-lines-per-function": ["warn", { max: 80, skipBlankLines: true, skipComments: true }],
+      complexity: ["warn", 15],
+    },
+  },
+  {
+    // 棘轮白名单（只减不增）：以下文件在 2026-12-03 实测已超 max-lines 门槛，整体豁免
+    // 体量/复杂度三规则，直到被拆分进 src/infra 或 web/src/features（#719 Phase 3）。
+    // 拆完一个即从本列表删除对应路径，不得新增条目（新文件/新超标文件必须先拆分）。
+    files: [
+      "src/durable/UniqueShard.ts",
+      "src/lib/capi.ts",
+      "src/lib/conversions.ts",
+      "src/lib/domain-orchestration.ts",
+      "src/lib/entities.ts",
+      "src/lib/flow-drafts.ts",
+      "src/lib/independent-runtime.ts",
+      "src/lib/ip-dbs.ts",
+      "src/lib/landing-delivery-runtime.ts",
+      "src/lib/live-config-cache.ts",
+      "src/lib/progression-capture.ts",
+      "src/lib/progression-rollup-store.ts",
+      "src/lib/reconciliation.ts",
+      "src/lib/report-metrics.ts",
+      "src/lib/report-object.ts",
+      "src/lib/report.ts",
+      "src/lib/runtime-publication.ts",
+      "src/lib/settings.ts",
+      "src/routes/admin.ts",
+      "src/routes/click.ts",
+      "src/routes/postback.ts",
+      "src/routes/report.ts",
+      "web/src/components/AppShell.tsx",
+      "web/src/components/FlowFiltersEditor.tsx",
+      "web/src/components/MantineEntityList.tsx",
+      "web/src/components/ObjectList.tsx",
+      "web/src/lib/entities.ts",
+      "web/src/lib/report-catalog.ts",
+      "web/src/lib/report.ts",
+      "web/src/pages/CreateReport.tsx",
+      "web/src/pages/Dashboard.tsx",
+      "web/src/pages/EntityEditor.tsx",
+      "web/src/pages/Integrations.tsx",
+      "web/src/pages/Trends.tsx",
+      "web/src/pages/maintenance/ImportConversions.tsx",
+      "web/src/pages/maintenance/Logs.tsx",
+      "web/src/pages/settings/GeoDbs.tsx",
+    ],
+    rules: {
+      "max-lines": "off",
+      "max-lines-per-function": "off",
+      complexity: "off",
+    },
+  },
 );
