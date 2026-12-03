@@ -33,11 +33,24 @@ function b64urlDecode(raw: string): Uint8Array | null {
   }
 }
 
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "sign",
-    "verify",
-  ]);
+const MAX_CACHED_KEYS = 4;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function importHmacKey(secret: string): Promise<CryptoKey> {
+  const cached = hmacKeyCache.get(secret);
+  if (cached) return cached;
+  const pending = crypto.subtle
+    .importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"])
+    .catch((err) => {
+      hmacKeyCache.delete(secret);
+      throw err;
+    });
+  if (hmacKeyCache.size >= MAX_CACHED_KEYS) {
+    const oldest = hmacKeyCache.keys().next().value;
+    if (oldest !== undefined) hmacKeyCache.delete(oldest);
+  }
+  hmacKeyCache.set(secret, pending);
+  return pending;
 }
 
 function pruneMap(map: unknown, nowSec: number): Record<string, number> {
