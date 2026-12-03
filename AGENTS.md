@@ -33,7 +33,7 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 
 ## 本地验证、PR 与 Cloudflare 发布（2026-11-14 用户修订）
 
-husky pre-commit 仅运行 lint-staged。冻结模块后显式运行完整 preflight（lint、typecheck、unit、ops 与 Codex 自检），仅对干净确切 HEAD SHA + tree 写入 Git 内部 receipt。pre-push 校验实际待推送 ref，并在本地收据与 common-dir 归档全部 JSON 内容一致时复用完整结果；其他情况运行 lint/typecheck/hermetic ops 快检，不重复主业务全量 unit。提交变化自动失效，两个入口各自的 `--full` 仅强制重跑对应检查。hook 不后台发布 status，推送成功后显式 `--publish`。
+husky pre-commit 仅运行 lint-staged；pre-push 仅运行快速 `npm run lint`（2026-12-03 修订：全量测试不在本地跑）。全量矩阵（lint/typecheck/unit/qa/e2e/cloudflare）由 GitHub Actions `ci.yml` 在 PR/push 时执行。`preflight-push.mjs` / common-dir 收据仍用于 deploy 验收门禁与发布证据，但不是本地测试的主载体；发布门禁校验 PR、收据与产物时仍按既有路径执行。
 
 GitHub Actions 恢复为日常主 CI（2026-12-03 用户修订：仓库已公开、Actions 配额取消，故推翻此前“Actions 已停用”的历史决策）。`.github/workflows/ci.yml` 在 PR / push 到 main 时跑全量测试矩阵——lint、typecheck、unit(vitest)、qa receiver、cloudflare-ops+bundle、e2e(Playwright，CI 用 hermetic `FLOW_LOCAL_FIXTURE=1` workerd+本地 fixture，不使用依赖本机 7897 代理的 preview 模式)、codex 配置自检——并把绿/红写到 PR 状态。**本地不再跑全量 unit/e2e/qa**，只留编辑器式调试与 lint-staged 快检，把本地时间让给代码优化与修复。`preflight-push.mjs` / common-dir 收据仍保留用于 deploy 验收门禁，但不是本地测试的主载体。
 

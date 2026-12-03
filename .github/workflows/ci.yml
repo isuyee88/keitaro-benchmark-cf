@@ -79,9 +79,6 @@ jobs:
     name: e2e (playwright, hermetic workerd+fixture)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # 捕获但非阻塞：dev:local 单进程 webServer 上 shared-flow-journey 的
-    # "Create Flow" 按钮偶发 >12s 不渲染（新 CI 域，旧 CI 未跑 e2e）。其余 5 job 为合并门禁。
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
