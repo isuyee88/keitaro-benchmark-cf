@@ -111,6 +111,25 @@ export async function loadLiveClickConfig(
           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)))))`,
       )
       .bind(campaignId, campaignId),
+    db
+      .prepare(
+        `SELECT id FROM landings WHERE state='active' AND archived_at IS NULL
+         AND id IN (
+           SELECT DISTINCT NULLIF(landing_id,'') FROM flows WHERE id IN ${visibleFlowIds}
+           UNION SELECT DISTINCT NULLIF(landing_id,'') FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds}
+         )`,
+      )
+      .bind(campaignId, campaignId, campaignId, campaignId),
+    db
+      .prepare(
+        `SELECT id FROM offers WHERE status='active' AND archived_at IS NULL
+         AND id IN (
+           SELECT NULLIF(default_offer_id,'') FROM campaigns WHERE id=?
+           UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flows WHERE id IN ${visibleFlowIds}
+           UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds}
+         )`,
+      )
+      .bind(campaignId, campaignId, campaignId, campaignId, campaignId),
   ]);
   if (results.some((result) => !result.success)) throw new Error("Live routing storage unavailable");
   const campaign = results[0].results?.[0];
@@ -194,6 +213,20 @@ export async function loadLiveClickConfig(
     /* Invalid stored privacy settings cannot authorize raw context capture. */
   }
   const source = results[7].results?.[0];
+  // #perf：随 LiveConfig 一次 batch 缓存 paired 候选可用性集合，热路径 0ms 内存过滤，消除每次点击的 D1 batch。
+  const checkedLandingIds = new Set<string>();
+  const checkedOfferIds = new Set<string>();
+  if (campaign.default_offer_id) checkedOfferIds.add(String(campaign.default_offer_id));
+  for (const flow of flows) {
+    if (flow.landingId) checkedLandingIds.add(flow.landingId);
+    if (flow.offerId) checkedOfferIds.add(flow.offerId);
+    for (const row of flow.rows ?? []) {
+      if (row.landingId) checkedLandingIds.add(row.landingId);
+      if (row.offerId) checkedOfferIds.add(row.offerId);
+    }
+  }
+  const activeLandingIds = (results[10]?.results ?? []).map((row) => String(row.id));
+  const activeOfferIds = (results[11]?.results ?? []).map((row) => String(row.id));
   return {
     campaign,
     campaignConfig,
@@ -205,5 +238,11 @@ export async function loadLiveClickConfig(
     },
     sourceAliases:
       source?.status === "active" && !source.archived_at ? storedInboundAliases(source.inbound_parameters) : {},
+    pairedEligibility: {
+      activeLandingIds,
+      activeOfferIds,
+      checkedLandingIds: [...checkedLandingIds],
+      checkedOfferIds: [...checkedOfferIds],
+    },
   };
 }
