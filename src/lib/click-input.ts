@@ -75,8 +75,11 @@ function firstValue(
 function canonicalNames(key: string): string[] {
   if (key === "source") return ["source_id", "source", "utm_source"];
   if (key === "keyword") return ["keyword", "utm_term", "utm_kwd"];
-  if (key === "sub_id_1") return ["sub_id_1", "sub_id", "subid", "s1"];
-  if (/^sub_id_\d+$/.test(key)) return [key, `s${key.slice(7)}`];
+  if (key === "sub_id_1") return ["sub_id_1", "sub_id", "subid", "s1", "subid1", "sub1"];
+  if (/^sub_id_\d+$/.test(key)) {
+    const n = key.slice(7);
+    return [key, `s${n}`, `subid${n}`, `sub${n}`];
+  }
   return [key];
 }
 

@@ -6,7 +6,7 @@ import type { KVNamespace } from "@cloudflare/workers-types";
 import type { D1Database } from "@cloudflare/workers-types";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
 
-const TTL_SECONDS = 300;
+const DEFAULT_TTL_SECONDS = 300;
 
 export interface RuntimeCacheKV {
   get(key: string): Promise<string | null>;
@@ -32,6 +32,7 @@ export async function loadFlowRuntimeVersionCached(
   kv: RuntimeCacheKV | KVNamespace | undefined,
   flowId: string,
   flowVersionId: string,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
 ): Promise<ReturnType<typeof loadFlowRuntimeVersion>> {
   if (kv) {
     const cached = parse<Awaited<ReturnType<typeof loadFlowRuntimeVersion>>>(
@@ -42,7 +43,7 @@ export async function loadFlowRuntimeVersionCached(
   const row = await loadFlowRuntimeVersion(db, flowId, flowVersionId);
   if (row && kv) {
     await kv
-      .put(key("flow", flowId, flowVersionId), JSON.stringify(row), { expirationTtl: TTL_SECONDS })
+      .put(key("flow", flowId, flowVersionId), JSON.stringify(row), { expirationTtl: ttlSeconds })
       .catch(() => {});
   }
   return row;
@@ -54,6 +55,7 @@ export async function loadLandingRuntimeVersionCached(
   kv: RuntimeCacheKV | KVNamespace | undefined,
   landingId: string,
   landingVersionId: string,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
 ): Promise<ReturnType<typeof loadLandingRuntimeVersion>> {
   if (kv) {
     const cached = parse<Awaited<ReturnType<typeof loadLandingRuntimeVersion>>>(
@@ -64,7 +66,7 @@ export async function loadLandingRuntimeVersionCached(
   const row = await loadLandingRuntimeVersion(db, landingId, landingVersionId);
   if (row && kv) {
     await kv
-      .put(key("landing", landingId, landingVersionId), JSON.stringify(row), { expirationTtl: TTL_SECONDS })
+      .put(key("landing", landingId, landingVersionId), JSON.stringify(row), { expirationTtl: ttlSeconds })
       .catch(() => {});
   }
   return row;

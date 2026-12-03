@@ -1,0 +1,22 @@
+name: Setup Workspace
+description: Setup Node.js from .node-version and restore/install node_modules cache (requires actions/checkout first)
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .node-version
+        cache: npm
+
+    - name: Cache node_modules
+      id: nm-cache
+      uses: actions/cache@v4
+      with:
+        path: node_modules
+        key: nm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+    - name: Install dependencies (on cache miss)
+      if: steps.nm-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --no-audit --no-fund --prefer-offline

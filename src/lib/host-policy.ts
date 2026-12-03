@@ -8,6 +8,7 @@
 
 import type { Context } from "hono";
 import type { Env } from "../types";
+import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 
 export interface HostTrackingDomainRow {
   hostname: string;
@@ -144,10 +145,8 @@ export async function loadDomainForHostPolicy(env: Env, host: string): Promise<H
   return row ?? null;
 }
 
-/** Host 策略缓存：命中和未命中都缓存，避免每个 SPA 请求都读 D1（60s TTL）。
- *  清单变更后最多 60s 生效；安全侧默认关（缺省 noindex/无 catch/无 admin 入口）不受延迟影响放大。
+/** Host 策略缓存：命中和未命中都缓存，避免每个 SPA 请求都读 D1（统一读 CLICK_CONFIG_CACHE_TTL）。
  *  域变更路径（create/update/archive/delete/attach/detach）必须调用 invalidateHostPolicyCache 主动失效。 */
-const HOST_POLICY_CACHE_TTL = 60;
 const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
 type HostPolicyCache = {
   get(key: string): Promise<string | null>;
@@ -186,7 +185,7 @@ export async function loadHostPolicyCached(
   const row = await loader(env, host);
   if (cache) {
     try {
-      await cache.put(key, row ? JSON.stringify(row) : "", { expirationTtl: HOST_POLICY_CACHE_TTL });
+      await cache.put(key, row ? JSON.stringify(row) : "", { expirationTtl: liveConfigCacheTtlSeconds(env) });
     } catch {
       /* 缓存写失败不影响本次请求。 */
     }

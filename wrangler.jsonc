@@ -175,6 +175,9 @@
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
       // 缓存引擎 A/B 开关：Preview 默认走 memo-api（A），可单独设 workers-caching 验证 B。
       "CLICK_CACHE_ENGINE": "memo-api",
+      "OUTBOUND_SUBID_MODE": "short",
+      "CLICK_ID_FORMAT": "unified",
+      "CLICK_CONFIG_CACHE_TTL": "3600",
     },
     "d1_databases": [
       {
