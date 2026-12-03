@@ -166,6 +166,34 @@ describe("stats-range", () => {
     expect(out.coverage.complete).toBe(false);
   });
 
+  it("reportTimezone = America/New_York 时按纽约午夜（UTC-5）切分 D1/AE 边界", async () => {
+    const db = await createTestD1();
+    await seed(db, [
+      ["2026-11-04T01:00:00.000Z", "US", 4, 2],
+      ["2026-11-04T04:00:00.000Z", "CA", 2, 1],
+    ]);
+    const q = ae((params) => {
+      // NOW = 2026-11-04T06:00Z -> America/New_York (EST, UTC-5) 01:00 -> 纽约午夜 = 2026-11-04T05:00:00.000Z
+      expect(params.from).toBe("2026-11-04T05:00:00.000Z");
+      expect(params.until).toBe("2026-11-04T06:00:00.000Z");
+      return [{ country: "US", clicks: 3, uniques: 1 }];
+    });
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-04T00:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "America/New_York",
+    );
+    expect(out.source).toBe("d1+ae");
+    expect(out.coverage).toEqual({ hours: 5, rolled: 2, complete: false });
+    expect(out.rows).toEqual([
+      { value: "US", clicks: 7, uniques: 3 },
+      { value: "CA", clicks: 2, uniques: 1 },
+    ]);
+  });
+
   it("非法区间 / 未知维度 → 抛错（路由层 400）", async () => {
     const db = await createTestD1();
     await expect(

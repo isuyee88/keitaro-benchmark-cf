@@ -26,7 +26,7 @@ import {
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { safeEqual } from "../lib/auth";
-import { globalKeyMode, resolveNetworkByPostbackKey } from "../lib/network-postback-key";
+import { globalKeyMode, resolveNetworkByPostbackKey, sha256Hex } from "../lib/network-postback-key";
 
 const ct3 = createCt3();
 
@@ -155,11 +155,18 @@ function normalizeConversionDate(value: unknown): string | null | undefined {
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
 postback.on(["GET", "POST"], "/", async (c) => {
   const env = c.env;
-  // 0) 限流护栏：按来源 IP 分桶，一个来源（或滥用者）打满配额不会挡住其他联盟的正常回传。
+  const requestUrl = new URL(c.req.url);
+  const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
+  const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
+  const auth = headerKey || queryKey;
+
+  // 0) 限流护栏：#666 A4 按「密钥摘要 + 来源 IP」分桶，同 IP 下不同联盟密钥各自独立配额，
+  //    无密钥请求按 `postback:anon:${sourceIp}` 分桶；摘要截断 12 位 hex，避免明文密钥进入日志/键名。
   //    统一 429 信封 + Retry-After（api-plan §4.2）。本地 dev 不连远端限流，逻辑由 mock 层单测。
   const sourceIp =
     c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: `postback:${sourceIp}` });
+  const keyHash = auth ? (await sha256Hex(auth)).slice(0, 12) : "anon";
+  const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: `postback:${keyHash}:${sourceIp}` });
   if (!rl.success) {
     c.header("Retry-After", "60");
     return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
@@ -167,10 +174,6 @@ postback.on(["GET", "POST"], "/", async (c) => {
 
   // 1) 回传密钥鉴权（fail → 401）。#666 A2：优先按 Network 密钥（npk_ 前缀，摘要点查）；
   //    否则回落全局 POSTBACK_KEY，并受 POSTBACK_GLOBAL_KEY_MODE（allow|warn|deny）灰度约束。
-  const requestUrl = new URL(c.req.url);
-  const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
-  const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
-  const auth = headerKey || queryKey;
   if (!auth) return c.json({ ok: false, status: 401 }, 401);
   // ?key= 会让密钥进入联盟侧/代理日志：仍兼容，但每次使用都告警计数，供下线评估。
   if (queryKey) console.warn("[postback] deprecated query key used");

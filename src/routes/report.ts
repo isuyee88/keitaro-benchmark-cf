@@ -666,7 +666,7 @@ report.get("/range", async (c) => {
 
   const historical = Date.parse(until) <= todayStartUtc;
   const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
-  const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [dim, since, until]);
+  const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [dim, since, until, reportTz]);
   const kv = reportCache(c);
 
   if (kv) {
@@ -681,7 +681,7 @@ report.get("/range", async (c) => {
   }
 
   try {
-    const out = await dimensionRange(c.env, dim, since, until, now);
+    const out = await dimensionRange(c.env, dim, since, until, now, reportTz);
     const body = { ok: true, dim, since, until, ...out };
     if (kv) {
       try {
