@@ -56,7 +56,10 @@ describe("Flow Schema writes are exclusive and atomic", () => {
       direct_url: null,
     });
     expect(DB.raw.prepare("SELECT id FROM flow_schema_rows").all()).toEqual([]);
-    expect(kv.put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").length).toBe(1);
+    // #673 根因（2026-12-03 实测定位）：旧断言只排除字面量 "livecfg:v1:version"，但 #445
+    // 定向失效改成写 livecfg:v1:epoch:<campaignId>（见 live-config-cache.ts liveConfigEpochKey），
+    // 真实业务写（flow 实体快照）仍是 1 次，只是失效键名变了——按前缀排除而非按字面量排除。
+    expect(kv.put.mock.calls.filter(([key]) => !String(key).startsWith("livecfg:")).length).toBe(1);
   });
 
   it("a concurrent row insertion blocks an Action write without changing the parent or KV", async () => {

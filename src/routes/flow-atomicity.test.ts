@@ -63,7 +63,9 @@ describe("Flow persistence failure boundaries (#195)", () => {
       { weight: 60 },
       { weight: 13 },
     ]);
-    expect(kv.put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").length).toBe(1);
+    // #673 根因同 flow-schema-contract.test.ts：按前缀排除 livecfg: 失效键，而不是字面量
+    // "livecfg:v1:version"（#445 定向失效改写 livecfg:v1:epoch:<campaignId>）。
+    expect(kv.put.mock.calls.filter(([key]) => !String(key).startsWith("livecfg:")).length).toBe(1);
   });
 
   it("attaches all rows to the returned parent despite different child IDs and deleted high-water IDs", async () => {

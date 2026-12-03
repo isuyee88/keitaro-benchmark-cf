@@ -39,7 +39,12 @@ describe("Campaign binding generations and Flow edit concurrency", () => {
     const next = (await updated.json()) as { row: Record<string, unknown> };
     expect(typeof next.row.binding_generation).toBe("string");
     expect(next.row.binding_generation).not.toBe(generation);
-    const snapshots = put.mock.calls.filter(([key]) => key !== "livecfg:v1:version").map((args) => JSON.parse(args[1]));
+    // #673 根因同 flow-schema-contract.test.ts：按前缀排除全部 livecfg: 失效键（既有字面量
+    // version 键，也有 #445 定向失效的 livecfg:v1:epoch:<campaignId> 原始 UUID 值），
+    // 否则会把非 JSON 的失效令牌一起喂给 JSON.parse。
+    const snapshots = put.mock.calls
+      .filter(([key]) => !String(key).startsWith("livecfg:"))
+      .map((args) => JSON.parse(args[1]));
     expect(snapshots[0].bindingGeneration).toBe(generation);
     expect(snapshots[1].bindingGeneration).toBe(generation);
     expect(snapshots.at(-1).bindingGeneration).toBe(next.row.binding_generation);
