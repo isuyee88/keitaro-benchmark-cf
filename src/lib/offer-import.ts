@@ -40,51 +40,94 @@ function str(v: unknown, max: number): string | null {
   return s.length <= max ? s : null;
 }
 
+function rowVal<T extends Record<string, unknown>>(raw: unknown): T | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as T;
+}
+
+/** 校验 name：返回 trim 后字符串或错误。 */
+function validateName(r: Record<string, unknown>, row: number): string | OfferImportError {
+  const name = str(r.name, OFFER_IMPORT_MAX_NAME);
+  if (name === null) {
+    return { row, name: "", field: "name", message: `name must be a string (max ${OFFER_IMPORT_MAX_NAME})` };
+  }
+  if (name === "") {
+    return { row, name: "", field: "name", message: "name is required" };
+  }
+  return name;
+}
+
+/** 校验 url：返回 trim 后字符串或错误。 */
+function validateUrl(r: Record<string, unknown>, row: number, name: string): string | OfferImportError {
+  const url = str(r.url, OFFER_IMPORT_MAX_URL);
+  if (url === null) {
+    return { row, name, field: "url", message: `url must be a string (max ${OFFER_IMPORT_MAX_URL})` };
+  }
+  if (url === "") {
+    return { row, name, field: "url", message: "url is required" };
+  }
+  if (!validOfferUrl(url)) {
+    return { row, name, field: "url", message: "url must be an absolute HTTP(S) URL with a hostname" };
+  }
+  return url;
+}
+
+/** 校验 status：空 → active；非法 → 错误。 */
+function validateStatus(r: Record<string, unknown>, row: number, name: string): OfferImportStatus | OfferImportError {
+  const rawStatus = r.status == null || r.status === "" ? "active" : str(r.status, 20);
+  if (rawStatus === null || !(OFFER_IMPORT_STATUSES as readonly string[]).includes(rawStatus)) {
+    return { row, name, field: "status", message: "status must be active|paused|archived" };
+  }
+  return rawStatus as OfferImportStatus;
+}
+
+/** 校验 network_id：空 → { ok:true, value:undefined }；非法 → { ok:false, error }。 */
+function validateNetworkId(
+  r: Record<string, unknown>,
+  row: number,
+  name: string,
+): { ok: true; value: string | undefined } | { ok: false; error: OfferImportError } {
+  const networkId = r.network_id == null || r.network_id === "" ? undefined : str(r.network_id, OFFER_IMPORT_MAX_ID);
+  if (networkId === null) {
+    return {
+      ok: false,
+      error: {
+        row,
+        name,
+        field: "network_id",
+        message: `network_id must be a string (max ${OFFER_IMPORT_MAX_ID})`,
+      },
+    };
+  }
+  return { ok: true, value: networkId };
+}
+
 /** 单行校验；返回 record 或首条错误（每行只报一个字段，减少噪音）。 */
 export function validateOfferImportRow(
   raw: unknown,
   row: number,
 ): { rec: OfferImportRecord } | { error: OfferImportError } {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { error: { row, name: "", message: "row must be an object" } };
-  }
-  const r = raw as Record<string, unknown>;
-  const name = str(r.name, OFFER_IMPORT_MAX_NAME);
-  if (name === null) {
-    return { error: { row, name: "", field: "name", message: `name must be a string (max ${OFFER_IMPORT_MAX_NAME})` } };
-  }
-  if (name === "") {
-    return { error: { row, name: "", field: "name", message: "name is required" } };
-  }
-  const url = str(r.url, OFFER_IMPORT_MAX_URL);
-  if (url === null) {
-    return { error: { row, name, field: "url", message: `url must be a string (max ${OFFER_IMPORT_MAX_URL})` } };
-  }
-  if (url === "") {
-    return { error: { row, name, field: "url", message: "url is required" } };
-  }
-  if (!validOfferUrl(url)) {
-    return {
-      error: { row, name, field: "url", message: "url must be an absolute HTTP(S) URL with a hostname" },
-    };
-  }
-  // status：空 → active（与 offerSchema default 一致）。
-  const rawStatus = r.status == null || r.status === "" ? "active" : str(r.status, 20);
-  if (rawStatus === null || !(OFFER_IMPORT_STATUSES as readonly string[]).includes(rawStatus)) {
-    return { error: { row, name, field: "status", message: "status must be active|paused|archived" } };
-  }
-  const networkId = r.network_id == null || r.network_id === "" ? undefined : str(r.network_id, OFFER_IMPORT_MAX_ID);
-  if (networkId === null) {
-    return {
-      error: { row, name, field: "network_id", message: `network_id must be a string (max ${OFFER_IMPORT_MAX_ID})` },
-    };
-  }
+  const r = rowVal<Record<string, unknown>>(raw);
+  if (!r) return { error: { row, name: "", message: "row must be an object" } };
+
+  const maybeName = validateName(r, row);
+  if (typeof maybeName !== "string") return { error: maybeName };
+
+  const maybeUrl = validateUrl(r, row, maybeName);
+  if (typeof maybeUrl !== "string") return { error: maybeUrl };
+
+  const maybeStatus = validateStatus(r, row, maybeName);
+  if (typeof maybeStatus !== "string") return { error: maybeStatus };
+
+  const maybeNetwork = validateNetworkId(r, row, maybeName);
+  if (!maybeNetwork.ok) return { error: maybeNetwork.error };
+
   return {
     rec: {
-      name,
-      url,
-      status: rawStatus as OfferImportStatus,
-      ...(networkId !== undefined ? { networkId } : {}),
+      name: maybeName,
+      url: maybeUrl,
+      status: maybeStatus,
+      ...(maybeNetwork.value !== undefined ? { networkId: maybeNetwork.value } : {}),
     },
   };
 }
