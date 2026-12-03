@@ -18,10 +18,9 @@ import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponseAsync } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
-import { networkOfferOutboundParams, type NetworkOfferParameter } from "../lib/network-offer-parameters";
+import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { rewriteLandingCta } from "../lib/landing-cta";
-import type { OfferLandingMetadata } from "../lib/offer-landing-metadata";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersion } from "../lib/runtime-delivery-versions";
 import {
@@ -41,8 +40,8 @@ import { loadEligiblePairedRows } from "../lib/paired-candidate-eligibility";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
-import { campaignConfigKey, normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
-import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
+import { normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
+import { type FlowConfig } from "../lib/flow-config";
 import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
@@ -53,7 +52,7 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
-import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
+import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
   bindingTtlSeconds,
   visitorIdentity,
@@ -68,9 +67,16 @@ import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filt
 import { newUnifiedClickId } from "../../shared/click-id";
 import { stableNetworkSignals } from "../lib/click-id-signals";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
-import { evaluateFlowFilters } from "../lib/flow-filter-runtime";
 import { requestFilterValues } from "../lib/request-filter-values";
-import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
+import { fetchFlowClickCounts } from "../lib/flow-click-counts";
+import {
+  flowRuntimeUnavailable,
+  loadCampaignConfig,
+  loadCampaignFlows,
+  loadOffer,
+  matchesNormalizedFlow,
+  type OfferRecord,
+} from "../lib/click-legacy-snapshots";
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
@@ -100,104 +106,7 @@ function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
   };
 }
 
-function flowRuntimeUnavailable(flow: FlowConfig): boolean {
-  return (
-    flowModeUnavailable(flow.landingOfferMode) ||
-    ((flow.landingOfferMode === "independent" || flow.flowDeliveryVersion === 2) &&
-      !/^[a-f0-9]{64}$/.test(flow.flowVersionId ?? ""))
-  );
-}
-
-interface OfferRecord extends OfferLandingMetadata {
-  offerId: string;
-  alias: string;
-  url: string;
-  campaignId: string;
-  status?: string; // active | paused | archived；旧缓存缺省视为 active
-  redirectType?: string; // 旧 KV/界外值按 HTTP 302 处理
-  networkOfferParameters?: NetworkOfferParameter[];
-}
-
-// KV 缓存键：全量 offer 配置（alias→{url, offerId, campaignId}）。M2 由 seed 脚本预置。
-function cacheKeyForOffer(offerId: string): string {
-  return `offer:${offerId}`;
-}
-
-async function loadOffer(env: Env, offerId: string): Promise<OfferRecord | null> {
-  const raw = await env.DOMAIN_CONFIG_CACHE.get(cacheKeyForOffer(offerId));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as OfferRecord;
-  } catch {
-    return null;
-  }
-}
-
-/** Campaign 点击配置（状态/默认 source）。未配置/缓存缺失均返回 null，点击照常放行。 */
-async function loadCampaignConfig(env: Env, campaignId: string): Promise<CampaignConfig | null> {
-  if (!campaignId) return null;
-  const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(campaignId));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as CampaignConfig;
-  } catch {
-    return null;
-  }
-}
-
-/** Campaign 下的 flow 快照（F3）。缺失/损坏视为无 flow 配置，回退 token 绑定 offer。
- * #101：旧 KV 快照 isDefault 存 boolean——JSON.parse 直通不经 toFlowConfig，
- * 此处归一化 boolean→三态数字（true→1/false→0/其余原样），决策链按 0/1/2 消费。 */
-async function loadCampaignFlows(env: Env, campaignId: string): Promise<FlowConfig[]> {
-  if (!campaignId) return [];
-  const raw = await env.DOMAIN_CONFIG_CACHE.get(campaignFlowsKey(campaignId));
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((f: Record<string, unknown>) => {
-      // 旧快照 boolean（JSON 直通不经 toFlowConfig）→ 三态数字；其余按数字收敛。
-      const raw = f.isDefault as unknown;
-      const isDefault: FlowConfig["isDefault"] =
-        raw === true
-          ? 1
-          : raw === false
-            ? 0
-            : (((Number(raw) || 0) === 2 ? 2 : Number(raw) === 1 ? 1 : 0) as 0 | 1 | 2);
-      return { ...(f as unknown as FlowConfig), isDefault };
-    });
-  } catch {
-    return [];
-  }
-}
-
 /** Landing HTML 读取迁移至 live-config-cache（缓存 miss 回源 + 热点击命中零 D1）。 */
-
-/** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
-function matchesNormalizedFlow(
-  flow: FlowConfig,
-  input: NormalizedClickInput,
-  unique: boolean,
-  counts: FlowClickCountMap | null,
-): boolean {
-  const parsed = parseFlowFilters(flow.filters);
-  if (!parsed.ok) {
-    console.warn({ event: "flow_filter_unavailable", flowId: flow.flowId, reason: "invalid_configuration" });
-    return false;
-  }
-  const result = evaluateFlowFilters(parsed.config, input, {
-    unique,
-    clickCounts: counts?.get(flow.flowId) ?? (counts ? ZERO_FLOW_CLICKS : undefined),
-  });
-  const unavailable = result.rows.filter((row) => row.state === "unavailable");
-  if (unavailable.length)
-    console.warn({
-      event: "flow_filter_unavailable",
-      flowId: flow.flowId,
-      reasons: unavailable.map((row) => ({ type: row.type, reason: row.reason })),
-    });
-  return result.state === "match";
-}
 
 /** Compatibility adapter for callers with the original seven-dimension test contract. */
 export function flowMatches(
