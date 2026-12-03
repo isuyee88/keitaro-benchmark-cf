@@ -143,6 +143,21 @@ describe("#632/#633 offer capacity counter module", () => {
     prepare.mockRestore();
   });
 
+  it("#632 日滚动释放：当日满额后跨日重新放行并继续计数", async () => {
+    await offer(1);
+    await convert("a", today(1));
+    await convert("b", today(2));
+    expect(await resolved(1)).toBeNull(); // 11-29 当日 2/2 满额
+    // 跨到次日：读取时刻 now=11-30，day_key 仍停 11-29 → day_used 视为 0 → 日滚动后重新放行。
+    const nextDay = Date.parse("2026-11-30T04:00:00.000Z");
+    expect((await resolveCapacityOffer(DB, "1", nextDay))?.offerId).toBe("1");
+    // 次日首笔转化：写入端今天也推进到 11-30 → day_key 前向切换、day_used 重新按当日计数。
+    vi.setSystemTime(new Date(nextDay));
+    await convert("c", "2026-11-30T01:00:00.000Z");
+    expect(await counter(1)).toEqual({ total_used: 3, day_key: "2026-11-30", day_used: 1 });
+    expect((await resolveCapacityOffer(DB, "1", nextDay))?.offerId).toBe("1"); // 1/2 未满
+  });
+
   it("后备分配：A 满额落到可用 B，B 归因归 B；移除后备后受控无候选", async () => {
     await offer(1, { daily: 2, alt: "2" });
     await offer(2, { daily: 5 });
