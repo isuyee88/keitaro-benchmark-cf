@@ -1137,75 +1137,15 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       }
     });
 
-    // #544 (K4)：Offer CSV 批量导入。客户端把 CSV 解析为 JSON 行（≤200/请求）提交；
-    // dry_run=1 只校验不写；幂等键 = name + network_id（同键重复 = skipped，不重复创建）。
-    // 逐行走 createEntityObject 单行管线（与手建同守卫/发布/失效），任一行失败不中断其余。
-    r.post("/import", async (c) => {
-      const body = await readObject(c);
-      if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
-      const rawRows = body.rows;
-      if (!Array.isArray(rawRows) || rawRows.length === 0 || rawRows.length > 200)
-        return c.json({ ok: false, status: 400, error: "rows must be an array of 1..200 objects" }, 400);
-      const dryRun = body.dryRun === true;
-      const scan = (row: unknown): Record<string, unknown> =>
-        row !== null && typeof row === "object" ? (row as Record<string, unknown>) : {};
-      const def = ENTITIES.offers;
-      let valid = 0;
-      const skipped: Array<{ index: number; reason: string }> = [];
-      const failed: Array<{ index: number; reason: string }> = [];
-      let inserted = 0;
-      for (let index = 0; index < rawRows.length; index += 1) {
-        const raw = scan(rawRows[index]);
-        const nameValue = String(raw.name ?? "").trim();
-        const networkValue = raw.network_id == null || raw.network_id === "" ? null : String(raw.network_id).trim();
-        if (!nameValue) {
-          failed.push({ index, reason: "name is required" });
-          continue;
-        }
-        const payload: Record<string, unknown> = {};
-        for (const key of def.fields) {
-          const value = raw[key];
-          if (value !== undefined && value !== null && String(value).trim() !== "") payload[key] = value;
-        }
-        payload.name = nameValue;
-        if (networkValue !== null) payload.network_id = networkValue;
-        const existing = await c.env.DB.prepare(
-          `SELECT id FROM offers WHERE name = ? AND ${networkValue === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
-        )
-          .bind(...(networkValue === null ? [nameValue] : [nameValue, networkValue]))
-          .first();
-        if (existing) {
-          skipped.push({ index, reason: "duplicate (idempotent skip)" });
-          continue;
-        }
-        const parsed = def.schema.safeParse(payload);
-        if (!parsed.success) {
-          failed.push({ index, reason: parsed.error.issues.map((issue) => issue.message).join("; ") });
-          continue;
-        }
-        valid += 1;
-        if (dryRun) continue;
-        try {
-          const response = await createEntityObject(c, "offers", parsed.data as Record<string, unknown>);
-          if (response.status >= 400) {
-            const res = (await response.json().catch(() => ({}))) as { error?: string };
-            failed.push({ index, reason: res.error ?? `import failed (${response.status})` });
-          } else {
-            inserted += 1;
-          }
-        } catch {
-          failed.push({ index, reason: "import failed" });
-        }
-      }
-      return c.json({ ok: true, total: rawRows.length, valid, inserted, skipped, failed, dryRun });
-    });
-
-    // #544 (K4)：Offer CSV 批量导入（update-or-create / upsert）。
-    // 与 /import 的 create-only 互补：幂等键 = name + network_id（同键已存在 → 更新，否则新建）。
-    // 行级校验（名称必填、URL 合法、状态枚举）逐行收集错误，不整体回滚；≤ MAX 行/请求。
+    // #544 (K4)：Offer CSV 批量导入（update-or-create / 单一端点）。
+    // 客户端把 CSV 解析为 JSON 行（≤OFFER_IMPORT_MAX_ROWS/请求）提交；dryRun=1 只校验不写。
+    // 幂等键 = name + network_id（同键已存在 → 更新，否则新建；行内同键重复 → skipped）。
+    // 行级校验（名称必填、URL 合法、状态枚举）逐行收集错误，不整体回滚；≤ 5000 行/请求。
     // 复用 createEntityObject / updateEntityObject（与手建/手改同守卫/发布/失效语义）。
+    // 更新走 PARTIAL：以现有 DB 行为基底做局部更新，仅覆盖 CSV 提供的列（name/url/status/network_id），
+    // 保留未提供列（payout/currency/offer_type/caps/group/notes 等）现值，避免导入更新静默重置为默认值。
     // 鉴权由 app.ts 的 requireAdmin(/api/admin/*) 覆盖，本路由不重复。
-    r.post("/import-upsert", async (c) => {
+    r.post("/import", async (c) => {
       const body = await readObject(c);
       if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
       const rawRows = body.rows;
@@ -1220,6 +1160,21 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const def = ENTITIES.offers;
       const scan = (row: unknown): Record<string, unknown> =>
         row !== null && typeof row === "object" ? (row as Record<string, unknown>) : {};
+      // 以既有 DB 行为基底做局部更新：仅覆盖提供的字段，保留未提供列的现值（FIX A）。
+      const mergeUpdateBody = (
+        existing: Record<string, unknown>,
+        provided: Record<string, unknown>,
+      ): Record<string, unknown> => {
+        const base: Record<string, unknown> = {};
+        for (const field of def.fields) if (field in existing) base[field] = existing[field];
+        return { ...base, ...provided };
+      };
+      const findExisting = async (name: string, network: string | null) =>
+        c.env.DB.prepare(
+          `SELECT * FROM offers WHERE name = ? AND ${network === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
+        )
+          .bind(...(network === null ? [name] : [name, network]))
+          .first<Record<string, unknown>>();
       let valid = 0;
       let inserted = 0;
       let updated = 0;
@@ -1240,21 +1195,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           continue;
         }
         seenKeys.add(key);
-        const payload: Record<string, unknown> = { name: rec.name, url: rec.url, status: rec.status };
-        if (rec.networkId !== undefined) payload.network_id = rec.networkId;
-        const parsedSchema = def.schema.safeParse(payload);
+        const provided: Record<string, unknown> = { name: rec.name, url: rec.url, status: rec.status };
+        if (rec.networkId !== undefined) provided.network_id = rec.networkId;
+        const networkValue = rec.networkId ?? null;
+        const existing = await findExisting(rec.name, networkValue);
+        const parsedSchema = def.schema.safeParse(existing ? mergeUpdateBody(existing, provided) : provided);
         if (!parsedSchema.success) {
           failed.push({ index, reason: parsedSchema.error.issues.map((issue) => issue.message).join("; ") });
           continue;
         }
         valid += 1;
         if (dryRun) continue;
-        const networkValue = rec.networkId ?? null;
-        const existing = await c.env.DB.prepare(
-          `SELECT id FROM offers WHERE name = ? AND ${networkValue === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
-        )
-          .bind(...(networkValue === null ? [rec.name] : [rec.name, networkValue]))
-          .first();
         try {
           const response = existing
             ? await updateEntityObject(c, "offers", String(existing.id), parsedSchema.data as Record<string, unknown>)

@@ -2392,7 +2392,7 @@ describe("#552 Groups 占用计数", () => {
 });
 
 describe("#544 Offer CSV 批量导入（K4）", () => {
-  it("dry-run 只校验不写；提交幂等（name+network 同键跳过）；逐行失败原因", async () => {
+  it("dry-run 只校验不写；update-or-create 幂等；逐行失败原因", async () => {
     const net = (await (await call("POST", "/api/admin/networks", { name: "Net A" })).json()) as any;
     const rows = [
       { name: "Imp 1", url: "https://i1.test/" },
@@ -2402,17 +2402,26 @@ describe("#544 Offer CSV 批量导入（K4）", () => {
     const dry = await call("POST", "/api/admin/offers/import", { rows, dryRun: true });
     expect(dry.status).toBe(200);
     const dryBody = (await dry.json()) as any;
-    expect(dryBody).toMatchObject({ ok: true, valid: 2, inserted: 0, skipped: [], dryRun: true, total: 3 });
+    expect(dryBody).toMatchObject({
+      ok: true,
+      valid: 2,
+      inserted: 0,
+      updated: 0,
+      skipped: [],
+      dryRun: true,
+      total: 3,
+    });
     expect(dryBody.failed[0]).toMatchObject({ index: 2 });
     expect(dryBody.failed[0].reason).toContain("name");
 
     const commit = (await (await call("POST", "/api/admin/offers/import", { rows, dryRun: false })).json()) as any;
     expect(commit.inserted).toBe(2);
+    expect(commit.updated).toBe(0);
     expect(commit.failed.length).toBe(1);
     const list = (await (await call("GET", "/api/admin/offers?q=Imp")).json()) as any;
     expect(list.total).toBe(2);
 
-    // 幂等：重复导入同键行 → skipped，不重复创建。
+    // 幂等：重复导入同键行 → update-or-create（已存在 → update，不重复新建）。
     const again = (await (
       await call("POST", "/api/admin/offers/import", {
         rows: [{ name: "Imp 1", url: "https://i1.test/" }],
@@ -2420,18 +2429,20 @@ describe("#544 Offer CSV 批量导入（K4）", () => {
       })
     ).json()) as any;
     expect(again.inserted).toBe(0);
-    expect(again.skipped).toEqual([{ index: 0, reason: "duplicate (idempotent skip)" }]);
+    expect(again.updated).toBe(1);
+    expect(again.skipped).toEqual([]);
 
     // 参数护栏。
     expect((await call("POST", "/api/admin/offers/import", { rows: [] })).status).toBe(400);
     expect(
-      (await call("POST", "/api/admin/offers/import", { rows: Array.from({ length: 201 }, () => ({})) })).status,
+      (await call("POST", "/api/admin/offers/import", { rows: Array.from({ length: 5001 }, () => ({})) })).status,
     ).toBe(400);
     expect((await call("POST", "/api/admin/landings/import", { rows: [{ name: "x" }] })).status).toBe(404);
   });
 });
 
 describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
+  const IMPORT = "/api/admin/offers/import";
   async function importUp(path: string, rows: unknown[], dryRun = false) {
     const res = await call("POST", path, { rows, dryRun });
     return { status: res.status, body: (await res.json()) as any };
@@ -2456,7 +2467,7 @@ describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
       { name: "", url: "https://bad.test/" }, // 非法 → failed
       { name: "Evil", url: "ftp://x.test/" }, // URL 非法 → failed
     ];
-    const dry = await importUp("/api/admin/offers/import-upsert", rows, true);
+    const dry = await importUp(IMPORT, rows, true);
     expect(dry.status).toBe(200);
     expect(dry.body).toMatchObject({
       ok: true,
@@ -2469,7 +2480,7 @@ describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
     });
     expect(dry.body.failed.length).toBe(2);
 
-    const commit = await importUp("/api/admin/offers/import-upsert", rows, false);
+    const commit = await importUp(IMPORT, rows, false);
     expect(commit.status).toBe(200);
     expect(commit.body).toMatchObject({ ok: true, total: 4, valid: 2, inserted: 1, updated: 1 });
     expect(commit.body.failed.length).toBe(2);
@@ -2483,6 +2494,55 @@ describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
     expect(commit.body.failed.map((f: any) => f.index)).toEqual([2, 3]);
   });
 
+  it("PARTIAL 更新：CSV 未提供的非核心列保留现值（payout/currency/offer_type/cap/notes 不被重置）", async () => {
+    const net = (await (await call("POST", "/api/admin/networks", { name: "Partial Net" })).json()) as any;
+    // 手动建一个带非默认值的 Offer（含独立目标守卫要求的有效 URL）。
+    const pre = (await (
+      await call("POST", "/api/admin/offers", {
+        name: "Partial",
+        url: "https://p.test/",
+        network_id: net.row.id,
+        currency: "EUR",
+        payout: 12.5,
+        offer_type: "redirect",
+        daily_cap: 500,
+        total_cap: 1000,
+        notes: "keep me",
+        group_name: "G1",
+      })
+    ).json()) as any;
+    expect(pre.ok).toBe(true);
+
+    // CSV 行只提供 name/url/status/network_id，不含任何非核心列。
+    const commit = await importUp(
+      IMPORT,
+      [{ name: "Partial", url: "https://p2.test/", network_id: net.row.id, status: "paused" }],
+      false,
+    );
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ ok: true, inserted: 0, updated: 1 });
+    expect(commit.body.failed).toEqual([]);
+
+    const row = await DB.prepare(
+      "SELECT currency,payout,offer_type,daily_cap,total_cap,notes,group_name,status,url FROM offers WHERE name=? AND network_id=? AND archived_at IS NULL",
+    )
+      .bind("Partial", net.row.id)
+      .first();
+    // 未提供的列保留现值，不被重置为默认值。
+    expect(row).toMatchObject({
+      currency: "EUR",
+      payout: 12.5,
+      offer_type: "redirect",
+      daily_cap: 500,
+      total_cap: 1000,
+      notes: "keep me",
+      group_name: "G1",
+    });
+    // 明确提供的列被更新。
+    expect(row.status).toBe("paused");
+    expect(row.url).toBe("https://p2.test/");
+  });
+
   it("行级校验与幂等：status 枚举、行内同 key 重复 skip、非法行不阻塞其余", async () => {
     const rows = [
       { name: "DupKey", url: "https://d.test/" },
@@ -2490,29 +2550,29 @@ describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
       { name: "BadStatus", url: "https://b.test/", status: "bogus" }, // failed
       { name: "Good", url: "https://g.test/", status: "paused" },
     ];
-    const commit = await importUp("/api/admin/offers/import-upsert", rows, false);
+    const commit = await importUp(IMPORT, rows, false);
     expect(commit.status).toBe(200);
     expect(commit.body).toMatchObject({ ok: true, inserted: 2, updated: 0 });
     expect(commit.body.skipped).toEqual([{ index: 1, reason: "duplicate within file (skip)" }]);
     expect(commit.body.failed[0].index).toBe(2);
     expect(commit.body.failed[0].reason).toContain("active|paused|archived");
     // 再次导入同批：全部已存在 → update，不再重复新建。
-    const again = await importUp("/api/admin/offers/import-upsert", rows, false);
+    const again = await importUp(IMPORT, rows, false);
     expect(again.body).toMatchObject({ ok: true, inserted: 0, updated: 2 });
   });
 
   it("参数护栏与权限：空数组 / 超上限 400；非 offers 路径 404；未鉴权 401", async () => {
-    expect((await call("POST", "/api/admin/offers/import-upsert", { rows: [] })).status).toBe(400);
+    expect((await call("POST", IMPORT, { rows: [] })).status).toBe(400);
     expect(
       (
-        await call("POST", "/api/admin/offers/import-upsert", {
+        await call("POST", IMPORT, {
           rows: Array.from({ length: 5001 }, () => ({ name: "x", url: "https://x.test/" })),
         })
       ).status,
     ).toBe(400);
-    expect((await call("POST", "/api/admin/landings/import-upsert", { rows: [{ name: "x" }] })).status).toBe(404);
+    expect((await call("POST", "/api/admin/landings/import", { rows: [{ name: "x" }] })).status).toBe(404);
     const anon = await app.request(
-      "/api/admin/offers/import-upsert",
+      IMPORT,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
