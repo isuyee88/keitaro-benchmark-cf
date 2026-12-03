@@ -505,6 +505,12 @@ export async function executeClick(
     entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
       ? entryCampaignCfg.bindVisitors
       : undefined;
+  // 是否启用任何浏览器访问者绑定模式（s/sl/slo）。绑定即需 await 真实判重并 fail-closed（DO 失败→500），
+  // 与 bindingEnabled 同口径，但区别于 entryBindVisitors（后者仅指携带绑键的 sl/slo，用于拼 isUnique 实参）。
+  const entryUsesVisitorBinding =
+    entryCampaignCfg?.bindVisitors === "s" ||
+    entryCampaignCfg?.bindVisitors === "sl" ||
+    entryCampaignCfg?.bindVisitors === "slo";
   const entryTtlMs =
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
   const entryColo = (input.cf as Record<string, unknown> | undefined)?.colo;
@@ -523,7 +529,11 @@ export async function executeClick(
   // 本地 UNIQUE_DO 判定可整体打包进 waitUntil 后台执行，302 主路径用乐观 unique=true（新访客）
   // 直接返回，不再 await 判重 RPC。语义红线：任何需要真实唯一性才能路由的场景都必须 await（排除在此）。
   const canDeferLocalUnique =
-    !options.dryRun && !options.onDecision && !entryUsesUniquenessFilter && !entryBindVisitors && !entryHasTransferFlow;
+    !options.dryRun &&
+    !options.onDecision &&
+    !entryUsesUniquenessFilter &&
+    !entryUsesVisitorBinding &&
+    !entryHasTransferFlow;
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
