@@ -68,7 +68,7 @@
 新增后端 Offer upsert 导入端点：`src/routes/admin.test.ts` 83 通过 + `src/lib/offer-import.test.ts` 8 通过 + 既有 offer/转化导入 144 通过 + `tsc --noEmit` 0 错误。
 
 ## Commit
-`97ac665f`（提交于分支 `module/w-e-parity`）。
+`696fe4e4`（代码实现提交；本报告修订随后的 docs commit）。分支 `module/w-e-parity`。
 
 ## Concerns
 1. **双导入端点并存**：为避免破坏既有 `/import`（create-only、skip）测试，新增 `/import-upsert`。功能重叠，lead 可评估后续是否将 `/import` 收敛到 upsert 或保留（/import 无更新、/import-upsert 全量）。
