@@ -66,6 +66,7 @@ import {
 import { sortWorkbenchIds, workbenchMetricSort } from "../lib/entity-metric-sort";
 import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWindow } from "../lib/report-object";
 import { generateNetworkPostbackKey } from "../lib/network-postback-key";
+import { validateOfferImportRow, OFFER_IMPORT_MAX_ROWS } from "../lib/offer-import";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -242,6 +243,233 @@ async function createEntityObject(
   // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
   if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
   return c.json({ ok: true, row: serialized }, 201);
+}
+
+/**
+ * 单行更新管线（守卫+激活+发布+主动失效），语义与 PUT /api/admin/:name/:id 完全一致。
+ * 从 PUT 路由内联逻辑提取，供导入等内部批量写复用；status >= 400 表示该对象失败。
+ */
+async function updateEntityObject(
+  c: Context<{ Bindings: Env }>,
+  name: EntityName,
+  id: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  if (name === "flows") return writeFlow(c, body, id);
+  const def: EntityDef = ENTITIES[name];
+  const parsed = def.schema.safeParse(body);
+  if (!parsed.success) return validationError(c, parsed.error.issues);
+  if (
+    name === "landings" &&
+    parsed.data.type === "redirect" &&
+    [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
+      (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
+    )
+  )
+    return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
+
+  // #22：Group 改名与对象引用级联放在同一 batch（事务），避免改名成功、引用悬空。
+  if (name === "groups") {
+    const prev = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
+      .bind(id)
+      .first<{ name: string }>();
+    if (!prev) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    const q = updateEntity(def, id, parsed.data);
+    const nextName = String(parsed.data.name);
+    const stmts = [c.env.DB.prepare(q.sql).bind(...q.params)];
+    if (nextName !== prev.name) {
+      for (const t of GROUP_REF_TABLES) {
+        stmts.push(c.env.DB.prepare(`UPDATE ${t} SET group_name = ? WHERE group_name = ?`).bind(nextName, prev.name));
+      }
+    }
+    let results;
+    try {
+      results = await c.env.DB.batch(stmts);
+    } catch (e) {
+      if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+      throw e;
+    }
+    if (Number(results[0]?.meta?.changes ?? 0) === 0) {
+      return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
+    const g = getEntityById(def, id);
+    const row = await c.env.DB.prepare(g.sql)
+      .bind(...g.params)
+      .first();
+    return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
+  }
+  const baseQuery = updateEntity(def, id, parsed.data);
+  const before =
+    name === "campaigns"
+      ? await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
+          .bind(id)
+          .first<Record<string, unknown>>()
+      : null;
+  // #147 主动失效：域更新/改名需旧 hostname（改名场景旧键与新键都删）。
+  let domainOldHost: string | null = null;
+  if (name === "domains") {
+    try {
+      const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=? AND archived_at IS NULL")
+        .bind(id)
+        .first<{ hostname: string }>();
+      domainOldHost = drow?.hostname ?? null;
+    } catch {
+      domainOldHost = null;
+    }
+  }
+  if (name === "campaigns" && !before) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  const invalidLandingContent =
+    name === "landings" &&
+    independentLandingShapeError(parsed.data.type, parsed.data.html, parsed.data.url, parsed.data.redirect_type);
+  if (invalidLandingContent && parsed.data.state === "active") {
+    const dependent = await c.env.DB.prepare(`${independentLandingReferences} LIMIT 1`).bind(id).first();
+    if (dependent) {
+      const error = independentLandingShapeError(
+        parsed.data.type,
+        parsed.data.html,
+        parsed.data.url,
+        parsed.data.redirect_type,
+      );
+      if (error) return c.json({ ok: false, status: 400, error }, 400);
+    }
+  }
+  const routingChanged =
+    before &&
+    ["state", "default_offer_id", "flow_rotation", "bind_visitors", "domain_id"].some(
+      (key) => (before[key] ?? null) !== (parsed.data[key] ?? null),
+    );
+  const activation =
+    name === "campaigns" && parsed.data.state === "active" && routingChanged
+      ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id, undefined, c.env.TRACKER_ORIGIN, c.env)
+      : null;
+  if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
+  const independentTarget =
+    name === "domains" || (name === "offers" && parsed.data.status === "active")
+      ? await prepareIndependentTargetEdit(c.env.DB, name, id, parsed.data, c.req.url, c.env.TRACKER_ORIGIN)
+      : null;
+  if (independentTarget && "error" in independentTarget)
+    return c.json({ ok: false, status: 400, error: independentTarget.error }, 400);
+  const landingDomainGuard =
+    name === "domains"
+      ? await prepareDeliveryDomainEdit(c.env.DB, id, parsed.data, {
+          requestUrl: c.req.url,
+          trackerOrigin: c.env.TRACKER_ORIGIN,
+          LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+        })
+      : null;
+  if (landingDomainGuard && "error" in landingDomainGuard)
+    return c.json({ ok: false, status: 400, error: landingDomainGuard.error }, 400);
+  const guardedTarget =
+    (name === "offers" && parsed.data.status !== "active") || (name === "landings" && parsed.data.state !== "active");
+  const directlyGuardedQuery = guardedTarget
+    ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
+    : baseQuery;
+  const lifecycleQuery =
+    name === "offers" && guardedTarget
+      ? guardIndependentOfferLifecycle(directlyGuardedQuery, id)
+      : directlyGuardedQuery;
+  const contentQuery = invalidLandingContent
+    ? {
+        sql: `${lifecycleQuery.sql} AND NOT EXISTS (${independentLandingReferences})`,
+        params: [...lifecycleQuery.params, id],
+      }
+    : lifecycleQuery;
+  const preparedLanding =
+    name === "landings" && parsed.data.state === "active"
+      ? await prepareLandingRuntimeUpdate(c.env.DB, id, parsed.data, {
+          requestUrl: c.req.url,
+          trackerOrigin: c.env.TRACKER_ORIGIN,
+          LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
+        })
+      : null;
+  const runtimeQuery = preparedLanding
+    ? {
+        sql: `${contentQuery.sql} AND ${preparedLanding.sql}`,
+        params: [...contentQuery.params, ...preparedLanding.params],
+      }
+    : contentQuery;
+  const domainQuery = landingDomainGuard
+    ? {
+        sql: `${runtimeQuery.sql} AND ${landingDomainGuard.sql}`,
+        params: [...runtimeQuery.params, ...landingDomainGuard.params],
+      }
+    : runtimeQuery;
+  const targetQuery = independentTarget ? independentTarget.guard(domainQuery) : domainQuery;
+  const activatedQuery = activation ? activation.guard(targetQuery) : targetQuery;
+  const q = before
+    ? {
+        sql: `${activatedQuery.sql} AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ?`,
+        params: [
+          ...activatedQuery.params,
+          before.state,
+          before.default_offer_id,
+          before.flow_rotation,
+          before.bind_visitors,
+          before.domain_id,
+        ],
+      }
+    : activatedQuery;
+  let changes: number;
+  try {
+    const result = await c.env.DB.prepare(q.sql)
+      .bind(...q.params)
+      .run();
+    changes = Number(result.meta?.changes ?? 0);
+  } catch (e) {
+    if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
+    throw e;
+  }
+  if (!changes) {
+    if (independentTarget) {
+      const existing = await c.env.DB.prepare(`SELECT id FROM ${def.table} WHERE id=? AND archived_at IS NULL`)
+        .bind(id)
+        .first();
+      return existing
+        ? c.json(
+            {
+              ok: false,
+              status: 409,
+              error: "Offer URL, Campaign domain or dependent independent Flow changed; reload before saving",
+            },
+            409,
+          )
+        : c.json({ ok: false, status: 404, error: "not found" }, 404);
+    }
+    if (preparedLanding)
+      return c.json({ ok: false, status: 409, error: "Landing or dependent Flow changed; reload before saving" }, 409);
+    if (invalidLandingContent) {
+      const conflict = await targetLifecycleConflict(c, "landings", id);
+      if (conflict) return conflict;
+    }
+    if (before)
+      return c.json({ ok: false, status: 409, error: "Campaign or targets changed; reload before saving" }, 409);
+    if (guardedTarget) {
+      const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
+      if (conflict) return conflict;
+      if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
+        return c.json(
+          { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
+          409,
+        );
+    }
+    return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  }
+  const g = getEntityById(def, id);
+  const row = await c.env.DB.prepare(g.sql)
+    .bind(...g.params)
+    .first();
+  const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
+  await syncOfferCache(c, name, serialized);
+  // #379 P1 版本化主动失效：路由相关实体更新后 bump 全局版本（flow 走 writeFlow 早退，内已 bump）。
+  if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
+    await invalidateConfigForEntity(c.env, name, id);
+  // #147 主动失效：域更新后清旧键（改名）+新键；写库成功后才执行，失败不回滚。
+  if (name === "domains" && serialized?.hostname) {
+    const next = String(serialized.hostname);
+    await invalidateHostPolicyCache(c.env, next);
+    if (domainOldHost && domainOldHost !== next) await invalidateHostPolicyCache(c.env, domainOldHost);
+  }
+  return c.json({ ok: true, row: serialized });
 }
 
 /**
@@ -971,6 +1199,83 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       }
       return c.json({ ok: true, total: rawRows.length, valid, inserted, skipped, failed, dryRun });
     });
+
+    // #544 (K4)：Offer CSV 批量导入（update-or-create / upsert）。
+    // 与 /import 的 create-only 互补：幂等键 = name + network_id（同键已存在 → 更新，否则新建）。
+    // 行级校验（名称必填、URL 合法、状态枚举）逐行收集错误，不整体回滚；≤ MAX 行/请求。
+    // 复用 createEntityObject / updateEntityObject（与手建/手改同守卫/发布/失效语义）。
+    // 鉴权由 app.ts 的 requireAdmin(/api/admin/*) 覆盖，本路由不重复。
+    r.post("/import-upsert", async (c) => {
+      const body = await readObject(c);
+      if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+      const rawRows = body.rows;
+      if (!Array.isArray(rawRows) || rawRows.length === 0)
+        return c.json({ ok: false, status: 400, error: "rows must be a non-empty array" }, 400);
+      if (rawRows.length > OFFER_IMPORT_MAX_ROWS)
+        return c.json(
+          { ok: false, status: 400, error: `too many rows, max ${OFFER_IMPORT_MAX_ROWS} per request` },
+          400,
+        );
+      const dryRun = body.dryRun === true;
+      const def = ENTITIES.offers;
+      const scan = (row: unknown): Record<string, unknown> =>
+        row !== null && typeof row === "object" ? (row as Record<string, unknown>) : {};
+      let valid = 0;
+      let inserted = 0;
+      let updated = 0;
+      const skipped: Array<{ index: number; reason: string }> = [];
+      const failed: Array<{ index: number; reason: string }> = [];
+      const seenKeys = new Set<string>();
+      for (let index = 0; index < rawRows.length; index += 1) {
+        const raw = scan(rawRows[index]);
+        const parsed = validateOfferImportRow(raw, index + 1);
+        if ("error" in parsed) {
+          failed.push({ index, reason: parsed.error.message });
+          continue;
+        }
+        const { rec } = parsed;
+        const key = `${rec.name}\u0000${rec.networkId ?? ""}`;
+        if (seenKeys.has(key)) {
+          skipped.push({ index, reason: "duplicate within file (skip)" });
+          continue;
+        }
+        seenKeys.add(key);
+        const payload: Record<string, unknown> = { name: rec.name, url: rec.url, status: rec.status };
+        if (rec.networkId !== undefined) payload.network_id = rec.networkId;
+        const parsedSchema = def.schema.safeParse(payload);
+        if (!parsedSchema.success) {
+          failed.push({ index, reason: parsedSchema.error.issues.map((issue) => issue.message).join("; ") });
+          continue;
+        }
+        valid += 1;
+        if (dryRun) continue;
+        const networkValue = rec.networkId ?? null;
+        const existing = await c.env.DB.prepare(
+          `SELECT id FROM offers WHERE name = ? AND ${networkValue === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
+        )
+          .bind(...(networkValue === null ? [rec.name] : [rec.name, networkValue]))
+          .first();
+        try {
+          const response = existing
+            ? await updateEntityObject(c, "offers", String(existing.id), parsedSchema.data as Record<string, unknown>)
+            : await createEntityObject(c, "offers", parsedSchema.data as Record<string, unknown>);
+          if (response.status >= 400) {
+            const res = (await response.json().catch(() => ({}))) as { error?: string };
+            failed.push({
+              index,
+              reason: res.error ?? `${existing ? "update" : "create"} failed (${response.status})`,
+            });
+          } else if (existing) {
+            updated += 1;
+          } else {
+            inserted += 1;
+          }
+        } catch {
+          failed.push({ index, reason: `${existing ? "update" : "create"} failed` });
+        }
+      }
+      return c.json({ ok: true, total: rawRows.length, valid, inserted, updated, skipped, failed, dryRun });
+    });
   }
 
   // F7 #20：Landing ZIP 上传。内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
@@ -1321,224 +1626,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   r.put("/:id", async (c) => {
     const body = await readObject(c);
     if (!body) return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
-    if (name === "flows") return writeFlow(c, body, c.req.param("id"));
-    const parsed = def.schema.safeParse(body);
-    if (!parsed.success) return validationError(c, parsed.error.issues);
-    if (
-      name === "landings" &&
-      parsed.data.type === "redirect" &&
-      [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])].some(
-        (origin) => !isLandingRedirectTemplate(String(parsed.data.url), origin),
-      )
-    )
-      return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
-
-    const id = c.req.param("id");
-    // #22：Group 改名与对象引用级联放在同一 batch（事务），避免改名成功、引用悬空。
-    if (name === "groups") {
-      const prev = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
-        .bind(id)
-        .first<{ name: string }>();
-      if (!prev) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      const q = updateEntity(def, id, parsed.data);
-      const nextName = String(parsed.data.name);
-      const stmts = [c.env.DB.prepare(q.sql).bind(...q.params)];
-      if (nextName !== prev.name) {
-        for (const t of GROUP_REF_TABLES) {
-          stmts.push(c.env.DB.prepare(`UPDATE ${t} SET group_name = ? WHERE group_name = ?`).bind(nextName, prev.name));
-        }
-      }
-      let results;
-      try {
-        results = await c.env.DB.batch(stmts);
-      } catch (e) {
-        if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
-        throw e;
-      }
-      if (Number(results[0]?.meta?.changes ?? 0) === 0) {
-        return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      }
-      const g = getEntityById(def, id);
-      const row = await c.env.DB.prepare(g.sql)
-        .bind(...g.params)
-        .first();
-      return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
-    }
-    const baseQuery = updateEntity(def, id, parsed.data);
-    const before =
-      name === "campaigns"
-        ? await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
-            .bind(id)
-            .first<Record<string, unknown>>()
-        : null;
-    // #147 主动失效：域更新/改名需旧 hostname（改名场景旧键与新键都删）。
-    let domainOldHost: string | null = null;
-    if (name === "domains") {
-      try {
-        const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=? AND archived_at IS NULL")
-          .bind(id)
-          .first<{ hostname: string }>();
-        domainOldHost = drow?.hostname ?? null;
-      } catch {
-        domainOldHost = null;
-      }
-    }
-    if (name === "campaigns" && !before) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    const invalidLandingContent =
-      name === "landings" &&
-      independentLandingShapeError(parsed.data.type, parsed.data.html, parsed.data.url, parsed.data.redirect_type);
-    if (invalidLandingContent && parsed.data.state === "active") {
-      const dependent = await c.env.DB.prepare(`${independentLandingReferences} LIMIT 1`).bind(id).first();
-      if (dependent) {
-        const error = independentLandingShapeError(
-          parsed.data.type,
-          parsed.data.html,
-          parsed.data.url,
-          parsed.data.redirect_type,
-        );
-        if (error) return c.json({ ok: false, status: 400, error }, 400);
-      }
-    }
-    const routingChanged =
-      before &&
-      ["state", "default_offer_id", "flow_rotation", "bind_visitors", "domain_id"].some(
-        (key) => (before[key] ?? null) !== (parsed.data[key] ?? null),
-      );
-    const activation =
-      name === "campaigns" && parsed.data.state === "active" && routingChanged
-        ? await prepareCampaignActivation(c.env.DB, parsed.data, c.req.url, id, undefined, c.env.TRACKER_ORIGIN, c.env)
-        : null;
-    if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
-    const independentTarget =
-      name === "domains" || (name === "offers" && parsed.data.status === "active")
-        ? await prepareIndependentTargetEdit(c.env.DB, name, id, parsed.data, c.req.url, c.env.TRACKER_ORIGIN)
-        : null;
-    if (independentTarget && "error" in independentTarget)
-      return c.json({ ok: false, status: 400, error: independentTarget.error }, 400);
-    const landingDomainGuard =
-      name === "domains"
-        ? await prepareDeliveryDomainEdit(c.env.DB, id, parsed.data, {
-            requestUrl: c.req.url,
-            trackerOrigin: c.env.TRACKER_ORIGIN,
-            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
-          })
-        : null;
-    if (landingDomainGuard && "error" in landingDomainGuard)
-      return c.json({ ok: false, status: 400, error: landingDomainGuard.error }, 400);
-    const guardedTarget =
-      (name === "offers" && parsed.data.status !== "active") || (name === "landings" && parsed.data.state !== "active");
-    const directlyGuardedQuery = guardedTarget
-      ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
-      : baseQuery;
-    const lifecycleQuery =
-      name === "offers" && guardedTarget
-        ? guardIndependentOfferLifecycle(directlyGuardedQuery, id)
-        : directlyGuardedQuery;
-    const contentQuery = invalidLandingContent
-      ? {
-          sql: `${lifecycleQuery.sql} AND NOT EXISTS (${independentLandingReferences})`,
-          params: [...lifecycleQuery.params, id],
-        }
-      : lifecycleQuery;
-    const preparedLanding =
-      name === "landings" && parsed.data.state === "active"
-        ? await prepareLandingRuntimeUpdate(c.env.DB, id, parsed.data, {
-            requestUrl: c.req.url,
-            trackerOrigin: c.env.TRACKER_ORIGIN,
-            LANDING_DELIVERY_PUBLISHER: c.env.LANDING_DELIVERY_PUBLISHER,
-          })
-        : null;
-    const runtimeQuery = preparedLanding
-      ? {
-          sql: `${contentQuery.sql} AND ${preparedLanding.sql}`,
-          params: [...contentQuery.params, ...preparedLanding.params],
-        }
-      : contentQuery;
-    const domainQuery = landingDomainGuard
-      ? {
-          sql: `${runtimeQuery.sql} AND ${landingDomainGuard.sql}`,
-          params: [...runtimeQuery.params, ...landingDomainGuard.params],
-        }
-      : runtimeQuery;
-    const targetQuery = independentTarget ? independentTarget.guard(domainQuery) : domainQuery;
-    const activatedQuery = activation ? activation.guard(targetQuery) : targetQuery;
-    const q = before
-      ? {
-          sql: `${activatedQuery.sql} AND state IS ? AND default_offer_id IS ? AND flow_rotation IS ? AND bind_visitors IS ? AND domain_id IS ?`,
-          params: [
-            ...activatedQuery.params,
-            before.state,
-            before.default_offer_id,
-            before.flow_rotation,
-            before.bind_visitors,
-            before.domain_id,
-          ],
-        }
-      : activatedQuery;
-    let changes: number;
-    try {
-      const result = await c.env.DB.prepare(q.sql)
-        .bind(...q.params)
-        .run();
-      changes = Number(result.meta?.changes ?? 0);
-    } catch (e) {
-      if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
-      throw e;
-    }
-    if (!changes) {
-      if (independentTarget) {
-        const existing = await c.env.DB.prepare(`SELECT id FROM ${def.table} WHERE id=? AND archived_at IS NULL`)
-          .bind(id)
-          .first();
-        return existing
-          ? c.json(
-              {
-                ok: false,
-                status: 409,
-                error: "Offer URL, Campaign domain or dependent independent Flow changed; reload before saving",
-              },
-              409,
-            )
-          : c.json({ ok: false, status: 404, error: "not found" }, 404);
-      }
-      if (preparedLanding)
-        return c.json(
-          { ok: false, status: 409, error: "Landing or dependent Flow changed; reload before saving" },
-          409,
-        );
-      if (invalidLandingContent) {
-        const conflict = await targetLifecycleConflict(c, "landings", id);
-        if (conflict) return conflict;
-      }
-      if (before)
-        return c.json({ ok: false, status: 409, error: "Campaign or targets changed; reload before saving" }, 409);
-      if (guardedTarget) {
-        const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
-        if (conflict) return conflict;
-        if (name === "offers" && (await independentOfferIsReferenced(c.env.DB, id)))
-          return c.json(
-            { ok: false, status: 409, error: "Offer is required by an active independent Flow capacity alternative" },
-            409,
-          );
-      }
-      return c.json({ ok: false, status: 404, error: "not found" }, 404);
-    }
-    const g = getEntityById(def, id);
-    const row = await c.env.DB.prepare(g.sql)
-      .bind(...g.params)
-      .first();
-    const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
-    await syncOfferCache(c, name, serialized);
-    // #379 P1 版本化主动失效：路由相关实体更新后 bump 全局版本（flow 走 writeFlow 早退，内已 bump）。
-    if (name === "campaigns" || name === "offers" || name === "landings" || name === "networks")
-      await invalidateConfigForEntity(c.env, name, id);
-    // #147 主动失效：域更新后清旧键（改名）+新键；写库成功后才执行，失败不回滚。
-    if (name === "domains" && serialized?.hostname) {
-      const next = String(serialized.hostname);
-      await invalidateHostPolicyCache(c.env, next);
-      if (domainOldHost && domainOldHost !== next) await invalidateHostPolicyCache(c.env, domainOldHost);
-    }
-    return c.json({ ok: true, row: serialized });
+    return updateEntityObject(c, name, c.req.param("id"), body);
   });
   r.delete("/:id", async (c) => {
     return archiveEntityObject(c, name, c.req.param("id"));

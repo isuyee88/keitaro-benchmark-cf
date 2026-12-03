@@ -2430,3 +2430,96 @@ describe("#544 Offer CSV 批量导入（K4）", () => {
     expect((await call("POST", "/api/admin/landings/import", { rows: [{ name: "x" }] })).status).toBe(404);
   });
 });
+
+describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
+  async function importUp(path: string, rows: unknown[], dryRun = false) {
+    const res = await call("POST", path, { rows, dryRun });
+    return { status: res.status, body: (await res.json()) as any };
+  }
+  async function offerByName(name: string) {
+    return DB.prepare("SELECT id,url,status,network_id FROM offers WHERE name=? AND archived_at IS NULL")
+      .bind(name)
+      .first();
+  }
+
+  it("update-or-create：新建 + 更新同 key 行；dry-run 只校验不写", async () => {
+    const net = (await (await call("POST", "/api/admin/networks", { name: "Upsert Net" })).json()) as any;
+    // 先手动建一个已存在的 Offer，验证同名同 network 走更新路径。
+    const pre = (await (
+      await call("POST", "/api/admin/offers", { name: "Exist", url: "https://old.test/", network_id: net.row.id })
+    ).json()) as any;
+    expect(pre.status ? pre.status : undefined).toBeUndefined(); // ok:true row
+
+    const rows = [
+      { name: "Exist", url: "https://new.test/", network_id: net.row.id }, // 已存在 → update
+      { name: "Brand New", url: "https://b.test/" }, // 不存在 → create
+      { name: "", url: "https://bad.test/" }, // 非法 → failed
+      { name: "Evil", url: "ftp://x.test/" }, // URL 非法 → failed
+    ];
+    const dry = await importUp("/api/admin/offers/import-upsert", rows, true);
+    expect(dry.status).toBe(200);
+    expect(dry.body).toMatchObject({
+      ok: true,
+      total: 4,
+      valid: 2,
+      inserted: 0,
+      updated: 0,
+      skipped: [],
+      dryRun: true,
+    });
+    expect(dry.body.failed.length).toBe(2);
+
+    const commit = await importUp("/api/admin/offers/import-upsert", rows, false);
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ ok: true, total: 4, valid: 2, inserted: 1, updated: 1 });
+    expect(commit.body.failed.length).toBe(2);
+
+    // 已存在 Offer 更新生效（url 被替换，名字保持同一行）。
+    const existing = await offerByName("Exist");
+    expect(existing.url).toBe("https://new.test/");
+    // 新 Offer 已创建。
+    expect(await offerByName("Brand New")).toMatchObject({ status: "active" });
+    // 失败行的原因回执。
+    expect(commit.body.failed.map((f: any) => f.index)).toEqual([2, 3]);
+  });
+
+  it("行级校验与幂等：status 枚举、行内同 key 重复 skip、非法行不阻塞其余", async () => {
+    const rows = [
+      { name: "DupKey", url: "https://d.test/" },
+      { name: "DupKey", url: "https://d2.test/" }, // 行内同 key → skipped
+      { name: "BadStatus", url: "https://b.test/", status: "bogus" }, // failed
+      { name: "Good", url: "https://g.test/", status: "paused" },
+    ];
+    const commit = await importUp("/api/admin/offers/import-upsert", rows, false);
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ ok: true, inserted: 2, updated: 0 });
+    expect(commit.body.skipped).toEqual([{ index: 1, reason: "duplicate within file (skip)" }]);
+    expect(commit.body.failed[0].index).toBe(2);
+    expect(commit.body.failed[0].reason).toContain("active|paused|archived");
+    // 再次导入同批：全部已存在 → update，不再重复新建。
+    const again = await importUp("/api/admin/offers/import-upsert", rows, false);
+    expect(again.body).toMatchObject({ ok: true, inserted: 0, updated: 2 });
+  });
+
+  it("参数护栏与权限：空数组 / 超上限 400；非 offers 路径 404；未鉴权 401", async () => {
+    expect((await call("POST", "/api/admin/offers/import-upsert", { rows: [] })).status).toBe(400);
+    expect(
+      (
+        await call("POST", "/api/admin/offers/import-upsert", {
+          rows: Array.from({ length: 5001 }, () => ({ name: "x", url: "https://x.test/" })),
+        })
+      ).status,
+    ).toBe(400);
+    expect((await call("POST", "/api/admin/landings/import-upsert", { rows: [{ name: "x" }] })).status).toBe(404);
+    const anon = await app.request(
+      "/api/admin/offers/import-upsert",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rows: [{ name: "x", url: "https://x.test/" }] }),
+      },
+      env(),
+    );
+    expect(anon.status).toBe(401);
+  });
+});
