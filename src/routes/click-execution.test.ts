@@ -387,14 +387,23 @@ describe("shared click execution", () => {
   // - bindVisitors：仍 await 真实判重（isUnique 被调、isUnique=false → unique=false 如实回落）
   // - onDecision：仍 await 真实判重（同上）
   // - dryRun：判重整体禁用（无 isUnique 调用、decision.unique=null），B1 也不生效
-  const deferExclusionCases: { name: string; withDecision: boolean; bindVisitors: boolean; dryRun: boolean }[] = [
-    { name: "bindVisitors", withDecision: false, bindVisitors: true, dryRun: false },
+  const deferExclusionCases: {
+    name: string;
+    withDecision: boolean;
+    bindVisitors: boolean;
+    dryRun: boolean;
+    bisMode?: string;
+  }[] = [
+    // fix-loop：bindVisitors 用 "s"（旧浏览器绑定模式）驱动——它正是 CI 抓到回归的值：任何绑定模式
+    // （s/sl/slo）都必须守住「不 defer」，DO 失败 fail-closed；而 "s" 判重时只带 ip+ua、不含绑键。
+    { name: "bindVisitors-s", withDecision: false, bindVisitors: true, dryRun: false, bisMode: "s" },
+    { name: "bindVisitors-sl", withDecision: false, bindVisitors: true, dryRun: false, bisMode: "sl" },
     { name: "onDecision", withDecision: true, bindVisitors: false, dryRun: false },
     { name: "dryRun", withDecision: true, bindVisitors: false, dryRun: true },
   ];
   it.each(deferExclusionCases)(
     "#753 B1 排除项 %s：不 defer 判重",
-    async ({ name, withDecision, bindVisitors, dryRun }) => {
+    async ({ name, withDecision, bindVisitors, dryRun, bisMode }) => {
       const f = setup({}, { version: 1 }, {}, { withDecision, dryRun });
       if (bindVisitors) {
         f.values.set(
@@ -404,7 +413,7 @@ describe("shared click execution", () => {
             state: "active",
             sendQueryParams: true,
             cookiesTtl: 3600,
-            bindVisitors: "sl",
+            bindVisitors: bisMode ?? "sl",
           }),
         );
       }
@@ -413,7 +422,8 @@ describe("shared click execution", () => {
       const res = await f.run();
       expect(res.status).toBe(302);
       if (bindVisitors) {
-        // bindVisitors：无 onDecision（observe 不会被调），但判重仍 await——isUnique 被调、d1 如实回落 0。
+        // bindVisitors（任何模式 s/sl/slo）：无 onDecision（observe 不会被调），但判重仍 await——
+        // isUnique 被调、d1 如实回落 0。文"对应" ip+ua-only（"s"）与携绑键（"sl"）由 isUnique 实参各自体现。
         expect(f.isUnique).toHaveBeenCalledTimes(1);
         expect(f.writeDataPoint.mock.calls[0][0].doubles[0]).toBe(0);
       } else if (withDecision && !dryRun) {

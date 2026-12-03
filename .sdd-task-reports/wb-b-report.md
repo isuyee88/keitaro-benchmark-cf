@@ -129,3 +129,5 @@
 - `npx vitest run src/routes/click.test.ts src/routes/click-execution.test.ts src/routes/click-delivery.test.ts` → **198 passed**
 - `npx tsc --noEmit` → **exit 0**
 - 新 commit（fix-loop）：`c66af8f7`（`module/w-b-hotpath`）`fix(click): #753 fix-loop#1 转走链 consumer uniqueness 时排除 B1 defer；fix-loop#2 参数化测试断 assert 不 defer`
+## Fix-loop 2（CI-caught regression）
+CI unit caught: bindVisitors='s' wrongly deferred by B1 -> DO-failure swallowed (200 vs expected 500). Root cause: canDeferLocalUnique used entryBindVisitors (sl/slo only) to gate defer, but 's' is also a binding mode requiring await + fail-closed. Fixed: split entryUsesVisitorBinding (s/sl/slo, gates defer) from entryBindVisitors (sl/slo, binds isUnique keys). Strengthened exemption test to drive 's' (bindVisitors-s) in addition to 'sl'. visitor-binding(72)+click(120)+click-execution(23)+delivery/api/execution(290) all green, tsc 0.
