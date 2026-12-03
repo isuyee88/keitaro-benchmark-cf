@@ -26,11 +26,13 @@
 - 2026-12-04：修复 #755/#757/#758 Prettier 格式。
 - 2026-12-04：**Batch-1/2 共 5 个 PR #754/#755/#756/#757/#758 全部 MERGED**（e2e 确认非阻塞，ci.yml 明示）。
 - 2026-12-04：Batch-3 完成——W-B 热路径（PR #759）+ W-F Offer 容量（PR #760），fixloop+re-review PASS。
+- 2026-12-04：**W-F PR #760 MERGED**。**W-B PR #759** 经 CI 抓到 1 处真实回归（`bindVisitors="s"` 被 B1 误 defer→DO 失败 fail-open），已修复（拆分 entryUsesVisitorBinding/entryBindVisitors）并加固测试，等待 CI 复绿。
+- 2026-12-04：Batch-4 派发——W-D 前端瘦身 + W-E 对标能力。
 
 ## 正在 CI / 待 merge
-- #759 (W-B hotpath)、#760 (W-F capacity) 待 CI → merge。
+- #759 (W-B hotpath) 等 CI 复绿 → merge。
 - Batch-2'：W-C(C1/C2) DO SQLite 迁移未派（lead d1-migrations）。
-- Batch 4 / 5 待派。
+- Batch 5 待派：W-D(D4) 后端巨型文件拆分 + W-F(F2/F3) 迟来回传核心。
 
 ## Obsolete 候选（与三份权威全冲突/被覆盖，可关闭；需 lead 最终确认）
 - #684 六维度整改路由表 — 已被 #753/#719/#720 收口为执行总纲。
