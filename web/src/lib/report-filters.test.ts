@@ -43,6 +43,9 @@ describe("report filter UI contract", () => {
     expect(await fetchTimeSeriesReportPage("day", "2026-11-01T00:00:00Z", { metrics: true })).toEqual({
       rows: [],
       conversionMetricsAvailable: false,
+      currencies: undefined,
+      coverageTruncated: false,
+      coverageRetentionDays: undefined,
     });
     vi.mocked(apiFetch).mockResolvedValue({ ok: true, rows: [] });
     expect(

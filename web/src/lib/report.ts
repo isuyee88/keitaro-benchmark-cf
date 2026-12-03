@@ -171,12 +171,33 @@ interface RawReport {
   metrics?: boolean;
   conversion_metrics_available?: boolean;
   currencies?: string[];
+  coverage?: { truncated?: boolean; retentionDays?: number };
   rows: Array<Record<string, unknown>>;
 }
 
 export function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * #662 R2 报表 90 天 AE 保留截断披露（前端镜像服务端 /over、/group 的 coverage 字段）。
+ * 只透传、不在前端重算保留期；coverage.coverageTruncated=true 时 UI 必须提示「仅覆盖最近 N 天」，
+ * 不得让用户以为超窗统计是完整全量。
+ */
+export interface ReportCoverageResult {
+  /** 请求窗口起点早于 AE 90 天保留 → 报表只含最近一段，超窗数据缺失。 */
+  coverageTruncated: boolean;
+  /** AE 保留天数（服务端 AE_RETENTION_DAYS=90）；未截断时缺省。 */
+  coverageRetentionDays?: number;
+}
+export function reportCoverage(data: {
+  coverage?: { truncated?: boolean; retentionDays?: number };
+}): ReportCoverageResult {
+  const truncated = data.coverage?.truncated === true;
+  const retentionDays =
+    truncated && typeof data.coverage?.retentionDays === "number" ? data.coverage.retentionDays : undefined;
+  return { coverageTruncated: truncated, coverageRetentionDays: retentionDays };
 }
 
 /** 把后端 rows 归一成带完整指标的 ReportRow（缺失指标按 0，不在前端猜口径）。 */
@@ -247,6 +268,8 @@ export interface TimeSeriesReportPage {
   rows: TimeSeriesPoint[];
   conversionMetricsAvailable: boolean;
   currencies?: string[];
+  coverageTruncated: boolean;
+  coverageRetentionDays?: number;
 }
 
 /** Preserve response-level capabilities even when a query returns no buckets. */
@@ -279,7 +302,7 @@ export async function fetchTimeSeriesReportPage(
       conversionMetricsAvailable,
     }))
     .sort((a, b) => a.bucket.localeCompare(b.bucket));
-  return { rows, conversionMetricsAvailable, currencies: data.currencies };
+  return { rows, conversionMetricsAvailable, currencies: data.currencies, ...reportCoverage(data) };
 }
 
 export interface GroupedRow {
@@ -376,6 +399,8 @@ export interface GroupedReportPage {
   /** dimension key → { raw value → entity name } for entity dimensions. */
   labels: Record<string, Record<string, string>>;
   currencies?: string[];
+  coverageTruncated: boolean;
+  coverageRetentionDays?: number;
 }
 
 export async function fetchGroupedReport(
@@ -400,6 +425,7 @@ export async function fetchGroupedReport(
     conversion_metrics_available?: boolean;
     labels?: Record<string, Record<string, string>>;
     currencies?: string[];
+    coverage?: { truncated?: boolean; retentionDays?: number };
   }>(`/api/report/group?${qs.toString()}`, { signal: opts.signal });
   const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
     values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
@@ -427,6 +453,7 @@ export async function fetchGroupedReport(
       data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics(dims, opts.filters)),
     labels: data.labels ?? {},
     currencies: data.currencies,
+    ...reportCoverage(data),
   };
 }
 
@@ -441,12 +468,16 @@ export async function fetchGroupedReportPages(
   conversionMetricsAvailable: boolean;
   labels: Record<string, Record<string, string>>;
   currencies?: string[];
+  coverageTruncated: boolean;
+  coverageRetentionDays?: number;
 }> {
   const maxRows = opts.maxRows ?? 20_000;
   const pageSize = opts.pageSize ?? 1000;
   let rows: GroupedRow[] = [];
   let hasMore = true;
   let conversionMetricsAvailable = hasConversionMetrics(dims, opts.filters);
+  let coverageTruncated = false;
+  let coverageRetentionDays: number | undefined;
   const labels: Record<string, Record<string, string>> = {};
   const currencySet = new Set<string>();
   while (hasMore && rows.length < maxRows) {
@@ -463,9 +494,19 @@ export async function fetchGroupedReportPages(
     for (const c of page.currencies ?? []) currencySet.add(c);
     hasMore = page.hasMore;
     conversionMetricsAvailable = conversionMetricsAvailable && page.conversionMetricsAvailable;
+    coverageTruncated = coverageTruncated || page.coverageTruncated;
+    if (page.coverageRetentionDays != null) coverageRetentionDays = page.coverageRetentionDays;
   }
   const currencies = currencySet.size > 0 ? [...currencySet] : undefined;
-  return { rows, truncated: hasMore, conversionMetricsAvailable, labels, currencies };
+  return {
+    rows,
+    truncated: hasMore,
+    conversionMetricsAvailable,
+    labels,
+    currencies,
+    coverageTruncated,
+    coverageRetentionDays: coverageTruncated ? coverageRetentionDays : undefined,
+  };
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。

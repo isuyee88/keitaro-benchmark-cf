@@ -489,6 +489,7 @@
   "report.metric.profitPerSale": "Profit / sale",
   "report.notice.conversionUnavailable": "Conversion and financial metrics are unavailable for this report's dimensions or data source. These values and dependent custom metrics are shown as —; click metrics remain available.",
   "report.sampling.notice": "Report values are sampling-weighted estimates from Analytics Engine; click events whose projection exceeds 14 KiB can be dropped before ingestion. Use them as estimates, not exact settlement figures.",
+  "report.retention.truncated": "The window starts before Analytics Engine's {retentionDays}-day retention: statistics cover only the most recent {retentionDays} days; earlier clicks are not in the report data.",
   "report.exported.heading": "Exported reports",
   "report.exported.description": "Reports you export from any page are recorded here for re-download. Generating a fresh export downloads a file immediately — this list keeps the history.",
   "report.exported.searchLabel": "Search export history",
