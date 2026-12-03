@@ -68,7 +68,7 @@ import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
-import { classifyClickIp } from "../lib/ip-reputation-lookup";
+import { classifyClickIp, prefetchIpReputation } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
@@ -479,6 +479,8 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
+  // #perf 并发启动 IP 信誉索引预取：在等待 live-config 完成的同时提前发起 generation + IP 桶 + ASN 读取。
+  const ipPrefetch = prefetchIpReputation(env, ip, cacheBase);
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
@@ -494,7 +496,7 @@ export async function executeClick(
           (s) => {
             cfgSrc = s;
           },
-          undefined,
+          cacheBase,
           defer,
         ),
       );
@@ -529,6 +531,7 @@ export async function executeClick(
           settings: ipReputationSettings,
           bots: runtime.bots,
           cacheBase,
+          prefetched: ipPrefetch,
         }),
       );
     } catch {
@@ -776,6 +779,15 @@ export async function executeClick(
   // #347 Phase 2：global 层判定值。null = 该层不可用（GLOBAL_UNIQUE_DO 缺失或 RPC 失败），
   // 不得以 false 冒充「不唯一」；privacy 关闭时保持 null（整层不判）。
   let globalUnique: boolean | null = null;
+  let globalUniquePromise: Promise<boolean | null> = Promise.resolve(null);
+  let globalUniqueResolved = false;
+  const resolveGlobalUnique = async (): Promise<boolean | null> => {
+    if (!globalUniqueResolved) {
+      globalUniqueResolved = true;
+      globalUnique = await globalUniquePromise;
+    }
+    return globalUnique;
+  };
   let uniqueStub: UniqueStub | null = null;
   let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
   if (entryFlows.some((flow) => flow.flowDeliveryVersion === 2)) {
@@ -855,7 +867,9 @@ export async function executeClick(
       ).isUnique;
     }
     // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
-    globalUnique = unique ? await timed(timingOn, c, "global-unique", checkGlobalUnique) : false;
+    // #perf：不在此处 await global-unique（~27ms），让它与 selectFlow / transfers / capacity-offer 并发；
+    // 直到写 AE d6 或 reportDecision 时才 await 兑现。
+    globalUniquePromise = unique ? timed(timingOn, c, "global-unique", checkGlobalUnique) : Promise.resolve(false);
   }
   mark("post-uniqueness");
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
@@ -1127,7 +1141,15 @@ export async function executeClick(
         async (campaignId) => {
           let current: LiveConfig;
           try {
-            current = await readLiveClickConfigCached(env, campaignId, "replica", undefined, undefined, cacheBase);
+            current = await readLiveClickConfigCached(
+              env,
+              campaignId,
+              "replica",
+              undefined,
+              undefined,
+              cacheBase,
+              defer,
+            );
           } catch {
             routingStorageUnavailable = true;
             throw new Error("Live routing storage unavailable");
@@ -1302,6 +1324,8 @@ export async function executeClick(
   if (selectedFlow?.flowDeliveryVersion !== 2) defer(captureContext().catch(() => {}));
   const entryCost = parents.length ? 0 : clickCost;
   // #347 Phase 2：AE d6 globalUnique bit（仅 privacy 允许且判定为真时记 1；null/未判/不可用记 0——不伪造判新）。
+  // #perf：此时 selectFlow / transfers / v2 delivery 等已完成并发，再兑现 global-unique RPC。
+  await resolveGlobalUnique();
   const globalUniqueBit = globalUnique === true ? 1 : 0;
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
   const reportDecision = (
@@ -1755,9 +1779,17 @@ export async function executeClick(
       mark("pre-capacity-offer");
       // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
       // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
-      const actual = await resolveCapacityOfferCached(env, selectedOfferId, env.DB, cacheBase, (source) => {
-        capState.src = source;
-      });
+      const actual = await resolveCapacityOfferCached(
+        env,
+        selectedOfferId,
+        env.DB,
+        cacheBase,
+        (source) => {
+          capState.src = source;
+        },
+        undefined,
+        defer,
+      );
       mark("post-capacity-offer");
       offer = actual;
       offerId = actual?.offerId ?? "";
