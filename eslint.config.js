@@ -128,7 +128,6 @@ export default tseslint.config(
       "web/src/components/AppShell.tsx",
       "web/src/components/FlowFiltersEditor.tsx",
       "web/src/components/MantineEntityList.tsx",
-      "web/src/components/ObjectList.tsx",
       "web/src/lib/entities.ts",
       "web/src/lib/report-catalog.ts",
       "web/src/lib/report.ts",

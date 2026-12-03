@@ -642,7 +642,7 @@ test.describe("campaigns page accessibility", () => {
 });
 
 test.describe("campaigns route cutover", () => {
-  test("default /campaigns is Mantine and ?ui=legacy falls back to ObjectList", async ({ page }) => {
+  test("default /campaigns and ?ui=legacy both render MantineEntityList (ObjectList retired)", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
     await mockApi(page);
     await page.goto("/campaigns");
@@ -650,7 +650,7 @@ test.describe("campaigns route cutover", () => {
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
 
     await page.goto("/campaigns?ui=legacy");
-    await expect(page.getByTestId("entity-table")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("campaigns-table")).toBeVisible();
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
   });
 });
