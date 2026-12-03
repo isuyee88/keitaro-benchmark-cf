@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
 import "mantine-datatable/styles.layer.css";
-import TcMantineProvider from "./TcMantineProvider";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 
@@ -130,59 +129,57 @@ export default function TcDataTable<T>({
 
   return (
     <div data-testid={testId} className="tc-datatable">
-      <TcMantineProvider>
-        <DataTable<T>
-          idAccessor={getKey}
-          records={sortedRows}
-          columns={sortableColumns}
-          withTableBorder
-          highlightOnHover
-          verticalSpacing="sm"
-          horizontalSpacing="md"
-          loaderType="dots"
-          fetching={fetching}
-          emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
-          noRecordsText={emptyText}
-          {...(maxHeight ? { maxHeight } : {})}
-          pinFirstColumn={pinFirst}
-          sortIcons={{
-            sorted: (
-              <svg
-                data-sort-icon="sorted"
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 19V5M12 5l-6 6M12 5l6 6" />
-              </svg>
-            ),
-            unsorted: (
-              <svg
-                data-sort-icon="unsorted"
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                opacity="0.45"
-              >
-                <path d="M7 15l5 5 5-5M7 9l5-5 5 5" />
-              </svg>
-            ),
-          }}
-          {...(sortProps as object)}
-        />
-      </TcMantineProvider>
+      <DataTable<T>
+        idAccessor={getKey}
+        records={sortedRows}
+        columns={sortableColumns}
+        withTableBorder
+        highlightOnHover
+        verticalSpacing="sm"
+        horizontalSpacing="md"
+        loaderType="dots"
+        fetching={fetching}
+        emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
+        noRecordsText={emptyText}
+        {...(maxHeight ? { maxHeight } : {})}
+        pinFirstColumn={pinFirst}
+        sortIcons={{
+          sorted: (
+            <svg
+              data-sort-icon="sorted"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 19V5M12 5l-6 6M12 5l6 6" />
+            </svg>
+          ),
+          unsorted: (
+            <svg
+              data-sort-icon="unsorted"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              opacity="0.45"
+            >
+              <path d="M7 15l5 5 5-5M7 9l5-5 5 5" />
+            </svg>
+          ),
+        }}
+        {...(sortProps as object)}
+      />
     </div>
   );
 }
