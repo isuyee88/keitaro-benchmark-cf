@@ -115,6 +115,7 @@ export async function dimensionRange(
   fromISO: string,
   toISO: string,
   nowMs = Date.now(),
+  reportTimezone = "Asia/Shanghai",
 ): Promise<{ rows: RangeTotals[]; source: RangeSource; coverage: Coverage }> {
   const from = Date.parse(fromISO);
   const to = Date.parse(toISO);
@@ -143,7 +144,7 @@ export async function dimensionRange(
     };
   }
 
-  const dayStart = startOfReportDay(nowMs);
+  const dayStart = startOfReportDay(nowMs, reportTimezone);
   const dayStartMs = Date.parse(dayStart);
 
   // 完全在今天之前：D1 only（永久历史）

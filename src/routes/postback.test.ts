@@ -7,6 +7,7 @@ import { encodeUuidToOutboundSubId } from "../lib/crockford-base32";
 import { buildClickAttribution, type ClickAttributionV1 } from "../../shared/click-attribution";
 import type { Ct3TokenPayload } from "../types";
 import { ATTRIBUTION_LOOKUP_RECOVERY_MS } from "./postback";
+import { sha256Hex } from "../lib/network-postback-key";
 
 // 回传端点单元测试（M4 真写）：POST /api/postback → conversions 幂等落库。
 // - POSTBACK_KEY 鉴权（401）
@@ -923,9 +924,10 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     expect(res.status).toBe(401);
   });
 
-  it("限流按来源 IP 分桶：一个来源打满不影响其他来源", async () => {
+  it("限流按密钥摘要 + 来源 IP 分桶：一个来源打满不影响其他来源", async () => {
     const limit = vi.fn().mockResolvedValue({ success: true });
     const env = envOver({ POSTBACK_RATE_LIMITER: { limit } });
+    const wrongHash = (await sha256Hex("wrong")).slice(0, 12);
     for (const ip of ["203.0.113.7", "198.51.100.9"]) {
       await app.request(
         "/api/postback",
@@ -937,7 +939,66 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
         env,
       );
     }
-    expect(limit.mock.calls.map(([arg]) => arg.key)).toEqual(["postback:203.0.113.7", "postback:198.51.100.9"]);
+    expect(limit.mock.calls.map(([arg]) => arg.key)).toEqual([
+      `postback:${wrongHash}:203.0.113.7`,
+      `postback:${wrongHash}:198.51.100.9`,
+    ]);
+  });
+
+  it("同 IP 下不同回传密钥分属不同限流桶（不含明文），无密钥仍按 anon+IP 限流", async () => {
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const env = envOver({ POSTBACK_RATE_LIMITER: { limit } });
+    const sameIp = "203.0.113.42";
+    const keyA = "npk_secret_alpha_111111";
+    const keyB = "npk_secret_beta_222222";
+    const hashA = (await sha256Hex(keyA)).slice(0, 12);
+    const hashB = (await sha256Hex(keyB)).slice(0, 12);
+
+    await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "x-postback-key": keyA, "content-type": "application/json", "cf-connecting-ip": sameIp },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      env,
+    );
+    await app.request(
+      `/api/postback?key=${encodeURIComponent(keyB)}`,
+      {
+        method: "GET",
+        headers: { "cf-connecting-ip": sameIp },
+      },
+      env,
+    );
+    const missingKeyRes = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": sameIp },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      env,
+    );
+    expect(missingKeyRes.status).toBe(401);
+
+    const keys = limit.mock.calls.map(([arg]) => arg.key as string);
+    expect(keys).toEqual([`postback:${hashA}:${sameIp}`, `postback:${hashB}:${sameIp}`, `postback:anon:${sameIp}`]);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[0]).not.toContain(keyA);
+    expect(keys[1]).not.toContain(keyB);
+
+    const blockedEnv = envOver({ POSTBACK_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } });
+    const blockedMissingKeyRes = await app.request(
+      "/api/postback",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": sameIp },
+        body: JSON.stringify({ clickId: "x", conversionId: "y" }),
+      },
+      blockedEnv,
+    );
+    expect(blockedMissingKeyRes.status).toBe(429);
   });
 
   it("限流触发 → 429 统一信封 + Retry-After，不落库", async () => {
