@@ -28,13 +28,10 @@
 - 2026-12-04：Batch-3 完成——W-B 热路径（PR #759）+ W-F Offer 容量（PR #760），fixloop+re-review PASS。
 - 2026-12-04：**W-F PR #760 MERGED**。**W-B PR #759** 经 CI 抓到 1 处真实回归（`bindVisitors="s"` 被 B1 误 defer→DO 失败 fail-open），已修复（拆分 entryUsesVisitorBinding/entryBindVisitors）并加固测试，等待 CI 复绿。
 - 2026-12-04：Batch-4 完成——W-D 代码规范门禁（PR #761）+ W-E Offer CSV 导入（PR #762）；W-E 经 fix-loop 修复 2 个 Important（partial-update 防数据丢失 + 单一 /import upsert 端点），re-review PASS。
+- 2026-12-04：**Batch-4 W-D/W-E PR #761/#762 与 W-B PR #759 全部 MERGED**（4 个阻塞门禁全绿，e2e 非阻塞 flake 不阻塞）。**Batch 1-4 全部 8 个模块 PR 已合入 main。**
 
-## 正在 CI / 待 merge
-- #759 (W-B hotpath) 等 CI 复绿 → merge。
-- #761 (W-D eslint gate) → CI。
-- #762 (W-E offer csv) → CI。
-- Batch-2'：W-C(C1/C2) DO SQLite 迁移未派（lead d1-migrations）。
-- Batch 5 待派：W-D(D4) 后端巨型文件拆分 + W-F(F2/F3) 迟来回传核心。
+## 正在 / 待 merge
+- Batch 5 待派：W-D(D4) 后端巨型文件拆分 + W-C(C1/C2) DO SQLite 迁移 + W-F(F2/F3) 迟来回传核心。
 
 ## Obsolete 候选（与三份权威全冲突/被覆盖，可关闭；需 lead 最终确认）
 - #684 六维度整改路由表 — 已被 #753/#719/#720 收口为执行总纲。
