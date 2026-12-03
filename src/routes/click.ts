@@ -46,6 +46,13 @@ import { campaignFlowsKey, type FlowConfig } from "../lib/flow-config";
 import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
+import {
+  evaluateUniquenessCookie,
+  mergeUniquenessState,
+  readUniquenessCookie,
+  signUniquenessCookieHeader,
+  type UniquenessCookieState,
+} from "../lib/uniqueness-cookie";
 import { flowModeUnavailable, resolveFlowTarget } from "../../shared/flow-schema";
 import {
   bindingTtlSeconds,
@@ -816,60 +823,86 @@ export async function executeClick(
     }
     return pending;
   };
+  let cookieState: UniquenessCookieState = { c: {}, f: {} };
+  let shortCircuitedByCookie = false;
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (!options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
     const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
     uniqueStub = stub;
-    // #455 两层判定（用户 2026-11-24）：本地层已确定「重复」→ 简单路径，不再发起全球层调用；
-    // 只有本地判「新」（跨 colo 是否见过不确定）才走复杂流程核对全球层。
-    // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
-    const checkGlobalUnique = (): Promise<boolean | null> =>
-      env.GLOBAL_UNIQUE_DO
-        ? (
-            env.GLOBAL_UNIQUE_DO.get(
-              env.GLOBAL_UNIQUE_DO.idFromName(
-                globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
-              ),
-            ) as unknown as GlobalUniqueShardStub
-          )
-            .isUnique(ip, ua, { ttlMs })
-            .then((result) => result.isUnique)
-            .catch(() => null)
-        : Promise.resolve(null);
-    if (typeof stub.isUniqueBatch === "function") {
-      // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
-      // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
-      // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
-      // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
-      mark("pre-uniqueness");
-      const batch = await timed(timingOn, c, "unique-batch", () =>
-        stub.isUniqueBatch!(ip, ua, {
-          ttlMs,
-          bindVisitors,
-          landingId: bindVisitors ? entryPayload.landingId : undefined,
-          offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-          flows: entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId),
-        }),
+    const activeFlowIds = entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId);
+    // P2 Cookie-first 短路：未开启 bindVisitors 且带有合法签名 `uc` Cookie 且命中当前 Campaign + 全部候选 active flows 时，
+    // Worker 在边缘 0ms 判定 repeat（isUnique=false），彻底免去 UNIQUE_DO 与 GLOBAL_UNIQUE_DO RPC 往返。
+    if (!bindVisitors && env.CLICK_TOKEN_SECRET) {
+      const parsedCookie = await readUniquenessCookie(
+        header("cookie"),
+        env.CLICK_TOKEN_SECRET,
+        env.CLICK_TOKEN_SECRET_PREVIOUS,
       );
-      unique = batch.isUnique;
-      streamPerFlow = batch.perFlow;
-    } else {
-      unique = (
-        await timed(timingOn, c, "unique-single", () =>
-          stub.isUnique(ip, ua, {
+      if (parsedCookie.valid) {
+        cookieState = parsedCookie.state;
+        const evalCookie = evaluateUniquenessCookie(cookieState, entryPayload.campaignId, activeFlowIds);
+        if (evalCookie.hitAll) {
+          shortCircuitedByCookie = true;
+          unique = false;
+          streamPerFlow = evalCookie.perFlow;
+          globalUnique = false;
+          globalUniqueResolved = true;
+          collectClickSpan(c, "unique-src:cookie", 0);
+        }
+      }
+    }
+    if (!shortCircuitedByCookie) {
+      // #455 两层判定（用户 2026-11-24）：本地层已确定「重复」→ 简单路径，不再发起全球层调用；
+      // 只有本地判「新」（跨 colo 是否见过不确定）才走复杂流程核对全球层。
+      // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
+      const checkGlobalUnique = (): Promise<boolean | null> =>
+        env.GLOBAL_UNIQUE_DO
+          ? (
+              env.GLOBAL_UNIQUE_DO.get(
+                env.GLOBAL_UNIQUE_DO.idFromName(
+                  globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+                ),
+              ) as unknown as GlobalUniqueShardStub
+            )
+              .isUnique(ip, ua, { ttlMs })
+              .then((result) => result.isUnique)
+              .catch(() => null)
+          : Promise.resolve(null);
+      if (typeof stub.isUniqueBatch === "function") {
+        // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
+        // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
+        // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
+        // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
+        mark("pre-uniqueness");
+        const batch = await timed(timingOn, c, "unique-batch", () =>
+          stub.isUniqueBatch!(ip, ua, {
             ttlMs,
             bindVisitors,
             landingId: bindVisitors ? entryPayload.landingId : undefined,
             offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+            flows: activeFlowIds,
           }),
-        )
-      ).isUnique;
+        );
+        unique = batch.isUnique;
+        streamPerFlow = batch.perFlow;
+      } else {
+        unique = (
+          await timed(timingOn, c, "unique-single", () =>
+            stub.isUnique(ip, ua, {
+              ttlMs,
+              bindVisitors,
+              landingId: bindVisitors ? entryPayload.landingId : undefined,
+              offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+            }),
+          )
+        ).isUnique;
+      }
+      // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
+      // #perf：不在此处 await global-unique（~27ms），让它与 selectFlow / transfers / capacity-offer 并发；
+      // 若无同步消费者（!options.onDecision），改走 waitUntil 异步写入 GLOBAL_UNIQUE_DO，0 热路径延迟。
+      globalUniquePromise = unique ? timed(timingOn, c, "global-unique", checkGlobalUnique) : Promise.resolve(false);
     }
-    // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
-    // #perf：不在此处 await global-unique（~27ms），让它与 selectFlow / transfers / capacity-offer 并发；
-    // 直到写 AE d6 或 reportDecision 时才 await 兑现。
-    globalUniquePromise = unique ? timed(timingOn, c, "global-unique", checkGlobalUnique) : Promise.resolve(false);
   }
   mark("post-uniqueness");
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
@@ -1227,7 +1260,7 @@ export async function executeClick(
   // 选中 flow 的 stream 首见写回：waitUntil 异步（设计 §3 方案 A 的延迟预算——响应热路径 0 新增跳；
   // 仅对判新的 flow 落 v3 键，repeat/未判定的不写）。无 executionCtx（单测 app.request）时落地为
   // 自吞 promise，语义与 541-547 行 fetchFlowClickCounts 的容错一致。
-  if (uniqueStub && typeof uniqueStub.markFlowSeen === "function") {
+  if (uniqueStub && !shortCircuitedByCookie && typeof uniqueStub.markFlowSeen === "function") {
     const markFlowSeen = uniqueStub.markFlowSeen.bind(uniqueStub);
     for (const entered of [
       ...parents.map((parent) => ({
@@ -1323,10 +1356,35 @@ export async function executeClick(
   // 语义取舍：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（仍异步落 DO、可查）；见 #perf 记录。
   if (selectedFlow?.flowDeliveryVersion !== 2) defer(captureContext().catch(() => {}));
   const entryCost = parents.length ? 0 : clickCost;
-  // #347 Phase 2：AE d6 globalUnique bit（仅 privacy 允许且判定为真时记 1；null/未判/不可用记 0——不伪造判新）。
-  // #perf：此时 selectFlow / transfers / v2 delivery 等已完成并发，再兑现 global-unique RPC。
-  await resolveGlobalUnique();
+  // #347 Phase 2 + P1：有同步消费者（Click API / simulate 的 onDecision）时 await 兑现 globalUnique；
+  // 普通 302 跳转（!options.onDecision）不再阻塞等待跨区 GLOBAL_UNIQUE_DO（省 24ms–271ms），改由 waitUntil 后台写 DO，
+  // 本击 AE d6 按本地 unique 乐观落位（新访客写入 DO 后，后续点击及全球判重均保持一致）。
+  if (options.onDecision) {
+    await resolveGlobalUnique();
+  } else if (unique && !shortCircuitedByCookie && env.GLOBAL_UNIQUE_DO) {
+    globalUnique = true;
+    defer(globalUniquePromise.catch(() => null));
+  }
   const globalUniqueBit = globalUnique === true ? 1 : 0;
+  const appendUniquenessCookie = async () => {
+    if (
+      options.dryRun ||
+      !runtime.privacy.allowCollectingData ||
+      entryDeliveryControls?.privacy === false ||
+      shortCircuitedByCookie ||
+      !env.CLICK_TOKEN_SECRET
+    ) {
+      return;
+    }
+    const nextState = mergeUniquenessState(
+      cookieState,
+      entryPayload.campaignId,
+      selectedFlow?.flowId,
+      Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
+    );
+    const cookieHeader = await signUniquenessCookieHeader(nextState, env.CLICK_TOKEN_SECRET);
+    if (cookieHeader) c.header("Set-Cookie", cookieHeader, { append: true });
+  };
   // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
   const reportDecision = (
     value: Omit<
@@ -1656,6 +1714,7 @@ export async function executeClick(
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+    await appendUniquenessCookie();
     c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
     const outboundParams = campaignOutboundParams(
       campaignCfg,
@@ -1750,6 +1809,7 @@ export async function executeClick(
       });
     }
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+    await appendUniquenessCookie();
     c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
     reportDecision({
       campaignId: payload.campaignId,
@@ -1969,6 +2029,7 @@ export async function executeClick(
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
   const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
   c.header("Set-Cookie", cookieVal, { append: true });
+  await appendUniquenessCookie();
 
   // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
