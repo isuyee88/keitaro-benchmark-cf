@@ -7,7 +7,7 @@
 // 命中即读到最新计数；无需等 TTL 自然过期，也无需热路径冷读 D1。
 import type { D1Database } from "@cloudflare/workers-types";
 import { capacityCacheTtlMs } from "./offer-capacity-cache";
-import { readLiveConfigVersion, capacityCacheKey } from "./live-config-cache";
+import { readLiveConfigVersion, capacityCacheKey, liveConfigCacheTtlSeconds } from "./live-config-cache";
 import type { Env } from "../types";
 
 /** 转化后最新容量快照（等价 resolveCapacityOffer 的 capacity 判定所需字段）。 */
@@ -18,8 +18,6 @@ export interface CapacityWriteback {
   exhausted: boolean;
 }
 
-const CACHE_API_MAX_AGE_SECONDS = 60;
-
 function apiCache(): { put(url: string, res: Response): Promise<void> } | null {
   const cachesGlobal = (globalThis as { caches?: { default?: { put(url: string, res: Response): Promise<void> } } })
     .caches;
@@ -29,20 +27,27 @@ function apiCache(): { put(url: string, res: Response): Promise<void> } | null {
 }
 
 /** Cache API 的容量键 URL（与 offer-capacity-cache 读路径同 base/路径口径）。 */
-function capacityApiUrl(version: string, offerId: string): string {
-  return `https://livecfg.internal/__livecfg/v2/${version}/cap/${offerId}`;
+function capacityApiUrl(version: string, offerId: string, base: string): string {
+  return `${base}/__livecfg/v2/${version}/cap/${offerId}`;
 }
 
 /**
  * 转化 batch 提交后调用：用新计数覆写容量缓存键。fire-and-forget（不 await；失败静默——下次回源填新）。
  * 与读路径（offer-capacity-cache resolveCapacityOfferCached）共用同一 key 口径，写回可被命中读到。
  */
-export async function writeCapacityCache(env: Env, offerId: string, snapshot: CapacityWriteback): Promise<void> {
+export async function writeCapacityCache(
+  env: Env,
+  offerId: string,
+  snapshot: CapacityWriteback,
+  cacheBase?: string,
+): Promise<void> {
   if (!offerId) return;
   const version = await readLiveConfigVersion(env);
   if (version === null) return; // 无版本 → 不写缓存（降级：读 Path 回源兜底）
   const key = capacityCacheKey(version, offerId);
   const ttlMs = capacityCacheTtlMs(env);
+  const maxAgeSeconds = Math.max(60, liveConfigCacheTtlSeconds(env));
+  const base = cacheBase || (env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : "https://livecfg.internal");
   // 带 `at` 时间戳 = 本次写回的时刻；Cache/KV 新鲜度由内嵌 at 判定，统一口径。
   const entry = JSON.stringify({ at: Date.now(), value: { ...snapshot, version } });
 
@@ -50,8 +55,8 @@ export async function writeCapacityCache(env: Env, offerId: string, snapshot: Ca
   if (cache && typeof cache.put === "function") {
     void cache
       .put(
-        capacityApiUrl(version, offerId),
-        new Response(entry, { headers: { "cache-control": `max-age=${CACHE_API_MAX_AGE_SECONDS}` } }),
+        capacityApiUrl(version, offerId, base),
+        new Response(entry, { headers: { "cache-control": `max-age=${maxAgeSeconds}` } }),
       )
       .catch(() => {});
   }

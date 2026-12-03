@@ -185,12 +185,14 @@ async function readApi(version: string, offerId: string, base: string): Promise<
   return undefined;
 }
 
+type DeferTask = (task: Promise<unknown>) => void;
+
 /**
- * fire-and-forget 回填：memo 同步落地，Cache API + KV 不 await。
+ * fire-and-forget 回填：memo 同步落地，Cache API + KV 优先绑 `defer`（waitUntil）以免响应后被取消。
  * `at` 必须是**本次回源 D1 的时刻**（由调用方传入），三层共用同一个值——回填晚几毫秒不影响判定，
  * 用各自的写入时刻会让 KV/Cache 的条目凭空变新。
  */
-function fill(env: Env, version: string, offerId: string, base: string, entry: Entry): void {
+function fill(env: Env, version: string, offerId: string, base: string, entry: Entry, defer?: DeferTask): void {
   const memoKey = `${version}:${offerId}`;
   memo.set(memoKey, entry);
   if (memo.size > MEMO_MAX_ENTRIES) {
@@ -199,27 +201,36 @@ function fill(env: Env, version: string, offerId: string, base: string, entry: E
   }
   const serialized = JSON.stringify(entry);
   const ttlMs = capacityCacheTtlMs(env);
+  const tasks: Promise<unknown>[] = [];
   const cache = apiCache();
   if (cache && typeof cache.put === "function") {
-    void cache
-      .put(
-        apiUrl(version, offerId, base),
-        // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
-        new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
-      )
-      .catch(() => {
-        /* 写失败不影响本次响应 */
-      });
+    tasks.push(
+      cache
+        .put(
+          apiUrl(version, offerId, base),
+          // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
+          new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
+        )
+        .catch(() => {
+          /* 写失败不影响本次响应 */
+        }),
+    );
   }
   const kv = kvCache(env);
   if (kv && typeof kv.put === "function") {
-    kv.put(capacityCacheKey(version, offerId), serialized, {
-      // KV 下限 60s，钳住以免写入被拒；同样不影响新鲜度（内嵌 `at` 判定）。
-      expirationTtl: Math.max(KV_MIN_EXPIRATION_SECONDS, Math.ceil(ttlMs / 1000)),
-    }).catch(() => {
-      /* 写失败下次回源重填 */
-    });
+    tasks.push(
+      kv
+        .put(capacityCacheKey(version, offerId), serialized, {
+          // KV 下限 60s，钳住以免写入被拒；同样不影响新鲜度（内嵌 `at` 判定）。
+          expirationTtl: Math.max(KV_MIN_EXPIRATION_SECONDS, Math.ceil(ttlMs / 1000)),
+        })
+        .catch(() => {
+          /* 写失败下次回源重填 */
+        }),
+    );
   }
+  if (defer) for (const task of tasks) defer(task);
+  else for (const task of tasks) void task;
 }
 
 /**
@@ -235,6 +246,7 @@ export async function resolveCapacityOfferCached(
   onSource?: (source: CapacitySource) => void,
   /** 业务时钟：「今天」的判定用它（调用方可能带固定时钟）；缓存新鲜度恒用真实墙钟。 */
   nowMs?: number,
+  defer?: DeferTask,
 ): Promise<CapacityOffer> {
   if (!db) {
     // 无 DB 绑定：既没查缓存也没回源，不能谎报 d1（否则 d1From 归因把「无存储」算成冷击）。
@@ -290,6 +302,6 @@ export async function resolveCapacityOfferCached(
   // `at` 记录「快照最早可能被读到的时刻」= 发起回源前，而不是回源完成后：
   // 计数器快照产生于这次往返之内，若用完成时刻，陈旧上限会变成 TTL + 一次 D1 往返（≈160ms）。
   // 取发起时刻则只会让窗口更保守（提前过期），不会多放过期判定。
-  fill(env, version, offerId, cacheBase, { at: fetchedAt, value });
+  fill(env, version, offerId, cacheBase, { at: fetchedAt, value }, defer);
   return value;
 }

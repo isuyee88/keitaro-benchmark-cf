@@ -7,7 +7,7 @@ import type { Env } from "../types";
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
-import { bucketKeyV4, bucketKeyV6, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
+import { bucketKeyV4, bucketKeyV6, normalizeIp, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 
@@ -169,6 +169,39 @@ function createReader(
   };
 }
 
+export interface IpReputationPrefetch {
+  genPromise: Promise<string | null>;
+  bucketPromise: Promise<IpIndexEntry[] | null>;
+  asnHostingPromise: Promise<number[] | null>;
+  asnVpnPromise: Promise<number[] | null>;
+}
+
+/**
+ * #perf 并发预取：在 t0（拿到请求 IP 后、等待 live-config 完成前）提前启动 IP 信誉索引读取
+ * （generation + 当前 IP 桶 + hosting/vpn ASN 列表），把 config 与 ipdb 从串行改为并行。
+ */
+export function prefetchIpReputation(
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  ip: string,
+  cacheBase: string,
+  now = Date.now(),
+): IpReputationPrefetch | null {
+  if (!env.IP_DB_CACHE) return null;
+  const normalized = normalizeIp(ip);
+  const genPromise = readGeneration(env.IP_DB_CACHE, now).catch(() => null);
+  const bucketPromise = genPromise
+    .then((gen) => {
+      if (!gen || !normalized) return null;
+      return normalized.v6
+        ? readBucket(env, cacheBase, gen, bucketKeyV6(normalized.bucket))
+        : readBucket(env, cacheBase, gen, bucketKeyV4(normalized.bucket));
+    })
+    .catch(() => null);
+  const asnHostingPromise = genPromise.then((gen) => (gen ? readAsn(env, gen, "hosting") : null)).catch(() => null);
+  const asnVpnPromise = genPromise.then((gen) => (gen ? readAsn(env, gen, "vpn") : null)).catch(() => null);
+  return { genPromise, bucketPromise, asnHostingPromise, asnVpnPromise };
+}
+
 export interface ClassifyClickIpOptions {
   ip: string;
   asn?: number | string | null;
@@ -177,13 +210,17 @@ export interface ClassifyClickIpOptions {
   /** 当前请求 origin，用作 Cache API key 前缀（只缓存本 zone URL）。 */
   cacheBase: string;
   now?: number;
+  prefetched?: IpReputationPrefetch | null;
 }
 
 export async function classifyClickIp(
   env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
   options: ClassifyClickIpOptions,
 ): Promise<IpReputation> {
-  const gen = await readGeneration(env.IP_DB_CACHE, options.now ?? Date.now());
+  const prefetched = options.prefetched;
+  const gen = prefetched
+    ? await prefetched.genPromise
+    : await readGeneration(env.IP_DB_CACHE, options.now ?? Date.now());
   if (!gen) {
     return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
   }
@@ -195,11 +232,18 @@ export async function classifyClickIp(
     options.settings.useTrustedLists &&
     options.bots.enableTrustedBotList &&
     asnInList(options.asn ?? undefined, options.bots.trustedAsnList);
+  const reader: IpIndexReader = prefetched
+    ? {
+        v4: () => prefetched.bucketPromise,
+        v6: () => prefetched.bucketPromise,
+        asn: (kind) => (kind === "hosting" ? prefetched.asnHostingPromise : prefetched.asnVpnPromise),
+      }
+    : createReader(env, options.cacheBase, gen);
   return classifyIp({
     ip: options.ip,
     asn: options.asn,
     settings: options.settings,
-    reader: createReader(env, options.cacheBase, gen),
+    reader,
     trustedIp,
     trustedAsn,
   });
