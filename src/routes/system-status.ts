@@ -7,11 +7,25 @@ import type { Env } from "../types";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import { getCacheTelemetrySnapshot } from "../lib/cache-telemetry";
 import { CACHE_TTL } from "../lib/cache";
+import { edgeCache } from "../lib/edge-cache";
 import { readKvJson, writeKvJson } from "../lib/kv-store";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
 
 const CLICKS_ROLLED_CACHE_KEY = "status:clicks_rolled:v1";
+// #753-C4：Status 聚合（conversions / rollup_runs / 实体 COUNT / click_stats_hourly SUM）走 Cache API
+// 读穿（60s TTL，内部聚合复用，不缓存 HTTP 响应、不给访问授权）。命中返回缓存，否则回源查询并回填。
+const STATUS_AGG_CACHE_TTL = CACHE_TTL.statsKv;
+const statusAggKey = (env: Env) => `status:aggregation:v1:${env.ENVIRONMENT || "production"}`;
+
+/** 全表 COUNT/SUM 聚合的快照形状；字段为 undefined 表示原始查询失败（沿用逐项降级）。 */
+interface StatusAggregation {
+  clicks?: Record<string, number | string> | null;
+  conv?: Record<string, number | string> | null;
+  rollup?: Record<string, number | string> | null;
+  entities?: Record<string, number | string> | null;
+  lastError?: string | null;
+}
 
 async function scalar<T>(db: D1Database, sql: string): Promise<T | null> {
   try {
@@ -41,13 +55,22 @@ async function readClicksRolled(env: Env): Promise<Record<string, number | strin
   return row;
 }
 
-systemStatus.get("/", async (c) => {
-  const env = c.env;
-  const nowISO = new Date().toISOString();
-
-  const [meta, conv, rollup, clicks, entities, lastError] = await Promise.all([
-    scalar<{ value: string }>(env.DB, "SELECT value FROM app_meta WHERE key = 'schema_version'"),
-    scalar<Record<string, number | string>>(
+/** 加载全表 COUNT/SUM 聚合快照：先读 Cache API（60s TTL），miss 才执行 D1 聚合并回填。
+ *  无 Cache API（离线单测）或缓存读写失败 → 直接回源计算，绝不让缓存挡住路由。 */
+async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
+  const cache = edgeCache();
+  const key = statusAggKey(env);
+  if (cache) {
+    try {
+      const hit = await cache.get<StatusAggregation>(key, "json");
+      if (hit) return hit;
+    } catch {
+      /* cache read 失败当作 miss，回源计算。 */
+    }
+  }
+  const agg: StatusAggregation = {
+    clicks: await readClicksRolled(env),
+    conv: await scalar<Record<string, number | string>>(
       env.DB,
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
@@ -55,7 +78,7 @@ systemStatus.get("/", async (c) => {
               MAX(created_at) AS latest
          FROM conversions`,
     ),
-    scalar<Record<string, number | string>>(
+    rollup: await scalar<Record<string, number | string>>(
       env.DB,
       `SELECT COUNT(*) AS runs,
               SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_runs,
@@ -63,8 +86,7 @@ systemStatus.get("/", async (c) => {
               MAX(updated_at) AS last_update
          FROM rollup_runs`,
     ),
-    readClicksRolled(env),
-    scalar<Record<string, number | string>>(
+    entities: await scalar<Record<string, number | string>>(
       env.DB,
       `SELECT
          (SELECT COUNT(*) FROM campaigns WHERE archived_at IS NULL) AS campaigns,
@@ -75,11 +97,33 @@ systemStatus.get("/", async (c) => {
          (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
          (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`,
     ),
-    scalar<{ error: string | null }>(
-      env.DB,
-      "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
-    ),
+    lastError:
+      (
+        await scalar<{ error: string | null }>(
+          env.DB,
+          "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
+        )
+      )?.error ?? null,
+  };
+  if (cache) {
+    try {
+      await cache.put(key, JSON.stringify(agg), { expirationTtl: STATUS_AGG_CACHE_TTL });
+    } catch {
+      /* 缓存写失败不阻断响应。 */
+    }
+  }
+  return agg;
+}
+
+systemStatus.get("/", async (c) => {
+  const env = c.env;
+  const nowISO = new Date().toISOString();
+
+  const [meta, agg] = await Promise.all([
+    scalar<{ value: string }>(env.DB, "SELECT value FROM app_meta WHERE key = 'schema_version'"),
+    loadStatusAggregation(env),
   ]);
+  const { clicks, conv, rollup, entities, lastError } = agg;
 
   // AE 是远程查询，失败只降级该组件，不影响整个 Status。
   let aeClicks24h: number | null = null;
@@ -127,7 +171,7 @@ systemStatus.get("/", async (c) => {
       rollupOkRuns: n(rollup?.ok_runs),
       lastRollupHour: rollup?.last_hour ?? null,
       lastRollupUpdate: rollup?.last_update ?? null,
-      lastRollupError: lastError?.error ?? null,
+      lastRollupError: lastError ?? null,
       aeClicks24h,
     },
     entities: {
