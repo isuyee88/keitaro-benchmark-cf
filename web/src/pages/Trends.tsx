@@ -537,6 +537,12 @@ export default function Trends() {
           多币种混算：{report!.currencies!.join(" / ")}（未换汇，金额按原币相加）
         </p>
       )}
+      {/* #662 R2：请求窗口早于 AE 90 天保留 → 全局/分组时序统计只含最近一段，须明示截断。 */}
+      {report?.coverageTruncated && (
+        <p role="status" data-testid="retention-truncated" className="mt-2 text-xs text-[var(--tc-muted)]">
+          {t("report.retention.truncated", { retentionDays: report.coverageRetentionDays ?? 90 })}
+        </p>
+      )}
       <div className="mt-[18px]">
         {groupDim ? (
           <DashboardChart

@@ -1,6 +1,6 @@
 import { apiFetch } from "./api";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
-import { buildQs, num, type Bucket, type Dim, type ReportQueryOptions } from "./report";
+import { buildQs, num, reportCoverage, type Bucket, type Dim, type ReportQueryOptions } from "./report";
 
 /**
  * #498：维度分组趋势（/api/report/over?bucket&dim）。
@@ -38,6 +38,8 @@ export interface TrendDimensionPage {
   conversionMetricsAvailable: boolean;
   limit: number;
   currencies?: string[];
+  coverageTruncated: boolean;
+  coverageRetentionDays?: number;
 }
 
 /** #498：归一化维度趋势行（缺失指标按 0，不在前端猜口径）。 */
@@ -96,6 +98,7 @@ export async function fetchTrendDimensionReport(
     conversion_metrics_available?: boolean;
     limit?: number;
     currencies?: string[];
+    coverage?: { truncated?: boolean; retentionDays?: number };
   }>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
   const conversionMetricsAvailable =
     data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([dim], opts.filters));
@@ -105,5 +108,6 @@ export async function fetchTrendDimensionReport(
     conversionMetricsAvailable,
     limit: data.limit ?? opts.limit ?? 10,
     currencies: data.currencies,
+    ...reportCoverage(data),
   };
 }

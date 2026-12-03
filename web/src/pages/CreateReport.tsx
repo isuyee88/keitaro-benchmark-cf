@@ -856,6 +856,16 @@ export default function CreateReport() {
             {t("report.create.truncated", { max: REPORT_MAX_ROWS })}
           </p>
         )}
+        {/* #662 R2：请求窗口早于 AE 90 天保留 → 统计只含最近一段，必须明示截断不静默。 */}
+        {query.data?.coverageTruncated && (
+          <p
+            role="status"
+            data-testid="retention-truncated"
+            className="mb-2 rounded border border-[var(--tc-border-strong)] bg-[var(--tc-active)] p-3 text-sm text-[var(--tc-text-muted)]"
+          >
+            {t("report.retention.truncated", { retentionDays: query.data.coverageRetentionDays ?? 90 })}
+          </p>
+        )}
         <ReportGrid
           rows={pageRows}
           getKey={(r) => r.values.join("|")}
