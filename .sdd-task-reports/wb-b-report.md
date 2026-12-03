@@ -94,5 +94,5 @@
 ---
 
 ## 6. Commit
-- 见 git commit（模块任务队最终提交）。工作树仅含本任务写集两文件 + 报告。
-- git 状态与提交在任务最终 commit 后由本报告及仓库记录固化。
+- `1539196f`（`module/w-b-hotpath`）：`perf(click): #753 W-B 热路径——B1 无判重 Campaign 本地 UNIQUE_DO 异步化；B2 capacity‖landing 并行`
+- 工作树仅含本任务写集两文件 + 报告。
