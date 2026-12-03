@@ -24,6 +24,8 @@ vi.mock("./lib/admin-logs", () => ({
 }));
 vi.mock("./lib/rollup", () => ({
   recentCompleteHours: vi.fn(() => ["2026-11-07T23:00:00.000Z"]),
+  failedRollupHours: vi.fn(async () => []),
+  mergeRollupHours: vi.fn((recent: string[], failed: string[]) => [...new Set([...recent, ...failed])].sort()),
   runRollup: mocks.runRollup,
 }));
 vi.mock("./lib/domain-check", () => ({ runDomainChecks: mocks.runDomainChecks }));

@@ -220,3 +220,47 @@ export function recentCompleteHours(nowMs: number, count: number): string[] {
   for (let i = count; i >= 1; i--) out.push(new Date(currentHourStart - i * 3600_000).toISOString());
   return out;
 }
+
+/** 查询最近失败的整点小时（ok = 0），默认最多 6 条，返回按时间升序排列的合法整点 ISO。 */
+export async function failedRollupHours(
+  db: D1Database,
+  opts: { limit?: number; sinceISO?: string } = {},
+): Promise<string[]> {
+  const limit = Math.max(0, Math.floor(opts.limit ?? 6));
+  if (limit === 0) return [];
+  const bindings: unknown[] = [];
+  let sql = "SELECT hour_utc FROM rollup_runs WHERE ok = 0 AND hour_utc LIKE '%:00:00.000Z'";
+  if (opts.sinceISO) {
+    sql += " AND hour_utc >= ?";
+    bindings.push(opts.sinceISO);
+  }
+  sql += " ORDER BY hour_utc DESC LIMIT ?";
+  bindings.push(limit);
+
+  const res = await db
+    .prepare(sql)
+    .bind(...bindings)
+    .all<{ hour_utc?: unknown }>();
+  return (res?.results ?? [])
+    .map((r) => (typeof r?.hour_utc === "string" ? r.hour_utc : ""))
+    .filter((h) => isHourISO(h))
+    .sort();
+}
+
+/** 合并最近完整小时与失败补算小时：去重、按时间升序，并限制单次 Cron 最多处理 maxTotal 小时以保护 D1/CPU 预算。 */
+export function mergeRollupHours(
+  recentHours: readonly string[],
+  failedHours: readonly string[],
+  maxTotal = 9,
+): string[] {
+  const cap = Math.max(0, Math.floor(maxTotal));
+  if (cap === 0) return [];
+  const uniqueRecent = Array.from(new Set(recentHours)).sort();
+  if (uniqueRecent.length >= cap) return uniqueRecent.slice(-cap);
+  const seen = new Set(uniqueRecent);
+  const extraFailed = Array.from(new Set(failedHours))
+    .filter((h) => !seen.has(h))
+    .sort()
+    .slice(0, cap - uniqueRecent.length);
+  return [...uniqueRecent, ...extraFailed].sort();
+}
