@@ -61,4 +61,4 @@ EXIT=0 （无输出，类型检查全绿）
 
 ## commit hash
 
-在下方 Git 提交后记录。
+`46dc0977a7442ba2f39c558ada0d78d214be1091`
