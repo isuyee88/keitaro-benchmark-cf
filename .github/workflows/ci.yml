@@ -72,6 +72,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run test:cloudflare
+      - run: npm run build
       - run: npm run check:bundle
 
   e2e:
