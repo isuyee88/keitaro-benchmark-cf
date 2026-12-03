@@ -528,10 +528,8 @@ export async function executeClick(
   // B 阶段：IP 信誉在名单判定之前计算（observe 模式只写标记；索引不可用 → unclassified，不阻断）。
   // 旧 KV 运行时快照可能没有该段 → 用默认（关闭）而不是抛错。
   const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
-  let ipReputation: IpReputation | null = null;
-  if (ipReputationSettings.enabled) {
-    try {
-      ipReputation = await timed(timingOn, c, "ipdb", () =>
+  const ipdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
+    ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
           ip,
           asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
@@ -540,18 +538,8 @@ export async function executeClick(
           cacheBase,
           prefetched: ipPrefetch,
         }),
-      );
-    } catch {
-      ipReputation = null;
-    }
-    if (ipReputation && options.onReputation) {
-      try {
-        options.onReputation(ipReputation);
-      } catch {
-        // 观测回调不得影响点击/模拟结果。
-      }
-    }
-  }
+      ).catch(() => null)
+    : Promise.resolve(null);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
   if (
@@ -563,6 +551,122 @@ export async function executeClick(
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
   if (entryCampaignCfg?.state && entryCampaignCfg.state !== "active") {
     return c.json({ ok: false, status: 404 }, 404);
+  }
+
+  const entryBlacklist = Array.isArray(entryCampaignCfg?.blacklist) ? entryCampaignCfg.blacklist : [];
+  const entryWhitelist = Array.isArray(entryCampaignCfg?.whitelist) ? entryCampaignCfg.whitelist : [];
+  const entryUsesIpClassList = [...entryBlacklist, ...entryWhitelist].some((r) => r?.type === "ip_class");
+  const entryHasV2 = entryFlows.some((flow) => flow.flowDeliveryVersion === 2);
+  let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
+  let deliveryControlsError = false;
+  const entryDeliveryTask = entryHasV2
+    ? loadDeliverySideEffectControls(env.DB, entryPayload.campaignId).catch(() => {
+        deliveryControlsError = true;
+        return null;
+      })
+    : Promise.resolve(null);
+
+  // #perf 措施 2：若黑白名单未引用 ip_class/whitelist 且无非 ip_class 规则拦截，先做 0.1ms 本地 uc Cookie 短路检测，
+  // 未命中则把 UNIQUE_DO.isUniqueBatch 与 ipdbTask 并发执行，消除串行等待！
+  const preCheckNonIpBlock = !entryUsesIpClassList
+    ? matchBlockingRule(
+        {
+          listMode: entryCampaignCfg?.listMode ?? "blacklist",
+          blacklist: entryBlacklist,
+          whitelist: entryWhitelist,
+        },
+        { ip, country: dims.country, ua, referrer: dims.referrer, ipClass: undefined },
+      )
+    : null;
+  const entryBindVisitors =
+    entryCampaignCfg?.bindVisitors === "sl" || entryCampaignCfg?.bindVisitors === "slo"
+      ? entryCampaignCfg.bindVisitors
+      : undefined;
+  const entryTtlMs =
+    entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
+  const entryColo = (input.cf as Record<string, unknown> | undefined)?.colo;
+  const entryActiveFlowIds = entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId);
+  let preEvaluatedCookieState: UniquenessCookieState | null = null;
+  let preShortCircuitedByCookie = false;
+  let preCookiePerFlow: Record<string, boolean> = {};
+  if (
+    !options.dryRun &&
+    !entryHasV2 &&
+    runtime.privacy.allowCollectingData &&
+    !preCheckNonIpBlock &&
+    !entryUsesIpClassList &&
+    (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
+    !entryBindVisitors &&
+    env.CLICK_TOKEN_SECRET
+  ) {
+    const parsedCookie = await readUniquenessCookie(
+      header("cookie"),
+      env.CLICK_TOKEN_SECRET,
+      env.CLICK_TOKEN_SECRET_PREVIOUS,
+    );
+    if (parsedCookie.valid) {
+      preEvaluatedCookieState = parsedCookie.state;
+      const evalCookie = evaluateUniquenessCookie(parsedCookie.state, entryPayload.campaignId, entryActiveFlowIds);
+      if (evalCookie.hitAll) {
+        preShortCircuitedByCookie = true;
+        preCookiePerFlow = evalCookie.perFlow;
+      }
+    }
+  }
+  type UniqueBatchResult = { isUnique: boolean; dupe: string; perFlow: Record<string, boolean> };
+  let parallelUniqueStub: UniqueStub | null = null;
+  let parallelUniqueTask: Promise<{
+    batch?: UniqueBatchResult;
+    single?: { isUnique: boolean; dupe: string };
+  } | null> | null = null;
+  if (
+    !options.dryRun &&
+    !entryHasV2 &&
+    runtime.privacy.allowCollectingData &&
+    !preCheckNonIpBlock &&
+    !entryUsesIpClassList &&
+    (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
+    !preShortCircuitedByCookie &&
+    env.UNIQUE_DO
+  ) {
+    const visitorShard = visitorShardName(entryPayload.campaignId, String(entryColo ?? ""), env.UNIQUE_SCOPE);
+    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
+    parallelUniqueStub = stub;
+    parallelUniqueTask = (
+      typeof stub.isUniqueBatch === "function"
+        ? timed(timingOn, c, "unique-batch", () =>
+            stub.isUniqueBatch!(ip, ua, {
+              ttlMs: entryTtlMs,
+              bindVisitors: entryBindVisitors,
+              landingId: entryBindVisitors ? entryPayload.landingId : undefined,
+              offerId: entryBindVisitors === "slo" ? entryPayload.offerId : undefined,
+              flows: entryActiveFlowIds,
+            }),
+          ).then((batch) => ({ batch }))
+        : timed(timingOn, c, "unique-single", () =>
+            stub.isUnique(ip, ua, {
+              ttlMs: entryTtlMs,
+              bindVisitors: entryBindVisitors,
+              landingId: entryBindVisitors ? entryPayload.landingId : undefined,
+              offerId: entryBindVisitors === "slo" ? entryPayload.offerId : undefined,
+            }),
+          ).then((single) => ({ single }))
+    ).catch((error: unknown) => {
+      throw error;
+    });
+  }
+
+  const [ipReputation, resolvedDeliveryControls] = await Promise.all([ipdbTask, entryDeliveryTask]);
+  if (deliveryControlsError) {
+    return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
+  }
+  entryDeliveryControls = resolvedDeliveryControls;
+  if (ipReputation && options.onReputation) {
+    try {
+      options.onReputation(ipReputation);
+    } catch {
+      // 观测回调不得影响点击/模拟结果。
+    }
   }
   // 分类不可用（功能关闭/索引缺失）时传 undefined：ip_class 规则整体忽略（fail-open）。
   // observeOnly=true 只写标记：分类结果不进入名单/Flow 决策。
@@ -796,14 +900,6 @@ export async function executeClick(
     return globalUnique;
   };
   let uniqueStub: UniqueStub | null = null;
-  let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
-  if (entryFlows.some((flow) => flow.flowDeliveryVersion === 2)) {
-    try {
-      entryDeliveryControls = await loadDeliverySideEffectControls(env.DB, entryPayload.campaignId);
-    } catch {
-      return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
-    }
-  }
   // #135：TTL/bindVisitors 按 campaign 快照配置（旧快照无字段 → undefined → DO 回退默认窗口）。
   // sl/slo 的旧判重维度仍取签发时 payload 值；这不是 visitor 目标绑定。
   const bindVisitors =
@@ -828,17 +924,24 @@ export async function executeClick(
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (!options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
-    const stub = env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub;
+    const stub =
+      parallelUniqueStub ?? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub);
     uniqueStub = stub;
-    const activeFlowIds = entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId);
+    const activeFlowIds = entryActiveFlowIds;
     // P2 Cookie-first 短路：未开启 bindVisitors 且带有合法签名 `uc` Cookie 且命中当前 Campaign + 全部候选 active flows 时，
     // Worker 在边缘 0ms 判定 repeat（isUnique=false），彻底免去 UNIQUE_DO 与 GLOBAL_UNIQUE_DO RPC 往返。
-    if (!bindVisitors && env.CLICK_TOKEN_SECRET) {
-      const parsedCookie = await readUniquenessCookie(
-        header("cookie"),
-        env.CLICK_TOKEN_SECRET,
-        env.CLICK_TOKEN_SECRET_PREVIOUS,
-      );
+    if (preShortCircuitedByCookie) {
+      cookieState = preEvaluatedCookieState ?? { c: {}, f: {} };
+      shortCircuitedByCookie = true;
+      unique = false;
+      streamPerFlow = preCookiePerFlow;
+      globalUnique = false;
+      globalUniqueResolved = true;
+      collectClickSpan(c, "unique-src:cookie", 0);
+    } else if (!bindVisitors && env.CLICK_TOKEN_SECRET && !parallelUniqueTask) {
+      const parsedCookie = preEvaluatedCookieState
+        ? { valid: true as const, state: preEvaluatedCookieState }
+        : await readUniquenessCookie(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
       if (parsedCookie.valid) {
         cookieState = parsedCookie.state;
         const evalCookie = evaluateUniquenessCookie(cookieState, entryPayload.campaignId, activeFlowIds);
@@ -869,7 +972,16 @@ export async function executeClick(
               .then((result) => result.isUnique)
               .catch(() => null)
           : Promise.resolve(null);
-      if (typeof stub.isUniqueBatch === "function") {
+      if (parallelUniqueTask) {
+        mark("pre-uniqueness");
+        const resolved = await parallelUniqueTask;
+        if (resolved?.batch) {
+          unique = resolved.batch.isUnique;
+          streamPerFlow = resolved.batch.perFlow;
+        } else if (resolved?.single) {
+          unique = resolved.single.isUnique;
+        }
+      } else if (typeof stub.isUniqueBatch === "function") {
         // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
         // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
         // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。

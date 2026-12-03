@@ -459,7 +459,14 @@ postback.on(["GET", "POST"], "/", async (c) => {
     if ((inserted || changes > 0) && rec.offerId) {
       try {
         const snap = await buildCapacityWritebackFromDb(env.DB, rec.offerId, rec);
-        if (snap) void writeCapacityCache(env, rec.offerId, snap);
+        if (snap) {
+          const task = writeCapacityCache(env, rec.offerId, snap, new URL(c.req.url).origin).catch(() => {});
+          try {
+            c.executionCtx.waitUntil(task);
+          } catch {
+            /* app.request 测试无 executionCtx */
+          }
+        }
       } catch {
         /* 写回不影响转化提交 */
       }

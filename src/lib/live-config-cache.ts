@@ -516,29 +516,56 @@ async function readVersionForInvalidation(env: Env): Promise<string | null> {
   }
 }
 
-/** 给单个 Campaign 写入新代次 token；false=KV 写失败（调用方必须保守回退，不得静默保留旧代）。
+/** 给单个 Campaign 写入新代次 token；null=KV 写失败（调用方必须保守回退，不得静默保留旧代）。
  *  #630-B3：代次标记**持久**（不设 expirationTtl）——标记不能因到期而回退到可能尚存的旧键。
  *  合法 config TTL 可达 86400s；固定延长标记 TTL 只是在赌迟到填充的时间，持久标记才是正确语义。 */
-async function bumpCampaignEpoch(env: Env, campaignId: string): Promise<boolean> {
+async function bumpCampaignEpochWithToken(env: Env, campaignId: string): Promise<string | null> {
   const cache = kv(env);
-  if (!cache || typeof cache.put !== "function") return false;
+  if (!cache || typeof cache.put !== "function") return null;
   const token = crypto.randomUUID();
   try {
     await cache.put(liveConfigEpochKey(campaignId), token);
   } catch {
-    return false;
+    return null;
   }
   epochRevision += 1; // 本 isolate 内保存后的新状态
-  return true;
+  return token;
 }
 
-/** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键。任一失败 → 单次保守全局回退。 */
+/** #perf 措施 3（Push-on-Write 主动推缓存）：保存换新代次后，立刻从 D1 primary 读出最新配置并预写进新代次 KV 键，
+ *  避免保存后真实用户的第一次点击还要经历跨洲回源 D1 的冷启动耗时。best-effort，失败静默。 */
+async function prewarmCampaignConfig(env: Env, version: string, token: string, campaignId: string): Promise<void> {
+  if (!env.DB) return;
+  const cache = kv(env);
+  if (!cache || typeof cache.put !== "function") return;
+  try {
+    const config = await loadLiveClickConfig(env.DB, campaignId, "primary");
+    if (!config) return;
+    const { memoKey, kvKey } = epochScopedNames(version, token, campaignId);
+    memoSet(memoKey, config);
+    const ttlSeconds = liveConfigCacheTtlSeconds(env);
+    await cache.put(kvKey, JSON.stringify(config), { expirationTtl: ttlSeconds });
+    const apiUrl = epochScopedApiUrl(
+      version,
+      token,
+      campaignId,
+      env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined,
+    );
+    await writeApiJson(apiUrl, config, ttlSeconds);
+  } catch {
+    /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */
+  }
+}
+
+/** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键；若数量可控则主动推新配置到 KV。 */
 async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<void> {
   const version = await readVersionForInvalidation(env);
   versionMemo = { at: Date.now(), value: version };
   const cache = kv(env);
+  const prewarmTargets: Array<{ campaignId: string; token: string }> = [];
   for (const campaignId of campaignIds) {
-    if (!(await bumpCampaignEpoch(env, campaignId))) {
+    const token = await bumpCampaignEpochWithToken(env, campaignId);
+    if (!token) {
       console.warn({ event: "livecfg_invalidation_epoch_bump_failed" });
       await conservativeInvalidationFallback(env, "epoch-bump-failed");
       return;
@@ -552,6 +579,12 @@ async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<voi
         console.warn({ event: "livecfg_cache_invalidate_failed", campaignId });
       }
     }
+    prewarmTargets.push({ campaignId, token });
+  }
+  if (version && env.DB && prewarmTargets.length > 0 && prewarmTargets.length <= 5) {
+    await Promise.all(
+      prewarmTargets.map(({ campaignId, token }) => prewarmCampaignConfig(env, version, token, campaignId)),
+    );
   }
 }
 
