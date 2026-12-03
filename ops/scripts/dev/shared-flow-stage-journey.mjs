@@ -342,7 +342,9 @@ export async function runSharedFlowJourney({
 
     const newFlow = async (label, campaign) => {
       await page.goto(`${base}${campaign ? `/campaigns/${campaign}` : "/flows/new"}`);
-      if (campaign) await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      // "Create Flow" 按钮 disabled={isNew}：campaign 实体尚未从 API 加载完前保持禁用，
+      // Playwright .click() 会等其可点；冷启动单进程 workerd 上加载可超默认动作时间，放宽到 60s。
+      if (campaign) await page.getByRole("button", { name: "Create Flow", exact: true }).click({ timeout: 60_000 });
       const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
       const name = `${prefix} ${label}`;
       await editor.getByLabel("Flow name", { exact: true }).fill(name);

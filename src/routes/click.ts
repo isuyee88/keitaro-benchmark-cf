@@ -1295,7 +1295,9 @@ export async function executeClick(
     if (campaignIds) await timed(timingOn, c, "capture-context", () => captureContext(false, true, campaignIds));
   };
   // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
-  if (selectedFlow?.flowDeliveryVersion !== 2) await captureContext();
+  // A1：click-context DO 写入改为 waitUntil 后台执行，不再 await 在 302 主路径上（消 ~150ms 冷分片等待）。
+  // 语义取舍：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（仍异步落 DO、可查）；见 #perf 记录。
+  if (selectedFlow?.flowDeliveryVersion !== 2) defer(captureContext().catch(() => {}));
   const entryCost = parents.length ? 0 : clickCost;
   // #347 Phase 2：AE d6 globalUnique bit（仅 privacy 允许且判定为真时记 1；null/未判/不可用记 0——不伪造判新）。
   const globalUniqueBit = globalUnique === true ? 1 : 0;
@@ -1465,6 +1467,7 @@ export async function executeClick(
       const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
       if (prepared.kind === "v2") {
         const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
+        // v2 需在交付控制终态后同步完成 parent 原始 context 的再授权捕获（语义要求），不 defer（A1 仅主路径）。
         if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。

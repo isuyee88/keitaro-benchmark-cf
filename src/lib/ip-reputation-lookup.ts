@@ -12,7 +12,9 @@ import { asnInList, ipMatchesList } from "./runtime-settings";
 
 const GENERATION_KEY = "ipdb:idx:gen";
 const GENERATION_TTL_MS = 60_000;
-const BUCKET_CACHE_SECONDS = 300;
+// 索引数据随代际重建（~周级）几乎不变：边缘缓存 TTL 从 5min 提到 1 天，把冷 KV 读降到
+// "每个 PoP × 每个代际 × 每桶 首次"——重复/相近 IP 的点击直接命中边缘，消除高频穿透冷读（原 132ms 尾延迟）。
+const BUCKET_CACHE_SECONDS = 86_400;
 const ASN_MISSING_TTL_MS = 15_000;
 const ASN_ERROR_RETRY_MS = 5_000;
 /** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */

@@ -139,8 +139,9 @@
   // health 兜底报 unknown（src/routes/health.ts `ENVIRONMENT || "unknown"`），不再伪装 prod；
   // GHA 部署链 --var ENVIRONMENT:prod、previews 块 ENVIRONMENT=preview 各自显式覆盖不受影响。
   // 本地 wrangler dev 需要环境标识时走 .dev.vars（gitignored，不进仓库）。
-  // M5 汇总：每小时第 7 分钟跑一次，重算最近 3 个完整小时（吸收 AE 迟到数据，UPSERT 幂等）。
-  // Cron 表达式按 UTC；重算窗口见 src/cron.ts ROLLUP_LOOKBACK_HOURS。
+  // Cron 每分钟触发（UTC）；各任务在 `src/cron.ts scheduled` 内各自处理：AE 点击汇总按
+  // ROLLUP_LOOKBACK_HOURS(=3) 重算最近完整小时（UPSERT 幂等，吸收 AE 迟到）；postback outbox
+  // drain / monitoring / domain-check / 对账 等按各自到期判断在对应分钟执行/跳过。#719 P1 注释对齐配置。
   "triggers": {
     "crons": ["* * * * *"],
   },

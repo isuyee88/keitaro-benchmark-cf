@@ -1,6 +1,6 @@
 # AGENTS.md — 本仓库操作契约
 
-> keitaro-benchmark-cf：跟踪平台对标基准仓（独立私有仓）。全局《协作准则》见全局 CLAUDE.md；平台仓（isuyee88/affiliate-cloudflare-stack，本机 cloudflare 工作副本）另有其根 AGENTS.md。
+> keitaro-benchmark-cf：跟踪平台对标基准仓（公开仓）。全局《协作准则》见全局 CLAUDE.md；平台仓（isuyee88/affiliate-cloudflare-stack，本机 cloudflare 工作副本）另有其根 AGENTS.md。
 
 ## mem0 记忆写入约定（2026-11-07 起）
 
@@ -33,11 +33,11 @@ mem0 插件仅在已安装并启用它的客户端会话边界自动抽取记忆
 
 ## 本地验证、PR 与 Cloudflare 发布（2026-11-14 用户修订）
 
-husky pre-commit 仅运行 lint-staged。冻结模块后显式运行完整 preflight（lint、typecheck、unit、ops 与 Codex 自检），仅对干净确切 HEAD SHA + tree 写入 Git 内部 receipt。pre-push 校验实际待推送 ref，并在本地收据与 common-dir 归档全部 JSON 内容一致时复用完整结果；其他情况运行 lint/typecheck/hermetic ops 快检，不重复主业务全量 unit。提交变化自动失效，两个入口各自的 `--full` 仅强制重跑对应检查。hook 不后台发布 status，推送成功后显式 `--publish`。
+husky pre-commit 仅运行 lint-staged；pre-push 仅运行快速 `npm run lint`（2026-12-03 修订：全量测试不在本地跑）。全量矩阵（lint/typecheck/unit/qa/e2e/cloudflare）由 GitHub Actions `ci.yml` 在 PR/push 时执行。`preflight-push.mjs` / common-dir 收据仍用于 deploy 验收门禁与发布证据，但不是本地测试的主载体；发布门禁校验 PR、收据与产物时仍按既有路径执行。
 
-GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview E2E 作为日常交付前提。GitHub 保留代码、Issue、PR、独立审查和 commit status。正常推送后 `node ops/scripts/dev/preflight-push.mjs --publish` 发布 `local/preflight`；Git common directory 按 HEAD 归档真实收据，不能伪造原 Actions 成功状态。
+GitHub Actions 恢复为日常主 CI（2026-12-03 用户修订：仓库已公开、Actions 配额取消，故推翻此前“Actions 已停用”的历史决策）。`.github/workflows/ci.yml` 在 PR / push 到 main 时跑全量测试矩阵——lint、typecheck、unit(vitest)、qa receiver、cloudflare-ops+bundle、e2e(Playwright，CI 用 hermetic `FLOW_LOCAL_FIXTURE=1` workerd+本地 fixture，不使用依赖本机 7897 代理的 preview 模式)、codex 配置自检——并把绿/红写到 PR 状态。**本地不再跑全量 unit/e2e/qa**，只留编辑器式调试与 lint-staged 快检，把本地时间让给代码优化与修复。`preflight-push.mjs` / common-dir 收据仍保留用于 deploy 验收门禁，但不是本地测试的主载体。
 
-剩余差异按完整业务模块归并，同模块的页面、API、存储和运行消费者统一设计、实现及验收，不按单个 Issue、字段或节点逐次发布。使用 `npm run dev:remote` 连接模拟生产资源，集中完成创建/保存/重开、实际投放、回传及查询的模块业务链。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。mock 与真实远端、代码测试与发布核验分别记账。模块归属及交接见 [模块交付契约](docs/module-delivery-plan.md)。
+剩余差异按完整业务模块归并，同模块的页面、API、存储和运行消费者统一设计、实现及验收，不按单个 Issue、字段或节点逐次发布。使用 `npm run dev:remote` 连接模拟生产资源，集中完成创建/保存/重开、实际投放、回传及查询的模块业务链。`stage-verify.mjs` 记录 build/bundle、真实联调、源树、验收脚本与产物哈希；相同 HEAD/tree、环境、脚本、产物且归档证据匹配时复用，不反复运行全量浏览器。浏览器/E2E 验证默认由 GitHub Actions `ci.yml` 的 e2e job 承担（hermetic workerd+fixture），本地不再反复跑。mock 与真实远端、代码测试与发布核验分别记账。模块归属及交接见 [模块交付契约](docs/module-delivery-plan.md)。
 
 2026-11-27 补充：`npm run dev:local` 一键运行完整迁移链、合成关联 fixture 与真实 Vite/workerd，使用本 worktree 下新的哈希隔离持久化目录、专用本地凭据和外发阻断，不重置已有 `.wrangler/state`。严格 stage 增加 `local-fixture+remote-contract`，本次仅用于 `development-tooling` 范围：本地 CRUD/保存/重开/关联/浏览器及本地 D1 batch/session 验证，与固定 `https://p.isuyee.com` 只读 API 契约分别归档。远端记录 `transport=http-api`、实际部署 tag/version/schema；不声称执行了待发布后端。脚本、fixture、迁移链、Git tree、产物变化使对应证据失效；网络失败撤销当前 stage 成功证书，但可复用未变的 build 和本地业务结果。业务 Worker/迁移/云端 AE、DO、边缘及真实 D1 会话一致性不在该工具 profile 的认证范围，相关模块继续使用完整远端业务证据或另经审查落实对应能力的 profile。旧 `local-remote` 收据兼容；不能编辑 JSON 冒充 `remoteBindings=true`。详见 [分层验证](docs/local-fixture-development.md)。
 
@@ -47,7 +47,7 @@ GitHub Actions 已停用，不再以 workflow 运行、Actions 配额或 Preview
 
 2026-11-28 用户明确授权：“当前项目授权绕过这个要求，因为你老是卡在这个地方”。在本项目已授权的模块迭代中，遇到 preflight/stage/reader-floor 证据门禁阻塞可继续使用既有受控 `deploy prod --yes --bypass`，无需每批再次询问。仍先完成与改动匹配的测试和独立审查，如实记录未通过或缺失的证据与 bypass 发布身份；本授权不豁免正常 PR、干净 exact-main、构建、D1/DO/capture、单次上传和上线健康核验，也不包含远端删除或 purge。
 
-当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；旧 Actions runbook仅保留历史调查材料。
+当前只允许本机作为发布主机；Git common directory 排他锁覆盖所有 worktree，残留锁不自动抢占。远端状态重读不是跨机器原子锁，启用第二发布主机前必须设计共享租约。按可独立回退的完整模块批次发布；仅协议读写兼容、不可逆迁移或实际依赖需要时拆批，并写明原因。发布脚本必须在审查后落实上述核验策略才能使用，不能用手工跳过旧门禁代替改代码。当前操作源见 [本地发布手册](ops/runbook/local-release.md)；GitHub Actions 已恢复为主 CI（见 `.github/workflows/ci.yml`），旧 Actions runbook 仅作历史参考。
 
 2026-11-27 #453 独立 authority 契约：经独立审查合入的 `verify-reader-floor <original-release-UUID> --yes` 只可为 release `e517e6f1-b89e-4125-8595-64067be7d82c`、version `08cf8f61-8845-44d9-a1cc-1bb5e7bb0fbc`、deployment `0f1e3d9e-ec98-4e2e-8fbe-02bf7dab7ecc` 建立 `verified-installed-floor`。原 success+bypass 归档保持原字节、原身份；新的独立证明才是 authority。入口须在干净 exact-main 上持现有 common-dir 锁，只读远端，重验原 PR/source/产物字节、同版本 ETag、协议/DO/资源、迁移与 capture，以及固定受审采集器产生的真实业务原始观察；health、fixture、成功标签均不能补业务缺口。产物 manifest 与 ETag 不能互作 SHA-256。真实业务采集在入口外，未证明则不得发索引。同版本新 deployment、secret successor、restoration 不继承该 authority；首版禁止使用它自动回滚并创建新 deployment，下一发布失败须留人工对账。下一次 strict 成功后仍按既有 strict 路径处理。详细输入、存档和幂等规则见本地发布手册。
 
