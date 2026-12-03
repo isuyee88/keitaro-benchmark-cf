@@ -114,47 +114,24 @@ const maintenanceRoute = (section: "geo-profiles" | "logs" | "archive" | "import
   },
 });
 
-// 7 实体页懒加载：列表/编辑器共用一份表单引擎，单独 chunk，避免撑爆首屏预算（F05）。
-const listRoute = (name: EntityName) => ({
-  path: name,
+// 8 实体页统一走 MantineEntityList（懒加载，单独 chunk，避免撑爆首屏预算 F05）。
+const mantineEntityRoute = (name: EntityName, path: string = name) => ({
+  path,
   lazy: async () => {
-    const { default: EntityList } = await import("./pages/EntityList");
-    return { Component: () => <EntityList name={name} /> };
+    const { default: Component } = await import("./components/MantineEntityList");
+    return { Component: () => <Component name={name} /> };
   },
 });
 
-// Campaigns 已迁移到 Mantine；?ui=legacy（或 localStorage campaigns.ui=legacy）回退 ObjectList。
-const campaignsRoute = {
-  path: "campaigns",
-  lazy: async () => {
-    const { default: Component } = await import("./pages/CampaignsRoute");
-    return { Component };
-  },
-};
-
-// 迁移期间保留 /campaigns-mantine 深链。
-const mantineEntityRoute = (name: EntityName) => ({
-  path: name,
-  lazy: async () => {
-    const { default: Route } = await import("./pages/MantineEntityRoute");
-    return { Component: () => <Route name={name} /> };
-  },
-});
-
+const campaignsRoute = mantineEntityRoute("campaigns");
 const offersRoute = mantineEntityRoute("offers");
 const landingsRoute = mantineEntityRoute("landings");
 const sourcesRoute = mantineEntityRoute("sources");
 const networksRoute = mantineEntityRoute("networks");
 const groupsRoute = mantineEntityRoute("groups");
 const domainsRoute = mantineEntityRoute("domains");
-
-const campaignsMantineRoute = {
-  path: "campaigns-mantine",
-  lazy: async () => {
-    const { default: Component } = await import("./pages/CampaignsMantine");
-    return { Component };
-  },
-};
+// 保留 /campaigns-mantine 兼容既有深链与 E2E。
+const campaignsMantineRoute = mantineEntityRoute("campaigns", "campaigns-mantine");
 
 const editorRoutes = (name: EntityName) => [
   {
@@ -183,7 +160,7 @@ const ALL_ENTITY_NAMES: readonly EntityName[] = [
   "groups",
   "domains",
 ];
-const MIGRATED_LISTS = new Set<EntityName>([
+const MAPPED_LIST_ENTITIES = new Set<EntityName>([
   "campaigns",
   "offers",
   "landings",
@@ -193,7 +170,7 @@ const MIGRATED_LISTS = new Set<EntityName>([
   "domains",
 ]);
 const entityRoutes = ALL_ENTITY_NAMES.flatMap((name) =>
-  MIGRATED_LISTS.has(name) ? editorRoutes(name) : [listRoute(name), ...editorRoutes(name)],
+  MAPPED_LIST_ENTITIES.has(name) ? editorRoutes(name) : [mantineEntityRoute(name), ...editorRoutes(name)],
 );
 
 // 路由表对齐 docs/frontend-plan.md §5。FE0–FE3 已完成；FE4 挂 7 实体 CRUD + 登录守卫。
