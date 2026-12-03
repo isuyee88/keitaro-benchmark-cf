@@ -382,7 +382,19 @@ export async function readLiveClickConfigCached(
   defer?: DeferTask,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
-  const version = await readLiveConfigVersion(env);
+  // #perf：若全局 version memo 仍有效，先查进程内 config memo（0 KV 往返）；
+  // 若 version memo 也未命中（冷 isolate），并发读取 version 与 campaign epoch，省去一次串行 KV 往返（~40-50ms）。
+  const revisionAtRead = epochRevision;
+  const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= VERSION_MEMO_TTL_MS;
+  let version: string | null;
+  let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
+  if (memoVersionValid) {
+    version = versionMemo!.value;
+  } else {
+    const [v, ep] = await Promise.all([readLiveConfigVersion(env), readCampaignEpoch(env, campaignId)]);
+    version = v;
+    prefetchedEpoch = ep;
+  }
   if (version === null) {
     onSource?.("d1");
     return loader(env.DB, campaignId, readMode);
@@ -397,8 +409,7 @@ export async function readLiveClickConfigCached(
   }
 
   // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
-  const revisionAtRead = epochRevision;
-  let epoch = await readCampaignEpoch(env, campaignId);
+  let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
     return loader(env.DB, campaignId, readMode);

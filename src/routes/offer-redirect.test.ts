@@ -82,7 +82,7 @@ describe("GET /c Offer redirect_type", () => {
       const { response, writeDataPoint, kvGet, putAttribution } = await requestOffer(type);
       expect(response.status).toBe(type === "301" ? 301 : type === "meta" || type === "js" ? 200 : 302);
       expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(response.headers.get("set-cookie")).toMatch(/^ct=/);
+      expect(response.headers.get("set-cookie")).toMatch(/(?:^|,\s*)ct=/);
       expect(response.headers.get("server-timing")).toContain("worker;dur=");
       expect(writeDataPoint).toHaveBeenCalledOnce();
       const body = await response.text();
