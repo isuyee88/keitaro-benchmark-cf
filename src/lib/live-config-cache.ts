@@ -342,7 +342,7 @@ function fillConfigCache(
   else for (const task of tasks) void task;
 }
 
-/** fire-and-forget 填 landing 缓存：同样不 await。 */
+/** fire-and-forget 填 landing 缓存：写入绑 defer(waitUntil) 或 float（无 executionCtx 时）。 */
 function fillLandingCache(
   env: Env,
   version: string,
@@ -350,16 +350,21 @@ function fillLandingCache(
   apiUrl: string,
   key: string,
   value: LandingHtmlValue,
+  defer?: DeferTask,
 ) {
   const cache = kv(env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(env);
-  void writeApiJson(apiUrl, value, ttlSeconds);
+  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, value, ttlSeconds).catch(() => {})];
   if (cache && typeof cache.put === "function") {
-    cache.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds }).catch(() => {
-      /* 写失败忽略（HTML 可能较大，KV 25MB 上限内；失败下次回源重填）。 */
-    });
+    tasks.push(
+      cache.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds }).catch(() => {
+        /* 写失败忽略（HTML 可能较大，KV 25MB 上限内；失败下次回源重填）。 */
+      }),
+    );
   }
+  if (defer) for (const task of tasks) defer(task);
+  else for (const task of tasks) void task;
 }
 
 /**
@@ -441,6 +446,7 @@ export async function readLandingHtmlCached(
   landingId: string,
   loader: LandingHtmlLoader = defaultLandingLoader,
   cacheBase?: string,
+  defer?: DeferTask,
 ): Promise<LandingHtmlValue | null> {
   if (!landingId) return null;
   const version = await readLiveConfigVersion(env);
@@ -461,7 +467,7 @@ export async function readLandingHtmlCached(
   }
 
   const value = await loader(env, landingId);
-  if (value) fillLandingCache(env, version, landingId, apiUrl, landingHtmlCacheKey(version, landingId), value);
+  if (value) fillLandingCache(env, version, landingId, apiUrl, landingHtmlCacheKey(version, landingId), value, defer);
   return value;
 }
 
