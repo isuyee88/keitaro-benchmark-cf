@@ -13,7 +13,6 @@ import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reason
 import type { DataTableColumn } from "mantine-datatable";
 import Modal from "../../components/Modal";
 import TcDataTable from "../../components/TcDataTable";
-import TcMantineProvider from "../../components/TcMantineProvider";
 import S2SLogs from "./S2SLogs";
 import { useHelp } from "../../components/HelpPanel";
 
@@ -459,65 +458,63 @@ export default function Logs() {
             </p>
           )}
 
-          <TcMantineProvider>
-            <div data-testid="logs-table">
-              <TcDataTable<LogRow>
-                rows={filtered}
-                getKey={(r) => `${r.ts}-${r.level}-${r.context}-${r.message}`}
-                emptyText="No data"
-                fetching={loading}
-                // e2e（maintenance-pagination）以 role=cell 的 "No data" 区分空历史与失败首载：
-                // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。
-                emptyState={
-                  !loading && !error && filtered.length === 0 ? (
-                    <table className="w-full">
-                      <tbody>
-                        <tr>
-                          <td className="py-6 text-center text-[var(--tc-muted)]">{tab === "SSL" ? "" : "No data"}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  ) : (
-                    <></>
-                  )
-                }
-                columns={
-                  [
-                    {
-                      accessor: "ts",
-                      title: "Date and time",
-                      width: 180,
-                      render: (r) => (r.ts ? fmtDateTime(r.ts) : "—"),
-                    },
-                    {
-                      accessor: "level",
-                      title: "Level",
-                      width: 90,
-                      cellsClassName: (r) =>
-                        r.level === "ERROR" || r.level === "REJECTED"
-                          ? "text-[var(--tc-danger-accent)]"
-                          : "text-[var(--tc-muted)]",
-                      render: (r) => r.level,
-                    },
-                    {
-                      accessor: "reason",
-                      title: "Reason",
-                      width: 280,
-                      // #298：实际管线分支原因；无分支信息显示 —。
-                      render: (r) => r.reason ?? "—",
-                    },
-                    { accessor: "context", title: "Context", width: 120, render: (r) => r.context },
-                    {
-                      accessor: "message",
-                      title: "Message",
-                      cellsClassName: "text-[var(--tc-muted)]",
-                      render: (r) => r.message,
-                    },
-                  ] satisfies DataTableColumn<LogRow>[]
-                }
-              />
-            </div>
-          </TcMantineProvider>
+          <div data-testid="logs-table">
+            <TcDataTable<LogRow>
+              rows={filtered}
+              getKey={(r) => `${r.ts}-${r.level}-${r.context}-${r.message}`}
+              emptyText="No data"
+              fetching={loading}
+              // e2e（maintenance-pagination）以 role=cell 的 "No data" 区分空历史与失败首载：
+              // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。
+              emptyState={
+                !loading && !error && filtered.length === 0 ? (
+                  <table className="w-full">
+                    <tbody>
+                      <tr>
+                        <td className="py-6 text-center text-[var(--tc-muted)]">{tab === "SSL" ? "" : "No data"}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                ) : (
+                  <></>
+                )
+              }
+              columns={
+                [
+                  {
+                    accessor: "ts",
+                    title: "Date and time",
+                    width: 180,
+                    render: (r) => (r.ts ? fmtDateTime(r.ts) : "—"),
+                  },
+                  {
+                    accessor: "level",
+                    title: "Level",
+                    width: 90,
+                    cellsClassName: (r) =>
+                      r.level === "ERROR" || r.level === "REJECTED"
+                        ? "text-[var(--tc-danger-accent)]"
+                        : "text-[var(--tc-muted)]",
+                    render: (r) => r.level,
+                  },
+                  {
+                    accessor: "reason",
+                    title: "Reason",
+                    width: 280,
+                    // #298：实际管线分支原因；无分支信息显示 —。
+                    render: (r) => r.reason ?? "—",
+                  },
+                  { accessor: "context", title: "Context", width: 120, render: (r) => r.context },
+                  {
+                    accessor: "message",
+                    title: "Message",
+                    cellsClassName: "text-[var(--tc-muted)]",
+                    render: (r) => r.message,
+                  },
+                ] satisfies DataTableColumn<LogRow>[]
+              }
+            />
+          </div>
           {active && (
             <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
               <button

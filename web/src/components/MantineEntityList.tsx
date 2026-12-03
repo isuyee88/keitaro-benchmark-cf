@@ -34,7 +34,6 @@ import DragHandle from "../components/DragHandle";
 import EntityRefLink from "../components/EntityRefLink";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
-import TcMantineProvider from "./TcMantineProvider";
 import {
   loadMantineColumnState,
   nextStateAfterMove,
@@ -1789,754 +1788,744 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
 
   return (
-    <TcMantineProvider>
-      <Stack gap="sm" className="tc-mantine-page" data-testid={`object-list-${name}`}>
-        <Group justify="space-between" align="flex-end">
-          <div>
-            <Title order={2}>{L(config.title)}</Title>
-          </div>
-        </Group>
+    <Stack gap="sm" className="tc-mantine-page" data-testid={`object-list-${name}`}>
+      <Group justify="space-between" align="flex-end">
+        <div>
+          <Title order={2}>{L(config.title)}</Title>
+        </div>
+      </Group>
 
-        <Group gap="xs" align="flex-end" wrap="wrap">
-          {writable && (
-            <span data-testid="object-create">
-              <Button component={Link} to={`${config.path}/new`} color="dark" data-testid={`${name}-create`}>
-                {L(ui.createLabel)}
-              </Button>
-            </span>
-          )}
-          {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
-          {name === "offers" && writable && (
-            <>
-              <input
-                hidden
-                ref={csvInputRef}
-                type="file"
-                accept=".csv,text/csv"
-                data-testid={`${name}-csv-input`}
-                onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
-              />
-              <Button
-                variant="default"
-                data-testid={`${name}-import-csv`}
-                loading={importBusy}
-                onClick={() => csvInputRef.current?.click()}
-              >
-                {L("Import CSV")}
-              </Button>
-            </>
-          )}
-          {ui.groups && (
-            <span data-testid="groups-link">
-              <Button component={Link} to="/groups" variant="default" data-testid={`${name}-groups`}>
-                {L("Groups")}
-              </Button>
-            </span>
-          )}
-          <Button variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
-            {L("Help")}
-          </Button>
-          <div data-testid={`${name}-search`}>
-            <TextInput
-              label={L("Search")}
-              placeholder={L("Search")}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.currentTarget.value);
-                clearSelection();
-                resetPage();
-              }}
-              w={200}
-            />
-          </div>
-          {ui.filters
-            .filter((filter) => filter.enabled)
-            .map((filter) => {
-              const value =
-                filter.key === "state"
-                  ? state
-                  : filter.key === "group"
-                    ? group
-                    : filter.key === "source"
-                      ? source
-                      : filter.key === "network"
-                        ? network
-                        : null;
-              const setValue = (next: string | null) => {
-                if (filter.key === "state") setState(next);
-                else if (filter.key === "group") setGroup(next);
-                else if (filter.key === "source") setSource(next);
-                else if (filter.key === "network") setNetwork(next);
-                clearSelection();
-                resetPage();
-              };
-              const options =
-                filter.key === "state"
-                  ? (filter.options ?? []).map((option) => ({ value: option, label: option }))
-                  : filter.key === "group"
-                    ? (groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))
-                    : filter.key === "source"
-                      ? (sourcesQ.data ?? []).map((row) => ({
-                          value: String(row.id),
-                          label: String(row.name ?? row.id),
-                        }))
-                      : filter.key === "network"
-                        ? (networksQ.data ?? []).map((row) => ({
-                            value: String(row.id),
-                            label: String(row.name ?? row.id),
-                          }))
-                        : [];
-              const width =
-                filter.key === "group" || filter.key === "source" ? 190 : filter.key === "network" ? 220 : 130;
-              return (
-                <div key={filter.key} data-testid={`${name}-filter-${filter.key}`}>
-                  <Select
-                    label={L(filter.label)}
-                    placeholder={L(filter.label)}
-                    clearable
-                    searchable={filter.key !== "state"}
-                    value={value}
-                    onChange={setValue}
-                    data={options}
-                    w={width}
-                  />
-                </div>
-              );
-            })}
-          {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
-          {name === "sources" && (
-            <div className="pt-7" data-testid={`${name}-filter-clicks`}>
-              <Checkbox
-                label={L("With clicks")}
-                checked={withClicks}
-                onChange={(event) => {
-                  setWithClicks(event.currentTarget.checked);
-                  clearSelection();
-                  resetPage();
-                }}
-              />
-            </div>
-          )}
-          <div data-testid={`${name}-page-size`}>
-            <Select
-              label={L("Rows")}
-              data={PAGE_SIZE_OPTIONS.map(String)}
-              value={String(pageSize)}
-              onChange={(value) => {
-                if (!value) return;
-                setPageSize(Number(value));
-                clearSelection();
-                resetPage();
-              }}
-              w={90}
-            />
-          </div>
-          {ui.range && (
-            <div className="relative">
-              <Button
-                variant="default"
-                data-testid={`${name}-date-range`}
-                aria-expanded={dateOpen}
-                onClick={() => setDateOpen((value) => !value)}
-              >
-                {rangeLabel}
-              </Button>
-              {dateOpen && (
-                <DateRange
-                  ariaLabel="时间范围"
-                  value={dateValue}
-                  onChange={(value) => {
-                    setDateValue(value);
-                    setDateOpen(false);
-                    clearSelection();
-                    resetPage();
-                  }}
-                  onClose={() => setDateOpen(false)}
-                />
-              )}
-            </div>
-          )}
-          <Button
-            variant="default"
-            data-testid={`${name}-refresh`}
-            loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
-            // #539：与 Legacy 刷新同语义——失效本实体全部页缓存（含未挂载页），
-            // 使数据回升后跳回曾缓存空页/旧 total 的页码时真正重查，而不是命中 60s 内仍新鲜的旧缓存。
-            onClick={() =>
-              void Promise.all([
-                qc.invalidateQueries({ queryKey: ["entities", name] }),
-                ...(scopedTotals ? [statsQ.refetch()] : []),
-              ])
-            }
-          >
-            {L("Refresh")}
-          </Button>
-          <div className="relative">
-            <span
-              data-testid="column-picker"
-              onClick={() => {
-                const next = !columnsOpen;
-                setColumnsOpen(next);
-                if (next) placeColumnsPanel();
-              }}
-            >
-              <Button
-                ref={columnsButtonRef}
-                variant="default"
-                data-testid={`${name}-columns`}
-                aria-expanded={columnsOpen}
-                aria-haspopup="dialog"
-              >
-                {L("Columns")}
-              </Button>
-            </span>
-            {columnsOpen && (
-              <div data-testid="column-picker-panel">
-                <Paper
-                  shadow="md"
-                  p="sm"
-                  withBorder
-                  style={{
-                    position: "fixed",
-                    top: columnsPosition.top,
-                    left: columnsPosition.left,
-                    width: 240,
-                    maxHeight: columnsPosition.maxHeight || "70vh",
-                    overflowY: "auto",
-                    zIndex: 1000,
-                  }}
-                  data-testid={`${name}-columns-panel`}
-                  role="dialog"
-                  aria-label={L("Columns")}
-                  tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setColumnsOpen(false);
-                  }}
-                >
-                  <Stack gap={4}>
-                    {ui.columns.map((column) => {
-                      const position = visibleKeys.indexOf(column.key);
-                      return (
-                        <Group key={column.key} gap={4} wrap="nowrap">
-                          <Checkbox
-                            label={L(column.label)}
-                            checked={position >= 0}
-                            data-testid={`${name}-column-option-${column.key}`}
-                            onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
-                          />
-                          {position >= 0 && (
-                            <>
-                              <ActionIcon
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                aria-label={`${L("Move left")} ${L(column.label)}`}
-                                data-testid={`${name}-column-left-${column.key}`}
-                                disabled={position === 0}
-                                onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
-                              >
-                                <Icon name="chevron" width={12} height={12} className="rotate-90" />
-                              </ActionIcon>
-                              <ActionIcon
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                aria-label={`${L("Move right")} ${L(column.label)}`}
-                                data-testid={`${name}-column-right-${column.key}`}
-                                disabled={position === visibleKeys.length - 1}
-                                onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
-                              >
-                                <Icon name="chevron" width={12} height={12} className="-rotate-90" />
-                              </ActionIcon>
-                            </>
-                          )}
-                        </Group>
-                      );
-                    })}
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      aria-label="Reset"
-                      data-testid={`${name}-columns-reset`}
-                      onClick={resetColumns}
-                    >
-                      {L("Reset")}
-                    </Button>
-                  </Stack>
-                </Paper>
-              </div>
-            )}
-          </div>
-          <Button
-            variant="default"
-            data-testid={`${name}-export`}
-            loading={exportBusy}
-            disabled={!offersReadable}
-            onClick={() => void exportCsv()}
-          >
-            {L("Export")}
-          </Button>
-        </Group>
-
-        {listQ.isLoading && (
-          <Text size="sm" data-testid={`${name}-loading`}>
-            {L("Loading…")}
-          </Text>
-        )}
-        <QueryErrorNotice
-          scope="list"
-          error={listQ.error}
-          fetching={listQ.isFetching}
-          onRetry={() => listQ.refetch()}
-        />
-        {duplicateError && (
-          <Alert color="red" title="Duplicate failed" withCloseButton onClose={() => setDuplicateError(null)}>
-            {duplicateError}
-          </Alert>
-        )}
-        {/* #544：CSV 导入预览 / 结果（dry-run 后确认；失败逐行原因）。 */}
-        {importError && (
-          <Alert color="red" title="Import failed" withCloseButton onClose={() => setImportError(null)}>
-            {importError}
-          </Alert>
-        )}
-        {importPreview && (
-          <Alert
-            color={importPreview.failed.length > 0 ? "yellow" : "teal"}
-            title={L("Import CSV")}
-            withCloseButton
-            onClose={() => {
-              setImportPreview(null);
-              if (csvInputRef.current) csvInputRef.current.value = "";
-            }}
-          >
-            <Text size="sm">
-              {i18n.t("csvImport.preview", {
-                defaultValue: "{{valid}} valid, {{skipped}} duplicates skipped, {{failed}} errors",
-                valid: importPreview.valid,
-                skipped: importPreview.skipped.length,
-                failed: importPreview.failed.length,
-              })}
-            </Text>
-            {importPreview.failed.length > 0 && (
-              <Text size="xs" mt={4}>
-                {importPreview.failed
-                  .slice(0, 5)
-                  .map((failure) => `#${failure.index + 2}: ${failure.reason}`)
-                  .join("; ")}
-              </Text>
-            )}
-            <Button
-              size="xs"
-              mt={8}
-              variant="filled"
-              data-testid="offers-import-confirm"
-              disabled={importPreview.valid === 0 || importBusy}
-              loading={importBusy}
-              onClick={() => void confirmOfferImport()}
-            >
-              {L("Import")}
+      <Group gap="xs" align="flex-end" wrap="wrap">
+        {writable && (
+          <span data-testid="object-create">
+            <Button component={Link} to={`${config.path}/new`} color="dark" data-testid={`${name}-create`}>
+              {L(ui.createLabel)}
             </Button>
-          </Alert>
+          </span>
         )}
-        <QueryErrorNotice
-          scope="metrics"
-          error={statsQ.error}
-          fetching={statsQ.isFetching}
-          onRetry={() => statsQ.refetch()}
-        />
-
-        {selected.length > 0 && (
-          <Group gap="xs" wrap="wrap" data-testid={`${name}-bulk-bar`}>
-            <Text size="sm" fw={600} data-testid={`${name}-bulk-count`}>
-              {selected.length} {L("selected")}
-            </Text>
-            {selected.length < total && (
-              <Button
-                size="xs"
-                variant="default"
-                data-testid={`${name}-bulk-select-all`}
-                loading={selectAllBusy}
-                disabled={!scopeActionable}
-                onClick={() => void selectAllMatching()}
-              >
-                {L("Select all")} {Math.min(total, EXPORT_MAX_ROWS)}
-              </Button>
-            )}
+        {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
+        {name === "offers" && writable && (
+          <>
+            <input
+              hidden
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              data-testid={`${name}-csv-input`}
+              onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
+            />
             <Button
-              size="xs"
               variant="default"
-              data-testid={`${name}-bulk-invert-page`}
-              disabled={!scopeActionable}
-              onClick={invertPage}
+              data-testid={`${name}-import-csv`}
+              loading={importBusy}
+              onClick={() => csvInputRef.current?.click()}
             >
-              {L("Invert page")}
+              {L("Import CSV")}
             </Button>
-            <Button size="xs" variant="default" data-testid={`${name}-bulk-clear`} onClick={clearSelection}>
-              {L("Clear")}
+          </>
+        )}
+        {ui.groups && (
+          <span data-testid="groups-link">
+            <Button component={Link} to="/groups" variant="default" data-testid={`${name}-groups`}>
+              {L("Groups")}
             </Button>
-            {/* #538：对象能力矩阵渲染的批量动作（Keitaro 双端矩阵；Enable/Disable 仅 Campaigns）。 */}
-            {supportsBulkState && writable && (
-              <>
-                <Button
-                  size="xs"
-                  variant="default"
-                  data-testid={`${name}-bulk-enable`}
-                  loading={bulkBusy}
-                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
-                  onClick={runBulkEnable}
-                >
-                  {L("Enable")}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="default"
-                  data-testid={`${name}-bulk-disable`}
-                  loading={bulkBusy}
-                  disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
-                  onClick={runBulkDisable}
-                >
-                  {L("Disable")}
-                </Button>
-              </>
-            )}
-            {supportsBulkClone && writable && (
-              <Button
-                size="xs"
-                variant="default"
-                data-testid={`${name}-bulk-clone`}
-                loading={bulkBusy}
-                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
-                onClick={runBulkClone}
-              >
-                {L("Clone")}
-              </Button>
-            )}
-            {supportsBulkDelete && writable && (
-              <Button
-                size="xs"
-                variant="default"
-                color="red"
-                data-testid={`${name}-bulk-delete`}
-                loading={bulkBusy}
-                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
-                onClick={runBulkDelete}
-              >
-                {L("Delete")}
-              </Button>
-            )}
-            {supportsBulkReport && (
-              <Button
-                size="xs"
-                variant="default"
-                data-testid={`${name}-bulk-report`}
-                disabled={!scopeActionable || bulkBusy || selectAllBusy}
-                onClick={runBulkReport}
-              >
-                {L("Report")}
-              </Button>
-            )}
-            {supportsReplaceDomain && writable && (
-              <>
-                <input
-                  aria-label="Replace with domain"
-                  className="tc-input w-[200px]"
-                  placeholder="new-domain.com"
-                  data-testid={`${name}-bulk-replace-domain-input`}
-                  value={replaceDomain}
-                  disabled={bulkBusy}
-                  onChange={(event) => {
-                    setReplaceDomain(event.currentTarget.value);
-                    setReplacePreview(null);
-                  }}
-                />
-                <Button
-                  size="xs"
-                  variant="default"
-                  data-testid={`${name}-bulk-replace-domain`}
-                  disabled={!replaceDomain.trim() || bulkBusy}
-                  onClick={() => void runReplaceDomain()}
-                >
-                  {L("Replace Domain")}
-                </Button>
-              </>
-            )}
-            {supportsGroup && writable && (
-              <>
-                <div data-testid={`${name}-bulk-assign-group`}>
-                  <Select
-                    placeholder={L("Assign to group...")}
-                    data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
-                    value={bulkGroup}
-                    disabled={!scopeActionable || bulkBusy || unknownUnresolved}
-                    onChange={(value) => setBulkGroup(value ?? "")}
-                    w={200}
-                    size="xs"
-                  />
-                </div>
-                <Button
-                  size="xs"
-                  data-testid={`${name}-bulk-assign`}
-                  disabled={!bulkGroup || bulkBusy || !scopeActionable || unknownUnresolved}
-                  loading={bulkBusy}
-                  onClick={() => void runBulkAssign()}
-                >
-                  {L("Assign")}
-                </Button>
-              </>
-            )}
-          </Group>
+          </span>
         )}
-        {bulkResult && (
-          <Alert
-            color={bulkResult.error || bulkResult.failed.length ? "yellow" : "green"}
-            data-testid={`${name}-bulk-result`}
-            withCloseButton
-            onClose={() => setBulkResult(null)}
-          >
-            {bulkResult.error
-              ? i18n.t("bulk.stopped", {
-                  defaultValue: "Bulk action stopped: {{error}}",
-                  error: bulkResult.error,
-                })
-              : bulkResult.action === "state"
-                ? i18n.t("bulk.stateDone", {
-                    defaultValue: "State updated on {{updated}} of {{total}}",
-                    updated: bulkResult.updated,
-                    total: bulkResult.updated + bulkResult.failed.length,
-                  })
-                : bulkResult.action === "clone"
-                  ? i18n.t("bulk.clonedDone", {
-                      defaultValue: "Cloned {{updated}} of {{total}}",
-                      updated: bulkResult.updated,
-                      total: bulkResult.updated + bulkResult.failed.length,
-                    })
-                  : bulkResult.action === "delete"
-                    ? i18n.t("bulk.deletedDone", {
-                        defaultValue: "Deleted {{updated}} of {{total}}",
-                        updated: bulkResult.updated,
-                        total: bulkResult.updated + bulkResult.failed.length,
-                      })
-                    : i18n.t("bulk.assigned", {
-                        defaultValue: "Assigned {{updated}} of {{total}}",
-                        updated: bulkResult.updated,
-                        total: bulkResult.updated + bulkResult.failed.length,
-                      })}
-            {bulkResult.failed.length > 0 && (
-              <div data-testid={`${name}-bulk-failed-details`}>
-                {L("Failed")}: {bulkResult.failed.map((failure) => `${failure.id} (${failure.reason})`).join(", ")}
-              </div>
-            )}
-            {(bulkResult?.unknown?.length ?? 0) > 0 && (
-              <div data-testid={`${name}-bulk-unknown`}>
-                <Text span size="sm">
-                  {L("Interrupted")}: {bulkResult.unknown?.length ?? 0} {L("results unknown")},{" "}
-                  {bulkResult.untried?.length ?? 0} {L("not attempted")}.{" "}
-                  {L("No automatic resend; reconcile before retrying")}.
-                </Text>
-              </div>
-            )}
-            {bulkResult.reconciled && (
-              <div data-testid={`${name}-bulk-reconciled`}>
-                <Text span size="sm">
-                  {L("Reconciled")}: {bulkResult.reconciled.alreadyApplied.length} {L("already in group")},{" "}
-                  {bulkResult.reconciled.pending.length} {L("still pending")}, {bulkResult.reconciled.missing.length}{" "}
-                  {L("missing")}.
-                </Text>
-              </div>
-            )}
-          </Alert>
-        )}
-        {/* #538 C06：未对账 unknown 的持久提示——dismiss/清空/全选不抹掉对账证据与阻断。
-             Reconcile 按钮只在这里宿主（data-testid 保持 />与负控/既有 e2e 对齐）。 */}
-        {unresolved && (
-          <Alert color="yellow" data-testid={`${name}-bulk-unknown-pending`}>
-            <Group gap="sm" wrap="wrap">
-              <Text span size="sm">
-                {L("Interrupted")}: {unresolved.unknown.length} {L("results unknown")}.{" "}
-                {L("No automatic resend; reconcile before retrying")}.
-              </Text>
-              <Button
-                size="xs"
-                variant="default"
-                data-testid={`${name}-bulk-reconcile`}
-                disabled={bulkBusy}
-                loading={bulkBusy}
-                onClick={() => void reconcileUnknown()}
-              >
-                {L("Reconcile & retry")}
-              </Button>
-            </Group>
-          </Alert>
-        )}
-        {replacePreview && (
-          <Alert
-            color={replacePreview.skipped.length ? "yellow" : "green"}
-            data-testid={`${name}-replace-domain-result`}
-          >
-            Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
-          </Alert>
-        )}
-        {exportError && (
-          <Alert
-            color={exportError.includes("failed") ? "red" : "blue"}
-            data-testid={`${name}-export-error`}
-            withCloseButton
-            onClose={() => setExportError(null)}
-          >
-            <span data-testid="export-note">{exportError}</span>
-          </Alert>
-        )}
-        {cfError && (
-          <Alert color="red" data-testid={`${name}-cf-error`} withCloseButton onClose={() => setCfError(null)}>
-            {cfError}
-          </Alert>
-        )}
-        {recheckError && (
-          <Alert
-            color="yellow"
-            data-testid={`${name}-recheck-error`}
-            withCloseButton
-            onClose={() => setRecheckError(null)}
-          >
-            {recheckError}
-          </Alert>
-        )}
-
-        {name === "networks" && (
-          <Text size="xs" c="dimmed" data-testid="network-metrics-note">
-            Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers
-            includes archived offers.
-          </Text>
-        )}
-
-        <div data-testid="entity-table">
-          <DataTable
-            className="tc-mantine-table"
-            data-testid={`${name}-table`}
-            records={rows}
-            columns={columnsWithActions}
-            idAccessor={(row) => String(row.id)}
-            fetching={listQ.isFetching}
-            height="calc(100dvh - 300px)"
-            minHeight={420}
-            scrollViewportRef={scrollViewportRef}
-            highlightOnHover
-            withTableBorder
-            pinFirstColumn={false}
-            sortStatus={sortStatus}
-            onSortStatusChange={(status) => {
-              setSort(String(status.columnAccessor));
-              setOrder(status.direction);
+        <Button variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
+          {L("Help")}
+        </Button>
+        <div data-testid={`${name}-search`}>
+          <TextInput
+            label={L("Search")}
+            placeholder={L("Search")}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.currentTarget.value);
               clearSelection();
               resetPage();
             }}
-            selectedRecords={selectedRecords}
-            onSelectedRecordsChange={(records) => {
-              // #538：placeholder/防抖未决时行选不落（placeholder 行不产生选择）。
-              if (!scopeActionable) return;
-              const kept = selected.filter((id) => !pageIds.includes(id));
-              setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
-            }}
-            emptyState={
-              <div data-testid="entity-empty">
-                <Text data-testid={`${name}-mantine-empty`}>{L("No data")}</Text>
-              </div>
-            }
-            noRecordsText={L("No data")}
+            w={200}
           />
         </div>
-
-        <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid={`${name}-pagination`}>
-          <Text size="xs" data-testid="page-range">
-            {total === 0
-              ? ""
-              : `${Math.min(total, page * pageSize + 1)} - ${Math.min(total, (page + 1) * pageSize)} ${L("of")} ${total}`}
-          </Text>
-          <Pagination
-            total={Math.max(1, pages)}
-            value={Math.min(page + 1, Math.max(1, pages))}
-            onChange={(value) => goToPage(fromRowPage(value))}
-            withEdges
-            withControls
-            getControlProps={(control) =>
-              control === "first"
-                ? { "aria-label": "First page" }
-                : control === "last"
-                  ? { "aria-label": "Last page" }
-                  : control === "previous"
-                    ? { "aria-label": "Previous page" }
-                    : { "aria-label": "Next page" }
-            }
+        {ui.filters
+          .filter((filter) => filter.enabled)
+          .map((filter) => {
+            const value =
+              filter.key === "state"
+                ? state
+                : filter.key === "group"
+                  ? group
+                  : filter.key === "source"
+                    ? source
+                    : filter.key === "network"
+                      ? network
+                      : null;
+            const setValue = (next: string | null) => {
+              if (filter.key === "state") setState(next);
+              else if (filter.key === "group") setGroup(next);
+              else if (filter.key === "source") setSource(next);
+              else if (filter.key === "network") setNetwork(next);
+              clearSelection();
+              resetPage();
+            };
+            const options =
+              filter.key === "state"
+                ? (filter.options ?? []).map((option) => ({ value: option, label: option }))
+                : filter.key === "group"
+                  ? (groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))
+                  : filter.key === "source"
+                    ? (sourcesQ.data ?? []).map((row) => ({
+                        value: String(row.id),
+                        label: String(row.name ?? row.id),
+                      }))
+                    : filter.key === "network"
+                      ? (networksQ.data ?? []).map((row) => ({
+                          value: String(row.id),
+                          label: String(row.name ?? row.id),
+                        }))
+                      : [];
+            const width =
+              filter.key === "group" || filter.key === "source" ? 190 : filter.key === "network" ? 220 : 130;
+            return (
+              <div key={filter.key} data-testid={`${name}-filter-${filter.key}`}>
+                <Select
+                  label={L(filter.label)}
+                  placeholder={L(filter.label)}
+                  clearable
+                  searchable={filter.key !== "state"}
+                  value={value}
+                  onChange={setValue}
+                  data={options}
+                  w={width}
+                />
+              </div>
+            );
+          })}
+        {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
+        {name === "sources" && (
+          <div className="pt-7" data-testid={`${name}-filter-clicks`}>
+            <Checkbox
+              label={L("With clicks")}
+              checked={withClicks}
+              onChange={(event) => {
+                setWithClicks(event.currentTarget.checked);
+                clearSelection();
+                resetPage();
+              }}
+            />
+          </div>
+        )}
+        <div data-testid={`${name}-page-size`}>
+          <Select
+            label={L("Rows")}
+            data={PAGE_SIZE_OPTIONS.map(String)}
+            value={String(pageSize)}
+            onChange={(value) => {
+              if (!value) return;
+              setPageSize(Number(value));
+              clearSelection();
+              resetPage();
+            }}
+            w={90}
           />
-          {total > 0 && (
-            <Text size="xs" data-testid="page-total" style={{ color: "var(--tc-muted)" }}>
-              {Math.min(page + 1, pages)} / {pages}
-            </Text>
-          )}
-          {total > 0 && pages > 1 && (
-            <Group gap="xs" wrap="nowrap" data-testid="page-jump">
-              <Text size="xs" style={{ color: "var(--tc-muted)" }}>
-                {L("Go to page")}
-              </Text>
-              <NumberInput
-                aria-label={L("跳页")}
-                data-testid="page-jump-input"
-                min={1}
-                max={pages}
-                w={64}
-                size="xs"
-                value={jumpValue === "" || Number.isNaN(Number(jumpValue)) ? "" : Number(jumpValue)}
-                onChange={(value) => setJumpValue(value == null ? "" : String(value))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    applyJump();
-                  } else if (event.key === "Home") {
-                    event.preventDefault();
-                    goToPage(0);
-                    setJumpValue("");
-                  } else if (event.key === "End") {
-                    event.preventDefault();
-                    goToPage(pages - 1);
-                    setJumpValue("");
-                  }
+        </div>
+        {ui.range && (
+          <div className="relative">
+            <Button
+              variant="default"
+              data-testid={`${name}-date-range`}
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((value) => !value)}
+            >
+              {rangeLabel}
+            </Button>
+            {dateOpen && (
+              <DateRange
+                ariaLabel="时间范围"
+                value={dateValue}
+                onChange={(value) => {
+                  setDateValue(value);
+                  setDateOpen(false);
+                  clearSelection();
+                  resetPage();
                 }}
+                onClose={() => setDateOpen(false)}
               />
-              <Button size="xs" variant="default" data-testid="page-jump-go" onClick={applyJump}>
-                {L("Go")}
-              </Button>
-            </Group>
+            )}
+          </div>
+        )}
+        <Button
+          variant="default"
+          data-testid={`${name}-refresh`}
+          loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
+          // #539：与 Legacy 刷新同语义——失效本实体全部页缓存（含未挂载页），
+          // 使数据回升后跳回曾缓存空页/旧 total 的页码时真正重查，而不是命中 60s 内仍新鲜的旧缓存。
+          onClick={() =>
+            void Promise.all([
+              qc.invalidateQueries({ queryKey: ["entities", name] }),
+              ...(scopedTotals ? [statsQ.refetch()] : []),
+            ])
+          }
+        >
+          {L("Refresh")}
+        </Button>
+        <div className="relative">
+          <span
+            data-testid="column-picker"
+            onClick={() => {
+              const next = !columnsOpen;
+              setColumnsOpen(next);
+              if (next) placeColumnsPanel();
+            }}
+          >
+            <Button
+              ref={columnsButtonRef}
+              variant="default"
+              data-testid={`${name}-columns`}
+              aria-expanded={columnsOpen}
+              aria-haspopup="dialog"
+            >
+              {L("Columns")}
+            </Button>
+          </span>
+          {columnsOpen && (
+            <div data-testid="column-picker-panel">
+              <Paper
+                shadow="md"
+                p="sm"
+                withBorder
+                style={{
+                  position: "fixed",
+                  top: columnsPosition.top,
+                  left: columnsPosition.left,
+                  width: 240,
+                  maxHeight: columnsPosition.maxHeight || "70vh",
+                  overflowY: "auto",
+                  zIndex: 1000,
+                }}
+                data-testid={`${name}-columns-panel`}
+                role="dialog"
+                aria-label={L("Columns")}
+                tabIndex={-1}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setColumnsOpen(false);
+                }}
+              >
+                <Stack gap={4}>
+                  {ui.columns.map((column) => {
+                    const position = visibleKeys.indexOf(column.key);
+                    return (
+                      <Group key={column.key} gap={4} wrap="nowrap">
+                        <Checkbox
+                          label={L(column.label)}
+                          checked={position >= 0}
+                          data-testid={`${name}-column-option-${column.key}`}
+                          onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                        />
+                        {position >= 0 && (
+                          <>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              aria-label={`${L("Move left")} ${L(column.label)}`}
+                              data-testid={`${name}-column-left-${column.key}`}
+                              disabled={position === 0}
+                              onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
+                            >
+                              <Icon name="chevron" width={12} height={12} className="rotate-90" />
+                            </ActionIcon>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              aria-label={`${L("Move right")} ${L(column.label)}`}
+                              data-testid={`${name}-column-right-${column.key}`}
+                              disabled={position === visibleKeys.length - 1}
+                              onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
+                            >
+                              <Icon name="chevron" width={12} height={12} className="-rotate-90" />
+                            </ActionIcon>
+                          </>
+                        )}
+                      </Group>
+                    );
+                  })}
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    aria-label="Reset"
+                    data-testid={`${name}-columns-reset`}
+                    onClick={resetColumns}
+                  >
+                    {L("Reset")}
+                  </Button>
+                </Stack>
+              </Paper>
+            </div>
           )}
-        </Group>
+        </div>
+        <Button
+          variant="default"
+          data-testid={`${name}-export`}
+          loading={exportBusy}
+          disabled={!offersReadable}
+          onClick={() => void exportCsv()}
+        >
+          {L("Export")}
+        </Button>
+      </Group>
 
-        <Group gap="md" wrap="wrap" data-testid={`${name}-totals`} aria-busy={statsQ.isLoading}>
-          <Text size="xs" fw={700}>
-            Σ
+      {listQ.isLoading && (
+        <Text size="sm" data-testid={`${name}-loading`}>
+          {L("Loading…")}
+        </Text>
+      )}
+      <QueryErrorNotice scope="list" error={listQ.error} fetching={listQ.isFetching} onRetry={() => listQ.refetch()} />
+      {duplicateError && (
+        <Alert color="red" title="Duplicate failed" withCloseButton onClose={() => setDuplicateError(null)}>
+          {duplicateError}
+        </Alert>
+      )}
+      {/* #544：CSV 导入预览 / 结果（dry-run 后确认；失败逐行原因）。 */}
+      {importError && (
+        <Alert color="red" title="Import failed" withCloseButton onClose={() => setImportError(null)}>
+          {importError}
+        </Alert>
+      )}
+      {importPreview && (
+        <Alert
+          color={importPreview.failed.length > 0 ? "yellow" : "teal"}
+          title={L("Import CSV")}
+          withCloseButton
+          onClose={() => {
+            setImportPreview(null);
+            if (csvInputRef.current) csvInputRef.current.value = "";
+          }}
+        >
+          <Text size="sm">
+            {i18n.t("csvImport.preview", {
+              defaultValue: "{{valid}} valid, {{skipped}} duplicates skipped, {{failed}} errors",
+              valid: importPreview.valid,
+              skipped: importPreview.skipped.length,
+              failed: importPreview.failed.length,
+            })}
           </Text>
-          {metricColumns.map((column) => (
-            <Text size="xs" key={column.key}>
-              <Text span>{L(column.label)}: </Text>
-              {column.metric && totalsReady ? (totalsText(column.metric, totals) ?? "—") : "—"}
+          {importPreview.failed.length > 0 && (
+            <Text size="xs" mt={4}>
+              {importPreview.failed
+                .slice(0, 5)
+                .map((failure) => `#${failure.index + 2}: ${failure.reason}`)
+                .join("; ")}
             </Text>
-          ))}
-        </Group>
-
-        <Group justify="space-between">
-          <Text size="xs">
-            {selected.length} {L("selected")}
-          </Text>
+          )}
           <Button
             size="xs"
-            variant="subtle"
-            disabled={selected.length === 0}
-            onClick={() => setSelected([])}
-            data-testid={`${name}-mantine-clear-selection`}
+            mt={8}
+            variant="filled"
+            data-testid="offers-import-confirm"
+            disabled={importPreview.valid === 0 || importBusy}
+            loading={importBusy}
+            onClick={() => void confirmOfferImport()}
           >
-            Clear selection
+            {L("Import")}
           </Button>
+        </Alert>
+      )}
+      <QueryErrorNotice
+        scope="metrics"
+        error={statsQ.error}
+        fetching={statsQ.isFetching}
+        onRetry={() => statsQ.refetch()}
+      />
+
+      {selected.length > 0 && (
+        <Group gap="xs" wrap="wrap" data-testid={`${name}-bulk-bar`}>
+          <Text size="sm" fw={600} data-testid={`${name}-bulk-count`}>
+            {selected.length} {L("selected")}
+          </Text>
+          {selected.length < total && (
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-bulk-select-all`}
+              loading={selectAllBusy}
+              disabled={!scopeActionable}
+              onClick={() => void selectAllMatching()}
+            >
+              {L("Select all")} {Math.min(total, EXPORT_MAX_ROWS)}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="default"
+            data-testid={`${name}-bulk-invert-page`}
+            disabled={!scopeActionable}
+            onClick={invertPage}
+          >
+            {L("Invert page")}
+          </Button>
+          <Button size="xs" variant="default" data-testid={`${name}-bulk-clear`} onClick={clearSelection}>
+            {L("Clear")}
+          </Button>
+          {/* #538：对象能力矩阵渲染的批量动作（Keitaro 双端矩阵；Enable/Disable 仅 Campaigns）。 */}
+          {supportsBulkState && writable && (
+            <>
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-enable`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkEnable}
+              >
+                {L("Enable")}
+              </Button>
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-disable`}
+                loading={bulkBusy}
+                disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+                onClick={runBulkDisable}
+              >
+                {L("Disable")}
+              </Button>
+            </>
+          )}
+          {supportsBulkClone && writable && (
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-bulk-clone`}
+              loading={bulkBusy}
+              disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+              onClick={runBulkClone}
+            >
+              {L("Clone")}
+            </Button>
+          )}
+          {supportsBulkDelete && writable && (
+            <Button
+              size="xs"
+              variant="default"
+              color="red"
+              data-testid={`${name}-bulk-delete`}
+              loading={bulkBusy}
+              disabled={!scopeActionable || bulkBusy || selectAllBusy || unknownUnresolved}
+              onClick={runBulkDelete}
+            >
+              {L("Delete")}
+            </Button>
+          )}
+          {supportsBulkReport && (
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-bulk-report`}
+              disabled={!scopeActionable || bulkBusy || selectAllBusy}
+              onClick={runBulkReport}
+            >
+              {L("Report")}
+            </Button>
+          )}
+          {supportsReplaceDomain && writable && (
+            <>
+              <input
+                aria-label="Replace with domain"
+                className="tc-input w-[200px]"
+                placeholder="new-domain.com"
+                data-testid={`${name}-bulk-replace-domain-input`}
+                value={replaceDomain}
+                disabled={bulkBusy}
+                onChange={(event) => {
+                  setReplaceDomain(event.currentTarget.value);
+                  setReplacePreview(null);
+                }}
+              />
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-bulk-replace-domain`}
+                disabled={!replaceDomain.trim() || bulkBusy}
+                onClick={() => void runReplaceDomain()}
+              >
+                {L("Replace Domain")}
+              </Button>
+            </>
+          )}
+          {supportsGroup && writable && (
+            <>
+              <div data-testid={`${name}-bulk-assign-group`}>
+                <Select
+                  placeholder={L("Assign to group...")}
+                  data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
+                  value={bulkGroup}
+                  disabled={!scopeActionable || bulkBusy || unknownUnresolved}
+                  onChange={(value) => setBulkGroup(value ?? "")}
+                  w={200}
+                  size="xs"
+                />
+              </div>
+              <Button
+                size="xs"
+                data-testid={`${name}-bulk-assign`}
+                disabled={!bulkGroup || bulkBusy || !scopeActionable || unknownUnresolved}
+                loading={bulkBusy}
+                onClick={() => void runBulkAssign()}
+              >
+                {L("Assign")}
+              </Button>
+            </>
+          )}
         </Group>
-      </Stack>
-    </TcMantineProvider>
+      )}
+      {bulkResult && (
+        <Alert
+          color={bulkResult.error || bulkResult.failed.length ? "yellow" : "green"}
+          data-testid={`${name}-bulk-result`}
+          withCloseButton
+          onClose={() => setBulkResult(null)}
+        >
+          {bulkResult.error
+            ? i18n.t("bulk.stopped", {
+                defaultValue: "Bulk action stopped: {{error}}",
+                error: bulkResult.error,
+              })
+            : bulkResult.action === "state"
+              ? i18n.t("bulk.stateDone", {
+                  defaultValue: "State updated on {{updated}} of {{total}}",
+                  updated: bulkResult.updated,
+                  total: bulkResult.updated + bulkResult.failed.length,
+                })
+              : bulkResult.action === "clone"
+                ? i18n.t("bulk.clonedDone", {
+                    defaultValue: "Cloned {{updated}} of {{total}}",
+                    updated: bulkResult.updated,
+                    total: bulkResult.updated + bulkResult.failed.length,
+                  })
+                : bulkResult.action === "delete"
+                  ? i18n.t("bulk.deletedDone", {
+                      defaultValue: "Deleted {{updated}} of {{total}}",
+                      updated: bulkResult.updated,
+                      total: bulkResult.updated + bulkResult.failed.length,
+                    })
+                  : i18n.t("bulk.assigned", {
+                      defaultValue: "Assigned {{updated}} of {{total}}",
+                      updated: bulkResult.updated,
+                      total: bulkResult.updated + bulkResult.failed.length,
+                    })}
+          {bulkResult.failed.length > 0 && (
+            <div data-testid={`${name}-bulk-failed-details`}>
+              {L("Failed")}: {bulkResult.failed.map((failure) => `${failure.id} (${failure.reason})`).join(", ")}
+            </div>
+          )}
+          {(bulkResult?.unknown?.length ?? 0) > 0 && (
+            <div data-testid={`${name}-bulk-unknown`}>
+              <Text span size="sm">
+                {L("Interrupted")}: {bulkResult.unknown?.length ?? 0} {L("results unknown")},{" "}
+                {bulkResult.untried?.length ?? 0} {L("not attempted")}.{" "}
+                {L("No automatic resend; reconcile before retrying")}.
+              </Text>
+            </div>
+          )}
+          {bulkResult.reconciled && (
+            <div data-testid={`${name}-bulk-reconciled`}>
+              <Text span size="sm">
+                {L("Reconciled")}: {bulkResult.reconciled.alreadyApplied.length} {L("already in group")},{" "}
+                {bulkResult.reconciled.pending.length} {L("still pending")}, {bulkResult.reconciled.missing.length}{" "}
+                {L("missing")}.
+              </Text>
+            </div>
+          )}
+        </Alert>
+      )}
+      {/* #538 C06：未对账 unknown 的持久提示——dismiss/清空/全选不抹掉对账证据与阻断。
+             Reconcile 按钮只在这里宿主（data-testid 保持 />与负控/既有 e2e 对齐）。 */}
+      {unresolved && (
+        <Alert color="yellow" data-testid={`${name}-bulk-unknown-pending`}>
+          <Group gap="sm" wrap="wrap">
+            <Text span size="sm">
+              {L("Interrupted")}: {unresolved.unknown.length} {L("results unknown")}.{" "}
+              {L("No automatic resend; reconcile before retrying")}.
+            </Text>
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-bulk-reconcile`}
+              disabled={bulkBusy}
+              loading={bulkBusy}
+              onClick={() => void reconcileUnknown()}
+            >
+              {L("Reconcile & retry")}
+            </Button>
+          </Group>
+        </Alert>
+      )}
+      {replacePreview && (
+        <Alert color={replacePreview.skipped.length ? "yellow" : "green"} data-testid={`${name}-replace-domain-result`}>
+          Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
+        </Alert>
+      )}
+      {exportError && (
+        <Alert
+          color={exportError.includes("failed") ? "red" : "blue"}
+          data-testid={`${name}-export-error`}
+          withCloseButton
+          onClose={() => setExportError(null)}
+        >
+          <span data-testid="export-note">{exportError}</span>
+        </Alert>
+      )}
+      {cfError && (
+        <Alert color="red" data-testid={`${name}-cf-error`} withCloseButton onClose={() => setCfError(null)}>
+          {cfError}
+        </Alert>
+      )}
+      {recheckError && (
+        <Alert
+          color="yellow"
+          data-testid={`${name}-recheck-error`}
+          withCloseButton
+          onClose={() => setRecheckError(null)}
+        >
+          {recheckError}
+        </Alert>
+      )}
+
+      {name === "networks" && (
+        <Text size="xs" c="dimmed" data-testid="network-metrics-note">
+          Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers
+          includes archived offers.
+        </Text>
+      )}
+
+      <div data-testid="entity-table">
+        <DataTable
+          className="tc-mantine-table"
+          data-testid={`${name}-table`}
+          records={rows}
+          columns={columnsWithActions}
+          idAccessor={(row) => String(row.id)}
+          fetching={listQ.isFetching}
+          height="calc(100dvh - 300px)"
+          minHeight={420}
+          scrollViewportRef={scrollViewportRef}
+          highlightOnHover
+          withTableBorder
+          pinFirstColumn={false}
+          sortStatus={sortStatus}
+          onSortStatusChange={(status) => {
+            setSort(String(status.columnAccessor));
+            setOrder(status.direction);
+            clearSelection();
+            resetPage();
+          }}
+          selectedRecords={selectedRecords}
+          onSelectedRecordsChange={(records) => {
+            // #538：placeholder/防抖未决时行选不落（placeholder 行不产生选择）。
+            if (!scopeActionable) return;
+            const kept = selected.filter((id) => !pageIds.includes(id));
+            setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
+          }}
+          emptyState={
+            <div data-testid="entity-empty">
+              <Text data-testid={`${name}-mantine-empty`}>{L("No data")}</Text>
+            </div>
+          }
+          noRecordsText={L("No data")}
+        />
+      </div>
+
+      <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid={`${name}-pagination`}>
+        <Text size="xs" data-testid="page-range">
+          {total === 0
+            ? ""
+            : `${Math.min(total, page * pageSize + 1)} - ${Math.min(total, (page + 1) * pageSize)} ${L("of")} ${total}`}
+        </Text>
+        <Pagination
+          total={Math.max(1, pages)}
+          value={Math.min(page + 1, Math.max(1, pages))}
+          onChange={(value) => goToPage(fromRowPage(value))}
+          withEdges
+          withControls
+          getControlProps={(control) =>
+            control === "first"
+              ? { "aria-label": "First page" }
+              : control === "last"
+                ? { "aria-label": "Last page" }
+                : control === "previous"
+                  ? { "aria-label": "Previous page" }
+                  : { "aria-label": "Next page" }
+          }
+        />
+        {total > 0 && (
+          <Text size="xs" data-testid="page-total" style={{ color: "var(--tc-muted)" }}>
+            {Math.min(page + 1, pages)} / {pages}
+          </Text>
+        )}
+        {total > 0 && pages > 1 && (
+          <Group gap="xs" wrap="nowrap" data-testid="page-jump">
+            <Text size="xs" style={{ color: "var(--tc-muted)" }}>
+              {L("Go to page")}
+            </Text>
+            <NumberInput
+              aria-label={L("跳页")}
+              data-testid="page-jump-input"
+              min={1}
+              max={pages}
+              w={64}
+              size="xs"
+              value={jumpValue === "" || Number.isNaN(Number(jumpValue)) ? "" : Number(jumpValue)}
+              onChange={(value) => setJumpValue(value == null ? "" : String(value))}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  applyJump();
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  goToPage(0);
+                  setJumpValue("");
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  goToPage(pages - 1);
+                  setJumpValue("");
+                }
+              }}
+            />
+            <Button size="xs" variant="default" data-testid="page-jump-go" onClick={applyJump}>
+              {L("Go")}
+            </Button>
+          </Group>
+        )}
+      </Group>
+
+      <Group gap="md" wrap="wrap" data-testid={`${name}-totals`} aria-busy={statsQ.isLoading}>
+        <Text size="xs" fw={700}>
+          Σ
+        </Text>
+        {metricColumns.map((column) => (
+          <Text size="xs" key={column.key}>
+            <Text span>{L(column.label)}: </Text>
+            {column.metric && totalsReady ? (totalsText(column.metric, totals) ?? "—") : "—"}
+          </Text>
+        ))}
+      </Group>
+
+      <Group justify="space-between">
+        <Text size="xs">
+          {selected.length} {L("selected")}
+        </Text>
+        <Button
+          size="xs"
+          variant="subtle"
+          disabled={selected.length === 0}
+          onClick={() => setSelected([])}
+          data-testid={`${name}-mantine-clear-selection`}
+        >
+          Clear selection
+        </Button>
+      </Group>
+    </Stack>
   );
 }

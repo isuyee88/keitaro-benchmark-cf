@@ -10,7 +10,6 @@ import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateRange";
 import FilterDialog from "../components/FilterDialog";
 import MantinePager from "../components/MantinePager";
-import TcMantineProvider from "../components/TcMantineProvider";
 import ReportGrid from "../components/ReportGrid";
 import DashboardChart from "../components/DashboardChart";
 import ToneValue from "../components/ToneValue";
@@ -375,212 +374,210 @@ export default function Trends() {
   const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;
 
   return (
-    <TcMantineProvider>
-      <section>
-        <h1 className="page-title mb-3">Trends</h1>
-        {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
+    <section>
+      <h1 className="page-title mb-3">Trends</h1>
+      {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
             内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}>
-            {SEGMENTS.map((s) => (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}>
+          {SEGMENTS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              aria-pressed={segmentKey === s.key.toLowerCase()}
+              onClick={() => {
+                // #141：粒度入 URL（push），后退可回到上一粒度。
+                updateQuery({ segmentKey: s.key.toLowerCase() });
+                changePage(0);
+              }}
+            >
+              {s.key}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="relative">
+            <button
+              type="button"
+              aria-label={t("_3")}
+              className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((open) => !open)}
+            >
+              <span className="truncate">
+                {dateValue.kind === "custom"
+                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                  : RANGES.find((range) => range.key === dateValue.key)?.label}
+              </span>
+            </button>
+            {dateOpen && (
+              <DateRange
+                value={dateValue}
+                onChange={(value) => updateQuery({ dateValue: value })}
+                onClose={() => setDateOpen(false)}
+              />
+            )}
+          </div>
+          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
+            Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
+          </button>
+          <button type="button" aria-label={t("_4")} className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+            />
+          </button>
+          <ColumnPicker
+            columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+            visible={visibleKeys}
+            onChange={changeColumns}
+            onReorder={columns.reorder}
+            onToggle={(key) =>
+              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+            }
+            onReset={() => {
+              changeColumns(DEFAULT_METRICS);
+              columns.reset(["day", ...DEFAULT_METRICS]);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
+      <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">
+        <label className="flex items-center gap-2 text-sm text-[var(--tc-muted)]">
+          Group by
+          <select
+            aria-label="Group by"
+            data-testid="trends-group-dim"
+            className="tc-input h-[36px]"
+            value={groupDim ?? ""}
+            onChange={(event) => {
+              const value = event.target.value as Dim | "";
+              updateQuery({ dim: value ? value : null });
+            }}
+          >
+            <option value="">No grouping</option>
+            {DIMS.map((dim) => (
+              <option key={dim} value={dim}>
+                {DIM_LABEL[dim]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {groupDim && (
+          <div className="tc-seg" role="group" aria-label="对比指标">
+            {groupMetricOptions.map((m) => (
               <button
-                key={s.key}
+                key={m.key}
                 type="button"
-                aria-pressed={segmentKey === s.key.toLowerCase()}
-                onClick={() => {
-                  // #141：粒度入 URL（push），后退可回到上一粒度。
-                  updateQuery({ segmentKey: s.key.toLowerCase() });
-                  changePage(0);
-                }}
+                data-testid="trends-group-metric"
+                aria-pressed={safeGroupMetric === m.key}
+                onClick={() => setGroupMetric(m.key)}
               >
-                {s.key}
+                {m.label}
               </button>
             ))}
           </div>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <div className="relative">
-              <button
-                type="button"
-                aria-label={t("_3")}
-                className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
-                aria-expanded={dateOpen}
-                onClick={() => setDateOpen((open) => !open)}
-              >
-                <span className="truncate">
-                  {dateValue.kind === "custom"
-                    ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                    : RANGES.find((range) => range.key === dateValue.key)?.label}
-                </span>
-              </button>
-              {dateOpen && (
-                <DateRange
-                  value={dateValue}
-                  onChange={(value) => updateQuery({ dateValue: value })}
-                  onClose={() => setDateOpen(false)}
-                />
-              )}
-            </div>
-            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
-              Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
-            </button>
-            <button type="button" aria-label={t("_4")} className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
-              <Icon
-                name="refresh"
-                width={18}
-                height={18}
-                className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
-              />
-            </button>
-            <ColumnPicker
-              columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
-              visible={visibleKeys}
-              onChange={changeColumns}
-              onReorder={columns.reorder}
-              onToggle={(key) =>
-                changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
-              }
-              onReset={() => {
-                changeColumns(DEFAULT_METRICS);
-                columns.reset(["day", ...DEFAULT_METRICS]);
-              }}
-            />
-          </div>
-        </div>
+        )}
+      </div>
 
-        {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
-        <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">
-          <label className="flex items-center gap-2 text-sm text-[var(--tc-muted)]">
-            Group by
-            <select
-              aria-label="Group by"
-              data-testid="trends-group-dim"
-              className="tc-input h-[36px]"
-              value={groupDim ?? ""}
-              onChange={(event) => {
-                const value = event.target.value as Dim | "";
-                updateQuery({ dim: value ? value : null });
-              }}
-            >
-              <option value="">No grouping</option>
-              {DIMS.map((dim) => (
-                <option key={dim} value={dim}>
-                  {DIM_LABEL[dim]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {groupDim && (
-            <div className="tc-seg" role="group" aria-label="对比指标">
-              {groupMetricOptions.map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  data-testid="trends-group-metric"
-                  aria-pressed={safeGroupMetric === m.key}
-                  onClick={() => setGroupMetric(m.key)}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+      {filtersOpen && (
+        <FilterDialog
+          scope="report"
+          value={reportFiltersToRules(filters)}
+          onClose={() => setFiltersOpen(false)}
+          onApply={(rules) => {
+            // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
+            updateQuery({ filters: reportRulesToFilters(rules) });
+            changePage(0);
+            setFiltersOpen(false);
+          }}
+        />
+      )}
 
-        {filtersOpen && (
-          <FilterDialog
-            scope="report"
-            value={reportFiltersToRules(filters)}
-            onClose={() => setFiltersOpen(false)}
-            onApply={(rules) => {
-              // #141：筛选入 URL（push）；FilterDialog 内部重置/取消不改 URL。
-              updateQuery({ filters: reportRulesToFilters(rules) });
-              changePage(0);
-              setFiltersOpen(false);
-            }}
+      <QueryErrorNotice scope="report" error={error} fetching={isFetching} onRetry={() => refetch()} />
+
+      {!conversionsAvailable && (
+        <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
+          {CONVERSION_METRICS_NOTICE}
+        </p>
+      )}
+      <div className="mt-[18px]">
+        {groupDim ? (
+          <DashboardChart
+            points={[]}
+            sinceIso={since}
+            untilIso={until}
+            bucket={conf.bucket}
+            height={250}
+            conversionsAvailable={conversionsAvailable}
+            groupSeries={groupSeries}
+            groupMetricKey={safeGroupMetric}
+            // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
+            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
+          />
+        ) : (
+          <DashboardChart
+            points={plainRows ?? []}
+            sinceIso={since}
+            untilIso={until}
+            bucket={conf.bucket}
+            height={250}
+            conversionsAvailable={conversionsAvailable}
+            // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
+            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
           />
         )}
+      </div>
 
-        <QueryErrorNotice scope="report" error={error} fetching={isFetching} onRetry={() => refetch()} />
-
-        {!conversionsAvailable && (
-          <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
-            {CONVERSION_METRICS_NOTICE}
-          </p>
+      <div className="mt-[25px]">
+        {isLoading ? (
+          <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
+        ) : (
+          <ReportGrid
+            rows={pageRows}
+            // #498 分组模式：行键 = 维度值 + 桶（同值多桶独立成行）。
+            getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
+            testId="trends-table"
+            handle
+            columnOrder={tableOrder}
+            onColumnOrderChange={columns.reorder}
+            columns={tableColumns}
+          />
         )}
-        <div className="mt-[18px]">
-          {groupDim ? (
-            <DashboardChart
-              points={[]}
-              sinceIso={since}
-              untilIso={until}
-              bucket={conf.bucket}
-              height={250}
-              conversionsAvailable={conversionsAvailable}
-              groupSeries={groupSeries}
-              groupMetricKey={safeGroupMetric}
-              // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
-              seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
-            />
-          ) : (
-            <DashboardChart
-              points={plainRows ?? []}
-              sinceIso={since}
-              untilIso={until}
-              bucket={conf.bucket}
-              height={250}
-              conversionsAvailable={conversionsAvailable}
-              // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
-              seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
-            />
-          )}
-        </div>
+      </div>
 
-        <div className="mt-[25px]">
-          {isLoading ? (
-            <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
-          ) : (
-            <ReportGrid
-              rows={pageRows}
-              // #498 分组模式：行键 = 维度值 + 桶（同值多桶独立成行）。
-              getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
-              testId="trends-table"
-              handle
-              columnOrder={tableOrder}
-              onColumnOrderChange={columns.reorder}
-              columns={tableColumns}
-            />
-          )}
-        </div>
-
-        {exportNote && (
-          <p role="status" data-testid="export-note" className="mt-3 text-sm">
-            {exportNote}
-          </p>
-        )}
-        <MantinePager
-          pageSize={pageSize}
-          onPageSize={(n) => {
-            setPageSize(n);
-            changePage(0);
-          }}
-          from={data.length === 0 ? 0 : safePage * pageSize + 1}
-          to={Math.min(data.length, (safePage + 1) * pageSize)}
-          total={data.length}
-          hasPrev={safePage > 0}
-          hasNext={(safePage + 1) * pageSize < data.length}
-          onPrev={() => changePage(page - 1)}
-          onNext={() => changePage(page + 1)}
-          page={safePage + 1}
-          onPage={(next) => changePage(next - 1)}
-          onExport={exportCsv}
-          exportDisabled={data.length === 0}
-        />
-
-        {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径）。 */}
-        <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
-          {t("report.sampling.notice")}
+      {exportNote && (
+        <p role="status" data-testid="export-note" className="mt-3 text-sm">
+          {exportNote}
         </p>
-      </section>
-    </TcMantineProvider>
+      )}
+      <MantinePager
+        pageSize={pageSize}
+        onPageSize={(n) => {
+          setPageSize(n);
+          changePage(0);
+        }}
+        from={data.length === 0 ? 0 : safePage * pageSize + 1}
+        to={Math.min(data.length, (safePage + 1) * pageSize)}
+        total={data.length}
+        hasPrev={safePage > 0}
+        hasNext={(safePage + 1) * pageSize < data.length}
+        onPrev={() => changePage(page - 1)}
+        onNext={() => changePage(page + 1)}
+        page={safePage + 1}
+        onPage={(next) => changePage(next - 1)}
+        onExport={exportCsv}
+        exportDisabled={data.length === 0}
+      />
+
+      {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径）。 */}
+      <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
+        {t("report.sampling.notice")}
+      </p>
+    </section>
   );
 }

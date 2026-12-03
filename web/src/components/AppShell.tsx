@@ -33,6 +33,7 @@ const StatusModal = lazy(() => import("./StatusModal"));
 const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
 const NotificationMenu = lazy(() => import("./NotificationMenu"));
+const TcMantineProvider = lazy(() => import("./TcMantineProvider"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -507,7 +508,11 @@ export default function AppShell() {
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >
-        <Outlet />
+        <Suspense fallback={null}>
+          <TcMantineProvider>
+            <Outlet />
+          </TcMantineProvider>
+        </Suspense>
       </main>
 
       <Suspense fallback={null}>
