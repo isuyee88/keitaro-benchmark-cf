@@ -1,12 +1,7 @@
 import { createBrowserRouter, Navigate } from "react-router";
 
-import AppShell from "./components/AppShell";
-import RequireAuth from "./components/RequireAuth";
-import { HelpProvider } from "./components/HelpPanel";
-import Login from "./pages/Login";
-import NotFound from "./pages/NotFound";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
-import { ENTITY_CONFIGS, type EntityName } from "./lib/entities";
+import type { EntityName } from "./lib/entities";
 
 // 路由级 lazy 的首次水合兜底：避免 React Router 在入口 chunk 加载期间报
 // "No HydrateFallback element provided" 警告（PERF1 E2E 控制台零 warning 门禁）。
@@ -178,6 +173,16 @@ const editorRoutes = (name: EntityName) => [
   },
 ];
 
+const ALL_ENTITY_NAMES: readonly EntityName[] = [
+  "campaigns",
+  "offers",
+  "flows",
+  "landings",
+  "sources",
+  "networks",
+  "groups",
+  "domains",
+];
 const MIGRATED_LISTS = new Set<EntityName>([
   "campaigns",
   "offers",
@@ -187,24 +192,27 @@ const MIGRATED_LISTS = new Set<EntityName>([
   "groups",
   "domains",
 ]);
-const entityRoutes = (Object.keys(ENTITY_CONFIGS) as EntityName[]).flatMap((name) =>
+const entityRoutes = ALL_ENTITY_NAMES.flatMap((name) =>
   MIGRATED_LISTS.has(name) ? editorRoutes(name) : [listRoute(name), ...editorRoutes(name)],
 );
 
 // 路由表对齐 docs/frontend-plan.md §5。FE0–FE3 已完成；FE4 挂 7 实体 CRUD + 登录守卫。
 export const router = createBrowserRouter([
-  { path: "/login", element: <Login /> },
+  {
+    path: "/login",
+    lazy: async () => {
+      const { default: Component } = await import("./pages/Login");
+      return { Component };
+    },
+  },
   {
     path: "/",
     hydrateFallbackElement: <RouteFallback />,
     errorElement: <RouteErrorBoundary />,
-    element: (
-      <HelpProvider>
-        <RequireAuth>
-          <AppShell />
-        </RequireAuth>
-      </HelpProvider>
-    ),
+    lazy: async () => {
+      const { default: Component } = await import("./components/AuthenticatedLayout");
+      return { Component };
+    },
     children: [
       dashboardRoute,
       trendsRoute,
@@ -231,7 +239,13 @@ export const router = createBrowserRouter([
       maintenanceRoute("import"),
       ...entityRoutes,
       settingsRoute,
-      { path: "*", element: <NotFound /> },
+      {
+        path: "*",
+        lazy: async () => {
+          const { default: Component } = await import("./pages/NotFound");
+          return { Component };
+        },
+      },
     ],
   },
 ]);
