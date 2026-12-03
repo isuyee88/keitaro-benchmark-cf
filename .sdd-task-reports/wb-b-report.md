@@ -80,19 +80,52 @@
 
 ## 5. Concern
 
-- **AE d1/d5 乐观语义**：对「无 uniqueness filter 且无 onDecision/bindVisitors」的点击，本地判重不再阻塞 302，
-  `unique` 乐观置新访客 → AE `isUnique`（d1）/ stream `d5` 在该类点击上记录为乐观位。
+- **AE d1 乐观语义**：对「无 uniqueness filter、无 onDecision/bindVisitors、无转走链」的点击，本地判重不再阻塞 302，
+  `unique` 乐观置新访客 → 仅 AE `isUnique`（d1）在该类点击上落乐观位 1。
+  **d5 不是乐观位**：defer 分支不入判重结果，`streamPerFlow` 保持 `{}`，`d5` 记 0（未判定，不伪造「判新」）。
   缓解：带合法 `uc` Cookie 的回头客仍走 cookie 短路（`unique=false`，精确）；后台 waitUntil 仍完成判重 RPC 持久化 ip+ua 指纹，
   未来判重/全球层一致；`markFlowSeen` per-flow 首见写回在 defer 分支被跳过（背景 isUniqueBatch 已持久化指纹）。
   若 AE 唯一性统计对此类流量要求严格精确，后续需把 AE 写入（与判重结果）整体延期到后台校正——目前为兼顾 302 快速返回，
   按其统计取乐观位（与 #736 d6 乐观口径一致）。
-- **转走目标消费 uniqueness 的边缘情形**：entry 无 uniqueness filter 时 defer 后 `unique` 乐观 true；若下游转走目标
-  campaign 自身 flow 消费 uniqueness，将看到乐观 entry 值（entry 判重本就 campaign 作用域，非新瑕疵）。
+- **转走目标消费 uniqueness 的边缘情形**：entry 存在任一 active `send_to_campaign` 转走 flow 时，
+  B1 在 fix-loop #1（见下）将本地判重排除 defer 并仍 await 真实判重；下游转走目标 campaign 的 flow 复用
+  entry 的共享 `unique` 时拿到的是**已 await 的真实值**，不再见乐观 true，守住红线。
 - 客户端 P95<200ms（#720 硬门禁）保持不倒退：改动只增减并发而非改变既有放行/拦截/归因逻辑；未引入新的跨区 D1 往返。
 - #753「无判重 P50≤15ms」为**方向性目标**；本改动移除峰值延迟项（UNIQUE_DO RPC await），实际 P50 提升需生产 Server-Timing 实测复核（本仓本地不跑全量 e2e/性能）。
 
 ---
 
-## 6. Commit
+## 7. Commit
 - `1539196f`（`module/w-b-hotpath`）：`perf(click): #753 W-B 热路径——B1 无判重 Campaign 本地 UNIQUE_DO 异步化；B2 capacity‖landing 并行`
 - 工作树仅含本任务写集两文件 + 报告。
+
+---
+
+## 8. Fix-loop（review 三项 finding 落实）
+
+**Finding #1（downstream uniqueness transit）——决策与实现：保守 fix (a)**
+- 核验结论：transfers 回调（`followCampaignTransfers`）对下游转走目标 `selectFlow` 时，`matchesNormalizedFlow`
+  直接复用**本点击入口作用域的共享 `unique`** 变量过滤；转走重入**不**重算自身唯一性。故 reviewer 的 option (b)
+  （转走重入自算唯一性）**不成立**，须走保守 fix (a)。
+- 实现：新增 `entryHasTransferFlow` = entry 是否存在任一 active `send_to_campaign` flow；并入
+  `canDeferLocalUnique` 守卫（`&& !entryHasTransferFlow`）。只要 entry 可能转走，就**排除 defer**、
+  仍 await 真实判重 → 下游转走目标 flow 消费 uniqueness 时拿到的是已 await 的真实 entry 判重结果，而非乐观 true。
+- 红线保持：任何「flow filter 依赖 uniqueness 且可能被下游转走链命中」的场景仍 await。代价：带转走链的 entry
+  campaign 不再走 B1 defer（放弃该部分 302 加速，换取下游唯一性过滤正确性）。B2（capacity‖landing 并发）不受影响。
+
+**Finding #2（test coverage）——参数化测试**
+- `click-execution.test.ts` 新增 `#753 B1 排除项 %s：不 defer 判重`，覆盖 bindVisitors / onDecision / dryRun 三行：
+  - bindVisitors：断言 `isUnique` 被调、d1 如实回落 0（isUnique=false → unique=false），不 defer；
+  - onDecision：断言 `isUnique` 被调、`observe.unique===false`、d1=0，不 defer；
+  - dryRun：断言判重整体禁用（`isUnique` 不被调、`decision.unique===null`、无 AE 写），B1 也不生效。
+- 为支持探针，`setup` 增加 `opts`（`withDecision`/`dryRun`），默认行为不变。
+
+**Finding #3（doc d5 措辞）——报告修正**
+- 原标题「AE d1/d5 乐观语义」改为「AE d1 乐观语义」；明确：defer 分支 `streamPerFlow` 保持 `{}` → **d5=0
+  （未判定，不伪造判新）**，仅 **d1** 为乐观 1。§5 Concern 措辞同步。
+
+### 验证闭环
+- `npx prettier --write src/routes/click.ts src/routes/click-execution.test.ts` ✓
+- `npx vitest run src/routes/click.test.ts src/routes/click-execution.test.ts src/routes/click-delivery.test.ts` → **198 passed**
+- `npx tsc --noEmit` → **exit 0**
+- 新 commit（fix-loop）：`c66af8f7`（`module/w-b-hotpath`）`fix(click): #753 fix-loop#1 转走链 consumer uniqueness 时排除 B1 defer；fix-loop#2 参数化测试断 assert 不 defer`
