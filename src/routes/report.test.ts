@@ -630,4 +630,60 @@ describe("#662 R2 AE >90-day retention coverage disclosure", () => {
     expect(recentGroupBody.coverage.truncated).toBe(false);
     expect(recentGroupBody.coverage.retentionDays).toBe(90);
   });
+
+  it("#662 R5/R6: supports ?time_basis=click|conversion, rejects invalid time_basis, and exposes currencies", async () => {
+    const sqlQueries: string[] = [];
+    const mockDb = {
+      prepare: (sql: string) => ({
+        bind: (..._args: unknown[]) => ({
+          all: async () => {
+            sqlQueries.push(sql);
+            if (sql.includes("GROUP BY currency")) {
+              return {
+                results: [
+                  { currency: "EUR", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 10, payout: 5 },
+                  { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 20, payout: 10 },
+                ],
+              };
+            }
+            return { results: [] };
+          },
+          first: async () => null,
+        }),
+      }),
+    };
+    const makeEnv = () => ({
+      ...ENV,
+      DB: mockDb,
+      ANALYTICS_SQL: { query: vi.fn(async () => ({ data: [] })) },
+    });
+
+    const badRes = await adminRequest(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&time_basis=bad",
+      {},
+      makeEnv(),
+    );
+    expect(badRes.status).toBe(400);
+
+    const groupRes = await adminRequest(
+      "/api/report/group?dims=offerId&since_iso=2026-11-01T00:00:00Z&metrics=1&time_basis=click",
+      {},
+      makeEnv(),
+    );
+    expect(groupRes.status).toBe(200);
+    const groupBody: any = await groupRes.json();
+    expect(groupBody.timeBasis).toBe("click");
+    expect(groupBody.currencies).toEqual(["EUR", "USD"]);
+    expect(sqlQueries.some((q) => q.includes("COALESCE(click_datetime, created_at)"))).toBe(true);
+
+    const overRes = await adminRequest(
+      "/api/report/over?bucket=day&since_iso=2026-11-01T00:00:00Z&metrics=1&time_basis=click",
+      {},
+      makeEnv(),
+    );
+    expect(overRes.status).toBe(200);
+    const overBody: any = await overRes.json();
+    expect(overBody.timeBasis).toBe("click");
+    expect(overBody.currencies).toEqual(["EUR", "USD"]);
+  });
 });

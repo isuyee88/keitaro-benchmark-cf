@@ -54,8 +54,10 @@ import {
   mergeDimensionMetrics,
   mergeGroupedMetrics,
   queryConversionBuckets,
+  queryConversionCurrencies,
   queryConversionDimension,
   queryGroupedConversions,
+  type ConversionTimeBasis,
 } from "../lib/report-metrics";
 import { clickAeDataset } from "../lib/ae-dataset";
 import { AE_RETENTION_DAYS } from "../lib/reconciliation";
@@ -70,6 +72,29 @@ const reportCache = (c: Parameters<typeof serverTimingRecorder>[0]) =>
 
 const MAX_CAMPAIGN_ID = 128;
 const GROUPING_DIMS_JOIN = [...DIMS, ...TIME_DIMS].join(",");
+
+function parseTimeBasis(raw: string | undefined): ConversionTimeBasis | null {
+  if (raw === undefined || raw === "") return "conversion";
+  if (raw === "conversion" || raw === "click") return raw;
+  return null;
+}
+
+async function readReportCurrencies(
+  db: D1Database | undefined,
+  since: string,
+  until: string | undefined,
+  campaignId: string | undefined,
+  types: Parameters<typeof queryConversionCurrencies>[4],
+  timeBasis: ConversionTimeBasis,
+): Promise<string[]> {
+  if (!db) return [];
+  try {
+    const rows = await queryConversionCurrencies(db, since, until, campaignId, types, timeBasis);
+    return rows.map((r) => r.currency).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 function aeCoverage(sinceIso: string, nowMs = Date.now()) {
   const retentionSince = new Date(nowMs - AE_RETENTION_DAYS * 86_400_000).toISOString();
@@ -170,6 +195,10 @@ report.get("/over", async (c) => {
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   }
   const until = rawUntil || undefined;
+  const timeBasis = parseTimeBasis(c.req.query("time_basis"));
+  if (!timeBasis) {
+    return c.json({ ok: false, error: "bad ?time_basis=, conversion|click" }, 400);
+  }
 
   // #498 维度分组趋势：?bucket=..&dim=.. 同时存在时按「维度值 × 时间桶」出对比序列（默认 Top-10）。
   // 与时间序列分支同源校验（since/until/过滤器/指标旗标）；dim 必须命中 DIMS 白名单。
@@ -260,13 +289,14 @@ report.get("/over", async (c) => {
     }
     const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
     try {
-      const rows = await cachedRows(
+      const { rows, currencies } = await cachedRows<{ rows: ReportRow[]; currencies: string[] }>(
         reportCache(c),
         await reportCacheKey("timeseries", c.env.ENVIRONMENT, [
           bucket,
           since,
           until,
           metrics,
+          timeBasis,
           await filterCacheKey(selectedFilters),
         ]),
         CACHE_TTL.reportKv,
@@ -275,16 +305,13 @@ report.get("/over", async (c) => {
             c.env.ANALYTICS_SQL,
             timeSeriesReportQuery(querySince, bucket, until, selectedFilters, dataset),
           );
-          if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionBuckets(
-            c.env.DB,
-            bucket,
-            since,
-            until,
-            selectedFilters,
-            c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
-          );
-          return mergeBucketMetrics(ae, conv);
+          if (!metrics || !c.env.DB) return { rows: ae, currencies: [] };
+          const convTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
+          const [conv, curList] = await Promise.all([
+            queryConversionBuckets(c.env.DB, bucket, since, until, selectedFilters, convTypes, timeBasis),
+            readReportCurrencies(c.env.DB, since, until, selectedFilters.campaignId, convTypes, timeBasis),
+          ]);
+          return { rows: mergeBucketMetrics(ae, conv), currencies: curList };
         },
       );
       return c.json({
@@ -292,6 +319,8 @@ report.get("/over", async (c) => {
         bucket,
         since,
         until: until ?? null,
+        timeBasis,
+        ...(currencies.length > 0 ? { currencies } : {}),
         coverage,
         metrics,
         conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([], selectedFilters),
@@ -382,9 +411,9 @@ report.get("/over", async (c) => {
   // 无上界保持旧行为（cachedDimension 旧行为分支）。
   if (until) {
     try {
-      const rows = await cachedRows(
+      const { rows, currencies } = await cachedRows<{ rows: ReportRow[]; currencies: string[] }>(
         reportCache(c),
-        await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics]),
+        await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics, timeBasis]),
         CACHE_TTL.reportKv,
         async () => {
           const ae = metrics
@@ -396,19 +425,29 @@ report.get("/over", async (c) => {
                 ),
                 dim,
               );
-          if (!metrics || !c.env.DB) return ae;
-          const conv = await queryConversionDimension(
-            c.env.DB,
-            dim,
-            since,
-            until,
-            campaignId,
-            c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
-          );
-          return mergeDimensionMetrics(await overlayCosts(ae, dim, c.env.DB, since, until), conv, dim);
+          if (!metrics || !c.env.DB) return { rows: ae, currencies: [] };
+          const convTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
+          const [conv, curList] = await Promise.all([
+            queryConversionDimension(c.env.DB, dim, since, until, campaignId, convTypes, timeBasis),
+            readReportCurrencies(c.env.DB, since, until, campaignId, convTypes, timeBasis),
+          ]);
+          return {
+            rows: mergeDimensionMetrics(await overlayCosts(ae, dim, c.env.DB, since, until), conv, dim),
+            currencies: curList,
+          };
         },
       );
-      return c.json({ ok: true, dim, since, until, coverage, metrics, rows: mapRows(rows) });
+      return c.json({
+        ok: true,
+        dim,
+        since,
+        until,
+        timeBasis,
+        ...(currencies.length > 0 ? { currencies } : {}),
+        coverage,
+        metrics,
+        rows: mapRows(rows),
+      });
     } catch {
       return c.json({ ok: false, ...safeQueryError(c) }, 502);
     }
@@ -498,6 +537,10 @@ report.get("/group", async (c) => {
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   }
   const until = rawUntil || undefined;
+  const timeBasis = parseTimeBasis(c.req.query("time_basis"));
+  if (!timeBasis) {
+    return c.json({ ok: false, error: "bad ?time_basis=, conversion|click" }, 400);
+  }
   const metrics = c.req.query("metrics") === "1";
   const filters = parseFilters(c);
   if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
@@ -519,6 +562,7 @@ report.get("/group", async (c) => {
     since,
     until,
     metrics,
+    timeBasis,
     sortedFilters,
     limit,
     offset,
@@ -526,46 +570,50 @@ report.get("/group", async (c) => {
 
   try {
     // 缓存整页 + has_more 探测位；分组数 ≤ limit 时 hasMore=false（真实末页）。
-    const { page, hasMore } = await cachedRows<{ page: GroupedRow[]; hasMore: boolean }>(
-      reportCache(c),
-      key,
-      CACHE_TTL.reportKv,
-      async () => {
-        const conv =
-          metrics && c.env.DB
-            ? await queryGroupedConversions(
-                c.env.DB,
-                dims as GroupingDim[],
-                since,
-                filters,
-                until,
-                c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
-              )
-            : null;
-        if (conv) {
-          const clicks = await queryAllClickGroups(
-            c.env.ANALYTICS_SQL,
-            dims as GroupingDim[],
-            querySince,
-            filters,
-            until,
-            dataset,
-          );
-          const merged = mergeGroupedMetrics(clicks, conv).sort(
-            (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
-          );
-          return { page: merged.slice(offset, offset + limit), hasMore: merged.length > offset + limit };
-        }
-        const ae = await queryReport<Record<string, unknown>>(
+    const { page, hasMore, currencies } = await cachedRows<{
+      page: GroupedRow[];
+      hasMore: boolean;
+      currencies: string[];
+    }>(reportCache(c), key, CACHE_TTL.reportKv, async () => {
+      const convTypes =
+        metrics && c.env.DB && c.env.DOMAIN_CONFIG_CACHE
+          ? (await loadRuntimeSettings(c.env)).conversionTypes
+          : undefined;
+      const conv =
+        metrics && c.env.DB
+          ? await queryGroupedConversions(c.env.DB, dims as GroupingDim[], since, filters, until, convTypes, timeBasis)
+          : null;
+      const curList =
+        metrics && c.env.DB
+          ? await readReportCurrencies(c.env.DB, since, until, filters.campaignId, convTypes, timeBasis)
+          : [];
+      if (conv) {
+        const clicks = await queryAllClickGroups(
           c.env.ANALYTICS_SQL,
-          groupedDimensionQuery(dims as GroupingDim[], querySince, filters, { limit, offset }, until, dataset),
+          dims as GroupingDim[],
+          querySince,
+          filters,
+          until,
+          dataset,
         );
-        const hasMore = ae.length > limit;
-        const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);
-        if (!metrics || !c.env.DB) return { page: base, hasMore };
-        return { page: base, hasMore };
-      },
-    );
+        const merged = mergeGroupedMetrics(clicks, conv).sort(
+          (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
+        );
+        return {
+          page: merged.slice(offset, offset + limit),
+          hasMore: merged.length > offset + limit,
+          currencies: curList,
+        };
+      }
+      const ae = await queryReport<Record<string, unknown>>(
+        c.env.ANALYTICS_SQL,
+        groupedDimensionQuery(dims as GroupingDim[], querySince, filters, { limit, offset }, until, dataset),
+      );
+      const hasMore = ae.length > limit;
+      const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);
+      if (!metrics || !c.env.DB) return { page: base, hasMore, currencies: [] };
+      return { page: base, hasMore, currencies: curList };
+    });
     const refs: Partial<Record<EntityLabelTable, string[]>> = {};
     dims.forEach((dim, index) => {
       const table = ENTITY_DIM_TABLES[dim];
@@ -581,6 +629,8 @@ report.get("/group", async (c) => {
       dims,
       since,
       until: until ?? null,
+      timeBasis,
+      ...(currencies.length > 0 ? { currencies } : {}),
       coverage,
       metrics,
       filters,
