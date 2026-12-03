@@ -397,6 +397,7 @@ export async function executeClick(
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
   // #perf 并发启动 IP 信誉索引预取：在等待 live-config 完成的同时提前发起 generation + IP 桶 + ASN 读取。
   const ipPrefetch = prefetchIpReputation(env, ip, cacheBase);
+  const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
@@ -419,7 +420,10 @@ export async function executeClick(
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
-  if (live) collectClickSpan(c, `cfg-src:${cfgSrc}`, 0);
+  if (live) {
+    liveConfigsByCampaign.set(entryPayload.campaignId, live);
+    collectClickSpan(c, `cfg-src:${cfgSrc}`, 0);
+  }
   mark("config-loaded");
   if (env.DB && !live) return c.json({ ok: false, status: 404 }, 404);
   if (options.publicCampaignEntry && live)
@@ -1209,6 +1213,7 @@ export async function executeClick(
             throw new Error("Live routing storage unavailable");
           }
           if (!current) return null;
+          liveConfigsByCampaign.set(campaignId, current);
           const { campaignConfig: campaignCfg, flows } = current;
           const tokenOffer = null;
           if (!campaignCfg || campaignCfg.campaignId !== campaignId || campaignCfg.state !== "active") return null;
@@ -1632,11 +1637,29 @@ export async function executeClick(
   let eligibleRows: ReturnType<typeof pairedRows> | undefined;
   if (selectedFlow && schemaTarget.mode === "landings") {
     const originalRows = pairedRows(selectedFlow, payload.offerId);
-    try {
-      eligibleRows = env.DB ? await loadEligiblePairedRows(env.DB, originalRows) : originalRows;
-    } catch {
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
+    const cachedElig = liveConfigsByCampaign.get(payload.campaignId)?.pairedEligibility;
+    const canFilterInMemory =
+      !!cachedElig &&
+      originalRows.every(
+        (row) =>
+          (!row.landingId || cachedElig.checkedLandingIds.includes(row.landingId)) &&
+          (!row.offerId || cachedElig.checkedOfferIds.includes(row.offerId)),
+      );
+    if (canFilterInMemory && cachedElig) {
+      const activeLandings = new Set(cachedElig.activeLandingIds);
+      const activeOffers = new Set(cachedElig.activeOfferIds);
+      eligibleRows = originalRows.filter(
+        (row) => (!row.landingId || activeLandings.has(row.landingId)) && activeOffers.has(row.offerId),
+      );
+    } else {
+      try {
+        eligibleRows = env.DB
+          ? await timed(timingOn, c, "d1-paired-eligibility", () => loadEligiblePairedRows(env.DB, originalRows))
+          : originalRows;
+      } catch {
+        await releaseTerminalReservation();
+        return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
+      }
     }
     if (!eligibleRows.length) {
       await releaseTerminalReservation();
