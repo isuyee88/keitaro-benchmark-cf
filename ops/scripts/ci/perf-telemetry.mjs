@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// ops/scripts/ci/perf-telemetry.mjs
+// 非阻塞性能基准遥测脚本（供 CI perf job 与 AI Agent 分析使用）：
+//   1. 测量本地 workerd fixture 302 重定向延迟（目标基准：P95 < 200ms）
+//   2. 测量本地 SPA Lighthouse 分数与 Core Web Vitals（目标基准：各项 >= 90）
+//   3. 输出结构化 JSON 报告与 GitHub Step Summary Markdown（默认非阻塞 exit 0；传 --strict 时越线 exit 1）
+
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const BENCHMARKS = {
+  redirect302P95Ms: 200,
+  lighthouseMinScore: 90,
+};
+
+export function parseTelemetryArgs(argv) {
+  let base = "http://127.0.0.1:8811";
+  let out = "perf-telemetry.json";
+  let iterations = 50;
+  let warmup = 5;
+  let strict = false;
+  let skipLighthouse = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "--base" && argv[i + 1]) base = argv[++i];
+    else if (a.startsWith("--base=")) base = a.slice("--base=".length);
+    else if (a === "--out" && argv[i + 1]) out = argv[++i];
+    else if (a.startsWith("--out=")) out = a.slice("--out=".length);
+    else if (a === "--iterations" && argv[i + 1]) iterations = Number(argv[++i]);
+    else if (a === "--warmup" && argv[i + 1]) warmup = Number(argv[++i]);
+    else if (a === "--strict") strict = true;
+    else if (a === "--skip-lighthouse") skipLighthouse = true;
+  }
+
+  return {
+    base: base.replace(/\/+$/, ""),
+    out: resolve(out),
+    iterations: Number.isFinite(iterations) && iterations > 0 ? Math.floor(iterations) : 50,
+    warmup: Number.isFinite(warmup) && warmup >= 0 ? Math.floor(warmup) : 5,
+    strict,
+    skipLighthouse,
+  };
+}
+
+export function computePercentiles(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) {
+    return { count: 0, avg: null, min: null, p50: null, p95: null, p99: null, max: null };
+  }
+  const sorted = [...samples].sort((a, b) => a - b);
+  const pick = (q) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+  const sum = sorted.reduce((acc, v) => acc + v, 0);
+  return {
+    count: sorted.length,
+    avg: Number((sum / sorted.length).toFixed(2)),
+    min: Number(sorted[0].toFixed(2)),
+    p50: Number(pick(0.5).toFixed(2)),
+    p95: Number(pick(0.95).toFixed(2)),
+    p99: Number(pick(0.99).toFixed(2)),
+    max: Number(sorted[sorted.length - 1].toFixed(2)),
+  };
+}
+
+export function formatSummaryMarkdown(report) {
+  const r302 = report.redirect302;
+  const lh = report.lighthouse;
+  const lines = [
+    "## Performance Telemetry (Non-Blocking)",
+    "",
+    `- **Base URL**: \`${report.base}\``,
+    `- **Timestamp**: \`${report.timestamp}\``,
+    "",
+    "### 1. Click 302 Redirect Latency (Benchmark: P95 < 200ms)",
+    "",
+  ];
+
+  if (r302?.error) {
+    lines.push(`- **Status**: ERROR (\`${r302.error}\`)`);
+  } else if (r302?.metrics) {
+    const m = r302.metrics;
+    const pass = m.p95 !== null && m.p95 < BENCHMARKS.redirect302P95Ms;
+    lines.push("| Metric | Value | Benchmark | Status |");
+    lines.push("|---|---:|---:|---|");
+    lines.push(`| P50 | ${m.p50} ms | - | - |`);
+    lines.push(
+      `| **P95** | **${m.p95} ms** | **< ${BENCHMARKS.redirect302P95Ms} ms** | ${pass ? "PASS" : "BELOW_TARGET"} |`,
+    );
+    lines.push(`| P99 | ${m.p99} ms | - | - |`);
+    lines.push(`| Avg (min/max) | ${m.avg} ms (${m.min}/${m.max}) | - | n=${m.count} |`);
+  }
+
+  lines.push("", "### 2. Lighthouse Scores (Benchmark: All >= 90)", "");
+  if (lh?.skipped) {
+    lines.push("- **Status**: SKIPPED");
+  } else if (lh?.error) {
+    lines.push(`- **Status**: ERROR (\`${lh.error}\`)`);
+  } else if (lh?.scores) {
+    lines.push("| Category | Score | Benchmark | Status |");
+    lines.push("|---|---:|---:|---|");
+    for (const cat of ["performance", "accessibility", "best-practices", "seo"]) {
+      const val = lh.scores[cat];
+      const ok = typeof val === "number" && val >= BENCHMARKS.lighthouseMinScore;
+      lines.push(
+        `| ${cat} | ${val ?? "N/A"} | >= ${BENCHMARKS.lighthouseMinScore} | ${ok ? "PASS" : "BELOW_TARGET"} |`,
+      );
+    }
+    if (lh.vitals) {
+      lines.push(
+        "",
+        `- **Core Web Vitals**: FCP=${lh.vitals.fcpMs ?? "N/A"}ms, LCP=${lh.vitals.lcpMs ?? "N/A"}ms, TBT=${lh.vitals.tbtMs ?? "N/A"}ms, CLS=${lh.vitals.cls ?? "N/A"}`,
+      );
+    }
+  }
+
+  lines.push("", "> Note: Non-blocking telemetry for AI Agent optimization tracking.");
+  return lines.join("\n") + "\n";
+}
+
+async function waitForServer(base, timeoutMs = 60_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(`${base}/__fixture/identity`, { signal: AbortSignal.timeout(3000) });
+      if (r.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`Fixture server not ready at ${base} within ${timeoutMs}ms`);
+}
+
+async function measure302Redirect(base, warmup, iterations) {
+  const loginRes = await fetch(`${base}/api/admin/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "fixture-admin", password: "fixture-only-password" }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!loginRes.ok) throw new Error(`Admin login failed: HTTP ${loginRes.status}`);
+  const { token } = await loginRes.json();
+
+  const api = async (path, body) => {
+    const r = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) throw new Error(`POST ${path} failed: HTTP ${r.status}`);
+    return (await r.json()).row;
+  };
+
+  const suffix = randomUUID().slice(0, 8);
+  const source = await api("/api/admin/sources", { name: `Perf source ${suffix}`, type: "manual" });
+  const offer = await api("/api/admin/offers", {
+    name: `Perf offer ${suffix}`,
+    url: `${base}/__fixture/offer`,
+    network_id: "9101",
+  });
+  const campaign = await api("/api/admin/campaigns", {
+    name: `Perf campaign ${suffix}`,
+    default_offer_id: String(offer.id),
+    default_source_id: String(source.id),
+    state: "active",
+  });
+
+  const clickUrl = `${base}/c/${campaign.token}`;
+  const samples = [];
+  let status302Count = 0;
+
+  for (let i = 0; i < warmup + iterations; i += 1) {
+    const t0 = performance.now();
+    const res = await fetch(clickUrl, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+    await res.arrayBuffer().catch(() => {});
+    const dt = performance.now() - t0;
+    if (i >= warmup) {
+      samples.push(dt);
+      if (res.status === 302) status302Count += 1;
+    }
+  }
+
+  const metrics = computePercentiles(samples);
+  return {
+    url: clickUrl,
+    warmup,
+    iterations,
+    status302Count,
+    metrics,
+    benchmarkMs: BENCHMARKS.redirect302P95Ms,
+    passed: metrics.p95 !== null && metrics.p95 < BENCHMARKS.redirect302P95Ms,
+  };
+}
+
+async function measureLighthouse(base) {
+  const { chromium } = await import("@playwright/test");
+  const { default: lighthouse } = await import("lighthouse");
+  const targetUrl = `${base}/login`;
+  const port = 9223;
+  const browser = await chromium.launch({
+    headless: true,
+    args: [`--remote-debugging-port=${port}`, "--no-sandbox", "--disable-gpu"],
+  });
+
+  try {
+    const { lhr } = await lighthouse(targetUrl, {
+      port,
+      output: "json",
+      logLevel: "error",
+      onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
+    });
+    if (lhr.runtimeError) {
+      throw new Error(`${lhr.runtimeError.code}: ${lhr.runtimeError.message}`);
+    }
+    const scores = {};
+    for (const [k, v] of Object.entries(lhr.categories || {})) {
+      if (typeof v?.score === "number") scores[k] = Math.round(v.score * 100);
+    }
+    const audits = lhr.audits || {};
+    const vitals = {
+      fcpMs: audits["first-contentful-paint"]?.numericValue
+        ? Math.round(audits["first-contentful-paint"].numericValue)
+        : null,
+      lcpMs: audits["largest-contentful-paint"]?.numericValue
+        ? Math.round(audits["largest-contentful-paint"].numericValue)
+        : null,
+      tbtMs: audits["total-blocking-time"]?.numericValue
+        ? Math.round(audits["total-blocking-time"].numericValue)
+        : null,
+      cls:
+        typeof audits["cumulative-layout-shift"]?.numericValue === "number"
+          ? Number(audits["cumulative-layout-shift"].numericValue.toFixed(4))
+          : null,
+    };
+    const passed = ["performance", "accessibility", "best-practices", "seo"].every(
+      (cat) => typeof scores[cat] === "number" && scores[cat] >= BENCHMARKS.lighthouseMinScore,
+    );
+    return { url: targetUrl, scores, vitals, benchmarkMinScore: BENCHMARKS.lighthouseMinScore, passed };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  const opts = parseTelemetryArgs(process.argv.slice(2));
+  const report = {
+    base: opts.base,
+    timestamp: new Date().toISOString(),
+    benchmarks: BENCHMARKS,
+    redirect302: null,
+    lighthouse: null,
+  };
+
+  await waitForServer(opts.base);
+
+  try {
+    report.redirect302 = await measure302Redirect(opts.base, opts.warmup, opts.iterations);
+  } catch (err) {
+    report.redirect302 = { error: err instanceof Error ? err.message : String(err), passed: false };
+  }
+
+  if (opts.skipLighthouse) {
+    report.lighthouse = { skipped: true, passed: true };
+  } else {
+    try {
+      report.lighthouse = await measureLighthouse(opts.base);
+    } catch (err) {
+      report.lighthouse = { error: err instanceof Error ? err.message : String(err), passed: false };
+    }
+  }
+
+  mkdirSync(dirname(opts.out), { recursive: true });
+  writeFileSync(opts.out, JSON.stringify(report, null, 2));
+
+  const md = formatSummaryMarkdown(report);
+  console.log(md);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+  }
+
+  const allPassed = Boolean(report.redirect302?.passed) && Boolean(report.lighthouse?.passed);
+  if (opts.strict && !allPassed) {
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    console.error("[perf-telemetry] fatal:", err);
+    process.exit(1);
+  });
+}

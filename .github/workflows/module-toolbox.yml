@@ -1,0 +1,166 @@
+name: module-toolbox
+
+# 附属工具型按需工作流（不占用日常 PR / main push 配额）：
+#   - 支持通过 GitHub 网页或 `gh workflow run module-toolbox.yml` 按需选择单模块、多模块串行或全链路复测
+#   - 也可被其他 workflow 通过 `workflow_call` 复用
+
+on:
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: "Comma-separated modules (click,postback,cache,flows,analytics,d1,cf-remote) or 'all'"
+        required: true
+        default: "click,postback,cache,d1"
+        type: string
+      execution_mode:
+        description: "sequential (串行复测) or parallel (按模块拆 job 并行)"
+        required: true
+        default: "sequential"
+        type: choice
+        options:
+          - sequential
+          - parallel
+      fail_fast:
+        description: "Stop immediately when a module fails (sequential mode)"
+        required: false
+        default: false
+        type: boolean
+      include_perf:
+        description: "Also run non-blocking 302 P95 (<200ms) + Lighthouse (>=90) telemetry"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      modules:
+        required: false
+        default: "click,postback,cache,d1"
+        type: string
+      include_perf:
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sequential:
+    name: "toolbox: sequential (${{ inputs.modules }})"
+    if: ${{ (github.event_name != 'workflow_dispatch') || (inputs.execution_mode == 'sequential') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: ./.github/actions/setup-workspace
+      - name: Run selected modules sequentially
+        run: |
+          FLAG="--continue-on-error"
+          if [ "${{ inputs.fail_fast }}" = "true" ]; then
+            FLAG="--fail-fast"
+          fi
+          node ops/scripts/ci/module-runner.mjs \
+            --modules "${{ inputs.modules }}" \
+            --mode sequential \
+            "$FLAG" \
+            --out module-report.json
+      - name: Upload module report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-toolbox-report
+          path: module-report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  plan-parallel:
+    name: "toolbox: plan parallel matrix"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.execution_mode == 'parallel' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          node -e '
+            const raw = "${{ inputs.modules }}".trim();
+            const list = raw.toLowerCase() === "all"
+              ? ["click","postback","cache","flows","analytics","d1","cf-remote"]
+              : raw.split(",").map((s) => s.trim()).filter(Boolean);
+            const fs = require("fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "matrix=" + JSON.stringify(list) + "\n");
+          '
+
+  parallel:
+    name: "toolbox: ${{ matrix.module }}"
+    needs: plan-parallel
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.execution_mode == 'parallel' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.plan-parallel.outputs.matrix) }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: ./.github/actions/setup-workspace
+      - run: node ops/scripts/ci/module-runner.mjs --modules "${{ matrix.module }}" --out "module-${{ matrix.module }}.json"
+      - name: Upload module report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-${{ matrix.module }}-report
+          path: module-${{ matrix.module }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  perf-chain:
+    name: "toolbox: perf telemetry (non-blocking)"
+    if: ${{ always() && inputs.include_perf == true }}
+    needs: [sequential, parallel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Measure 302 P95 & Lighthouse
+        env:
+          FLOW_LOCAL_FIXTURE: "1"
+        run: |
+          npm run dev:local -- --host 127.0.0.1 --port 8811 --strictPort > /tmp/dev-local.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --out perf-telemetry.json
+      - name: Upload performance telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolbox-perf-telemetry
+          path: perf-telemetry.json
+          retention-days: 14
+          if-no-files-found: ignore

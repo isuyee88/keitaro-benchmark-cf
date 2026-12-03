@@ -8,17 +8,15 @@
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { resolveToolPaths } from "./net-env.mjs";
 
 const DB = "keitaro-benchmark-db";
 const SQL = "SELECT name FROM d1_migrations ORDER BY id";
-// Windows 走 .cmd shim + shell（SQL 含空格须加引号拼接）；POSIX 直连 bin、参数数组免 shell。
-const bin = resolve("node_modules/.bin/" + (process.platform === "win32" ? "wrangler.cmd" : "wrangler"));
-const args = ["d1", "execute", DB, "--remote", "--json", "--command", process.platform === "win32" ? `"${SQL}"` : SQL];
+// 直接调用 node_modules/wrangler/bin/wrangler.js（绕过 Windows .cmd shim 与 DEP0190）。
+const { wranglerBin } = resolveToolPaths();
+const args = [wranglerBin, "d1", "execute", DB, "--remote", "--json", "--command", SQL];
 
-const r =
-  process.platform === "win32"
-    ? spawnSync(bin, args, { encoding: "utf8", shell: true })
-    : spawnSync(bin, args, { encoding: "utf8" });
+const r = spawnSync(process.execPath, args, { encoding: "utf8", shell: false, windowsHide: true });
 
 if (r.status !== 0) {
   console.error(
