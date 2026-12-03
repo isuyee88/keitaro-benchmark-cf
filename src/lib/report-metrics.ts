@@ -49,20 +49,28 @@ export interface MetricQuery {
   params: string[];
 }
 
+export type ConversionTimeBasis = "conversion" | "click";
+
+export function conversionTimeExpr(basis: ConversionTimeBasis = "conversion"): string {
+  return basis === "click" ? "COALESCE(click_datetime, created_at)" : "created_at";
+}
+
 export function conversionDimensionQuery(
   dim: Dim,
   sinceISO: string,
   untilISO?: string,
   campaignId?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): MetricQuery | null {
   const { conversions, revenue } = conversionMetricConditions(types);
   const col = CONVERSION_DIM_COL[dim];
   if (!col) return null;
-  const where = ["created_at >= ?"];
+  const timeCol = conversionTimeExpr(timeBasis);
+  const where = [`${timeCol} >= ?`];
   const params = [sinceISO];
   if (untilISO) {
-    where.push("created_at < ?");
+    where.push(`${timeCol} < ?`);
     params.push(untilISO);
   }
   if (campaignId) {
@@ -86,12 +94,12 @@ GROUP BY ${col}`,
   };
 }
 
-const BUCKET_EXPR: Record<Bucket, string> = {
-  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
-  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
-  month: "strftime('%Y-%m-01 00:00:00', created_at)",
+const BUCKET_EXPR: Record<Bucket, (timeCol: string) => string> = {
+  hour: (col) => `strftime('%Y-%m-%d %H:00:00', ${col})`,
+  day: (col) => `strftime('%Y-%m-%d 00:00:00', ${col})`,
+  month: (col) => `strftime('%Y-%m-01 00:00:00', ${col})`,
   // D1 %w：0=Sunday..6=Saturday；归一到 1=Monday..7=Sunday，与 AE toDayOfWeek 一致。
-  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
+  weekday: (col) => `CASE strftime('%w', ${col}) WHEN '0' THEN 7 ELSE CAST(strftime('%w', ${col}) AS INTEGER) END`,
 };
 
 export function conversionBucketQuery(
@@ -100,12 +108,14 @@ export function conversionBucketQuery(
   untilISO?: string,
   filters?: ReportFilters,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): MetricQuery {
   const { conversions, revenue } = conversionMetricConditions(types);
-  const where = ["created_at >= ?"];
+  const timeCol = conversionTimeExpr(timeBasis);
+  const where = [`${timeCol} >= ?`];
   const params = [sinceISO];
   if (untilISO) {
-    where.push("created_at < ?");
+    where.push(`${timeCol} < ?`);
     params.push(untilISO);
   }
   for (const [dim, value] of Object.entries(filters ?? {})) {
@@ -122,7 +132,7 @@ export function conversionBucketQuery(
   return {
     sql: `
 SELECT
-  ${BUCKET_EXPR[bucket]} AS bucket,
+  ${BUCKET_EXPR[bucket](timeCol)} AS bucket,
   SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
@@ -144,8 +154,9 @@ export async function queryConversionDimension(
   untilISO?: string,
   campaignId?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): Promise<ConversionMetricRow[]> {
-  const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId, types);
+  const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId, types, timeBasis);
   if (!q) return [];
   const res = await db
     .prepare(q.sql)
@@ -169,9 +180,10 @@ export async function queryConversionBuckets(
   untilISO?: string,
   filters?: ReportFilters,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): Promise<ConversionBucketRow[]> {
   if (Object.entries(filters ?? {}).some(([dim, value]) => value && !CONVERSION_DIM_COL[dim as Dim])) return [];
-  const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types);
+  const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types, timeBasis);
   const res = await db
     .prepare(q.sql)
     .bind(...q.params)
@@ -317,18 +329,24 @@ export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketR
 
 /** #492 时间分组维度的 D1 侧桶表达式（与 AE 侧 TIME_DIM_EXPR 同格式，视图按 values 合并：
  *  month/day/hour 同 conversionBucketQuery；weekday 归一到 1..7；week 以周日为起点）。 */
-const TIME_CONV_EXPR: Record<TimeDim, string> = {
-  year: "CAST(strftime('%Y', created_at) AS TEXT)",
-  month: "strftime('%Y-%m-01 00:00:00', created_at)",
-  week: "date(created_at, '-' || CAST(strftime('%w', created_at) AS TEXT) || ' days') || ' 00:00:00'",
-  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
-  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
-  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
+const TIME_CONV_EXPR: Record<TimeDim, (timeCol: string) => string> = {
+  year: (col) => `CAST(strftime('%Y', ${col}) AS TEXT)`,
+  month: (col) => `strftime('%Y-%m-01 00:00:00', ${col})`,
+  week: (col) => `date(${col}, '-' || CAST(strftime('%w', ${col}) AS TEXT) || ' days') || ' 00:00:00'`,
+  weekday: (col) => `CASE strftime('%w', ${col}) WHEN '0' THEN 7 ELSE CAST(strftime('%w', ${col}) AS INTEGER) END`,
+  day: (col) => `strftime('%Y-%m-%d 00:00:00', ${col})`,
+  hour: (col) => `strftime('%Y-%m-%d %H:00:00', ${col})`,
 };
 
 /** 分组维度 → D1 conversions 表达式（时间桶或归因列）；不支持 → undefined（不伪造）。 */
-export function conversionGroupingExpr(dim: GroupingDim): string | undefined {
-  return dim in TIME_CONV_EXPR ? TIME_CONV_EXPR[dim as TimeDim] : CONVERSION_DIM_COL[dim as Dim];
+export function conversionGroupingExpr(
+  dim: GroupingDim,
+  timeBasis: ConversionTimeBasis = "conversion",
+): string | undefined {
+  if (dim in TIME_CONV_EXPR) {
+    return TIME_CONV_EXPR[dim as TimeDim](conversionTimeExpr(timeBasis));
+  }
+  return CONVERSION_DIM_COL[dim as Dim];
 }
 
 /** 多维度分组的 D1 转化查询；任一维度/过滤条件不在 D1 归因列或时间桶内 → null（不伪造）。 */
@@ -338,19 +356,21 @@ export function groupedConversionQuery(
   filters?: ReportFilters,
   untilISO?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): MetricQuery | null {
   const { conversions, revenue } = conversionMetricConditions(types);
-  const cols = dims.map((d) => conversionGroupingExpr(d));
+  const cols = dims.map((d) => conversionGroupingExpr(d, timeBasis));
   if (cols.some((c) => !c)) return null;
   if (filters) {
     for (const [dim, value] of Object.entries(filters)) {
       if (value && !CONVERSION_DIM_COL[dim as Dim]) return null;
     }
   }
-  const where = ["created_at >= ?"];
+  const timeCol = conversionTimeExpr(timeBasis);
+  const where = [`${timeCol} >= ?`];
   const params: string[] = [sinceISO];
   if (untilISO) {
-    where.push("created_at < ?");
+    where.push(`${timeCol} < ?`);
     params.push(untilISO);
   }
   if (filters) {
@@ -408,12 +428,14 @@ export function conversionCurrencyQuery(
   untilISO?: string,
   campaignId?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): MetricQuery {
   const { conversions, revenue } = conversionMetricConditions(types);
-  const where = ["created_at >= ?"];
+  const timeCol = conversionTimeExpr(timeBasis);
+  const where = [`${timeCol} >= ?`];
   const params: string[] = [sinceISO];
   if (untilISO) {
-    where.push("created_at < ?");
+    where.push(`${timeCol} < ?`);
     params.push(untilISO);
   }
   if (campaignId) {
@@ -444,8 +466,9 @@ export async function queryConversionCurrencies(
   untilISO?: string,
   campaignId?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): Promise<ConversionCurrencyRow[]> {
-  const q = conversionCurrencyQuery(sinceISO, untilISO, campaignId, types);
+  const q = conversionCurrencyQuery(sinceISO, untilISO, campaignId, types, timeBasis);
   const res = await db
     .prepare(q.sql)
     .bind(...q.params)
@@ -468,8 +491,9 @@ export async function queryGroupedConversions(
   filters?: ReportFilters,
   untilISO?: string,
   types?: MetricConversionType[],
+  timeBasis: ConversionTimeBasis = "conversion",
 ): Promise<GroupedConversionRow[] | null> {
-  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types);
+  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types, timeBasis);
   if (!q) return null;
   const res = await db
     .prepare(q.sql)

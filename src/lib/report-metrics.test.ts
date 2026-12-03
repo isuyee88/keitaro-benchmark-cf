@@ -8,6 +8,7 @@ import {
   conversionBucketQuery,
   conversionCurrencyQuery,
   conversionDimensionQuery,
+  conversionTimeExpr,
   groupedConversionQuery,
   mergeBucketMetrics,
   mergeDimensionMetrics,
@@ -266,4 +267,124 @@ it("honors disabled count/revenue settings in dimension, bucket and grouped repo
           .first(),
       ).toMatchObject({ conversions: 0, revenue: 0, payout: 0 });
   }
+});
+
+describe("#662 R5 conversion timeBasis (click vs conversion)", () => {
+  it("conversionTimeExpr 默认/conversion 返回 created_at，click 返回 COALESCE(click_datetime, created_at)", () => {
+    expect(conversionTimeExpr()).toBe("created_at");
+    expect(conversionTimeExpr("conversion")).toBe("created_at");
+    expect(conversionTimeExpr("click")).toBe("COALESCE(click_datetime, created_at)");
+  });
+
+  it("默认 timeBasis='conversion' 保持 created_at SQL 不变", () => {
+    const dimDef = conversionDimensionQuery("offerId", "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z")!;
+    const dimExp = conversionDimensionQuery(
+      "offerId",
+      "2026-11-01T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      undefined,
+      undefined,
+      "conversion",
+    )!;
+    expect(dimExp).toEqual(dimDef);
+    expect(dimDef.sql).toContain("created_at >= ?");
+    expect(dimDef.sql).not.toContain("click_datetime");
+
+    const bucketDef = conversionBucketQuery("day", "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z");
+    const bucketExp = conversionBucketQuery(
+      "day",
+      "2026-11-01T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      undefined,
+      undefined,
+      "conversion",
+    );
+    expect(bucketExp).toEqual(bucketDef);
+    expect(bucketDef.sql).toContain("strftime('%Y-%m-%d 00:00:00', created_at)");
+    expect(bucketDef.sql).not.toContain("click_datetime");
+
+    const grpDef = groupedConversionQuery(
+      ["hour", "offerId"],
+      "2026-11-01T00:00:00Z",
+      undefined,
+      "2026-11-02T00:00:00Z",
+    )!;
+    const grpExp = groupedConversionQuery(
+      ["hour", "offerId"],
+      "2026-11-01T00:00:00Z",
+      undefined,
+      "2026-11-02T00:00:00Z",
+      undefined,
+      "conversion",
+    )!;
+    expect(grpExp).toEqual(grpDef);
+    expect(grpDef.sql).toContain("strftime('%Y-%m-%d %H:00:00', created_at) AS d0");
+    expect(grpDef.sql).not.toContain("click_datetime");
+
+    const curDef = conversionCurrencyQuery("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "camp");
+    const curExp = conversionCurrencyQuery(
+      "2026-11-01T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      "camp",
+      undefined,
+      "conversion",
+    );
+    expect(curExp).toEqual(curDef);
+    expect(curDef.sql).toContain("created_at >= ?");
+    expect(curDef.sql).not.toContain("click_datetime");
+  });
+
+  it("timeBasis='click' 在 4 个查询构造器的 WHERE 与 GROUP BY 桶中均使用 COALESCE(click_datetime, created_at)", () => {
+    const expr = "COALESCE(click_datetime, created_at)";
+
+    const dim = conversionDimensionQuery(
+      "offerId",
+      "2026-11-01T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      "camp",
+      undefined,
+      "click",
+    )!;
+    expect(dim.sql).toContain(`${expr} >= ?`);
+    expect(dim.sql).toContain(`${expr} < ?`);
+
+    const bucketDay = conversionBucketQuery(
+      "day",
+      "2026-11-01T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      undefined,
+      undefined,
+      "click",
+    );
+    expect(bucketDay.sql).toContain(`strftime('%Y-%m-%d 00:00:00', ${expr}) AS bucket`);
+    expect(bucketDay.sql).toContain(`${expr} >= ?`);
+    expect(bucketDay.sql).toContain(`${expr} < ?`);
+
+    const bucketWd = conversionBucketQuery("weekday", "2026-11-01T00:00:00Z", undefined, undefined, undefined, "click");
+    expect(bucketWd.sql).toContain(
+      `CASE strftime('%w', ${expr}) WHEN '0' THEN 7 ELSE CAST(strftime('%w', ${expr}) AS INTEGER) END AS bucket`,
+    );
+
+    const grp = groupedConversionQuery(
+      ["day", "week", "weekday", "offerId"],
+      "2026-11-01T00:00:00Z",
+      undefined,
+      "2026-11-02T00:00:00Z",
+      undefined,
+      "click",
+    )!;
+    expect(grp.sql).toContain(`strftime('%Y-%m-%d 00:00:00', ${expr}) AS d0`);
+    expect(grp.sql).toContain(
+      `date(${expr}, '-' || CAST(strftime('%w', ${expr}) AS TEXT) || ' days') || ' 00:00:00' AS d1`,
+    );
+    expect(grp.sql).toContain(
+      `CASE strftime('%w', ${expr}) WHEN '0' THEN 7 ELSE CAST(strftime('%w', ${expr}) AS INTEGER) END AS d2`,
+    );
+    expect(grp.sql).toContain(`${expr} >= ?`);
+    expect(grp.sql).toContain(`${expr} < ?`);
+
+    const cur = conversionCurrencyQuery("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "camp", undefined, "click");
+    expect(cur.sql).toContain(`${expr} >= ?`);
+    expect(cur.sql).toContain(`${expr} < ?`);
+  });
 });
