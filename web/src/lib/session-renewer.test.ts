@@ -58,6 +58,19 @@ describe("Admin session renewal", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("#703: a fresh renewable login is not touched by the first two-minute check", async () => {
+    const fetch = vi.fn(async () => refreshSuccess());
+    vi.stubGlobal("fetch", fetch);
+    setTokenAndExpiry("fresh-renewable", NOW + TTL);
+    await install();
+
+    await vi.advanceTimersByTimeAsync(TWO_MINUTES);
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(getToken()).toBe("fresh-renewable");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("renews once when the visible tab reaches the renewal window", async () => {
     const fetch = vi.fn(async () => refreshSuccess());
     vi.stubGlobal("fetch", fetch);
@@ -112,6 +125,8 @@ describe("Admin session renewal", () => {
 
     expect(getToken()).toBe(replacement);
     expect(assign).not.toHaveBeenCalled();
+    // #703: the stale response must not clobber the current session's expiry (it would rise to NOW+1+TTL if written back).
+    expect(sessionExpirySeconds()).toBe(replacement ? NOW + TTL : NOW + 1200);
   });
 
   it("retries a network failure on the next check while the token remains valid", async () => {
