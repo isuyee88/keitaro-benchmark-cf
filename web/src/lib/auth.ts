@@ -1,29 +1,19 @@
 // auth.ts（web）—— 管理会话令牌存取 + 登录请求。
 // 令牌存 localStorage（单管理员控制台；XSS 风险由 CSP/同源静态资源约束兜底）。
+import { readStorageText, removeStorageKey, writeStorageText } from "./storage";
+
 const TOKEN_KEY = "admin.token";
 
 export function getToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return readStorageText(TOKEN_KEY);
 }
 
 export function setToken(token: string): void {
-  try {
-    localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    /* 隐私模式：本次会话内仍可用（内存态由调用方持有） */
-  }
+  writeStorageText(TOKEN_KEY, token);
 }
 
 export function clearToken(): void {
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* ignore */
-  }
+  removeStorageKey(TOKEN_KEY);
 }
 
 export function isAuthenticated(): boolean {

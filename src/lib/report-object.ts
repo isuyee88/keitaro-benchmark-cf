@@ -1,4 +1,5 @@
 import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
+import { CACHE_TTL } from "./cache";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
   conversionMetricConditions,
@@ -189,7 +190,7 @@ export async function overlayCosts(
 
 const WORKBENCH_LIMIT = 20_000;
 const CLICK_CACHE_LIFETIME_MS = 30_000;
-const CLICK_CACHE_KV_TTL_SECONDS = 60;
+const CLICK_CACHE_KV_TTL_SECONDS = CACHE_TTL.statsKv;
 
 class WorkbenchEntityLimitError extends Error {}
 
