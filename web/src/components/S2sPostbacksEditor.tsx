@@ -1,0 +1,269 @@
+import { useState } from "react";
+import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
+
+/** #72：Keitaro Statuses 枚举（#348 起八项含 rebill）——与 Settings → Conversion types 的
+ * 6 默认类型（无 new）口径不同：Statuses 是回传过滤状态，含 new（未确认）；落库归一由服务端
+ * normalizeConversionStatus 承担，此处只约束存值合法（与服务端 POSTBACK_STATUSES 对齐）。 */
+const S2S_STATUSES = POSTBACK_STATUSES;
+const S2S_PARAM_PRESETS = ["Keyword", "Cost", "Currency", "External ID", "Creative ID", "Ad Campaign ID", "Site"];
+
+/** Keitaro Add a postback 行：URL + Method(GET/POST) + Statuses 多选 + 可展开参数矩阵。 */
+interface S2sEntry {
+  name: string;
+  value: string;
+  method: "GET" | "POST";
+  statuses: string[];
+  params: Array<{ name: string; value: string }>;
+}
+
+function parseS2sRows(raw: string): S2sEntry[] {
+  if (!raw.trim()) return [];
+  try {
+    const o = JSON.parse(raw);
+    if (!Array.isArray(o)) return [];
+    return o
+      .filter((r) => r && typeof r === "object")
+      .map((r) => ({
+        name: String(r.name ?? ""),
+        value: String(r.value ?? ""),
+        method: r.method === "POST" ? "POST" : "GET",
+        statuses: Array.isArray(r.statuses) ? r.statuses.map(String) : [],
+        params: Array.isArray(r.params)
+          ? r.params
+              .filter((p: unknown) => p && typeof p === "object")
+              .map((p: { name?: unknown; value?: unknown }) => ({
+                name: String(p.name ?? ""),
+                value: String(p.value ?? ""),
+              }))
+          : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function s2sRowsToJson(rows: S2sEntry[]): string {
+  const clean = rows.filter((r) => r.name.trim() !== "");
+  if (clean.length === 0) return "";
+  return JSON.stringify(
+    clean.map((r) => {
+      const out: Record<string, unknown> = { name: r.name.trim(), value: r.value };
+      if (r.method !== "GET") out.method = r.method;
+      if (r.statuses.length > 0) out.statuses = r.statuses;
+      const params = r.params.filter((p) => p.name.trim() !== "");
+      if (params.length > 0) out.params = params;
+      return out;
+    }),
+  );
+}
+
+export default function S2sPostbacksEditor({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const [rows, setRows] = useState<S2sEntry[]>(() => parseS2sRows(value));
+  const [expanded, setExpanded] = useState<number[]>([]);
+  // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setRows(parseS2sRows(value));
+  }
+  const commit = (next: S2sEntry[]) => {
+    setRows(next);
+    onChange(s2sRowsToJson(next));
+  };
+  const toggleParam = (idx: number, preset: string) => {
+    commit(
+      rows.map((r, i) =>
+        i !== idx
+          ? r
+          : {
+              ...r,
+              params: r.params.some((p) => p.name === preset)
+                ? r.params.filter((p) => p.name !== preset)
+                : [...r.params, { name: preset, value: "" }],
+            },
+      ),
+    );
+  };
+  return (
+    <div className="space-y-3" data-testid="rows-s2s-postback">
+      {rows.map((row, idx) => {
+        const isOpen = expanded.includes(idx);
+        return (
+          <div key={idx} className="rounded border border-[var(--tc-border)] p-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                aria-label={`${label} name ${idx + 1}`}
+                className="tc-input w-[30%]"
+                placeholder="name"
+                value={row.name}
+                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+              />
+              <input
+                aria-label={`${label} URL ${idx + 1}`}
+                className="tc-input min-w-0 flex-1"
+                placeholder="https://…"
+                value={row.value}
+                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+              />
+              <select
+                aria-label={`${label} Method ${idx + 1}`}
+                className="tc-input w-[80px]"
+                value={row.method}
+                onChange={(e) =>
+                  commit(
+                    rows.map((r, i) =>
+                      i === idx
+                        ? { ...r, method: e.target.value === "POST" ? ("POST" as const) : ("GET" as const) }
+                        : r,
+                    ),
+                  )
+                }
+              >
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </select>
+              <button
+                type="button"
+                className="tc-btn"
+                aria-label={`Remove ${label} ${idx + 1}`}
+                onClick={() => commit(rows.filter((_, i) => i !== idx))}
+              >
+                Remove
+              </button>
+            </div>
+            <div className="space-y-1">
+              <button
+                type="button"
+                className="tc-btn"
+                aria-pressed={isOpen}
+                aria-label={`Toggle ${label} ${idx + 1} params`}
+                onClick={() => setExpanded((s) => (isOpen ? s.filter((i) => i !== idx) : [...s, idx]))}
+              >
+                {isOpen ? "Hide params" : "Show params"}
+              </button>
+              {isOpen && (
+                <div className="space-y-2" aria-label={`${label} params ${idx + 1}`}>
+                  <div className="flex flex-wrap gap-1">
+                    {S2S_PARAM_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="tc-btn"
+                        aria-pressed={row.params.some((p) => p.name === preset)}
+                        onClick={() => toggleParam(idx, preset)}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  {row.params.map((p, pIdx) => (
+                    <div key={pIdx} className="flex items-center gap-2">
+                      <input
+                        aria-label={`${label} param name ${idx + 1}.${pIdx + 1}`}
+                        className="tc-input w-[40%]"
+                        placeholder="parameter"
+                        value={p.name}
+                        onChange={(e) =>
+                          commit(
+                            rows.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    params: r.params.map((q, j) => (j === pIdx ? { ...q, name: e.target.value } : q)),
+                                  }
+                                : r,
+                            ),
+                          )
+                        }
+                      />
+                      <input
+                        aria-label={`${label} param value ${idx + 1}.${pIdx + 1}`}
+                        className="tc-input min-w-0 flex-1"
+                        placeholder="placeholder or value"
+                        value={p.value}
+                        onChange={(e) =>
+                          commit(
+                            rows.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    params: r.params.map((q, j) => (j === pIdx ? { ...q, value: e.target.value } : q)),
+                                  }
+                                : r,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="tc-btn"
+                        aria-label={`Remove ${label} param ${idx + 1}.${pIdx + 1}`}
+                        onClick={() =>
+                          commit(
+                            rows.map((r, i) =>
+                              i === idx ? { ...r, params: r.params.filter((_, j) => j !== pIdx) } : r,
+                            ),
+                          )
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="space-y-1" aria-label={`${label} ${idx + 1} statuses`}>
+              <span className="block text-sm text-[var(--tc-text)]">Statuses</span>
+              <div className="flex flex-wrap gap-1">
+                {S2S_STATUSES.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="tc-btn"
+                    aria-pressed={row.statuses.includes(s)}
+                    onClick={() =>
+                      commit(
+                        rows.map((r, i) =>
+                          i === idx
+                            ? {
+                                ...r,
+                                statuses: r.statuses.includes(s)
+                                  ? r.statuses.filter((x) => x !== s)
+                                  : [...r.statuses, s],
+                              }
+                            : r,
+                        ),
+                      )
+                    }
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        className="tc-btn"
+        aria-label={`Add ${label}`}
+        onClick={() => {
+          setRows([...rows, { name: "", value: "", method: "GET", statuses: [], params: [] }]);
+          setExpanded((s) => [...s, rows.length]);
+        }}
+      >
+        Add row
+      </button>
+    </div>
+  );
+}
