@@ -51,12 +51,12 @@ export interface Env {
   CLICK_READ_MODE?: string;
   /** 管理端实体列表 D1 读模式：默认 replica（就近副本）；primary 回退强一致主库。 */
   ADMIN_READ_MODE?: string;
-  /** #379：live-config 边缘缓存 TTL 秒数（默认 60）；设 0/负/非法 → 回落 60。 */
+  /** #379：live-config 边缘缓存 TTL 秒数（默认 300，封顶 86400）；设 0/负/非法 → 回落默认。
+   * #719 配置单一化：容量判定缓存（offer-capacity-cache.ts）与路由配置/Landing HTML 缓存
+   * （live-config-cache.ts）共用同一个值，不再各自维护独立的 TTL 开关。 */
   CLICK_CONFIG_CACHE_TTL?: string;
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */
   CLICK_CAP_CACHE?: string;
-  /** #perf 容量判定缓存 TTL 毫秒（默认 2000，封顶 60000）：打满后最长晚该值才察觉。 */
-  CLICK_CAP_CACHE_TTL_MS?: string;
   /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
   BOT_ENFORCEMENT?: string;
   /** #445：配置缓存失效策略。默认 targeted（只清受影响 Campaign）；设为 global 回退全局版本 bump。 */
