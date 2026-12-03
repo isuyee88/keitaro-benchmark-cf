@@ -8,7 +8,14 @@
 //   键挂在 livecfg 全局版本下，管理端全局 bump 时旧键整体失效（默认定向失效不 bump，见下）。
 //
 // 一致性代价（显式记录）：容量计数器随转化实时递增，而缓存窗口内用量是旧的。因此**打满后才察觉
-// 的延迟 = TTL**，该窗口内允许多余点击。默认 TTL=2000ms，可由 CLICK_CAP_CACHE_TTL_MS 覆盖。
+// 的延迟 = TTL**，该窗口内允许多余点击。
+//
+// #719 配置单一化（2026-12-03 用户决策，明确接受下述风险）：TTL 不再有独立的
+// CLICK_CAP_CACHE_TTL_MS / 60s 硬顶，改为与路由配置缓存（live-config-cache.ts）共用同一个
+// CLICK_CONFIG_CACHE_TTL（秒），上限随之变为 86400s（24h）。这是用户显式要求、并已告知风险后
+// 做出的决策：容量缓存没有主动失效路径（不像路由配置有管理端写路径的 bumpLiveConfigVersion），
+// 调大 TTL 意味着 Offer 打满后最长 TTL 时长内仍可能继续放行流量——该风险由用户承担，不是本次
+// 改动引入的新缺陷。若后续要收紧，直接调小共享的 CLICK_CONFIG_CACHE_TTL 即可，无需改代码。
 //
 // 关键实现约束（2026-11-26 评审修正）：条目**自带回源时间戳** `at`，任何一层命中都按
 // `now - at <= TTL` 判活，而不是按「取到条目的时刻」计时。原因：KV 的 expirationTtl 最小值是
@@ -28,7 +35,7 @@
 // - 关闭开关 CLICK_CAP_CACHE=off → 完全退回逐击 D1（保留一键回滚）。
 import type { D1Database } from "@cloudflare/workers-types";
 import { resolveCapacityOffer, type OfferCapacity } from "./offer-capacity";
-import { readLiveConfigVersion, capacityCacheKey } from "./live-config-cache";
+import { readLiveConfigVersion, capacityCacheKey, liveConfigCacheTtlSeconds } from "./live-config-cache";
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
 import type { OfferLandingMetadata } from "./offer-landing-metadata";
@@ -48,14 +55,6 @@ export type CapacityOffer =
 /** 本击容量判定的实际来源。`none` = 无 D1 且未查缓存（无 DB 绑定时），不是缓存命中。 */
 export type CapacitySource = "memo" | "cache" | "kv" | "d1" | "none";
 
-const DEFAULT_TTL_MS = 2_000;
-const MAX_TTL_MS = 60_000;
-/**
- * Cache API 的 max-age。只承担「别抢在 TTL 前被淘汰」的保鲜职责，不承担新鲜度：
- * 新鲜度由条目内嵌 `at` + TTL 判定，所以这里取比 TTL 上限更长的 60s 即可（成本是 PoP 内多留
- * 一条小 JSON 至多 60s，不影响判定正确性）。
- */
-const CACHE_API_MAX_AGE_SECONDS = 60;
 /**
  * KV 的 expirationTtl 下限是 60s（Cloudflare 官方文档：The minimum value is 60）。
  * 低于该值写入会失败或被拒，故一律钳到 60。陈旧上限不因此放大——仍由内嵌 `at` 判定。
@@ -110,11 +109,19 @@ export function capacityCacheEnabled(env: Env): boolean {
   return !(raw === "off" || raw === "0" || raw === "false");
 }
 
-/** TTL：CLICK_CAP_CACHE_TTL_MS 覆盖（0/负/超限回落默认 2000ms）。0 之外的非法值一律回落。 */
+/**
+ * TTL：#719 配置单一化，不再有独立开关——与路由配置缓存共用同一个 CLICK_CONFIG_CACHE_TTL
+ * （秒，由 liveConfigCacheTtlSeconds 解析/钳位/回落默认 300s，上限 86400s）。
+ * 旧的 CLICK_CAP_CACHE_TTL_MS 单独开关与硬编码 60s 封顶已移除；要调整容量缓存新鲜度窗口，
+ * 改 CLICK_CONFIG_CACHE_TTL 即可，两个缓存的陈旧上限从此同步变化。
+ */
 export function capacityCacheTtlMs(env: Env): number {
-  const raw = Number((env as { CLICK_CAP_CACHE_TTL_MS?: string }).CLICK_CAP_CACHE_TTL_MS);
-  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_MS);
-  return DEFAULT_TTL_MS;
+  return liveConfigCacheTtlSeconds(env) * 1000;
+}
+
+/** Cache API 的 max-age：与 TTL 同步放大（不能比 TTL 短，否则条目会在判定新鲜前被存储层淘汰）。 */
+function cacheApiMaxAgeSeconds(env: Env): number {
+  return Math.max(60, liveConfigCacheTtlSeconds(env));
 }
 
 /** 形状校验：只认完整可服务的判定；半成品/缺 url 视为无效 → 回源 D1（绝不缓存不可服务值）。 */
@@ -198,7 +205,7 @@ function fill(env: Env, version: string, offerId: string, base: string, entry: E
       .put(
         apiUrl(version, offerId, base),
         // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
-        new Response(serialized, { headers: { "cache-control": `max-age=${CACHE_API_MAX_AGE_SECONDS}` } }),
+        new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
       )
       .catch(() => {
         /* 写失败不影响本次响应 */

@@ -18,7 +18,7 @@ const TODAY = offerCapacityDay("Asia/Shanghai", Date.now()).localDate;
 /** 最小 Env 桩：KV + D1，版本通过 KV 读取。`noApiCache` 可隔离单层（不共享贴边缘层）。 */
 function makeEnv(
   db: any,
-  opts: { version?: string | null; kv?: Map<string, string>; ttlMs?: string; noApiCache?: boolean } = {},
+  opts: { version?: string | null; kv?: Map<string, string>; ttlSeconds?: string; noApiCache?: boolean } = {},
 ) {
   const store = opts.kv ?? new Map<string, string>();
   if (opts.version !== null) store.set("livecfg:v1:version", opts.version ?? "v1");
@@ -38,7 +38,8 @@ function makeEnv(
   };
   if (opts.noApiCache) (globalThis as any).caches = undefined;
   return {
-    env: { DB: db, DOMAIN_CONFIG_CACHE: kv, CLICK_CAP_CACHE_TTL_MS: opts.ttlMs } as any,
+    // #719：容量缓存 TTL 不再有自己的 CLICK_CAP_CACHE_TTL_MS，改读共享的 CLICK_CONFIG_CACHE_TTL（秒）。
+    env: { DB: db, DOMAIN_CONFIG_CACHE: kv, CLICK_CONFIG_CACHE_TTL: opts.ttlSeconds } as any,
     store,
     kvPuts,
   };
@@ -161,11 +162,13 @@ describe("#perf 容量判定边缘缓存", () => {
     expect(again).toBeNull();
   });
 
-  it("TTL 边界与键名：默认 2000ms，可经 CLICK_CAP_CACHE_TTL_MS 覆盖并封顶", () => {
-    expect(capacityCacheTtlMs({} as any)).toBe(2_000);
-    expect(capacityCacheTtlMs({ CLICK_CAP_CACHE_TTL_MS: "500" } as any)).toBe(500);
-    expect(capacityCacheTtlMs({ CLICK_CAP_CACHE_TTL_MS: "999999" } as any)).toBe(60_000);
-    expect(capacityCacheTtlMs({ CLICK_CAP_CACHE_TTL_MS: "-1" } as any)).toBe(2_000);
+  it("TTL 边界与键名：#719 共用 CLICK_CONFIG_CACHE_TTL（秒），默认 300s=300000ms，封顶 86400s", () => {
+    expect(capacityCacheTtlMs({} as any)).toBe(300_000);
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "500" } as any)).toBe(500_000);
+    // 60 分钟（用户 2026-12-03 决策，接受容量判定打满后最长该窗口才察觉的风险）。
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "3600" } as any)).toBe(3_600_000);
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "999999999" } as any)).toBe(86_400_000);
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "-1" } as any)).toBe(300_000);
     expect(capacityCacheKey("v1", "7")).toBe("livecfg:v2:v1:cap:7");
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "true" } as any)).toBe(true);
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "0" } as any)).toBe(false);
@@ -182,8 +185,9 @@ describe("#perf 容量判定边缘缓存", () => {
 
   it("KV 条目过期后必须回源（新鲜度按内嵌 at 判，不靠存储层）", async () => {
     // 关键回归：曾把「读到条目的时刻」当新鲜度起点，于是 KV（下限 60s）/Cache（max-age）
-    // 的真实陈旧上限会被放大成 60s，而不是 TTL。这里用一条 10s 前回源的条目验证它已失效。
-    const { env, store } = makeEnv(DB, { noApiCache: true });
+    // 的真实陈旧上限会被放大成 60s，而不是 TTL。这里用一条 10s 前回源的条目验证它已失效
+    // （显式把共享 TTL 收到 5s，使 10s 偏移必然超限——默认值 2026-12-03 起已放大到 300s）。
+    const { env, store } = makeEnv(DB, { noApiCache: true, ttlSeconds: "5" });
     await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
     const key = [...store.keys()].find((k) => k.includes(":cap:"))!;
     const entry = JSON.parse(store.get(key)!);
@@ -288,7 +292,12 @@ describe("#perf 容量判定边缘缓存", () => {
     };
     (globalThis as any).caches = { default: cache };
     try {
-      const { env } = makeEnv(DB, { noApiCache: false, kv: new Map([["livecfg:v1:version", "v1"]]) });
+      // 显式收 TTL 到 5s，使 10s 偏移必然超限（见上一条用例同样的默认值变化说明）。
+      const { env } = makeEnv(DB, {
+        noApiCache: false,
+        kv: new Map([["livecfg:v1:version", "v1"]]),
+        ttlSeconds: "5",
+      });
       await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
       await new Promise((resolve) => setTimeout(resolve, 0));
       const [key] = [...store.keys()];
