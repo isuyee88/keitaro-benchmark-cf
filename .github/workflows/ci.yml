@@ -60,6 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - run: npm run lint
       - run: npm run typecheck
@@ -71,6 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - name: Run Vitest with JUnit report
         run: npx vitest run --reporter=default --reporter=junit --outputFile=vitest-report.xml
@@ -90,6 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - run: npm run test:qa
 
@@ -100,6 +103,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - run: npm run audit:cf
       - name: Cloudflare remote read-only probe (non-blocking)
@@ -136,6 +140,7 @@ jobs:
     # 联调才能定位的 fixture-UI 阻塞。e2e 仍进 CI 报告，但不阻塞合并；另 4 个门禁 job 须全绿。
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
@@ -177,6 +182,7 @@ jobs:
     # 供后续 AI Agent 分析与优化，不阻塞 PR 合并。
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
@@ -218,6 +224,7 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
       - run: npm run check:codex
       - run: npm run test:codex

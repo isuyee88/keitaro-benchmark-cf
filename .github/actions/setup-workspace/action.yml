@@ -1,19 +1,9 @@
 name: Setup Workspace
-description: Checkout, setup Node.js from .node-version, and restore/install node_modules cache
-
-inputs:
-  fetch-depth:
-    description: Git fetch depth for actions/checkout
-    required: false
-    default: "1"
+description: Setup Node.js from .node-version and restore/install node_modules cache (requires actions/checkout first)
 
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: ${{ inputs.fetch-depth }}
-
     - uses: actions/setup-node@v4
       with:
         node-version-file: .node-version
