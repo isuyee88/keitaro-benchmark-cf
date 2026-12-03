@@ -18,6 +18,7 @@ function setup(
   flow: Record<string, unknown> = {},
   settings: Record<string, unknown> = {},
   input: Partial<NonNullable<ClickExecutionOptions["input"]>> = {},
+  opts: { withDecision?: boolean; dryRun?: boolean } = {},
 ) {
   const observe = vi.fn<(info: ClickDecisionInfo) => void>();
   const writeDataPoint = vi.fn();
@@ -59,7 +60,8 @@ function setup(
         headers: new Headers({ "user-agent": "Mozilla/5.0", "cf-connecting-ip": "203.0.113.8" }),
         ...input,
       },
-      onDecision: observe,
+      onDecision: opts.withDecision === false ? undefined : observe,
+      dryRun: opts.dryRun,
     }),
   );
   return {
@@ -382,4 +384,63 @@ describe("shared click execution", () => {
     expect(f.writeDataPoint.mock.calls[0][0].doubles[4]).toBe(1); // d5 streamUnique
     expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0); // d6 globalUnique
   });
+
+  // #753 fix-loop #2：B1 只对「无 uniqueness 消费者 + 无 bindVisitors + 无 onDecision + 非 dryRun」
+  // 的场景异步化本地判重。bindVisitors / onDecision / dryRun 三者都必须维持「不 defer」：
+  // - bindVisitors：仍 await 真实判重（isUnique 被调、isUnique=false → unique=false 如实回落）
+  // - onDecision：仍 await 真实判重（同上）
+  // - dryRun：判重整体禁用（无 isUnique 调用、decision.unique=null），B1 也不生效
+  const deferExclusionCases: {
+    name: string;
+    withDecision: boolean;
+    bindVisitors: boolean;
+    dryRun: boolean;
+    bisMode?: string;
+  }[] = [
+    // fix-loop：bindVisitors 用 "s"（旧浏览器绑定模式）驱动——它正是 CI 抓到回归的值：任何绑定模式
+    // （s/sl/slo）都必须守住「不 defer」，DO 失败 fail-closed；而 "s" 判重时只带 ip+ua、不含绑键。
+    { name: "bindVisitors-s", withDecision: false, bindVisitors: true, dryRun: false, bisMode: "s" },
+    { name: "bindVisitors-sl", withDecision: false, bindVisitors: true, dryRun: false, bisMode: "sl" },
+    { name: "onDecision", withDecision: true, bindVisitors: false, dryRun: false },
+    { name: "dryRun", withDecision: true, bindVisitors: false, dryRun: true },
+  ];
+  it.each(deferExclusionCases)(
+    "#753 B1 排除项 %s：不 defer 判重",
+    async ({ name, withDecision, bindVisitors, dryRun, bisMode }) => {
+      const f = setup({}, { version: 1 }, {}, { withDecision, dryRun });
+      if (bindVisitors) {
+        f.values.set(
+          "campaign:1",
+          JSON.stringify({
+            campaignId: "1",
+            state: "active",
+            sendQueryParams: true,
+            cookiesTtl: 3600,
+            bindVisitors: bisMode ?? "sl",
+          }),
+        );
+      }
+      // 后台将判为老访客：若 B1 误 defer，主路径会乐观 unique=true；排除项必须如实回落 unique=false。
+      f.isUnique.mockResolvedValue({ isUnique: false });
+      const res = await f.run();
+      expect(res.status).toBe(302);
+      if (bindVisitors) {
+        // bindVisitors（任何模式 s/sl/slo）：无 onDecision（observe 不会被调），但判重仍 await——
+        // isUnique 被调、d1 如实回落 0。文"对应" ip+ua-only（"s"）与携绑键（"sl"）由 isUnique 实参各自体现。
+        expect(f.isUnique).toHaveBeenCalledTimes(1);
+        expect(f.writeDataPoint.mock.calls[0][0].doubles[0]).toBe(0);
+      } else if (withDecision && !dryRun) {
+        // onDecision：await 真实判重——isUnique 被调、isUnique=false → unique=false 如实回落。
+        expect(f.isUnique).toHaveBeenCalledTimes(1);
+        expect(f.observe.mock.calls[0][0].unique).toBe(false);
+        expect(f.writeDataPoint.mock.calls[0][0].doubles[0]).toBe(0);
+      } else {
+        // dryRun：判重整体禁用（by design），isUnique 不被调、unique=null，B1 也不生效。
+        expect(f.isUnique).not.toHaveBeenCalled();
+        expect(f.observe.mock.calls[0][0].unique).toBeNull();
+        expect(f.writeDataPoint).not.toHaveBeenCalled();
+      }
+      void name;
+    },
+  );
 });

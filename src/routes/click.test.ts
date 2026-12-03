@@ -283,20 +283,50 @@ describe("GET /c/:token 点击热路径", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
-  it("repeat click (DO returns isUnique=false) → AE datapoint d1=0", async () => {
+  it("#753 B1: 无 uniqueness 消费者 → 本地判重异步化，AE d1 乐观置新访客", async () => {
     const payload = makePayload();
     const token = await ct3.sign(payload, SECRET);
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON);
+    // DO 后台将判为老访客，但 entry campaign 无 uniqueness filter / bindVisitors / onDecision → 不阻塞 302。
     uniqueStub.isUnique.mockResolvedValueOnce({ isUnique: false, dupe: "ip_ua" });
-
     const res = await app.request(
       `/c/${token}`,
       { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
       env,
     );
     expect(res.status).toBe(302);
+    // 判重 RPC 已启动（后台 waitUntil 完成），但返回不再 await 其结论。
+    expect(uniqueStub.isUnique).toHaveBeenCalledTimes(1);
     const dp = writeDataPoint.mock.calls[0][0];
-    expect(dp.doubles[0]).toBe(0); // d1 isUnique=0
+    expect(dp.doubles[0]).toBe(1); // d1 乐观 isUnique=1（无 filter 点击不 await 判重）
+  });
+
+  it("需判重（flow 消费 uniqueness）→ repeat 仍 await 判重，AE d1=0", async () => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const flows = JSON.stringify([
+      {
+        flowId: "f-rep",
+        campaignId: "camp-1",
+        offerId: "offer-t",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: '{"uniqueness":["false"]}', // IS NOT → 老访客命中
+        weight: 100,
+        position: 0,
+      },
+    ]);
+    const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    uniqueStub.isUnique.mockResolvedValueOnce({ isUnique: false, dupe: "ip_ua" });
+    const res = await app.request(
+      `/c/${token}`,
+      { headers: { "user-agent": "Mozilla/5.0", "cf-connecting-ip": "1.2.3.4" } },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    expect(writeDataPoint.mock.calls[0][0].doubles[0]).toBe(0); // d1 isUnique=0（需判重时真实回落）
   });
 
   it("sets cookie 佐证 header", async () => {
@@ -1827,8 +1857,8 @@ describe("#347 stream 层：isUniqueBatch 批判定 + AE d5", () => {
     isUniqueBatch: ReturnType<typeof vi.fn>;
     markFlowSeen: ReturnType<typeof vi.fn>;
   };
-  const makeStreamEnv = (perFlow: Record<string, boolean>) => {
-    const flows = JSON.stringify([flowJson()]);
+  const makeStreamEnv = (perFlow: Record<string, boolean>, flowOver: Record<string, unknown> = {}) => {
+    const flows = JSON.stringify([flowJson(flowOver)]);
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
     const withBatch = uniqueStub as unknown as StreamStub;
     withBatch.isUniqueBatch = vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua", perFlow });
@@ -1837,7 +1867,8 @@ describe("#347 stream 层：isUniqueBatch 批判定 + AE d5", () => {
   };
 
   it("批判定替换单判 isUnique：收到候选 flows，选中 flow 判新 → d5=1 且写回 markFlowSeen", async () => {
-    const { env, writeDataPoint, uniqueStub } = makeStreamEnv({ "f-t": true });
+    // flow 消费 uniqueness（IS 只看新访客）→ 属“需判重”场景，B1 不异步化，批判定 await 后回落 d5/写回。
+    const { env, writeDataPoint, uniqueStub } = makeStreamEnv({ "f-t": true }, { filters: '{"uniqueness":["true"]}' });
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(1);
