@@ -154,6 +154,7 @@ async function measure302Redirect(base, warmup, iterations) {
   };
 
   const suffix = randomUUID().slice(0, 8);
+  const alias = `perf-${suffix}`;
   const source = await api("/api/admin/sources", { name: `Perf source ${suffix}`, type: "manual" });
   const offer = await api("/api/admin/offers", {
     name: `Perf offer ${suffix}`,
@@ -162,12 +163,20 @@ async function measure302Redirect(base, warmup, iterations) {
   });
   const campaign = await api("/api/admin/campaigns", {
     name: `Perf campaign ${suffix}`,
+    alias,
     default_offer_id: String(offer.id),
     default_source_id: String(source.id),
     state: "active",
   });
+  await api("/api/admin/flows", {
+    name: `Perf flow ${suffix}`,
+    campaign_id: String(campaign.id),
+    offer_id: String(offer.id),
+    state: "active",
+  });
 
-  const clickUrl = `${base}/c/${campaign.token}`;
+  const clickToken = campaign.alias || campaign.token || alias;
+  const clickUrl = `${base}/c/${clickToken}`;
   const samples = [];
   let status302Count = 0;
 
@@ -190,7 +199,7 @@ async function measure302Redirect(base, warmup, iterations) {
     status302Count,
     metrics,
     benchmarkMs: BENCHMARKS.redirect302P95Ms,
-    passed: metrics.p95 !== null && metrics.p95 < BENCHMARKS.redirect302P95Ms,
+    passed: status302Count > 0 && metrics.p95 !== null && metrics.p95 < BENCHMARKS.redirect302P95Ms,
   };
 }
 

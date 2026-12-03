@@ -193,10 +193,14 @@ async function runRemoteProbes(config, env) {
     const origin = config.vars?.TRACKER_ORIGIN || "https://p.isuyee.com";
     const r = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(10_000) });
     const body = await r.json();
+    const ver =
+      typeof body.cloudflareVersion === "string"
+        ? body.cloudflareVersion
+        : (body.cloudflareVersion?.tag ?? body.cloudflareVersion?.id ?? "?");
     results.push({
       module: "worker-health",
       ok: r.ok && body.status === "ok",
-      detail: `status=${body.status} db=${body.db ?? "?"} version=${body.cloudflareVersion ?? "?"}`,
+      detail: `status=${body.status} db=${body.db ?? "?"} version=${ver}`,
     });
   } catch (err) {
     results.push({ module: "worker-health", ok: false, detail: err.message });
@@ -230,7 +234,7 @@ async function runRemoteProbes(config, env) {
   for (const kv of config.kv_namespaces || []) {
     try {
       const r = await cfApiJson(
-        `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${kv.id}/keys?limit=1`,
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${kv.id}/keys?limit=10`,
         token,
       );
       results.push({ module: `kv-${kv.binding}`, ok: Array.isArray(r), detail: `reachable (sampleKeys=${r.length})` });
