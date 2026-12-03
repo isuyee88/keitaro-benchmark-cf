@@ -75,3 +75,31 @@
 2. **更新不更新非核心字段**：upsert 行字段仅 `name/url/status/network_id`；对已存在 Offer 更新时只覆盖这些字段（经 offerSchema 后其余列取默认值由 `updateEntity` 落库为 NULL/default）。若需 CSV 承载 payout/currency/caps 等扩展字段，属后续迭代，若 opens 需要落列建议交 lead 评估（当前**未新增迁移**）。
 3. **上限取 5000**：brief 建议 ≤5000；单请求 5000 行逐行写可能接近 Worker 子请求预算，前端应仍按分片（如 200/片）调用，端点上限只是硬护栏。
 4. **更新走完整守卫**：`updateEntityObject` 含 Offer 独立目标/生命周期守卫，与手改一致；导入涉及 status=active 的独立 Offer 若被引用，可能返回 409 行失败（符合既有语义，非错误）。
+
+## Fix-loop（评审阻塞项修复）
+
+> 评审提出 2 个 **Important** 阻塞项，均已修复并提交（commit `60961b32`）。
+
+### FIX A（data-loss）：导入更新改为局部更新（PARTIAL），非核心列不再被重置
+- **根因**：原 `/import-upsert` 更新路径把 CSV 载荷 `{name,url,status,network_id}` 直接交给 `updateEntityObject`，后者经 `offerSchema.safeParse` 给**所有缺失列补默认值**（payout→0、currency→"USD"、offer_type→"local"、caps/group/notes→null），再用 `updateEntity` 全量替换落库——更新一个已存在 Offer 会静默清空/重置其非核心字段。
+- **修复**：在该路由更新分支中，先用 `SELECT *` 取回既有 DB 行 `existing`，构造合并体 `mergeUpdateBody(existing, provided)`（以既有行 def.fields 各列为基底，`provided` 仅覆盖 CSV 提供的 name/url/status/network_id），再 `safeParse` 后调 `updateEntityObject`。未提供的列取 `existing` 现值 → schema 只保留现值、不触发 `.default()` 重置。新建路径保持原 `provided`（默认值用于新行）。
+- **测试**：新增 `PARTIAL 更新：CSV 未提供的非核心列保留现值（payout/currency/offer_type/cap/notes 不被重置）`——手工建 `currency=EUR / payout=12.5 / offer_type=redirect / daily_cap=500 / total_cap=1000 / notes / group_name` 的 Offer，CSV 行只含 name/url/status/network_id 触发更新，断言上述非核心列全部保留现值，且明确提供的 url/status 被更新。
+
+### FIX B（design/duplication）：双导入端点收敛为单一 `/api/admin/offers/import`（upsert）
+- **根因**：既有 create-only `POST /api/admin/offers/import`（skip-on-duplicate、≤200 行）与新增 `/import-upsert` 功能重叠、语义分歧。
+- **修复**：
+  - 删除 `/import-upsert` 路由；`/import` 升级为 update-or-create（upsert）：幂等键 = name+network_id（已存在→更新，否则新建；行内同键→skipped）。
+  - 行上限统一 `OFFER_IMPORT_MAX_ROWS = 5000`；回执采用新形状 `{ok,total,valid,inserted,updated,skipped,failed,dryRun}`。
+  - 复制 reason 文案统一为 `duplicate within file (skip)`（原 create-only 的 `duplicate (idempotent skip)` 已随该路径删除）。代码库中**已无 `import-upsert` 引用**（grep 确认）。
+- **测试**：既有 `#544 Offer CSV 批量导入（K4）` 用例从「skip-on-duplicate」改为断言 **update-or-create**（重复导入同键行 → `inserted:0, updated:1, skipped:[]`）；护栏从 201→`array(5001)` 触发 400（cap 5000）；upsert 用例全部改指 `/import`。
+
+### 变量统一（Minor）
+双路径合并后仅剩单一路径，行 cap（单一 `OFFER_IMPORT_MAX_ROWS=5000`）与 duplicate reason（单一 `duplicate within file (skip)`）。
+
+### 验证（全绿）
+1. `npx prettier --write src/routes/admin.ts src/routes/admin.test.ts` → 均 unchanged。
+2. `npx vitest run src/routes/admin.test.ts src/lib/offer-import.test.ts` → **92 passed**（admin 84，含新增 FIX A 用例与改写的 update-or-create 用例；offer-import 8）。
+3. `npx tsc --noEmit` → exit 0（无输出）。
+
+### Fix-loop Commit
+`60961b32`（代码修复）；分支 `module/w-e-parity`。（本报告修订随后的 docs commit。）
