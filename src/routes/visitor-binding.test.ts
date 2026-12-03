@@ -187,8 +187,12 @@ describe("#144 live paired eligibility", () => {
       const bundle = vi.spyOn(f.shard, "selectVisitorBundle");
       vi.spyOn(f.db, "prepare").mockImplementation((...args: unknown[]) => {
         const sql = String(args[0]);
-        // Intercept only the actual candidate metadata query, leaving initial live routing reads intact.
-        if (sql.startsWith(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)) return failure();
+        // Intercept only the candidate metadata eligibility query (either in LiveConfig batch or fallback loadEligiblePairedRows).
+        if (
+          sql.startsWith(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`) ||
+          sql.startsWith(`SELECT id FROM ${table} WHERE `)
+        )
+          return failure();
         return prepare(sql);
       });
       try {
