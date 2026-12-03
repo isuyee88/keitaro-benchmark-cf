@@ -1785,7 +1785,7 @@ export async function executeClick(
     rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
   // #379：landing HTML 与 offer 容量决策互不依赖——并行发起，省掉一次跨区往返。
   const landingTask = timed(timingOn, c, "d1-landing-html", () =>
-    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase),
+    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
   ).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
