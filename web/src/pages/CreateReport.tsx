@@ -159,6 +159,11 @@ const CHIPS: Array<{ i18nKey: string; dim?: Dim; disabled?: boolean }> = [
   { i18nKey: "report.chip.device", dim: "device" },
   { i18nKey: "report.chip.ip", disabled: true },
   { i18nKey: "report.chip.subId", dim: "subId" },
+  { i18nKey: "report.chip.subId1", dim: "subId1" },
+  { i18nKey: "report.chip.subId2", dim: "subId2" },
+  { i18nKey: "report.chip.subId3", dim: "subId3" },
+  { i18nKey: "report.chip.subId4", dim: "subId4" },
+  { i18nKey: "report.chip.subId5", dim: "subId5" },
   { i18nKey: "report.chip.params", disabled: true },
 ];
 

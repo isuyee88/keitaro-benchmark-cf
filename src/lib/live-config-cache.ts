@@ -87,7 +87,6 @@ const landingApiUrl = (version: string, landingId: string, base = DEFAULT_CACHE_
 
 const DEFAULT_TTL_SECONDS = 300;
 const MAX_TTL_SECONDS = 86_400;
-const CACHE_API_MAX_AGE_SECONDS = 60;
 
 const MEMO_TTL_MS = 2_000;
 const MEMO_MAX_ENTRIES = 200;
@@ -177,7 +176,7 @@ function parseLanding(raw: string | null | undefined): LandingHtmlValue | null {
 }
 
 /** TTL 秒数：可经 CLICK_CONFIG_CACHE_TTL 覆盖，非法/越界回落默认 300。 */
-export function liveConfigCacheTtlSeconds(env: Env): number {
+export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL">): number {
   const raw = Number(env.CLICK_CONFIG_CACHE_TTL);
   if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_SECONDS);
   return DEFAULT_TTL_SECONDS;
@@ -257,13 +256,13 @@ async function readApiJson<T>(url: string, validate: (value: unknown) => value i
   return undefined;
 }
 
-async function writeApiJson(url: string, value: unknown): Promise<void> {
+async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Promise<void> {
   const cache = apiCache();
   if (!cache || typeof cache.put !== "function") return;
   try {
     await cache.put(
       url,
-      new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${CACHE_API_MAX_AGE_SECONDS}` } }),
+      new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${ttlSeconds}` } }),
     );
   } catch {
     /* 写失败不影响本次响应 */
@@ -325,9 +324,10 @@ function fillConfigCache(
   memoSet(memoKey, config);
   const cache = kv(env);
 
-  void writeApiJson(apiUrl, config);
+  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  void writeApiJson(apiUrl, config, ttlSeconds);
   if (cache && typeof cache.put === "function") {
-    cache.put(key, JSON.stringify(config), { expirationTtl: liveConfigCacheTtlSeconds(env) }).catch(() => {
+    cache.put(key, JSON.stringify(config), { expirationTtl: ttlSeconds }).catch(() => {
       /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
     });
   }
@@ -344,9 +344,10 @@ function fillLandingCache(
 ) {
   const cache = kv(env);
 
-  void writeApiJson(apiUrl, value);
+  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  void writeApiJson(apiUrl, value, ttlSeconds);
   if (cache && typeof cache.put === "function") {
-    cache.put(key, JSON.stringify(value), { expirationTtl: liveConfigCacheTtlSeconds(env) }).catch(() => {
+    cache.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds }).catch(() => {
       /* 写失败忽略（HTML 可能较大，KV 25MB 上限内；失败下次回源重填）。 */
     });
   }

@@ -9,12 +9,10 @@ import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputat
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
 import { bucketKeyV4, bucketKeyV6, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
+import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 
 const GENERATION_KEY = "ipdb:idx:gen";
 const GENERATION_TTL_MS = 60_000;
-// 索引数据随代际重建（~周级）几乎不变：边缘缓存 TTL 从 5min 提到 1 天，把冷 KV 读降到
-// "每个 PoP × 每个代际 × 每桶 首次"——重复/相近 IP 的点击直接命中边缘，消除高频穿透冷读（原 132ms 尾延迟）。
-const BUCKET_CACHE_SECONDS = 86_400;
 const ASN_MISSING_TTL_MS = 15_000;
 const ASN_ERROR_RETRY_MS = 5_000;
 /** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */
@@ -73,11 +71,12 @@ function edgeCache(): CacheLike | null {
 }
 
 async function readBucket(
-  env: Pick<Env, "IP_DB_CACHE">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
   cacheBase: string,
   gen: string,
   baseKey: string,
 ): Promise<IpIndexEntry[] | null> {
+  const bucketCacheSeconds = liveConfigCacheTtlSeconds(env);
   const key = generationKey(gen, baseKey);
   const cache = edgeCache();
   const url = `${cacheBase}/.ipdb-cache/${key}`;
@@ -99,7 +98,7 @@ async function readBucket(
     // 代际已完整（meta 校验过）→ 该桶为空 = clean；缓存空结果，避免住宅 IP 每击回源 KV。
     if (cache) {
       try {
-        await cache.put(url, new Response("[]", { headers: { "cache-control": `max-age=${BUCKET_CACHE_SECONDS}` } }));
+        await cache.put(url, new Response("[]", { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
       } catch {
         // 忽略缓存写失败。
       }
@@ -108,7 +107,7 @@ async function readBucket(
   }
   if (cache) {
     try {
-      await cache.put(url, new Response(raw, { headers: { "cache-control": `max-age=${BUCKET_CACHE_SECONDS}` } }));
+      await cache.put(url, new Response(raw, { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
     } catch {
       // 写缓存失败不影响本次结果。
     }
@@ -158,7 +157,11 @@ async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hostin
   return value;
 }
 
-function createReader(env: Pick<Env, "IP_DB_CACHE">, cacheBase: string, gen: string): IpIndexReader {
+function createReader(
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  cacheBase: string,
+  gen: string,
+): IpIndexReader {
   return {
     v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket)),
     v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket)),
@@ -177,7 +180,7 @@ export interface ClassifyClickIpOptions {
 }
 
 export async function classifyClickIp(
-  env: Pick<Env, "IP_DB_CACHE">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
   options: ClassifyClickIpOptions,
 ): Promise<IpReputation> {
   const gen = await readGeneration(env.IP_DB_CACHE, options.now ?? Date.now());

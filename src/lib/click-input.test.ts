@@ -78,6 +78,26 @@ describe("one normalized click input", () => {
     expect(input.canonical.sub_id_1).toBe("channel");
   });
 
+  it("recognizes sub1..sub5 and subid1..subid5 canonical aliases without explicit configuration", () => {
+    const shortNames = normalizeClickInput({
+      url: new URL("https://track.test/c/t?sub1=a1&sub2=a2&sub3=a3&sub4=a4&sub5=a5"),
+    });
+    expect(shortNames.canonical.sub_id_1).toBe("a1");
+    expect(shortNames.canonical.sub_id_2).toBe("a2");
+    expect(shortNames.canonical.sub_id_3).toBe("a3");
+    expect(shortNames.canonical.sub_id_4).toBe("a4");
+    expect(shortNames.canonical.sub_id_5).toBe("a5");
+
+    const subidNames = normalizeClickInput({
+      url: new URL("https://track.test/c/t?subid1=b1&subid2=b2&subid3=b3&subid4=b4&subid5=b5"),
+    });
+    expect(subidNames.canonical.sub_id_1).toBe("b1");
+    expect(subidNames.canonical.sub_id_2).toBe("b2");
+    expect(subidNames.canonical.sub_id_3).toBe("b3");
+    expect(subidNames.canonical.sub_id_4).toBe("b4");
+    expect(subidNames.canonical.sub_id_5).toBe("b5");
+  });
+
   it("uses an explicit fallback only when no inbound source is present", () => {
     expect(normalizeClickInput({ url: new URL("https://track.test/c/t"), sourceFallback: "12" }).canonical.source).toBe(
       "12",
