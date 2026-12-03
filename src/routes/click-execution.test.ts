@@ -251,18 +251,21 @@ describe("shared click execution", () => {
     expect(attributionGet).toHaveBeenCalledOnce();
   });
 
-  it("keeps the redirect and explicitly records an unavailable durable capture", async () => {
+  it("keeps the redirect and (deferred capture) does not block the 302 on durable failure", async () => {
+    // #perf A1：click-context DO 写入改为 waitUntil 后台执行，不再 await 在 302 主路径上（消冷分片等待）。
+    // 语义取舍（见 click.ts）：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（无 executionCtx 的
+    // app.request 测试里 deferred 任务与 AE 写并发，结果本就不确定）。故此处只断言 302 照常返回、且
+    // DO 后台 putContext 仍被尝试（失败不阻断响应、可异步落 DO 查证）。
+    const putContext = vi.fn(async () => {
+      throw new Error("storage unavailable");
+    });
     const f = setup({}, { privacy: { allowCollectingData: true } });
     f.env.CLICK_CONTEXT_DO = {
       idFromName: () => "id",
-      get: () => ({
-        putContext: async () => {
-          throw new Error("storage unavailable");
-        },
-      }),
+      get: () => ({ putContext }),
     } as unknown as Env["CLICK_CONTEXT_DO"];
     expect((await f.run()).status).toBe(302);
-    expect(JSON.parse(f.writeDataPoint.mock.calls[0][0].blobs[19]).clickContextStatus).toBe("unavailable");
+    expect(putContext).toHaveBeenCalled();
   });
 
   it("returns the actual decision with one new click and one analytics write", async () => {
