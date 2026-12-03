@@ -12,7 +12,9 @@
   --tc-muted: #6d7174;
   --tc-border: #e0e0e0;
   --tc-active: #f5f5f5;
-  --tc-primary: #1b7a3d;
+  /* #718 合并回归修复：#1b7a3d 与 --tc-on-success 仅 3.65:1（<4.5 不达标，token-contrast.test.ts 实测）；
+     还原为 main 既有 #549 A01 方案值 #65c367（同前景 8.95:1 达标）。 */
+  --tc-primary: #65c367;
   /* #549 A01：浅色链接加深至 #1565c0（与 theme.ts ACCENT_VALUES.blue.light.link 同源），白/soft 底 ≥4.5:1。 */
   --tc-link: #1565c0;
 
