@@ -18,6 +18,8 @@ describe("#632/#633 offer capacity counter module", () => {
     vi.setSystemTime(new Date(NOW));
   });
   afterEach(() => {
+    // 复原时钟：useRealTimers 会丢弃假时钟，连同本用例内 setSystemTime 造成的时钟副作用一并清除，
+    // 保证每个用例都从确定性起点开始（beforeEach 再 setSystemTime(NOW)）。时钟不跨用例泄漏。
     vi.useRealTimers();
     DB.close();
   });
@@ -100,6 +102,46 @@ describe("#632/#633 offer capacity counter module", () => {
     expect(await resolved(1)).toBeNull();
   });
 
+  it("#632/#633 并发跨日回传不被陈旧对账回滚：新日桶守卫拒绝旧日写回", async () => {
+    await offer(1);
+    await convert("a", today(1));
+    await convert("b", today(2));
+    expect(await counter(1)).toEqual({ total_used: 2, day_key: "2026-11-29", day_used: 2 });
+    const nextDay = Date.parse("2026-11-30T04:00:00.000Z");
+    const originalPrepare = DB.prepare.bind(DB);
+    let injected = false;
+    DB.prepare = (sql: string) => {
+      const stmt = originalPrepare(sql);
+      if (!injected && sql.includes("COUNT(*) AS total_used")) {
+        const bind = stmt.bind.bind(stmt);
+        stmt.bind = (...params: unknown[]) => {
+          const bound = bind(...params);
+          const first = bound.first.bind(bound);
+          bound.first = async () => {
+            const result = await first();
+            if (!injected) {
+              injected = true;
+              // 对账读到 11-29 旧聚合后、写回前，把"今天"推进到 11-30 并并发提交跨日回传。
+              vi.setSystemTime(new Date(nextDay));
+              await convert("c", "2026-11-30T01:00:00.000Z");
+              expect(await counter(1)).toEqual({ total_used: 3, day_key: "2026-11-30", day_used: 1 });
+            }
+            return result;
+          };
+          return bound;
+        };
+      }
+      return stmt;
+    };
+    const report = await reconcileCapacityCounters(DB, { nowMs: NOW }); // 对账仍停在 11-29（陈旧窗口）
+    DB.prepare = originalPrepare;
+    // 陈旧对账要在写回边界按 11-29 重写 2/11-29/2，但新日桶 11-30 已是 3/11-30/1 →
+    // 日桶守卫 (11-29 >= 11-30 为假) 拒绝写回，保留并发跨日回传结果，不重复、不回滚。
+    expect(report).toMatchObject({ updated: 0, reset: 0 });
+    expect(await counter(1)).toEqual({ total_used: 3, day_key: "2026-11-30", day_used: 1 });
+    expect((await resolveCapacityOffer(DB, "1", nextDay))?.offerId).toBe("1"); // 11-30 当日 1/2 未满仍放行
+  });
+
   it("#632 分页截断不清真 Offer；真孤儿清零；二次完整轮无漂移零写", async () => {
     await offer(1);
     await offer(2);
@@ -141,6 +183,21 @@ describe("#632/#633 offer capacity counter module", () => {
     expect(sqls[0]).toMatch(/offer_capacity_counters/);
     expect(sqls.every((sql) => !/\bconversions\b/.test(sql))).toBe(true);
     prepare.mockRestore();
+  });
+
+  it("#632 日滚动释放：当日满额后跨日重新放行并继续计数", async () => {
+    await offer(1);
+    await convert("a", today(1));
+    await convert("b", today(2));
+    expect(await resolved(1)).toBeNull(); // 11-29 当日 2/2 满额
+    // 跨到次日：读取时刻 now=11-30，day_key 仍停 11-29 → day_used 视为 0 → 日滚动后重新放行。
+    const nextDay = Date.parse("2026-11-30T04:00:00.000Z");
+    expect((await resolveCapacityOffer(DB, "1", nextDay))?.offerId).toBe("1");
+    // 次日首笔转化：写入端今天也推进到 11-30 → day_key 前向切换、day_used 重新按当日计数。
+    vi.setSystemTime(new Date(nextDay));
+    await convert("c", "2026-11-30T01:00:00.000Z");
+    expect(await counter(1)).toEqual({ total_used: 3, day_key: "2026-11-30", day_used: 1 });
+    expect((await resolveCapacityOffer(DB, "1", nextDay))?.offerId).toBe("1"); // 1/2 未满
   });
 
   it("后备分配：A 满额落到可用 B，B 归因归 B；移除后备后受控无候选", async () => {
