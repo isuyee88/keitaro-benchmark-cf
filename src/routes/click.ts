@@ -494,8 +494,6 @@ export async function executeClick(
           (s) => {
             cfgSrc = s;
           },
-          undefined,
-          defer,
         ),
       );
   } catch {

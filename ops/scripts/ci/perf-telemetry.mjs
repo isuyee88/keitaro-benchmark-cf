@@ -175,8 +175,7 @@ async function measure302Redirect(base, warmup, iterations) {
     state: "active",
   });
 
-  const clickToken = campaign.alias || campaign.token || alias;
-  const clickUrl = `${base}/c/${clickToken}`;
+  const clickUrl = `${base}/c/${campaign.id}`;
   const samples = [];
   let status302Count = 0;
 
