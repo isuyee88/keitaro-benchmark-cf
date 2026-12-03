@@ -37,6 +37,7 @@ export interface TrendDimensionPage {
   labels: Record<string, Record<string, string>>;
   conversionMetricsAvailable: boolean;
   limit: number;
+  currencies?: string[];
 }
 
 /** #498：归一化维度趋势行（缺失指标按 0，不在前端猜口径）。 */
@@ -82,6 +83,7 @@ export async function fetchTrendDimensionReport(
       metrics: opts.metrics ? "1" : undefined,
       until_iso: opts.untilIso,
       limit: opts.limit ? String(opts.limit) : undefined,
+      time_basis: opts.timeBasis,
     }),
   );
   for (const [filterDim, value] of Object.entries(opts.filters ?? {})) {
@@ -93,6 +95,7 @@ export async function fetchTrendDimensionReport(
     labels?: Record<string, Record<string, string>>;
     conversion_metrics_available?: boolean;
     limit?: number;
+    currencies?: string[];
   }>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
   const conversionMetricsAvailable =
     data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([dim], opts.filters));
@@ -101,5 +104,6 @@ export async function fetchTrendDimensionReport(
     labels: data.labels ?? {},
     conversionMetricsAvailable,
     limit: data.limit ?? opts.limit ?? 10,
+    currencies: data.currencies,
   };
 }

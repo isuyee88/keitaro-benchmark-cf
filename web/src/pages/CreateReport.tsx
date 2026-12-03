@@ -45,6 +45,7 @@ import {
   fmtMoney,
   fmtPct,
   presetRange,
+  type ConversionTimeBasis,
   type Dim,
   type GroupedRow,
   type GroupingDim,
@@ -186,6 +187,7 @@ interface Applied {
   dims: GroupingDim[];
   dateRange: DateRangeValue;
   filters: ReportFilters;
+  timeBasis?: ConversionTimeBasis;
 }
 
 function toCsv(
@@ -234,13 +236,25 @@ function groupingValueText(d: GroupingDim, value: string, t: TFunction): string 
 }
 
 /** #492 首屏自动运行：读取上次 Create 配置（损坏/缺字段 → null 保持空白报表）。 */
-function readLastConfig(): { dims: GroupingDim[]; filters: ReportFilters; dateRange: DateRangeValue } | null {
+function readLastConfig(): {
+  dims: GroupingDim[];
+  filters: ReportFilters;
+  dateRange: DateRangeValue;
+  timeBasis?: ConversionTimeBasis;
+} | null {
   try {
     const raw = localStorage.getItem(LAST_CONFIG_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    const record = parsed as { dims?: unknown; filters?: unknown; range?: unknown; since?: unknown; until?: unknown };
+    const record = parsed as {
+      dims?: unknown;
+      filters?: unknown;
+      range?: unknown;
+      since?: unknown;
+      until?: unknown;
+      timeBasis?: unknown;
+    };
     const storedDims = Array.isArray(record.dims) ? record.dims.filter(isGroupingDim) : [];
     const dims = [...new Set(storedDims)].slice(0, 5) as GroupingDim[];
     if (dims.length === 0) return null;
@@ -263,7 +277,9 @@ function readLastConfig(): { dims: GroupingDim[]; filters: ReportFilters; dateRa
         };
       }
     }
-    return { dims, filters, dateRange };
+    const timeBasis: ConversionTimeBasis | undefined =
+      record.timeBasis === "click" || record.timeBasis === "conversion" ? record.timeBasis : undefined;
+    return { dims, filters, dateRange, timeBasis };
   } catch {
     return null;
   }
@@ -302,6 +318,7 @@ export default function CreateReport() {
           ? { kind: "custom", range: custom }
           : { kind: "preset", key: presetRange(params.get("range")) ?? "24h" },
         filters: urlState.filters,
+        timeBasis: urlState.timeBasis,
       };
     }
     return prefillApplied;
@@ -313,6 +330,7 @@ export default function CreateReport() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   // #53：Calendar select 换统一 DateRange 组件；dateRange = 弹窗前状态，applied 截图进 Applied。
   const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as RangeKey });
+  const [timeBasis, setTimeBasis] = useState<ConversionTimeBasis>("conversion");
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const [chipDraft, setChipDraft] = useState("");
@@ -336,7 +354,7 @@ export default function CreateReport() {
     const stableFilters = Object.keys(applied.filters)
       .sort()
       .map((dim) => [dim, applied.filters[dim as Dim]]);
-    return `${applied.dims.join(",")}|${JSON.stringify(stableFilters)}|${date}`;
+    return `${applied.dims.join(",")}|${JSON.stringify(stableFilters)}|${date}|${applied.timeBasis ?? "conversion"}`;
   }, [applied]);
   // #141/C01：页码从稳定 URL 派生签名收敛——同查询合法翻页保留；切换实际查询时在渲染期清掉旧页，
   // 避免返回同一签名时旧第 2 页复活（后退/前进逐条历史仍然正确）。
@@ -349,6 +367,7 @@ export default function CreateReport() {
   if (prevSignature !== urlSignature) {
     setPrevSignature(urlSignature);
     setPageState({ signature: urlSignature, page: 0 });
+    setTimeBasis(applied?.timeBasis ?? "conversion");
   }
   const page = pageState.signature === urlSignature ? pageState.page : 0;
   const changePage = (next: number) => setPageState({ signature: urlSignature, page: Math.max(0, next) });
@@ -389,11 +408,17 @@ export default function CreateReport() {
     const last = readLastConfig();
     setAutoRunHandled(true);
     if (last) {
-      const snapshot: Applied = { dims: last.dims, dateRange: last.dateRange, filters: last.filters };
+      const snapshot: Applied = {
+        dims: last.dims,
+        dateRange: last.dateRange,
+        filters: last.filters,
+        timeBasis: last.timeBasis,
+      };
       setAutoApplied(snapshot);
       setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
       setFilters(last.filters);
       setDateRange(last.dateRange);
+      setTimeBasis(last.timeBasis ?? "conversion");
       setAutoRan(true);
     }
   }
@@ -443,6 +468,7 @@ export default function CreateReport() {
         untilIso: rangeUntilIso(activeApplied!.dateRange, now),
         maxRows: REPORT_MAX_ROWS,
         pageSize: REPORT_PAGE_LIMIT,
+        timeBasis: activeApplied!.timeBasis,
       });
     },
     enabled: Boolean(activeApplied && activeApplied.dims.length > 0),
@@ -472,6 +498,7 @@ export default function CreateReport() {
     const next = createReportQueryParams(new URLSearchParams(window.location.search), {
       dims,
       filters: { ...filters },
+      timeBasis,
     });
     next.delete("range");
     next.delete("since");
@@ -494,6 +521,7 @@ export default function CreateReport() {
           range: dateRange.kind === "preset" ? dateRange.key : null,
           since: dateRange.kind === "custom" ? dateRange.range.sinceIso : null,
           until: dateRange.kind === "custom" ? dateRange.range.untilIso : null,
+          timeBasis,
         }),
       );
     } catch {
@@ -719,6 +747,14 @@ export default function CreateReport() {
         >
           {t("report.create.filters")}
         </button>
+        <div className="tc-seg" role="group" aria-label="Time basis" data-testid="create-report-time-basis">
+          <button type="button" aria-pressed={timeBasis === "conversion"} onClick={() => setTimeBasis("conversion")}>
+            Conversion time
+          </button>
+          <button type="button" aria-pressed={timeBasis === "click"} onClick={() => setTimeBasis("click")}>
+            Click time
+          </button>
+        </div>
       </div>
 
       {filtersOpen && (
@@ -737,6 +773,7 @@ export default function CreateReport() {
                 createReportQueryParams(new URLSearchParams(window.location.search), {
                   dims: applied.dims,
                   filters: nextFilters,
+                  timeBasis: applied.timeBasis,
                 }),
               );
             }
@@ -748,6 +785,11 @@ export default function CreateReport() {
       {activeApplied && !conversionsAvailable && (
         <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
           {t("report.notice.conversionUnavailable")}
+        </p>
+      )}
+      {(query.data?.currencies?.length ?? 0) > 1 && (
+        <p role="status" data-testid="report-currency-mixed" className="mt-4 text-sm text-[var(--tc-muted)]">
+          多币种混算：{query.data!.currencies!.join(" / ")}（未换汇，金额按原币相加）
         </p>
       )}
 

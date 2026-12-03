@@ -132,6 +132,8 @@ export function isBucket(v: string | null | undefined): v is Bucket {
   return v === "hour" || v === "day" || v === "month" || v === "weekday";
 }
 
+export type ConversionTimeBasis = "conversion" | "click";
+
 export interface ReportQueryOptions {
   signal?: AbortSignal;
   /** 只统计某 campaign（AE index1 过滤）。 */
@@ -145,6 +147,7 @@ export interface ReportQueryOptions {
   /** Restrict a Sources dimension report to the current visible object list. */
   entityScope?: string;
   entityFilter?: EntityReportFilter;
+  timeBasis?: ConversionTimeBasis;
 }
 
 export interface EntityReportFilter {
@@ -167,6 +170,7 @@ interface RawReport {
   bucket?: Bucket | null;
   metrics?: boolean;
   conversion_metrics_available?: boolean;
+  currencies?: string[];
   rows: Array<Record<string, unknown>>;
 }
 
@@ -242,6 +246,7 @@ export async function fetchTimeSeriesReport(
 export interface TimeSeriesReportPage {
   rows: TimeSeriesPoint[];
   conversionMetricsAvailable: boolean;
+  currencies?: string[];
 }
 
 /** Preserve response-level capabilities even when a query returns no buckets. */
@@ -257,6 +262,7 @@ export async function fetchTimeSeriesReportPage(
       campaign_id: opts.campaignId,
       metrics: opts.metrics ? "1" : undefined,
       until_iso: opts.untilIso,
+      time_basis: opts.timeBasis,
     }),
   );
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
@@ -273,7 +279,7 @@ export async function fetchTimeSeriesReportPage(
       conversionMetricsAvailable,
     }))
     .sort((a, b) => a.bucket.localeCompare(b.bucket));
-  return { rows, conversionMetricsAvailable };
+  return { rows, conversionMetricsAvailable, currencies: data.currencies };
 }
 
 export interface GroupedRow {
@@ -369,6 +375,7 @@ export interface GroupedReportPage {
   conversionMetricsAvailable: boolean;
   /** dimension key → { raw value → entity name } for entity dimensions. */
   labels: Record<string, Record<string, string>>;
+  currencies?: string[];
 }
 
 export async function fetchGroupedReport(
@@ -381,6 +388,7 @@ export async function fetchGroupedReport(
   if (opts.limit) qs.set("limit", String(opts.limit));
   if (opts.offset) qs.set("offset", String(opts.offset));
   if (opts.untilIso) qs.set("until_iso", opts.untilIso);
+  if (opts.timeBasis) qs.set("time_basis", opts.timeBasis);
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
     if (value) qs.set(`filter_${dim}`, value);
   }
@@ -391,6 +399,7 @@ export async function fetchGroupedReport(
     has_more?: boolean;
     conversion_metrics_available?: boolean;
     labels?: Record<string, Record<string, string>>;
+    currencies?: string[];
   }>(`/api/report/group?${qs.toString()}`, { signal: opts.signal });
   const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
     values: (r.values as unknown[])?.map((v) => String(v ?? "")) ?? [],
@@ -417,6 +426,7 @@ export async function fetchGroupedReport(
     conversionMetricsAvailable:
       data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics(dims, opts.filters)),
     labels: data.labels ?? {},
+    currencies: data.currencies,
   };
 }
 
@@ -430,6 +440,7 @@ export async function fetchGroupedReportPages(
   truncated: boolean;
   conversionMetricsAvailable: boolean;
   labels: Record<string, Record<string, string>>;
+  currencies?: string[];
 }> {
   const maxRows = opts.maxRows ?? 20_000;
   const pageSize = opts.pageSize ?? 1000;
@@ -437,6 +448,7 @@ export async function fetchGroupedReportPages(
   let hasMore = true;
   let conversionMetricsAvailable = hasConversionMetrics(dims, opts.filters);
   const labels: Record<string, Record<string, string>> = {};
+  const currencySet = new Set<string>();
   while (hasMore && rows.length < maxRows) {
     opts.signal?.throwIfAborted();
     const page = await fetchGroupedReport(dims, sinceIso, {
@@ -448,10 +460,12 @@ export async function fetchGroupedReportPages(
     if (page.hasMore && page.rows.length === 0) throw new Error("Incomplete report page; retry the report.");
     rows = [...rows, ...page.rows];
     for (const [dim, values] of Object.entries(page.labels)) labels[dim] = { ...(labels[dim] ?? {}), ...values };
+    for (const c of page.currencies ?? []) currencySet.add(c);
     hasMore = page.hasMore;
     conversionMetricsAvailable = conversionMetricsAvailable && page.conversionMetricsAvailable;
   }
-  return { rows, truncated: hasMore, conversionMetricsAvailable, labels };
+  const currencies = currencySet.size > 0 ? [...currencySet] : undefined;
+  return { rows, truncated: hasMore, conversionMetricsAvailable, labels, currencies };
 }
 
 // #53：日界预设与 Keitaro 报表口径一致（REPORT_TZ_OFFSET_MS = UTC+8，见 src/lib/time.ts）。
