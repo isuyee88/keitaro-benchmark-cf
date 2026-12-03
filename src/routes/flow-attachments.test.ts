@@ -36,7 +36,15 @@ describe("shared Flow attachment API", () => {
     const attached = await call("POST", "/api/admin/flows/10/attach", { campaign_ids: ["1", "2"] });
     expect(attached.status).toBe(201);
     expect(await attached.json()).toEqual({ ok: true, attached: 2, skipped: 0 });
-    expect(put.mock.calls.map((callArgs) => callArgs[0]).sort()).toEqual(["flows:1", "flows:2"]);
+    // #673 根因（2026-12-03 实测定位）：attach 现在还会对每个受影响 Campaign 写一条 #445 定向
+    // 失效 epoch 键（livecfg:v1:epoch:<campaignId>），本用例只断言实体快照写（flows:1/flows:2），
+    // 失效键另行断言，避免把真实的新增业务行为误判为"多写了"。
+    const puts = put.mock.calls.map((callArgs) => callArgs[0] as string);
+    expect(puts.filter((key) => !key.startsWith("livecfg:")).sort()).toEqual(["flows:1", "flows:2"]);
+    expect(puts.filter((key) => key.startsWith("livecfg:v1:epoch:")).sort()).toEqual([
+      "livecfg:v1:epoch:1",
+      "livecfg:v1:epoch:2",
+    ]);
 
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({
       ok: true,
