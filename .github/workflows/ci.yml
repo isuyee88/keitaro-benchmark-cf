@@ -1,5 +1,8 @@
 name: ci
 
+# 运行前提：仓库 Actions 策略须允许 `actions/*`（官方 action）。本仓库已在 Settings→Actions
+# 设为 selected + "Allow actions created by GitHub"；若首页 job 报 startup_failure，先查该策略。
+
 on:
   push:
     branches: [main]
