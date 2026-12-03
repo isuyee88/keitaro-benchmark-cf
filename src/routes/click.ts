@@ -1467,9 +1467,8 @@ export async function executeClick(
       const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
       if (prepared.kind === "v2") {
         const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
-        // A1：同非 v2 分支，captureContext 改 waitUntil 后台执行，不 await 在主路径上。
-        if (parentCampaignIds)
-          defer(captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds).catch(() => {}));
+        // v2 需在交付控制终态后同步完成 parent 原始 context 的再授权捕获（语义要求），不 defer（A1 仅主路径）。
+        if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
       }
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
       const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
