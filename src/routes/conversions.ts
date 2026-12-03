@@ -112,7 +112,14 @@ conversions.post("/import", async (c) => {
       if (!offerId) return;
       try {
         const snap = await buildCapacityWritebackFromDb(c.env.DB, offerId, rec);
-        if (snap) void writeCapacityCache(c.env, offerId, snap);
+        if (snap) {
+          const task = writeCapacityCache(c.env, offerId, snap, new URL(c.req.url).origin).catch(() => {});
+          try {
+            c.executionCtx.waitUntil(task);
+          } catch {
+            /* app.request 测试无 executionCtx */
+          }
+        }
       } catch {
         /* 写回失败忽略 */
       }
