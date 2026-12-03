@@ -134,6 +134,16 @@ export function flowMatches(
   return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
 }
 
+/**
+ * #753 子系统 B / B1：flow 是否消费 uniqueness 判定（filters 含 `uniqueness` 行）。
+ * 无 flow 消费 uniqueness 且无 bindVisitors / 同步 onDecision 消费者时，本地 UNIQUE_DO 的
+ * isUnique/isUniqueBatch 不再需要阻塞 302 主路径，可整体异步化（对齐 #736 GLOBAL_UNIQUE）。
+ */
+function flowUsesUniquenessFilter(flow: FlowConfig): boolean {
+  const parsed = parseFlowFilters(flow.filters);
+  return parsed.ok && parsed.config.rows.some((row) => row.type === "uniqueness");
+}
+
 /** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
 function hash32(s: string): number {
   let h = 2166136261;
@@ -499,6 +509,15 @@ export async function executeClick(
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
   const entryColo = (input.cf as Record<string, unknown> | undefined)?.colo;
   const entryActiveFlowIds = entryFlows.filter((flow) => flow.state === "active").map((flow) => flow.flowId);
+  // #753 子系统 B / B1：entry campaign 是否有任何 active flow 真正消费 uniqueness（filters 含 uniqueness 行）。
+  const entryUsesUniquenessFilter = entryFlows.some(
+    (flow) => flow.state === "active" && flowUsesUniquenessFilter(flow),
+  );
+  // B1：无 uniqueness 消费者（无 filter / 无 bindVisitors / 无同步 onDecision / 非 dryRun）→
+  // 本地 UNIQUE_DO 判定可整体打包进 waitUntil 后台执行，302 主路径用乐观 unique=true（新访客）
+  // 直接返回，不再 await 判重 RPC。语义红线：任何需要真实唯一性才能路由的场景都必须 await（排除在此）。
+  const canDeferLocalUnique =
+    !options.dryRun && !options.onDecision && !entryUsesUniquenessFilter && !entryBindVisitors;
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
@@ -887,12 +906,25 @@ export async function executeClick(
           : Promise.resolve(null);
       if (parallelUniqueTask) {
         mark("pre-uniqueness");
-        const resolved = await parallelUniqueTask;
-        if (resolved?.batch) {
-          unique = resolved.batch.isUnique;
-          streamPerFlow = resolved.batch.perFlow;
-        } else if (resolved?.single) {
-          unique = resolved.single.isUnique;
+        if (canDeferLocalUnique) {
+          // #753 B1：#736 已把 GLOBAL_UNIQUE 异步化；此处把本地 UNIQUE_DO 判重也整体移出主路径。
+          // parallelUniqueTask 在 config 读取后即已启动（与 ipdb/delivery 并行），改由 waitUntil 后台完成；
+          // 主路径以乐观 unique=true（新访客）直返 302，d1/d5 对该类无 filter 点击按乐观位落 AE。
+          unique = true;
+          defer(
+            parallelUniqueTask.then(
+              () => undefined,
+              () => undefined,
+            ),
+          );
+        } else {
+          const resolved = await parallelUniqueTask;
+          if (resolved?.batch) {
+            unique = resolved.batch.isUnique;
+            streamPerFlow = resolved.batch.perFlow;
+          } else if (resolved?.single) {
+            unique = resolved.single.isUnique;
+          }
         }
       } else if (typeof stub.isUniqueBatch === "function") {
         // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
@@ -900,28 +932,61 @@ export async function executeClick(
         // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
         // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
         mark("pre-uniqueness");
-        const batch = await timed(timingOn, c, "unique-batch", () =>
-          stub.isUniqueBatch!(ip, ua, {
-            ttlMs,
-            bindVisitors,
-            landingId: bindVisitors ? entryPayload.landingId : undefined,
-            offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-            flows: activeFlowIds,
-          }),
-        );
-        unique = batch.isUnique;
-        streamPerFlow = batch.perFlow;
-      } else {
-        unique = (
-          await timed(timingOn, c, "unique-single", () =>
-            stub.isUnique(ip, ua, {
+        if (canDeferLocalUnique) {
+          unique = true;
+          defer(
+            stub.isUniqueBatch!(ip, ua, {
               ttlMs,
               bindVisitors,
               landingId: bindVisitors ? entryPayload.landingId : undefined,
               offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+              flows: activeFlowIds,
+            }).then(
+              () => undefined,
+              () => undefined,
+            ),
+          );
+        } else {
+          const batch = await timed(timingOn, c, "unique-batch", () =>
+            stub.isUniqueBatch!(ip, ua, {
+              ttlMs,
+              bindVisitors,
+              landingId: bindVisitors ? entryPayload.landingId : undefined,
+              offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+              flows: activeFlowIds,
             }),
-          )
-        ).isUnique;
+          );
+          unique = batch.isUnique;
+          streamPerFlow = batch.perFlow;
+        }
+      } else {
+        if (canDeferLocalUnique) {
+          unique = true;
+          defer(
+            stub
+              .isUnique(ip, ua, {
+                ttlMs,
+                bindVisitors,
+                landingId: bindVisitors ? entryPayload.landingId : undefined,
+                offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+              })
+              .then(
+                () => undefined,
+                () => undefined,
+              ),
+          );
+        } else {
+          unique = (
+            await timed(timingOn, c, "unique-single", () =>
+              stub.isUnique(ip, ua, {
+                ttlMs,
+                bindVisitors,
+                landingId: bindVisitors ? entryPayload.landingId : undefined,
+                offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
+              }),
+            )
+          ).isUnique;
+        }
       }
       // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
       // #perf：不在此处 await global-unique（~27ms），让它与 selectFlow / transfers / capacity-offer 并发；
@@ -1874,6 +1939,21 @@ export async function executeClick(
   // #perf 容量判定来源（memo|cache|kv|d1|none）：只有 d1 表示本击付了跨区往返。
   // 用对象持有：赋值发生在回调里，TS 的控制流分析看不见，直接写 let 会被窄化成字面量。
   const capState: { src: CapacitySource } = { src: "none" };
+  // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
+  // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
+  const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
+  // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
+  const resolvedLandingId =
+    rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
+  // #753 B2：landing HTML 与 offer 容量决策互不依赖——在容量读取之前即并行发起 landing 读取，
+  // 消除旧的「capacity → landing」串行等待。需判重场景的 isUniqueBatch / ipdbTask 已在 config
+  // 读取后立即创建（本段之前），与 selectFlow / capacity / landing 天然并发。
+  const landingTask = timed(timingOn, c, "d1-landing-html", () =>
+    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
+  ).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
   let offer: Pick<
     OfferRecord,
     "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
@@ -1913,19 +1993,6 @@ export async function executeClick(
     await releaseTerminalReservation();
     return c.json({ ok: false, status: 404 }, 404);
   }
-  // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
-  // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
-  const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
-  // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
-  const resolvedLandingId =
-    rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
-  // #379：landing HTML 与 offer 容量决策互不依赖——并行发起，省掉一次跨区往返。
-  const landingTask = timed(timingOn, c, "d1-landing-html", () =>
-    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
-  ).then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
   let landing: LandingHtmlValue | null;
   {
     const outcome = await landingTask;
