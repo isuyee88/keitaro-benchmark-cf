@@ -11,11 +11,11 @@
 | W-G(G1/G2) 安全鉴权 | G | ✅ **MERGED** PR #756 | `module/w-g-security` | 5/5 验收; 仅测试, 无后端改动 |
 | W-C(C3/C4) cron+status | C | ✅ **MERGED** PR #757 | `module/w-c-durable-cron` | cron 门控+status 聚合; 22测试; rollup 索引迁移转 lead |
 | W-H(H1) 报表口径 | H | ✅ **MERGED** PR #758 | `module/w-h-report` | web 90天披露; 六类核验; 金额位数转产品 |
-| W-B(B1/B2) 热路径 | B | ✅ 实现+fixloop+re-review, PR #759 | `module/w-b-hotpath` (c66af8f7) | 302 异步判重+并行; transfer-guard; 198测试绿 |
+| W-B(B1/B2) 热路径 | B | ✅ fix 完成，PR #759 待 CI | `module/w-b-hotpath` | 修复 `bindVisitors="s"` defer 回归 |
 | W-F(F1) Offer 容量 | F | ✅ 实现+fixloop+re-review, PR #760 | `module/w-f-capacity` (ebd82464) | 核验 #632/#633 已在 main(2503afd0); 补并跨日/日滚动测试 |
 | W-C(C1/C2) DO SQLite 迁移 | C | ⏳ 未派 | — | seen_keys 迁移+4h Alarm 需 lead d1-migrations 收口 |
-| W-D(D1/D2) 前端瘦身 | D | ⏳ Batch 4 | — | EntityEditor 拆分/Mantine 全局化 |
-| W-E(E1) Offer CSV | E | ⏳ Batch 4 | — | Offer CSV 批量导入等对标 |
+| W-D(D1) 前端瘦身 | D | ✅ 实现+review PASS, PR #761 | `module/w-d-frontend` | eslint 规范门禁; 0 error; 新文件强 error |
+| W-E(E1) Offer CSV | E | ✅ 实现+fixloop+re-review PASS, PR #762 | `module/w-e-parity` | 单一 /import upsert; partial-update 防丢数据 |
 | W-D(D4) 后端拆分 | D | ⏳ Batch 5 | — | click/entities/admin 巨型文件拆分(错批避开 W-B) |
 | W-F(F2/F3) 迟来回传 | F | ⏳ Batch 5 | — | 迟来回传回滚核心（F1 已核验 #633 覆盖现状，F2 待决残差） |
 
@@ -27,10 +27,12 @@
 - 2026-12-04：**Batch-1/2 共 5 个 PR #754/#755/#756/#757/#758 全部 MERGED**（e2e 确认非阻塞，ci.yml 明示）。
 - 2026-12-04：Batch-3 完成——W-B 热路径（PR #759）+ W-F Offer 容量（PR #760），fixloop+re-review PASS。
 - 2026-12-04：**W-F PR #760 MERGED**。**W-B PR #759** 经 CI 抓到 1 处真实回归（`bindVisitors="s"` 被 B1 误 defer→DO 失败 fail-open），已修复（拆分 entryUsesVisitorBinding/entryBindVisitors）并加固测试，等待 CI 复绿。
-- 2026-12-04：Batch-4 派发——W-D 前端瘦身 + W-E 对标能力。
+- 2026-12-04：Batch-4 完成——W-D 代码规范门禁（PR #761）+ W-E Offer CSV 导入（PR #762）；W-E 经 fix-loop 修复 2 个 Important（partial-update 防数据丢失 + 单一 /import upsert 端点），re-review PASS。
 
 ## 正在 CI / 待 merge
 - #759 (W-B hotpath) 等 CI 复绿 → merge。
+- #761 (W-D eslint gate) → CI。
+- #762 (W-E offer csv) → CI。
 - Batch-2'：W-C(C1/C2) DO SQLite 迁移未派（lead d1-migrations）。
 - Batch 5 待派：W-D(D4) 后端巨型文件拆分 + W-F(F2/F3) 迟来回传核心。
 
