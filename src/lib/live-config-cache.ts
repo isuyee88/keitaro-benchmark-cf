@@ -29,6 +29,7 @@ import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-path-session";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
+import { recordCacheOutcome } from "./cache-telemetry";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
@@ -397,6 +398,7 @@ export async function readLiveClickConfigCached(
   }
   if (version === null) {
     onSource?.("d1");
+    recordCacheOutcome("live-config", "bypass", "d1");
     return loader(env.DB, campaignId, readMode);
   }
 
@@ -405,6 +407,7 @@ export async function readLiveClickConfigCached(
   const memo = memoGet(memoKey);
   if (memo) {
     onSource?.("memo");
+    recordCacheOutcome("live-config", "hit", "memo");
     return memo;
   }
 
@@ -412,12 +415,14 @@ export async function readLiveClickConfigCached(
   let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
+    recordCacheOutcome("live-config", "bypass", "d1");
     return loader(env.DB, campaignId, readMode);
   }
   if (epochRevision !== revisionAtRead) {
     epoch = await readCampaignEpoch(env, campaignId);
     if (epoch.status === "unavailable") {
       onSource?.("d1");
+      recordCacheOutcome("live-config", "bypass", "d1");
       return loader(env.DB, campaignId, readMode);
     }
   }
@@ -429,6 +434,7 @@ export async function readLiveClickConfigCached(
   if (api) {
     memoSet(memoKey, api);
     onSource?.("cache");
+    recordCacheOutcome("live-config", "hit", "cache");
     return api;
   }
 
@@ -438,6 +444,7 @@ export async function readLiveClickConfigCached(
       if (hit) {
         memoSet(memoKey, hit);
         onSource?.("kv");
+        recordCacheOutcome("live-config", "hit", "kv");
         return hit;
       }
     } catch {
@@ -447,6 +454,7 @@ export async function readLiveClickConfigCached(
 
   const config = await loader(env.DB, campaignId, readMode);
   onSource?.("d1");
+  recordCacheOutcome("live-config", "miss", "d1");
   if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, key, config, revisionAtFill, defer);
   return config;
 }

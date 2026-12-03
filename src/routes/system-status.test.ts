@@ -77,6 +77,7 @@ describe("GET /api/admin/system/status", () => {
     expect(components["Worker runtime"]).toBe("OK");
     expect(components["Analytics Engine"]).toContain("7 clicks");
     expect(components.Cron).toBe("OK");
+    expect(body.cacheTelemetry).toMatchObject({ targetHitRate: 0.95 });
   });
 
   it("AE 不可达时只降级该组件，不拖垮 Status", async () => {

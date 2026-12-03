@@ -19,6 +19,7 @@ import { rebuildIpReputationIndex } from "./ip-reputation-build";
 
 const LOCK_KEY = "ipdb:lock";
 const LOCK_TTL_SECONDS = 900;
+const LOCK_TTL_MS = LOCK_TTL_SECONDS * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_ERROR_LENGTH = 512;
 /** 单次 run 预算（spec §10.4）；可用 opts 覆盖便于测试。 */
@@ -394,8 +395,21 @@ async function updateOneSource(
   };
 }
 
+export async function isIpDbLocked(db: D1Database, nowMs = Date.now()): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS locked FROM app_meta
+       WHERE key = ?
+         AND json_valid(value) = 1
+         AND COALESCE(CAST(json_extract(value, '$.expiresAt') AS INTEGER), 0) > ?`,
+    )
+    .bind(LOCK_KEY, nowMs)
+    .first<{ locked: number }>();
+  return row !== null;
+}
+
 /**
- * 顺序更新指定源（手动 Update 与 Cron 共用）。锁在 KV（best-effort），
+ * 顺序更新指定源（手动 Update 与 Cron 共用）。锁在 D1 `app_meta`（原子条件写），
  * 逐源写状态、逐源落 admin_logs；日志失败不阻断 run。
  * 单次 run 受字节/墙钟预算约束：预算耗尽后剩余源记为 skipped（error="run budget exceeded"），
  * 不发起 fetch、不写状态/KV。
@@ -409,14 +423,22 @@ export async function updateIpDbSources(
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const db = env.DB;
-  const kv = env.IP_DB_CACHE;
   const clock = opts.now ?? (() => Date.now());
   const maxRunBytes = opts.maxRunBytes ?? DEFAULT_RUN_MAX_BYTES;
   const maxRunMs = opts.maxRunMs ?? DEFAULT_RUN_MAX_MS;
 
   const runId = crypto.randomUUID();
-  if (await kv.get(LOCK_KEY)) throw new IpDbLockedError();
-  await kv.put(LOCK_KEY, runId, { expirationTtl: LOCK_TTL_SECONDS });
+  const lockValue = JSON.stringify({ runId, expiresAt: nowMs + LOCK_TTL_MS });
+  const lockResult = await db
+    .prepare(
+      `INSERT INTO app_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value
+       WHERE json_valid(app_meta.value) = 0
+          OR COALESCE(CAST(json_extract(app_meta.value, '$.expiresAt') AS INTEGER), 0) <= ?`,
+    )
+    .bind(LOCK_KEY, lockValue, nowMs)
+    .run();
+  if (lockResult.meta?.changes !== 1) throw new IpDbLockedError();
 
   try {
     const states = await readIpDbStates(db);
@@ -489,7 +511,10 @@ export async function updateIpDbSources(
     return results;
   } finally {
     try {
-      await kv.delete(LOCK_KEY);
+      await db
+        .prepare("DELETE FROM app_meta WHERE key = ? AND json_extract(value, '$.runId') = ?")
+        .bind(LOCK_KEY, runId)
+        .run();
     } catch {
       // 删除失败交由 TTL 自动过期。
     }

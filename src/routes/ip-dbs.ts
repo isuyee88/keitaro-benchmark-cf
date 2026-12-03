@@ -7,7 +7,7 @@ import type { Context } from "hono";
 
 import type { Env } from "../types";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
-import { IpDbLockedError, loadIpDbConfig, updateIpDbSources } from "../lib/ip-dbs";
+import { IpDbLockedError, isIpDbLocked, loadIpDbConfig, updateIpDbSources } from "../lib/ip-dbs";
 import { readIpDbStates, type IpDbState } from "../lib/ip-db-state";
 import { readIpIndexStatus, rebuildIpReputationIndex } from "../lib/ip-reputation-build";
 import { noStore } from "../lib/cache";
@@ -66,10 +66,10 @@ ipDbs.post("/index/rebuild", async (c) => {
   if (!c.env.IP_DB_CACHE) {
     return c.json({ ok: false, status: 503, error: "IP_DB_CACHE missing" }, 503);
   }
-  if (await c.env.IP_DB_CACHE.get("ipdb:lock")) {
-    return c.json({ ok: false, status: 409, error: "update already running" }, 409);
-  }
   try {
+    if (await isIpDbLocked(c.env.DB)) {
+      return c.json({ ok: false, status: 409, error: "update already running" }, 409);
+    }
     const config = await loadIpDbConfig(c.env.DB);
     const result = await rebuildIpReputationIndex(c.env, config);
     return c.json({ ok: true, index: result });

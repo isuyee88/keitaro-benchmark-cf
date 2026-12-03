@@ -5,8 +5,13 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
+import { getCacheTelemetrySnapshot } from "../lib/cache-telemetry";
+import { CACHE_TTL } from "../lib/cache";
+import { readKvJson, writeKvJson } from "../lib/kv-store";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
+
+const CLICKS_ROLLED_CACHE_KEY = "status:clicks_rolled:v1";
 
 async function scalar<T>(db: D1Database, sql: string): Promise<T | null> {
   try {
@@ -14,6 +19,26 @@ async function scalar<T>(db: D1Database, sql: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+async function readClicksRolled(env: Env): Promise<Record<string, number | string> | null> {
+  const cached = await readKvJson<{ clicks?: number | string; uniques?: number | string }>(
+    env.DOMAIN_CONFIG_CACHE,
+    CLICKS_ROLLED_CACHE_KEY,
+  );
+  if (cached && (cached.clicks !== undefined || cached.uniques !== undefined)) {
+    return cached as Record<string, number | string>;
+  }
+  const row = await scalar<Record<string, number | string>>(
+    env.DB,
+    `SELECT COALESCE(SUM(clicks), 0) AS clicks,
+            COALESCE(SUM(uniques), 0) AS uniques
+       FROM click_stats_hourly`,
+  );
+  if (row) {
+    await writeKvJson(env.DOMAIN_CONFIG_CACHE, CLICKS_ROLLED_CACHE_KEY, row, CACHE_TTL.statsKv);
+  }
+  return row;
 }
 
 systemStatus.get("/", async (c) => {
@@ -38,12 +63,7 @@ systemStatus.get("/", async (c) => {
               MAX(updated_at) AS last_update
          FROM rollup_runs`,
     ),
-    scalar<Record<string, number | string>>(
-      env.DB,
-      `SELECT COALESCE(SUM(clicks), 0) AS clicks,
-              COALESCE(SUM(uniques), 0) AS uniques
-         FROM click_stats_hourly`,
-    ),
+    readClicksRolled(env),
     scalar<Record<string, number | string>>(
       env.DB,
       `SELECT
@@ -131,6 +151,7 @@ systemStatus.get("/", async (c) => {
       { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },
       { name: "Cron", detail: "7 * * * * (hourly rollup)", status: rollup ? "OK" : "UNKNOWN" },
     ],
+    cacheTelemetry: getCacheTelemetrySnapshot(),
   });
 });
 

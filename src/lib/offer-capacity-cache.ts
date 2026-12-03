@@ -39,6 +39,7 @@ import { readLiveConfigVersion, capacityCacheKey, liveConfigCacheTtlSeconds } fr
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
 import type { OfferLandingMetadata } from "./offer-landing-metadata";
+import { recordCacheOutcome } from "./cache-telemetry";
 import type { Env } from "../types";
 
 /** resolveCapacityOffer 的返回形状（null = 无可服务 Offer）。 */
@@ -255,6 +256,7 @@ export async function resolveCapacityOfferCached(
   }
   if (!offerId || !capacityCacheEnabled(env)) {
     onSource?.("d1");
+    recordCacheOutcome("offer-capacity", "bypass", "d1");
     return fromD1(db, offerId, nowMs);
   }
 
@@ -262,6 +264,7 @@ export async function resolveCapacityOfferCached(
   if (version === null) {
     // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
     onSource?.("d1");
+    recordCacheOutcome("offer-capacity", "bypass", "d1");
     return fromD1(db, offerId, nowMs);
   }
 
@@ -270,6 +273,7 @@ export async function resolveCapacityOfferCached(
   const hitMemo = memo.get(memoKey);
   if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
     onSource?.("memo");
+    recordCacheOutcome("offer-capacity", "hit", "memo");
     return hitMemo.value;
   }
 
@@ -279,6 +283,7 @@ export async function resolveCapacityOfferCached(
   if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
     memo.set(memoKey, fromApi);
     onSource?.("cache");
+    recordCacheOutcome("offer-capacity", "hit", "cache");
     return fromApi.value;
   }
 
@@ -289,6 +294,7 @@ export async function resolveCapacityOfferCached(
       if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
         memo.set(memoKey, parsed.entry);
         onSource?.("kv");
+        recordCacheOutcome("offer-capacity", "hit", "kv");
         return parsed.entry.value;
       }
     } catch {
@@ -299,6 +305,7 @@ export async function resolveCapacityOfferCached(
   const fetchedAt = Date.now();
   const value = await fromD1(db, offerId, nowMs);
   onSource?.("d1");
+  recordCacheOutcome("offer-capacity", "miss", "d1");
   // `at` 记录「快照最早可能被读到的时刻」= 发起回源前，而不是回源完成后：
   // 计数器快照产生于这次往返之内，若用完成时刻，陈旧上限会变成 TTL + 一次 D1 往返（≈160ms）。
   // 取发起时刻则只会让窗口更保守（提前过期），不会多放过期判定。

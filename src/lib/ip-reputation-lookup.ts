@@ -10,6 +10,7 @@ import { classifyIp, type IpIndexReader } from "./ip-reputation";
 import { bucketKeyV4, bucketKeyV6, normalizeIp, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
+import { recordCacheOutcome } from "./cache-telemetry";
 
 const GENERATION_KEY = "ipdb:idx:gen";
 const GENERATION_TTL_MS = 60_000;
@@ -83,7 +84,10 @@ async function readBucket(
   if (cache) {
     try {
       const hit = await cache.match(url);
-      if (hit) return parseBucket(await hit.text());
+      if (hit) {
+        recordCacheOutcome("ipdb", "hit", "cache");
+        return parseBucket(await hit.text());
+      }
     } catch {
       // 缓存不可用 → 继续走 KV。
     }
@@ -94,6 +98,7 @@ async function readBucket(
   } catch {
     return null;
   }
+  recordCacheOutcome("ipdb", "miss", "kv");
   if (raw === null) {
     // 代际已完整（meta 校验过）→ 该桶为空 = clean；缓存空结果，避免住宅 IP 每击回源 KV。
     if (cache) {
