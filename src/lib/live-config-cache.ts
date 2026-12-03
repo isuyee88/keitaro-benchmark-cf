@@ -307,7 +307,10 @@ function epochScopedApiUrl(version: string, token: string | null, campaignId: st
     : configApiUrl(version, campaignId, base);
 }
 
-/** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 不 await。
+/** #719 P1：把后台写回绑定到响应生命周期（路由的 executionCtx.waitUntil），避免响应返回后被取消。 */
+type DeferTask = (task: Promise<unknown>) => void;
+
+/** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 走 defer(waitUntil) 或 float。
  *  memoKey 由调用方按请求开始时捕获的代次构造，迟到旧填只写旧代键，不会成为当前读值。 */
 function fillConfigCache(
   env: Env,
@@ -318,6 +321,7 @@ function fillConfigCache(
   key: string,
   config: LiveConfig,
   revisionAtFill: number,
+  defer?: DeferTask,
 ) {
   // #630-B1：保存已在本 isolate 完成（代次修订前进）→ 迟到旧填不得写任何当前可见层。
   if (epochRevision !== revisionAtFill) return;
@@ -325,12 +329,17 @@ function fillConfigCache(
   const cache = kv(env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(env);
-  void writeApiJson(apiUrl, config, ttlSeconds);
+  // #719 P1：写回缓存必须绑 waitUntil，否则响应返回后 fire-and-forget 写可能被取消 → 缓存落不下（命中率掉）。
+  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, config, ttlSeconds).catch(() => {})];
   if (cache && typeof cache.put === "function") {
-    cache.put(key, JSON.stringify(config), { expirationTtl: ttlSeconds }).catch(() => {
-      /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
-    });
+    tasks.push(
+      cache.put(key, JSON.stringify(config), { expirationTtl: ttlSeconds }).catch(() => {
+        /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
+      }),
+    );
   }
+  if (defer) for (const task of tasks) defer(task);
+  else for (const task of tasks) void task;
 }
 
 /** fire-and-forget 填 landing 缓存：同样不 await。 */
@@ -365,6 +374,7 @@ export async function readLiveClickConfigCached(
   loader: LiveConfigLoader = defaultLoader,
   onSource?: (source: LiveConfigCacheSource) => void,
   cacheBase?: string,
+  defer?: DeferTask,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
   const version = await readLiveConfigVersion(env);
@@ -421,7 +431,7 @@ export async function readLiveClickConfigCached(
 
   const config = await loader(env.DB, campaignId, readMode);
   onSource?.("d1");
-  if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, key, config, revisionAtFill);
+  if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, key, config, revisionAtFill, defer);
   return config;
 }
 
