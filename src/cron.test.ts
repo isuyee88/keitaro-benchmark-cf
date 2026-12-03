@@ -43,7 +43,7 @@ vi.mock("./lib/offer-capacity-count-reconcile", () => ({
 vi.mock("./lib/ip-dbs", () => ({ runIpDbUpdatesDue: mocks.runIpDbUpdatesDue }));
 vi.mock("./lib/flow-click-ledger-schedule", () => ({ runFlowClickLedger: mocks.runFlowClickLedger }));
 
-import { scheduled } from "./cron";
+import { scheduled, queueHasLiveWork } from "./cron";
 import type { Env } from "./types";
 
 describe("scheduled worker tasks", () => {
@@ -299,5 +299,66 @@ describe("scheduled worker tasks", () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
+  it("命中行 → true；空表（null/undefined）→ false", async () => {
+    const hit = { prepare: () => ({ bind: () => ({ first: async () => ({ present: 1 }) }) }) };
+    expect(await queueHasLiveWork(hit as any, "SELECT 1 ... LIMIT 1")).toBe(true);
+    const none = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
+    expect(await queueHasLiveWork(none as any, "SELECT 1 ... LIMIT 1")).toBe(false);
+    const undef = { prepare: () => ({ bind: () => ({ first: async () => undefined }) }) };
+    expect(await queueHasLiveWork(undef as any, "SELECT 1 ... LIMIT 1")).toBe(false);
+  });
+
+  it("绑定参数透传", async () => {
+    const bind = vi.fn(() => ({ first: async () => ({ present: 1 }) }));
+    const db = { prepare: () => ({ bind }) };
+    await queueHasLiveWork(db as any, "SELECT 1 FROM t WHERE x >= ? LIMIT 1", "2026-11-01T00:00:00.000Z");
+    expect(bind).toHaveBeenCalledWith("2026-11-01T00:00:00.000Z");
+  });
+
+  it("DB 缺失 / prepare 缺失 / 探测抛错 → fail-open true（仍执行主任务）", async () => {
+    expect(await queueHasLiveWork(undefined as any, "SELECT 1")).toBe(true);
+    expect(await queueHasLiveWork({} as any, "SELECT 1")).toBe(true);
+    const boom = {
+      prepare: () => ({
+        bind: () => {
+          throw new Error("probe down");
+        },
+      }),
+    };
+    expect(await queueHasLiveWork(boom as any, "SELECT 1")).toBe(true);
+  });
+
+  it("队列为空时跳过 drain（成绩单语义不变：rollup/domain 仍照跑）", async () => {
+    const emptyDb = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
+    const env = { DB: emptyDb, ENVIRONMENT: "test" } as unknown as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(mocks.drainPostbackOutbox).not.toHaveBeenCalled();
+    expect(mocks.runRollup).toHaveBeenCalledOnce();
+    expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+  });
+
+  it("队列有活时仍执行 drain", async () => {
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: async () => (sql.includes("postback_outbox") && sql.includes("'pending'") ? { present: 1 } : null),
+        }),
+      }),
+    };
+    const env = { DB: db, ENVIRONMENT: "test" } as unknown as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(mocks.drainPostbackOutbox).toHaveBeenCalledOnce();
   });
 });

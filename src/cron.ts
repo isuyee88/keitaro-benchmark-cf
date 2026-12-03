@@ -18,40 +18,65 @@ import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
 
+/** 轻量索引探测（#753-C3）：表中是否存在命中 WHERE 的行（LIMIT 1，命中即停，不读全表）。
+ *  空表 / 无匹配 → false。DB 缺失或探测失败 → 返回 true（fail-open，仍执行主任务，保持既有语义）。
+ *  仅供 cron 低频/队列任务做「空队列直接跳过」的前置门控，避免空队列时的全表遍历。 */
+export async function queueHasLiveWork(
+  db: D1Database | undefined,
+  sql: string,
+  ...params: (string | number | null)[]
+): Promise<boolean> {
+  if (!db || typeof (db as { prepare?: unknown }).prepare !== "function") return true;
+  try {
+    const row = await db
+      .prepare(sql)
+      .bind(...params)
+      .first();
+    return row != null;
+  } catch {
+    return true; // 探测不可用 → 不跳过（fail-open），保证既有任务语义不变。
+  }
+}
+
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
-  try {
-    const contexts = await drainConversionContexts(env);
-    if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
-  } catch {
-    console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+  // #753-C3：队列类任务前置轻量索引探测——空队列直接跳过主查询（0 全表扫描），有活或探测失败才执行。
+  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM conversion_context_jobs WHERE state = 'pending' LIMIT 1")) {
+    try {
+      const contexts = await drainConversionContexts(env);
+      if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
+    } catch {
+      console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+    }
   }
-  try {
-    const outbox = await drainPostbackOutbox(env.DB);
-    if (outbox.attempted > 0) {
-      const logs = postbackResultsToLogs(outbox.results);
-      if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1")) {
+    try {
+      const outbox = await drainPostbackOutbox(env.DB);
+      if (outbox.attempted > 0) {
+        const logs = postbackResultsToLogs(outbox.results);
+        if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+        console.log(
+          JSON.stringify({
+            event: "postback-outbox",
+            cron: controller.cron,
+            at: new Date(nowMs).toISOString(),
+            attempted: outbox.attempted,
+            delivered: outbox.delivered,
+            failed: outbox.failed,
+            deferred: outbox.deferred,
+          }),
+        );
+      }
+    } catch (error) {
       console.log(
         JSON.stringify({
           event: "postback-outbox",
           cron: controller.cron,
           at: new Date(nowMs).toISOString(),
-          attempted: outbox.attempted,
-          delivered: outbox.delivered,
-          failed: outbox.failed,
-          deferred: outbox.deferred,
+          error: error instanceof Error ? error.message : String(error),
         }),
       );
     }
-  } catch (error) {
-    console.log(
-      JSON.stringify({
-        event: "postback-outbox",
-        cron: controller.cron,
-        at: new Date(nowMs).toISOString(),
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
   }
 
   try {
@@ -169,10 +194,14 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
   }
   try {
-    const failedHours = await failedRollupHours(env.DB, {
-      limit: 6,
-      sinceISO: new Date(nowMs - 7 * 86_400_000).toISOString(),
-    }).catch(() => []);
+    const sinceISO = new Date(nowMs - 7 * 86_400_000).toISOString();
+    // #753-C3：rollup 回填前置探测——近 7 天无失败小时则跳过 failedRollupHours（不遍历 rollup_runs 找失败）。
+    const hasFailedHours = await queueHasLiveWork(
+      env.DB,
+      "SELECT 1 FROM rollup_runs WHERE ok = 0 AND hour_utc >= ? LIMIT 1",
+      sinceISO,
+    );
+    const failedHours = hasFailedHours ? await failedRollupHours(env.DB, { limit: 6, sinceISO }).catch(() => []) : [];
     const hours = mergeRollupHours(recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS), failedHours);
     const results = await runRollup(env, hours);
     const failed = results.filter((r) => !r.ok);

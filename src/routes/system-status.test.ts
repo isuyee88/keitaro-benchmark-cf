@@ -1,5 +1,5 @@
 // system-status.test.ts —— M6.4 Status 弹层数据源：计数、实体、组件与 AE 降级。
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
@@ -97,5 +97,37 @@ describe("GET /api/admin/system/status", () => {
 
   it("无 token → 401", async () => {
     expect((await app.request("/api/admin/system/status", {}, env())).status).toBe(401);
+  });
+
+  it("#753-C4 聚合走 Cache API：miss 回填，命中直接返回不再回源（去全表 COUNT/SUM）", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("caches", {
+      open: async () => ({
+        match: async (req: Request) => (store.has(req.url) ? new Response(store.get(req.url)!) : null),
+        put: async (req: Request, resp: Response) => {
+          store.set(req.url, await resp.text());
+        },
+      }),
+    });
+    try {
+      // miss → 回源聚合并回填
+      const r1 = await app.request("/api/admin/system/status", AUTH, env());
+      const b1 = (await r1.json()) as any;
+      expect(b1.counters.conversions).toBe(0);
+      expect(store.size).toBeGreaterThan(0);
+
+      // 命中缓存：即使源表新增数据，聚合结果仍来自缓存（不再全表查询）
+      await DB.prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, status, status_raw, revenue, created_at)
+         VALUES ('cached-skip', 'click-c', 'camp-1', 'approved', 'sale', 5, '2026-11-05T01:00:00.000Z')`,
+      ).run();
+      const r2 = await app.request("/api/admin/system/status", AUTH, env());
+      const b2 = (await r2.json()) as any;
+      expect(b2.ok).toBe(true);
+      expect(b2.counters.conversions).toBe(0);
+      expect(store.size).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
