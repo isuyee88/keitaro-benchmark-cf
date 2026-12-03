@@ -24,6 +24,8 @@
 import type { Env } from "../types";
 import type { AdminLogEntry } from "./admin-logs";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-dataset";
+import { conversionMetricConditions, type MetricConversionType } from "./report";
+import { loadRuntimeSettings } from "./runtime-settings";
 
 /** 每日对账的固定 UTC 时刻：04:17——避开整点后第 7 分钟的重负载（rollup/ledger），且已过 01:07 的
  *  昨日末小时三次重算，昨日 rollup 快照此时已稳定。 */
@@ -305,11 +307,12 @@ export function reconciliationToLogs(report: ReconciliationReport): AdminLogEntr
 
 // ---------- Worker 内执行器（只读查询） ----------
 
-export type ReconciliationEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT"> & {
-  // 阈值 env 可配（不进 types.ts：对账专属的弱约束 vars，读取处本地声明）。
-  RECON_AE_D1_DIFF_RATIO?: string;
-  RECON_OUTBOX_STALE_LEASE_MS?: string;
-};
+export type ReconciliationEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT"> &
+  Partial<Pick<Env, "DOMAIN_CONFIG_CACHE">> & {
+    // 阈值 env 可配（不进 types.ts：对账专属的弱约束 vars，读取处本地声明）。
+    RECON_AE_D1_DIFF_RATIO?: string;
+    RECON_OUTBOX_STALE_LEASE_MS?: string;
+  };
 
 function parseThreshold(raw: string | undefined, fallback: number, min: number, max: number): number {
   const n = Number(raw);
@@ -332,16 +335,20 @@ FROM conversions
 WHERE created_at >= ? AND created_at < ?
 GROUP BY day, status, conversion_type, capacity_counted`;
 
-// 实际值侧刻意复刻报表引擎口径（report-metrics.ts 默认 types=undefined：CASE status='approved'），
-// 与其保持逐字同构——漂移会在这两个独立 SQL 的比对中暴露。
-const I1_REPORT_SQL = `
+// 实际值侧对齐生产报表口径（report.ts conversionMetricConditions / conversionsSummarySql）：
+// 当 DOMAIN_CONFIG_CACHE 存在时读取 runtime conversionTypes，缺失时回落 types=undefined（status='approved'），
+// 与原始账本（status='approved'）比对——conversionTypes 配置漂移会在两侧比对中暴露。
+function i1ReportSql(types?: MetricConversionType[]): string {
+  const { conversions: convCase, revenue: revCase } = conversionMetricConditions(types);
+  return `
 SELECT substr(created_at, 1, 10) AS day,
-  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN status = 'approved' THEN revenue ELSE 0 END), 0) AS revenue
+  COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0) AS revenue
 FROM conversions
 WHERE created_at >= ? AND created_at < ?
 GROUP BY day`;
+}
 
 // 违规行一次取全（状态机由 CHECK 约束兜底，字段级漂移才是本不变量的目标）。
 const I2_COUNT_SQL = `SELECT state, COUNT(*) AS n FROM postback_outbox GROUP BY state`;
@@ -392,9 +399,10 @@ export async function runDailyReconciliation(
   // I1：账本分桶 vs 报表 CASE 口径
   let i1: I1Result;
   try {
+    const types = env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env as Env)).conversionTypes : undefined;
     const [ledgerRes, reportRes] = await Promise.all([
       env.DB.prepare(I1_LEDGER_SQL).bind(window.from, window.to).all<Record<string, unknown>>(),
-      env.DB.prepare(I1_REPORT_SQL).bind(window.from, window.to).all<Record<string, unknown>>(),
+      env.DB.prepare(i1ReportSql(types)).bind(window.from, window.to).all<Record<string, unknown>>(),
     ]);
     const buckets: LedgerBucket[] = (ledgerRes.results ?? []).map((r: any) => ({
       day: String(r.day),

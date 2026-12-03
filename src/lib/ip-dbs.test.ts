@@ -15,6 +15,7 @@ import { type IpDbState, readIpDbStates, writeIpDbState } from "./ip-db-state";
 import {
   IpDbLockedError,
   countRecords,
+  isIpDbLocked,
   isIpDbRunDue,
   loadIpDbConfig,
   runIpDbUpdatesDue,
@@ -332,11 +333,72 @@ describe("updateIpDbSources", () => {
   });
 
   it("lock present throws IpDbLockedError and does not fetch", async () => {
-    const { env } = await makeEnv({ kvSeed: { "ipdb:lock": "run-123" } });
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+    const { env, db } = await makeEnv();
+    await db
+      .prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "run-123", expiresAt: nowMs + 60_000 }))
+      .run();
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    await expect(updateIpDbSources(env, ["iplogs-datacenter-asns"])).rejects.toBeInstanceOf(IpDbLockedError);
+    await expect(updateIpDbSources(env, ["iplogs-datacenter-asns"], { nowMs })).rejects.toBeInstanceOf(IpDbLockedError);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("expired or invalid D1 lock can be acquired and is released on completion", async () => {
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+    const { env, db } = await makeEnv();
+    await db
+      .prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "old-run", expiresAt: nowMs }))
+      .run();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(mockResponse("asn,name\n1,a\n", { url: "https://iplogs.com/data/datacenter-asns.csv" })),
+        ),
+    );
+    const results = await updateIpDbSources(env, ["iplogs-datacenter-asns"], { nowMs });
+    expect(results[0].status).toBe("ok");
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
+
+    // Invalid JSON lock row is also overwritten
+    await db.prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', 'not-json')").run();
+    const results2 = await updateIpDbSources(env, ["iplogs-datacenter-asns"], { nowMs });
+    expect(results2[0].status).toBe("ok");
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
+  });
+
+  it("concurrent updateIpDbSources allows only 1 runner and rejects second with IpDbLockedError", async () => {
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+    const { env, db } = await makeEnv();
+    let releaseFetch!: (res: Response) => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(() => {
+          resolve();
+          return new Promise<Response>((res) => {
+            releaseFetch = res;
+          });
+        }),
+      );
+    });
+
+    const firstRun = updateIpDbSources(env, ["iplogs-datacenter-asns"], { nowMs });
+    await fetchStarted;
+    expect(await isIpDbLocked(db, nowMs)).toBe(true);
+
+    await expect(updateIpDbSources(env, ["iplogs-datacenter-asns"], { nowMs })).rejects.toBeInstanceOf(IpDbLockedError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    releaseFetch(mockResponse("asn,name\n1,a\n", { url: "https://iplogs.com/data/datacenter-asns.csv" }));
+    const results = await firstRun;
+    expect(results).toHaveLength(1);
+    expect(results[0].status).toBe("ok");
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
   });
 
   it("count failure stores raw but sets records null and error count:", async () => {
@@ -513,5 +575,28 @@ describe("runIpDbUpdatesDue", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect(await runIpDbUpdatesDue(env, Date.parse("2026-11-25T03:37:00Z"))).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isIpDbLocked", () => {
+  it("reflects absence, active, expired, and malformed lock rows", async () => {
+    const db = await freshDb();
+    const nowMs = Date.parse("2026-11-25T03:37:00Z");
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
+
+    await db
+      .prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "r1", expiresAt: nowMs + 1 }))
+      .run();
+    expect(await isIpDbLocked(db, nowMs)).toBe(true);
+
+    await db
+      .prepare("UPDATE app_meta SET value = ? WHERE key = 'ipdb:lock'")
+      .bind(JSON.stringify({ runId: "r1", expiresAt: nowMs }))
+      .run();
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
+
+    await db.prepare("UPDATE app_meta SET value = 'bad-json' WHERE key = 'ipdb:lock'").run();
+    expect(await isIpDbLocked(db, nowMs)).toBe(false);
   });
 });

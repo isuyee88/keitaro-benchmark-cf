@@ -188,18 +188,25 @@ describe("POST /api/admin/ip-dbs/update", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("正在运行（KV 锁存在）→ 409", async () => {
-    const res = await post({ ids: ["iplogs-tor-exits"] }, env({ kv: makeKv({ "ipdb:lock": "run-123" }) }));
+  it("正在运行（D1 锁存在）→ 409", async () => {
+    await DB.prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "run-123", expiresAt: Date.now() + 60_000 }))
+      .run();
+    const res = await post({ ids: ["iplogs-tor-exits"] });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, status: 409, error: "update already running" });
   });
 
   it("非锁异常 → 502", async () => {
-    const kv = makeKv();
-    kv.get = (async () => {
-      throw new Error("kv boom");
-    }) as unknown as KVNamespace["get"];
-    const res = await post({ ids: ["iplogs-tor-exits"] }, env({ kv }));
+    const brokenEnv = {
+      ...env(),
+      DB: {
+        prepare: () => {
+          throw new Error("db boom");
+        },
+      },
+    } as unknown as Env;
+    const res = await post({ ids: ["iplogs-tor-exits"] }, brokenEnv);
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ ok: false, status: 502 });
   });
@@ -208,5 +215,30 @@ describe("POST /api/admin/ip-dbs/update", () => {
     const res = await post({ ids: ["iplogs-tor-exits"] }, env({ withKv: false }));
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ ok: false, status: 503 });
+  });
+});
+
+describe("POST /api/admin/ip-dbs/index/rebuild", () => {
+  it("正在运行（D1 锁存在）→ 409", async () => {
+    await DB.prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "run-123", expiresAt: Date.now() + 60_000 }))
+      .run();
+    const res = await app.request("/api/admin/ip-dbs/index/rebuild", { method: "POST", headers: AUTH }, env());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ ok: false, status: 409, error: "update already running" });
+  });
+
+  it("D1 锁已过期时允许继续重建索引", async () => {
+    await storeConfigOnly("iplogs-tor-exits");
+    await DB.prepare("INSERT INTO app_meta (key, value) VALUES ('ipdb:lock', ?)")
+      .bind(JSON.stringify({ runId: "run-old", expiresAt: Date.now() - 1000 }))
+      .run();
+    const res = await app.request(
+      "/api/admin/ip-dbs/index/rebuild",
+      { method: "POST", headers: AUTH },
+      env({ kv: makeKv({ "ipdb:raw:iplogs-tor-exits": "ip\n1.2.3.4\n" }) }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
   });
 });

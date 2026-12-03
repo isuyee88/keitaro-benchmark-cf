@@ -5,7 +5,7 @@
 //   I3 AE 采样聚合 vs D1 click_stats_hourly 差异有界（阈值可配，默认 5%）
 // 注意口径事实：本仓 AE 走 Analytics SQL binding，COUNT() 自动加权采样，无 _sample_interval 列
 // （见 report.ts 头注释）；conversions 无独立 rollup 表，I1 校验的是报表 SQL 与原始账本的映射一致性。
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_AE_D1_DIFF_RATIO,
   DEFAULT_OUTBOX_STALE_LEASE_MS,
@@ -16,10 +16,12 @@ import {
   evaluateOutboxViolations,
   isReconciliationDue,
   reconciliationToLogs,
+  runDailyReconciliation,
   type LedgerBucket,
   type OutboxViolationRow,
   type ReportDay,
 } from "./reconciliation";
+import { createTestD1 } from "./testing/sqlite-d1";
 
 const WINDOW = { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" };
 
@@ -261,5 +263,60 @@ describe("reconciliationToLogs", () => {
     const okLogs = reconciliationToLogs(passing);
     expect(okLogs).toHaveLength(1);
     expect(okLogs[0].error).toBeUndefined();
+  });
+});
+
+describe("I1 runDailyReconciliation conversionTypes alignment", () => {
+  const databases: Awaited<ReturnType<typeof createTestD1>>[] = [];
+  afterEach(() => databases.splice(0).forEach((db) => db.close()));
+
+  const NOW_MS = Date.parse("2026-11-15T04:17:00.000Z");
+  const analyticsSqlStub = {
+    query: async () => ({ data: [{ clicks: 0 }], meta: [] }),
+  } as any;
+
+  it("detects conversionTypes config drift (e.g. sale includeInRevenue: false) instead of silently passing", async () => {
+    const db = await createTestD1();
+    databases.push(db);
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, status, conversion_type, revenue, created_at)
+         VALUES ('conv-1', 'clk-1', 'approved', 'sale', 50, '2026-11-14T12:00:00.000Z')`,
+      )
+      .run();
+
+    const driftedSettings = {
+      conversionTypes: [
+        { id: "sale", name: "Sale", includeInConversions: true, includeInRevenue: false },
+        { id: "lead", name: "Lead", includeInConversions: true, includeInRevenue: true },
+      ],
+    };
+    const kvStub = {
+      get: async () => JSON.stringify(driftedSettings),
+    } as any;
+
+    const report = await runDailyReconciliation(
+      { DB: db as any, ANALYTICS_SQL: analyticsSqlStub, ENVIRONMENT: "production", DOMAIN_CONFIG_CACHE: kvStub },
+      { nowMs: NOW_MS },
+    );
+    expect(report.i1.pass).toBe(false);
+    expect(report.i1.ledgerRevenue).toBe(50);
+    expect(report.i1.reportRevenue).toBe(0);
+    expect(report.i1.diffBuckets).toContainEqual(
+      expect.objectContaining({
+        day: "2026-11-14",
+        metric: "revenue",
+        expected: 50,
+        actual: 0,
+      }),
+    );
+
+    // Without DOMAIN_CONFIG_CACHE, I1 falls back to types=undefined (status='approved') and passes
+    const fallbackReport = await runDailyReconciliation(
+      { DB: db as any, ANALYTICS_SQL: analyticsSqlStub, ENVIRONMENT: "production" },
+      { nowMs: NOW_MS },
+    );
+    expect(fallbackReport.i1.pass).toBe(true);
+    expect(fallbackReport.i1.reportRevenue).toBe(50);
   });
 });
