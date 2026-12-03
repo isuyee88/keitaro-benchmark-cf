@@ -513,11 +513,17 @@ export async function executeClick(
   const entryUsesUniquenessFilter = entryFlows.some(
     (flow) => flow.state === "active" && flowUsesUniquenessFilter(flow),
   );
-  // B1：无 uniqueness 消费者（无 filter / 无 bindVisitors / 无同步 onDecision / 非 dryRun）→
+  // fix-loop #1：entry 是否存在任何 active 转走 flow（send_to_campaign）。若存在转走链，下游转走
+  // 目标 campaign 的 flow 同样复用本点击的共享 unique 做过滤；我们无法静态排除下游存在 uniqueness
+  // 消费者，故只要可能发生转走，就给本地判重 exclude defer（仍 await 真实判重，守住红线）。
+  const entryHasTransferFlow = entryFlows.some(
+    (flow) => flow.state === "active" && flow.actionType === "send_to_campaign",
+  );
+  // B1：无 uniqueness 消费者（无 filter / 无 bindVisitors / 无同步 onDecision / 非 dryRun / 无转走链）→
   // 本地 UNIQUE_DO 判定可整体打包进 waitUntil 后台执行，302 主路径用乐观 unique=true（新访客）
   // 直接返回，不再 await 判重 RPC。语义红线：任何需要真实唯一性才能路由的场景都必须 await（排除在此）。
   const canDeferLocalUnique =
-    !options.dryRun && !options.onDecision && !entryUsesUniquenessFilter && !entryBindVisitors;
+    !options.dryRun && !options.onDecision && !entryUsesUniquenessFilter && !entryBindVisitors && !entryHasTransferFlow;
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
