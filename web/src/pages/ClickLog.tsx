@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -108,19 +109,11 @@ function ClickLogView({
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
-  const [widths, setWidths] = useState<Record<string, number>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("log.widths.clicks.v1") ?? "{}") as Record<string, number>;
-    } catch {
-      return {};
-    }
-  });
+  const [widths, setWidths] = useState<Record<string, number>>(() =>
+    readStorageJson<Record<string, number>>("log.widths.clicks.v1", {}),
+  );
   useEffect(() => {
-    try {
-      localStorage.setItem("log.widths.clicks.v1", JSON.stringify(widths));
-    } catch {
-      /* storage may be unavailable */
-    }
+    writeStorageJson("log.widths.clicks.v1", widths);
   }, [widths]);
 
   const query = useQuery({

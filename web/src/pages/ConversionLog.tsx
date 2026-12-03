@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -112,19 +113,11 @@ function ConversionLogView({
   const { filters, dateRange, pageSize, page, cursor, since, until } = log;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
-  const [widths, setWidths] = useState<Record<string, number>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem("log.widths.conversions.v1") ?? "{}") as Record<string, number>;
-    } catch {
-      return {};
-    }
-  });
+  const [widths, setWidths] = useState<Record<string, number>>(() =>
+    readStorageJson<Record<string, number>>("log.widths.conversions.v1", {}),
+  );
   useEffect(() => {
-    try {
-      localStorage.setItem("log.widths.conversions.v1", JSON.stringify(widths));
-    } catch {
-      /* storage may be unavailable */
-    }
+    writeStorageJson("log.widths.conversions.v1", widths);
   }, [widths]);
   const { contextSnapshotIso } = log;
 
