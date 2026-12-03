@@ -30,6 +30,7 @@ import {
   presetRange,
   RANGES,
   type Bucket,
+  type ConversionTimeBasis,
   type Dim,
   type TimeSeriesPoint,
 } from "../lib/report";
@@ -133,6 +134,7 @@ export default function Trends() {
   const filters = queryState.filters;
   // #498：非时间分组维度（缺失/非法键回落全局时序）。
   const groupDim: Dim | null = queryState.dim ?? null;
+  const timeBasis: ConversionTimeBasis = queryState.timeBasis ?? "conversion";
   const dateValue: DateRangeValue = useMemo(() => {
     const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
     if (custom) return { kind: "custom", range: custom };
@@ -166,7 +168,7 @@ export default function Trends() {
   // #141/E12/E13：筛选键序不影响查询语义——按名排序后再序列化；等价键序 URL（back/forward/规范化）
   // 不构成新签名、第 2 页保持；真实日期/粒度/筛选值变化仍生成新签名并回首页。
   const stableFilters = Object.fromEntries(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)));
-  const querySignature = `${segmentKey}|${since}|${until}|${groupDim ?? ""}|${JSON.stringify(stableFilters)}`;
+  const querySignature = `${segmentKey}|${since}|${until}|${groupDim ?? ""}|${timeBasis}|${JSON.stringify(stableFilters)}`;
   // #141/C01：切换实际查询时在渲染期清掉旧页（React 官方「state 随 props/签名调整」模式，非 effect → 无
   // set-state-in-effect）；等价 URL/规范化不改变签名则保持当前页，同一查询仍可合法翻页；返回旧签名时
   // 不再复活旧第 2 页。
@@ -201,6 +203,7 @@ export default function Trends() {
       segmentKey: nextSegment,
       filters: nextFilters,
       dim: patch.dim !== undefined ? patch.dim : queryState.dim,
+      timeBasis: patch.timeBasis !== undefined ? patch.timeBasis : timeBasis,
     });
     applyDateParams(next, patch.dateValue ?? dateValue);
     setParams(next);
@@ -209,10 +212,10 @@ export default function Trends() {
   // 规范化非法/缺失的自有键（对齐 Dashboard 的 canonical 化语义）。
   useEffect(() => {
     if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
-    const canonical = trendsQueryParams(params, { segmentKey, filters, dim: queryState.dim });
+    const canonical = trendsQueryParams(params, { segmentKey, filters, dim: queryState.dim, timeBasis });
     applyDateParams(canonical, dateValue);
     if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true });
-  }, [params, segmentKey, filters, queryState.dim, dateValue, setParams]);
+  }, [params, segmentKey, filters, queryState.dim, timeBasis, dateValue, setParams]);
 
   type TrendsReport =
     | ({ kind: "plain" } & Awaited<ReturnType<typeof fetchTimeSeriesReportPage>>)
@@ -227,7 +230,9 @@ export default function Trends() {
   } = useQuery<TrendsReport>({
     // 语义键保持既有字面量（trends-toolbar-layout 静态哨兵），#498 维度分组把 groupDim 并入有效键，
     // 维度切换才会换缓存/重取（相同分组维度不重复请求）。
-    queryKey: ["trends", conf.bucket, since, until, filters].concat(groupDim ? [groupDim] : []),
+    queryKey: ["trends", conf.bucket, since, until, filters]
+      .concat(groupDim ? [groupDim] : [])
+      .concat(timeBasis === "click" ? [timeBasis] : []),
     queryFn: async ({ signal }) =>
       groupDim
         ? {
@@ -236,6 +241,7 @@ export default function Trends() {
               metrics: true,
               untilIso: until,
               filters,
+              timeBasis,
               limit: GROUP_LIMIT,
               signal,
             })),
@@ -246,6 +252,7 @@ export default function Trends() {
               metrics: true,
               untilIso: until,
               filters,
+              timeBasis,
               signal,
             })),
           },
@@ -482,6 +489,26 @@ export default function Trends() {
             ))}
           </div>
         )}
+        <div className="tc-seg" role="group" aria-label="Time basis" data-testid="trends-time-basis">
+          {(
+            [
+              { key: "conversion", label: "Conversion time" },
+              { key: "click", label: "Click time" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={timeBasis === opt.key}
+              onClick={() => {
+                updateQuery({ timeBasis: opt.key });
+                changePage(0);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {filtersOpen && (
@@ -503,6 +530,11 @@ export default function Trends() {
       {!conversionsAvailable && (
         <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
           {CONVERSION_METRICS_NOTICE}
+        </p>
+      )}
+      {(report?.currencies?.length ?? 0) > 1 && (
+        <p role="status" data-testid="trends-currency-mixed" className="mt-2 text-xs text-[var(--tc-muted)]">
+          多币种混算：{report!.currencies!.join(" / ")}（未换汇，金额按原币相加）
         </p>
       )}
       <div className="mt-[18px]">

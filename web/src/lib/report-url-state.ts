@@ -28,7 +28,8 @@ export function appendReportFilterParams(target: URLSearchParams, filters: Repor
 
 function removeOwnedKeys(target: URLSearchParams): void {
   const keys = [...target.keys()].filter(
-    (key) => key === "segment" || key === "dims" || key === "dim" || key.startsWith(FILTER_KEY_PREFIX),
+    (key) =>
+      key === "segment" || key === "dims" || key === "dim" || key === "time_basis" || key.startsWith(FILTER_KEY_PREFIX),
   );
   for (const key of keys) target.delete(key);
 }
@@ -39,6 +40,7 @@ export interface TrendsUrlState {
   filters: ReportFilters;
   /** #498：非时间分组维度（undefined/缺省 = 全局时间序列）。 */
   dim?: Dim | null;
+  timeBasis?: "conversion" | "click";
 }
 
 export const TRENDS_SEGMENT_KEYS = ["months", "weekdays", "days", "hours"] as const;
@@ -46,10 +48,12 @@ export const TRENDS_SEGMENT_KEYS = ["months", "weekdays", "days", "hours"] as co
 export function parseTrendsQuery(params: URLSearchParams): TrendsUrlState {
   const segment = params.get("segment") as (typeof TRENDS_SEGMENT_KEYS)[number] | null;
   const rawDim = params.get("dim") as Dim | null;
+  const rawTimeBasis = params.get("time_basis");
   return {
     segmentKey: segment && TRENDS_SEGMENT_KEYS.includes(segment) ? segment : "days",
     filters: reportFiltersFromParams(params),
     dim: rawDim && DIMS.includes(rawDim) ? rawDim : undefined,
+    timeBasis: rawTimeBasis === "click" || rawTimeBasis === "conversion" ? rawTimeBasis : undefined,
   };
 }
 
@@ -59,6 +63,7 @@ export function trendsQueryParams(existing: URLSearchParams, state: TrendsUrlSta
   removeOwnedKeys(next);
   if (state.segmentKey !== "days") next.set("segment", state.segmentKey);
   if (state.dim) next.set("dim", state.dim);
+  if (state.timeBasis === "click") next.set("time_basis", "click");
   appendReportFilterParams(next, state.filters);
   return next;
 }
@@ -67,6 +72,7 @@ export function trendsQueryParams(existing: URLSearchParams, state: TrendsUrlSta
 export interface CreateReportUrlState {
   dims: GroupingDim[];
   filters: ReportFilters;
+  timeBasis?: "conversion" | "click";
 }
 
 export function parseCreateReportQuery(params: URLSearchParams): CreateReportUrlState | null {
@@ -78,7 +84,12 @@ export function parseCreateReportQuery(params: URLSearchParams): CreateReportUrl
     if (dims.length >= 5) break;
   }
   if (dims.length === 0) return null;
-  return { dims, filters: reportFiltersFromParams(params) };
+  const rawTimeBasis = params.get("time_basis");
+  return {
+    dims,
+    filters: reportFiltersFromParams(params),
+    timeBasis: rawTimeBasis === "click" || rawTimeBasis === "conversion" ? rawTimeBasis : undefined,
+  };
 }
 
 /** 只替换 CreateReport 自有键；无 applied 时清空自有键回到空白报表。 */
@@ -90,6 +101,7 @@ export function createReportQueryParams(
   removeOwnedKeys(next);
   if (state && state.dims.length > 0) {
     next.set("dims", state.dims.join(","));
+    if (state.timeBasis === "click") next.set("time_basis", "click");
     appendReportFilterParams(next, state.filters);
   }
   return next;
