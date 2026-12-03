@@ -32,11 +32,32 @@ export interface Coverage {
 
 export type RangeSource = "d1" | "ae" | "d1+ae";
 
+export interface RangeQueryOptions {
+  limit?: number;
+  offset?: number;
+}
+
+function normalizePagination(opts?: RangeQueryOptions): { limit: number; offset: number } {
+  const rawLimit = opts?.limit;
+  const rawOffset = opts?.offset;
+  const limit =
+    typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.min(2000, Math.max(1, Math.trunc(rawLimit))) : 200;
+  const offset = typeof rawOffset === "number" && Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0;
+  return { limit, offset };
+}
+
 /** D1 维度聚合 SQL（列名来自白名单）。 */
-export function d1DimensionQuery(dim: Dim, fromISO: string, toISO: string): { sql: string; params: string[] } | null {
+export function d1DimensionQuery(
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  opts?: RangeQueryOptions,
+): { sql: string; params: string[] } | null {
   const col = DIM_D1_COL[dim];
   // sub_id_N 等 D1 未物化的维度：跳过 D1 历史段（由 AE 段提供），不产生 SQL。
   if (!col) return null;
+  const { limit, offset } = normalizePagination(opts);
+  const offsetClause = offset > 0 ? `\nOFFSET ${offset}` : "";
   const sql = `
 SELECT
   ${col}            AS dim_value,
@@ -47,7 +68,7 @@ WHERE hour_utc >= ?
   AND hour_utc < ?
 GROUP BY ${col}
 ORDER BY clicks DESC
-LIMIT 200`;
+LIMIT ${limit + 1}${offsetClause}`;
   return { sql, params: [fromISO, toISO] };
 }
 
@@ -68,8 +89,14 @@ export function mapAeTotals(rows: ReportRow[], dim: Dim): RangeTotals[] {
   }));
 }
 
-export async function queryD1Totals(db: D1Database, dim: Dim, fromISO: string, toISO: string): Promise<RangeTotals[]> {
-  const q = d1DimensionQuery(dim, fromISO, toISO);
+export async function queryD1Totals(
+  db: D1Database,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  opts?: RangeQueryOptions,
+): Promise<RangeTotals[]> {
+  const q = d1DimensionQuery(dim, fromISO, toISO, opts);
   if (!q) return []; // sub_id_N 等 D1 未物化维度：历史段为空，交由 AE 段。
   const res = await db
     .prepare(q.sql)
@@ -90,8 +117,7 @@ export async function rangeCoverage(db: D1Database, fromISO: string, toISO: stri
   return { hours, rolled, complete: rolled >= hours };
 }
 
-/** 按维度键合并两段（D1 历史 + AE 今天），求和后按 clicks 降序、截 200。 */
-export function mergeTotals(a: RangeTotals[], b: RangeTotals[]): RangeTotals[] {
+function mergeAllTotals(a: RangeTotals[], b: RangeTotals[]): RangeTotals[] {
   const m = new Map<string, RangeTotals>();
   for (const r of [...a, ...b]) {
     const cur = m.get(r.value);
@@ -102,7 +128,13 @@ export function mergeTotals(a: RangeTotals[], b: RangeTotals[]): RangeTotals[] {
       m.set(r.value, { ...r });
     }
   }
-  return [...m.values()].sort((x, y) => y.clicks - x.clicks).slice(0, 200);
+  return [...m.values()].sort((x, y) => y.clicks - x.clicks);
+}
+
+/** 按维度键合并两段（D1 历史 + AE 今天），求和后按 clicks 降序、按分页窗口截取。 */
+export function mergeTotals(a: RangeTotals[], b: RangeTotals[], opts?: RangeQueryOptions): RangeTotals[] {
+  const { limit, offset } = normalizePagination(opts);
+  return mergeAllTotals(a, b).slice(offset, offset + limit);
 }
 
 /**
@@ -116,11 +148,13 @@ export async function dimensionRange(
   toISO: string,
   nowMs = Date.now(),
   reportTimezone = "Asia/Shanghai",
-): Promise<{ rows: RangeTotals[]; source: RangeSource; coverage: Coverage }> {
+  opts?: RangeQueryOptions,
+): Promise<{ rows: RangeTotals[]; source: RangeSource; coverage: Coverage; hasMore: boolean }> {
   const from = Date.parse(fromISO);
   const to = Date.parse(toISO);
   if (!DIMS.includes(dim)) throw new Error(`unsupported dim: ${dim}`);
   if (Number.isNaN(from) || Number.isNaN(to) || to <= from) throw new Error("invalid range");
+  const { limit, offset } = normalizePagination(opts);
 
   // Dimensions not materialized in click_stats_hourly (sub_id_1..10) have no D1 history: read the whole range from
   // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage, never dropped silently.
@@ -132,15 +166,18 @@ export async function dimensionRange(
         ? mapDimensionRows(
             await queryReport<Record<string, unknown>>(
               env.ANALYTICS_SQL,
-              dimensionRangeQuery(dim, aeFrom, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+              dimensionRangeQuery(dim, aeFrom, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
             ),
             dim,
           )
         : [];
+    const mapped = mapAeTotals(rows, dim);
+    const hasMore = mapped.length > limit;
     return {
-      rows: mapAeTotals(rows, dim),
+      rows: hasMore ? mapped.slice(0, limit) : mapped,
       source: "ae",
       coverage: { hours: 0, rolled: 0, complete: from >= retentionStartMs },
+      hasMore,
     };
   }
 
@@ -149,8 +186,14 @@ export async function dimensionRange(
 
   // 完全在今天之前：D1 only（永久历史）
   if (to <= dayStartMs) {
-    const rows = await queryD1Totals(env.DB, dim, fromISO, toISO);
-    return { rows, source: "d1", coverage: await rangeCoverage(env.DB, fromISO, toISO) };
+    const fetched = await queryD1Totals(env.DB, dim, fromISO, toISO, { limit, offset });
+    const hasMore = fetched.length > limit;
+    return {
+      rows: hasMore ? fetched.slice(0, limit) : fetched,
+      source: "d1",
+      coverage: await rangeCoverage(env.DB, fromISO, toISO),
+      hasMore,
+    };
   }
 
   // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
@@ -158,21 +201,38 @@ export async function dimensionRange(
     const rows = mapDimensionRows(
       await queryReport<Record<string, unknown>>(
         env.ANALYTICS_SQL,
-        dimensionRangeQuery(dim, fromISO, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+        dimensionRangeQuery(dim, fromISO, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
       ),
       dim,
     );
-    return { rows: mapAeTotals(rows, dim), source: "ae", coverage: { hours: 0, rolled: 0, complete: true } };
+    const mapped = mapAeTotals(rows, dim);
+    const hasMore = mapped.length > limit;
+    return {
+      rows: hasMore ? mapped.slice(0, limit) : mapped,
+      source: "ae",
+      coverage: { hours: 0, rolled: 0, complete: true },
+      hasMore,
+    };
   }
 
-  // 跨今天：D1 历史段 + AE 今天段
+  // 跨今天：D1 历史段 + AE 今天段；每段多取到 offset + limit + 1（上限 2000）以免尾部交错项被提前截断
+  const fetchLimit = Math.min(2000, offset + limit + 1);
   const [d1, aeRows] = await Promise.all([
-    queryD1Totals(env.DB, dim, fromISO, dayStart),
+    queryD1Totals(env.DB, dim, fromISO, dayStart, { limit: fetchLimit, offset: 0 }),
     queryReport<Record<string, unknown>>(
       env.ANALYTICS_SQL,
-      dimensionRangeQuery(dim, dayStart, toISO, undefined, undefined, clickAeDataset(env.ENVIRONMENT)),
+      dimensionRangeQuery(
+        dim,
+        dayStart,
+        toISO,
+        undefined,
+        { limit: fetchLimit, offset: 0 },
+        clickAeDataset(env.ENVIRONMENT),
+      ),
     ),
   ]);
   const coverage = await rangeCoverage(env.DB, fromISO, dayStart);
-  return { rows: mergeTotals(d1, mapAeTotals(mapDimensionRows(aeRows, dim), dim)), source: "d1+ae", coverage };
+  const merged = mergeAllTotals(d1, mapAeTotals(mapDimensionRows(aeRows, dim), dim));
+  const hasMore = merged.length > offset + limit;
+  return { rows: merged.slice(offset, offset + limit), source: "d1+ae", coverage, hasMore };
 }

@@ -541,3 +541,93 @@ describe("E03 #618 未知查询 502 安全映射", () => {
     await expectSafe502(r, "MARKER_E03_RANGE", "7a8b9c0d1e2f3041-JFK", "/api/report/range");
   });
 });
+
+describe("#662 R2 AE >90-day retention coverage disclosure", () => {
+  it("marks truncated=true and retentionDays=90 when since_iso is >90 days ago, and truncated=false for recent windows", async () => {
+    const now = Date.now();
+    const oldSince = new Date(now - 120 * 86_400_000).toISOString();
+    const recentSince = new Date(now - 7 * 86_400_000).toISOString();
+
+    const makeEnv = () => ({
+      ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) },
+      ...withEdgeCache({}),
+    });
+
+    // 1. GET /api/report?campaign=...
+    const oldCampEnv = makeEnv();
+    const oldCampRes = await adminRequest(
+      `/api/report?campaign=camp-1&since_iso=${encodeURIComponent(oldSince)}`,
+      {},
+      oldCampEnv,
+    );
+    expect(oldCampRes.status).toBe(200);
+    const oldCampBody: any = await oldCampRes.json();
+    expect(oldCampBody.coverage).toMatchObject({
+      retentionDays: 90,
+      truncated: true,
+      requestedSince: oldSince,
+    });
+    expect(Date.parse(oldCampBody.coverage.effectiveSince)).toBeGreaterThan(Date.parse(oldSince));
+    expect(oldCampEnv.ANALYTICS_SQL.query.mock.calls[0][0].params.since).toBe(oldCampBody.coverage.effectiveSince);
+
+    const recentCampRes = await adminRequest(
+      `/api/report?campaign=camp-1&since_iso=${encodeURIComponent(recentSince)}`,
+      {},
+      makeEnv(),
+    );
+    const recentCampBody: any = await recentCampRes.json();
+    expect(recentCampBody.coverage).toEqual({
+      retentionDays: 90,
+      truncated: false,
+      requestedSince: recentSince,
+      effectiveSince: recentSince,
+    });
+
+    // 2. GET /api/report/over (dim mode, time-series mode, group-trend mode)
+    const oldDimRes = await adminRequest(
+      `/api/report/over?dim=offerId&since_iso=${encodeURIComponent(oldSince)}`,
+      {},
+      makeEnv(),
+    );
+    const oldDimBody: any = await oldDimRes.json();
+    expect(oldDimBody.coverage.truncated).toBe(true);
+    expect(oldDimBody.coverage.retentionDays).toBe(90);
+
+    const recentTsRes = await adminRequest(
+      `/api/report/over?bucket=day&since_iso=${encodeURIComponent(recentSince)}`,
+      {},
+      makeEnv(),
+    );
+    const recentTsBody: any = await recentTsRes.json();
+    expect(recentTsBody.coverage.truncated).toBe(false);
+    expect(recentTsBody.coverage.retentionDays).toBe(90);
+
+    const oldGroupTrendRes = await adminRequest(
+      `/api/report/over?bucket=day&dim=offerId&since_iso=${encodeURIComponent(oldSince)}`,
+      {},
+      makeEnv(),
+    );
+    const oldGroupTrendBody: any = await oldGroupTrendRes.json();
+    expect(oldGroupTrendBody.coverage.truncated).toBe(true);
+    expect(oldGroupTrendBody.coverage.retentionDays).toBe(90);
+
+    // 3. GET /api/report/group
+    const oldGroupRes = await adminRequest(
+      `/api/report/group?dims=offerId&since_iso=${encodeURIComponent(oldSince)}`,
+      {},
+      makeEnv(),
+    );
+    const oldGroupBody: any = await oldGroupRes.json();
+    expect(oldGroupBody.coverage.truncated).toBe(true);
+    expect(oldGroupBody.coverage.retentionDays).toBe(90);
+
+    const recentGroupRes = await adminRequest(
+      `/api/report/group?dims=offerId&since_iso=${encodeURIComponent(recentSince)}`,
+      {},
+      makeEnv(),
+    );
+    const recentGroupBody: any = await recentGroupRes.json();
+    expect(recentGroupBody.coverage.truncated).toBe(false);
+    expect(recentGroupBody.coverage.retentionDays).toBe(90);
+  });
+});

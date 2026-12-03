@@ -17,7 +17,7 @@ async function seed(db: any, rows: Array<[string, string, number, number]>) {
       .bind(hour, country, clicks, uniques, hour)
       .run();
     await db
-      .prepare("INSERT INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)")
+      .prepare("INSERT OR IGNORE INTO rollup_runs (hour_utc, rows, ok, updated_at) VALUES (?, 1, 1, ?)")
       .bind(hour, hour)
       .run();
   }
@@ -214,5 +214,205 @@ describe("stats-range", () => {
         NOW,
       ),
     ).rejects.toThrow(/unsupported dim/);
+  });
+
+  it("d1DimensionQuery / mergeTotals 支持 limit/offset 与边界夹紧", () => {
+    const qDefault = d1DimensionQuery("country", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z")!;
+    expect(qDefault.sql).toContain("LIMIT 201");
+    expect(qDefault.sql).not.toContain("OFFSET");
+
+    const qPaged = d1DimensionQuery("country", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z", {
+      limit: 5000,
+      offset: -3,
+    })!;
+    expect(qPaged.sql).toContain("LIMIT 2001");
+    expect(qPaged.sql).not.toContain("OFFSET");
+
+    const qOffset = d1DimensionQuery("country", "2026-11-01T00:00:00.000Z", "2026-11-02T00:00:00.000Z", {
+      limit: 50,
+      offset: 200,
+    })!;
+    expect(qOffset.sql).toContain("LIMIT 51\nOFFSET 200");
+
+    const merged = mergeTotals(
+      [
+        { value: "A", clicks: 10, uniques: 5 },
+        { value: "B", clicks: 6, uniques: 3 },
+        { value: "C", clicks: 4, uniques: 2 },
+      ],
+      [{ value: "C", clicks: 5, uniques: 2 }],
+      { limit: 1, offset: 1 },
+    );
+    // C=9, A=10, B=6 -> offset 1, limit 1 = C
+    expect(merged).toEqual([{ value: "C", clicks: 9, uniques: 4 }]);
+  });
+
+  it("d1+ae 跨天分页尾部合并准确（limit=1, offset=1）且 hasMore 在中间页为 true、末页为 false", async () => {
+    const db = await createTestD1();
+    // D1 rank: #1 US (10), #2 TAIL (6), #3 JP (4)
+    await seed(db, [
+      ["2026-11-03T12:00:00.000Z", "US", 10, 5],
+      ["2026-11-03T13:00:00.000Z", "TAIL", 6, 3],
+      ["2026-11-03T14:00:00.000Z", "JP", 4, 2],
+    ]);
+    // AE rank: #1 DE (12), #2 TAIL (5), #3 FR (2) -> TAIL is #2 in D1 and #2 in AE (outside top-1 in both)
+    // Combined: DE(12), TAIL(11), US(10), JP(4), FR(2)
+    const aeData = [
+      { country: "DE", clicks: 12, uniques: 6 },
+      { country: "TAIL", clicks: 5, uniques: 2 },
+      { country: "FR", clicks: 2, uniques: 1 },
+    ];
+    const q = {
+      query: vi.fn((req: { query: string }) => {
+        const limitMatch = /LIMIT\s+(\d+)/i.exec(req.query);
+        const limit = limitMatch ? Number(limitMatch[1]) : 200;
+        return Promise.resolve({ data: aeData.slice(0, limit) });
+      }),
+    };
+
+    const page2 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-03T12:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 1, offset: 1 },
+    );
+    expect(page2.source).toBe("d1+ae");
+    expect(page2.rows).toEqual([{ value: "TAIL", clicks: 11, uniques: 5 }]);
+    expect(page2.hasMore).toBe(true);
+
+    const lastPage = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-03T12:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 2, offset: 3 },
+    );
+    expect(lastPage.rows).toEqual([
+      { value: "JP", clicks: 4, uniques: 2 },
+      { value: "FR", clicks: 2, uniques: 1 },
+    ]);
+    expect(lastPage.hasMore).toBe(false);
+  });
+
+  it("d1+ae 支持超越 Top 200 分页（limit=200, offset=200）且正确合并尾部项", async () => {
+    const db = await createTestD1();
+    const d1Rows: Array<[string, string, number, number]> = [];
+    for (let i = 0; i < 210; i++) {
+      // D1: top-200 are d1-0..d1-199 (clicks 1000..801), tail item "TAIL-200" is #205 (clicks 500)
+      d1Rows.push(["2026-11-03T12:00:00.000Z", `d1-${i}`, 1000 - i, 1]);
+    }
+    d1Rows.push(["2026-11-03T12:00:00.000Z", "TAIL-200", 500, 2]);
+    await seed(db, d1Rows);
+
+    const aeRows: Array<{ country: string; clicks: number; uniques: number }> = [];
+    for (let i = 0; i < 205; i++) {
+      // AE: top-205 are ae-0..ae-204 (clicks 2000..1796), tail item "TAIL-200" is #206 (clicks 450)
+      aeRows.push({ country: `ae-${i}`, clicks: 2000 - i, uniques: 1 });
+    }
+    aeRows.push({ country: "TAIL-200", clicks: 450, uniques: 2 });
+
+    const q = {
+      query: vi.fn((req: { query: string }) => {
+        const limitMatch = /LIMIT\s+(\d+)/i.exec(req.query);
+        const limit = limitMatch ? Number(limitMatch[1]) : 200;
+        return Promise.resolve({ data: aeRows.slice(0, limit) });
+      }),
+    };
+
+    const page2 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-03T12:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 200, offset: 200 },
+    );
+    expect(page2.source).toBe("d1+ae");
+    expect(page2.hasMore).toBe(true);
+    expect(page2.rows).toHaveLength(200);
+    // TAIL-200 has 500+450=950 clicks, which places it inside offset=200..399 (above d1-51..d1-199)
+    expect(page2.rows.find((r) => r.value === "TAIL-200")).toEqual({
+      value: "TAIL-200",
+      clicks: 950,
+      uniques: 4,
+    });
+  });
+
+  it("纯 D1 与纯 AE 分页正确返回 hasMore", async () => {
+    const db = await createTestD1();
+    await seed(db, [
+      ["2026-11-02T00:00:00.000Z", "US", 10, 5],
+      ["2026-11-02T01:00:00.000Z", "JP", 8, 4],
+      ["2026-11-02T02:00:00.000Z", "DE", 6, 3],
+    ]);
+    const d1Page1 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: { query: vi.fn() } as any },
+      "country",
+      "2026-11-02T00:00:00.000Z",
+      "2026-11-02T03:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 2, offset: 0 },
+    );
+    expect(d1Page1.rows).toEqual([
+      { value: "US", clicks: 10, uniques: 5 },
+      { value: "JP", clicks: 8, uniques: 4 },
+    ]);
+    expect(d1Page1.hasMore).toBe(true);
+
+    const d1Page2 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: { query: vi.fn() } as any },
+      "country",
+      "2026-11-02T00:00:00.000Z",
+      "2026-11-02T03:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 2, offset: 2 },
+    );
+    expect(d1Page2.rows).toEqual([{ value: "DE", clicks: 6, uniques: 3 }]);
+    expect(d1Page2.hasMore).toBe(false);
+
+    const aeData = [
+      { country: "US", clicks: 9, uniques: 4 },
+      { country: "JP", clicks: 5, uniques: 2 },
+    ];
+    const q = {
+      query: vi.fn((req: { query: string }) => {
+        const limitMatch = /LIMIT\s+(\d+)/i.exec(req.query);
+        const offsetMatch = /OFFSET\s+(\d+)/i.exec(req.query);
+        const limit = limitMatch ? Number(limitMatch[1]) : 200;
+        const offset = offsetMatch ? Number(offsetMatch[1]) : 0;
+        return Promise.resolve({ data: aeData.slice(offset, offset + limit) });
+      }),
+    };
+    const aePage1 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-04T00:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 1, offset: 0 },
+    );
+    expect(aePage1.rows).toEqual([{ value: "US", clicks: 9, uniques: 4 }]);
+    expect(aePage1.hasMore).toBe(true);
+
+    const aePage2 = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "country",
+      "2026-11-04T00:00:00.000Z",
+      "2026-11-04T06:00:00.000Z",
+      NOW,
+      "Asia/Shanghai",
+      { limit: 1, offset: 1 },
+    );
+    expect(aePage2.rows).toEqual([{ value: "JP", clicks: 5, uniques: 2 }]);
+    expect(aePage2.hasMore).toBe(false);
   });
 });
