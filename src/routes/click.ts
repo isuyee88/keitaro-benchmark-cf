@@ -1713,8 +1713,8 @@ export async function executeClick(
         bridgeTimeMs: workerMsDirect,
       });
     }
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     await appendUniquenessCookie();
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
     const outboundParams = campaignOutboundParams(
       campaignCfg,
@@ -1808,8 +1808,8 @@ export async function executeClick(
         bridgeTimeMs: workerMsAction,
       });
     }
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     await appendUniquenessCookie();
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
     reportDecision({
       campaignId: payload.campaignId,
@@ -2028,8 +2028,8 @@ export async function executeClick(
   // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
   // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
   const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-  c.header("Set-Cookie", cookieVal, { append: true });
   await appendUniquenessCookie();
+  c.header("Set-Cookie", cookieVal, { append: true });
 
   // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
   if (landingHtml) {
