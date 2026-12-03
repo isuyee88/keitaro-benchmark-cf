@@ -27,6 +27,7 @@ export default function DimensionValue({ kind, value }: { kind: string; value: s
                 className="tc-dimension-flag"
                 width="20"
                 height="15"
+                loading="lazy"
                 decoding="async"
                 onError={() => setFailedFlag(icon.key)}
               />
