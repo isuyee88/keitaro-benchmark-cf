@@ -12,6 +12,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { queryAll } from "../infra/db";
 import { redactOutboundPostbackUrl } from "../lib/outbound-url";
 
 export const adminNotifications = new Hono<{ Bindings: Env }>();
@@ -49,11 +50,12 @@ function parseLimit(raw: string | null): number {
 }
 
 async function readRollupFailures(db: D1Database, limit: number): Promise<AdminNotification[]> {
-  const rows = await db
-    .prepare("SELECT hour_utc, error, updated_at FROM rollup_runs WHERE ok = 0 ORDER BY updated_at DESC LIMIT ?")
-    .bind(limit)
-    .all<{ hour_utc: string; error: string | null; updated_at: string }>();
-  return rows.results.map((row) => ({
+  const rows = await queryAll<{ hour_utc: string; error: string | null; updated_at: string }>(
+    db,
+    "SELECT hour_utc, error, updated_at FROM rollup_runs WHERE ok = 0 ORDER BY updated_at DESC LIMIT ?",
+    [limit],
+  );
+  return rows.map((row) => ({
     id: `rollup:${row.hour_utc}`,
     kind: "rollup" as const,
     severity: "error" as const,
@@ -64,26 +66,25 @@ async function readRollupFailures(db: D1Database, limit: number): Promise<AdminN
 }
 
 async function readPostbackFailures(db: D1Database, limit: number): Promise<AdminNotification[]> {
-  const rows = await db
-    .prepare(
-      `SELECT id, created_at, entity_type, entity_id, method, url, error, status
+  const rows = await queryAll<{
+    id: number;
+    created_at: string;
+    entity_type: string | null;
+    entity_id: string | null;
+    method: string | null;
+    url: string;
+    error: string | null;
+    status: number | null;
+  }>(
+    db,
+    `SELECT id, created_at, entity_type, entity_id, method, url, error, status
          FROM admin_logs
         WHERE category = 'postback' AND action = 'outbound_fetch'
           AND ((error IS NOT NULL AND error != '') OR (status IS NOT NULL AND status >= 400))
         ORDER BY id DESC LIMIT ?`,
-    )
-    .bind(limit)
-    .all<{
-      id: number;
-      created_at: string;
-      entity_type: string | null;
-      entity_id: string | null;
-      method: string | null;
-      url: string;
-      error: string | null;
-      status: number | null;
-    }>();
-  return rows.results.map((row) => {
+    [limit],
+  );
+  return rows.map((row) => {
     const parts: string[] = [];
     if (row.method) parts.push(row.method);
     parts.push(redactOutboundPostbackUrl(row.url));
@@ -101,16 +102,20 @@ async function readPostbackFailures(db: D1Database, limit: number): Promise<Admi
 }
 
 async function readDomainFailures(db: D1Database, limit: number): Promise<AdminNotification[]> {
-  const rows = await db
-    .prepare(
-      `SELECT id, hostname, last_checked_at, error_note
+  const rows = await queryAll<{
+    id: number | string;
+    hostname: string;
+    last_checked_at: string;
+    error_note: string | null;
+  }>(
+    db,
+    `SELECT id, hostname, last_checked_at, error_note
          FROM domains
         WHERE archived_at IS NULL AND check_status = 'fail' AND last_checked_at IS NOT NULL
         ORDER BY last_checked_at DESC LIMIT ?`,
-    )
-    .bind(limit)
-    .all<{ id: number | string; hostname: string; last_checked_at: string; error_note: string | null }>();
-  return rows.results.map((row) => {
+    [limit],
+  );
+  return rows.map((row) => {
     // 错误摘要可能较长（≤500），截断到可读长度；主机名是主事实，摘要仅作补充。
     const summary = row.error_note?.trim() ? `：${row.error_note.trim().slice(0, 120)}` : "";
     return {

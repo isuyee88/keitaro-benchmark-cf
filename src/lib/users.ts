@@ -4,6 +4,7 @@
 // 存储格式 `pbkdf2$<iterations>$<saltB64>$<hashB64>`。权限为 { object: ["read","write"] }。
 // 向后兼容：没有活跃 administrator 时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryOne } from "../infra/db";
 
 export const ROLES = ["member", "administrator"] as const;
 export type Role = (typeof ROLES)[number];
@@ -123,25 +124,24 @@ export function userPublic(row: UserRow): {
 }
 
 export async function findUserByUsername(db: D1Database, username: string): Promise<UserRow | null> {
-  const row = await db
-    .prepare(
-      "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ? AND archived_at IS NULL",
-    )
-    .bind(username)
-    .first<UserRow>();
-  return row ?? null;
+  return queryOne<UserRow>(
+    db,
+    "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ? AND archived_at IS NULL",
+    [username],
+  );
 }
 
 export async function countUsers(db: D1Database): Promise<number> {
-  const row = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL").first<{ n: number }>();
+  const row = await queryOne<{ n: number }>(db, "SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL");
   return Number(row?.n ?? 0);
 }
 
 /** 活跃管理员数：决定是否保留 env 单管理员回退（member 测试账号不得挡住 bootstrap）。 */
 export async function countAdministrators(db: D1Database): Promise<number> {
-  const row = await db
-    .prepare("SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL AND role = 'administrator'")
-    .first<{ n: number }>();
+  const row = await queryOne<{ n: number }>(
+    db,
+    "SELECT COUNT(*) AS n FROM users WHERE archived_at IS NULL AND role = 'administrator'",
+  );
   return Number(row?.n ?? 0);
 }
 
