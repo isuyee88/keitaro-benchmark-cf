@@ -89,16 +89,36 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", async (t) => {
   const wrongPath = await fetch(`${BASE}/`, { method: "POST", body: payload });
   assert.equal(wrongPath.status, 404);
 
-  // 5) 队列里只有那 1 条合法事件，且字段被正确提取
+  // 5) /local 令牌校验：无/错令牌拒绝 401，合法 x-local-token 写入 local_check
+  const localBad = await fetch(`${BASE}/local`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-local-token": "wrong" },
+    body: JSON.stringify({ stage: "verify", ok: false, error: "ts error" }),
+  });
+  assert.equal(localBad.status, 401);
+
+  const localOk = await fetch(`${BASE}/local`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-local-token": SECRET },
+    body: JSON.stringify({ stage: "tests", branch: "feat/x", ok: false, error: "1 failed" }),
+  });
+  assert.equal(localOk.status, 202);
+
+  // 6) 队列里只有那 2 条合法事件（github + local），且字段被正确提取
   assert.ok(existsSync(out), "队列文件应已创建");
   const lines = readFileSync(out, "utf8").trim().split("\n").filter(Boolean);
-  assert.equal(lines.length, 1);
+  assert.equal(lines.length, 2);
   const rec = JSON.parse(lines[0]);
   assert.equal(rec.event, "workflow_run");
   assert.equal(rec.pr, 42);
   assert.equal(rec.sha, "abc123");
   assert.equal(rec.conclusion, "success");
   assert.equal(rec.workflow, "ci");
+  const localRec = JSON.parse(lines[1]);
+  assert.equal(localRec.event, "local_check");
+  assert.equal(localRec.stage, "tests");
+  assert.equal(localRec.ok, false);
+  assert.equal(localRec.error, "1 failed");
 });
 
 test("webhook receiver: 缺少密钥时拒绝启动", async () => {
