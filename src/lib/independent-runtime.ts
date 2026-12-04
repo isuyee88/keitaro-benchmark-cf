@@ -16,7 +16,7 @@ import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
-import { hotPathSession } from "./hot-path-session";
+import { hotPathSession, prepareStmt, queryOne } from "../infra/db";
 import { emitOutboundSubId, type DeferTask } from "./outbound-subid";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
@@ -92,9 +92,9 @@ export type RuntimeOfferVersion = Pick<
  */
 async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise<CurrentFlow | null> {
   return storageRead(() =>
-    primary(db)
-      .prepare(
-        `SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
+    queryOne<CurrentFlow>(
+      primary(db),
+      `SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
           c.parameters,c.use_title_as_keyword
     FROM flows f
     JOIN campaigns c ON c.id=?
@@ -105,9 +105,8 @@ async function currentFlow(db: D1Database, version: FlowRuntimeVersion): Promise
       WHEN f.state='active' AND cf.state='active' THEN 'active' ELSE 'inactive' END)='active'
     AND (cf.flow_id IS NOT NULL OR (f.campaign_id=c.id
       AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id=f.id)))`,
-      )
-      .bind(version.campaignId, version.flowId)
-      .first<CurrentFlow>(),
+      [version.campaignId, version.flowId],
+    ),
   );
 }
 
@@ -118,12 +117,7 @@ async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: reado
     kind === "landing"
       ? `SELECT id FROM landings WHERE id IN (${marks}) AND archived_at IS NULL AND state='active' AND type='local'`
       : `SELECT id FROM offers WHERE id IN (${marks}) AND archived_at IS NULL AND status='active'`;
-  const result = await storageRead(() =>
-    primary(db)
-      .prepare(sql)
-      .bind(...ids)
-      .all<{ id: number | string }>(),
-  );
+  const result = await storageRead(() => prepareStmt(primary(db), sql, ids).all<{ id: number | string }>());
   if (!result.success || !Array.isArray(result.results))
     throw new RuntimeStorageError("Runtime eligibility unavailable");
   return new Set(result.results.map((row) => String(row.id)));

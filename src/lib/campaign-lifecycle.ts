@@ -159,10 +159,9 @@ export async function prepareCampaignActivation(
     const table = ref.type === "offer" ? "offers" : ref.type === "landing" ? "landings" : "campaigns";
     const state = ref.type === "offer" ? "status" : "state";
     if (
-      !(await db
-        .prepare(`SELECT id FROM ${table} WHERE id=? AND ${state}='active' AND archived_at IS NULL`)
-        .bind(ref.id)
-        .first())
+      !(await queryOne(db, `SELECT id FROM ${table} WHERE id=? AND ${state}='active' AND archived_at IS NULL`, [
+        ref.id,
+      ]))
     )
       return { error: `${ref.type} ${ref.id} target is missing, inactive or archived` };
   }

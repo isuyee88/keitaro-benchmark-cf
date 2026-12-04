@@ -27,6 +27,7 @@ import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { safeEqual } from "../lib/auth";
 import { globalKeyMode, resolveNetworkByPostbackKey, sha256Hex } from "../lib/network-postback-key";
+import { queryOne } from "../infra/db";
 
 const ct3 = createCt3();
 
@@ -365,9 +366,9 @@ postback.on(["GET", "POST"], "/", async (c) => {
     let owner: { network_id: string | number | null } | null;
     try {
       owner = ownerOfferId
-        ? await env.DB.prepare("SELECT network_id FROM offers WHERE id = ?")
-            .bind(ownerOfferId)
-            .first<{ network_id: string | number | null }>()
+        ? await queryOne<{ network_id: string | number | null }>(env.DB, "SELECT network_id FROM offers WHERE id = ?", [
+            ownerOfferId,
+          ])
         : null;
     } catch {
       return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
@@ -408,22 +409,20 @@ postback.on(["GET", "POST"], "/", async (c) => {
   try {
     const [campaignResult, sourceResult, offerResult] = await Promise.all([
       rec.campaignId
-        ? env.DB.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?")
-            .bind(rec.campaignId)
-            .first<CampaignEntity>()
+        ? queryOne<CampaignEntity>(env.DB, "SELECT id, s2s_postbacks FROM campaigns WHERE id = ?", [rec.campaignId])
         : Promise.resolve(null),
       rec.sourceId ? loadSourcePostback(env.DB, rec.sourceId) : Promise.resolve(null),
       rec.offerId
-        ? env.DB.prepare(
+        ? queryOne<{
+            payout: number | null;
+            currency: string | null;
+            payout_type: string | null;
+            payout_auto: number | null;
+          }>(
+            env.DB,
             "SELECT payout, currency, payout_type, payout_auto FROM offers WHERE id = ? AND archived_at IS NULL",
+            [rec.offerId],
           )
-            .bind(rec.offerId)
-            .first<{
-              payout: number | null;
-              currency: string | null;
-              payout_type: string | null;
-              payout_auto: number | null;
-            }>()
         : Promise.resolve(null),
     ]);
     campaign = campaignResult;

@@ -1,5 +1,5 @@
 import type { VisitorPairedRow } from "./visitor-binding";
-import { hotPathSession } from "./hot-path-session";
+import { executeBatch, hotPathSession, prepareStmt } from "../infra/db";
 
 /** Filter original complete tuples from current metadata without fetching content or changing affinity targets. */
 export async function loadEligiblePairedRows(
@@ -9,17 +9,17 @@ export async function loadEligiblePairedRows(
   const db = typeof database.withSession === "function" ? hotPathSession(database) : database;
   const landingIds = [...new Set(rows.map((row) => row.landingId).filter(Boolean))];
   const offerIds = [...new Set(rows.map((row) => row.offerId).filter(Boolean))];
-  const results = await db.batch<{ id: string | number }>([
-    db
-      .prepare(
-        "SELECT id FROM landings WHERE id IN (SELECT value FROM json_each(?)) AND state='active' AND archived_at IS NULL",
-      )
-      .bind(JSON.stringify(landingIds)),
-    db
-      .prepare(
-        "SELECT id FROM offers WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND archived_at IS NULL",
-      )
-      .bind(JSON.stringify(offerIds)),
+  const results = await executeBatch<{ id: string | number }>(db, [
+    prepareStmt(
+      db,
+      "SELECT id FROM landings WHERE id IN (SELECT value FROM json_each(?)) AND state='active' AND archived_at IS NULL",
+      [JSON.stringify(landingIds)],
+    ),
+    prepareStmt(
+      db,
+      "SELECT id FROM offers WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND archived_at IS NULL",
+      [JSON.stringify(offerIds)],
+    ),
   ]);
   if (
     !Array.isArray(results) ||
