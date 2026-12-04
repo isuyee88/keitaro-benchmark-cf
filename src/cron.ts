@@ -77,37 +77,62 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  try {
-    const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
-    if (monitoring.attempted > 0) {
-      console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }));
+  const hasRealDb = Boolean(env.DB && typeof (env.DB as { prepare?: unknown }).prepare === "function");
+  const fiveMinuteSlot = !hasRealDb || new Date(nowMs).getUTCMinutes() % 5 === 0;
+
+  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM monitoring_tasks WHERE state = 'active' LIMIT 1")) {
+    try {
+      const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
+      if (monitoring.attempted > 0) {
+        console.log(
+          JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }),
+        );
+      }
+    } catch {
+      console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
     }
-  } catch {
-    console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
   }
 
-  try {
-    const publication = await drainFlowRuntimePublications(env);
-    if (publication.attempted > 0) {
-      console.log(JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, ...publication }));
+  if (
+    (await queueHasLiveWork(
+      env.DB,
+      "SELECT 1 FROM flow_runtime_mutations WHERE publication_state = 'pending' LIMIT 1",
+    )) ||
+    (await queueHasLiveWork(
+      env.DB,
+      "SELECT 1 FROM flow_campaign_publications WHERE generation <> published_generation LIMIT 1",
+    ))
+  ) {
+    try {
+      const publication = await drainFlowRuntimePublications(env);
+      if (publication.attempted > 0) {
+        console.log(JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, ...publication }));
+      }
+    } catch {
+      console.log(
+        JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
+      );
     }
-  } catch {
-    console.log(
-      JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
-    );
   }
 
-  try {
-    const repair = await repairRuntimeSnapshots(env, { limit: 10 });
-    if (repair.failed > 0) {
-      console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
-    } else if (repair.repaired > 0) {
-      console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+  // #682 E2：低优先级巡检任务降频至每 5 分钟（若存在未完成的 repair pending 也可在整 5 分槽收敛）。
+  if (fiveMinuteSlot) {
+    try {
+      const repair = await repairRuntimeSnapshots(env, { limit: 10 });
+      if (repair.failed > 0) {
+        console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+      } else if (repair.repaired > 0) {
+        console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+      }
+    } catch {
+      console.warn(
+        JSON.stringify({
+          event: "runtime-snapshot-repair",
+          cron: controller.cron,
+          error: "snapshot-repair-unavailable",
+        }),
+      );
     }
-  } catch {
-    console.warn(
-      JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, error: "snapshot-repair-unavailable" }),
-    );
   }
 
   // A2（task-13）每日完整性对账：UTC 04:17 跑一次，只读查询（conversions/outbox/AE vs rollup），
@@ -164,17 +189,20 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  try {
-    const ipdb = await runIpDbUpdatesDue(env, nowMs);
-    if (ipdb?.length) console.log(JSON.stringify({ event: "ipdb-update", cron: controller.cron, results: ipdb }));
-  } catch (e) {
-    console.log(
-      JSON.stringify({
-        event: "ipdb-update",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
+  // #682 E2：IP 库更新检查降频至每 5 分钟（源更新频率为天/周级，无需每分钟轮询 D1）。
+  if (fiveMinuteSlot) {
+    try {
+      const ipdb = await runIpDbUpdatesDue(env, nowMs);
+      if (ipdb?.length) console.log(JSON.stringify({ event: "ipdb-update", cron: controller.cron, results: ipdb }));
+    } catch (e) {
+      console.log(
+        JSON.stringify({
+          event: "ipdb-update",
+          cron: controller.cron,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
   }
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
