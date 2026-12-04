@@ -168,3 +168,17 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
   后续批次将按「四分支响应/AE 记录构造统一」逐步拆，每批以 302 全链路 + `httpStatus`/`cfg-src`/`cap-src` 分布为门禁。
 - 验证：双 tsc 0；eslint 0 error；prettier clean；click 相关 6 文件 **199 passed**；新增 7 passed。
 - 开放 issue：**33**（未变）。
+
+## 2026-12-04 Round 17 —— 用户三项裁决，第①项已交付
+用户裁决：① `tiered-cache.ts` **接入**；② 发布门禁测试**接进 CI**；③ 按审计建议顺序实施。
+
+- **PR #788 MERGED（②完成）**：把 **590 项发布门禁自测（13 文件）**接进 CI 并设为**阻塞门禁**。
+  - `package.json` 新增 `test:ops`；`ci.yml` 新增 `ops-gate` job，并入 `ci-summary` 的 needs、
+    摘要表、阻塞判定循环；`module-deliver.mjs` 的 BLOCKING 同步加 `ops`。
+  - 验证：本地 `npm run test:ops` 590/590；PR 上 CI 检查数 9 → **10**，`ops-gate` 执行通过后合并。
+- **第三次自我纠正（重要）**：我上一轮称「`do-lifecycle.mjs:31-42` 内部自带测试清单，发布时执行」——
+  **错**。那是 `BOOTSTRAP_PATHS`（发布关键路径的**哈希完整性校验集**），不执行测试。
+  真实情况：这些门禁自测**此前从未被任何 runner 执行**，正是用户裁决②要修的安全缺口。
+- 开放 issue：**33**（未变）。
+- **下一批**：② `tiered-cache.ts` 接入（把它真正接进 `live-config-cache` 的 L0/回填路径，兑现 #753 的 99.5% 命中目标）
+  → ③ `src/infra/db/` 门面 + 逐文件迁移 427 处 `.prepare` → ④ `src/infra/cache/` 收敛 146 处直连 KV。
