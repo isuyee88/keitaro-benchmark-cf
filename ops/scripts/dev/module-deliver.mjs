@@ -251,10 +251,32 @@ function ci() {
   }
 }
 
-/** 6) 合并（仅在无阻塞失败时）。 */
+/** 6) 合并（仅在无阻塞失败时；若分支落后 main 则先 update-branch 保证 head tree 与 main 一致）。 */
 function merge() {
   const prNum = arg("pr");
   if (!prNum) throw new Error("merge 需要 --pr");
+  const stateOut = run(
+    "gh",
+    [
+      "pr",
+      "view",
+      prNum,
+      "--repo",
+      "isuyee88/keitaro-benchmark-cf",
+      "--json",
+      "mergeStateStatus",
+      "--jq",
+      ".mergeStateStatus",
+    ],
+    REPO,
+    { allowFail: true, quiet: true },
+  );
+  if (stateOut.code === 0 && stateOut.out.trim() === "BEHIND") {
+    console.log(`[merge] PR #${prNum} behind main, updating branch before merge...`);
+    run("gh", ["pr", "update-branch", prNum, "--repo", "isuyee88/keitaro-benchmark-cf"], REPO, {
+      allowFail: true,
+    });
+  }
   run(
     "gh",
     ["pr", "merge", prNum, "--repo", "isuyee88/keitaro-benchmark-cf", "--merge", "--delete-branch=false"],

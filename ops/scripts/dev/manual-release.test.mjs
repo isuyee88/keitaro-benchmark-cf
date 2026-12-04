@@ -128,16 +128,28 @@ test("bypass release still requires a merged PR, matching tree and artifact hash
   const wrongTree = fixture();
   const wrongTreeApi = wrongTree.options.api;
   wrongTree.options.api = (path) =>
-    path.endsWith(`/git/commits/${head}`) ? { sha: head, tree: { sha: sha } } : wrongTreeApi(path);
+    path.endsWith(`/git/commits/${sha}`) ? { sha, tree: { sha: head } } : wrongTreeApi(path);
   await assert.rejects(
     release.manualRelease({
       ...wrongTree.options,
       bypass: true,
-      buildArtifact: () => assert.fail("built with a mismatched PR tree"),
+      buildArtifact: () => assert.fail("built with a mismatched main merge tree"),
     }),
     /tree differs/,
   );
   assert.ok(!wrongTree.calls.some((c) => c[0] === "deploy"));
+
+  const threeWay = fixture();
+  const threeWayApi = threeWay.options.api;
+  threeWay.options.api = (path) =>
+    path.endsWith(`/git/commits/${head}`) ? { sha: head, tree: { sha: "0".repeat(40) } } : threeWayApi(path);
+  await release.manualRelease({
+    ...threeWay.options,
+    bypass: true,
+    buildArtifact: () => "b".repeat(64),
+  });
+  const threeWayDeploy = threeWay.calls.find((c) => c[0] === "deploy");
+  assert.equal(threeWayDeploy?.[1].proof.evidenceMode, "bypass");
 });
 
 test("invalid release identity and failed git reads cannot deploy", async () => {
