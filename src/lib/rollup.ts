@@ -5,6 +5,7 @@
 //   - 重跑同一小时替换完整快照，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
 //   - AE 读取尽量避免：仅汇总任务 + 今天的实时查询走 AE，历史读取全部走 D1。
 import type { Env } from "../types";
+import { executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
 import {
   BLOCKED_INDEX_EXCLUSION,
   CLICK_AE_DATASETS,
@@ -124,10 +125,13 @@ export function hourRange(hourISO: string): { from: string; to: string } {
 
 async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
   try {
-    await db
-      .prepare(RUN_SQL)
-      .bind(result.hour, result.rows, result.ok ? 1 : 0, result.error ?? null, new Date().toISOString())
-      .run();
+    await executeSql(db, RUN_SQL, [
+      result.hour,
+      result.rows,
+      result.ok ? 1 : 0,
+      result.error ?? null,
+      new Date().toISOString(),
+    ]);
   } catch {
     /* 观测表写失败不掩盖主任务结果 */
   }
@@ -182,11 +186,12 @@ export async function rollupHour(
     // rolls back the deletion and every replacement row. Never split this commit.
     // Each row statement has 14 bindings (< D1's 100); the entire batch is subject
     // to D1's 30-second timeout, which must fail the whole hour rather than publish part.
-    const insert = env.DB.prepare(INSERT_SQL);
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM click_stats_hourly WHERE hour_utc = ?").bind(hourISO),
-      ...rows.map((r) => insert.bind(hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now)),
-      env.DB.prepare(RUN_SQL).bind(hourISO, rows.length, 1, null, now),
+    await executeBatch(env.DB, [
+      prepareStmt(env.DB, "DELETE FROM click_stats_hourly WHERE hour_utc = ?", [hourISO]),
+      ...rows.map((r) =>
+        prepareStmt(env.DB, INSERT_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now]),
+      ),
+      prepareStmt(env.DB, RUN_SQL, [hourISO, rows.length, 1, null, now]),
     ]);
     const result: RollupResult = { hour: hourISO, rows: rows.length, ok: true };
     return result;
@@ -237,11 +242,8 @@ export async function failedRollupHours(
   sql += " ORDER BY hour_utc DESC LIMIT ?";
   bindings.push(limit);
 
-  const res = await db
-    .prepare(sql)
-    .bind(...bindings)
-    .all<{ hour_utc?: unknown }>();
-  return (res?.results ?? [])
+  const rows = await queryAll<{ hour_utc?: unknown }>(db, sql, bindings);
+  return rows
     .map((r) => (typeof r?.hour_utc === "string" ? r.hour_utc : ""))
     .filter((h) => isHourISO(h))
     .sort();

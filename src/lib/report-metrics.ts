@@ -3,6 +3,7 @@
 // 维度白名单只覆盖 D1 真实拥有的 5 个归因列；其余维度没有转化数据，不伪造 0 之外的映射。
 // #346：revenue/payout 允许负值（rejected 扣回对冲，Keitaro 口径）——SUM 天然支持扣减，
 // 各查询的 COALESCE(SUM(...), 0) 对负值行同样成立，无「非负」假设。
+import { queryAll } from "../infra/db";
 import {
   conversionMetricConditions,
   type Bucket,
@@ -167,11 +168,8 @@ export async function queryConversionDimension(
 ): Promise<ConversionMetricRow[]> {
   const q = conversionDimensionQuery(dim, sinceISO, untilISO, campaignId, types, timeBasis);
   if (!q) return [];
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map((r) => ({
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return rows.map((r) => ({
     value: r.dim_value == null ? "" : String(r.dim_value),
     conversions: Number(r.conversions) || 0,
     sales: Number(r.sales) || 0,
@@ -197,11 +195,8 @@ export async function queryConversionBuckets(
 ): Promise<ConversionBucketRow[]> {
   if (Object.entries(filters ?? {}).some(([dim, value]) => value && !CONVERSION_DIM_COL[dim as Dim])) return [];
   const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types, timeBasis);
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map((r) => ({
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return rows.map((r) => ({
     bucket: r.bucket == null ? "" : String(r.bucket),
     conversions: Number(r.conversions) || 0,
     sales: Number(r.sales) || 0,
@@ -486,11 +481,8 @@ export async function queryConversionCurrencies(
   timeBasis: ConversionTimeBasis = "conversion",
 ): Promise<ConversionCurrencyRow[]> {
   const q = conversionCurrencyQuery(sinceISO, untilISO, campaignId, types, timeBasis);
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map((r) => ({
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return rows.map((r) => ({
     currency: String(r.currency ?? ""),
     conversions: Number(r.conversions) || 0,
     sales: Number(r.sales) || 0,
@@ -512,11 +504,8 @@ export async function queryGroupedConversions(
 ): Promise<GroupedConversionRow[] | null> {
   const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types, timeBasis);
   if (!q) return null;
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map((r) => ({
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return rows.map((r) => ({
     values: dims.map((_, i) => (r[`d${i}`] == null ? "" : String(r[`d${i}`]))),
     conversions: Number(r.conversions) || 0,
     sales: Number(r.sales) || 0,

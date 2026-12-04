@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { executeSql, prepareStmt, queryOne } from "../infra/db";
 import { flowCampaignLinkSql } from "./flow-visibility";
 import { rollupFlowClickHour } from "./flow-click-ledger";
 import { VALID_RECEIPT } from "./flow-click-ledger-store";
@@ -64,24 +65,23 @@ export async function runFlowClickLedger(
   }
   // 游标是调度进度，不是发布覆盖证据（覆盖证据在 flow_click_ledger_hours/snapshots）。
   async function persistCursor(campaignId: string): Promise<void> {
-    await bounded(() => env.DB.prepare(CURSOR_WRITE_SQL).bind(cursorKey, campaignId).run());
+    await bounded(() => executeSql(env.DB, CURSOR_WRITE_SQL, [cursorKey, campaignId]));
   }
   try {
-    const rawCursor = (await bounded(() => env.DB.prepare(CURSOR_READ_SQL).bind(cursorKey).first<{ value: unknown }>()))
-      ?.value;
+    const rawCursor = (await bounded(() => queryOne<{ value: unknown }>(env.DB, CURSOR_READ_SQL, [cursorKey])))?.value;
     const cursor = typeof rawCursor === "string" && /^[1-9][0-9]{0,19}$/.test(rawCursor) ? rawCursor : "0";
     const load = async (after: string): Promise<CampaignBoundary[]> => {
       const result = await bounded(() =>
-        env.DB.prepare(
+        prepareStmt(
+          env.DB,
           `SELECT CAST(c.id AS TEXT) AS campaignId,MIN(f.created_at) AS createdAt
         FROM campaigns c
         JOIN (${flowCampaignLinkSql()}) link ON link.campaign_id=CAST(c.id AS TEXT)
         JOIN flows f ON f.id=link.flow_id
         WHERE c.archived_at IS NULL AND f.archived_at IS NULL AND c.id>?
         GROUP BY c.id ORDER BY c.id ASC LIMIT ?`,
-        )
-          .bind(after, maxCampaigns)
-          .all<CampaignBoundary>(),
+          [after, maxCampaigns],
+        ).all<CampaignBoundary>(),
       );
       if (result.success !== true || !Array.isArray(result.results) || result.results.length > maxCampaigns)
         throw new Error("Invalid campaign page");
@@ -112,7 +112,8 @@ export async function runFlowClickLedger(
         .filter((hour) => hour >= since)
         .map((hour) => new Date(hour).toISOString());
       const missing = await bounded(() =>
-        env.DB.prepare(
+        prepareStmt(
+          env.DB,
           `WITH RECURSIVE candidate(hour_ms) AS (
           SELECT ? UNION ALL SELECT hour_ms+${FLOW_CLICK_HOUR_MS} FROM candidate WHERE hour_ms+${FLOW_CLICK_HOUR_MS}<?
         ) SELECT strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch') AS hour
@@ -120,9 +121,8 @@ export async function runFlowClickLedger(
           ON h.resource_role=? AND h.campaign_id=? AND h.hour_start_utc=strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch')
         LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
         WHERE h.hour_key IS NULL OR NOT (${VALID_RECEIPT}) ORDER BY candidate.hour_ms LIMIT ?`,
-        )
-          .bind(since, cutoff, role, campaign.campaignId, maxHours - recent.length)
-          .all<{ hour: string }>(),
+          [since, cutoff, role, campaign.campaignId, maxHours - recent.length],
+        ).all<{ hour: string }>(),
       );
       if (
         missing.success !== true ||
