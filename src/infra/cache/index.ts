@@ -97,3 +97,14 @@ export async function invalidateKvKey(kv: KvLike | undefined | null, key: string
   kvL0.invalidate(key);
   return deleteKvKeyInternal(kv, key);
 }
+
+/** 仅做连通性探测（Status 页用）：KV 可读（即使 key 不存在）→ true，缺失或抛错 → false。 */
+export async function probeKv(kv: KvLike | undefined | null, key = "__status_probe__"): Promise<boolean> {
+  if (!kv || typeof kv.get !== "function") return false;
+  try {
+    await kv.get(key);
+    return true;
+  } catch {
+    return false;
+  }
+}

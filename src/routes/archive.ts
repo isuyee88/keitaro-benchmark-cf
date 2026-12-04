@@ -5,6 +5,7 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
+import { readKvJson } from "../infra/cache";
 import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings";
 import {
   ENTITY_NAMES,
@@ -153,14 +154,8 @@ archive.get("/", async (c) => {
       // #60：INTEGER 自增 id，KV 键构造须回到字符串形态。
       const cid = String(id);
       try {
-        const current = await c.env.DOMAIN_CONFIG_CACHE.get(campaignConfigKey(cid));
-        if (current) {
-          try {
-            if (JSON.parse(current).state === "archived") continue;
-          } catch {
-            /* 坏缓存：按未墓碑处理 */
-          }
-        }
+        const current = await readKvJson<{ state?: string }>(c.env.DOMAIN_CONFIG_CACHE, campaignConfigKey(cid));
+        if (current?.state === "archived") continue;
         await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, cid);
       } catch {
         /* 单条 KV 故障：继续处理其余行，下次打开再补 */

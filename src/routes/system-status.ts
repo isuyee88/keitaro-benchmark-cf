@@ -10,6 +10,7 @@ import {
   CACHE_TTL,
   edgeCache,
   getCacheTelemetrySnapshot,
+  probeKv,
   readKvJson,
   readThroughEdgeJson,
   writeKvJson,
@@ -130,13 +131,7 @@ systemStatus.get("/", async (c) => {
     aeOk = false;
   }
 
-  let kvOk = false;
-  try {
-    await env.DOMAIN_CONFIG_CACHE.get("__status_probe__");
-    kvOk = true;
-  } catch {
-    kvOk = false;
-  }
+  const kvOk = await probeKv(env.DOMAIN_CONFIG_CACHE);
 
   const n = (v: unknown) => Number(v) || 0;
   return c.json({
