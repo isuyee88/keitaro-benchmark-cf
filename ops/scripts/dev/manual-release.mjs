@@ -63,8 +63,8 @@ export async function manualRelease({
     const head = pull.head.sha;
     const headCommit = api(`repos/${REPO}/git/commits/${head}`);
     const mergeCommit = api(`repos/${REPO}/git/commits/${sha}`);
-    if (headCommit?.sha !== head || headCommit.tree?.sha !== tree || mergeCommit?.tree?.sha !== tree)
-      throw new Error("Bypass release PR head tree differs from the exact main tree.");
+    if (headCommit?.sha !== head || mergeCommit?.sha !== sha || mergeCommit.tree?.sha !== tree)
+      throw new Error("Bypass release main merge tree differs from the exact main tree.");
     const artifactSha256 = await buildArtifact?.();
     if (!HASH.test(artifactSha256 ?? "")) throw new Error("Bypass release requires the built artifact hash.");
     const rebuilt = readCheckout();
