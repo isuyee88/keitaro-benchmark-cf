@@ -7,6 +7,7 @@
 import { Hono } from "hono";
 
 import { serializeEntityRows } from "../lib/entities";
+import { executeBatch, executeSql, prepareStmt, queryOne } from "../infra/db";
 import type { Env } from "../types";
 import { EXPORT_MAX_CONTENT_BYTES } from "../../shared/export-limits";
 
@@ -58,16 +59,17 @@ exports.get("/", async (c) => {
   const snapshotId =
     requestedSnapshot ??
     Number(
-      (await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports").first<{ id: number }>())?.id ??
-        0,
+      (await queryOne<{ id: number }>(c.env.DB, "SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports"))?.id ?? 0,
     );
   const where = "id <= ? AND instr(lower(file_name), lower(?)) > 0";
   // Read count and page in one transaction. Content stays on the separate download endpoint.
-  const [count, page] = await c.env.DB.batch([
-    c.env.DB.prepare(`SELECT COUNT(*) AS total FROM exported_reports WHERE ${where}`).bind(snapshotId, search),
-    c.env.DB.prepare(
+  const [count, page] = await executeBatch(c.env.DB, [
+    prepareStmt(c.env.DB, `SELECT COUNT(*) AS total FROM exported_reports WHERE ${where}`, [snapshotId, search]),
+    prepareStmt(
+      c.env.DB,
       `SELECT id, file_name, format, size_bytes, created_at FROM exported_reports WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-    ).bind(snapshotId, search, limit, offset),
+      [snapshotId, search, limit, offset],
+    ),
   ]);
   const total = Number((count.results[0] as { total: number } | undefined)?.total ?? 0);
   const rows = serializeEntityRows(page.results as Record<string, unknown>[]);
@@ -106,20 +108,18 @@ exports.post("/", async (c) => {
 
   // #60：id 由 INTEGER AUTOINCREMENT 生成，从 meta.last_row_id 读回并以字符串返回。
   const now = new Date().toISOString();
-  const res = await c.env.DB.prepare(
+  const res = await executeSql(
+    c.env.DB,
     "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?)",
-  )
-    .bind(fileName, format, bytes, content, now)
-    .run();
-  const id = String(res.meta?.last_row_id ?? 0);
+    [fileName, format, bytes, content, now],
+  );
+  const id = String(res.lastRowId ?? 0);
   return c.json({ ok: true, row: { id, file_name: fileName, format, size_bytes: bytes, created_at: now } }, 201);
 });
 
 exports.get("/:id/download", async (c) => {
   c.header("Cache-Control", "no-store");
-  const row = await c.env.DB.prepare("SELECT * FROM exported_reports WHERE id = ?")
-    .bind(c.req.param("id"))
-    .first<ExportRow>();
+  const row = await queryOne<ExportRow>(c.env.DB, "SELECT * FROM exported_reports WHERE id = ?", [c.req.param("id")]);
   if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
 
   const enc = new TextEncoder();
@@ -134,7 +134,7 @@ exports.get("/:id/download", async (c) => {
 
 exports.delete("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
-  const res = await c.env.DB.prepare("DELETE FROM exported_reports WHERE id = ?").bind(c.req.param("id")).run();
-  if (Number(res.meta?.changes ?? 0) === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  const res = await executeSql(c.env.DB, "DELETE FROM exported_reports WHERE id = ?", [c.req.param("id")]);
+  if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
   return c.json({ ok: true, deleted: true });
 });

@@ -22,6 +22,7 @@
 //      且 rollup_runs 有 ok=0 的小时即判失败（覆盖不可信）。差异率阈值 env 可配，默认 5%。
 // 只读纪律：本模块全部 SELECT，绝不写业务数据；唯一写路径是 admin_logs 观测落痕（软指标表）。
 import type { Env } from "../types";
+import { queryAll, queryOne } from "../infra/db";
 import type { AdminLogEntry } from "./admin-logs";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-dataset";
 import { conversionMetricConditions, type MetricConversionType } from "./report";
@@ -412,11 +413,11 @@ export async function runDailyReconciliation(
   let i1: I1Result;
   try {
     const types = env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env as Env)).conversionTypes : undefined;
-    const [ledgerRes, reportRes] = await Promise.all([
-      env.DB.prepare(I1_LEDGER_SQL).bind(window.from, window.to).all<Record<string, unknown>>(),
-      env.DB.prepare(i1ReportSql(types)).bind(window.from, window.to).all<Record<string, unknown>>(),
+    const [ledgerRows, reportRows] = await Promise.all([
+      queryAll<Record<string, unknown>>(env.DB, I1_LEDGER_SQL, [window.from, window.to]),
+      queryAll<Record<string, unknown>>(env.DB, i1ReportSql(types), [window.from, window.to]),
     ]);
-    const buckets: LedgerBucket[] = (ledgerRes.results ?? []).map((r: any) => ({
+    const buckets: LedgerBucket[] = ledgerRows.map((r: any) => ({
       day: String(r.day),
       status: String(r.status ?? ""),
       conversionType: String(r.conversion_type ?? ""),
@@ -424,7 +425,7 @@ export async function runDailyReconciliation(
       count: Number(r.count) || 0,
       revenue: Number(r.revenue) || 0,
     }));
-    const reportDays: ReportDay[] = (reportRes.results ?? []).map((r: any) => ({
+    const reportDays: ReportDay[] = reportRows.map((r: any) => ({
       day: String(r.day),
       conversions: Number(r.conversions) || 0,
       rejected: Number(r.rejected) || 0,
@@ -452,13 +453,13 @@ export async function runDailyReconciliation(
   // I2：outbox 状态机封闭
   let i2: I2Result;
   try {
-    const [countsRes, violationsRes] = await Promise.all([
-      env.DB.prepare(I2_COUNT_SQL).all<Record<string, unknown>>(),
-      env.DB.prepare(outboxViolationWhere()).bind(staleCutoff).all<Record<string, unknown>>(),
+    const [countRows, violationRows] = await Promise.all([
+      queryAll<Record<string, unknown>>(env.DB, I2_COUNT_SQL),
+      queryAll<Record<string, unknown>>(env.DB, outboxViolationWhere(), [staleCutoff]),
     ]);
     const countsByState: Record<string, number> = {};
-    for (const row of countsRes.results ?? []) countsByState[String((row as any).state)] = Number((row as any).n) || 0;
-    const violations: OutboxViolationRow[] = (violationsRes.results ?? []).map((row: any) => ({
+    for (const row of countRows) countsByState[String((row as any).state)] = Number((row as any).n) || 0;
+    const violations: OutboxViolationRow[] = violationRows.map((row: any) => ({
       id: Number(row.id),
       conversion_id: String(row.conversion_id),
       target_index: Number(row.target_index),
@@ -499,8 +500,8 @@ export async function runDailyReconciliation(
         query: `SELECT COUNT() AS clicks FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}\nWHERE timestamp >= $from\n  AND timestamp < $until\n  AND ${BLOCKED_INDEX_EXCLUSION}`,
         params: { from: window.from, until: window.to },
       }),
-      env.DB.prepare(I3_D1_SQL).bind(window.from, window.to).first<D1RowFirst>(),
-      env.DB.prepare(I3_RUNS_SQL).bind(window.from, window.to).first<D1RowFirst>(),
+      queryOne<D1RowFirst>(env.DB, I3_D1_SQL, [window.from, window.to]),
+      queryOne<D1RowFirst>(env.DB, I3_RUNS_SQL, [window.from, window.to]),
     ]);
     const aeClicks = Number((aeRes?.data?.[0] as any)?.clicks) || 0;
     const d1Clicks = Number(d1Res?.clicks) || 0;
