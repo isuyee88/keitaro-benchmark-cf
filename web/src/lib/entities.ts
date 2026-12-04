@@ -65,9 +65,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "select",
         options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "local",
-        // #108：offer_type 尚无点击侧分支（仅 local 语义实际交付）；redirect/preload/action
-        // 预留待 #104 S3 统一接线，先如实披露避免误导配置者。
-        helpText: "Currently only local affects delivery; redirect/preload/action are reserved for #104 S3 wiring.",
+        helpText:
+          "Currently only local drives click delivery; redirect, preload and action are not active yet and fall back to standard Offer redirect delivery.",
       },
       {
         key: "redirect_type",
@@ -304,10 +303,8 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         type: "select",
         options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "local",
-        // #108：local（HTML+CTA）与 redirect（URL+redirect_type）已生效；preload/action
-        // 目前按 local HTML 交付，独立语义挂 #104 S3，先如实披露。
         helpText:
-          "local and redirect drive delivery; preload/action currently deliver as local HTML (#104 S3 pending).",
+          "Only local (HTML + {offer} CTA) and redirect (external URL) are active for live delivery; preload and action are not active in published Flows.",
       },
       // 0029 对齐 epic（#144）：state 三态对齐 offers。
       {
@@ -346,7 +343,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
           ...FLOW_ACTION_TYPES.map((value) => ({ value, label: schemaActionLabel(value) })),
         ],
         helpText:
-          "Reserved with #104 S3: the option list matches the shared Flow Action contract, but local delivery of preload/action Landings awaits that wiring.",
+          "Only supported for local/Flow Actions; standalone Landing action delivery is not active yet in published Flows.",
       },
       { key: "action_payload", label: "Action payload", type: "textarea" },
     ],
