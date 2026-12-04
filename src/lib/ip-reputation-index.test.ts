@@ -6,6 +6,7 @@ import {
   normalizeIp,
   parseAsnTokens,
   parseBucket,
+  parseMobileCarrierAsns,
   serializeBucket,
   type IpIndexEntry,
 } from "./ip-reputation-index";
@@ -164,5 +165,23 @@ describe("serialization and ASN parsing", () => {
   it("parses AS<number> tokens and skips junk", () => {
     expect(parseAsnTokens('asn,name\nAS16509,A\nAS00001,B\nbad,C\nAS15169,"D"\n')).toEqual([16509, 1, 15169]);
     expect(parseAsnTokens("")).toEqual([]);
+  });
+
+  it("extracts mobile carrier ASNs while excluding cloud/hosting ASNs", () => {
+    const csv = [
+      "asn,handle,description,country-code",
+      "9808,CMNET,China Mobile Communications Corporation,CN",
+      "21928,T-MOBILE,T-Mobile USA Inc.,US",
+      "16509,AMAZON-02,Amazon.com Inc. Cloud Hosting,US",
+      "14061,DIGITALOCEAN,DigitalOcean Mobile Cloud VPS,US",
+    ].join("\n");
+    const carriers = parseMobileCarrierAsns(csv);
+    expect(carriers).toEqual({
+      "9808": "China Mobile Communications Corporation",
+      "21928": "T-Mobile USA Inc.",
+    });
+    const built = buildIpIndex(new Map([["mobile-carrier-asns", csv]]), ["mobile-carrier-asns"]);
+    expect(built.asn.mobileCarrier).toEqual(carriers);
+    expect(built.counts["mobile-carrier-asns"]).toBe(2);
   });
 });

@@ -92,6 +92,12 @@ export async function rebuildIpReputationIndex(
     if (index.asn[kind].length)
       records.push({ key: `ipdb:idx:${generation}:asn:${kind}`, value: JSON.stringify(index.asn[kind]) });
   }
+  if (Object.keys(index.asn.mobileCarrier).length > 0) {
+    records.push({
+      key: `ipdb:idx:${generation}:asn:mobile-carrier`,
+      value: JSON.stringify(index.asn.mobileCarrier),
+    });
+  }
   const meta = {
     version: 2,
     generation,

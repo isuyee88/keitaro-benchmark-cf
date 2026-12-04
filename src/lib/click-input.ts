@@ -1,4 +1,5 @@
 import * as ipaddr from "ipaddr.js";
+import { UAParser } from "ua-parser-js";
 import {
   FLOW_FILTER_CATALOG,
   INBOUND_PARAMETER_KEYS,
@@ -93,7 +94,9 @@ function readAliases(
     : { aliases: {}, warnings: [`invalid_aliases:${label}`] };
 }
 
-function browserVersion(ua: string): ClickInputValue {
+type ParsedUaResult = ReturnType<UAParser["getResult"]>;
+
+function browserVersion(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
   for (const expression of [
     /(?:EdgA?|EdgiOS)\/([\d.]+)/i,
     /(?:OPR|Opera)\/([\d.]+)/i,
@@ -104,10 +107,12 @@ function browserVersion(ua: string): ClickInputValue {
     const value = expression.exec(ua)?.[1];
     if (value) return available(value.slice(0, 64));
   }
+  const fallback = parsed?.().browser.version;
+  if (fallback) return available(clean(fallback, 64));
   return unavailable("not_identified");
 }
 
-function osVersion(ua: string): ClickInputValue {
+function osVersion(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
   for (const expression of [
     /(?:iPhone|CPU(?: iPhone)?) OS ([\d_]+)/i,
     /Android[ /]([\d.]+)/i,
@@ -117,17 +122,29 @@ function osVersion(ua: string): ClickInputValue {
     const value = expression.exec(ua)?.[1];
     if (value) return available(value.replace(/_/g, ".").slice(0, 64));
   }
+  const fallback = parsed?.().os.version;
+  if (fallback) return available(clean(fallback, 64));
   return unavailable("not_identified");
 }
 
-function deviceModel(ua: string): ClickInputValue {
+function deviceModel(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
   if (/\biPhone\b/i.test(ua)) return available("iPhone");
   if (/\biPad\b/i.test(ua)) return available("iPad");
   if (/\biPod\b/i.test(ua)) return available("iPod");
   const android = /Android[ /][^;)]+;\s*(?:[a-z]{2}(?:[-_][A-Z]{2})?;\s*)?([^;)]+?)(?:\s+Build\/[^;)]*)?(?:;|\))/i.exec(
     ua,
   )?.[1];
-  return android && !/^wv$/i.test(android) ? available(clean(android, 128)) : unavailable("not_identified");
+  if (android && !/^wv$/i.test(android) && !/^K$/i.test(android.trim())) return available(clean(android, 128));
+  const device = parsed?.().device;
+  if (device?.model) {
+    const vendor = device.vendor?.trim();
+    const model = device.model.trim();
+    if (model && !/^K$/i.test(model) && !/^wv$/i.test(model)) {
+      const label = vendor && !model.toLowerCase().startsWith(vendor.toLowerCase()) ? `${vendor} ${model}` : model;
+      return available(clean(label, 128));
+    }
+  }
+  return unavailable("not_identified");
 }
 
 function preferredLocale(value: string): { language: ClickInputValue; locale: ClickInputValue } {
@@ -209,17 +226,19 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
   values.subid = available(canonical.sub_id_1);
 
   const ua = clean(options.headers?.get("user-agent") ?? "");
+  let cachedUa: ParsedUaResult | undefined;
+  const parsedUa = () => (cachedUa ??= new UAParser(ua).getResult());
   const referrer = clean(options.headers?.get("referer") ?? "");
   const bot = options.isBot ?? isLikelyBot(ua);
   values.user_agent = available(ua);
   values.device = bot ? available("bot") : ua ? available(parseDevice(ua)) : unavailable();
-  values.device_model = deviceModel(ua);
+  values.device_model = deviceModel(ua, parsedUa);
   const os = parseOs(ua);
   const browser = parseBrowser(ua);
   values.os = os === "other" ? unavailable("not_identified") : available(os);
   values.browser = browser === "other" ? unavailable("not_identified") : available(browser);
-  values.os_version = osVersion(ua);
-  values.browser_version = browserVersion(ua);
+  values.os_version = osVersion(ua, parsedUa);
+  values.browser_version = browserVersion(ua, parsedUa);
   values.bot = available(String(bot));
   values.referrer = available(referrer);
   values.empty_referrer = available(String(!referrer));

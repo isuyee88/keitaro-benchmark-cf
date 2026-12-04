@@ -64,8 +64,20 @@ describe("log selector catalogs", () => {
       }
     }
   });
-  // 点击日志按用户 2026-11-23 的指定不展示 X-Requested-With（直接点击恒为 No value）。
-  const clickExpectedLabels = expectedLabels.filter((label) => label !== "X-Requested-With");
+  // 点击日志按用户 2026-11-23 / 2026-12-04 指定：不展示 X-Requested-With 及无法从点击事件采集的静态分组/联盟网络列。
+  const clickPrunedLabels = new Set([
+    "X-Requested-With",
+    "Campaign group",
+    "Landing page group",
+    "Offer group",
+    "Campaign group ID",
+    "Offer group ID",
+    "Landing group ID",
+    "Aff. Network ID",
+    "Domain group ID",
+    "Domain group",
+  ]);
+  const clickExpectedLabels = expectedLabels.filter((label) => !clickPrunedLabels.has(label));
   for (const [name, columns, labels] of [
     ["clicks", CLICK_COLUMNS, clickExpectedLabels],
     ["conversions", CONVERSION_COLUMNS, expectedLabels],
@@ -116,12 +128,11 @@ describe("log selector catalogs", () => {
     expect(loadConversionColumns()).toEqual(conversionKeys);
   });
 
-  it("does not present uncollected dimensions as real values", () => {
+  it("marks collected click dimensions as available in both click and conversion logs", () => {
     for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
-      for (const key of ["osVersion", "mobileOperator"]) {
+      for (const key of ["osVersion", "browserVersion", "mobileOperator", "isp", "domain", "visitorCode"]) {
         const column = columns.find((c) => c.key === key)!;
-        expect(column.missing).toBe(true);
-        expect(column.value({} as never)).toBe("—");
+        expect(column.missing).toBe(false);
       }
     }
   });

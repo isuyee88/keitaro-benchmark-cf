@@ -52,9 +52,71 @@ export function resetIpReputationGenerationMemo(): void {
   generationMemo = null;
 }
 
+const carrierMemo = new Map<
+  string,
+  { value: Record<string, string> | null; expiresAt: number | null; failed?: true }
+>();
+
 /** 测试用：清空 ASN memo（代际切换时由 readAsn 的 key 前缀自然隔离，无需在此清理）。 */
 export function resetAsnMemo(): void {
   asnMemo.clear();
+  carrierMemo.clear();
+}
+
+async function readMobileCarrierMap(
+  env: Pick<Env, "IP_DB_CACHE">,
+  gen: string,
+): Promise<Record<string, string> | null> {
+  const cached = carrierMemo.get(gen);
+  if (cached && (cached.expiresAt === null || Date.now() < cached.expiresAt)) return cached.value;
+  let value: Record<string, string> | null = null;
+  let missing = false;
+  try {
+    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:mobile-carrier`);
+    missing = raw === null;
+    if (raw !== null) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        value = parsed as Record<string, string>;
+      }
+    }
+  } catch {
+    // Treat transient read errors as retryable failures.
+  }
+  const latest = carrierMemo.get(gen);
+  if (latest?.value) return latest.value;
+  if (value !== null) {
+    carrierMemo.set(gen, { value, expiresAt: null });
+  } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
+    if (missing) {
+      carrierMemo.set(gen, { value: null, expiresAt: Date.now() + ASN_MISSING_TTL_MS });
+    } else {
+      carrierMemo.set(gen, {
+        value: null,
+        expiresAt: Date.now() + (latest?.failed ? ASN_ERROR_RETRY_MS : 0),
+        failed: true,
+      });
+    }
+  }
+  if (carrierMemo.size > ASN_MEMO_MAX_ENTRIES) {
+    const oldest = carrierMemo.keys().next().value;
+    if (oldest !== undefined) carrierMemo.delete(oldest);
+  }
+  return value;
+}
+
+export async function lookupMobileCarrier(
+  env: Pick<Env, "IP_DB_CACHE">,
+  asn: number | string | null | undefined,
+  prefetched?: IpReputationPrefetch | null,
+): Promise<string | null> {
+  if (!env.IP_DB_CACHE || asn == null) return null;
+  const text = String(asn).trim().replace(/^AS/i, "");
+  if (!/^\d{1,10}$/.test(text)) return null;
+  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env.IP_DB_CACHE, Date.now());
+  if (!gen) return null;
+  const map = await readMobileCarrierMap(env, gen);
+  return map?.[text] ?? null;
 }
 
 interface CacheLike {

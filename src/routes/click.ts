@@ -81,11 +81,21 @@ import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
 import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
-import { classifyClickIp, prefetchIpReputation } from "../lib/ip-reputation-lookup";
+import { classifyClickIp, lookupMobileCarrier, prefetchIpReputation } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
+
+async function computeVisitorCode(ip: string, ua: string): Promise<string> {
+  if (!ip && !ua) return "";
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}\0${ua}`));
+    return [...new Uint8Array(digest.slice(0, 6))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
 
 const ct3 = createCt3();
 
@@ -463,6 +473,12 @@ export async function executeClick(
         }),
       ).catch(() => null)
     : Promise.resolve(null);
+  const mobileCarrierTask: Promise<string | null> = lookupMobileCarrier(
+    env,
+    (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+    ipPrefetch,
+  ).catch(() => null);
+  const visitorCodeTask = computeVisitorCode(ip, ua);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
   if (
@@ -773,6 +789,25 @@ export async function executeClick(
     const tlsLite = await tlsLiteV1(requestContext);
     if (tlsLite) requestContext.tls_lite = tlsLite;
   }
+  const availableText = (key: string) => {
+    const v = normalizedInput.values[key];
+    return v?.state === "available" ? v.value : "";
+  };
+  const resolvedDeviceModel =
+    typeof requestContext.deviceModel === "string" && requestContext.deviceModel
+      ? requestContext.deviceModel
+      : availableText("device_model");
+  if (resolvedDeviceModel && !requestContext.deviceModel) requestContext.deviceModel = resolvedDeviceModel;
+
+  const osVersionVal = availableText("os_version");
+  const browserVersionVal = availableText("browser_version");
+  const siteVal = availableText("site");
+  const domainVal = requestUrl.hostname;
+  const externalIdVal = normalizedInput.canonical.external_id;
+  const adCampaignIdVal = normalizedInput.canonical.ad_campaign_id;
+  const creativeIdVal = normalizedInput.canonical.creative_id;
+  const currencyVal = normalizedInput.canonical.currency;
+
   let collection = {
     subIds: Array.from(
       { length: 10 },
@@ -792,6 +827,14 @@ export async function executeClick(
           : "referrer",
       xRequestedWith: header("x-requested-with").slice(0, 256),
       clickContextStatus: "not_enabled",
+      ...(osVersionVal ? { osVersion: osVersionVal } : {}),
+      ...(browserVersionVal ? { browserVersion: browserVersionVal } : {}),
+      ...(siteVal ? { site: siteVal } : {}),
+      ...(domainVal ? { domain: domainVal } : {}),
+      ...(externalIdVal ? { externalId: externalIdVal } : {}),
+      ...(adCampaignIdVal ? { adCampaignId: adCampaignIdVal } : {}),
+      ...(creativeIdVal ? { creativeId: creativeIdVal } : {}),
+      ...(currencyVal ? { currency: currencyVal } : {}),
       // Worker version (CF_VERSION_METADATA) to compare latency and bot rates per release.
       ...(env.CF_VERSION_METADATA?.id ? { workerVersion: env.CF_VERSION_METADATA.id } : {}),
     },
@@ -1011,6 +1054,13 @@ export async function executeClick(
     }
   }
   mark("post-uniqueness");
+  // 解析移动运营商与访客码：这两个是 async KV/SHA 读取，值不影响与本请求的判定（uniqueness/flow/容量）。
+  // #fix #765：必须在此之后（unique task 已消费）再 await，避免给预先启动的 parallelUniqueTask 的
+  // 拒绝值空出一个 Vitest 未处理拒绝窗口（visitor-binding `storage unavailable` 单测复现）。
+  const [mobileCarrier, visitorCode] = await Promise.all([mobileCarrierTask, visitorCodeTask]);
+  if (mobileCarrier && !requestContext.mobileOperator) requestContext.mobileOperator = mobileCarrier;
+  if (visitorCode && !(collection.context as Record<string, unknown>).visitorCode)
+    (collection.context as Record<string, unknown>).visitorCode = visitorCode;
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
     (identityPromise ??= visitorIdentity(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS));

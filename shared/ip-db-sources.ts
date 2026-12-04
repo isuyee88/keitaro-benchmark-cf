@@ -284,6 +284,20 @@ export const IP_DB_SOURCES: readonly IpDbSource[] = [
     countMode: "lines",
     hasHeader: true,
   },
+  {
+    id: "mobile-carrier-asns",
+    name: "IPverse mobile carrier ASNs",
+    url: "https://raw.githubusercontent.com/ipverse/asn-info/master/as.csv",
+    allowedHosts: ["raw.githubusercontent.com"],
+    kind: "asn",
+    license: "CC0-1.0",
+    attribution: "ipverse/asn-info",
+    defaultCadence: "monthly",
+    defaultEnabled: true,
+    maxBytes: 8 * MB,
+    countMode: "lines",
+    hasHeader: true,
+  },
 ];
 
 /** 单行 CSV → 字段数组（支持双引号与 "" 转义）。Mullvad 城市字段含逗号，不能裸 split(",")。 */

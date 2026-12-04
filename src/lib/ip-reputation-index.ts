@@ -25,7 +25,7 @@ export interface IpIndexBucket {
 export interface BuiltIpIndex {
   v4: Map<string, IpIndexEntry[]>;
   v6: Map<string, IpIndexEntry[]>;
-  asn: { hosting: number[]; vpn: number[] };
+  asn: { hosting: number[]; vpn: number[]; mobileCarrier: Record<string, string> };
   counts: Record<string, number>;
   /** IPv6 前缀短于 /32 的条目：当前分桶只覆盖自身 /32，显式跳过并计数（不静默漏判）。 */
   omittedShortV6: number;
@@ -241,6 +241,26 @@ export function parseAsnTokens(body: string): number[] {
   return [...new Set(out)];
 }
 
+const MOBILE_CARRIER_KEYWORDS =
+  /\b(mobile|cellular|wireless|telecom|telekom|vodafone|t-mobile|verizon|at&t|sprint|orange|movistar|claro|telcel|docomo|kddi|softbank|rakuten|china mobile|china unicom|china telecom|singtel|starhub|m1|ais|dtac|true|telkomsel|indosat|xl axiata|smartfren|globe|smart|telstra|optus|bell mobility|rogers wireless|telus|telefonica|o2|three|ee|swisscom|bouygues|sfr|free mobile|tim|wind tre|kpn|proximus|mts|beeline|megafon|tele2|kyivstar|lifecell|turkcell|etisalat|du|stc|mobily|zain|ooredoo|mtn|airtel|jio|reliance|bsnl|safaricom)\b/i;
+const HOSTING_EXCLUDE_KEYWORDS = /\b(cloud|hosting|server|datacenter|data center|vps|dedicated|cdn|colocation)\b/i;
+
+export function parseMobileCarrierAsns(body: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of lines(body, { header: true })) {
+    const cells = splitCsvRow(row);
+    const rawAsn = (cells[0] ?? "").trim().replace(/^AS/i, "");
+    if (!/^\d{1,10}$/.test(rawAsn)) continue;
+    const asn = Number(rawAsn);
+    if (!Number.isSafeInteger(asn) || asn <= 0) continue;
+    const desc = (cells[2] ?? "").trim();
+    if (!desc) continue;
+    if (!MOBILE_CARRIER_KEYWORDS.test(desc) || HOSTING_EXCLUDE_KEYWORDS.test(desc)) continue;
+    out[String(asn)] = desc.slice(0, 128);
+  }
+  return out;
+}
+
 /**
  * 编译启用源的原始文件。未知/未列出的源忽略；单源解析失败只跳过该源（不拖垮整轮）。
  * 返回的 Map 只含非空桶。
@@ -248,7 +268,7 @@ export function parseAsnTokens(body: string): number[] {
 export function buildIpIndex(raw: ReadonlyMap<string, string>, enabledIds: readonly string[]): BuiltIpIndex {
   const v4 = new Map<string, IpIndexEntry[]>();
   const v6 = new Map<string, IpIndexEntry[]>();
-  const asn = { hosting: [] as number[], vpn: [] as number[] };
+  const asn = { hosting: [] as number[], vpn: [] as number[], mobileCarrier: {} as Record<string, string> };
   const counts: Record<string, number> = {};
   let omittedShortV6 = 0;
 
@@ -290,6 +310,22 @@ export function buildIpIndex(raw: ReadonlyMap<string, string>, enabledIds: reado
       counts[id] = (counts[id] ?? 0) + list.length;
     } catch {
       // 单源坏文件跳过。
+    }
+  }
+
+  if (enabledIds.includes("mobile-carrier-asns")) {
+    const body = raw.get("mobile-carrier-asns");
+    if (body) {
+      try {
+        const carriers = parseMobileCarrierAsns(body);
+        const carrierCount = Object.keys(carriers).length;
+        if (carrierCount > 0) {
+          asn.mobileCarrier = carriers;
+          counts["mobile-carrier-asns"] = carrierCount;
+        }
+      } catch {
+        // 单源坏文件跳过。
+      }
     }
   }
 

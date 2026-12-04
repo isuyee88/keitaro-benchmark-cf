@@ -238,4 +238,27 @@ describe("one normalized click input", () => {
       reason: "invalid",
     });
   });
+
+  it("falls back to ua-parser-js for device_model, os_version and browser_version", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      headers: new Headers({
+        "user-agent":
+          "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Mobile Safari/537.36",
+      }),
+    });
+    expect(input.values.device_model).toEqual({ state: "available", value: "SM-S918B" });
+    expect(input.values.os_version).toEqual({ state: "available", value: "14" });
+    expect(input.values.browser_version).toEqual({ state: "available", value: "25.0" });
+
+    // UA-frozen "K" must not be reported as a literal device model
+    const frozen = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      headers: new Headers({
+        "user-agent":
+          "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+      }),
+    });
+    expect(frozen.values.device_model).toMatchObject({ state: "unavailable" });
+  });
 });
