@@ -354,4 +354,24 @@ describe("#619/#614 401 会话守卫（旧请求 401 不清当前会话）", () 
     expect(store.get("admin.token")).toBe("old-token");
     expect(assign).not.toHaveBeenCalled();
   });
+
+  it("在管理端与报表请求间自动往返透传 x-d1-bookmark (#665 P2)", async () => {
+    resetFreshReadForTest();
+    const sent: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get("x-d1-bookmark"));
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "x-d1-bookmark": sent.length === 1 ? "bm-write-10" : "bm-read-11" },
+        });
+      }),
+    );
+
+    await apiFetch("/api/admin/offers", { method: "POST", body: "{}" });
+    await apiFetch("/api/admin/offers?limit=25");
+    await apiFetch("/api/report?group=campaign");
+    expect(sent).toEqual([null, "bm-write-10", "bm-read-11"]);
+  });
 });

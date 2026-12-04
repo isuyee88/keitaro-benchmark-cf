@@ -2007,6 +2007,25 @@ describe("列表读取：fresh 参数与批量 total", () => {
     constraints.length = 0;
     expect((await get("/api/admin/offers?limit=1", { ...envWith, ADMIN_READ_MODE: "primary" })).status).toBe(200);
     expect(constraints).toEqual(["first-primary"]);
+
+    constraints.length = 0;
+    const bookmarked = await app.request(
+      "/api/admin/offers?limit=1",
+      { headers: { ...AUTH.headers, "x-d1-bookmark": "bm-write-42" } },
+      {
+        ...env(),
+        DB: {
+          ...DB,
+          withSession: (constraint: string) => (
+            constraints.push(constraint),
+            { ...DB, getBookmark: () => "bm-read-43" }
+          ),
+        },
+      } as any,
+    );
+    expect(bookmarked.status).toBe(200);
+    expect(constraints).toEqual(["bm-write-42"]);
+    expect(bookmarked.headers.get("x-d1-bookmark")).toBe("bm-read-43");
   });
 });
 

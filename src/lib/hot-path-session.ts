@@ -35,10 +35,35 @@ export function adminReadMode(value: unknown): HotPathReadMode {
     : "replica";
 }
 
-/** 管理端列表读会话；写后新鲜的请求由路由层直接使用主库，不经过这里。 */
+/** 管理端列表读会话；传入有效 D1 bookmark 时走 `withSession(bookmark)` 以保证在任意就近副本读到自己写入。 */
 export function adminReadSession<T extends { withSession?: (constraint: string) => unknown }>(
   database: T,
   mode: HotPathReadMode = "replica",
+  bookmark?: string,
 ): T {
+  if (typeof database.withSession !== "function") return database;
+  const cleanBookmark = parseD1Bookmark(bookmark);
+  if (cleanBookmark) return database.withSession(cleanBookmark) as T;
   return hotPathSession(database, mode);
+}
+
+const BOOKMARK_PATTERN = /^[\x21-\x7e]{1,256}$/;
+
+/** 校验并裁剪客户端传来的 `x-d1-bookmark` 头；非法或空白一律忽略并回退无状态会话。 */
+export function parseD1Bookmark(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return BOOKMARK_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
+/** 安全读取 D1DatabaseSession 当前最新因果书签（测试桩或未执行查询时返回 undefined）。 */
+export function d1BookmarkOf(session: unknown): string | undefined {
+  if (!session || typeof session !== "object") return undefined;
+  const getter = (session as { getBookmark?: () => unknown }).getBookmark;
+  if (typeof getter !== "function") return undefined;
+  try {
+    return parseD1Bookmark(getter.call(session) as string | null | undefined);
+  } catch {
+    return undefined;
+  }
 }
