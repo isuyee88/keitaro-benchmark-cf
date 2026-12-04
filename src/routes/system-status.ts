@@ -5,10 +5,14 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
-import { getCacheTelemetrySnapshot } from "../lib/cache-telemetry";
-import { CACHE_TTL } from "../lib/cache";
-import { edgeCache, readThroughEdgeJson } from "../lib/edge-cache";
-import { readKvJson, writeKvJson } from "../lib/kv-store";
+import {
+  CACHE_TTL,
+  edgeCache,
+  getCacheTelemetrySnapshot,
+  readKvJson,
+  readThroughEdgeJson,
+  writeKvJson,
+} from "../infra/cache";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
 

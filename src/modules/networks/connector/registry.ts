@@ -9,6 +9,7 @@
 import type { ConnectorConfig, ConnectorKind, NetworkConnector } from "./types";
 import { CONNECTOR_KINDS } from "./types";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
+import { readKvJson, writeKvJson, type KvLike } from "../../../infra/cache";
 
 const CONFIG_KEY = (networkId: string) => `network-connector:v1:${networkId}`;
 
@@ -27,25 +28,19 @@ export function resolveConnector(kind: ConnectorKind): NetworkConnector {
   return ADAPTERS[kind]();
 }
 
-type KvLike = { get: (k: string) => Promise<string | null>; put: (k: string, v: string) => Promise<void> };
+type ConnectorKv = Pick<KvLike, "get" | "put">;
 
-export async function readConnectorConfig(kv: KvLike, networkId: string): Promise<ConnectorConfig | null> {
-  const raw = await kv.get(CONFIG_KEY(networkId));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<ConnectorConfig>;
-    if (!isConnectorKind(parsed.kind)) return null;
-    return {
-      kind: parsed.kind,
-      ...(typeof parsed.offersUrl === "string" ? { offersUrl: parsed.offersUrl } : {}),
-      ...(typeof parsed.conversionsUrl === "string" ? { conversionsUrl: parsed.conversionsUrl } : {}),
-      headerRow: parsed.headerRow !== false,
-    };
-  } catch {
-    return null;
-  }
+export async function readConnectorConfig(kv: ConnectorKv, networkId: string): Promise<ConnectorConfig | null> {
+  const parsed = await readKvJson<Partial<ConnectorConfig>>(kv as KvLike, CONFIG_KEY(networkId));
+  if (!parsed || !isConnectorKind(parsed.kind)) return null;
+  return {
+    kind: parsed.kind,
+    ...(typeof parsed.offersUrl === "string" ? { offersUrl: parsed.offersUrl } : {}),
+    ...(typeof parsed.conversionsUrl === "string" ? { conversionsUrl: parsed.conversionsUrl } : {}),
+    headerRow: parsed.headerRow !== false,
+  };
 }
 
-export async function writeConnectorConfig(kv: KvLike, networkId: string, cfg: ConnectorConfig): Promise<void> {
-  await kv.put(CONFIG_KEY(networkId), JSON.stringify(cfg));
+export async function writeConnectorConfig(kv: ConnectorKv, networkId: string, cfg: ConnectorConfig): Promise<void> {
+  await writeKvJson(kv as KvLike, CONFIG_KEY(networkId), cfg);
 }
