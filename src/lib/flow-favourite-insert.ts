@@ -7,6 +7,7 @@ import {
   monitoringTaskSchema,
 } from "./entities";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
+import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
 import { syncCampaignFlows } from "./flow-config";
 import { flowLiveForAnyCampaignSql, flowOwnerCampaignIdSql } from "./flow-visibility";
@@ -64,16 +65,16 @@ export async function favouriteFlowCatalog(db: D1Database, q: string, page: numb
   // when the mirror happens to name an archived one.
   const where = `${liveFavourite} AND (instr(lower(f.name),lower(?)) > 0 OR instr(lower(c.name),lower(?)) > 0)`;
   const from = `FROM flows f LEFT JOIN campaigns c ON CAST(c.id AS TEXT) = ${owner} WHERE ${where}`;
-  const results = await db.batch<Row>([
-    db
-      .prepare(
-        `SELECT f.id,f.name,${owner} AS campaign_id,c.name AS campaign_name,f.schema_type,f.landing_offer_mode,
+  const results = await executeBatch<Row>(db, [
+    prepareStmt(
+      db,
+      `SELECT f.id,f.name,${owner} AS campaign_id,c.name AS campaign_name,f.schema_type,f.landing_offer_mode,
       CASE WHEN NULLIF(trim(f.direct_url),'') IS NOT NULL THEN 'direct'
         WHEN NULLIF(trim(f.action_type),'') IS NOT NULL THEN 'action' ELSE f.landing_offer_mode END AS schema_mode
       ${from} ORDER BY f.name COLLATE NOCASE,f.id LIMIT ? OFFSET ?`,
-      )
-      .bind(q, q, pageSize, (page - 1) * pageSize),
-    db.prepare(`SELECT COUNT(*) AS total ${from}`).bind(q, q),
+      [q, q, pageSize, (page - 1) * pageSize],
+    ),
+    prepareStmt(db, `SELECT COUNT(*) AS total ${from}`, [q, q]),
   ]);
   return {
     ok: true,
@@ -105,14 +106,13 @@ function referenceGuard(table: "offers" | "landings") {
 }
 async function validReferences(db: D1Database, table: "offers" | "landings", ids: readonly string[]) {
   const state = table === "offers" ? "status" : "state";
-  const rows = await db
-    .prepare(
-      `SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))
+  const rows = await queryAll(
+    db,
+    `SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))
     AND archived_at IS NULL AND ${state} <> 'archived'`,
-    )
-    .bind(JSON.stringify(ids))
-    .all();
-  return rows.results.length === ids.length;
+    [JSON.stringify(ids)],
+  );
+  return rows.length === ids.length;
 }
 
 /** One write batch creates a complete draft or leaves no parent, child, task or publication residue. */
@@ -124,26 +124,26 @@ export async function insertFavouriteFlow(
   requestUrl: string,
 ): Promise<InsertResult> {
   // Configuration and task versions must come from the same read transaction.
-  const read = await db.batch<Row>([
-    db
-      .prepare(
-        `SELECT f.*,
+  const read = await executeBatch<Row>(db, [
+    prepareStmt(
+      db,
+      `SELECT f.*,
       (SELECT COUNT(*) FROM monitoring_tasks WHERE flow_id=f.id) AS insert_task_count,
       (SELECT ${taskBytes} FROM monitoring_tasks WHERE flow_id=f.id) AS insert_task_bytes
       FROM flows f WHERE f.id = ? AND ${liveFavourite}`,
-      )
-      .bind(sourceId),
-    db.prepare("SELECT id FROM campaigns WHERE id = ? AND archived_at IS NULL").bind(targetCampaignId),
-    ...collections.map(({ table }) =>
-      db.prepare(`SELECT * FROM ${table} WHERE flow_id = ? ORDER BY id`).bind(sourceId),
+      [sourceId],
     ),
-    db
-      .prepare(
-        `SELECT task.* FROM monitoring_tasks task CROSS JOIN
+    prepareStmt(db, "SELECT id FROM campaigns WHERE id = ? AND archived_at IS NULL", [targetCampaignId]),
+    ...collections.map(({ table }) =>
+      prepareStmt(db, `SELECT * FROM ${table} WHERE flow_id = ? ORDER BY id`, [sourceId]),
+    ),
+    prepareStmt(
+      db,
+      `SELECT task.* FROM monitoring_tasks task CROSS JOIN
       (SELECT COUNT(*) AS n,${taskBytes} AS bytes FROM monitoring_tasks WHERE flow_id=?) AS budget
       WHERE task.flow_id=? AND budget.n<=${MAX_TASKS} AND budget.bytes<=${MAX_JSON_BYTES} ORDER BY task.id`,
-      )
-      .bind(sourceId, sourceId),
+      [sourceId, sourceId],
+    ),
   ]);
   const source = read[0].results[0];
   if (!source || !read[1].results[0]) return fail(404, "Favourite Flow or Campaign not found");
@@ -263,24 +263,24 @@ export async function insertFavouriteFlow(
     ...(next.action_type === "send_to_campaign" ? [next.action_payload!.trim(), targetCampaignId] : []),
   ];
   const statements = [
-    db
-      .prepare(
-        `INSERT INTO flows (${fields.join(",")})
+    prepareStmt(
+      db,
+      `INSERT INTO flows (${fields.join(",")})
     SELECT ${fields.map(() => "?").join(",")} FROM flows AS source WHERE ${guards.join(" AND ")}`,
-      )
-      .bind(...parameters),
+      parameters,
+    ),
   ];
   const parent = "created.schema_revision = ? AND created.runtime_revision = ? AND created.campaign_id = ?";
   const parentParameters = [revision, runtimeRevision, targetCampaignId];
   const appendChildren = (table: string, columns: readonly string[], payload: string, order: string) =>
     statements.push(
-      db
-        .prepare(
-          `INSERT INTO ${table} (flow_id,${columns.join(",")})
+      prepareStmt(
+        db,
+        `INSERT INTO ${table} (flow_id,${columns.join(",")})
       SELECT created.id,${columns.map((column) => `json_extract(child.value,'$.${column}')`).join(",")}
       FROM flows AS created JOIN json_each(?) AS child ON 1=1 WHERE ${parent} ORDER BY ${order}`,
-        )
-        .bind(payload, ...parentParameters),
+        [payload, ...parentParameters],
+      ),
     );
   for (let index = 0; index < collections.length; index++) {
     const { table, columns } = collections[index];
@@ -293,9 +293,9 @@ export async function insertFavouriteFlow(
     );
   }
   appendChildren("monitoring_tasks", taskColumns, taskPayload, "CAST(child.key AS INTEGER)");
-  statements.push(db.prepare(`SELECT created.* FROM flows AS created WHERE ${parent}`).bind(...parentParameters));
+  statements.push(prepareStmt(db, `SELECT created.* FROM flows AS created WHERE ${parent}`, parentParameters));
   // A thrown transport error may have committed remotely. The route labels it unknown, never retries.
-  const result = await db.batch<Row>(statements);
+  const result = await executeBatch<Row>(db, statements);
   const inserted = result.at(-1)!.results[0];
   if (!inserted) return fail(409, "Favourite Flow, tasks or targets changed; reload before inserting");
   try {
