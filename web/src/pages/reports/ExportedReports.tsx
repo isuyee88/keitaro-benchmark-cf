@@ -251,9 +251,9 @@ export default function ExportedReports() {
       ) : null}
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="Delete export"
+        title={t("report.exported.deleteDialogTitle")}
         message={pendingDelete ? t("report.exported.deleteConfirm", { name: pendingDelete.file_name }) : ""}
-        confirmLabel="Delete"
+        confirmLabel={t("report.exported.delete")}
         tone="danger"
         busy={del.isPending}
         onCancel={() => setPendingDelete(null)}
