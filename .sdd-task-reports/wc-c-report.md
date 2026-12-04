@@ -4,7 +4,7 @@
 - 工作树：`D:\suyee\affiliate\track-wc`
 - 需求来源：`wc-c-brief.md`（Batch-2 · W-C，对齐权威 #753 子系统 C，落地高级别名 C3 与 C4）
 - 状态：DONE
-- Commit：`9f4b80fe`（`module/w-c-durable-cron`）
+- Commit：`60d6e469`（`module/w-c-durable-cron`）
 
 ## 禁区遵守
 未触碰 `migrations/`、`wrangler.jsonc`、`worker-configuration.d.ts`。commit 变更面仅 4 个文件：
@@ -54,4 +54,4 @@
 - 队列空时跳过排空 = 等价于原 `attempted:0` 空跑；无行为面变更，仅省去 DB 遍历。
 
 ## Commit
-`9f4b80fe` — `feat(#753-C): cron light-index queue gating + system-status Cache API aggregation`（branch `module/w-c-durable-cron`）
+`60d6e469` — `feat(#753-C): cron light-index queue gating + system-status Cache API aggregation`（branch `module/w-c-durable-cron`）
