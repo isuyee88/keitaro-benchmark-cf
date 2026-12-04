@@ -68,11 +68,6 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Verify credentials present
         id: creds
         env:
@@ -87,9 +82,10 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install dependencies
+      # 使用与 ci.yml 相同的 setup-workspace（读取 .node-version = 24 并复用 node_modules 缓存），
+      # 避免 Node 22 的 node:sqlite 对 \u0000 截断导致 runtime-delivery-versions.test.ts 失败。
+      - uses: ./.github/actions/setup-workspace
         if: steps.creds.outputs.ready == 'true'
-        run: npm ci
 
       # 1) 跑本地 preflight（lint / typecheck / unit / scripts / codex）并落收据。
       #    这是 strict 模式要求的 `local/preflight` 证据来源。
