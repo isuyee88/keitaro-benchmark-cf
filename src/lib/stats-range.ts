@@ -141,6 +141,15 @@ export function mergeTotals(a: RangeTotals[], b: RangeTotals[], opts?: RangeQuer
  * 分层范围读取。nowMs 可注入以便测试「今天」边界。
  * D1 段终点 = 今天起点（整点）；AE 段起点 = 今天起点。
  */
+/**
+ * AE 保留期截断披露（与 /over、/group 的 coverage.truncated 同语义，供 /range 透传）。
+ * 仅对无 D1 历史列的维度在窗口早于 AE 90 天保留时置 truncated=true；其余分支不输出。
+ */
+export interface AeRetentionDisclosure {
+  truncated: true; // 仅截断时输出；否则整个字段缺省
+  retentionDays: number;
+}
+
 export async function dimensionRange(
   env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
   dim: Dim,
@@ -149,7 +158,13 @@ export async function dimensionRange(
   nowMs = Date.now(),
   reportTimezone = "Asia/Shanghai",
   opts?: RangeQueryOptions,
-): Promise<{ rows: RangeTotals[]; source: RangeSource; coverage: Coverage; hasMore: boolean }> {
+): Promise<{
+  rows: RangeTotals[];
+  source: RangeSource;
+  coverage: Coverage;
+  hasMore: boolean;
+  retention?: AeRetentionDisclosure;
+}> {
   const from = Date.parse(fromISO);
   const to = Date.parse(toISO);
   if (!DIMS.includes(dim)) throw new Error(`unsupported dim: ${dim}`);
@@ -157,10 +172,12 @@ export async function dimensionRange(
   const { limit, offset } = normalizePagination(opts);
 
   // Dimensions not materialized in click_stats_hourly (sub_id_1..10) have no D1 history: read the whole range from
-  // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage, never dropped silently.
+  // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage + the same AE
+  // retention truncation disclosure as /over & /group, never dropped silently.
   if (!DIM_D1_COL[dim]) {
     const retentionStartMs = nowMs - AE_RETENTION_DAYS * 86_400_000;
-    const aeFrom = from < retentionStartMs ? new Date(retentionStartMs).toISOString() : fromISO;
+    const truncatedRetention = from < retentionStartMs;
+    const aeFrom = truncatedRetention ? new Date(retentionStartMs).toISOString() : fromISO;
     const rows =
       Date.parse(aeFrom) < to
         ? mapDimensionRows(
@@ -176,8 +193,9 @@ export async function dimensionRange(
     return {
       rows: hasMore ? mapped.slice(0, limit) : mapped,
       source: "ae",
-      coverage: { hours: 0, rolled: 0, complete: from >= retentionStartMs },
+      coverage: { hours: 0, rolled: 0, complete: !truncatedRetention },
       hasMore,
+      ...(truncatedRetention ? { retention: { truncated: true, retentionDays: AE_RETENTION_DAYS } } : {}),
     };
   }
 

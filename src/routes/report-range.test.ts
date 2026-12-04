@@ -108,4 +108,33 @@ describe("GET /api/report/range", () => {
     // 跨天：AE 参数起点必须是今天起点
     expect(q.query.mock.calls[0][0].params.from).toBe(new Date(dayStart).toISOString());
   });
+
+  it("默认 limit=200（Top200 上限）→ AE SQL 用 LIMIT 201 探测 hasMore（#662 R3）", async () => {
+    const q = ae([{ country: "US", clicks: "9", uniques: "4" }]);
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    const r = await adminRequest(`/api/report/range?dim=country&since_iso=${encodeURIComponent(since)}`, {}, {
+      ANALYTICS_SQL: q,
+    } as any);
+    expect(r.status).toBe(200);
+    expect(q.query.mock.calls[0][0].query).toMatch(/LIMIT\s+201/);
+  });
+
+  it("sub_id 维度窗口早于 AE 90 天保留 → 返回 retention 截断披露（#662 R2）", async () => {
+    const cutoff = new Date(Date.now() - 90 * 86_400_000).toISOString();
+    const q = {
+      query: vi.fn((req: any) => {
+        expect(req.params.from).toBe(cutoff);
+        return Promise.resolve({ data: [{ subId1: "zone-7", clicks: 3, uniques: 1 }] });
+      }),
+    };
+    const r = await adminRequest(
+      `/api/report/range?dim=subId1&since_iso=2026-06-01T00:00:00.000Z&until_iso=2026-11-02T00:00:00.000Z`,
+      {},
+      { ANALYTICS_SQL: q } as any,
+    );
+    expect(r.status).toBe(200);
+    const body: any = await r.json();
+    expect(body.retention).toEqual({ truncated: true, retentionDays: 90 });
+    expect(body.coverage).toEqual({ hours: 0, rolled: 0, complete: false });
+  });
 });

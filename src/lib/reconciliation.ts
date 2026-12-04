@@ -39,6 +39,10 @@ export const DEFAULT_AE_D1_DIFF_RATIO = 0.05;
 export const DEFAULT_OUTBOX_STALE_LEASE_MS = 3_600_000;
 /** Workers Analytics Engine 数据保留 90 天（Cloudflare 官方 limits）；窗口超出则无法对账，标记 skipped。 */
 export const AE_RETENTION_DAYS = 90;
+/** #546/#662：AE 采样口径注解，带进 I3 对账结果与落痕，供运营明确 AE 数值是采样估算。
+ *  常量便于单测锁定关键词（采样加权 + 14 KiB 丢弃须被同时提及）。 */
+export const AE_SAMPLING_DISCLOSURE =
+  "AE 数值为采样加权估算（Analytics SQL 自动按 _sample_interval 加权）；单条点击投影超 14 KiB 的事件在入库前被整体丢弃。作为估算而非结算精确数参与 I3 差异判定。";
 /** 每日对账窗口默认回看天数（完整 UTC 日）。 */
 export const DEFAULT_RECONCILIATION_DAYS = 1;
 
@@ -222,6 +226,12 @@ export interface I3Result {
   diffRatio: number;
   threshold: number;
   rollupFailedHours: number;
+  /**
+   * #546/#662 AE 采样口径披露（对账可信度注解）：AE `COUNT()` 由 Analytics SQL 自动按 _sample_interval
+   * 加权（采样估算），且单条点击投影超过 14 KiB 的事件会在入库前被整体丢弃。把该注解带进对账结果，
+   * 使 AE 侧数值始终以「采样估算」而非「结算精确数」的语义参与 I3 差异判定。
+   */
+  weightedDisclosure: string;
   /** 查询基础设施失败时的原因（pass=false 的非数据性失败，与差异失败区分）。 */
   error?: string;
 }
@@ -242,6 +252,7 @@ export function evaluateClickRollup(input: {
     d1Clicks: input.d1Clicks,
     threshold,
     rollupFailedHours: input.rollupFailedHours,
+    weightedDisclosure: AE_SAMPLING_DISCLOSURE,
   };
   if (!input.withinRetention) {
     // 超出 AE 保留期的窗口无法用 AE 独立复核：标记 skipped，不判失败也不伪装通过。
@@ -289,6 +300,7 @@ export function reconciliationToLogs(report: ReconciliationReport): AdminLogEntr
       aeClicks: report.i3.aeClicks,
       d1Clicks: report.i3.d1Clicks,
       diffRatio: report.i3.diffRatio,
+      disclosure: report.i3.weightedDisclosure,
     },
   });
   return [
@@ -513,6 +525,7 @@ export async function runDailyReconciliation(
       diffRatio: 0,
       threshold,
       rollupFailedHours: 0,
+      weightedDisclosure: AE_SAMPLING_DISCLOSURE,
       error: `查询失败：${String(error)}`,
     };
   }
