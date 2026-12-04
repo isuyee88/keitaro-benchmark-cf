@@ -1,6 +1,7 @@
 // report.test.ts —— M3.3 报表读引擎：SQL 模板 + 维度白名单 + 路由。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminRequest } from "../lib/testing/admin-request";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 import {
   campaignReportQuery,
   dimensionReportQuery,
@@ -685,5 +686,48 @@ describe("#662 R2 AE >90-day retention coverage disclosure", () => {
     const overBody: any = await overRes.json();
     expect(overBody.timeBasis).toBe("click");
     expect(overBody.currencies).toEqual(["EUR", "USD"]);
+  });
+
+  it("persists, lists, and deletes saved report presets via /api/report/saved (#492)", async () => {
+    const db = await createTestD1();
+    try {
+      const env = { DB: db as any } as any;
+      const emptyRes = await adminRequest("/api/report/saved", {}, env);
+      expect(emptyRes.status).toBe(200);
+      expect(await emptyRes.json()).toEqual({ ok: true, reports: [] });
+
+      const saveRes = await adminRequest(
+        "/api/report/saved",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: "Daily US",
+            dims: ["campaignId"],
+            filters: { country: "US" },
+            range: "24h",
+            since: null,
+            until: null,
+            timeBasis: "conversion",
+          }),
+        },
+        env,
+      );
+      expect(saveRes.status).toBe(201);
+      const savedBody = (await saveRes.json()) as {
+        ok: boolean;
+        report: { id: string; name: string };
+        reports: unknown[];
+      };
+      expect(savedBody.ok).toBe(true);
+      expect(savedBody.report.name).toBe("Daily US");
+      expect(savedBody.reports).toHaveLength(1);
+
+      const delRes = await adminRequest(`/api/report/saved/${savedBody.report.id}`, { method: "DELETE" }, env);
+      expect(delRes.status).toBe(200);
+      expect(await delRes.json()).toEqual({ ok: true, reports: [] });
+    } finally {
+      await db.close();
+    }
   });
 });

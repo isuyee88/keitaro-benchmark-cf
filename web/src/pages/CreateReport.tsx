@@ -16,6 +16,7 @@ import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import MantinePager from "../components/MantinePager";
 import ReportGrid from "../components/ReportGrid";
+import SavedReportsPopover from "../components/SavedReportsPopover";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
 import { csvCell } from "../lib/csv";
@@ -33,6 +34,7 @@ import {
 } from "../lib/custom-metrics";
 import { displayReportMetric, hasConversionMetrics } from "../../../shared/report-capabilities";
 import {
+  DIMS,
   GROUPING_DIMS,
   RANGES,
   ENTITY_DIMENSION_KEYS,
@@ -832,15 +834,54 @@ export default function CreateReport() {
             columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
           }}
         />
-        <button
-          type="button"
-          className="tc-btn tc-icon-btn"
-          disabled
-          title={t("report.create.savedReportsNotAvailable")}
-          aria-label={t("report.create.savedReportsOnPanel")}
-        >
-          <Icon name="columns" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-        </button>
+        <SavedReportsPopover
+          canSave={dims.length > 0}
+          currentConfig={{
+            dims,
+            filters: Object.fromEntries(
+              Object.entries(filters).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+            ),
+            range: dateRange.kind === "preset" ? dateRange.key : null,
+            since: dateRange.kind === "custom" ? dateRange.range.sinceIso : null,
+            until: dateRange.kind === "custom" ? dateRange.range.untilIso : null,
+            timeBasis,
+            columns: visible,
+          }}
+          onApply={(preset) => {
+            const nextDims = preset.dims.filter((d): d is GroupingDim => DIMS.includes(d as Dim));
+            if (nextDims.length === 0) return;
+            const nextFilters = Object.fromEntries(
+              Object.entries(preset.filters).filter(([k]) => DIMS.includes(k as Dim)),
+            ) as ReportFilters;
+            const nextBasis = preset.timeBasis === "click" ? "click" : "conversion";
+            const custom = customRangeFromQueryValues(preset.since, preset.until);
+            const nextRange: DateRangeValue = custom
+              ? { kind: "custom", range: custom }
+              : { kind: "preset", key: presetRange(preset.range) ?? "24h" };
+            setGroups([...nextDims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
+            setFilters(nextFilters);
+            setTimeBasis(nextBasis);
+            setDateRange(nextRange);
+            if (preset.columns?.length) changeColumns(preset.columns);
+            changePage(0);
+            const next = createReportQueryParams(new URLSearchParams(window.location.search), {
+              dims: nextDims,
+              filters: nextFilters,
+              timeBasis: nextBasis,
+            });
+            next.delete("range");
+            next.delete("since");
+            next.delete("until");
+            if (nextRange.kind === "custom") {
+              const values = customRangeToQueryValues(nextRange.range);
+              next.set("since", values.since);
+              next.set("until", values.until);
+            } else if (nextRange.key !== "24h") {
+              next.set("range", nextRange.key);
+            }
+            setParams(next);
+          }}
+        />
         <button
           type="button"
           aria-label={t("report.create.refresh")}

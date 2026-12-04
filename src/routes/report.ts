@@ -1,5 +1,6 @@
 import { reportCacheKey, stableJsonHash } from "../lib/report-cache-key";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { deleteSavedReport, listSavedReports, saveSavedReport, savedReportInputSchema } from "../lib/saved-reports";
 // routes/report.ts —— 管理员 AE 报表读引擎 HTTP 路由（只读）。
 // GET /api/report?campaign=<campaignId>   → 单 campaign 按 offer 聚合
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
@@ -71,6 +72,50 @@ import {
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
+
+// #492：Create Report 报表配置持久化（GET / POST / DELETE /api/report/saved）。
+report.get("/saved", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!c.env.DB) return c.json({ ok: false, error: "database unavailable" }, 503);
+  try {
+    const reports = await listSavedReports(c.env.DB);
+    return c.json({ ok: true, reports });
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
+  }
+});
+
+report.post("/saved", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!c.env.DB) return c.json({ ok: false, error: "database unavailable" }, 503);
+  const raw = await c.req.json().catch(() => null);
+  const parsed = savedReportInputSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ ok: false, status: 400, error: "invalid saved report payload", issues: parsed.error.issues }, 400);
+  }
+  try {
+    const { report: saved, reports } = await saveSavedReport(c.env.DB, parsed.data);
+    return c.json({ ok: true, report: saved, reports }, 201);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/limit|budget/.test(msg)) return c.json({ ok: false, status: 409, error: msg }, 409);
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
+  }
+});
+
+report.delete("/saved/:id", async (c) => {
+  c.header("Cache-Control", "no-store");
+  if (!c.env.DB) return c.json({ ok: false, error: "database unavailable" }, 503);
+  const id = c.req.param("id").trim();
+  if (!id || id.length > 64) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  try {
+    const { deleted, reports } = await deleteSavedReport(c.env.DB, id);
+    if (!deleted) return c.json({ ok: false, status: 404, error: "saved report not found" }, 404);
+    return c.json({ ok: true, reports });
+  } catch {
+    return c.json({ ok: false, ...safeQueryError(c) }, 502);
+  }
+});
 
 /** Report cache with an observable `Server-Timing: rc;desc=hit|miss|off` per read (#665 M1 release check). */
 const reportCache = (c: Parameters<typeof serverTimingRecorder>[0]) =>
