@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { executeBatch, prepareStmt, queryOne, type DbLike } from "../infra/db";
 import { hasControlledLandingCta } from "./runtime-versions";
 
 const encoder = new TextEncoder();
@@ -170,17 +171,17 @@ export async function saveLandingDeliveryVersion(db: D1Database, input: unknown)
         }
       : payload;
   const json = canonical(metadata);
-  const results = await db.batch<LandingRow>([
-    db
-      .prepare(
-        "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES (?,?,?,?) ON CONFLICT(landing_id,delivery_version_id) DO NOTHING",
-      )
-      .bind(payload.landingId, landingVersionId, json, html),
-    db
-      .prepare(
-        "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
-      )
-      .bind(payload.landingId, landingVersionId),
+  const results = await executeBatch<LandingRow>(db, [
+    prepareStmt(
+      db,
+      "INSERT INTO runtime_landing_delivery_versions(landing_id,delivery_version_id,payload_json,html) VALUES (?,?,?,?) ON CONFLICT(landing_id,delivery_version_id) DO NOTHING",
+      [payload.landingId, landingVersionId, json, html],
+    ),
+    prepareStmt(
+      db,
+      "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
+      [payload.landingId, landingVersionId],
+    ),
   ]);
   if (results.some((result) => !result.success)) throw new Error("Runtime delivery storage unavailable");
   const row = results[1]?.results?.[0];
@@ -197,17 +198,16 @@ export async function saveLandingDeliveryVersion(db: D1Database, input: unknown)
 
 /** Only v2 is accepted; v1 HTML retains its separate table and byte-hash contract. */
 export async function loadLandingDeliveryVersion(
-  db: Pick<D1Database, "prepare">,
+  db: DbLike,
   landingId: string,
   landingVersionId: string,
 ): Promise<LandingDeliveryVersion | null> {
   if (!id.safeParse(landingId).success || !hash.safeParse(landingVersionId).success) invalid();
-  const row = await db
-    .prepare(
-      "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
-    )
-    .bind(landingId, landingVersionId)
-    .first<LandingRow>();
+  const row = await queryOne<LandingRow>(
+    db,
+    "SELECT landing_id,delivery_version_id,payload_json,html FROM runtime_landing_delivery_versions WHERE landing_id=? AND delivery_version_id=?",
+    [landingId, landingVersionId],
+  );
   if (!row) return null;
   const parsed = landingMetadataSchema.safeParse(decoded(row.payload_json));
   if (!parsed.success) invalid();
@@ -232,17 +232,17 @@ export async function saveFlowDeliveryVersion(db: D1Database, input: unknown): P
   const payload = parseFlow(input);
   const json = canonical(payload);
   const flowVersionId = await digest(json);
-  const results = await db.batch<FlowRow>([
-    db
-      .prepare(
-        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
-      )
-      .bind(payload.flowId, flowVersionId, payload.schemaRevision, json),
-    db
-      .prepare(
-        "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
-      )
-      .bind(payload.flowId, flowVersionId),
+  const results = await executeBatch<FlowRow>(db, [
+    prepareStmt(
+      db,
+      "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
+      [payload.flowId, flowVersionId, payload.schemaRevision, json],
+    ),
+    prepareStmt(
+      db,
+      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+      [payload.flowId, flowVersionId],
+    ),
   ]);
   if (results.some((result) => !result.success)) throw new Error("Runtime delivery storage unavailable");
   const row = results[1]?.results?.[0];
@@ -259,17 +259,16 @@ export async function saveFlowDeliveryVersion(db: D1Database, input: unknown): P
 
 /** Unknown versions fail closed instead of being interpreted as legacy independent pools. */
 export async function loadFlowDeliveryVersion(
-  db: Pick<D1Database, "prepare">,
+  db: DbLike,
   flowId: string,
   flowVersionId: string,
 ): Promise<FlowDeliveryVersion | null> {
   if (!id.safeParse(flowId).success || !hash.safeParse(flowVersionId).success) invalid();
-  const row = await db
-    .prepare(
-      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
-    )
-    .bind(flowId, flowVersionId)
-    .first<FlowRow>();
+  const row = await queryOne<FlowRow>(
+    db,
+    "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+    [flowId, flowVersionId],
+  );
   if (!row) return null;
   const payload = parseFlow(decoded(row.payload_json));
   if (

@@ -1,4 +1,5 @@
 import type { EntityQuery } from "./entities";
+import { queryAll, queryOne } from "../infra/db";
 import { MAX_ALTERNATIVE_HOPS } from "./offer-capacity";
 import { loadFlowDetail } from "./flow-config";
 import { flowCampaignLinkSql } from "./flow-visibility";
@@ -59,15 +60,12 @@ export async function prepareIndependentOfferTargets(
   // checked the wrong domain audience and bound the wrong Campaign's domain_id for durability.
   const campaignId = String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
   const campaign = campaignId
-    ? await db.prepare("SELECT id,domain_id FROM campaigns WHERE id=?").bind(campaignId).first<Row>()
+    ? await queryOne<Row>(db, "SELECT id,domain_id FROM campaigns WHERE id=?", [campaignId])
     : null;
   const nextCampaign = context.campaign ?? campaign;
   const domainId = String(nextCampaign?.domain_id || "");
   const domain = domainId
-    ? await db
-        .prepare(`SELECT ${domainFields.join(",")} FROM domains WHERE id=?`)
-        .bind(domainId)
-        .first<Row>()
+    ? await queryOne<Row>(db, `SELECT ${domainFields.join(",")} FROM domains WHERE id=?`, [domainId])
     : null;
   if (domainId && !domain)
     return {
@@ -94,10 +92,7 @@ export async function prepareIndependentOfferTargets(
       visited.add(offerId);
       const stored =
         checked.get(offerId) ??
-        (await db
-          .prepare(`SELECT ${offerFields.join(",")} FROM offers WHERE id=?`)
-          .bind(offerId)
-          .first<Row>());
+        (await queryOne<Row>(db, `SELECT ${offerFields.join(",")} FROM offers WHERE id=?`, [offerId]));
       if (!stored) return { error: `independent Offer ${offerId} target is missing, inactive or archived` };
       checked.set(offerId, stored);
       const next = context.offer && String(context.offer.id) === offerId ? context.offer : stored;
@@ -156,7 +151,7 @@ export async function prepareIndependentTargetEdit(
   trackerOrigin?: string,
 ): Promise<{ error: string } | { guard: (query: EntityQuery) => EntityQuery }> {
   const scope = entity === "offers" ? offerScope : domainScope;
-  const rows = (await db.prepare(scope).bind(id).all<Row>()).results;
+  const rows = await queryAll<Row>(db, scope, [id]);
   const guards: Guard[] = [];
   for (const row of rows) {
     const detail = await loadFlowDetail(db, String(row.id));
@@ -196,5 +191,5 @@ export function guardIndependentOfferLifecycle(query: EntityQuery, id: string): 
 }
 
 export async function independentOfferIsReferenced(db: D1Database, id: string): Promise<boolean> {
-  return Boolean(await db.prepare(offerScope).bind(id).first());
+  return Boolean(await queryOne(db, offerScope, [id]));
 }
