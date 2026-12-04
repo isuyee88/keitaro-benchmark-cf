@@ -55,7 +55,7 @@ import {
 import { loadDomainForCf } from "../lib/domain-orchestration";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
 import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
-import { invalidateConfigForEntity } from "../lib/live-config-cache";
+import { invalidateConfigForEntities, invalidateConfigForEntity } from "../lib/live-config-cache";
 import { runMonitoringTask, type MonitoringTaskRow } from "../lib/monitoring";
 import { syncSourceConfig } from "../lib/source-config";
 import { guardTargetLifecycle, liveTargetReferences } from "../lib/target-lifecycle";
@@ -486,6 +486,7 @@ async function applyBulkState(
   const now = new Date().toISOString();
   let updated = 0;
   const failed: { id: string; reason: string }[] = [];
+  const invalidatedIds: string[] = [];
   for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
     const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
     const results = await queryAll<Record<string, unknown>>(
@@ -535,13 +536,16 @@ async function applyBulkState(
         continue;
       }
       updated += 1;
-      // 与单行保存同语义：状态进入运行时快照并 bump 配置版本。
+      // 与单行保存同语义：状态进入运行时快照，批量结束后统一合并失效一次（#665 P3）。
       await syncOfferCache(c, name, { ...serializeEntityRow(row), [column]: state });
-      try {
-        await invalidateConfigForEntity(c.env, name, id);
-      } catch {
-        console.warn("[runtime] state bump publication deferred", { entity: name, id });
-      }
+      invalidatedIds.push(id);
+    }
+  }
+  if (invalidatedIds.length > 0) {
+    try {
+      await invalidateConfigForEntities(c.env, name, invalidatedIds);
+    } catch {
+      console.warn("[runtime] state bump publication deferred", { entity: name, count: invalidatedIds.length });
     }
   }
   return { updated, failed };
