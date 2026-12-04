@@ -521,6 +521,7 @@
   "report.exported.download": "Download",
   "report.exported.downloading": "Downloading…",
   "report.exported.delete": "Delete",
+  "report.exported.deleteDialogTitle": "Delete export",
   "report.exported.deleteConfirm": "Delete \"{{name}}\" from the export history? This cannot be undone.",
   "report.exported.prevPage": "Previous page",
   "report.exported.nextPage": "Next page",
