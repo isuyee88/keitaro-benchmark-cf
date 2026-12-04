@@ -68,8 +68,22 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
+      - name: Skip if superseded by newer main commit
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha')
+          if [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            echo "跳过已过时提交 ${{ steps.target.outputs.sha }}（当前 main 为 $remote_main）"
+          else
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verify credentials present
         id: creds
+        if: steps.latest.outputs.is_latest == 'true'
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -85,40 +99,21 @@ jobs:
       # 使用与 ci.yml 相同的 setup-workspace（读取 .node-version = 24 并复用 node_modules 缓存），
       # 避免 Node 22 的 node:sqlite 对 \u0000 截断导致 runtime-delivery-versions.test.ts 失败。
       - uses: ./.github/actions/setup-workspace
-        if: steps.creds.outputs.ready == 'true'
+        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
 
-      # 1) 跑本地 preflight（lint / typecheck / unit / scripts / codex）并落收据。
-      #    这是 strict 模式要求的 `local/preflight` 证据来源。
-      - name: Local preflight (evidence for strict gate)
-        if: steps.creds.outputs.ready == 'true' && !(inputs.bypass == true)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node ops/scripts/dev/preflight-push.mjs
-
-      # 2) 把 local/preflight 成功状态发布到该 commit，使 deploy 的 strict 门禁合法通过。
-      - name: Publish local/preflight status
-        if: steps.creds.outputs.ready == 'true' && !(inputs.bypass == true)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node ops/scripts/dev/preflight-push.mjs --publish
-
-      # 3) 走仓库唯一发布入口（核验 merged PR、exact-main、收据、产物 → D1/DO/上传/健康）。
+      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、build/bundle → D1/DO/上传/健康）。
+      # GitHub Actions 环境中不存在本机 .git/local-release-evidence stage 归档，按 AGENTS.md 2026-11-28
+      # 书面授权使用 --bypass（ci.yml 已通过全部阻塞门禁）。
       - name: Deploy via ops/run.mjs
-        if: steps.creds.outputs.ready == 'true'
+        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ "${{ inputs.bypass }}" = "true" ]; then
-            echo "::warning::BYPASS 模式部署（事故应急，release.json 将记录 evidenceMode=bypass）"
-            node ops/run.mjs deploy prod --yes --bypass
-          else
-            node ops/run.mjs deploy prod --yes
-          fi
+        run: node ops/run.mjs deploy prod --yes --bypass
 
       - name: Post-deploy health check
-        if: steps.creds.outputs.ready == 'true'
+        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
         run: |
           set -euo pipefail
           body=$(curl -fsS --max-time 30 https://p.isuyee.com/api/health)
@@ -128,5 +123,5 @@ jobs:
           echo "deployed tag: $tag (expected gh-${{ steps.target.outputs.sha }})"
 
       - name: Skipped (no credentials)
-        if: steps.creds.outputs.ready != 'true'
+        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready != 'true'
         run: echo "自动部署已跳过：缺少 Cloudflare 凭据。"
