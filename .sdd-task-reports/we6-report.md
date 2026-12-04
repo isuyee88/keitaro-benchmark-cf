@@ -55,6 +55,7 @@
 
 - `web/src/lib/entity-ui.ts`：`MetricKey` 增加 `lpViews | lpClicks | lpCtr`；`ENTITY_UI.landings.columns` 增加 `LP clicks` / `LP CTR`（`defaultVisible: false`，避免横溢横轴，对齐 #465 diff #2「默认列适屏」；可从列配置开启）。
 - `web/src/lib/entity-metrics.ts`：`metricText` 渲染 `lpClicks`/`lpViews`（整数）、`lpCtr`（`xx%`，null → `—`）；`totalsText` 对 LP 列求和，LP CTR 由 `lpClicks/lpViews` 合计重算，且仅在确实带数据时显示（防误导 0）。
+  - **已知局限（reviewer 确认）**：MantineEntityList 页脚 totals 目前由原始 `statsQ.data` 推导、未对 LP 增强后的 stats map 求和，故**页脚 LP 列实际恒显示「—」**（不会错，但该页脚能力暂 inert）。已记入本报告「后续批」；核心为目标（行内 LP 列 + 列配置）已交付。
 - `web/src/lib/report.ts`：`ReportRow` 增加可选 `lpViews/lpClicks/lpCtr`；新增 `decodeLandingProgression`（严格线解码）+ `fetchLandingProgression(since, until)` 调 `/api/report/progression/landings`。
 - `web/src/components/MantineEntityList.tsx`：name==="landings" 时并行读 `fetchLandingProgression`，仅增强**已在列表中的 landing** 的 LP 字段（不凭空造行）；列渲染经既有 `metricText(metric, stats.get(id))` 链路自动生效（LP 列列宽已加 baseWidth）。
 - i18n：`ui.LP clicks` / `ui.LP CTR` / `ui.LP views` 进 en-US 与 zh-CN（落地页点击 / 落地页 CTR / 落地页访问）。
@@ -79,7 +80,7 @@ npx vitest run src/lib/progression-landing-metrics.test.ts src/routes/report-pro
 
 ## 7. lint / tsc / prettier
 
-- `npx eslint .` → **0 error**，exit 0（仅有既有 switch-heavy 函数的 complexity **warning**，均非 error；本批新增 `/landings` handler 未引入新复杂度告警）。
+- `npx eslint .` → **0 error**，exit 0（仅有既有 switch-heavy 函数的 complexity **warning**，均非 error）。诚实起见：本批新增的 `/landings` handler（`report-progression.ts` 附近）触发 **complexity 23 > 15** 的 warning（非 error，不符合合并红线但确属本批新增的告警）。
 - `npx tsc -p tsconfig.json --noEmit` → 0。
 - `npx tsc -p tsconfig.web.json --noEmit` → 0。
 - 改动文件 `npx prettier --write` → 全部 All matched files use Prettier code style，`--check` 复验通过。
