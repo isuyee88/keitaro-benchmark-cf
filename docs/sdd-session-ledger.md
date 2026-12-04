@@ -88,3 +88,11 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - 单测修复采用「对齐 async 语义」（尊重 #perf A1）。
 - W-B transfer 链 consumer uniqueness → 排除 B1 defer（保守修复）。
 - W-F 发现 #632/#633 核心已在 main(2503afd0)，采用「核验+补测」，补并发跨日/日滚动测试。
+## 2026-12-04 三视角评审轮（Round 11）
+- 产出评审+计划：`docs/renovation-review-2026-12-04.md`（三视角 + 深度拓展设计 + 38 issue 分类 + 批次表）
+- 工具化：`ops/scripts/dev/module-deliver.mjs`（交付闭环：setup/verify(双tsc+全仓eslint+prettier)/baseline/ci(阻塞vs非阻塞)/merge）、`ops/scripts/dev/issue-triage.mjs`（按最新优先重建分类）
+- 修根因：`.tmp-*` 未忽略导致 prettier 门禁假失败 → 已加 .gitignore 规则
+- **#486 Networks 关闭**（superseded：Mantine/workbench 已解重复查询）
+- **PR #782 MERGED**：Network Connector P1（联盟数据自动同步地基：可插拔适配器 + generic CSV + offer 同步计划 + 转化直接入账；12 新测试 + 104 回归绿）
+- **新建 Epic #783**：联盟 API 集成 P2/P3（加密凭据、Affise 适配器、余额、外部对账）
+- 当前开放 issue：38 → 37（#486 关，+1 新 epic）
