@@ -9,6 +9,7 @@
 import type { ConnectorConfig, ConnectorKind, NetworkConnector } from "./types";
 import { CONNECTOR_KINDS } from "./types";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
+import { createGenericJsonConnector } from "./adapters/generic-json";
 import { readKvJson, writeKvJson, type KvLike } from "../../../infra/cache";
 
 const CONFIG_KEY = (networkId: string) => `network-connector:v1:${networkId}`;
@@ -18,6 +19,7 @@ export const CONNECTOR_MAX_ROWS = 2000;
 
 const ADAPTERS: Record<ConnectorKind, () => NetworkConnector> = {
   generic_csv: createGenericCsvConnector,
+  generic_json: createGenericJsonConnector,
 };
 
 export function isConnectorKind(v: unknown): v is ConnectorKind {
@@ -37,6 +39,8 @@ export async function readConnectorConfig(kv: ConnectorKv, networkId: string): P
     kind: parsed.kind,
     ...(typeof parsed.offersUrl === "string" ? { offersUrl: parsed.offersUrl } : {}),
     ...(typeof parsed.conversionsUrl === "string" ? { conversionsUrl: parsed.conversionsUrl } : {}),
+    ...(typeof parsed.balanceUrl === "string" ? { balanceUrl: parsed.balanceUrl } : {}),
+    ...(typeof parsed.itemsPath === "string" ? { itemsPath: parsed.itemsPath } : {}),
     headerRow: parsed.headerRow !== false,
   };
 }

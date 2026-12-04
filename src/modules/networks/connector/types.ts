@@ -9,8 +9,8 @@
  *   - fetch 可注入：便于单测不触网。
  */
 
-/** 支持的连接器类型。P1 只有 generic_csv（零外部依赖、立刻可用）；真实联盟适配器为 P2。 */
-export const CONNECTOR_KINDS = ["generic_csv"] as const;
+/** 支持的连接器类型：generic_csv（CSV 导出源）与 generic_json（REST JSON 接口，支持 offers/conversions/balance）。 */
+export const CONNECTOR_KINDS = ["generic_csv", "generic_json"] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
 export type ConnectorCapability = "offers" | "conversions" | "balance";
@@ -18,12 +18,23 @@ export type ConnectorCapability = "offers" | "conversions" | "balance";
 /** 每个 network 的 connector 配置（存 KV，按 networkId 隔离）。 */
 export interface ConnectorConfig {
   kind: ConnectorKind;
-  /** offer 列表 CSV 的 URL（可含 {{network}} 之类占位，P1 仅字面 URL）。 */
+  /** offer 列表接口/CSV 的 URL。 */
   offersUrl?: string;
-  /** 转化 CSV 的 URL；支持 {from}/{to}（ISO 日期）占位，由 time range 填充。 */
+  /** 转化接口/CSV 的 URL；支持 {from}/{to}（ISO 日期）占位，由 time range 填充。 */
   conversionsUrl?: string;
-  /** 首行是否为表头（默认 true）。 */
+  /** 账户余额 JSON 接口 URL（`generic_json` 支持）。 */
+  balanceUrl?: string;
+  /** JSON 响应内数组字段路径（如 `data.offers`；留空则自动探测数组或 data/items/offers/conversions/rows/results）。 */
+  itemsPath?: string;
+  /** 首行是否为表头（默认 true，CSV 适用）。 */
   headerRow?: boolean;
+}
+
+/** 联盟侧账户余额归一化结果。 */
+export interface ConnectorBalance {
+  balance: number;
+  currency?: string;
+  updatedAt?: string;
 }
 
 /** 单次拉取的注入上下文（便于测试与限流/超时统一控制）。 */
@@ -65,6 +76,7 @@ export interface NetworkConnector {
   capabilities: ReadonlySet<ConnectorCapability>;
   listOffers(cfg: ConnectorConfig, ctx: FetchContext): Promise<ConnectorOffer[]>;
   listConversions(cfg: ConnectorConfig, ctx: FetchContext, range: TimeRange): Promise<ConnectorConversion[]>;
+  getBalance?(cfg: ConnectorConfig, ctx: FetchContext): Promise<ConnectorBalance | null>;
 }
 
 /** 同步计划动作（纯数据，不含 DB 操作；便于单测覆盖幂等语义）。 */

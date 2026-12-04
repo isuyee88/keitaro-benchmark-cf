@@ -13,7 +13,13 @@ import type { Env } from "../../../types";
 import { queryAll } from "../../../infra/db";
 import { writeConversion } from "../../../lib/conversions";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
-import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnectorConfig } from "./registry";
+import {
+  CONNECTOR_MAX_ROWS,
+  isConnectorKind,
+  readConnectorConfig,
+  resolveConnector,
+  writeConnectorConfig,
+} from "./registry";
 import { dedupeConversions, planOfferSync, reconcileConversions, type ExistingOffer } from "./plan";
 import type { ConnectorConversion, TimeRange } from "./types";
 
@@ -213,6 +219,24 @@ async function reconcile(c: ConnectorCtx) {
   const result = reconcileConversions(unique, tracked);
   return c.json({ ok: true, from: range.from, to: range.to, duplicates, invalid, ...result });
 }
+async function readBalance(c: Context<{ Bindings: Env }>) {
+  const networkId = c.req.param("id");
+  if (!networkId) return c.json({ ok: false, status: 400, error: "network id required" }, 400);
+  const cfg = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId);
+  if (!cfg?.balanceUrl) return c.json({ ok: false, status: 400, error: "balanceUrl not configured" }, 400);
+  const connector = resolveConnector(cfg.kind);
+  if (!connector.capabilities.has("balance") || typeof connector.getBalance !== "function") {
+    return c.json({ ok: false, status: 400, error: "connector kind does not support balance" }, 400);
+  }
+  try {
+    const balance = await connector.getBalance(cfg, { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS });
+    if (!balance) return c.json({ ok: false, status: 502, error: "invalid balance payload" }, 502);
+    return c.json({ ok: true, ...balance });
+  } catch (e) {
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
+  }
+}
+
 export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
   const kv = (env: Env) => env.DOMAIN_CONFIG_CACHE;
 
@@ -224,23 +248,28 @@ export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
   r.put("/:id/connector", async (c) => {
     const body = await readJson(c);
     const kind = body.kind;
-    if (kind !== "generic_csv") {
+    if (!isConnectorKind(kind)) {
       return c.json({ ok: false, status: 400, error: "unsupported connector kind" }, 400);
     }
     const offersUrl = str(body.offersUrl);
     const conversionsUrl = str(body.conversionsUrl);
-    if (!offersUrl && !conversionsUrl) {
-      return c.json({ ok: false, status: 400, error: "offersUrl or conversionsUrl required" }, 400);
+    const balanceUrl = str(body.balanceUrl);
+    const itemsPath = str(body.itemsPath, 128);
+    if (!offersUrl && !conversionsUrl && !balanceUrl) {
+      return c.json({ ok: false, status: 400, error: "offersUrl, conversionsUrl or balanceUrl required" }, 400);
     }
     await writeConnectorConfig(kv(c.env), c.req.param("id"), {
-      kind: "generic_csv",
+      kind,
       ...(offersUrl ? { offersUrl } : {}),
       ...(conversionsUrl ? { conversionsUrl } : {}),
+      ...(balanceUrl ? { balanceUrl } : {}),
+      ...(itemsPath ? { itemsPath } : {}),
       headerRow: body.headerRow !== false,
     });
     return c.json({ ok: true });
   });
 
+  r.get("/:id/connector/balance", (c) => readBalance(c));
   r.post("/:id/sync-offers", (c) => syncOffers(c));
   r.get("/:id/reconcile", (c) => reconcile(c));
   r.post("/:id/sync-conversions", (c) => syncConversions(c));

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { num, parseCsv, pick, toObjects } from "./csv";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
+import { createGenericJsonConnector } from "./adapters/generic-json";
 import { dedupeConversions, planOfferSync, reconcileConversions } from "./plan";
 import type { FetchContext } from "./types";
 
@@ -239,5 +240,51 @@ describe("connector/reconcile (#783 P2)", () => {
     expect(r.missingAtNetwork.count).toBe(2);
     expect(r.missingInTracker.count).toBe(0);
     expect(r.revenueDelta).toBe(-10);
+  });
+});
+
+describe("connector/adapters/generic-json (#783 P2)", () => {
+  it("lists offers and conversions from envelopes or explicit itemsPath", async () => {
+    const c = createGenericJsonConnector();
+    expect(c.capabilities.has("balance")).toBe(true);
+
+    const offers = await c.listOffers(
+      { kind: "generic_json", offersUrl: "https://net.example/offers", itemsPath: "payload.rows" },
+      ctx(
+        JSON.stringify({
+          payload: {
+            rows: [
+              { offer_name: "JSON Offer", offer_url: "https://o.example/1", payout: 4.5, currency: "eur" },
+              { offer_name: "Broken" },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(offers).toEqual([
+      { name: "JSON Offer", url: "https://o.example/1", status: "active", payout: 4.5, currency: "EUR" },
+    ]);
+
+    const convs = await c.listConversions(
+      { kind: "generic_json", conversionsUrl: "https://net.example/conv?from={from}&to={to}" },
+      ctx(JSON.stringify({ data: [{ txn_id: "tx1", sub_id: "c1", revenue: 12.5 }] })),
+      { from: "2026-12-01", to: "2026-12-02" },
+    );
+    expect(convs).toEqual([{ conversionId: "tx1", clickId: "c1", status: "approved", revenue: 12.5 }]);
+  });
+
+  it("reads normalized balance from JSON payload and rejects non-numeric payloads", async () => {
+    const c = createGenericJsonConnector();
+    const bal = await c.getBalance?.(
+      { kind: "generic_json", balanceUrl: "https://net.example/balance" },
+      ctx(JSON.stringify({ data: { available: 128.45, currency: "usd", updated_at: "2026-12-04T00:00:00Z" } })),
+    );
+    expect(bal).toEqual({ balance: 128.45, currency: "USD", updatedAt: "2026-12-04T00:00:00Z" });
+
+    const missing = await c.getBalance?.(
+      { kind: "generic_json", balanceUrl: "https://net.example/balance" },
+      ctx(JSON.stringify({ ok: true })),
+    );
+    expect(missing).toBeNull();
   });
 });
