@@ -2660,4 +2660,19 @@ describe("#544 Offer CSV 批量导入 upsert（W-E E1）", () => {
     );
     expect(anon.status).toBe(401);
   });
+
+  it("filters offers by ?landing= matching readLandingOfferCounts (#537)", async () => {
+    DB.raw.exec(`
+      INSERT INTO offers(id, name, url, status) VALUES (801, 'Offer A', 'https://a.example/', 'active'), (802, 'Offer B', 'https://b.example/', 'active');
+      INSERT INTO landings(id, name, type, html, state) VALUES (901, 'LP 1', 'local', '<a href="{offer}">go</a>', 'active');
+      INSERT INTO campaigns(id, name, state, domain_id) VALUES (701, 'Camp 1', 'inactive', NULL);
+      INSERT INTO flows(id, name, campaign_id, landing_id, offer_id, state) VALUES (601, 'Flow 1', '701', '901', '801', 'active');
+    `);
+    const res = await call("GET", "/api/admin/offers?landing=901");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; total: number; rows: Array<{ id: string }> };
+    expect(body.ok).toBe(true);
+    expect(body.total).toBe(1);
+    expect(body.rows.map((r) => r.id)).toEqual(["801"]);
+  });
 });

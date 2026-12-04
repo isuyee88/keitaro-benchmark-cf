@@ -198,4 +198,13 @@ describe("row page conversion", () => {
     expect(fromRowPage(0)).toBe(0);
     expect(fromRowPage(-5)).toBe(0);
   });
+
+  it("round-trips landing filter for Landings -> Offers navigation (#537)", () => {
+    const parsed = parse("landing=42");
+    expect(parsed.landing).toBe("42");
+    const serialized = writeCampaignListState(new URLSearchParams(), parsed);
+    expect(serialized.get("landing")).toBe("42");
+    const cleared = writeCampaignListState(serialized, { ...parsed, landing: "" });
+    expect(cleared.get("landing")).toBeNull();
+  });
 });

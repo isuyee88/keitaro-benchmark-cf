@@ -1126,6 +1126,7 @@ export interface EntityListFilter {
   /** #22：Campaign 的默认 Source / Offer 的 Affiliate Network。 */
   source?: string;
   network?: string;
+  landing?: string;
   campaignId?: string;
   favourite?: boolean;
 }
@@ -1175,6 +1176,11 @@ function listWhere(
   if (filter.network && def.fields.includes("network_id")) {
     clauses.push("network_id = ?");
     params.push(filter.network);
+  }
+  if (filter.landing && def.table === "offers") {
+    // #537 / #677：Landings → Offers 跳转筛选，与 readLandingOfferCounts 同口径（flows.landing_id + flows.offer_id）。
+    clauses.push("EXISTS (SELECT 1 FROM flows f WHERE f.landing_id = ? AND f.offer_id = CAST(offers.id AS TEXT))");
+    params.push(filter.landing);
   }
   if (filter.campaignId && def.table === "flows") {
     // Shared Flows: one rule with the click hot path, the KV snapshot and cache invalidation
@@ -1280,7 +1286,10 @@ export function workbenchEntityPage(
 }
 
 export type WorkbenchEntityName = "sources" | "networks" | "campaigns" | "offers" | "landings";
-export type WorkbenchEntityFilter = Pick<EntityListFilter, "search" | "state" | "group" | "source" | "network">;
+export type WorkbenchEntityFilter = Pick<
+  EntityListFilter,
+  "search" | "state" | "group" | "source" | "network" | "landing"
+>;
 
 /** #46：按当前 ID 和旧 UUID 核实有界候选，列表谓词作用于命中的当前对象。 */
 export function workbenchEntityMembership(
@@ -1317,6 +1326,7 @@ export function workbenchEntityFilter(query: (key: string) => string | undefined
     // #46 E01：Campaign 默认来源 / Offer 网络谓词与列表同源。
     source: query("source")?.trim().slice(0, 128) || undefined,
     network: query("network")?.trim().slice(0, 128) || undefined,
+    landing: query("landing")?.trim().slice(0, 128) || undefined,
   };
 }
 
