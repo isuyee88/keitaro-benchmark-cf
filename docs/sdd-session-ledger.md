@@ -30,11 +30,15 @@
 - 2026-12-04：Batch-4 完成——W-D 代码规范门禁（PR #761）+ W-E Offer CSV 导入（PR #762）；W-E 经 fix-loop 修复 2 个 Important（partial-update 防数据丢失 + 单一 /import upsert 端点），re-review PASS。
 - 2026-12-04：**Batch-4 W-D/W-E PR #761/#762 与 W-B PR #759 全部 MERGED**（4 个阻塞门禁全绿，e2e 非阻塞 flake 不阻塞）。**Batch 1-4 全部 8 个模块 PR 已合入 main。**
 - 2026-12-04：**main-line follow-up**：W-D gate 抓到 W-E 新文件 `offer-import.ts` 复杂度 17>15 → main 直接重构修复（commit `92f7e086`，per-field validators）。**pre-push lint 由此全绿。**
-- 2026-12-04：Batch-5 完成——W-D5 后端 admin 路由抽取至 src/modules（PR #763）+ W-C5 UniqueSqlCore SEEN_SQLite（PR #764），review PASS，均 rebase 到 latest main。
+- 2026-12-04：Batch-5 完成——W-D5 后端 admin 路由抽取至 src/modules（PR #763）+ W-C5 UniqueSqlCore SEEN_SQLite（PR #764），review PASS，均 rebase 到 latest main。**PR #763/#764 均已 MERGED。**
 
-## 正在 CI / 待 merge
-- #763 (W-D5 backend module extract)、#764 (W-C5 DO sqlite core) → CI → merge。
-- 待决：W-C5 的 `seen_keys` 在 **DO SQLite storage（非 D1）** 的 provisioning DDL 是 lead d1-migrations 后续项（代码已 graceful KV fallback，安全）；W-D5 剩余域（offers import 拆函数、domains CF、flows monitoring、entities registry）为后续片。
+## 已完成模块（全部合入 main）
+Batch 1-5 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)。加 main 直改 offer-import gate 修复。
+
+## 待跟进（非模块核心、后续批）
+- W-C5 `seen_keys` 在 **DO SQLite storage（非 D1）** 的 provisioning DDL —— lead d1-migrations 后续项（代码 graceful KV fallback，安全）。
+- W-D5 剩余域抽取：offers `/import`（拆函数降复杂度）、domains Cloudflare、flows monitoring、entities registry。
+- W-F(F2) 迟来回传残差（未来日事实 00:00 计 0）；W-C(rollup 索引迁移)。
 
 ## Obsolete 候选（与三份权威全冲突/被覆盖，可关闭；需 lead 最终确认）
 - #684 六维度整改路由表 — 已被 #753/#719/#720 收口为执行总纲。
