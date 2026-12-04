@@ -558,7 +558,9 @@ async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityNa
     const references: Record<string, number> = {};
     let used = 0;
     for (const t of GROUP_REF_TABLES) {
-      const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ?`)
+      // 仅统计「非归档」引用（archived_at IS NULL），与列表 occupancy 口径一致：#552 一个仅被已归档对象
+      // 引用的组应允许归档（其引用已失效），否则 UI「占用量」与后端 409 会不一致。
+      const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ? AND archived_at IS NULL`)
         .bind(g.name)
         .first<{ n: number }>();
       const n = Number(row?.n ?? 0);

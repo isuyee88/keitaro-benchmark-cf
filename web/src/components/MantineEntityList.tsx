@@ -64,11 +64,13 @@ import {
   bulkAssignGroup,
   createEntity,
   createTrackingLink,
+  deleteEntity,
   listAllEntities,
   listEntitiesPage,
   updateEntity,
   type EntityRow,
 } from "../lib/entities";
+import { groupOccupancyDetail, groupOptionLabel, occupancyTotal, type GroupOccupancy } from "../lib/groups-occupancy";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 import { fromRowPage, parseCampaignListState, writeCampaignListState } from "../lib/campaign-list-state";
 // #539：分页控件共享页数学（服务器 offset 预算 / 跳页解析）。
@@ -393,6 +395,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [recheckBusyIds, setRecheckBusyIds] = useState<string[]>([]);
   const recheckInFlight = useRef<Set<string>>(new Set());
   const [recheckError, setRecheckError] = useState<string | null>(null);
+  // #552：Groups 行删除——占用提示由 ConfirmDialog 承担；单独保留 busy/error 以便行内反馈。
+  const [groupDeleteBusyId, setGroupDeleteBusyId] = useState<string | null>(null);
+  const [groupDeleteError, setGroupDeleteError] = useState<string | null>(null);
   const [replaceDomain, setReplaceDomain] = useState("");
   const [replacePreview, setReplacePreview] = useState<{
     applied: number;
@@ -1528,6 +1533,48 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
+  // #552：Groups 行删除——二次确认走 Mantine ConfirmDialog（禁用 window.confirm）。
+  // 有占用的组显示影响面（per-type），后端仍会以 409 拒绝归档在用组，失败在此如实提示。
+  const confirmDeleteGroup = (row: EntityRow) => {
+    if (name !== "groups") return;
+    const id = String(row.id);
+    const groupLabel = String(row.name ?? row.id);
+    const occupancy = row["occupancy"] as GroupOccupancy | null;
+    const inUse = row["occupancy_status"] !== "unavailable" && occupancyTotal(occupancy) > 0;
+    const detail = groupOccupancyDetail(occupancy, L);
+    openConfirm({
+      title: L("Delete"),
+      message: inUse
+        ? i18n.t("groups.deleteInUse", {
+            defaultValue: `Group "${groupLabel}" is referenced by {{total}} objects ({{detail}}). Groups in use cannot be archived until those references are removed or reassigned.`,
+            name: groupLabel,
+            total: occupancyTotal(occupancy),
+            detail,
+          })
+        : i18n.t("groups.deleteEmpty", {
+            defaultValue: `Delete group "${groupLabel}"? It will be archived and can be restored from Archive.`,
+            name: groupLabel,
+          }),
+      tone: "danger",
+      confirmLabel: i18n.t("bulk.deleteConfirmAction", { defaultValue: "Archive" }),
+      onConfirm: () => void doDeleteGroup(id),
+    });
+  };
+  const doDeleteGroup = async (id: string) => {
+    setGroupDeleteBusyId(id);
+    setGroupDeleteError(null);
+    try {
+      await deleteEntity("groups", id);
+      await refreshEntityCache(qc, "groups", [id]);
+      await qc.invalidateQueries({ queryKey: ["entities", "groups"] });
+    } catch (error) {
+      // 后端对仍被引用的组返回 409 及 references；展示其 error 文案（含影响面），不冒充成功。
+      setGroupDeleteError((error as Error).message || "delete failed");
+    } finally {
+      setGroupDeleteBusyId(null);
+    }
+  };
+
   const exportRow = (row: EntityRow) => {
     try {
       assertOfferReadSession();
@@ -1719,21 +1766,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   </span>
                 );
               }
-              const occupancy = row["occupancy"] as {
-                total?: number;
-                byEntity?: Record<string, number>;
-              } | null;
-              const byEntity = occupancy?.byEntity ?? {};
-              const detail = Object.entries(byEntity)
-                .filter(([, n]) => (n ?? 0) > 0)
-                .map(([table, n]) => `${n} ${L(table)}`)
-                .join(", ");
+              const occupancy = row["occupancy"] as GroupOccupancy | null;
+              const detail = groupOccupancyDetail(occupancy, L);
               return (
                 <span
                   data-testid={`group-occupancy-${row.id}`}
                   title={detail ? L("Groups") + ": " + detail : undefined}
                 >
-                  {occupancy?.total ?? 0}
+                  {occupancyTotal(occupancy)}
                 </span>
               );
             },
@@ -1776,6 +1816,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               onClick={() => void recheckDomain(row)}
             >
               <Icon name="refresh" width={15} height={15} />
+            </ActionIcon>
+          )}
+          {name === "groups" && writable && (
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="red"
+              aria-label={`删除 ${row.id}`}
+              data-testid={`row-delete-${row.id}`}
+              loading={groupDeleteBusyId === String(row.id)}
+              disabled={groupDeleteBusyId !== null}
+              onClick={() => confirmDeleteGroup(row)}
+            >
+              <Icon name="trash" width={15} height={15} />
             </ActionIcon>
           )}
           <ActionIcon
@@ -2267,7 +2321,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               <div data-testid={`${name}-bulk-assign-group`}>
                 <Select
                   placeholder={L("Assign to group...")}
-                  data={(groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))}
+                  data={(groupsQ.data ?? []).map((row) => ({
+                    value: String(row.name),
+                    // #552：标注该组当前被哪些对象类型引用（per-type），帮助按类型选组。
+                    label: groupOptionLabel(String(row.name), row["occupancy"] as GroupOccupancy | null, L),
+                  }))}
                   value={bulkGroup}
                   disabled={!scopeActionable || bulkBusy || unknownUnresolved}
                   onChange={(value) => setBulkGroup(value ?? "")}
@@ -2398,6 +2456,16 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           onClose={() => setRecheckError(null)}
         >
           {recheckError}
+        </Alert>
+      )}
+      {groupDeleteError && (
+        <Alert
+          color="red"
+          data-testid={`${name}-delete-error`}
+          withCloseButton
+          onClose={() => setGroupDeleteError(null)}
+        >
+          {groupDeleteError}
         </Alert>
       )}
 

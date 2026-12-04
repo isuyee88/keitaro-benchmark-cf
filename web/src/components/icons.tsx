@@ -36,7 +36,9 @@ export type IconName =
   | "monitor"
   // #147/#303：Cloudflare 附挂动作图标。
   | "link"
-  | "link-off";
+  | "link-off"
+  // #552：Groups 行删除动作图标（trash 桶）。
+  | "trash";
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
   return (
@@ -252,6 +254,15 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M10 14a4 4 0 0 0 5.5.5l2-2" />
       <path d="M14 10a4 4 0 0 0-5.5-.5l-2 2" />
       <path d="M4 4l16 16" />
+    </>
+  ),
+  // #552：行删除（trash 桶；删除=归档）。
+  trash: (
+    <>
+      <path d="M4 7h16" />
+      <path d="M10 4h4" />
+      <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+      <path d="M9 11v6M15 11v6" />
     </>
   ),
 };
