@@ -22,6 +22,18 @@ export type InboundAliasInput = Readonly<Record<string, string | readonly string
 const inboundKeys = new Set(INBOUND_PARAMETER_KEYS);
 const safeParameter = /^[A-Za-z0-9_.~-]{1,64}$/;
 
+/**
+ * 归一化别名列表的分隔符。
+ *
+ * 为什么要 NFKC：中文输入法下用户会打出全角逗号 `，`(U+FF0C)、全角字母等。
+ * NFKC 会把全角形式折叠成 ASCII（，→ , ，ｓｕｂ→sub），因此这类输入可直接生效，
+ * 而不是让整份别名映射校验失败后被静默丢弃（历史事故：一个全角逗号导致 17 个槽位全部失效）。
+ * 另外接受中文顿号 `、` 与分号/换行作为分隔符。
+ */
+function splitAliasList(raw: string): string[] {
+  return raw.normalize("NFKC").split(/[,;\n\r]+|、/);
+}
+
 export function parseInboundAliases(
   input: unknown,
 ): { ok: true; aliases: InboundAliases } | { ok: false; reason: "invalid_inbound_aliases" } {
@@ -35,8 +47,7 @@ export function parseInboundAliases(
     if (!inboundKeys.has(key)) return fail();
     const parts =
       typeof raw === "string"
-        ? raw
-            .split(",")
+        ? splitAliasList(raw)
             .map((part) => part.trim())
             .filter(Boolean)
         : raw;

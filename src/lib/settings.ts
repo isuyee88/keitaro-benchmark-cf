@@ -43,8 +43,26 @@ const aliasDefaults = Object.fromEntries(ALIAS_KEYS.map((k) => [k, ""])) as Reco
 aliasDefaults.keyword = "keyword, utm_term, utm_kwd";
 aliasDefaults.source = "source, utm_source";
 
+/**
+ * 归一化别名列表为规范形式：NFKC 折叠全角（`，`→`,`、`ｓｕｂ`→`sub`）、
+ * 统一分隔符为 `", "`、去空去重。
+ *
+ * 为什么在**读写两侧**都归一化：写入端此前只做长度校验，读取端 parseInboundAliases 却按
+ * ASCII 逗号切分并要求每个 token 命中 safeParameter —— 一个全角逗号就会让整份映射判定无效，
+ * 于是「存得进去、读不出来」且完全静默（历史事故：17 个槽位全部失效）。
+ * 在这里 transform 后，存量脏数据经 KV 解析即被纠正，无需用户重新保存。
+ */
+function normalizeAliasList(value: string): string {
+  const tokens = value
+    .normalize("NFKC")
+    .split(/[,;\n\r]+|、/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  return [...new Set(tokens)].join(", ");
+}
+
 const aliasShape = Object.fromEntries(
-  ALIAS_KEYS.map((k) => [k, z.string().max(500).default("")]),
+  ALIAS_KEYS.map((k) => [k, z.string().max(500).default("").transform(normalizeAliasList)]),
 ) as unknown as z.ZodRawShape;
 
 const aliasSchema = z.object(aliasShape).default(aliasDefaults);
