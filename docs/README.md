@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 目录下所有有效设计、契约、运行手册与审计文档（共 81 篇，解决 `#669` 无入链文档索引问题）。
+本索引列出 `docs/` 目录下所有有效设计、契约、运行手册与审计文档（共 82 篇，解决 `#669` 无入链文档索引问题）。
 
 ## 核心契约与架构文档
 
@@ -16,6 +16,7 @@
 - [cloudflare-architecture-research.md](./cloudflare-architecture-research.md)
 - [cloudflare-integration-plan-2026-11-22.md](./cloudflare-integration-plan-2026-11-22.md)
 - [cloudflare-native-advantage-plan.md](./cloudflare-native-advantage-plan.md)
+- [d1-retention-and-outbox-proposal.md](./d1-retention-and-outbox-proposal.md)
 - [db-plan.md](./db-plan.md)
 - [design-interaction-cloudflare-review-plan-2026-12-02.md](./design-interaction-cloudflare-review-plan-2026-12-02.md)
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](./fb-tiktok-capi-integration-plan-2026-11-23.md)
