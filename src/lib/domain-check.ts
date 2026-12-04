@@ -1,5 +1,6 @@
 // #50/#436: Store DNS observations only; arbitrary user-supplied destinations are not probed.
 import type { Env } from "../types";
+import { executeSql, queryAll } from "../infra/db";
 
 const PROBE_TIMEOUT_MS = 5_000;
 const DNS_ENDPOINT = "https://cloudflare-dns.com/dns-query";
@@ -210,23 +211,21 @@ const UPDATE_SQL = `UPDATE domains SET
   WHERE id = ? AND hostname = ? AND archived_at IS NULL`;
 
 export function writeDomainCheck(env: Env, domain: { id: string; hostname: string }, o: DomainProbeOutcome) {
-  return env.DB.prepare(UPDATE_SQL)
-    .bind(
-      o.check_status,
-      o.error_note,
-      o.is_ssl,
-      o.ssl_redirect,
-      o.cloudflare_proxy,
-      o.registrar,
-      o.dns_provider,
-      o.dns_nameservers,
-      o.error_status,
-      o.error_solution,
-      o.next_check_at,
-      domain.id,
-      domain.hostname,
-    )
-    .run();
+  return executeSql(env.DB, UPDATE_SQL, [
+    o.check_status,
+    o.error_note,
+    o.is_ssl,
+    o.ssl_redirect,
+    o.cloudflare_proxy,
+    o.registrar,
+    o.dns_provider,
+    o.dns_nameservers,
+    o.error_status,
+    o.error_solution,
+    o.next_check_at,
+    domain.id,
+    domain.hostname,
+  ]);
 }
 
 export interface DomainCheckResult extends DomainProbeOutcome {
@@ -238,16 +237,16 @@ export interface DomainCheckResult extends DomainProbeOutcome {
 export async function runDomainChecks(
   env: Env,
 ): Promise<{ total: number; failed: number; results: DomainCheckResult[] }> {
-  const rows = await env.DB.prepare("SELECT id, hostname FROM domains WHERE archived_at IS NULL").all<{
-    id: string;
-    hostname: string;
-  }>();
+  const rows = await queryAll<{ id: string; hostname: string }>(
+    env.DB,
+    "SELECT id, hostname FROM domains WHERE archived_at IS NULL",
+  );
   const results: DomainCheckResult[] = [];
   let failed = 0;
-  for (const row of rows.results) {
+  for (const row of rows) {
     const result = await checkDomain(row.hostname);
     const write = await writeDomainCheck(env, row, result);
-    if (!write.meta.changes) continue;
+    if (!write.changes) continue;
     if (result.check_status === "fail") failed += 1;
     results.push({ id: row.id, hostname: row.hostname, ...result });
   }

@@ -9,6 +9,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { executeSql, queryAll } from "../infra/db";
 import { parseLogFilters, readPostbackLogs } from "../lib/postback-log";
 import { parseLogSearch } from "../lib/log-search";
 
@@ -87,10 +88,7 @@ adminLogs.get("/system", async (c) => {
     limit,
   });
   try {
-    const res = await c.env.DB.prepare(query.sql)
-      .bind(...query.params)
-      .all<SystemAdminLogRow>();
-    const rows = res.results ?? [];
+    const rows = await queryAll<SystemAdminLogRow>(c.env.DB, query.sql, query.params);
     const logs = rows.slice(0, limit).map((r) => ({
       id: r.id,
       category: r.category,
@@ -177,8 +175,8 @@ adminLogs.post("/clean", async (c) => {
   }
 
   try {
-    const res = await c.env.DB.prepare(`DELETE FROM ${scope.table} WHERE updated_at < ?`).bind(before).run();
-    return c.json({ ok: true, scope: body.scope, deleted: Number(res.meta?.changes ?? 0), before });
+    const res = await executeSql(c.env.DB, `DELETE FROM ${scope.table} WHERE updated_at < ?`, [before]);
+    return c.json({ ok: true, scope: body.scope, deleted: res.changes, before });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "clean failed" }, 502);
   }

@@ -1387,7 +1387,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const r = await checkDomain(row.hostname, undefined, createCloudflareSecurityReader(c.env));
       const write = await writeDomainCheck(c.env, row, r);
-      if (!write.meta.changes)
+      if (!write.changes)
         return c.json(
           { ok: false, status: 409, error: "Domain changed or was archived during the check; run the check again." },
           409,

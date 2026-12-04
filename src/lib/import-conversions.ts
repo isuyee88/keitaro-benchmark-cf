@@ -3,6 +3,7 @@
 // dryRun 只校验不写：文件内重复 conversion_id 报 error，库中已存在计 skipped。
 // 大文件由前端分片（每片 200 行）串行调用，避免 Worker 单请求超时/子请求上限。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryAll, queryOne } from "../infra/db";
 
 import { validateImportRow, type ImportError } from "../../shared/import-conversions";
 export { validateImportRow, type ImportError } from "../../shared/import-conversions";
@@ -31,7 +32,7 @@ async function postbackRequestsFor(
 ): Promise<ConversionOutboxRequest[]> {
   const [campaign, source] = await Promise.all([
     rec.campaignId
-      ? db.prepare("SELECT id, s2s_postbacks FROM campaigns WHERE id = ?").bind(rec.campaignId).first<CampaignEntity>()
+      ? queryOne<CampaignEntity>(db, "SELECT id, s2s_postbacks FROM campaigns WHERE id = ?", [rec.campaignId])
       : Promise.resolve(null),
     rec.sourceId ? loadSourcePostback(db, rec.sourceId) : Promise.resolve(null),
   ]);
@@ -43,11 +44,12 @@ async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> 
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const chunk = ids.slice(i, i + ID_CHUNK);
     const placeholders = chunk.map(() => "?").join(", ");
-    const res = await db
-      .prepare(`SELECT conversion_id AS id FROM conversions WHERE conversion_id IN (${placeholders})`)
-      .bind(...chunk)
-      .all<{ id: string }>();
-    for (const row of res.results ?? []) found.add(String(row.id));
+    const rows = await queryAll<{ id: string }>(
+      db,
+      `SELECT conversion_id AS id FROM conversions WHERE conversion_id IN (${placeholders})`,
+      chunk,
+    );
+    for (const row of rows) found.add(String(row.id));
   }
   return found;
 }
