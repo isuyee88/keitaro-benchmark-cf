@@ -103,3 +103,12 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - 修 pre-push 真因：自写 `module-deliver.mjs` 未过 prettier → 已格式化（此前误判为网络问题）。
 - 工具实测通过：`module-deliver.mjs ci` 正确区分 4 阻塞门禁 vs e2e 非阻塞，并在全绿时放行合并。
 - 下一批：B10 后半 #622（依赖查询三态，热路径需谨慎）、#677 剩余 #6/#7、#630/#623 缓存家族。
+
+## 2026-12-04 B10 收尾轮
+- **PR #785 MERGED**：#677 第 7 项（Networks Offers 计数 → `/offers?network=<id>`）。
+- **#677 关闭**：11 项中 9 项可点击直达（PR #784 + #785）；#8 随 #668 重写；#6（需后端 landing join 筛选）已登记 #537 epic。
+- **关键工具修正（重要教训）**：GitHub 推送此前反复 `OpenSSL SSL_read: unexpected eof` / `TLS handshake timeout` —— 根因不是网络不通，而是**未走仓库既有的受测传输脚本**。
+  - `node ops/scripts/dev/gh-git.mjs probe` 实测：HTTPS+HTTP/1.1+socks5(127.0.0.1:7897) 主通道；SSH over 443 兜底；gh CLI 走 socks5 正常。
+  - 已将 `module-deliver.mjs` 的 fetch/push 全部改为经 `gh-git.mjs`（新增 `gitNet()`），不再直连 git。
+- 当前开放 issue：**38**（39 − #677）。
+- 下一批：B10 后半 #622（依赖查询三态，热路径）、#630/#623 缓存家族、#492/#494 报表、#666/#682 安全、#783 P2 对账/余额。

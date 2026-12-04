@@ -49,6 +49,22 @@ function arg(name, fallback = "") {
 
 const REPO = resolve(import.meta.dirname, "../../..");
 
+/**
+ * 走 gh-git.mjs 统一传输入口（HTTPS+HTTP/1.1+socks5 主通道，SSH over 443 兜底）。
+ *
+ * 教训：直接 `git push/fetch` 在本机会反复 `OpenSSL SSL_read: unexpected eof` /
+ * `TLS handshake timeout`，而仓库早有受测脚本能稳定连通。所有需要网络的 git 子命令
+ * 一律经它，避免再次误判为「网络不行」而放弃推送。
+ */
+function gitNet(subcmd, args, cwd = REPO) {
+  const r = spawnSync(process.execPath, [resolve(REPO, "ops/scripts/dev/gh-git.mjs"), subcmd, ...args], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
+
 /** 1) 建 worktree + junction node_modules（Windows 下避免重装依赖）。 */
 function setup() {
   const branch = arg("branch");
@@ -56,7 +72,7 @@ function setup() {
   const base = arg("base", "origin/main");
   if (!branch || !dir) throw new Error("setup 需要 --branch 与 --dir");
   const target = resolve(REPO, "..", dir);
-  run("git", ["fetch", "origin", "main"], REPO);
+  gitNet("fetch", ["origin", "main"]);
   if (!existsSync(target)) {
     run("git", ["worktree", "add", "-b", branch, target, base], REPO);
     console.log(`[ok] worktree ${target} <- ${base}`);
@@ -77,7 +93,7 @@ function setup() {
 /** 3) 基线检查：worktree 是否落后 origin（防「假删除」diff）。 */
 function baseline() {
   const dir = arg("dir", REPO);
-  run("git", ["fetch", "origin", "main"], dir, { allowFail: true });
+  gitNet("fetch", ["origin", "main"], dir);
   const behind = run("git", ["rev-list", "--count", "HEAD..origin/main"], dir, { allowFail: true });
   const n = Number(behind.out.trim() || "0");
   if (n > 0) {
@@ -126,7 +142,8 @@ function pr() {
   run("git", ["add", "-A"], dir);
   const st = run("git", ["status", "--porcelain"], dir, { allowFail: true });
   if (st.out.trim()) run("git", ["commit", "-m", title], dir, { allowFail: true });
-  run("git", ["push", "-u", "origin", branch], dir);
+  const pushed = gitNet("push", ["-u", "origin", branch], dir);
+  if (pushed.code !== 0) console.warn("[warn] push 未成功，可重试:" + pushed.out.slice(-300));
   const ghArgs = ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", body];
   const r = run("gh", ghArgs, dir, { allowFail: true });
   const url = (/(https:\/\/github\.com\/\S+\/pull\/\d+)/.exec(r.out) || [])[1];
