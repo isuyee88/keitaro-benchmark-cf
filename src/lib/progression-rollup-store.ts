@@ -9,6 +9,7 @@ import {
   type RollupStatistics,
 } from "./progression-rollup-contract";
 import { decodeRollupGroups } from "./progression-rollup-query";
+import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
 
 export interface RollupLease {
   hourId: string;
@@ -92,38 +93,38 @@ export async function acquireRollup(
   const snapshotId = crypto.randomUUID();
   const identity = identityValues(scope);
   try {
-    const result = await db.batch([
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO progression_rollup_hours
+    const result = await executeBatch(db, [
+      prepareStmt(
+        db,
+        `INSERT OR IGNORE INTO progression_rollup_hours
         (id,namespace,resource_role,event_schema,time_axis,campaign_id,capture_generation,hour_start_utc)
         SELECT ?,?,?,?,?,?,?,? WHERE ?=1`,
-        )
-        .bind(hourId, ...identity, attempt),
-      db
-        .prepare(
-          `UPDATE progression_rollup_hours SET fence=fence+1,lease_owner=?,lease_expires_at=${EXPIRES},latest_attempt_id=?,updated_at=${NOW}
+        [hourId, ...identity, attempt],
+      ),
+      prepareStmt(
+        db,
+        `UPDATE progression_rollup_hours SET fence=fence+1,lease_owner=?,lease_expires_at=${EXPIRES},latest_attempt_id=?,updated_at=${NOW}
         WHERE ${IDENTITY} AND (lease_owner IS NULL OR lease_expires_at<=${NOW})
         AND NOT EXISTS (SELECT 1 FROM progression_rollup_snapshots s WHERE s.hour_id=progression_rollup_hours.id AND s.diagnostic_slot=?)
         AND (?=1 OR EXISTS (SELECT 1 FROM progression_rollup_snapshots s WHERE s.hour_id=progression_rollup_hours.id AND s.diagnostic_slot=1 AND s.state='published'))`,
-        )
-        .bind(snapshotId, snapshotId, ...identity, attempt, attempt),
-      db
-        .prepare(
-          `INSERT INTO progression_rollup_snapshots
+        [snapshotId, snapshotId, ...identity, attempt, attempt],
+      ),
+      prepareStmt(
+        db,
+        `INSERT INTO progression_rollup_snapshots
         (id,hour_id,fence,state,diagnostic_slot,query_started_at,worker_version)
         SELECT ?,id,fence,'building',?,${NOW},? FROM progression_rollup_hours
         WHERE ${IDENTITY} AND lease_owner=? AND latest_attempt_id=? AND lease_expires_at>${NOW}`,
-        )
-        .bind(snapshotId, attempt, workerVersion, ...identity, snapshotId, snapshotId),
-      db
-        .prepare(
-          `SELECT id AS hour_id,fence,lease_owner,latest_attempt_id,
+        [snapshotId, attempt, workerVersion, ...identity, snapshotId, snapshotId],
+      ),
+      prepareStmt(
+        db,
+        `SELECT id AS hour_id,fence,lease_owner,latest_attempt_id,
         EXISTS(SELECT 1 FROM progression_rollup_snapshots s WHERE s.hour_id=progression_rollup_hours.id AND s.diagnostic_slot=?) AS slot_used,
         EXISTS(SELECT 1 FROM progression_rollup_snapshots s WHERE s.hour_id=progression_rollup_hours.id AND s.diagnostic_slot=1 AND s.state='published') AS first_published
         FROM progression_rollup_hours WHERE ${IDENTITY}`,
-        )
-        .bind(attempt, ...identity),
+        [attempt, ...identity],
+      ),
     ]);
     const row = rows(result[3])[0];
     if (
@@ -161,12 +162,11 @@ export async function recordRollupSource(db: D1Database, lease: RollupLease, sou
   )
     return failure("source_invalid_response");
   try {
-    const result = await db
-      .prepare(
-        `UPDATE progression_rollup_snapshots SET expected_group_count=?,query_completed_at=?,elapsed_ms=?,rows_read=?,bytes_read=?
+    const result = await executeSql(
+      db,
+      `UPDATE progression_rollup_snapshots SET expected_group_count=?,query_completed_at=?,elapsed_ms=?,rows_read=?,bytes_read=?
       WHERE id=? AND hour_id=? AND fence=? AND state='building' AND expected_group_count IS NULL AND query_completed_at IS NULL AND ${OWNED}`,
-      )
-      .bind(
+      [
         source.groups.length,
         source.queryCompletedAt,
         stats.elapsed_ms,
@@ -178,9 +178,9 @@ export async function recordRollupSource(db: D1Database, lease: RollupLease, sou
         lease.fence,
         lease.owner,
         lease.snapshotId,
-      )
-      .run();
-    return changed(result) ? { ok: true } : failure("lease_lost");
+      ],
+    );
+    return result.success && result.changes === 1 ? { ok: true } : failure("lease_lost");
   } catch {
     return failure("write_failed");
   }
@@ -215,17 +215,17 @@ export async function writeRollupGroups(
   for (let start = 0; start < groups.length; start += CHUNK_SIZE) {
     if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
     try {
-      const result = await db.batch(
+      const result = await executeBatch(
+        db,
         groups.slice(start, start + CHUNK_SIZE).map((group) =>
-          db
-            .prepare(
-              `INSERT INTO progression_stats_hourly
+          prepareStmt(
+            db,
+            `INSERT INTO progression_stats_hourly
         (snapshot_id,group_key,flow_id,landing_id,actual_offer_id,source_id,flow_schema_revision,selection_stage,from_landing,events,lp_views,lp_clicks,offer_visits)
         SELECT s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM progression_rollup_snapshots s JOIN progression_rollup_hours h ON h.id=s.hour_id
         WHERE s.id=? AND s.hour_id=? AND s.fence=? AND s.state='building' AND s.expected_group_count IS NOT NULL
           AND h.fence=s.fence AND h.lease_owner=? AND h.latest_attempt_id=s.id AND h.lease_expires_at>${NOW}`,
-            )
-            .bind(
+            [
               group.groupKey,
               group.flowId,
               group.landingId,
@@ -242,7 +242,8 @@ export async function writeRollupGroups(
               lease.hourId,
               lease.fence,
               lease.owner,
-            ),
+            ],
+          ),
         ),
       );
       if (result.length !== Math.min(CHUNK_SIZE, groups.length - start) || !result.every(changed))
@@ -261,9 +262,9 @@ export async function publishRollup(db: D1Database, lease: RollupLease, deadline
   // Inspect the bounded actual immutable candidate before attempting any CAS.
   // Validation of the caller's array alone does not prove persisted rows agree.
   try {
-    const candidate = await db
-      .prepare(
-        `SELECT s.expected_group_count,
+    const records = await queryAll<Record<string, unknown>>(
+      db,
+      `SELECT s.expected_group_count,
       r.group_key AS groupKey,r.flow_id AS flowId,r.landing_id AS landingId,r.actual_offer_id AS actualOfferId,
       r.source_id AS sourceId,r.flow_schema_revision AS flowSchemaRevision,r.selection_stage AS selectionStage,
       r.from_landing AS fromLanding,r.events,r.lp_views AS lpViews,r.lp_clicks AS lpClicks,r.offer_visits AS offerVisits
@@ -272,11 +273,8 @@ export async function publishRollup(db: D1Database, lease: RollupLease, deadline
       WHERE s.id=? AND s.hour_id=? AND s.fence=? AND s.state='building' AND s.query_completed_at IS NOT NULL
         AND h.fence=s.fence AND h.lease_owner=? AND h.latest_attempt_id=s.id AND h.lease_expires_at>${NOW}
       ORDER BY r.group_key LIMIT ${MAX_ROLLUP_GROUPS + 1}`,
-      )
-      .bind(lease.snapshotId, lease.hourId, lease.fence, lease.owner)
-      .all<Record<string, unknown>>();
-    if (candidate.success !== true || !Array.isArray(candidate.results)) return failure("write_failed");
-    const records = candidate.results;
+      [lease.snapshotId, lease.hourId, lease.fence, lease.owner],
+    );
     if (records.length === 0) return failure("lease_lost");
     const stored = records[0].groupKey === null ? [] : records;
     if (stored.length !== records[0].expected_group_count) return failure("row_count_mismatch");
@@ -290,10 +288,10 @@ export async function publishRollup(db: D1Database, lease: RollupLease, deadline
   }
   if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
   try {
-    const result = await db.batch([
-      db
-        .prepare(
-          `UPDATE progression_rollup_hours SET published_snapshot_id=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=${NOW}
+    const result = await executeBatch(db, [
+      prepareStmt(
+        db,
+        `UPDATE progression_rollup_hours SET published_snapshot_id=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=${NOW}
         WHERE id=? AND fence=? AND lease_owner=? AND latest_attempt_id=? AND lease_expires_at>${NOW}
           AND EXISTS (SELECT 1 FROM progression_rollup_snapshots s WHERE s.id=? AND s.hour_id=progression_rollup_hours.id
             AND s.fence=progression_rollup_hours.fence AND s.state='building' AND s.query_completed_at IS NOT NULL
@@ -308,23 +306,23 @@ export async function publishRollup(db: D1Database, lease: RollupLease, deadline
                 OR SUM(r.lp_clicks)>${Number.MAX_SAFE_INTEGER} OR SUM(r.offer_visits)>${Number.MAX_SAFE_INTEGER})
             AND NOT EXISTS (SELECT 1 FROM progression_stats_hourly r WHERE r.snapshot_id=s.id GROUP BY r.flow_id
               HAVING SUM(r.lp_views)>0 AND SUM(r.lp_clicks)>1.7976931348623157e306*SUM(r.lp_views)))`,
-        )
-        .bind(lease.snapshotId, lease.hourId, lease.fence, lease.owner, lease.snapshotId, lease.snapshotId),
-      db
-        .prepare(
-          `UPDATE progression_rollup_snapshots SET state='published',published_at=${NOW},finished_at=${NOW}
+        [lease.snapshotId, lease.hourId, lease.fence, lease.owner, lease.snapshotId, lease.snapshotId],
+      ),
+      prepareStmt(
+        db,
+        `UPDATE progression_rollup_snapshots SET state='published',published_at=${NOW},finished_at=${NOW}
         WHERE id=? AND hour_id=? AND fence=? AND state='building'
           AND EXISTS (SELECT 1 FROM progression_rollup_hours h WHERE h.id=progression_rollup_snapshots.hour_id
             AND h.fence=? AND h.published_snapshot_id=? AND h.latest_attempt_id=?)`,
-        )
-        .bind(lease.snapshotId, lease.hourId, lease.fence, lease.fence, lease.snapshotId, lease.snapshotId),
-      db
-        .prepare(
-          `SELECT h.published_snapshot_id,h.fence,h.lease_owner,s.state,s.expected_group_count,
+        [lease.snapshotId, lease.hourId, lease.fence, lease.fence, lease.snapshotId, lease.snapshotId],
+      ),
+      prepareStmt(
+        db,
+        `SELECT h.published_snapshot_id,h.fence,h.lease_owner,s.state,s.expected_group_count,
         (SELECT COUNT(*) FROM progression_stats_hourly r WHERE r.snapshot_id=s.id) AS actual_group_count
         FROM progression_rollup_hours h LEFT JOIN progression_rollup_snapshots s ON s.id=? AND s.hour_id=h.id WHERE h.id=?`,
-        )
-        .bind(lease.snapshotId, lease.hourId),
+        [lease.snapshotId, lease.hourId],
+      ),
     ]);
     const row = rows(result[2])[0];
     if (
@@ -353,27 +351,27 @@ export async function publishRollup(db: D1Database, lease: RollupLease, deadline
 export async function failRollup(db: D1Database, lease: RollupLease, code: RollupFailure): Promise<void> {
   if (!validLease(lease)) return;
   try {
-    await db.batch([
-      db
-        .prepare(
-          `UPDATE progression_rollup_snapshots SET state=?,failure_code=?,finished_at=${NOW}
+    await executeBatch(db, [
+      prepareStmt(
+        db,
+        `UPDATE progression_rollup_snapshots SET state=?,failure_code=?,finished_at=${NOW}
         WHERE id=? AND id=? AND hour_id=? AND fence=? AND state='building'`,
-        )
-        .bind(
+        [
           code === "lease_lost" ? "lost_lease" : "failed",
           code,
           lease.snapshotId,
           lease.owner,
           lease.hourId,
           lease.fence,
-        ),
-      db
-        .prepare(
-          `UPDATE progression_rollup_hours SET lease_owner=NULL,lease_expires_at=NULL,updated_at=${NOW}
+        ],
+      ),
+      prepareStmt(
+        db,
+        `UPDATE progression_rollup_hours SET lease_owner=NULL,lease_expires_at=NULL,updated_at=${NOW}
         WHERE id=? AND fence=? AND lease_owner=? AND latest_attempt_id=?
           AND EXISTS (SELECT 1 FROM progression_rollup_snapshots s WHERE s.id=? AND s.hour_id=progression_rollup_hours.id AND s.state IN ('failed','lost_lease'))`,
-        )
-        .bind(lease.hourId, lease.fence, lease.owner, lease.snapshotId, lease.snapshotId),
+        [lease.hourId, lease.fence, lease.owner, lease.snapshotId, lease.snapshotId],
+      ),
     ]);
   } catch {
     // No retry: the lease expires in DB time, and an unknown commit stays unknown.
@@ -416,9 +414,9 @@ const emptyRead = (state: RollupRead["state"], reason: RollupFailure | null = nu
 export async function readRollup(db: D1Database, scope: RollupIdentity, flowId: string): Promise<RollupRead> {
   if (!isRollupIdentity(scope) || !id(flowId)) return emptyRead("unavailable", "invalid_snapshot");
   try {
-    const row = await db
-      .prepare(
-        `WITH current AS (
+    const row = await queryOne<Record<string, unknown>>(
+      db,
+      `WITH current AS (
       SELECT h.id AS hour_id,h.published_snapshot_id,h.latest_attempt_id,
         p.id AS valid_snapshot_id,p.fence AS published_fence,p.expected_group_count,p.query_completed_at,p.published_at,p.elapsed_ms,p.rows_read,p.bytes_read,p.worker_version,
         a.id AS valid_attempt_id,a.fence AS attempt_fence,a.state AS attempt_state,a.failure_code,a.finished_at,
@@ -437,9 +435,8 @@ export async function readRollup(db: D1Database, scope: RollupIdentity, flowId: 
         COALESCE(SUM(r.lp_clicks),0) AS total_lp_clicks,COALESCE(SUM(r.offer_visits),0) AS total_offer_visits
       FROM current c LEFT JOIN progression_stats_hourly r ON r.snapshot_id=c.valid_snapshot_id
     ) SELECT current.*,totals.* FROM current CROSS JOIN totals`,
-      )
-      .bind(...identityValues(scope), flowId, flowId, flowId, flowId)
-      .first<Record<string, unknown>>();
+      [...identityValues(scope), flowId, flowId, flowId, flowId],
+    );
     if (!row) return emptyRead("not_published");
     const result = emptyRead("not_published");
     if (row.latest_attempt_id !== null) {
