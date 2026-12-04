@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import type { Env } from "../types";
+import { executeSql, isUniqueError, queryAll, queryOne } from "../infra/db";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
 import {
@@ -64,7 +65,7 @@ function redactKey(raw: string): string {
  */
 async function apiKeysTableAvailable(db: Env["DB"]): Promise<boolean> {
   try {
-    await db.prepare("SELECT 1 FROM user_api_keys LIMIT 0").run();
+    await executeSql(db, "SELECT 1 FROM user_api_keys LIMIT 0");
     return true;
   } catch {
     return false;
@@ -91,9 +92,10 @@ function publicUser(row: UserRow) {
 }
 
 async function adminCount(c: { env: { DB: Env["DB"] } }): Promise<number> {
-  const row = await c.env.DB.prepare(
+  const row = await queryOne<{ n: number }>(
+    c.env.DB,
     "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL",
-  ).first<{ n: number }>();
+  );
   return Number(row?.n ?? 0);
 }
 
@@ -107,17 +109,18 @@ async function currentUsername(c: {
 
 users.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
-  const res = await c.env.DB.prepare(
+  const rows = await queryAll<UserRow>(
+    c.env.DB,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE archived_at IS NULL ORDER BY id ASC",
-  ).all<UserRow>();
-  const rows = res.results ?? [];
+  );
   // #468：活跃 API key 计数（表未就绪时回落 0，不阻断列表）。
   let counts = new Map<number, number>();
   if (await apiKeysTableAvailable(c.env.DB)) {
-    const countRes = await c.env.DB.prepare(
+    const countRows = await queryAll<{ user_id: number; n: number }>(
+      c.env.DB,
       "SELECT user_id, COUNT(*) AS n FROM user_api_keys WHERE status = 'active' GROUP BY user_id",
-    ).all<{ user_id: number; n: number }>();
-    counts = new Map((countRes.results ?? []).map((r) => [r.user_id, Number(r.n)]));
+    );
+    counts = new Map(countRows.map((r) => [r.user_id, Number(r.n)]));
   }
   // Login falls back to ADMIN_USERNAME only while the table has no active user (routes/auth.ts).
   // Report that account so the list never hides the administrator who is signed in.
@@ -154,19 +157,21 @@ users.post("/", async (c) => {
   }
   const hash = await hashPassword(parsed.data.password);
   try {
-    await c.env.DB.prepare("INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, ?, ?)")
-      .bind(parsed.data.username, hash, parsed.data.role, permissions)
-      .run();
+    await executeSql(c.env.DB, "INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, ?, ?)", [
+      parsed.data.username,
+      hash,
+      parsed.data.role,
+      permissions,
+    ]);
   } catch (error) {
-    if (/UNIQUE/i.test((error as Error).message))
-      return c.json({ ok: false, status: 409, error: "username exists" }, 409);
+    if (isUniqueError(error)) return c.json({ ok: false, status: 409, error: "username exists" }, 409);
     throw error;
   }
-  const row = await c.env.DB.prepare(
+  const row = await queryOne<UserRow>(
+    c.env.DB,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ?",
-  )
-    .bind(parsed.data.username)
-    .first<UserRow>();
+    [parsed.data.username],
+  );
   return c.json({ ok: true, user: row ? publicUser(row) : null }, 201);
 });
 
@@ -174,11 +179,11 @@ users.put("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  const existing = await c.env.DB.prepare(
+  const existing = await queryOne<UserRow>(
+    c.env.DB,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ? AND archived_at IS NULL",
-  )
-    .bind(id)
-    .first<UserRow>();
+    [id],
+  );
   if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
   const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success)
@@ -187,11 +192,11 @@ users.put("/:id", async (c) => {
 
   // 最后管理员保护：管理员降级为 member 前需仍有其他活跃管理员。
   if (existing.role === "administrator" && body.role === "member") {
-    const admins = await c.env.DB.prepare(
+    const admins = await queryOne<{ n: number }>(
+      c.env.DB,
       "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL AND id != ?",
-    )
-      .bind(id)
-      .first<{ n: number }>();
+      [id],
+    );
     if (Number(admins?.n ?? 0) === 0)
       return c.json({ ok: false, status: 409, error: "cannot demote the last administrator" }, 409);
   }
@@ -207,7 +212,8 @@ users.put("/:id", async (c) => {
   // #666 A3：只要发生角色/权限/口令/用户名变更，就递增 token_version 吊销该用户所有旧会话令牌。
   const revoke =
     body.password || body.role !== undefined || body.permissions !== undefined || body.username !== undefined;
-  await c.env.DB.prepare(
+  await executeSql(
+    c.env.DB,
     `UPDATE users SET
       username = COALESCE(?, username),
       password_hash = COALESCE(?, password_hash),
@@ -216,14 +222,13 @@ users.put("/:id", async (c) => {
       token_version = token_version + ${revoke ? 1 : 0},
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
      WHERE id = ? AND archived_at IS NULL`,
-  )
-    .bind(body.username ?? null, passwordHash ?? null, body.role ?? null, permissions ?? null, id)
-    .run();
-  const savedRow = await c.env.DB.prepare(
+    [body.username ?? null, passwordHash ?? null, body.role ?? null, permissions ?? null, id],
+  );
+  const savedRow = await queryOne<UserRow>(
+    c.env.DB,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ?",
-  )
-    .bind(id)
-    .first<UserRow>();
+    [id],
+  );
   return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
 });
 
@@ -231,20 +236,22 @@ users.delete("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  const existing = await c.env.DB.prepare("SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL")
-    .bind(id)
-    .first<{ id: number; username: string; role: Role }>();
+  const existing = await queryOne<{ id: number; username: string; role: Role }>(
+    c.env.DB,
+    "SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL",
+    [id],
+  );
   if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
   const me = await currentUsername(c);
   if (me && existing.username === me)
     return c.json({ ok: false, status: 409, error: "cannot archive the current user" }, 409);
   if (existing.role === "administrator" && (await adminCount(c)) <= 1)
     return c.json({ ok: false, status: 409, error: "cannot archive the last administrator" }, 409);
-  await c.env.DB.prepare(
+  await executeSql(
+    c.env.DB,
     "UPDATE users SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), token_version = token_version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-  )
-    .bind(id)
-    .run();
+    [id],
+  );
   return c.json({ ok: true, archived: id });
 });
 
@@ -252,10 +259,7 @@ users.delete("/:id", async (c) => {
 
 /** 校验目标用户存在且未归档；不存在返回 404 标记。 */
 async function requireActiveUser(db: Env["DB"], id: number): Promise<UserRow | null> {
-  return db
-    .prepare("SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL")
-    .bind(id)
-    .first<UserRow>();
+  return queryOne<UserRow>(db, "SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL", [id]);
 }
 
 users.get("/:id/api-keys", async (c) => {
@@ -265,12 +269,12 @@ users.get("/:id/api-keys", async (c) => {
   if (!(await apiKeysTableAvailable(c.env.DB)))
     return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
   if (!(await requireActiveUser(c.env.DB, id))) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
-  const res = await c.env.DB.prepare(
+  const rows = await queryAll<ApiKeyRow>(
+    c.env.DB,
     "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE user_id = ? ORDER BY id ASC",
-  )
-    .bind(id)
-    .all<ApiKeyRow>();
-  return c.json({ ok: true, apiKeys: (res.results ?? []).map(apiKeyPublic) });
+    [id],
+  );
+  return c.json({ ok: true, apiKeys: rows.map(apiKeyPublic) });
 });
 
 users.post("/:id/api-keys", async (c) => {
@@ -284,23 +288,26 @@ users.post("/:id/api-keys", async (c) => {
   if (!parsed.success)
     return c.json({ ok: false, status: 400, error: "invalid api key payload", issues: parsed.error.issues }, 400);
   const { raw, hash, prefix } = await generateApiKey();
-  const insert = await c.env.DB.prepare(
+  const insert = await executeSql(
+    c.env.DB,
     "INSERT INTO user_api_keys (user_id, name, key_hash, key_prefix, status) VALUES (?, ?, ?, ?, 'active')",
-  )
-    .bind(id, parsed.data.name, hash, prefix)
-    .run();
-  const row = await c.env.DB.prepare(
-    "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE id = ?",
-  )
-    .bind(insert.meta.last_row_id)
-    .first<ApiKeyRow>();
+    [id, parsed.data.name, hash, prefix],
+  );
+  const row =
+    insert.lastRowId !== null
+      ? await queryOne<ApiKeyRow>(
+          c.env.DB,
+          "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE id = ?",
+          [insert.lastRowId],
+        )
+      : null;
   // 打点：#468 记录创建（明文已脱敏为前缀；错误不影响主流程）。
   try {
-    await c.env.DB.prepare(
+    await executeSql(
+      c.env.DB,
       "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_create', NULL, ?)",
-    )
-      .bind(String(id), JSON.stringify({ name: parsed.data.name, key: redactKey(raw) }))
-      .run();
+      [String(id), JSON.stringify({ name: parsed.data.name, key: redactKey(raw) })],
+    );
   } catch {
     // 审计写入失败不阻断创建。
   }
@@ -315,25 +322,25 @@ users.post("/:id/api-keys/:keyId/revoke", async (c) => {
     return c.json({ ok: false, status: 400, error: "bad id" }, 400);
   if (!(await apiKeysTableAvailable(c.env.DB)))
     return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
-  const existing = await c.env.DB.prepare(
+  const existing = await queryOne<{ id: number; name: string; key_prefix: string; status: string }>(
+    c.env.DB,
     "SELECT id, name, key_prefix, status FROM user_api_keys WHERE id = ? AND user_id = ?",
-  )
-    .bind(keyId, id)
-    .first<{ id: number; name: string; key_prefix: string; status: string }>();
+    [keyId, id],
+  );
   if (!existing) return c.json({ ok: false, status: 404, error: "api key not found" }, 404);
   if (existing.status === "revoked") return c.json({ ok: false, status: 409, error: "api key already revoked" }, 409);
-  await c.env.DB.prepare(
+  await executeSql(
+    c.env.DB,
     "UPDATE user_api_keys SET status = 'revoked', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?",
-  )
-    .bind(keyId, id)
-    .run();
+    [keyId, id],
+  );
   // 打点：记录撤销（明文脱敏）。
   try {
-    await c.env.DB.prepare(
+    await executeSql(
+      c.env.DB,
       "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_revoke', NULL, ?)",
-    )
-      .bind(String(id), JSON.stringify({ name: existing.name, key: existing.key_prefix }))
-      .run();
+      [String(id), JSON.stringify({ name: existing.name, key: existing.key_prefix })],
+    );
   } catch {
     // 审计写入失败不阻断撤销。
   }
