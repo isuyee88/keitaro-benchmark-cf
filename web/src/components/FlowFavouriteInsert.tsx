@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import Modal from "./Modal";
+import TcDataTable from "./TcDataTable";
 import {
   favouriteInsertFailure,
   favouriteSchemaLabel,
@@ -148,42 +149,47 @@ export default function FlowFavouriteInsert({
                     : "No shared favourite flows yet. Mark a Flow as favourite to reuse it here."}
                 </p>
               ) : (
-                <div className="max-h-80 overflow-auto">
-                  <table className="tc-table w-full">
-                    <thead>
-                      <tr>
-                        <th>Flow</th>
-                        <th>Source Campaign</th>
-                        <th>Schema</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((row) => (
-                        <tr key={row.id}>
-                          <td>
-                            <label className="flex items-center gap-2">
-                              <input
-                                type="radio"
-                                name="favourite-flow-template"
-                                aria-label={`Select ${row.name}`}
-                                value={row.id}
-                                checked={selected?.id === row.id}
-                                onChange={() => setSelected(row)}
-                                disabled={insert.isPending}
-                              />
-                              <span>{row.name}</span>
-                            </label>
-                          </td>
-                          <td>
-                            {row.campaign_name}
-                            <span className="ml-1 text-xs text-[var(--tc-muted)]">#{row.campaign_id}</span>
-                          </td>
-                          <td>{favouriteSchemaLabel(row.schema_mode)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <TcDataTable
+                  rows={rows}
+                  getKey={(row) => row.id}
+                  emptyText="No shared favourite flows yet."
+                  maxHeight="20rem"
+                  columns={[
+                    {
+                      accessor: "name",
+                      title: "Flow",
+                      render: (row) => (
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="favourite-flow-template"
+                            aria-label={`Select ${row.name}`}
+                            value={row.id}
+                            checked={selected?.id === row.id}
+                            onChange={() => setSelected(row)}
+                            disabled={insert.isPending}
+                          />
+                          <span>{row.name}</span>
+                        </label>
+                      ),
+                    },
+                    {
+                      accessor: "campaign_name",
+                      title: "Source Campaign",
+                      render: (row) => (
+                        <>
+                          {row.campaign_name}
+                          <span className="ml-1 text-xs text-[var(--tc-muted)]">#{row.campaign_id}</span>
+                        </>
+                      ),
+                    },
+                    {
+                      accessor: "schema_mode",
+                      title: "Schema",
+                      render: (row) => favouriteSchemaLabel(row.schema_mode),
+                    },
+                  ]}
+                />
               )}
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span>

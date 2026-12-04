@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "./Modal";
+import TcDataTable from "./TcDataTable";
 import { listEntitiesPage, type EntityRow } from "../lib/entities";
 import { attachFlowToCampaigns } from "../lib/flow-associations";
 import { flowCampaignIds } from "../lib/flow-membership";
@@ -154,46 +155,56 @@ export default function FlowAttachDialog({
             {query ? "No Flows match this search." : "No Flows yet. Create one from the Campaign panel."}
           </p>
         ) : (
-          <div className="max-h-80 overflow-auto">
-            <table className="tc-table w-full" data-testid="flow-attach-table">
-              <thead>
-                <tr>
-                  <th aria-label="Select" />
-                  <th>Name</th>
-                  <th>Offer</th>
-                  <th>Campaigns</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
+          <TcDataTable
+            rows={rows}
+            getKey={(row) => String(row.id)}
+            emptyText="No Flows yet."
+            maxHeight="20rem"
+            testId="flow-attach-table"
+            columns={[
+              {
+                accessor: "select",
+                title: "",
+                width: 40,
+                render: (row) => {
                   const id = String(row.id);
                   const isAttached = attached.has(id);
                   return (
-                    <tr key={id} data-testid={`flow-attach-row-${id}`}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${String(row.name ?? id)}`}
-                          data-testid={`flow-attach-select-${id}`}
-                          checked={selected.includes(id)}
-                          // Already routed by this Campaign: offering it again would only 409/duplicate.
-                          disabled={isAttached || attach.isPending}
-                          onChange={() =>
-                            setSelected((current) =>
-                              current.includes(id) ? current.filter((v) => v !== id) : [...current, id],
-                            )
-                          }
-                        />
-                      </td>
-                      <td>{String(row.name ?? id)}</td>
-                      <td>{row.offer_id == null ? "—" : String(row.offer_id)}</td>
-                      <td>{isAttached ? "Attached" : flowCampaignIds(row).length}</td>
-                    </tr>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${String(row.name ?? id)}`}
+                      data-testid={`flow-attach-select-${id}`}
+                      checked={selected.includes(id)}
+                      disabled={isAttached || attach.isPending}
+                      onChange={() =>
+                        setSelected((current) =>
+                          current.includes(id) ? current.filter((v) => v !== id) : [...current, id],
+                        )
+                      }
+                    />
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
+                },
+              },
+              {
+                accessor: "name",
+                title: "Name",
+                render: (row) => String(row.name ?? row.id),
+              },
+              {
+                accessor: "offer_id",
+                title: "Offer",
+                render: (row) => (row.offer_id == null ? "—" : String(row.offer_id)),
+              },
+              {
+                accessor: "campaigns",
+                title: "Campaigns",
+                render: (row) => {
+                  const id = String(row.id);
+                  return attached.has(id) ? "Attached" : flowCampaignIds(row).length;
+                },
+              },
+            ]}
+          />
         )}
 
         {result && (

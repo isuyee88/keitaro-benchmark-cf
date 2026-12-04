@@ -1,6 +1,8 @@
 // IntegrationDetail.tsx —— /integrations/:slug 专题页（参考：文档入口 + Add account + Search + 账户表）。
 import { Link, useParams } from "react-router";
 
+import TcDataTable from "../components/TcDataTable";
+
 const NAMES: Record<string, string> = {
   "google-ads": "Google Ads",
   tiktok: "TikTok",
@@ -31,22 +33,16 @@ export default function IntegrationDetail() {
       </div>
 
       <div className="mt-4 border-y border-[var(--tc-border)]">
-        <table className="tc-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Status</th>
-              <th>Next update</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colSpan={3} className="py-10 text-center text-[var(--tc-text-muted)]">
-                No accounts connected.
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <TcDataTable
+          rows={[] as Array<{ id: string; name: string; status: string; nextUpdate: string }>}
+          getKey={(row) => row.id}
+          emptyText="No accounts connected."
+          columns={[
+            { accessor: "name", title: "Name" },
+            { accessor: "status", title: "Status" },
+            { accessor: "nextUpdate", title: "Next update" },
+          ]}
+        />
       </div>
 
       <p className="mt-4 text-sm text-[var(--tc-muted)]">
