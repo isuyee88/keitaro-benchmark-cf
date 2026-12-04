@@ -154,6 +154,10 @@ export default function SystemSettings({
         value) are permanently deleted and cannot be restored (0 keeps all). LP token expiration, report display, report
         conversion date and statistics settings are saved but are not applied yet.
       </p>
+      <p data-testid="config-propagation-sla" className="mt-2 text-xs text-[var(--tc-text-muted)]">
+        Configuration propagation SLA: saved routing and settings changes take effect across edge POPs within ≤60s plus
+        the configured cache TTL.
+      </p>
     </SettingsShell>
   );
 }

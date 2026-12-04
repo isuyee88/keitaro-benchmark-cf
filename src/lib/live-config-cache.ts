@@ -930,20 +930,38 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
  * 「改完立即生效」的错觉。要即时生效只能是全局 bump（`CLICK_CACHE_INVALIDATION=global`）。
  */
 export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
+  return invalidateConfigForEntities(env, entity, [id]);
+}
+
+/**
+ * #665 P3：批量定向失效——把批量编辑/改状态涉及的多条实体合并为一次去重 Campaign 失效（最多 1 次全局 bump），
+ * 避免循环逐条触发全局 `livecfg:v1:version` 写冲击 KV 单键 1/s 限制。
+ */
+export async function invalidateConfigForEntities(env: Env, entity: string, rawIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(rawIds.filter(Boolean))];
+  if (ids.length === 0) return;
   if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);
-  let affected: AffectedSet;
-  try {
-    affected = await affectedCampaignIds(env, entity, id);
-  } catch {
-    // 顶层意外分类兜底（评审要求恢复）：任何未预期异常都不能静默放行或半定向。
-    return conservativeInvalidationFallback(env, "unexpected-classification");
+  const mergedCampaigns = new Set<string>();
+  for (const id of ids) {
+    let affected: AffectedSet;
+    try {
+      affected = await affectedCampaignIds(env, entity, id);
+    } catch {
+      return conservativeInvalidationFallback(env, "unexpected-classification");
+    }
+    if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
+    for (const cid of affected.ids) {
+      mergedCampaigns.add(cid);
+      if (mergedCampaigns.size > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
+    }
   }
-  if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
-  if (affected.ids.length === 0) return; // 完整空：无版本读写、无 delete、无 memo 清理
-  if (affected.ids.length > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
-  if (entity === "offers") await bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id);
-  if (entity === "landings") await bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id);
-  await invalidateCampaigns(env, affected.ids);
+  if (mergedCampaigns.size === 0) return;
+  if (entity === "offers") {
+    await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
+  } else if (entity === "landings") {
+    await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
+  }
+  await invalidateCampaigns(env, [...mergedCampaigns]);
 }
 
 /** 保守回退：部分失败不得把已知子集计为成功；事件只含稳定枚举 stage，不带原始错误/参数/token/ID。 */

@@ -1397,4 +1397,29 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
     expect(await readLandingHtmlCached(env, "L7", loader)).toEqual({ available: true, html: "<html>v2</html>" });
   });
+
+  it("批量编辑 20 个共享同一 Campaign 的 Offer 时仅写一次 campaign epoch、0 次全局 version bump (#665 P3)", async () => {
+    const { kv, env } = makeEnv({
+      DB: {
+        prepare: (sql: string) => ({
+          bind: () => ({
+            all: async () => ({
+              success: true,
+              results: sql.includes("campaign_id") ? [{ campaign_id: "C1" }] : [{ id: "f1" }],
+            }),
+          }),
+        }),
+      },
+    });
+    await seedVersion(kv, "v1");
+    const putBefore = kv.putMock.mock.calls.length;
+    const { invalidateConfigForEntities } = await import("./live-config-cache");
+    const offerIds = Array.from({ length: 20 }, (_, i) => String(i + 1));
+    await invalidateConfigForEntities(env, "offers", offerIds);
+
+    const newPuts = kv.putMock.mock.calls.slice(putBefore).map(([k]) => String(k));
+    expect(newPuts.filter((k) => k === liveConfigVersionKey)).toHaveLength(0);
+    expect(newPuts.filter((k) => k === "livecfg:v1:epoch:C1")).toHaveLength(1);
+    expect(newPuts.filter((k) => k.startsWith("livecfg:v1:offer-epoch:"))).toHaveLength(20);
+  });
 });
