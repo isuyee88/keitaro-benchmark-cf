@@ -8,6 +8,7 @@ import { sha256Hex } from "../lib/network-postback-key";
 import { runDomainChecks } from "../lib/domain-check";
 import { defaultRuntimeSettings, runtimeSettingsKey } from "../lib/runtime-settings";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import { buildZip } from "../lib/testing/zip-fixture";
 import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
 vi.mock("../lib/edge-cache", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/edge-cache")>()),
@@ -1064,6 +1065,63 @@ describe("F7 #3 对象编辑器字段（#15–#21）", () => {
       env(),
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("#543 K2：真实 ZIP 上传即解包落 KV，经 /lp 可访问完整站点", async () => {
+    const created = await call("POST", "/api/admin/landings", { name: "L-site" });
+    const id = ((await created.json()) as any).row.id;
+    const zip = await buildZip([
+      { path: "index.html", content: "<h1>Landing</h1><link rel=stylesheet href=assets/app.css>" },
+      { path: "assets/app.css", content: "body{color:green}", method: 8 },
+      { path: "assets/img/logo.jpeg", content: new Uint8Array([255, 216, 255]) },
+    ]);
+    const form = new FormData();
+    form.append("file", new File([zip], "site.zip", { type: "application/zip" }));
+    const res = await app.request(
+      `/api/admin/landings/${id}/zip`,
+      { method: "POST", headers: AUTH.headers, body: form },
+      env(),
+    );
+    expect(res.status).toBe(200);
+    const index = JSON.parse(KV.__store.get(`landing-site:${id}:index`));
+    expect(index.files.map((f: any) => f.path).sort()).toEqual([
+      "assets/app.css",
+      "assets/img/logo.jpeg",
+      "index.html",
+    ]);
+    const served = await app.request(
+      `http://tracker.example/lp/site/${id}/`,
+      { headers: { host: "tracker.example" } },
+      env(),
+    );
+    expect(served.status).toBe(200);
+    expect(await served.text()).toContain("<h1>Landing</h1>");
+  });
+
+  it("#543 K2：含路径穿越或单文件超限条目的 ZIP 整包拒绝", async () => {
+    const created = await call("POST", "/api/admin/landings", { name: "L-trav" });
+    const id = ((await created.json()) as any).row.id;
+
+    const traversal = await buildZip([{ path: "../evil.html", content: "x" }]);
+    const tForm = new FormData();
+    tForm.append("file", new File([traversal], "t.zip", { type: "application/zip" }));
+    const tRes = await app.request(
+      `/api/admin/landings/${id}/zip`,
+      { method: "POST", headers: AUTH.headers, body: tForm },
+      env(),
+    );
+    expect(tRes.status).toBe(400);
+
+    const big = await buildZip([{ path: "index.html", content: new Uint8Array(5 * 1024 * 1024 + 1), method: 8 }]);
+    const bForm = new FormData();
+    bForm.append("file", new File([big], "b.zip", { type: "application/zip" }));
+    const bRes = await app.request(
+      `/api/admin/landings/${id}/zip`,
+      { method: "POST", headers: AUTH.headers, body: bForm },
+      env(),
+    );
+    expect(bRes.status).toBe(400);
+    expect(KV.__store.has(`landing-site:${id}:index`)).toBe(false);
   });
 });
 

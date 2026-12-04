@@ -42,6 +42,7 @@ import { reportProgression, reportProgressionDiagnostic } from "./routes/report-
 import { flowFavourites } from "./routes/flow-favourites";
 import { cost } from "./routes/cost";
 import { ipDbs } from "./routes/ip-dbs";
+import { createLandingSiteRouter } from "./modules/landings/site-routes";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
@@ -163,6 +164,8 @@ app.route("/api/health", health);
 app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route("/lp-redirect", createLandingBridgeRouter());
+// #543 K2：Landing 站点资源公开服务（解包后按相对路径提供）。动态 Offer 宏留空 → 字面量。
+app.route("/lp", createLandingSiteRouter({ resolveOffer: async () => null }));
 app.route(
   "/cta",
   createCtaRouter({
