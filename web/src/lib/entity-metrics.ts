@@ -8,29 +8,30 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
   switch (metric) {
     case "clicks":
     case "uniques":
-    case "streamUniques":
-    case "globalUniques":
-    case "bots":
     case "conversions":
     case "sales":
     case "leads":
     case "rejected":
     case "offers":
-      return fmtInt(stats[metric]);
+      return fmtInt(stats[metric] ?? 0);
+    case "bots":
+    case "streamUniques":
+    case "globalUniques":
     case "lpViews":
     case "lpClicks":
       return stats[metric] == null ? "—" : fmtInt(stats[metric]);
     case "cost":
     case "revenue":
-    case "revenueSale":
-    case "revenueLead":
-    case "revenueRejected":
-    case "revenueTrash":
     case "payout":
     case "profit":
     case "epc":
     case "cpc":
       return fmtMoney(stats[metric]);
+    case "revenueSale":
+    case "revenueLead":
+    case "revenueRejected":
+    case "revenueTrash":
+      return stats[metric] == null ? "—" : fmtMoney(stats[metric]);
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
@@ -57,7 +58,9 @@ export function metricTone(metric: MetricKey | undefined, value: number | null |
 
 /** Sum counts and amounts; recompute ratios from their summed operands. */
 export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
-  const sum = (key: MetricKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
+  // 仅对数值字段求和（ReportRow 中非数值键只有 name；botShare 为派生比例不在此列）。
+  type NumericRowKey = Exclude<keyof ReportRow, "name">;
+  const sum = (key: NumericRowKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
   switch (metric) {
     case "clicks":
     case "uniques":
