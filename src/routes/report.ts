@@ -61,7 +61,13 @@ import {
 } from "../lib/report-metrics";
 import { clickAeDataset } from "../lib/ae-dataset";
 import { AE_RETENTION_DAYS } from "../lib/reconciliation";
-import { edgeCache, observeEdgeCache, serverTimingRecorder, type EdgeJsonCache } from "../lib/edge-cache";
+import {
+  edgeCache,
+  observeEdgeCache,
+  readThroughEdgeJson,
+  serverTimingRecorder,
+  type EdgeJsonCache,
+} from "../lib/edge-cache";
 
 export const report = new Hono<{ Bindings: Env }>();
 report.use("*", requireAdmin);
@@ -114,23 +120,7 @@ async function cachedRows<T>(
   ttl: number,
   compute: () => Promise<T>,
 ): Promise<T> {
-  if (kv) {
-    try {
-      const hit = await kv.get(key, "json");
-      if (hit) return hit as T;
-    } catch {
-      /* 缓存读失败→回源，不阻报表 */
-    }
-  }
-  const rows = await compute();
-  if (kv) {
-    try {
-      await kv.put(key, JSON.stringify(rows), { expirationTtl: ttl });
-    } catch {
-      /* 缓存写失败不阻报表返回 */
-    }
-  }
-  return rows;
+  return readThroughEdgeJson(kv, key, ttl, compute);
 }
 
 async function cachedDimension(

@@ -7,7 +7,7 @@ import type { Env } from "../types";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import { getCacheTelemetrySnapshot } from "../lib/cache-telemetry";
 import { CACHE_TTL } from "../lib/cache";
-import { edgeCache } from "../lib/edge-cache";
+import { edgeCache, readThroughEdgeJson } from "../lib/edge-cache";
 import { readKvJson, writeKvJson } from "../lib/kv-store";
 
 export const systemStatus = new Hono<{ Bindings: Env }>();
@@ -58,17 +58,7 @@ async function readClicksRolled(env: Env): Promise<Record<string, number | strin
 /** 加载全表 COUNT/SUM 聚合快照：先读 Cache API（60s TTL），miss 才执行 D1 聚合并回填。
  *  无 Cache API（离线单测）或缓存读写失败 → 直接回源计算，绝不让缓存挡住路由。 */
 async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
-  const cache = edgeCache();
-  const key = statusAggKey(env);
-  if (cache) {
-    try {
-      const hit = await cache.get<StatusAggregation>(key, "json");
-      if (hit) return hit;
-    } catch {
-      /* cache read 失败当作 miss，回源计算。 */
-    }
-  }
-  const agg: StatusAggregation = {
+  return readThroughEdgeJson(edgeCache(), statusAggKey(env), STATUS_AGG_CACHE_TTL, async () => ({
     clicks: await readClicksRolled(env),
     conv: await scalar<Record<string, number | string>>(
       env.DB,
@@ -104,15 +94,7 @@ async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
           "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
         )
       )?.error ?? null,
-  };
-  if (cache) {
-    try {
-      await cache.put(key, JSON.stringify(agg), { expirationTtl: STATUS_AGG_CACHE_TTL });
-    } catch {
-      /* 缓存写失败不阻断响应。 */
-    }
-  }
-  return agg;
+  }));
 }
 
 systemStatus.get("/", async (c) => {

@@ -6,6 +6,8 @@ import {
   edgeCache,
   edgeCacheUrl,
   observeEdgeCache,
+  readThroughEdgeJson,
+  resetEdgeCacheL0,
   serverTimingRecorder,
 } from "./edge-cache";
 import { reportCacheKey } from "./report-cache-key";
@@ -23,7 +25,10 @@ function memoryCache() {
   return { cache: cache as unknown as Cache, spy: cache, store };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetEdgeCacheL0();
+});
 
 describe("edgeCache (Cache API adapter with a KV-shaped surface)", () => {
   it("returns undefined when the Cache API is unavailable so callers fall back to compute", () => {
@@ -108,5 +113,39 @@ describe("edgeCache (Cache API adapter with a KV-shaped surface)", () => {
       await reportCacheKey("campaign", "production", ["1"]),
     );
     expect(edgeCacheUrl("a/b c")).toBe("https://edge-cache.internal/v1/a%2Fb%20c");
+  });
+
+  it("readThroughEdgeJson uses L0 + singleflight and still records 'hit' via observeEdgeCache", async () => {
+    const { cache, spy } = memoryCache();
+    const outcomes: string[] = [];
+    const observed = observeEdgeCache(edgeCache(cache), (o) => outcomes.push(o));
+    let computes = 0;
+    const compute = async () => {
+      computes += 1;
+      await new Promise((r) => setTimeout(r, 10));
+      return { total: 42 };
+    };
+
+    // 6 concurrent callers -> 1 Cache API read + 1 compute (singleflight)
+    const first = await Promise.all(
+      Array.from({ length: 6 }, () => readThroughEdgeJson(observed, "rt:k1", 60, compute)),
+    );
+    expect(first.every((x) => x.total === 42)).toBe(true);
+    expect(computes).toBe(1);
+    expect(spy.match).toHaveBeenCalledTimes(1);
+
+    // Subsequent read hits L0 (0 Cache API reads) and records "hit"
+    const second = await readThroughEdgeJson(observed, "rt:k1", 60, compute);
+    expect(second).toEqual({ total: 42 });
+    expect(spy.match).toHaveBeenCalledTimes(1);
+    expect(outcomes[0]).toBe("miss");
+    expect(outcomes.slice(1).every((o) => o === "hit")).toBe(true);
+  });
+
+  it("readThroughEdgeJson bypasses L0 when cache is undefined", async () => {
+    let n = 0;
+    const compute = async () => ({ n: ++n });
+    expect(await readThroughEdgeJson(undefined, "rt:off", 60, compute)).toEqual({ n: 1 });
+    expect(await readThroughEdgeJson(undefined, "rt:off", 60, compute)).toEqual({ n: 2 });
   });
 });

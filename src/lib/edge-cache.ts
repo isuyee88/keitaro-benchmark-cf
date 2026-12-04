@@ -8,11 +8,27 @@
 // cache.put 无论是否真的存储都返回 undefined，因此命中与否只能从读侧观测：observeEdgeCache +
 // serverTimingRecorder 在响应上追加 `Server-Timing: rc;desc=hit|miss|off`，供上线核验。
 
+import { TieredCache } from "./tiered-cache";
+
 /** 单条缓存值的字节上限：超出不写缓存（报表大页直接回源，不挤占 colo 缓存）。 */
 export const EDGE_CACHE_MAX_BYTES = 1024 * 1024;
 
 /** 命名缓存名；改变存储格式时升版本即可整体失效旧条目。 */
 export const EDGE_CACHE_NAME = "edge-cache-v1";
+
+/**
+ * #753 子系统 A：报表/状态 Cache API 读穿前的 L0 + Singleflight。
+ * - 同 isolate 内短窗口（15s）免 Cache API 往返；
+ * - 并发相同查询只触发一次 Cache API 读与一次回源计算（Singleflight）。
+ */
+const EDGE_L0_TTL_MS = 15_000;
+const EDGE_L0_MAX_ENTRIES = 256;
+const edgeL0 = new TieredCache<string, unknown>({ ttlMs: EDGE_L0_TTL_MS, maxEntries: EDGE_L0_MAX_ENTRIES });
+
+/** 测试隔离用：清空模块级 L0 缓存。 */
+export function resetEdgeCacheL0(): void {
+  edgeL0.invalidateAll();
+}
 
 const ORIGIN = "https://edge-cache.internal/v1/";
 
@@ -76,6 +92,9 @@ export function edgeCache(
   } as EdgeJsonCache;
 }
 
+const EDGE_RECORD = Symbol("edgeCacheRecord");
+type ObservedEdgeCache = EdgeJsonCache & { [EDGE_RECORD]?: (outcome: EdgeCacheOutcome) => void };
+
 /** Wraps a cache so every read reports hit/miss; an absent cache reports "off" once. */
 export function observeEdgeCache(
   cache: EdgeJsonCache | undefined,
@@ -85,14 +104,16 @@ export function observeEdgeCache(
     record("off");
     return undefined;
   }
-  return {
+  const observed = {
     async get(key: string, type?: "json") {
       const value = await (type === "json" ? cache.get(key, "json") : cache.get(key));
       record(value === null || value === undefined ? "miss" : "hit");
       return value;
     },
-    put: (key, value, options) => cache.put(key, value, options),
-  } as EdgeJsonCache;
+    put: (key: string, value: string, options?: { expirationTtl?: number }) => cache.put(key, value, options),
+    [EDGE_RECORD]: record,
+  } as ObservedEdgeCache;
+  return observed;
 }
 
 interface HeaderSink {
@@ -102,4 +123,45 @@ interface HeaderSink {
 /** Records cache outcomes as `Server-Timing: rc;desc=<outcome>` entries on the response. */
 export function serverTimingRecorder(c: HeaderSink): (outcome: EdgeCacheOutcome) => void {
   return (outcome) => c.header("Server-Timing", `rc;desc=${outcome}`, { append: true });
+}
+
+/**
+ * #753 子系统 A：统一 Cache API 读穿 + L0 + Singleflight 入口。
+ * - `cache === undefined`（离线单测 / Cache API 不可用 / bypass）直接回源，不入 L0，保持测试隔离。
+ * - `cache` 可用时先过 L0 + Singleflight，miss 再查 Cache API，仍 miss 才调 `compute()` 并异步/同步回填。
+ * - 计算结果为空值（null/undefined）不写入 Cache API；`onL0Hit` 用于补发 `Server-Timing: rc;desc=hit`。
+ */
+export async function readThroughEdgeJson<T>(
+  cache: EdgeJsonCache | undefined,
+  key: string,
+  ttlSeconds: number,
+  compute: () => Promise<T>,
+  onL0Hit?: () => void,
+): Promise<T> {
+  if (!cache) return compute();
+  let ranLoader = false;
+  const value = (await edgeL0.get(key, async () => {
+    ranLoader = true;
+    try {
+      const hit = await cache.get<T>(key, "json");
+      if (hit !== null && hit !== undefined) return hit;
+    } catch {
+      /* 缓存读失败→回源，不阻断报表/状态页 */
+    }
+    const computed = await compute();
+    if (computed !== null && computed !== undefined) {
+      try {
+        await cache.put(key, JSON.stringify(computed), { expirationTtl: ttlSeconds });
+      } catch {
+        /* 缓存写失败不阻断返回 */
+      }
+    }
+    return computed;
+  })) as T;
+  if (!ranLoader) {
+    onL0Hit?.();
+    (cache as ObservedEdgeCache)[EDGE_RECORD]?.("hit");
+  }
+  if (value === null || value === undefined) edgeL0.invalidate(key);
+  return value;
 }
