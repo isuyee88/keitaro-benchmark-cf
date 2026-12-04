@@ -1,0 +1,136 @@
+name: deploy
+
+# 生产部署自动化（用户 2026-12-04 提议：让 GitHub Actions 自己部署到 Cloudflare）。
+#
+# 设计原则：**不绕过仓库既有发布门禁**。
+#   本 workflow 不是裸 `wrangler deploy`（AGENTS.md 明令禁止），而是调用仓库唯一发布入口
+#   `node ops/run.mjs deploy prod --yes`，并先在本 job 内跑出 `local/preflight` 收据并发布
+#   commit status，使 strict 模式**合法通过**，而不是靠 --bypass 蒙过门禁。
+#
+# 必备仓库 secrets（Settings → Secrets and variables → Actions）：
+#   CLOUDFLARE_API_TOKEN   —— 需 D1 Edit / Workers Scripts Edit / Workers KV Storage Edit /
+#                             Durable Objects Edit / Account Settings Read（迁移与健康核验需要）
+#   CLOUDFLARE_ACCOUNT_ID  —— 账户 ID
+#   （GITHUB_TOKEN 由 Actions 自动提供，用于 gh api 发布状态与查询已合并 PR）
+#
+# 强烈建议：在 Settings → Environments 建立 `production` 环境并配置 Required reviewers，
+#   使自动部署仍需人工批准；否则 main 每次 CI 变绿都会直接上线。
+#
+# 触发：
+#   1) ci 在 main 上成功 → 自动部署（若 secrets 缺失则跳过并给出明确提示）
+#   2) 手动 workflow_dispatch（可选 emergency bypass，仅限事故）
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bypass:
+        description: "事故应急：跳过本地 preflight/stage 证据门禁（仍执行 D1/DO/上传/健康核验）"
+        type: boolean
+        default: false
+
+# 同一时刻只允许一个生产部署；不取消进行中的部署，避免半途中断。
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  statuses: write
+  pull-requests: read
+  actions: read
+
+jobs:
+  deploy:
+    # 自动触发只接受「ci 在 main 上成功」；手动触发无条件。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Resolve target commit
+        id: target
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify credentials present
+        id: creds
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 未配置，跳过自动部署。"
+            echo "在 Settings → Secrets and variables → Actions 配置后本 workflow 即可自动上线。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        if: steps.creds.outputs.ready == 'true'
+        run: npm ci
+
+      # 1) 跑本地 preflight（lint / typecheck / unit / scripts / codex）并落收据。
+      #    这是 strict 模式要求的 `local/preflight` 证据来源。
+      - name: Local preflight (evidence for strict gate)
+        if: steps.creds.outputs.ready == 'true' && !(inputs.bypass == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ops/scripts/dev/preflight-push.mjs
+
+      # 2) 把 local/preflight 成功状态发布到该 commit，使 deploy 的 strict 门禁合法通过。
+      - name: Publish local/preflight status
+        if: steps.creds.outputs.ready == 'true' && !(inputs.bypass == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ops/scripts/dev/preflight-push.mjs --publish
+
+      # 3) 走仓库唯一发布入口（核验 merged PR、exact-main、收据、产物 → D1/DO/上传/健康）。
+      - name: Deploy via ops/run.mjs
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ inputs.bypass }}" = "true" ]; then
+            echo "::warning::BYPASS 模式部署（事故应急，release.json 将记录 evidenceMode=bypass）"
+            node ops/run.mjs deploy prod --yes --bypass
+          else
+            node ops/run.mjs deploy prod --yes
+          fi
+
+      - name: Post-deploy health check
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          body=$(curl -fsS --max-time 30 https://p.isuyee.com/api/health)
+          echo "$body"
+          echo "$body" | grep -q '"status":"ok"' || { echo "::error::health not ok"; exit 1; }
+          tag=$(echo "$body" | sed -n 's/.*"tag":"\(gh-[0-9a-f]*\)".*/\1/p')
+          echo "deployed tag: $tag (expected gh-${{ steps.target.outputs.sha }})"
+
+      - name: Skipped (no credentials)
+        if: steps.creds.outputs.ready != 'true'
+        run: echo "自动部署已跳过：缺少 Cloudflare 凭据。"
