@@ -6,7 +6,16 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import type { Env } from "../types";
-import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
+import {
+  d1BookmarkOf,
+  dbSession,
+  executeBatch,
+  executeSql,
+  parseD1Bookmark,
+  prepareStmt,
+  queryAll,
+  queryOne,
+} from "../infra/db";
 import {
   ENTITIES,
   type EntityDef,
@@ -206,9 +215,10 @@ async function createEntityObject(
   if (activation && "error" in activation) return c.json({ ok: false, status: 400, error: activation.error }, 400);
   const baseQuery = insertEntity(def, undefined, parsed.data);
   const q = activation ? activation.guard(baseQuery) : baseQuery;
+  const writeDb = dbSession(c.env.DB, parseD1Bookmark(c.req.header("x-d1-bookmark")) ?? "first-primary");
   let newId: number;
   try {
-    const result = await executeSql(c.env.DB, q.sql, q.params);
+    const result = await executeSql(writeDb, q.sql, q.params);
     if (result.changes === 0)
       return c.json({ ok: false, status: 409, error: "Campaign targets changed; reload before saving" }, 409);
     newId = result.lastRowId ?? 0;
@@ -217,7 +227,7 @@ async function createEntityObject(
     throw e;
   }
   const g = getEntityById(def, String(newId));
-  const row = await queryOne(c.env.DB, g.sql, g.params);
+  const row = await queryOne(writeDb, g.sql, g.params);
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   // #379 P1 版本化主动失效：影响路由配置的实体写成功后 bump 全局版本，旧 key 靠 TTL 过期。
@@ -226,6 +236,8 @@ async function createEntityObject(
     await invalidateConfigForEntity(c.env, name, String(newId));
   // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
   if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
+  const nextBookmark = d1BookmarkOf(writeDb);
+  if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
   return c.json({ ok: true, row: serialized }, 201);
 }
 
@@ -397,9 +409,10 @@ async function updateEntityObject(
         ],
       }
     : activatedQuery;
+  const writeDb = dbSession(c.env.DB, parseD1Bookmark(c.req.header("x-d1-bookmark")) ?? "first-primary");
   let changes: number;
   try {
-    const result = await executeSql(c.env.DB, q.sql, q.params);
+    const result = await executeSql(writeDb, q.sql, q.params);
     changes = result.changes;
   } catch (e) {
     if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
@@ -439,7 +452,7 @@ async function updateEntityObject(
     return c.json({ ok: false, status: 404, error: "not found" }, 404);
   }
   const g = getEntityById(def, id);
-  const row = await queryOne(c.env.DB, g.sql, g.params);
+  const row = await queryOne(writeDb, g.sql, g.params);
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   // #379 P1 版本化主动失效：路由相关实体更新后 bump 全局版本（flow 走 writeFlow 早退，内已 bump）。
@@ -451,6 +464,8 @@ async function updateEntityObject(
     await invalidateHostPolicyCache(c.env, next);
     if (domainOldHost && domainOldHost !== next) await invalidateHostPolicyCache(c.env, domainOldHost);
   }
+  const nextBookmark = d1BookmarkOf(writeDb);
+  if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
   return c.json({ ok: true, row: serialized });
 }
 
@@ -760,7 +775,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const favourite = rawFavourite === undefined ? undefined : rawFavourite === "1";
     const filter = { ...listFilters, source, network, landing, campaignId, favourite };
     // Use the same D1 session for membership, metrics and the current page.
-    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+    const requestBookmark = parseD1Bookmark(c.req.header("x-d1-bookmark"));
+    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE), requestBookmark);
     let listRows: Record<string, unknown>[];
     let total: number;
     if (workbenchName && (metricSort || withClicks)) {
@@ -924,6 +940,8 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         }
       }
     }
+    const nextBookmark = d1BookmarkOf(db);
+    if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
     return c.json({
       ok: true,
       limit,
@@ -1183,14 +1201,22 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   });
 
   r.get("/:id", async (c) => {
+    const requestBookmark = parseD1Bookmark(c.req.header("x-d1-bookmark"));
+    const db = requestBookmark
+      ? adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE), requestBookmark)
+      : c.env.DB;
     if (name === "flows") {
-      const row = await loadFlowDetail(c.env.DB, c.req.param("id"));
+      const row = await loadFlowDetail(db, c.req.param("id"));
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const nextBookmark = d1BookmarkOf(db);
+      if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
       return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));
-    const row = await queryOne(c.env.DB, q.sql, q.params);
+    const row = await queryOne(db, q.sql, q.params);
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+    const nextBookmark = d1BookmarkOf(db);
+    if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
     return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   });
 

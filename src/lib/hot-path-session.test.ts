@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { adminReadMode, adminReadSession, hotPathReadMode, hotPathSession } from "./hot-path-session";
+import {
+  adminReadMode,
+  adminReadSession,
+  d1BookmarkOf,
+  hotPathReadMode,
+  hotPathSession,
+  parseD1Bookmark,
+} from "./hot-path-session";
 
 describe("hotPathReadMode", () => {
   it("默认 replica；显式 primary 才回退主库", () => {
@@ -59,5 +66,16 @@ describe("adminReadSession", () => {
   it("无 withSession 时原样返回", () => {
     const plain = { prepare: () => undefined };
     expect(adminReadSession(plain as never)).toBe(plain);
+  });
+
+  it("传入有效 D1 bookmark 时走 withSession(bookmark) 并安全读取 getBookmark", () => {
+    const calls: string[] = [];
+    const session = { getBookmark: () => "bm-0001-abc" };
+    const db = { withSession: (constraint: string) => (calls.push(constraint), session) };
+    const got = adminReadSession(db as never, "replica", " bm-0001-abc ");
+    expect(got).toBe(session);
+    expect(calls).toEqual(["bm-0001-abc"]);
+    expect(d1BookmarkOf(got)).toBe("bm-0001-abc");
+    expect(parseD1Bookmark("bad bookmark\n")).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { markAdminWrite } from "./admin-fresh-read";
+import { getD1Bookmark, markAdminWrite, setD1Bookmark } from "./admin-fresh-read";
 import { clearToken, getToken } from "./auth";
 import { clearSessionExpiry } from "./session-expiry";
 import { loginRedirect } from "./login-return";
@@ -93,17 +93,21 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   if (callerSignal?.aborted) abortFromCaller();
   const token = getToken();
 
+  const usesD1Session = path.startsWith("/api/admin/") || path.startsWith("/api/report");
   let res: Response;
   let text: string;
   try {
     const requestHeaders = new Headers(headers);
     requestHeaders.set("accept", requestHeaders.get("accept") ?? "application/json");
     if (token && !requestHeaders.has("authorization")) requestHeaders.set("authorization", `Bearer ${token}`);
+    const bookmark = usesD1Session ? getD1Bookmark() : null;
+    if (bookmark && !requestHeaders.has("x-d1-bookmark")) requestHeaders.set("x-d1-bookmark", bookmark);
     res = await fetch(path, {
       ...rest,
       headers: requestHeaders,
       signal: controller.signal,
     });
+    if (usesD1Session) setD1Bookmark(res.headers.get("x-d1-bookmark"));
     text = await res.text();
   } catch (e) {
     if (timedOut) throw new ApiError(`请求超时（${timeoutMs}ms）`, 0, "timeout");

@@ -27,7 +27,7 @@ import {
   type TrendDimensionRow,
 } from "../lib/report-object";
 import { workbenchEntityFilter, type WorkbenchEntityName } from "../lib/entities";
-import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
+import { adminReadMode, adminReadSession, parseD1Bookmark } from "../lib/hot-path-session";
 import { dimensionRange } from "../lib/stats-range";
 import {
   campaignReportQuery,
@@ -395,7 +395,8 @@ report.get("/over", async (c) => {
     const filter = workbenchEntityFilter((key) => c.req.query(key));
     try {
       // #46-C21：会话初始化（adminReadSession/withSession 可能同步失败）纳入安全异常边界。
-      const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+      const bookmark = parseD1Bookmark(c.req.header("x-d1-bookmark"));
+      const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE), bookmark);
       // #46：Campaigns/Offers/Landings 默认 scope 下列表仍可分页到 >20k 实体——不按全量匹配 ID 取数
       //（会触发 20,000 成员上限 502），改为对“有点击或转化”的候选做分批成员核实；AE 分组 20k 保护不变。
       const denseScope = scopeName === "campaigns" || scopeName === "offers" || scopeName === "landings";
@@ -703,7 +704,8 @@ report.get("/networks", async (c) => {
     const window = workbenchWindow(rawSince, rawUntil);
     if (!window) return c.json({ ok: false, error: "invalid workbench date range" }, 400);
     const fresh = rawFresh === "1";
-    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
+    const bookmark = parseD1Bookmark(c.req.header("x-d1-bookmark"));
+    const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE), bookmark);
     try {
       const ids = await readWorkbenchIds(db, "networks", filter);
       const rows = await readWorkbenchMetrics(c.env, db, "networks", ids, window, fresh);

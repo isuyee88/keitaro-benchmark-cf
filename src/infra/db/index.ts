@@ -18,8 +18,10 @@ import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/work
 export {
   adminReadMode,
   adminReadSession,
+  d1BookmarkOf,
   hotPathReadMode,
   hotPathSession,
+  parseD1Bookmark,
   type HotPathReadMode,
 } from "../../lib/hot-path-session";
 export { isUniqueError } from "../../modules/shared/db-util";
@@ -28,7 +30,7 @@ export { isUniqueError } from "../../modules/shared/db-util";
 export const D1_MAX_BIND_PARAMS = 99;
 export const D1_SAFE_IN_CHUNK = 90;
 
-export type DbSessionConstraint = "first-primary" | "first-unconstrained";
+export type DbSessionConstraint = "first-primary" | "first-unconstrained" | (string & {});
 
 export type DbLike = Pick<D1Database, "prepare"> & Partial<Pick<D1Database, "batch" | "withSession">>;
 
