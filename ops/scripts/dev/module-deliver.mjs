@@ -24,7 +24,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 
-const BLOCKING = ["quality", "unit", "qa", "cloudflare"];
+const BLOCKING = ["quality", "unit", "ops", "qa", "cloudflare"];
 const NONBLOCKING = ["e2e", "perf", "codex"];
 
 function run(cmd, args, cwd, { allowFail = false, quiet = false } = {}) {
