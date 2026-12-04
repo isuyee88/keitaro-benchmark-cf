@@ -7,6 +7,7 @@
 //   - day_used    = 该民事日内 capacity_counted=1 的转化数。
 // 为约束资源：按 Offer 分页（LIMIT/OFFSET）；数值无漂移时跳过写入；孤儿计数器（无 counted 转化）清零。
 import type { D1Database } from "@cloudflare/workers-types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import { offerCapacityDay } from "./offer-capacity";
 
 export interface CapacityCountReconcileOptions {
@@ -49,30 +50,31 @@ async function reconcileOneOffer(
   offerId: string,
   nowMs: number,
 ): Promise<"updated" | "unchanged" | "skipped"> {
-  const offer = await db
-    .prepare("SELECT conversion_timezone FROM offers WHERE id = ?")
-    .bind(offerId)
-    .first<{ conversion_timezone: string | null }>();
+  const offer = await queryOne<{ conversion_timezone: string | null }>(
+    db,
+    "SELECT conversion_timezone FROM offers WHERE id = ?",
+    [offerId],
+  );
   // Orphan offer（offer 行已被删除/归档）：不伪造计数器，跳过。conversion_timezone 为 NULL 表示 UTC。
   if (!offer) return "skipped";
   const timezone = offer.conversion_timezone || "UTC";
   const window = offerCapacityDay(timezone, nowMs);
   // 聚合真实口径（created_at 半开区间与后台 USAGE_SQL 同口径）。
-  const agg = await db
-    .prepare(
-      `SELECT COUNT(*) AS total_used,
-        COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS day_used
-       FROM conversions WHERE offer_id = ? AND capacity_counted = 1`,
-    )
-    .bind(window.since, window.until, offerId)
-    .first<{ total_used: number; day_used: number }>();
+  const agg = await queryOne<{ total_used: number; day_used: number }>(
+    db,
+    `SELECT COUNT(*) AS total_used,
+      COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS day_used
+     FROM conversions WHERE offer_id = ? AND capacity_counted = 1`,
+    [window.since, window.until, offerId],
+  );
   if (!agg) return "skipped";
   const totalUsed = Number(agg.total_used);
   const dayUsed = Number(agg.day_used);
-  const existing = await db
-    .prepare("SELECT total_used, day_key, day_used FROM offer_capacity_counters WHERE offer_id = ?")
-    .bind(offerId)
-    .first<{ total_used: number; day_key: string | null; day_used: number }>();
+  const existing = await queryOne<{ total_used: number; day_key: string | null; day_used: number }>(
+    db,
+    "SELECT total_used, day_key, day_used FROM offer_capacity_counters WHERE offer_id = ?",
+    [offerId],
+  );
   // 无漂移：跳过写，保持幂等、少写配额。
   if (
     existing &&
@@ -83,21 +85,18 @@ async function reconcileOneOffer(
     return "unchanged";
   // #632：漂移修正走单条原子重算（聚合在写回语句内重新执行），并发已提交的回传不会被旧值覆盖。
   // 时区/日桶守卫不满足时 UPDATE 为 0：明确跳过（保留更新的事实，交给下一轮完整对账收敛）。
-  const applied = await db
-    .prepare(RECONCILE_UPSERT_SQL)
-    .bind(
-      offerId,
-      window.localDate,
-      window.since,
-      window.until,
-      new Date(nowMs).toISOString(),
-      offerId,
-      offerId,
-      offer.conversion_timezone ?? null,
-      window.localDate,
-    )
-    .run();
-  if (Number(applied?.meta?.changes ?? 0) === 0) return "skipped";
+  const applied = await executeSql(db, RECONCILE_UPSERT_SQL, [
+    offerId,
+    window.localDate,
+    window.since,
+    window.until,
+    new Date(nowMs).toISOString(),
+    offerId,
+    offerId,
+    offer.conversion_timezone ?? null,
+    window.localDate,
+  ]);
+  if (applied.changes === 0) return "skipped";
   return "updated";
 }
 
@@ -116,8 +115,7 @@ export async function reconcileCapacityCounters(
   const counted = new Set<string>();
   let offset = 0;
   while (result.pages < maxPages) {
-    const page = await db.prepare(COUNTED_OFFERS_PAGE_SQL).bind(pageSize, offset).all<{ offer_id: string }>();
-    const rows = page?.results ?? [];
+    const rows = await queryAll<{ offer_id: string }>(db, COUNTED_OFFERS_PAGE_SQL, [pageSize, offset]);
     for (const row of rows) {
       const offerId = String(row.offer_id);
       if (!offerId) continue;
@@ -135,27 +133,26 @@ export async function reconcileCapacityCounters(
   let counterOffset = 0;
   const orphanPageSize = 100;
   for (;;) {
-    const page = await db
-      .prepare("SELECT offer_id, total_used, day_used FROM offer_capacity_counters ORDER BY offer_id LIMIT ? OFFSET ?")
-      .bind(orphanPageSize, counterOffset)
-      .all<{ offer_id: string; total_used: number; day_used: number }>();
-    const rows = page?.results ?? [];
+    const rows = await queryAll<{ offer_id: string; total_used: number; day_used: number }>(
+      db,
+      "SELECT offer_id, total_used, day_used FROM offer_capacity_counters ORDER BY offer_id LIMIT ? OFFSET ?",
+      [orphanPageSize, counterOffset],
+    );
     for (const row of rows) {
       const offerId = String(row.offer_id);
       if (counted.has(offerId)) continue;
       if (Number(row.total_used) !== 0 || Number(row.day_used) !== 0) {
         // #632 分页/预算安全：逐行 NOT EXISTS 原子复核；本轮未扫描到的页或扫描快照后新增的
         // counted 转化不会被误清零；reset 仅在确实归零时计数。
-        const reset = await db
-          .prepare(
-            `UPDATE offer_capacity_counters
+        const reset = await executeSql(
+          db,
+          `UPDATE offer_capacity_counters
              SET total_used = 0, day_key = NULL, day_used = 0, updated_at = ?
              WHERE offer_id = ?
                AND NOT EXISTS (SELECT 1 FROM conversions WHERE offer_id = ? AND capacity_counted = 1)`,
-          )
-          .bind(new Date(nowMs).toISOString(), offerId, offerId)
-          .run();
-        if (Number(reset?.meta?.changes ?? 0) > 0) result.reset += 1;
+          [new Date(nowMs).toISOString(), offerId, offerId],
+        );
+        if (reset.changes > 0) result.reset += 1;
       }
     }
     counterOffset += Math.max(rows.length, 1);

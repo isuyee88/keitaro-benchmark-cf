@@ -14,6 +14,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 
 import type { Env } from "../types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import { batchInsertAdminLogs } from "./admin-logs";
 
 export const CAPI_SETTINGS_KEY = "capi";
@@ -89,10 +90,9 @@ export function parsePlatformInput(input: unknown): CapiPlatformConfig {
 }
 
 export async function readCapiConfig(db: D1Database): Promise<CapiConfig> {
-  const row = await db
-    .prepare("SELECT value FROM app_settings WHERE key = ?")
-    .bind(CAPI_SETTINGS_KEY)
-    .first<{ value: string }>();
+  const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", [
+    CAPI_SETTINGS_KEY,
+  ]);
   if (!row) return { ...DEFAULT_CAPI_CONFIG };
   try {
     const parsed = capiConfigSchema.safeParse(JSON.parse(row.value));
@@ -103,14 +103,13 @@ export async function readCapiConfig(db: D1Database): Promise<CapiConfig> {
 }
 
 export async function saveCapiConfig(db: D1Database, config: CapiConfig): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+  await executeSql(
+    db,
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-    )
-    .bind(CAPI_SETTINGS_KEY, JSON.stringify(config))
-    .run();
+    [CAPI_SETTINGS_KEY, JSON.stringify(config)],
+  );
 }
 
 /** 令牌只读自 env secret（绝不落库/回显）。 */
@@ -374,10 +373,10 @@ export async function loadConversionsForDispatch(
        ${scope ? "AND c.conversion_id IN (SELECT value FROM json_each(?))" : ""}
      ORDER BY c.created_at ASC
      LIMIT ?`;
-  const stmt = scope
-    ? db.prepare(sql).bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit)
-    : db.prepare(sql).bind(...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit);
-  const res = await stmt.all<{
+  const params: unknown[] = scope
+    ? [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit]
+    : [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit];
+  const rows = await queryAll<{
     conversion_id: string;
     click_id: string;
     campaign_id: string | null;
@@ -387,8 +386,8 @@ export async function loadConversionsForDispatch(
     revenue: number | null;
     created_at: string;
     sub_ids_json: string | null;
-  }>();
-  return (res.results ?? []).map((row) => ({
+  }>(db, sql, params);
+  return rows.map((row) => ({
     conversionId: row.conversion_id,
     clickId: row.click_id,
     campaignId: row.campaign_id,
@@ -588,22 +587,20 @@ export async function recentCapiLogs(
     metadata: string | null;
   }>
 > {
-  const res = await db
-    .prepare(
-      `SELECT id, created_at, status, error, latency_ms, metadata
-         FROM admin_logs
-        WHERE category = 'capi'
-        ORDER BY id DESC
-        LIMIT ?`,
-    )
-    .bind(Math.min(Math.max(Math.floor(limit), 1), 50))
-    .all();
-  return (res.results ?? []) as Array<{
+  return queryAll<{
     id: number;
     created_at: string;
     status: number | null;
     error: string | null;
     latency_ms: number | null;
     metadata: string | null;
-  }>;
+  }>(
+    db,
+    `SELECT id, created_at, status, error, latency_ms, metadata
+         FROM admin_logs
+        WHERE category = 'capi'
+        ORDER BY id DESC
+        LIMIT ?`,
+    [Math.min(Math.max(Math.floor(limit), 1), 50)],
+  );
 }
