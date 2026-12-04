@@ -154,3 +154,17 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
   - 触发：`ci` 在 main 成功 → 自动；或手动 dispatch（含事故 `--bypass` 选项）。
   - **待用户配置 secrets**：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；缺省时 workflow 安全跳过并告警。
   - 强烈建议同时建 `production` Environment + Required reviewers，避免 main 一绿即上线。
+
+## 2026-12-04 Round 16（#753/#719 B-A 第一步）
+- **PR #787 MERGED**：从 `click.ts` 剥离 6 个纯函数到新模块 `src/lib/click-flow-select.ts`
+  （`computeVisitorCode` / `flowUsesUniquenessFilter` / `hash32` / `pickWeighted` / `pickRandom` / `visitorShardName`）。
+- **顺带去重**：`src/lib/uniqueness.ts` 的 `fnv1a32` 与 click.ts 的 `hash32` 是同一算法两份实现
+  （原注释自认）。改为 `export { hash32 as fnv1a32 }`，单一来源，调用方 API 不变。
+- **新增 7 项单测**（`click-flow-select.test.ts`）：hash 稳定性、加权分布、等权跳过 inactive、global 作用域命名回退、
+  uniqueness 过滤识别、visitor code 形态与空输入不抛错。**这是抽取的主要收益** —— 此前无法独立验证。
+- **量化（诚实）**：`click.ts` 2,359 → **2,323 行**（净 −36）。行为零变化（纯搬移，未改一字逻辑）。
+- **关键事实**：`executeClick` 是**一个 2,001 行单函数**，且 `click.ts` 在 `eslint.config.js` 存量豁免名单内
+  （`max-lines-per-function` 关闭）。这是 #719 的核心病灶，**整体重构需多轮**，
+  后续批次将按「四分支响应/AE 记录构造统一」逐步拆，每批以 302 全链路 + `httpStatus`/`cfg-src`/`cap-src` 分布为门禁。
+- 验证：双 tsc 0；eslint 0 error；prettier clean；click 相关 6 文件 **199 passed**；新增 7 passed。
+- 开放 issue：**33**（未变）。
