@@ -26,6 +26,7 @@ interface TcDataTableProps<T> {
    * and rows are re-ordered in a stable useMemo over (rows, sortStatus). Omit to start unsorted.
    */
   initialSort?: { key: string; dir: "asc" | "desc" };
+  rowClassName?: (record: T, index: number) => string | undefined;
 }
 
 /** Drill a (possibly dot-notation, e.g. "profile.name") accessor into a record. */
@@ -94,6 +95,42 @@ export function nextSortStatus<T>(
  * localeCompare, nulls last). Passing `sortable: false` on a column keeps it non-sortable, and
  * columns without an accessor are never sortable (there is no value key to compare).
  */
+const SORT_ICONS = {
+  sorted: (
+    <svg
+      data-sort-icon="sorted"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 19V5M12 5l-6 6M12 5l6 6" />
+    </svg>
+  ),
+  unsorted: (
+    <svg
+      data-sort-icon="unsorted"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      opacity="0.45"
+    >
+      <path d="M7 15l5 5 5-5M7 9l5-5 5 5" />
+    </svg>
+  ),
+};
+
 export default function TcDataTable<T>({
   rows,
   columns,
@@ -105,6 +142,7 @@ export default function TcDataTable<T>({
   maxHeight,
   pinFirst = false,
   initialSort,
+  rowClassName,
 }: TcDataTableProps<T>) {
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<T> | null>(() =>
     initialSort ? { columnAccessor: initialSort.key, direction: initialSort.dir } : null,
@@ -120,10 +158,6 @@ export default function TcDataTable<T>({
   const handleSort = (next: DataTableSortStatus<T>) =>
     setSortStatus((prev) => nextSortStatus(prev, String(next.columnAccessor)));
 
-  // mantine-datatable only wires header clicks when BOTH sortStatus + onSortStatusChange are passed
-  // together (controlled mode), and its own toggle is two-state (asc<->desc). We control the cycle
-  // ourselves in `handleSort` (asc -> desc -> none) and let the header click through every state, so
-  // onSortStatusChange is always provided. The "none" state simply means we pass no sortStatus.
   const sortProps =
     sortStatus !== null ? { sortStatus, onSortStatusChange: handleSort } : { onSortStatusChange: handleSort };
 
@@ -143,41 +177,8 @@ export default function TcDataTable<T>({
         noRecordsText={emptyText}
         {...(maxHeight ? { maxHeight } : {})}
         pinFirstColumn={pinFirst}
-        sortIcons={{
-          sorted: (
-            <svg
-              data-sort-icon="sorted"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 19V5M12 5l-6 6M12 5l6 6" />
-            </svg>
-          ),
-          unsorted: (
-            <svg
-              data-sort-icon="unsorted"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              opacity="0.45"
-            >
-              <path d="M7 15l5 5 5-5M7 9l5-5 5 5" />
-            </svg>
-          ),
-        }}
+        {...(rowClassName ? { rowClassName } : {})}
+        sortIcons={SORT_ICONS}
         {...(sortProps as object)}
       />
     </div>

@@ -9,6 +9,7 @@ import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
+import CampaignFlowsTable from "../components/CampaignFlowsTable";
 import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
@@ -28,7 +29,6 @@ import FlowBotUaEditor from "../components/FlowBotUaEditor";
 import InboundParametersEditor from "../components/InboundParametersEditor";
 import OutboundTrackingBuilder from "../components/OutboundTrackingBuilder";
 import FlowProgressionSummary from "../components/FlowProgressionSummary";
-import FlowFavouriteButton from "../components/FlowFavouriteButton";
 import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../components/FlowFavouriteInsert";
 import FlowAttachDialog from "../components/FlowAttachDialog";
@@ -2548,208 +2548,33 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   {favouriteFlowsOnly ? "No favourite flows in this Campaign." : "There are no flows yet."}
                 </p>
               ) : (
-                <table className="tc-table mt-4" data-testid="campaign-flows">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Offer</th>
-                      <th>Landing page</th>
-                      <th>Type</th>
-                      <th>Weight</th>
-                      <th>Position</th>
-                      <th>Status</th>
-                      <th>Collect</th>
-                      <th>Clicks</th>
-                      <th>UC</th>
-                      <th>Bots</th>
-                      <th aria-label="Actions" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {campaignFlows.map((f) => {
-                      const stats = flowStats.get(String(f.id));
-                      const inactive = String(f.state ?? "active") !== "active";
-                      return (
-                        <tr
-                          key={f.id}
-                          data-testid={`campaign-flow-row-${f.id}`}
-                          className={inactive ? "opacity-50" : ""}
-                        >
-                          <td>
-                            <FlowFavouriteButton
-                              flowId={String(f.id)}
-                              flowName={String(f.name ?? f.id)}
-                              isFavourite={Number(f.is_favourite) === 1}
-                            />
-                            {String(f.name ?? "—")}
-                          </td>
-                          <td>{String(f.offer_id ?? "—")}</td>
-                          <td>{String(f.landing_id ?? "—")}</td>
-                          <td>
-                            <select
-                              aria-label={`Flow type for ${String(f.name ?? f.id)}`}
-                              className="tc-select"
-                              data-testid={`campaign-flow-type-${f.id}`}
-                              disabled={associationBusy === String(f.id)}
-                              value={String(Number(f.is_default) || 0)}
-                              onChange={(e) =>
-                                patchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })
-                              }
-                            >
-                              <option value="0">Regular</option>
-                              <option value="1">Default</option>
-                              <option value="2">Forced</option>
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              key={`weight-${f.weight}-${associationReset}`}
-                              aria-label={`Weight for ${String(f.name ?? f.id)}`}
-                              className="tc-input w-16"
-                              data-testid={`campaign-flow-weight-${f.id}`}
-                              type="number"
-                              min={0}
-                              max={10000}
-                              step={1}
-                              disabled={associationBusy === String(f.id)}
-                              defaultValue={String(f.weight ?? "")}
-                              // 失焦才写：每敲一个字符就 PATCH 会放大冲突面并打散 rotation 重算。
-                              onBlur={(e) => {
-                                const next = Number(e.target.value);
-                                if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
-                                  e.target.value = String(f.weight ?? 0);
-                                  return;
-                                }
-                                if (next === Number(f.weight)) return;
-                                patchAssociation(String(f.id), { weight: next });
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              key={`position-${f.position}-${associationReset}`}
-                              aria-label={`Position for ${String(f.name ?? f.id)}`}
-                              className="tc-input w-16"
-                              data-testid={`campaign-flow-position-${f.id}`}
-                              type="number"
-                              min={0}
-                              max={10000}
-                              step={1}
-                              disabled={associationBusy === String(f.id)}
-                              defaultValue={String(f.position ?? "")}
-                              onBlur={(e) => {
-                                const next = Number(e.target.value);
-                                if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
-                                  e.target.value = String(f.position ?? 0);
-                                  return;
-                                }
-                                if (next === Number(f.position)) return;
-                                patchAssociation(String(f.id), { position: next });
-                              }}
-                            />
-                          </td>
-                          <td data-testid={`campaign-flow-status-${f.id}`}>
-                            <label className="inline-flex items-center gap-1">
-                              <input
-                                type="checkbox"
-                                aria-label={`Active for ${String(f.name ?? f.id)}`}
-                                data-testid={`campaign-flow-active-${f.id}`}
-                                disabled={associationBusy === String(f.id)}
-                                checked={(f.association_state ?? f.state ?? "active") === "active"}
-                                onChange={(e) =>
-                                  patchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })
-                                }
-                              />
-                              {inactive ? (
-                                <span className="tc-badge">{flowStatusLabel("inactive")}</span>
-                              ) : (
-                                flowStatusLabel("active")
-                              )}
-                            </label>
-                          </td>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Collect clicks for ${String(f.name ?? f.id)}`}
-                              data-testid={`campaign-flow-collect-${f.id}`}
-                              disabled={associationBusy === String(f.id)}
-                              checked={Number(f.collect_clicks ?? 1) === 1}
-                              onChange={(e) =>
-                                patchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })
-                              }
-                            />
-                          </td>
-                          <td data-testid={`campaign-flow-clicks-${f.id}`}>{stats ? stats.clicks : "—"}</td>
-                          <td data-testid={`campaign-flow-uniques-${f.id}`}>{stats ? stats.uniques : "—"}</td>
-                          <td data-testid={`campaign-flow-bots-${f.id}`}>{stats ? stats.bots : "—"}</td>
-                          <td>
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                className="tc-link text-xs"
-                                aria-label={`Progression for ${String(f.name ?? f.id)}`}
-                                aria-expanded={progressionFlowId === String(f.id)}
-                                data-testid={`campaign-flow-progression-${f.id}`}
-                                onClick={() => {
-                                  setProgressionFlowId((current) => (current === String(f.id) ? null : String(f.id)));
-                                  setProgressionMoment(nowMs());
-                                }}
-                              >
-                                LP/Offer
-                              </button>
-                              <button
-                                type="button"
-                                className="tc-link text-xs"
-                                data-testid={`campaign-flow-edit-${f.id}`}
-                                onClick={() => openFlowEditor(String(f.id))}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="tc-link text-xs"
-                                data-testid={`campaign-flow-clone-${f.id}`}
-                                disabled={cloneFlow.isPending}
-                                onClick={() => cloneFlow.mutate(f as Record<string, unknown>)}
-                              >
-                                Clone
-                              </button>
-                              <button
-                                type="button"
-                                className="tc-link text-xs"
-                                data-testid={`campaign-flow-detach-${f.id}`}
-                                disabled={associationBusy === String(f.id)}
-                                onClick={() => {
-                                  // Flow 本身与其它 Campaign 的关联都会保留，但本 Campaign 的
-                                  // 点击会立即停止落在它上面，所以要求二次确认。
-                                  if (window.confirm(`Detach flow "${String(f.name ?? f.id)}" from this Campaign?`)) {
-                                    setAssociationBusy(String(f.id));
-                                    detachMutation.mutate(String(f.id));
-                                  }
-                                }}
-                              >
-                                Detach
-                              </button>
-                              <button
-                                type="button"
-                                className="text-xs text-[var(--tc-danger)]"
-                                data-testid={`campaign-flow-archive-${f.id}`}
-                                disabled={archiveFlow.isPending}
-                                onClick={() => {
-                                  if (window.confirm(`Archive flow "${String(f.name ?? f.id)}"?`)) {
-                                    archiveFlow.mutate(String(f.id));
-                                  }
-                                }}
-                              >
-                                Archive
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <CampaignFlowsTable
+                  flows={campaignFlows}
+                  flowStats={flowStats}
+                  associationBusy={associationBusy}
+                  associationReset={associationReset}
+                  progressionFlowId={progressionFlowId}
+                  clonePending={cloneFlow.isPending}
+                  archivePending={archiveFlow.isPending}
+                  onPatchAssociation={(flowId, patch) => patchAssociation(flowId, patch)}
+                  onToggleProgression={(flowId) => {
+                    setProgressionFlowId((current) => (current === flowId ? null : flowId));
+                    setProgressionMoment(nowMs());
+                  }}
+                  onOpenEdit={(flowId) => openFlowEditor(flowId)}
+                  onClone={(flow) => cloneFlow.mutate(flow)}
+                  onDetach={(flowId, flowName) => {
+                    if (window.confirm(`Detach flow "${flowName}" from this Campaign?`)) {
+                      setAssociationBusy(flowId);
+                      detachMutation.mutate(flowId);
+                    }
+                  }}
+                  onArchive={(flowId, flowName) => {
+                    if (window.confirm(`Archive flow "${flowName}"?`)) {
+                      archiveFlow.mutate(flowId);
+                    }
+                  }}
+                />
               )}
               {progressionFlow && (
                 <FlowProgressionSummary
