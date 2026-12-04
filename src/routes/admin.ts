@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import type { Env } from "../types";
+import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
 import {
   ENTITIES,
   type EntityDef,
@@ -156,11 +157,7 @@ async function syncOfferCache(
 
 async function targetLifecycleConflict(c: Context<{ Bindings: Env }>, name: "offers" | "landings", id: string) {
   const query = liveTargetReferences(name, id);
-  const references = (
-    await c.env.DB.prepare(query.sql)
-      .bind(...query.params)
-      .all<{ campaignId: string; flowId: string }>()
-  ).results;
+  const references = await queryAll<{ campaignId: string; flowId: string }>(c.env.DB, query.sql, query.params);
   if (!references.length) return null;
   return c.json(
     {
@@ -211,20 +208,16 @@ async function createEntityObject(
   const q = activation ? activation.guard(baseQuery) : baseQuery;
   let newId: number;
   try {
-    const result = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .run();
-    if (Number(result.meta?.changes ?? 0) === 0)
+    const result = await executeSql(c.env.DB, q.sql, q.params);
+    if (result.changes === 0)
       return c.json({ ok: false, status: 409, error: "Campaign targets changed; reload before saving" }, 409);
-    newId = Number(result.meta?.last_row_id ?? 0);
+    newId = result.lastRowId ?? 0;
   } catch (e) {
     if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
     throw e;
   }
   const g = getEntityById(def, String(newId));
-  const row = await c.env.DB.prepare(g.sql)
-    .bind(...g.params)
-    .first();
+  const row = await queryOne(c.env.DB, g.sql, g.params);
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   // #379 P1 版本化主动失效：影响路由配置的实体写成功后 bump 全局版本，旧 key 靠 TTL 过期。
@@ -261,21 +254,23 @@ async function updateEntityObject(
 
   // #22：Group 改名与对象引用级联放在同一 batch（事务），避免改名成功、引用悬空。
   if (name === "groups") {
-    const prev = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
-      .bind(id)
-      .first<{ name: string }>();
+    const prev = await queryOne<{ name: string }>(
+      c.env.DB,
+      "SELECT name FROM groups WHERE id = ? AND archived_at IS NULL",
+      [id],
+    );
     if (!prev) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     const q = updateEntity(def, id, parsed.data);
     const nextName = String(parsed.data.name);
-    const stmts = [c.env.DB.prepare(q.sql).bind(...q.params)];
+    const stmts = [prepareStmt(c.env.DB, q.sql, q.params)];
     if (nextName !== prev.name) {
       for (const t of GROUP_REF_TABLES) {
-        stmts.push(c.env.DB.prepare(`UPDATE ${t} SET group_name = ? WHERE group_name = ?`).bind(nextName, prev.name));
+        stmts.push(prepareStmt(c.env.DB, `UPDATE ${t} SET group_name = ? WHERE group_name = ?`, [nextName, prev.name]));
       }
     }
     let results;
     try {
-      results = await c.env.DB.batch(stmts);
+      results = await executeBatch(c.env.DB, stmts);
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
@@ -284,25 +279,27 @@ async function updateEntityObject(
       return c.json({ ok: false, status: 404, error: "not found" }, 404);
     }
     const g = getEntityById(def, id);
-    const row = await c.env.DB.prepare(g.sql)
-      .bind(...g.params)
-      .first();
+    const row = await queryOne(c.env.DB, g.sql, g.params);
     return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   }
   const baseQuery = updateEntity(def, id, parsed.data);
   const before =
     name === "campaigns"
-      ? await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
-          .bind(id)
-          .first<Record<string, unknown>>()
+      ? await queryOne<Record<string, unknown>>(
+          c.env.DB,
+          "SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL",
+          [id],
+        )
       : null;
   // #147 主动失效：域更新/改名需旧 hostname（改名场景旧键与新键都删）。
   let domainOldHost: string | null = null;
   if (name === "domains") {
     try {
-      const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=? AND archived_at IS NULL")
-        .bind(id)
-        .first<{ hostname: string }>();
+      const drow = await queryOne<{ hostname: string }>(
+        c.env.DB,
+        "SELECT hostname FROM domains WHERE id=? AND archived_at IS NULL",
+        [id],
+      );
       domainOldHost = drow?.hostname ?? null;
     } catch {
       domainOldHost = null;
@@ -313,7 +310,7 @@ async function updateEntityObject(
     name === "landings" &&
     independentLandingShapeError(parsed.data.type, parsed.data.html, parsed.data.url, parsed.data.redirect_type);
   if (invalidLandingContent && parsed.data.state === "active") {
-    const dependent = await c.env.DB.prepare(`${independentLandingReferences} LIMIT 1`).bind(id).first();
+    const dependent = await queryOne(c.env.DB, `${independentLandingReferences} LIMIT 1`, [id]);
     if (dependent) {
       const error = independentLandingShapeError(
         parsed.data.type,
@@ -402,19 +399,15 @@ async function updateEntityObject(
     : activatedQuery;
   let changes: number;
   try {
-    const result = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .run();
-    changes = Number(result.meta?.changes ?? 0);
+    const result = await executeSql(c.env.DB, q.sql, q.params);
+    changes = result.changes;
   } catch (e) {
     if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
     throw e;
   }
   if (!changes) {
     if (independentTarget) {
-      const existing = await c.env.DB.prepare(`SELECT id FROM ${def.table} WHERE id=? AND archived_at IS NULL`)
-        .bind(id)
-        .first();
+      const existing = await queryOne(c.env.DB, `SELECT id FROM ${def.table} WHERE id=? AND archived_at IS NULL`, [id]);
       return existing
         ? c.json(
             {
@@ -446,9 +439,7 @@ async function updateEntityObject(
     return c.json({ ok: false, status: 404, error: "not found" }, 404);
   }
   const g = getEntityById(def, id);
-  const row = await c.env.DB.prepare(g.sql)
-    .bind(...g.params)
-    .first();
+  const row = await queryOne(c.env.DB, g.sql, g.params);
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   // #379 P1 版本化主动失效：路由相关实体更新后 bump 全局版本（flow 走 writeFlow 早退，内已 bump）。
@@ -482,11 +473,11 @@ async function applyBulkState(
   const failed: { id: string; reason: string }[] = [];
   for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
     const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
-    const { results } = await c.env.DB.prepare(
+    const results = await queryAll<Record<string, unknown>>(
+      c.env.DB,
       `SELECT * FROM ${def.table} WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
-    )
-      .bind(JSON.stringify(chunk))
-      .all<Record<string, unknown>>();
+      [JSON.stringify(chunk)],
+    );
     const byId = new Map(results.map((row) => [String(row.id), row]));
     for (const id of chunk) {
       const row = byId.get(id);
@@ -508,17 +499,15 @@ async function applyBulkState(
         isPaused && (name === "offers" || name === "landings")
           ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
           : baseQuery;
-      let result;
+      let changes: number;
       try {
-        const res = await c.env.DB.prepare(lifecycleQuery.sql)
-          .bind(...lifecycleQuery.params)
-          .run();
-        result = res;
+        const res = await executeSql(c.env.DB, lifecycleQuery.sql, lifecycleQuery.params);
+        changes = res.changes;
       } catch {
         failed.push({ id, reason: "update failed" });
         continue;
       }
-      if (Number(result.meta?.changes ?? 0) === 0) {
+      if (changes === 0) {
         if (name === "offers" || name === "landings") {
           const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
           if (conflict) {
@@ -551,18 +540,22 @@ async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityNa
   const def: EntityDef = ENTITIES[name];
   // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
   if (name === "groups") {
-    const g = await c.env.DB.prepare("SELECT name FROM groups WHERE id = ? AND archived_at IS NULL")
-      .bind(id)
-      .first<{ name: string }>();
+    const g = await queryOne<{ name: string }>(
+      c.env.DB,
+      "SELECT name FROM groups WHERE id = ? AND archived_at IS NULL",
+      [id],
+    );
     if (!g) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     const references: Record<string, number> = {};
     let used = 0;
     for (const t of GROUP_REF_TABLES) {
       // 仅统计「非归档」引用（archived_at IS NULL），与列表 occupancy 口径一致：#552 一个仅被已归档对象
       // 引用的组应允许归档（其引用已失效），否则 UI「占用量」与后端 409 会不一致。
-      const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ? AND archived_at IS NULL`)
-        .bind(g.name)
-        .first<{ n: number }>();
+      const row = await queryOne<{ n: number }>(
+        c.env.DB,
+        `SELECT COUNT(*) AS n FROM ${t} WHERE group_name = ? AND archived_at IS NULL`,
+        [g.name],
+      );
       const n = Number(row?.n ?? 0);
       if (n > 0) {
         references[t] = n;
@@ -596,9 +589,7 @@ async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityNa
   let domainHostname: string | null = null;
   if (name === "domains") {
     try {
-      const drow = await c.env.DB.prepare("SELECT hostname FROM domains WHERE id=?")
-        .bind(id)
-        .first<{ hostname: string }>();
+      const drow = await queryOne<{ hostname: string }>(c.env.DB, "SELECT hostname FROM domains WHERE id=?", [id]);
       domainHostname = drow?.hostname ?? null;
     } catch {
       domainHostname = null;
@@ -626,10 +617,8 @@ async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityNa
         }
       : targetQuery;
   const q = sourceRoutes ? sourceRoutes.guard(archiveQuery) : archiveQuery;
-  const res = await c.env.DB.prepare(q.sql)
-    .bind(...q.params)
-    .run();
-  if (Number(res.meta?.changes ?? 0) === 0) {
+  const res = await executeSql(c.env.DB, q.sql, q.params);
+  if (res.changes === 0) {
     if (name === "flows") {
       const referencedBy = await listFlowCampaigns(c.env.DB, id);
       if (referencedBy.length > 0)
@@ -802,11 +791,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           } else {
             // #540：普通排序下按匹配集在 SQL 内排序分页（与列表排序白名单一致），行序由查询本身保证。
             const page = workbenchEntityPage(workbenchName, filter, ids, sort, rawOrder, limit, offset);
-            const { results } = await db
-              .prepare(page.sql)
-              .bind(...page.params)
-              .all<Record<string, unknown>>();
-            listRows = (results ?? []) as Record<string, unknown>[];
+            listRows = await queryAll<Record<string, unknown>>(db, page.sql, page.params);
             return c.json({
               ok: true,
               limit,
@@ -820,10 +805,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           listRows = [];
         } else {
           const page = workbenchEntityRows(workbenchName, filter, pageIds);
-          const { results } = await db
-            .prepare(page.sql)
-            .bind(...page.params)
-            .all<Record<string, unknown>>();
+          const results = await queryAll<Record<string, unknown>>(db, page.sql, page.params);
           const byId = new Map(results.map((row) => [String(row.id), row]));
           listRows = pageIds.flatMap((id) => {
             const row = byId.get(id);
@@ -837,9 +819,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
       const cq = countEntityFiltered(def, filter);
       // List and COUNT share one D1 batch for database column sorts.
-      const [listResult, countResult] = await db.batch([
-        db.prepare(q.sql).bind(...q.params),
-        db.prepare(cq.sql).bind(...cq.params),
+      const [listResult, countResult] = await executeBatch(db, [
+        prepareStmt(db, q.sql, q.params),
+        prepareStmt(db, cq.sql, cq.params),
       ]);
       listRows = (listResult.results ?? []) as Record<string, unknown>[];
       total = Number((countResult.results?.[0] as { n?: number } | undefined)?.n ?? 0);
@@ -892,11 +874,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       try {
         const byEntity: Record<string, Map<string, number>> = {};
         const statements = GROUP_REF_TABLES.map((table) =>
-          c.env.DB.prepare(
+          prepareStmt(
+            c.env.DB,
             `SELECT group_name, COUNT(*) AS n FROM ${table} WHERE archived_at IS NULL GROUP BY group_name`,
           ),
         );
-        const results = await c.env.DB.batch(statements);
+        const results = await executeBatch(c.env.DB, statements);
         GROUP_REF_TABLES.forEach((table, index) => {
           const map = new Map<string, number>();
           for (const row of (results[index]?.results ?? []) as Record<string, unknown>[]) {
@@ -982,9 +965,9 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       return c.json({ ok: false, status: 400, error: "group must be at most 200 chars" }, 400);
     }
     if (group) {
-      const exists = await c.env.DB.prepare("SELECT name FROM groups WHERE name = ? AND archived_at IS NULL")
-        .bind(group)
-        .first();
+      const exists = await queryOne(c.env.DB, "SELECT name FROM groups WHERE name = ? AND archived_at IS NULL", [
+        group,
+      ]);
       if (!exists) return c.json({ ok: false, status: 404, error: "group not found" }, 404);
     }
 
@@ -994,11 +977,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
       const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
       try {
-        const results = await c.env.DB.batch(
+        const results = await executeBatch(
+          c.env.DB,
           chunk.map((id) =>
-            c.env.DB.prepare(
+            prepareStmt(
+              c.env.DB,
               `UPDATE ${def.table} SET group_name = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
-            ).bind(group || null, now, id),
+              [group || null, now, id],
+            ),
           ),
         );
         results.forEach((res, idx) => {
@@ -1039,11 +1025,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const failed: { id: string; reason: string }[] = [];
       for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
         const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
-        const { results } = await c.env.DB.prepare(
+        const results = await queryAll<Record<string, unknown>>(
+          c.env.DB,
           `SELECT * FROM campaigns WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
-        )
-          .bind(JSON.stringify(chunk))
-          .all<Record<string, unknown>>();
+          [JSON.stringify(chunk)],
+        );
         const byId = new Map(results.map((row) => [String(row.id), row]));
         for (const id of chunk) {
           const row = byId.get(id);
@@ -1075,12 +1061,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
               continue;
             }
           }
-          const res = await c.env.DB.prepare(
+          const res = await executeSql(
+            c.env.DB,
             "UPDATE campaigns SET state = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
-          )
-            .bind(state, now, id)
-            .run();
-          if (Number(res.meta?.changes ?? 0) === 0) {
+            [state, now, id],
+          );
+          if (res.changes === 0) {
             failed.push({ id, reason: "not found" });
             continue;
           }
@@ -1116,11 +1102,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const failed: { id: string; reason: string }[] = [];
     for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
       const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
-      const { results } = await c.env.DB.prepare(
+      const results = await queryAll<Record<string, unknown>>(
+        c.env.DB,
         `SELECT * FROM ${def.table} WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
-      )
-        .bind(JSON.stringify(chunk))
-        .all<Record<string, unknown>>();
+        [JSON.stringify(chunk)],
+      );
       const byId = new Map(results.map((row) => [String(row.id), row]));
       for (const id of chunk) {
         const row = byId.get(id);
@@ -1202,9 +1188,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       return c.json({ ok: true, row });
     }
     const q = getEntityById(def, c.req.param("id"));
-    const row = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .first();
+    const row = await queryOne(c.env.DB, q.sql, q.params);
     if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   });
@@ -1252,11 +1236,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return { ...base, ...provided };
       };
       const findExisting = async (name: string, network: string | null) =>
-        c.env.DB.prepare(
+        queryOne<Record<string, unknown>>(
+          c.env.DB,
           `SELECT * FROM offers WHERE name = ? AND ${network === null ? "network_id IS NULL" : "network_id = ?"} AND archived_at IS NULL LIMIT 1`,
-        )
-          .bind(...(network === null ? [name] : [name, network]))
-          .first<Record<string, unknown>>();
+          network === null ? [name] : [name, network],
+        );
       let valid = 0;
       let inserted = 0;
       let updated = 0;
@@ -1394,9 +1378,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
 
     r.post("/:id/check", async (c) => {
       const id = c.req.param("id");
-      const row = await c.env.DB.prepare("SELECT id, hostname FROM domains WHERE id = ? AND archived_at IS NULL")
-        .bind(id)
-        .first<{ id: string; hostname: string }>();
+      const row = await queryOne<{ id: string; hostname: string }>(
+        c.env.DB,
+        "SELECT id, hostname FROM domains WHERE id = ? AND archived_at IS NULL",
+        [id],
+      );
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       const r = await checkDomain(row.hostname, undefined, createCloudflareSecurityReader(c.env));
       const write = await writeDomainCheck(c.env, row, r);
@@ -1412,20 +1398,20 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   // Flow Monitoring：父 Flow 必须存在且未归档；任务版本在 SQL 写入时再次校验。
   if (name === "flows") {
     const flowExists = (env: Env, id: string) =>
-      env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL").bind(id).first();
+      queryOne(env.DB, "SELECT id FROM flows WHERE id = ? AND archived_at IS NULL", [id]);
     const taskById = (env: Env, flowId: string, taskId: string) =>
-      env.DB.prepare(
+      queryOne<MonitoringTaskRow>(
+        env.DB,
         `SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?
         AND EXISTS (SELECT 1 FROM flows WHERE flows.id = monitoring_tasks.flow_id AND archived_at IS NULL)`,
-      )
-        .bind(taskId, flowId)
-        .first<MonitoringTaskRow>();
+        [taskId, flowId],
+      );
 
     r.get("/:id/monitoring-tasks", async (c) => {
       const id = c.req.param("id");
-      const [parent, tasks] = await c.env.DB.batch([
-        c.env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL").bind(id),
-        c.env.DB.prepare("SELECT * FROM monitoring_tasks WHERE flow_id = ? ORDER BY id ASC").bind(id),
+      const [parent, tasks] = await executeBatch(c.env.DB, [
+        prepareStmt(c.env.DB, "SELECT id FROM flows WHERE id = ? AND archived_at IS NULL", [id]),
+        prepareStmt(c.env.DB, "SELECT * FROM monitoring_tasks WHERE flow_id = ? ORDER BY id ASC", [id]),
       ]);
       if (!parent.results.length) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       return c.json({ ok: true, tasks: tasks.results });
@@ -1446,12 +1432,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return c.json({ ok: false, status: 400, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
       if ((rawOffset !== undefined && !/^\d+$/.test(rawOffset)) || !Number.isSafeInteger(offset) || offset < 0)
         return c.json({ ok: false, status: 400, error: "bad ?offset=, non-negative integer required" }, 400);
-      const [parent, events, count] = await c.env.DB.batch<Record<string, unknown>>([
-        c.env.DB.prepare("SELECT id FROM flows WHERE id = ? AND archived_at IS NULL").bind(id),
-        c.env.DB.prepare(
+      const [parent, events, count] = await executeBatch<Record<string, unknown>>(c.env.DB, [
+        prepareStmt(c.env.DB, "SELECT id FROM flows WHERE id = ? AND archived_at IS NULL", [id]),
+        prepareStmt(
+          c.env.DB,
           "SELECT * FROM monitoring_events WHERE flow_id = ? ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?",
-        ).bind(id, limit, offset),
-        c.env.DB.prepare("SELECT COUNT(*) AS total FROM monitoring_events WHERE flow_id = ?").bind(id),
+          [id, limit, offset],
+        ),
+        prepareStmt(c.env.DB, "SELECT COUNT(*) AS total FROM monitoring_events WHERE flow_id = ?", [id]),
       ]);
       if (!parent.results.length) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       return c.json({ ok: true, limit, offset, total: Number(count.results[0]?.total ?? 0), events: events.results });
@@ -1466,12 +1454,12 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return c.json({ ok: false, status: 400, error: "task_revision is generated by the server" }, 400);
       const parsed = monitoringTaskSchema.safeParse(body);
       if (!parsed.success) return validationError(c, parsed.error.issues);
-      const res = await c.env.DB.prepare(
+      const res = await executeSql(
+        c.env.DB,
         `INSERT INTO monitoring_tasks (target_type, target_value, condition_type, condition_value,
            action_type, action_value, interval_minutes, state, alternative_urls, scan_page, flow_id)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, id FROM flows WHERE id = ? AND archived_at IS NULL`,
-      )
-        .bind(
+        [
           parsed.data.target_type,
           parsed.data.target_value,
           parsed.data.condition_type,
@@ -1483,10 +1471,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           parsed.data.alternative_urls,
           parsed.data.scan_page,
           id,
-        )
-        .run();
-      if (Number(res.meta?.changes ?? 0) === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      const row = await taskById(c.env, id, String(res.meta?.last_row_id ?? 0));
+        ],
+      );
+      if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const row = await taskById(c.env, id, String(res.lastRowId ?? 0));
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
       return c.json({ ok: true, task: row }, 201);
     });
@@ -1502,14 +1490,14 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (!parsed.success) return validationError(c, parsed.error.issues);
       if (parsed.data.task_revision !== undefined && parsed.data.task_revision !== loaded.task_revision)
         return c.json({ ok: false, status: 409, error: "task changed; reload before saving" }, 409);
-      const res = await c.env.DB.prepare(
+      const res = await executeSql(
+        c.env.DB,
         `UPDATE monitoring_tasks SET target_type = ?, target_value = ?, condition_type = ?, condition_value = ?,
            action_type = ?, action_value = ?, interval_minutes = ?, state = ?, alternative_urls = ?, scan_page = ?,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ? AND flow_id = ? AND task_revision = ?
            AND EXISTS (SELECT 1 FROM flows WHERE flows.id = monitoring_tasks.flow_id AND archived_at IS NULL)`,
-      )
-        .bind(
+        [
           parsed.data.target_type,
           parsed.data.target_value,
           parsed.data.condition_type,
@@ -1523,11 +1511,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
           taskId,
           id,
           loaded.task_revision ?? "",
-        )
-        .run();
+        ],
+      );
       const row = await taskById(c.env, id, taskId);
       if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      if (Number(res.meta?.changes ?? 0) === 0)
+      if (res.changes === 0)
         return c.json({ ok: false, status: 409, error: "task changed; reload before saving" }, 409);
       return c.json({ ok: true, task: row });
     });
@@ -1536,13 +1524,13 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const id = c.req.param("id");
       const taskId = c.req.param("taskId");
       if (!(await flowExists(c.env, id))) return c.json({ ok: false, status: 404, error: "not found" }, 404);
-      const res = await c.env.DB.prepare(
+      const res = await executeSql(
+        c.env.DB,
         `DELETE FROM monitoring_tasks WHERE id = ? AND flow_id = ?
         AND EXISTS (SELECT 1 FROM flows WHERE flows.id = monitoring_tasks.flow_id AND archived_at IS NULL)`,
-      )
-        .bind(taskId, id)
-        .run();
-      if (Number(res.meta?.changes ?? 0) === 0) {
+        [taskId, id],
+      );
+      if (res.changes === 0) {
         return c.json({ ok: false, status: 404, error: "not found" }, 404);
       }
       return c.json({ ok: true, deleted: true });
