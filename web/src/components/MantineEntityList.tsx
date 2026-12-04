@@ -224,6 +224,15 @@ function EntityNameActions({
   );
 }
 
+/**
+ * #677：Groups 单元格 → 当前列表按该组筛选（一次点击完成，不再「进页面→开筛选器→选组」）。
+ * 空组名降级为纯文本，避免生成无意义链接。
+ */
+function GroupFilterLink({ basePath, group }: { basePath: string; group: string | null | undefined }) {
+  if (!group || group === "—") return <span>—</span>;
+  return <Link to={`${basePath}?group=${encodeURIComponent(group)}`}>{group}</Link>;
+}
+
 export default function MantineEntityList({ name }: { name: EntityName }) {
   useLocation();
   // #538/#486：Offers 与 Campaigns（权限门控的 Flows 投影）按会话身份隔离缓存；换账号即整体重挂载。
@@ -1548,6 +1557,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           sourceNames.get(String(row.default_source_id ?? "")) ?? String(row.source ?? row.default_source_id ?? "—")
         );
       case "group":
+        // 纯文本口径（CSV/标签复用）；可点击版本见表格单元格 case "group"（#677）。
         return String(row.group_name ?? "—");
       case "network_id":
         // #678：CSV 与单元格同口径输出联盟名称；联盟缺失时回落 ID。
@@ -1767,7 +1777,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         return row.flow_count == null ? (
           <span data-testid={`flows-${row.id}`}>—</span>
         ) : (
-          <span data-testid={`flows-${row.id}`}>{String(row.flow_count)}</span>
+          // #677：Flows 计数直达该 Campaign 的 Flows 区，省去「进详情再找 Flows」的跳转。
+          <Link to={`/campaigns/${encodeURIComponent(String(row.id))}`} data-testid={`flows-${row.id}`}>
+            {String(row.flow_count)}
+          </Link>
         );
       }
       if (column.metric) {
@@ -1807,7 +1820,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           return <EntityRefLink entity="networks" id={networkId} label={networkLabel} />;
         }
         case "group":
-          return String(row.group_name ?? "—");
+          return <GroupFilterLink basePath={config.path} group={row.group_name as string | null | undefined} />;
         default:
           return entityCellText(column, row);
       }
