@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { dbSession, queryOne } from "../infra/db";
 import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
 import { independentVisitorBinding } from "./independent-visitor-binding";
@@ -83,17 +84,16 @@ export async function ctaVisitorBinding(
     if (!visitorKey || typeof env.DB.withSession !== "function") return undefined;
     // One primary query observes policy, epoch, TTL and global switches at the same database snapshot.
     const row = await boundedAuthorityRead(
-      env.DB.withSession("first-primary")
-        .prepare(
-          `
+      queryOne<BindingAuthority>(
+        dbSession(env.DB),
+        `
       SELECT c.id,c.bind_visitors,c.binding_generation,c.cookies_ttl,
         p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
       FROM campaigns c LEFT JOIN app_settings p ON p.key='privacy' LEFT JOIN app_settings m ON m.key='main'
       WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL LIMIT 1
     `,
-        )
-        .bind(capability.campaignId)
-        .first<BindingAuthority>(),
+        [capability.campaignId],
+      ),
     );
     if (
       !row ||

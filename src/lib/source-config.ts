@@ -1,4 +1,5 @@
 import { parseInboundAliases, type InboundAliases } from "../../shared/flow-filters";
+import { queryOne } from "../infra/db";
 
 export function storedInboundAliases(raw: unknown): InboundAliases {
   if (raw == null || raw === "") return {};
@@ -45,10 +46,11 @@ export async function loadSourceInboundAliases(
     }
     if (!db || expired) return {};
     try {
-      const row = await db
-        .prepare("SELECT id, status, archived_at, inbound_parameters FROM sources WHERE id = ?")
-        .bind(sourceId)
-        .first<Record<string, unknown>>();
+      const row = await queryOne<Record<string, unknown>>(
+        db,
+        "SELECT id, status, archived_at, inbound_parameters FROM sources WHERE id = ?",
+        [sourceId],
+      );
       // Click reads never republish a snapshot: a late refill could overwrite a newer archive or Source edit.
       // A missing historical snapshot uses the indexed D1 row until lifecycle/Cron repair refreshes KV.
       return row && !row.archived_at && row.status === "active" ? storedInboundAliases(row.inbound_parameters) : {};

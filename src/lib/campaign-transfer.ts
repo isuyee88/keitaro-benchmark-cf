@@ -1,5 +1,5 @@
 import { campaignTransferTargetId } from "../../shared/flow-schema";
-import { hotPathSession } from "./hot-path-session";
+import { hotPathSession, queryOne, type DbLike } from "../infra/db";
 
 export const MAX_CAMPAIGN_TRANSFERS = 8;
 
@@ -28,12 +28,11 @@ export type CampaignTransferResult<Root, T> = TransferState<Root> &
 
 const primary = (db: Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 
-async function readTarget(db: Pick<D1Database, "prepare">, target: string): Promise<TargetResult> {
+async function readTarget(db: DbLike, target: string): Promise<TargetResult> {
   try {
-    const campaign = await db
-      .prepare("SELECT * FROM campaigns WHERE id = ? LIMIT 1")
-      .bind(target)
-      .first<CampaignTransferCampaign>();
+    const campaign = await queryOne<CampaignTransferCampaign>(db, "SELECT * FROM campaigns WHERE id = ? LIMIT 1", [
+      target,
+    ]);
     if (!campaign || String(campaign.id) !== target || campaign.state !== "active" || campaign.archived_at !== null)
       return { ok: false, reason: "target_unavailable" };
     return { ok: true, campaign };

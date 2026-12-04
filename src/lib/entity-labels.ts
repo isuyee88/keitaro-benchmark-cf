@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { D1_MAX_BIND_PARAMS, queryAll } from "../infra/db";
 
 /**
  * Read-time entity names for log/report rows. Names are never stored in AE; they are
@@ -15,7 +16,7 @@ export const ENTITY_LABEL_TABLES: readonly EntityLabelTable[] = Object.freeze([
 ]);
 
 /** D1 allows at most 100 bound parameters per query; keep one slot of headroom. */
-const MAX_IDS_PER_QUERY = 99;
+const MAX_IDS_PER_QUERY = D1_MAX_BIND_PARAMS;
 
 export type EntityLabelMap = Partial<Record<EntityLabelTable, Record<string, string>>>;
 
@@ -75,11 +76,12 @@ export async function loadEntityLabels(
       for (let index = 0; index < ids.length; index += MAX_IDS_PER_QUERY) {
         const chunk = ids.slice(index, index + MAX_IDS_PER_QUERY);
         const placeholders = chunk.map(() => "?").join(",");
-        const result = await db
-          .prepare(`SELECT id, name FROM ${table} WHERE id IN (${placeholders})`)
-          .bind(...chunk)
-          .all<{ id: unknown; name: unknown }>();
-        for (const row of result.results ?? []) {
+        const rows = await queryAll<{ id: unknown; name: unknown }>(
+          db,
+          `SELECT id, name FROM ${table} WHERE id IN (${placeholders})`,
+          chunk,
+        );
+        for (const row of rows) {
           if (typeof row.id !== "string" && typeof row.id !== "number") continue;
           if (typeof row.name !== "string" || row.name === "") continue;
           names[String(row.id)] = row.name;

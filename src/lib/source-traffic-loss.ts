@@ -6,6 +6,7 @@
 // 舍入：产出保留 6 位小数，避免报告合并时的浮点累积漂移；loss 超界按钳制处理（不抛错）。
 // 历史语义：仅调整「本窗口来源维度的成本」，不改 AE 原始成本、不写回击点击成本（#135 消费者范围外）。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryAll } from "../infra/db";
 
 /** 把百分比钳制到 [0,100]；非法（NaN/Infinity）按 0 处理（不拦截报表）。 */
 export function clampTrafficLoss(loss: number): number {
@@ -23,11 +24,12 @@ export function applyTrafficLoss(cost: number, trafficLossPercent: number): numb
 
 /** 读取 sources.traffic_loss（id 序列化为字符串的 map：sourceId → loss%）。只取 loss>0 的行小化。 */
 export async function loadSourceTrafficLoss(db: D1Database): Promise<Record<string, number>> {
-  const res = await db
-    .prepare("SELECT CAST(id AS TEXT) AS id, traffic_loss FROM sources WHERE traffic_loss > 0")
-    .all<{ id: string; traffic_loss: number | null }>();
+  const rows = await queryAll<{ id: string; traffic_loss: number | null }>(
+    db,
+    "SELECT CAST(id AS TEXT) AS id, traffic_loss FROM sources WHERE traffic_loss > 0",
+  );
   const out: Record<string, number> = {};
-  for (const row of res?.results ?? []) {
+  for (const row of rows) {
     const v = Number(row.traffic_loss) || 0;
     if (v > 0) out[String(row.id)] = v;
   }

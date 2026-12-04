@@ -6,6 +6,7 @@
 // （Cache API L1 + KV L2 + isolate memo），TTL 长且带回源时间戳 `at`=本次。
 // 命中即读到最新计数；无需等 TTL 自然过期，也无需热路径冷读 D1。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryOne } from "../infra/db";
 import { capacityCacheTtlMs } from "./offer-capacity-cache";
 import {
   readLiveConfigVersion,
@@ -79,33 +80,31 @@ export function buildCapacityWritebackFromDb(
   _rec: { createdAt?: string },
 ): Promise<CapacityWriteback | null> {
   // 读回 offer 的 cap 设置 + 该 offer 最新计数器（同一读取，供判断 exhausted）。
-  return db
-    .prepare(
-      `SELECT o.conversion_cap_enabled, o.daily_cap, o.total_cap, o.conversion_timezone,
+  return queryOne<{
+    conversion_cap_enabled: number | null;
+    daily_cap: number | null;
+    total_cap: number | null;
+    conversion_timezone: string | null;
+    total_used: number | null;
+    day_key: string | null;
+    day_used: number | null;
+  }>(
+    db,
+    `SELECT o.conversion_cap_enabled, o.daily_cap, o.total_cap, o.conversion_timezone,
               c.total_used, c.day_key, c.day_used
        FROM offers o LEFT JOIN offer_capacity_counters c ON c.offer_id = CAST(o.id AS TEXT)
        WHERE o.id = ? AND o.archived_at IS NULL`,
-    )
-    .bind(offerId)
-    .first<{
-      conversion_cap_enabled: number | null;
-      daily_cap: number | null;
-      total_cap: number | null;
-      conversion_timezone: string | null;
-      total_used: number | null;
-      day_key: string | null;
-      day_used: number | null;
-    }>()
-    .then((row) => {
-      if (!row) return null;
-      const enabled = row.conversion_cap_enabled === 1;
-      const daily = row.daily_cap ?? null;
-      const total = row.total_cap ?? null;
-      if (!enabled) return null; // 未开 cap：无需写回（读路径 P0.5 直接非 exhausted）
-      const totalUsed = row.total_used ?? 0;
-      const dayUsed = row.day_used ?? 0;
-      void row.conversion_timezone; // 保留：可用时区化 day 判定（当前写回用实时计数）
-      const exhausted = (total !== null && totalUsed >= total) || (daily !== null && dayUsed >= daily);
-      return { total_used: totalUsed, day_used: dayUsed, exhausted };
-    });
+    [offerId],
+  ).then((row) => {
+    if (!row) return null;
+    const enabled = row.conversion_cap_enabled === 1;
+    const daily = row.daily_cap ?? null;
+    const total = row.total_cap ?? null;
+    if (!enabled) return null; // 未开 cap：无需写回（读路径 P0.5 直接非 exhausted）
+    const totalUsed = row.total_used ?? 0;
+    const dayUsed = row.day_used ?? 0;
+    void row.conversion_timezone; // 保留：可用时区化 day 判定（当前写回用实时计数）
+    const exhausted = (total !== null && totalUsed >= total) || (daily !== null && dayUsed >= daily);
+    return { total_used: totalUsed, day_used: dayUsed, exhausted };
+  });
 }
