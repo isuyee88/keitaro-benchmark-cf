@@ -14,6 +14,9 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "rejected":
     case "offers":
       return fmtInt(stats[metric]);
+    case "lpViews":
+    case "lpClicks":
+      return stats[metric] == null ? "—" : fmtInt(stats[metric]);
     case "cost":
     case "revenue":
     case "payout":
@@ -24,6 +27,9 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
+    case "lpCtr":
+      // lpCtr 已是 100 * clicks/views 的百分比值（与 progression-report 同口径），直接带 % 展示。
+      return stats.lpCtr == null ? "—" : `${fmtInt(stats.lpCtr)}%`;
     case "ttbAvg":
       return stats.ttbAvg == null ? "—" : fmtInt(stats.ttbAvg);
   }
@@ -51,6 +57,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
     case "rejected":
     case "offers":
       return fmtInt(sum(metric));
+    case "lpViews":
+    case "lpClicks":
+      // 仅当该列确实带数据（至少一行含该字段）才显示合计；progression 未接入时合计留空。
+      return all.some((row) => row[metric] != null) ? fmtInt(sum(metric)) : null;
     case "cost":
     case "revenue":
     case "payout":
@@ -64,6 +74,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
     case "cpc":
       return sum("clicks") > 0 ? fmtMoney(sum("cost") / sum("clicks")) : "—";
+    case "lpCtr":
+      return all.some((row) => row.lpViews != null) && sum("lpViews") > 0
+        ? `${fmtInt((100 * sum("lpClicks")) / sum("lpViews"))}%`
+        : null;
     case "ttbAvg":
       return null; // TTB 为平均值，对平均值求和无意义；总行省略。
   }

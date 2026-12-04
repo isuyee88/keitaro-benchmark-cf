@@ -113,6 +113,10 @@ export interface ReportRow {
   epc: number;
   roi: number;
   ttbAvg?: number;
+  // #465：落地页 LP 指标（progression AE 衍生的 landingId 聚合）。可选：未取到/未接线时缺省。
+  lpViews?: number;
+  lpClicks?: number;
+  lpCtr?: number;
 }
 
 /** 旧图表组件的最小行契约（保留以复用柱状图/表格）。 */
@@ -708,4 +712,61 @@ export async function fetchNetworkReport(
   });
   const data = await apiFetch<RawReport>("/api/report/networks?" + qs);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, "networkId"));
+}
+
+/** #465：落地页 LP 指标行（progression AE 聚合）。 */
+export interface LandingProgressionRow {
+  landingId: string;
+  lpViews: number;
+  lpClicks: number;
+  lpCtr: number | null;
+}
+
+function landingCount(v: unknown): number | null {
+  if (
+    typeof v !== "number" &&
+    (typeof v !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(v))
+  )
+    return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n : null;
+}
+
+/** 严格线解码：畸形兜底为 []，绝不把 SQL null 冒充 0。 */
+export function decodeLandingProgression(value: unknown): { rows: LandingProgressionRow[]; unavailable: boolean } {
+  if (value === null || typeof value !== "object" || !("rows" in (value as object)))
+    return { rows: [], unavailable: false };
+  const rows = (value as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) return { rows: [], unavailable: false };
+  const out: LandingProgressionRow[] = [];
+  for (const raw of rows) {
+    if (raw === null || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    if (rec.landingId === null || rec.landingId === undefined || rec.landingId === "") continue;
+    const lpViews = landingCount(rec.lpViews);
+    const lpClicks = landingCount(rec.lpClicks);
+    if (lpViews === null || lpClicks === null) continue;
+    let lpCtr: number | null = null;
+    if (lpViews > 0) {
+      if (typeof rec.lpCtr !== "number" || !Number.isFinite(rec.lpCtr)) continue;
+      lpCtr = rec.lpCtr;
+    }
+    out.push({ landingId: String(rec.landingId), lpViews, lpClicks, lpCtr });
+  }
+  return { rows: out, unavailable: false };
+}
+
+/** 读取 /api/report/progression/landings 并按 landingId 建索引，供 Landings 列表并入。 */
+export async function fetchLandingProgression(
+  sinceIso: string,
+  untilIso?: string,
+  signal?: AbortSignal,
+): Promise<Map<string, LandingProgressionRow>> {
+  const qs = buildQs({ since_iso: sinceIso, until_iso: untilIso });
+  const data = await apiFetch<unknown>(`/api/report/progression/landings?${qs}`, {
+    cache: "no-store",
+    ...(signal ? { signal } : {}),
+  });
+  const decoded = decodeLandingProgression(data);
+  return new Map(decoded.rows.map((row) => [row.landingId, row]));
 }

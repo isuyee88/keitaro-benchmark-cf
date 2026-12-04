@@ -19,7 +19,10 @@ export type MetricKey =
   | "profit"
   | "roi"
   | "epc"
-  | "ttbAvg";
+  | "ttbAvg"
+  | "lpViews"
+  | "lpClicks"
+  | "lpCtr";
 
 export interface ListColumn {
   key: string;
@@ -161,6 +164,10 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "name", label: "Name", kind: "name" },
       // #144 P3：landing 关联 offer 计数（服务端派生，列表注入）。
       { key: "offer_count", label: "Offers", align: "right", defaultVisible: false },
+      // #465：落地页专属指标——LP views 与 LP clicks 来自 progression AE（landing_view /
+      // offer_visit + fromLanding），LP CTR = 100 * LP clicks / LP views（docs/progression-metrics.md）。
+      { key: "lpClicks", label: "LP clicks", metric: "lpClicks", align: "right", defaultVisible: false },
+      { key: "lpCtr", label: "LP CTR", metric: "lpCtr", align: "right", defaultVisible: false },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
