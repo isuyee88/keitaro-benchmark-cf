@@ -1,4 +1,5 @@
 import { loadFlowDetail, toFlowConfig, type FlowConfig } from "./flow-config";
+import { queryAll, queryOne } from "../infra/db";
 import { saveFlowRuntimeVersion, saveLandingRuntimeVersion, type LandingRuntimeVersion } from "./runtime-versions";
 import { independentLandingShapeError } from "./independent-activation";
 import {
@@ -113,14 +114,13 @@ async function existingDeliveryVersion(
   content: Map<string, LandingRow>,
   fallbackOfferId: string,
 ): Promise<FlowDeliveryVersion | null> {
-  const candidates = await db
-    .prepare(
-      "SELECT flow_version_id FROM runtime_flow_versions WHERE flow_id=? AND schema_revision=? AND json_type(payload_json,'$.v')='integer' AND json_extract(payload_json,'$.v')=2 ORDER BY created_at DESC,flow_version_id",
-    )
-    .bind(flow.flowId, flow.schemaRevision)
-    .all<{ flow_version_id: string }>();
+  const candidates = await queryAll<{ flow_version_id: string }>(
+    db,
+    "SELECT flow_version_id FROM runtime_flow_versions WHERE flow_id=? AND schema_revision=? AND json_type(payload_json,'$.v')='integer' AND json_extract(payload_json,'$.v')=2 ORDER BY created_at DESC,flow_version_id",
+    [flow.flowId, flow.schemaRevision],
+  );
   const expected = deliveryShape(flow, fallbackOfferId);
-  for (const candidate of candidates.results) {
+  for (const candidate of candidates) {
     const version = await loadFlowDeliveryVersion(db, flow.flowId, candidate.flow_version_id);
     if (!version || version.campaignId !== String(flow.campaignId) || version.schemaRevision !== flow.schemaRevision)
       continue;
@@ -161,12 +161,11 @@ async function existingDeliveryVersion(
 
 async function isExistingLegacyAfter(db: D1Database, flow: FlowConfig, fallbackOfferId: string): Promise<boolean> {
   if (flow.landingOfferMode !== "paired" || flow.offerSelection !== "after_click") return false;
-  const hadV2 = await db
-    .prepare(
-      "SELECT 1 FROM runtime_flow_versions WHERE flow_id=? AND json_type(payload_json,'$.v')='integer' AND json_extract(payload_json,'$.v')=2 LIMIT 1",
-    )
-    .bind(flow.flowId)
-    .first();
+  const hadV2 = await queryOne(
+    db,
+    "SELECT 1 FROM runtime_flow_versions WHERE flow_id=? AND json_type(payload_json,'$.v')='integer' AND json_extract(payload_json,'$.v')=2 LIMIT 1",
+    [flow.flowId],
+  );
   if (hadV2) return false;
   const original = await loadFlowDetail(db, flow.flowId);
   return Boolean(
@@ -189,15 +188,12 @@ export async function prepareFlowDeliveryRuntime(
   const flow = detailedFlow(detail);
   if (flow.directUrl || flow.actionType) return landingPublicationGuard([]);
   const campaign = flow.campaignId
-    ? await db
-        .prepare("SELECT id,default_offer_id,domain_id FROM campaigns WHERE id=?")
-        .bind(flow.campaignId)
-        .first<Row>()
+    ? await queryOne<Row>(db, "SELECT id,default_offer_id,domain_id FROM campaigns WHERE id=?", [flow.campaignId])
     : null;
   const nextCampaign = context.campaign ?? campaign;
   const domainId = String(nextCampaign?.domain_id || "");
   const domain = domainId
-    ? await db.prepare("SELECT id,hostname,status,archived_at FROM domains WHERE id=?").bind(domainId).first<Row>()
+    ? await queryOne<Row>(db, "SELECT id,hostname,status,archived_at FROM domains WHERE id=?", [domainId])
     : null;
   const nextDomain = context.domain && String(context.domain.id) === domainId ? context.domain : domain;
   const audiences = [
@@ -210,12 +206,11 @@ export async function prepareFlowDeliveryRuntime(
   const snapshots: LandingRow[] = [];
   const content: LandingRow[] = [];
   for (const id of referencedLandings(flow)) {
-    const row = await db
-      .prepare(
-        "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
-      )
-      .bind(id)
-      .first<LandingRow>();
+    const row = await queryOne<LandingRow>(
+      db,
+      "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      [id],
+    );
     if (!row) throw new Error("Landing changed before runtime preparation");
     const next = landingOverride && String(landingOverride.id) === id ? landingOverride : row;
     const controlled = flow.landingOfferMode === "independent" || flow.offerSelection === "after_click";
@@ -272,7 +267,7 @@ export async function prepareDeliveryDomainEdit(
   context: DeliveryPublicationContext,
 ): Promise<WriteGuard | { error: string }> {
   const scope = `${activeFlowCampaignScopeSql("c.domain_id = ?")} ORDER BY id`;
-  const revisions = (await db.prepare(scope).bind(domainId, domainId).all<Row>()).results;
+  const revisions = await queryAll<Row>(db, scope, [domainId, domainId]);
   const guards: LandingPublicationGuard[] = [];
   for (const revision of revisions) {
     const detail = await loadFlowDetail(db, String(revision.id));
@@ -316,12 +311,12 @@ export async function prepareLandingRuntimeUpdate(
 ): Promise<WriteGuard> {
   const scope = `${landingFlowCampaignScopeSql()} ORDER BY id`;
   const args = [landingId, landingId, landingId, landingId, landingId, landingId];
-  const revisions = (
-    await db
-      .prepare(scope)
-      .bind(...args)
-      .all<{ id: number; schema_revision: string; runtime_revision: string; campaign_id: string }>()
-  ).results;
+  const revisions = await queryAll<{
+    id: number;
+    schema_revision: string;
+    runtime_revision: string;
+    campaign_id: string;
+  }>(db, scope, args);
   const guards: LandingPublicationGuard[] = [];
   const generations: Array<{ campaignId: string; generation: number | null }> = [];
   for (const revision of revisions) {
@@ -333,10 +328,11 @@ export async function prepareLandingRuntimeUpdate(
     )
       throw new Error("Dependent Flow changed during Landing preparation");
     const campaignId = String(revision.campaign_id);
-    const generation = await db
-      .prepare("SELECT generation FROM flow_campaign_publications WHERE campaign_id=?")
-      .bind(campaignId)
-      .first<{ generation: number }>();
+    const generation = await queryOne<{ generation: number }>(
+      db,
+      "SELECT generation FROM flow_campaign_publications WHERE campaign_id=?",
+      [campaignId],
+    );
     generations.push({ campaignId, generation: generation?.generation ?? null });
     // Same Campaign-scoped preparation as the domain guard: the payload's campaignId must be the
     // association's Campaign, not the Flow's legacy mirror column.
