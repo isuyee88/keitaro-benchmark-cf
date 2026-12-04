@@ -43,6 +43,14 @@ import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { type FlowConfig } from "../lib/flow-config";
+import {
+  computeVisitorCode,
+  flowUsesUniquenessFilter,
+  hash32,
+  pickRandom,
+  pickWeighted,
+  visitorShardName,
+} from "../lib/click-flow-select";
 import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../lib/flow-bot-ua";
 
 import { globalShardName } from "../lib/uniqueness";
@@ -87,16 +95,6 @@ import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
-
-async function computeVisitorCode(ip: string, ua: string): Promise<string> {
-  if (!ip && !ua) return "";
-  try {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}\0${ua}`));
-    return [...new Uint8Array(digest.slice(0, 6))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  } catch {
-    return "";
-  }
-}
 
 const ct3 = createCt3();
 
@@ -150,44 +148,12 @@ export function flowMatches(
  * 无 flow 消费 uniqueness 且无 bindVisitors / 同步 onDecision 消费者时，本地 UNIQUE_DO 的
  * isUnique/isUniqueBatch 不再需要阻塞 302 主路径，可整体异步化（对齐 #736 GLOBAL_UNIQUE）。
  */
-function flowUsesUniquenessFilter(flow: FlowConfig): boolean {
-  const parsed = parseFlowFilters(flow.filters);
-  return parsed.ok && parsed.config.rows.some((row) => row.type === "uniqueness");
-}
 
 /** FNV-1a 32 位：用 clickId 作稳定种子做加权抽签（无状态、可复现、无需 DO）。 */
-function hash32(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
 
 /** 加权轮换：position 升序稳定排序后按权重抽签；total=0（全 0 权重）时返回 null。 */
-function pickWeighted(flows: FlowConfig[], seed: string): FlowConfig | null {
-  const candidates = flows
-    .filter((f) => f.state === "active" && f.weight > 0)
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  if (candidates.length === 0) return null;
-  const total = candidates.reduce((sum, f) => sum + f.weight, 0);
-  let r = hash32(seed) % total;
-  for (const f of candidates) {
-    if (r < f.weight) return f;
-    r -= f.weight;
-  }
-  return candidates[candidates.length - 1];
-}
 
 /** #103：等权随机（flow_rotation=random）——忽略 weight，hash 抽签均匀落组内任一 active flow。 */
-function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
-  const candidates = flows
-    .filter((f) => f.state === "active")
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  if (candidates.length === 0) return null;
-  return candidates[hash32(seed) % candidates.length];
-}
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
 /** 每请求的阶段耗时（供 Server-Timing 输出；WeakMap 避免污染 Context 类型）。 */
@@ -351,9 +317,6 @@ click.get("/:token", async (c) => {
  * Cloudflare anycast 让同一客户端稳定落在同一 colo，因此 colo 作用域的判重语义与真实访客一致；
  * 容量计数（flow_cap）是 Campaign 级语义，必须全局，仍用裸 campaignId（见 flowCapReached）。
  * UNIQUE_SCOPE=global 时退回旧命名，作为跨 colo 重复率异常时的回滚开关。 */
-function visitorShardName(campaignId: string, colo: string, scope: string | undefined): string {
-  return scope === "global" ? campaignId : `${campaignId}|${colo || "unknown"}`;
-}
 
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(

@@ -1,3 +1,4 @@
+import { hash32 as fnv1a32Impl } from "./click-flow-select";
 // 三层唯一性共享契约（docs/uniqueness-three-layer-design-2026-11-15.md）。
 // - campaign 层 + stream 层判定在 UniqueShard（src/durable/UniqueShard.ts）。
 // - global 层判定在 GlobalUniqueShard（src/durable/GlobalUniqueShard.ts），按身份哈希 N=16 分片。
@@ -41,15 +42,8 @@ export function clampUniqueTtlMs(ttlMs?: number): number {
     : DEFAULT_UNIQUE_KEY_TTL_MS;
 }
 
-/** FNV-1a 32 位稳定哈希（无网络、无状态；与 click.ts 抽签 hash32 同算法）。 */
-export function fnv1a32(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
+/** FNV-1a 32 位稳定哈希。#753 去重：实现收敛到 click-flow-select 的 hash32（同一算法，单一来源）。 */
+export { hash32 as fnv1a32 } from "./click-flow-select";
 
 // N=16 一票否决项不可变（设计 §3 方案 A / §5 风险 1）：分片数变更会重排身份→判重键重置。
 export const GLOBAL_UNIQUE_SHARD_COUNT = 16;
@@ -59,6 +53,6 @@ export const GLOBAL_UNIQUE_SHARD_COUNT = 16;
  * 按纯身份分片时全球点击仍要跨洲往返到同一实例（生产实测 209ms，占点击耗时 60%+）。
  * colo 为空或 scope=global 时保持旧名字，作为回滚与测试兼容路径。 */
 export function globalShardName(ip: string, ua: string, colo?: string, scope?: string): string {
-  const shard = `g${fnv1a32(`${ip}|${ua}`) % GLOBAL_UNIQUE_SHARD_COUNT}`;
+  const shard = `g${fnv1a32Impl(`${ip}|${ua}`) % GLOBAL_UNIQUE_SHARD_COUNT}`;
   return scope === "global" || !colo ? shard : `${shard}@${colo}`;
 }
