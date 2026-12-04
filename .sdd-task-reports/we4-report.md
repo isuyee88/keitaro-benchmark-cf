@@ -51,7 +51,7 @@ brief 三项目标经核对后，其中「Count 列」在 `origin/main` **已实
 Groups Count 列核对为既有并保持 green；新增 行删除占用 ConfirmDialog（Mantine）+ per-type 批量下拉标注 + 共享占用辅助（6 新单测），vitest 131 passed、eslint 0 error、tsc 0 error。
 
 ## Commit
-`<COMMIT_SHA>`（代码+测试+报告）。分支 `module/w-e4-groups`。
+`58898913`（代码+测试+报告）。分支 `module/w-e4-groups`。
 
 ## Concerns
 1. **在用组删除是硬 409**：后端 `archiveEntityObject` 对仍被引用的组直接返回 409（`references`），因此行删除确认对在用组只是「影响面披露」，确认后删除必被后端拒绝并于行内展示错误——这与既有后端契约一致，且避免绕过保护。若 lead 希望「确认即强制解引用再删除」，需单独立项（涉及对象数据变更，超出本批前端范围）。
