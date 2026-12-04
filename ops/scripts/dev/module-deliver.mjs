@@ -141,12 +141,10 @@ function ci() {
   const repo = "isuyee88/keitaro-benchmark-cf";
   const deadline = Date.now() + wait * 1000;
   for (;;) {
-    const r = run(
-      "gh",
-      ["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"],
-      REPO,
-      { allowFail: true, quiet: true },
-    );
+    const r = run("gh", ["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
+      allowFail: true,
+      quiet: true,
+    });
     let j;
     try {
       j = JSON.parse(r.out);
@@ -160,9 +158,7 @@ function ci() {
     }));
     const running = checks.filter((c) => !c.concl || c.concl === "IN_PROGRESS" || c.concl === "QUEUED");
     const failed = checks.filter((c) => c.concl === "FAILURE");
-    const blockingFail = failed.filter((c) =>
-      BLOCKING.some((b) => c.name.toLowerCase().includes(b)),
-    );
+    const blockingFail = failed.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
     const nonBlockingFail = failed.filter((c) => NONBLOCKING.some((b) => c.name.toLowerCase().includes(b)));
     console.log(
       `[ci] ${j.state} mergeable=${j.mergeable} checks=${checks.length} running=${running.length} ` +
@@ -173,7 +169,10 @@ function ci() {
       process.exit(2);
     }
     if (!running.length) {
-      console.log("[ok] 无阻塞门禁失败" + (nonBlockingFail.length ? `（非阻塞：${nonBlockingFail.map((c) => c.name).join(", ")}）` : ""));
+      console.log(
+        "[ok] 无阻塞门禁失败" +
+          (nonBlockingFail.length ? `（非阻塞：${nonBlockingFail.map((c) => c.name).join(", ")}）` : ""),
+      );
       return;
     }
     if (Date.now() > deadline) {
