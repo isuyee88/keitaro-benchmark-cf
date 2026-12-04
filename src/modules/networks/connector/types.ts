@@ -1,0 +1,77 @@
+/**
+ * connector/types.ts —— 联盟网络 Connector 抽象（深度拓展：把联盟侧数据自动拉进 tracker）。
+ *
+ * 设计要点：
+ *   - capability 声明式：不同联盟支持度不同（有的只给 offer，有的给转化/余额），调用方按能力降级，
+ *     不假装所有联盟都全能力。
+ *   - 纯 DTO：适配器只负责「外部格式 → ConnectorDTO」，写库与幂等由 sync 层统一（避免每个适配器
+ *     重复实现幂等，也避免适配器直接触 DB）。
+ *   - fetch 可注入：便于单测不触网。
+ */
+
+/** 支持的连接器类型。P1 只有 generic_csv（零外部依赖、立刻可用）；真实联盟适配器为 P2。 */
+export const CONNECTOR_KINDS = ["generic_csv"] as const;
+export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
+
+export type ConnectorCapability = "offers" | "conversions" | "balance";
+
+/** 每个 network 的 connector 配置（存 KV，按 networkId 隔离）。 */
+export interface ConnectorConfig {
+  kind: ConnectorKind;
+  /** offer 列表 CSV 的 URL（可含 {{network}} 之类占位，P1 仅字面 URL）。 */
+  offersUrl?: string;
+  /** 转化 CSV 的 URL；支持 {from}/{to}（ISO 日期）占位，由 time range 填充。 */
+  conversionsUrl?: string;
+  /** 首行是否为表头（默认 true）。 */
+  headerRow?: boolean;
+}
+
+/** 单次拉取的注入上下文（便于测试与限流/超时统一控制）。 */
+export interface FetchContext {
+  fetch: (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+  /** 单次拉取行数上限（防额度炸）。 */
+  maxRows: number;
+}
+
+export interface TimeRange {
+  from: string;
+  to: string;
+}
+
+/** 联盟侧 offer 归一化结果。 */
+export interface ConnectorOffer {
+  name: string;
+  url: string;
+  status: "active" | "paused" | "archived";
+  payout?: number;
+  currency?: string;
+  /** 联盟侧 offer id（用于对账/回填，可选）。 */
+  networkOfferId?: string;
+}
+
+/** 联盟侧转化归一化结果（conversionId 必须稳定，充当幂等键）。 */
+export interface ConnectorConversion {
+  conversionId: string;
+  clickId: string;
+  status: string;
+  revenue?: number;
+  payout?: number;
+  currency?: string;
+  createdAt?: string;
+}
+
+export interface NetworkConnector {
+  kind: ConnectorKind;
+  capabilities: ReadonlySet<ConnectorCapability>;
+  listOffers(cfg: ConnectorConfig, ctx: FetchContext): Promise<ConnectorOffer[]>;
+  listConversions(cfg: ConnectorConfig, ctx: FetchContext, range: TimeRange): Promise<ConnectorConversion[]>;
+}
+
+/** 同步计划动作（纯数据，不含 DB 操作；便于单测覆盖幂等语义）。 */
+export type SyncAction<T> = { op: "create"; row: T } | { op: "update"; row: T } | { op: "unchanged"; row: T };
+
+export interface SyncPlan<T> {
+  create: T[];
+  update: T[];
+  unchanged: T[];
+}

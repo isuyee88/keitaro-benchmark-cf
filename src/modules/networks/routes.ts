@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../../types";
 import { generateNetworkPostbackKey } from "../../lib/network-postback-key";
 import { isUniqueError } from "../shared/db-util";
+import { registerConnectorRoutes } from "./connector/routes";
 
 /**
  * 登记 networks 域专属子路由：每 Network 回传密钥管理（#666 A2）。
@@ -43,4 +44,7 @@ export function registerNetworkRoutes(r: Hono<{ Bindings: Env }>): void {
     c.header("Cache-Control", "no-store");
     return c.json({ ok: true });
   });
+
+  // 深度拓展（联盟 API 集成 P1）：connector 配置 + offer/转化同步。见 connector/routes.ts。
+  registerConnectorRoutes(r);
 }
