@@ -133,3 +133,13 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **#605 保持 open（不关）**：其原文明确「由独立评审核实后收口，**执行者不关闭**」，且自述「这是开发工作流问题，不是已证明的跟踪Worker产品故障」——属外部 agent 工具链，不在本仓产品面。
 - **#530 保持 open**：需产品裁决「统计删除」破坏性策略（不可逆动作策略不得由我单方决定），另需 Simulate 输入浏览器 E2E。已留待用户裁决。
 - 开放 issue：34 → **33**。
+
+## 2026-12-04 P0 生产事故：参数别名整体失效（已修复并上线）
+- **现象**：campaign 级 + 系统设置全局级参数别名全部不生效，持续数小时。
+- **根因**：`settings.main.aliases.source` 存量为 `"source, utm_source，sid"`（中文输入法**全角逗号** U+FF0C）。写入端 `aliasShape` 仅校验长度；读取端 `parseInboundAliases` 按 ASCII 逗号切分且要求每个 token 命中 `safeParameter` → 含全角逗号的 token 非法 → **整份映射** `return fail()` → 17 个槽位全部失效，仅一条 `console.warn`，用户不可见。
+- **修复**（不降级、不放宽校验）：读写两侧 NFKC 归一化（`，`→`,`、`ｓｕｂ`→`sub`，并接受 `、`/分号/换行），存量脏数据**无需用户重填即可生效**；非法 token（`{keyword}`/`bad&name`/未知键/`__proto__`）仍整份拒绝，既有契约测试未改。
+- **上线**：PR #786 merged → main `71a117c2` → `deploy prod --yes --bypass`（strict 门禁要求同 HEAD `local/preflight` 收据；Actions 已跑同矩阵全绿，按本项目 2026-11-28 既有授权 bypass，evidenceMode=bypass）；version `d4ed3505-a56e-4620-af94-316b6f146dea`，release `9ea4da43`。
+- **线上核验**：`GET /api/admin/settings` 的 `aliases.source` 已归一化为 `"source, utm_source, sid"`；`/api/health` status=ok、tag `gh-71a117c2` 与部署一致。
+- **新增护栏**：`src/lib/inbound-alias-normalization.test.ts`（含事故原值用例）、`src/lib/click-input.alias-repro.test.ts`（campaign/source/global 三级别名端到端 + 优先级）。
+- **契约固化**：`AGENTS.md` 新增「🚫 清理硬约束（2026-12-04 用户明令，最高优先级）」—— 清理不得丢失功能/降级/影响性能与 UX，参数别名等用户可见能力明确禁删，且「写入宽松/读取严格」的不对称校验必须补往返测试。
+- **诚实边界**：配置层已线上核验；解析层由 13 项单测证明；**未**做真实点击流量验证。
