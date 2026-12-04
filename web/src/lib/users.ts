@@ -23,6 +23,39 @@ export interface User {
   username: string;
   role: "member" | "administrator";
   permissions: PermissionMap;
+  /** #468：该用户活跃 API key 数量（存储未就绪时后端给 0）。 */
+  apiKeyCount?: number;
+  language?: string | null;
+  timeZone?: string | null;
+}
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  status: "active" | "revoked";
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+/** #468：列表某个用户的 API keys。 */
+export async function fetchApiKeys(userId: number): Promise<ApiKey[]> {
+  const body = await apiFetch<{ ok: true; apiKeys: ApiKey[] }>(`/api/admin/users/${userId}/api-keys`);
+  return body.apiKeys;
+}
+
+/** #468：创建 API key，服务端仅返回一次明文 `raw`。 */
+export async function createApiKey(userId: number, name: string): Promise<{ apiKey: ApiKey; raw: string }> {
+  return apiFetch<{ ok: true; apiKey: ApiKey; raw: string }>(`/api/admin/users/${userId}/api-keys`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+/** #468：撤销 API key。 */
+export async function revokeApiKey(userId: number, keyId: number): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/admin/users/${userId}/api-keys/${keyId}/revoke`, { method: "POST" });
 }
 
 export interface UserInput {

@@ -615,5 +615,21 @@
   "settings.conversionTypes.cancel": "取消",
   "settings.conversionTypes.save": "保存",
   "settings.conversionTypes.saving": "保存中…",
-  "settings.conversionTypes.confirmDelete": "删除转化类型“{{name}}”？"
+  "settings.conversionTypes.confirmDelete": "删除转化类型“{{name}}”？",
+  "users.columns.language": "语言",
+  "users.columns.timeZone": "时区",
+  "users.columns.apiKeys": "API 密钥",
+  "users.apiKeys.noneShort": "无",
+  "users.apiKeys.manage": "管理",
+  "users.apiKeys.title": "API 密钥",
+  "users.apiKeys.namePlaceholder": "密钥名称",
+  "users.apiKeys.create": "创建",
+  "users.apiKeys.createdOnce": "请立即保存此密钥——仅显示一次：",
+  "users.apiKeys.dismiss": "忽略",
+  "users.apiKeys.loading": "加载中…",
+  "users.apiKeys.none": "暂无 API 密钥",
+  "users.apiKeys.active": "有效",
+  "users.apiKeys.revoked": "已撤销",
+  "users.apiKeys.revoke": "撤销",
+  "users.apiKeys.close": "关闭"
 }

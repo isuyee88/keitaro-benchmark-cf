@@ -138,3 +138,107 @@ describe("#70 /api/admin/users CRUD", () => {
     expect((await call("/api/admin/users", "GET", undefined, memberToken)).status).toBe(403);
   });
 });
+
+describe("#468 /api/admin/users API keys", () => {
+  let DB: Awaited<ReturnType<typeof createTestD1>>;
+  let adminToken: string;
+  beforeEach(async () => {
+    DB = await createTestD1();
+    // 测试专用落表：生产由 lead 迁移（we5-report.md），本 harness 不触碰 migrations/。
+    DB.exec(`
+      CREATE TABLE IF NOT EXISTS user_api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL,
+        key_prefix TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        revoked_at TEXT
+      )
+    `);
+    adminToken = (await signJwt("root-admin", SECRET, Date.now(), { role: "administrator" })).token;
+  });
+  afterEach(() => DB.close());
+
+  const call = async (path: string, method = "GET", body?: unknown, token = adminToken) =>
+    app.request(
+      path,
+      {
+        method,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as never,
+    );
+
+  async function seedAdmin(username: string) {
+    await DB.prepare(
+      "INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, 'administrator', '{}')",
+    )
+      .bind(username, await hashPassword("password-123"))
+      .run();
+    const row = await DB.prepare("SELECT id FROM users WHERE username = ?").bind(username).first();
+    return (row as { id: number }).id;
+  }
+
+  it("lists zero api keys, creates one (hash-stored), lists it and revokes it", async () => {
+    const userId = await seedAdmin("root-admin");
+    expect((await call(`/api/admin/users/${userId}/api-keys`)).status).toBe(200);
+
+    const created = await call(`/api/admin/users/${userId}/api-keys`, "POST", { name: "ops-bot" });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as { apiKey: { id: number; name: string; status: string }; raw: string };
+    expect(body.apiKey.name).toBe("ops-bot");
+    expect(body.apiKey.status).toBe("active");
+    expect(typeof body.raw).toBe("string");
+    expect(body.raw.length).toBeGreaterThan(8);
+
+    // 哈希存储：表里只有摘要，明文不可见。
+    const stored = await DB.prepare("SELECT key_hash, key_prefix FROM user_api_keys WHERE id = ?")
+      .bind(body.apiKey.id)
+      .first();
+    const storedRow = stored as { key_hash: string; key_prefix: string };
+    expect(storedRow.key_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(storedRow.key_hash).not.toContain(body.raw.slice(0, 8));
+    expect(storedRow.key_prefix).toContain(body.raw.slice(0, 8));
+
+    const list = (
+      (await (await call(`/api/admin/users/${userId}/api-keys`)).json()) as {
+        apiKeys: Array<{ id: number; status: string }>;
+      }
+    ).apiKeys;
+    expect(list).toHaveLength(1);
+
+    const revoked = await call(`/api/admin/users/${userId}/api-keys/${body.apiKey.id}/revoke`, "POST");
+    expect(revoked.status).toBe(200);
+    const status = await DB.prepare("SELECT status FROM user_api_keys WHERE id = ?").bind(body.apiKey.id).first();
+    expect((status as { status: string }).status).toBe("revoked");
+    // 已撤销的 key 不再计入列表计数。
+    const listAfter = (
+      (await (await call(`/api/admin/users`)).json()) as {
+        users: Array<{ apiKeyCount: number }>;
+      }
+    ).users;
+    expect(listAfter.find((u) => u.apiKeyCount === 0)).toBeTruthy();
+  });
+
+  it("refuses to double-revoke and rejects unknown user or key", async () => {
+    const userId = await seedAdmin("root-admin");
+    const created = (await (await call(`/api/admin/users/${userId}/api-keys`, "POST", { name: "k" })).json()) as {
+      apiKey: { id: number };
+    };
+    expect((await call(`/api/admin/users/${userId}/api-keys/${created.apiKey.id}/revoke`, "POST")).status).toBe(200);
+    expect((await call(`/api/admin/users/${userId}/api-keys/${created.apiKey.id}/revoke`, "POST")).status).toBe(409);
+    expect((await call(`/api/admin/users/999999/api-keys`)).status).toBe(404);
+    expect((await call(`/api/admin/users/${userId}/api-keys/999999/revoke`, "POST")).status).toBe(404);
+    expect((await call(`/api/admin/users/${userId}/api-keys`, "POST", { name: "" })).status).toBe(400);
+  });
+
+  it("includes api_key_count in the users list when storage is provisioned", async () => {
+    const userId = await seedAdmin("root-admin");
+    await call(`/api/admin/users/${userId}/api-keys`, "POST", { name: "a" });
+    const list = ((await (await call("/api/admin/users")).json()) as { users: Array<{ apiKeyCount: number }> }).users;
+    expect(list.find((u) => u.apiKeyCount === 1)).toBeTruthy();
+  });
+});
