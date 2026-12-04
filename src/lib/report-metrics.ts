@@ -35,6 +35,11 @@ export interface ConversionMetricRow extends ConversionCounts {
   conversions: number;
   revenue: number;
   payout: number;
+  // #491 per-status 收入（口径与 sales/leads/rejected 计数同源：status × conversion_type）。
+  revenueSale?: number;
+  revenueLead?: number;
+  revenueRejected?: number;
+  revenueTrash?: number;
 }
 
 export interface ConversionBucketRow extends ConversionCounts {
@@ -86,7 +91,11 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
   COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN revenue ELSE 0 END), 0) AS revenue_sale,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN revenue ELSE 0 END), 0) AS revenue_lead,
+  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'rejected' THEN revenue ELSE 0 END), 0) AS revenue_rejected,
+  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'trash' THEN revenue ELSE 0 END), 0) AS revenue_trash
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}`,
@@ -170,6 +179,10 @@ export async function queryConversionDimension(
     rejected: Number(r.rejected) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
+    revenueSale: Number(r.revenue_sale) || 0,
+    revenueLead: Number(r.revenue_lead) || 0,
+    revenueRejected: Number(r.revenue_rejected) || 0,
+    revenueTrash: Number(r.revenue_trash) || 0,
   }));
 }
 
@@ -284,6 +297,10 @@ export function mergeDimensionMetrics(rows: ReportRow[], metrics: ConversionMetr
       rejected: m?.rejected ?? 0,
       revenue: m?.revenue ?? 0,
       payout: m?.payout ?? 0,
+      revenueSale: m?.revenueSale ?? 0,
+      revenueLead: m?.revenueLead ?? 0,
+      revenueRejected: m?.revenueRejected ?? 0,
+      revenueTrash: m?.revenueTrash ?? 0,
     });
   });
 }

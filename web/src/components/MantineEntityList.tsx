@@ -103,6 +103,14 @@ const METRIC_SORT_COLUMNS = new Set([
   "roi",
   "epc",
   "offers",
+  // #491 Sources 补充运营列（bot/UC stream·global/per-status 收入；botShare 为派生比例不入排序）。
+  "bots",
+  "streamUniques",
+  "globalUniques",
+  "revenueSale",
+  "revenueLead",
+  "revenueRejected",
+  "revenueTrash",
 ]);
 const REPORT_DIM: Partial<Record<EntityName, Dim>> = {
   campaigns: "campaignId",

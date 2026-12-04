@@ -22,7 +22,16 @@ export type MetricKey =
   | "ttbAvg"
   | "lpViews"
   | "lpClicks"
-  | "lpCtr";
+  | "lpCtr"
+  // #491 Sources 补充运营列。
+  | "bots"
+  | "streamUniques"
+  | "globalUniques"
+  | "revenueSale"
+  | "revenueLead"
+  | "revenueRejected"
+  | "revenueTrash"
+  | "botShare";
 
 export interface ListColumn {
   key: string;
@@ -213,6 +222,21 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
       { key: "ttbAvg", label: "TTB (avg, ms)", metric: "ttbAvg", align: "right", defaultVisible: false },
       { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
+      // #491 Sources 补充运营列（CF 原生 Bot 可见性 / 三层 UC / per-status 收入），默认收起防横溢。
+      { key: "bots", label: "Bots", metric: "bots", align: "right", defaultVisible: false },
+      { key: "botShare", label: "Bot share", metric: "botShare", align: "right", defaultVisible: false },
+      { key: "streamUniques", label: "UC (stream)", metric: "streamUniques", align: "right", defaultVisible: false },
+      { key: "globalUniques", label: "UC (global)", metric: "globalUniques", align: "right", defaultVisible: false },
+      { key: "revenueSale", label: "Revenue (sale)", metric: "revenueSale", align: "right", defaultVisible: false },
+      { key: "revenueLead", label: "Revenue (lead)", metric: "revenueLead", align: "right", defaultVisible: false },
+      {
+        key: "revenueRejected",
+        label: "Revenue (rejected)",
+        metric: "revenueRejected",
+        align: "right",
+        defaultVisible: false,
+      },
+      { key: "revenueTrash", label: "Revenue (trash)", metric: "revenueTrash", align: "right", defaultVisible: false },
     ],
     editor: "modal",
     submitLabel: "Create",

@@ -117,6 +117,14 @@ export interface ReportRow {
   lpViews?: number;
   lpClicks?: number;
   lpCtr?: number;
+  // #491 Sources 补充运营列（bot/三层 UC/per-status 收入），可选：缺省=未判定/无数据。
+  bots?: number;
+  streamUniques?: number;
+  globalUniques?: number;
+  revenueSale?: number;
+  revenueLead?: number;
+  revenueRejected?: number;
+  revenueTrash?: number;
 }
 
 /** 旧图表组件的最小行契约（保留以复用柱状图/表格）。 */
@@ -223,6 +231,13 @@ export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "netwo
     cr: num(r.cr),
     epc: num(r.epc),
     roi: num(r.roi),
+    bots: num(r.bots),
+    streamUniques: num(r.streamUniques),
+    globalUniques: num(r.globalUniques),
+    revenueSale: num(r.revenueSale),
+    revenueLead: num(r.revenueLead),
+    revenueRejected: num(r.revenueRejected),
+    revenueTrash: num(r.revenueTrash),
   };
 }
 

@@ -8,6 +8,9 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
   switch (metric) {
     case "clicks":
     case "uniques":
+    case "streamUniques":
+    case "globalUniques":
+    case "bots":
     case "conversions":
     case "sales":
     case "leads":
@@ -19,6 +22,10 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
       return stats[metric] == null ? "—" : fmtInt(stats[metric]);
     case "cost":
     case "revenue":
+    case "revenueSale":
+    case "revenueLead":
+    case "revenueRejected":
+    case "revenueTrash":
     case "payout":
     case "profit":
     case "epc":
@@ -27,6 +34,9 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
+    case "botShare":
+      // Bot share = bots / clicks（同 AE blob10=is_bot 口径）。
+      return stats.clicks > 0 ? fmtPct((stats.bots ?? 0) / stats.clicks) : "0%";
     case "lpCtr":
       // lpCtr 已是 100 * clicks/views 的百分比值（与 progression-report 同口径），直接带 % 展示。
       return stats.lpCtr == null ? "—" : `${fmtInt(stats.lpCtr)}%`;
@@ -51,6 +61,9 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
   switch (metric) {
     case "clicks":
     case "uniques":
+    case "streamUniques":
+    case "globalUniques":
+    case "bots":
     case "conversions":
     case "sales":
     case "leads":
@@ -63,6 +76,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return all.some((row) => row[metric] != null) ? fmtInt(sum(metric)) : null;
     case "cost":
     case "revenue":
+    case "revenueSale":
+    case "revenueLead":
+    case "revenueRejected":
+    case "revenueTrash":
     case "payout":
     case "profit":
       return fmtMoney(sum(metric));
@@ -70,6 +87,12 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return sum("clicks") > 0 ? fmtPct(sum("conversions") / sum("clicks")) : "—";
     case "roi":
       return sum("cost") > 0 ? fmtPct(sum("profit") / sum("cost")) : "—";
+    case "botShare":
+      if (metric === "botShare") {
+        const clicks = sum("clicks");
+        return clicks > 0 ? fmtPct(sum("bots") / clicks) : "—";
+      }
+      return "—";
     case "epc":
       return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
     case "cpc":

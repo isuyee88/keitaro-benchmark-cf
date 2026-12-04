@@ -20,6 +20,13 @@ describe("dimensionReportQuery", () => {
     const campaign = dimensionReportQuery("campaignId", "2026-11-08T00:00:00.000Z", "1");
     expect(campaign.sql).not.toContain(":blocked");
   });
+
+  it("#491 dimension 查询投影 bots / UC stream·global（blob10 / d5 / d6）", () => {
+    const q = dimensionReportQuery("sourceId", "2026-11-08T00:00:00.000Z");
+    expect(q.sql).toContain("SUM(double5)          AS streamUniques");
+    expect(q.sql).toContain("SUM(double6)          AS globalUniques");
+    expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
+  });
 });
 
 // —— #49 conversionsSummarySql 口径矩阵 ——
