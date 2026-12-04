@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { setFlowFavourite } from "../lib/flow-favourites";
 import { favouriteFlowCatalog, insertFavouriteFlow } from "../lib/flow-favourite-insert";
 import { attachFlows, detachFlow, listFlowCampaigns, updateCampaignFlow } from "../lib/campaign-flows";
@@ -97,11 +98,11 @@ flowFavourites.post("/:id/attach", async (c) => {
   if (!parsed.success)
     return c.json({ ok: false, status: 400, error: "campaign_ids must contain 1..100 valid ids" }, 400);
   try {
-    const flow = await c.env.DB.prepare(
+    const flow = await queryOne<{ action_type: string; action_payload: string }>(
+      c.env.DB,
       "SELECT action_type,action_payload FROM flows WHERE id=? AND archived_at IS NULL",
-    )
-      .bind(id)
-      .first<{ action_type: string; action_payload: string }>();
+      [id],
+    );
     if (
       flow?.action_type === "send_to_campaign" &&
       parsed.data.campaign_ids.includes(campaignTransferTargetId(flow.action_payload) ?? "")

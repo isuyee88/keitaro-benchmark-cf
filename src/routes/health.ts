@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { landingDeliveryProtocol } from "../../shared/landing-delivery-release";
 
 // /api/health：健康检查。M1 只读探测 app_meta（若 DB binding 可用）。
@@ -20,9 +21,9 @@ health.get("/", async (c) => {
     : undefined;
 
   try {
-    const row = await c.env.DB.prepare("SELECT value FROM app_meta WHERE key = ?")
-      .bind("schema_version")
-      .first<{ value: string }>();
+    const row = await queryOne<{ value: string }>(c.env.DB, "SELECT value FROM app_meta WHERE key = ?", [
+      "schema_version",
+    ]);
     return c.json(
       { ...base, ...(cloudflareVersion ? { cloudflareVersion } : {}), db: row ? row.value : "missing-schema-version" },
       200,

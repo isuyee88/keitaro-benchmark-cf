@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from "hono";
 import type { Context } from "hono";
 
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { verifyJwt, type AdminClaims } from "./jwt";
 import { noStore } from "./cache";
 import { canAccess, parsePermissions, type AuthObject, type Permissions, type Role } from "./users";
@@ -105,11 +106,11 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   // 旧 token（无 token_version）不读 DB（兼容 & 免热路径）；管理流量低频，直接点查可接受。
   if (claims.token_version !== undefined) {
     try {
-      const version = await c.env.DB.prepare(
+      const version = await queryOne<{ token_version: number }>(
+        c.env.DB,
         "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
-      )
-        .bind(claims.sub)
-        .first<{ token_version: number }>();
+        [claims.sub],
+      );
       if (!version || version.token_version !== claims.token_version) {
         return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
       }

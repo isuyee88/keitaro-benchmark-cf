@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { queryAll } from "../infra/db";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
 import { parseLogSearch } from "../lib/log-search";
 
@@ -86,13 +87,12 @@ adminRollup.get("/status", async (c) => {
     params.push(needle, needle);
   }
   try {
-    const res = await c.env.DB.prepare(
+    const records = await queryAll<Record<string, unknown>>(
+      c.env.DB,
       `SELECT hour_utc AS hour, rows, ok, error, updated_at AS updatedAt FROM rollup_runs
        WHERE ${where.join(" AND ")} ORDER BY hour_utc DESC LIMIT ?`,
-    )
-      .bind(...params, limit + 1)
-      .all();
-    const records = res?.results ?? [];
+      [...params, limit + 1],
+    );
     const hasMore = records.length > limit;
     const runs = records.slice(0, limit).map((r: any) => ({
       hour: String(r.hour),

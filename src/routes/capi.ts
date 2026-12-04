@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { D1Database } from "@cloudflare/workers-types";
 
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { mainSettingsSchema } from "../lib/settings";
 import {
   CAPI_PLATFORMS,
@@ -40,7 +41,7 @@ function zodIssues(error: unknown): Array<{ path: string; message: string }> {
 
 async function readCurrency(db: D1Database): Promise<string> {
   try {
-    const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'main'").first<{ value: string }>();
+    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = 'main'");
     if (row) return mainSettingsSchema.parse(JSON.parse(row.value)).currency;
   } catch {
     // fall through
