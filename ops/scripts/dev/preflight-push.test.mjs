@@ -90,10 +90,22 @@ test("cloud CLIs reject invalid repository and commit inputs before API calls", 
     assert.match(result.stderr, /Expected/);
   }
 });
-test("local release has no automatic GitHub workflow that can double deploy", async () => {
-  const { existsSync, readdirSync } = await import("node:fs");
+test("GitHub workflows never run bare wrangler deploy and deploy.yml serializes via ops/run.mjs", async () => {
+  const { existsSync, readdirSync, readFileSync } = await import("node:fs");
   const directory = join(root, ".github/workflows");
-  assert.deepEqual(existsSync(directory) ? readdirSync(directory).filter((name) => /\.ya?ml$/.test(name)) : [], []);
+  const files = existsSync(directory) ? readdirSync(directory).filter((name) => /\.ya?ml$/.test(name)) : [];
+  for (const name of files) {
+    const code = readFileSync(join(directory, name), "utf8")
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*#/.test(line))
+      .join("\n");
+    assert.doesNotMatch(code, /\bwrangler\s+deploy\b/, `${name} must not run bare wrangler deploy`);
+  }
+  if (files.includes("deploy.yml")) {
+    const deployText = readFileSync(join(directory, "deploy.yml"), "utf8");
+    assert.match(deployText, /ops\/run\.mjs deploy prod/);
+    assert.match(deployText, /concurrency:/);
+  }
 });
 test("publish-after-push refuses to publish when the remote never advertises HEAD", (t) => {
   const { cwd } = repository(t);
