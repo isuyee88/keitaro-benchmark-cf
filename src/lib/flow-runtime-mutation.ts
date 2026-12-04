@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
 import { drainCampaignFlowPublications, syncCampaignFlows } from "./flow-config";
 import { isAllowedOutboundPostbackUrlTemplate } from "./outbound-url";
 import { validFlowDirectUrl } from "../../shared/flow-schema";
@@ -32,7 +33,7 @@ interface Receipt {
   publication_generation: number;
 }
 const receipt = (db: D1Database, id: string) =>
-  db.prepare("SELECT * FROM flow_runtime_mutations WHERE id = ?").bind(id).first<Receipt>();
+  queryOne<Receipt>(db, "SELECT * FROM flow_runtime_mutations WHERE id = ?", [id]);
 const validId = (id: unknown) => /^(?:[1-9]\d{0,14})$/.test(String(id));
 const validRevision = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 128;
@@ -55,15 +56,14 @@ async function campaignGeneration(db: D1Database, campaignId: string): Promise<s
   // compared a different set than the write it guards. A Flow edit landing mid-write is caught either
   // way — `flow_shared_publication_revision` bumps the publication generation — so this alignment is
   // about not comparing against a set the invariant does not describe, not about closing a live defect.
-  const rows = await db
-    .prepare(
-      `SELECT f.id AS id, f.runtime_revision AS runtime_revision FROM flows f
+  const rows = await queryAll<{ id: number; runtime_revision: string }>(
+    db,
+    `SELECT f.id AS id, f.runtime_revision AS runtime_revision FROM flows f
        JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
        WHERE link.campaign_id=? AND f.archived_at IS NULL ORDER BY f.id`,
-    )
-    .bind(campaignId)
-    .all<{ id: number; runtime_revision: string }>();
-  return JSON.stringify(rows.results);
+    [campaignId],
+  );
+  return JSON.stringify(rows);
 }
 
 async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: string): Promise<boolean> {
@@ -71,33 +71,33 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
   const token = crypto.randomUUID();
   const now = new Date().toISOString();
   const until = new Date(Date.now() + 60_000).toISOString();
-  const lease = await env.DB.prepare(
+  const lease = await queryOne(
+    env.DB,
     `UPDATE flow_runtime_mutations SET publish_token = ?, publish_until = ?
     WHERE id = ? AND publication_state = 'pending' AND (publish_until IS NULL OR publish_until <= ?)
       AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations AS busy
         WHERE busy.campaign_id = ? AND busy.publish_until > ?)
     RETURNING id`,
-  )
-    .bind(token, until, ownerId, now, campaignId, now)
-    .first();
+    [token, until, ownerId, now, campaignId, now],
+  );
   if (!lease) return false;
   const requeue = async () => {
     // A late writer may have overwritten a newer publisher after its own lease expired.
     // Incrementing the generation prevents that newer publisher's delayed ACK from clearing this repair.
-    await env.DB.prepare(
+    await executeSql(
+      env.DB,
       `UPDATE flow_runtime_mutations SET publication_state = 'pending',
       publication_generation = publication_generation + 1, published_at = NULL WHERE id = ?`,
-    )
-      .bind(ownerId)
-      .run();
+      [ownerId],
+    );
   };
   try {
     // Capture IDs before the snapshot read; later mutations keep their own pending receipts.
-    const pending = await env.DB.prepare(
+    const captured = await queryAll<{ id: string; publication_generation: number }>(
+      env.DB,
       "SELECT id,publication_generation FROM flow_runtime_mutations WHERE campaign_id = ? AND publication_state = 'pending' ORDER BY created_at,id LIMIT 40",
-    )
-      .bind(campaignId)
-      .all<{ id: string; publication_generation: number }>();
+      [campaignId],
+    );
     const before = await campaignGeneration(env.DB, campaignId);
     if (!(await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, campaignId))) {
       await requeue();
@@ -107,21 +107,19 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
       await requeue();
       return false;
     }
-    const captured = pending.results;
     if (!captured.length) {
       await requeue();
       return false;
     }
     const finishedAt = new Date().toISOString();
-    const marked = await env.DB.prepare(
+    const marked = await executeSql(
+      env.DB,
       `UPDATE flow_runtime_mutations SET publication_state = 'published', published_at = ?
       WHERE (${captured.map(() => "(id = ? AND publication_generation = ?)").join(" OR ")}) AND publication_state = 'pending'
         AND EXISTS (SELECT 1 FROM flow_runtime_mutations AS owner WHERE owner.id = ? AND owner.publish_token = ? AND owner.publish_until > ?)`,
-    )
-      .bind(finishedAt, ...captured.flatMap((row) => [row.id, row.publication_generation]), ownerId, token, finishedAt)
-      .run();
-    if (Number(marked.meta.changes) > 0 && (await receipt(env.DB, ownerId))?.publication_state === "published")
-      return true;
+      [finishedAt, ...captured.flatMap((row) => [row.id, row.publication_generation]), ownerId, token, finishedAt],
+    );
+    if (marked.changes > 0 && (await receipt(env.DB, ownerId))?.publication_state === "published") return true;
     await requeue();
     return false;
   } catch {
@@ -134,11 +132,11 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
   } finally {
     // Never let bookkeeping failure hide a D1 action that has already committed.
     try {
-      await env.DB.prepare(
+      await executeSql(
+        env.DB,
         "UPDATE flow_runtime_mutations SET publish_token = NULL, publish_until = NULL WHERE id = ? AND publish_token = ?",
-      )
-        .bind(ownerId, token)
-        .run();
+        [ownerId, token],
+      );
     } catch {
       /* Expiry permits a later Cron attempt. */
     }
@@ -150,11 +148,11 @@ async function applied(env: RuntimeEnv, row: Receipt): Promise<FlowActionResult>
   try {
     if (!row.campaign_id || (await publishCampaign(env, row.campaign_id, row.id))) {
       if (!row.campaign_id)
-        await env.DB.prepare(
+        await executeSql(
+          env.DB,
           "UPDATE flow_runtime_mutations SET publication_state = 'published', published_at = ? WHERE id = ?",
-        )
-          .bind(new Date().toISOString(), row.id)
-          .run();
+          [new Date().toISOString(), row.id],
+        );
       return { state: "applied", publicationState: "published" };
     }
   } catch {
@@ -221,34 +219,30 @@ export async function applyMonitoringFlowAction(
     : "";
   const directParams = direct ? [new URL(input.action.value!).hostname.toLowerCase().replace(/\.+$/, "")] : [];
   try {
-    await env.DB.batch([
-      env.DB.prepare(
+    await executeBatch(env.DB, [
+      prepareStmt(
+        env.DB,
         `UPDATE flows SET ${sets}, updated_at = ? WHERE id = ? AND runtime_revision = ?
         AND archived_at IS NULL AND monitoring = 1 AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)${taskSql}${directGuard}`,
-      ).bind(
-        ...setParams,
-        now,
-        input.flowId,
-        input.expectedRuntimeRevision,
-        operationId,
-        ...taskParams,
-        ...directParams,
+        [...setParams, now, input.flowId, input.expectedRuntimeRevision, operationId, ...taskParams, ...directParams],
       ),
-      env.DB.prepare(
+      prepareStmt(
+        env.DB,
         `INSERT INTO flow_runtime_mutations
         (id,flow_id,campaign_id,expected_runtime_revision,runtime_revision,action_type,action_value,task_id,task_revision)
         SELECT ?,id,campaign_id,?,runtime_revision,?,?,?,? FROM flows WHERE id = ? AND runtime_revision = ?
           AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)`,
-      ).bind(
-        operationId,
-        input.expectedRuntimeRevision,
-        input.action.type,
-        input.action.value ?? null,
-        input.taskId ?? null,
-        input.expectedTaskRevision ?? null,
-        input.flowId,
-        runtimeRevision,
-        operationId,
+        [
+          operationId,
+          input.expectedRuntimeRevision,
+          input.action.type,
+          input.action.value ?? null,
+          input.taskId ?? null,
+          input.expectedTaskRevision ?? null,
+          input.flowId,
+          runtimeRevision,
+          operationId,
+        ],
       ),
     ]);
   } catch {
@@ -275,16 +269,16 @@ export async function applyMonitoringFlowAction(
 export async function drainFlowRuntimePublications(env: RuntimeEnv, options: { limit?: number } = {}) {
   const limit = Math.min(20, Math.max(0, Math.trunc(options.limit ?? 10)));
   if (!env.DOMAIN_CONFIG_CACHE || !Number.isFinite(limit) || limit === 0) return { attempted: 0, published: 0 };
-  const rows = await env.DB.prepare(
+  const rows = await queryAll<Receipt>(
+    env.DB,
     `SELECT * FROM flow_runtime_mutations WHERE publication_state = 'pending'
     ORDER BY created_at, id LIMIT ?`,
-  )
-    .bind(limit)
-    .all<Receipt>();
+    [limit],
+  );
   let published = 0;
-  for (const row of rows.results) {
+  for (const row of rows) {
     if ((await applied(env, row)).publicationState === "published") published += 1;
   }
   const campaigns = await drainCampaignFlowPublications(env.DOMAIN_CONFIG_CACHE, env.DB, { limit });
-  return { attempted: rows.results.length + campaigns.attempted, published: published + campaigns.published };
+  return { attempted: rows.length + campaigns.attempted, published: published + campaigns.published };
 }
