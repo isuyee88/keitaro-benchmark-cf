@@ -129,8 +129,34 @@ function controls(current: CurrentFlow, input: { privacy: boolean; collectClicks
     bind: observe && settingAllowed(current.main_key, current.main_value, "trackingCookies", defaultTrackingCookies),
   };
 }
+/**
+ * https://github.com/isuyee88/affiliate-cloudflare-stack/issues/622 首票三态：定向依赖查询必须把
+ * 「完整空集合」「完整有结果」「查询不完整/部分失败」分开，调用方空集合无副作用动作、部分失败走
+ * 保守降级，绝不把已知子集当精准成功。
+ *  - empty     —— 查询完整且 collectingFlowIds 为空：该 campaign 无任何 collecting flow，无副作用授权。
+ *                 仍携带 privacy/cookies（来自完整 settings 读），使既有布尔门控行为不变。
+ *  - ok        —— 查询完整且有 collecting flow：可据此授权 binding / parent 上下文捕获。
+ *  - partial   —— 任一依赖读失败（statement success、settings 缺失、batch 抛错）：不能视为精准成功，
+ *                 记录稳定原因，调用方必须保守回退（fail-closed 或拒绝授权副作用）。
+ */
+export type DeliverySideEffectControls =
+  | { status: "empty"; privacy: boolean; cookies: boolean }
+  | { status: "ok"; privacy: boolean; cookies: boolean; collectingFlowIds: readonly string[] }
+  | { status: "partial"; reason: string };
+
+const SIDE_EFFECT_CONTROLS_REASON = "authorization-unavailable";
+
+function partialSideEffectControls(): { status: "partial"; reason: string } {
+  // #622：稳定原因事件，不带原始错误/参数/token/ID；调用方据此保守降级，绝不把部分结果计为精准成功。
+  console.warn({ event: "delivery_side_effect_controls_partial", reason: SIDE_EFFECT_CONTROLS_REASON });
+  return { status: "partial", reason: SIDE_EFFECT_CONTROLS_REASON };
+}
+
 /** Authorize pre-delivery DO effects from primary state without changing Flow filter/rotation semantics. */
-export async function loadDeliverySideEffectControls(database: D1Database, campaignId: string) {
+export async function loadDeliverySideEffectControls(
+  database: D1Database,
+  campaignId: string,
+): Promise<DeliverySideEffectControls> {
   type ControlRow = {
     privacy_key: string | null;
     privacy_value: unknown;
@@ -139,8 +165,12 @@ export async function loadDeliverySideEffectControls(database: D1Database, campa
     flow_id?: string | number;
   };
   const db = primary(database);
-  const reads = await storage(() =>
-    db.batch<ControlRow>([
+  let reads: ReadonlyArray<{
+    success: boolean;
+    results?: ReadonlyArray<ControlRow>;
+  }>;
+  try {
+    reads = await db.batch<ControlRow>([
       db.prepare(`SELECT p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
         FROM (SELECT 1) scope LEFT JOIN app_settings p ON p.key='privacy'
         LEFT JOIN app_settings m ON m.key='main'`),
@@ -155,17 +185,20 @@ export async function loadDeliverySideEffectControls(database: D1Database, campa
             AND COALESCE(cf.collect_clicks,f.collect_clicks)=1`,
         )
         .bind(campaignId, campaignId, campaignId, campaignId),
-    ]),
-  );
+    ]);
+  } catch {
+    // 依赖读抛错（传输/存储故障）= 查询不完整，不得当作成功空或精准成功。
+    return partialSideEffectControls();
+  }
   const settings = reads[0]?.results?.[0];
   const flows = reads[1]?.results;
-  if (reads.some((read) => !read.success) || !settings || !Array.isArray(flows))
-    throw new RuntimeStorageError("Landing delivery authorization unavailable");
-  return {
-    privacy: settingAllowed(settings.privacy_key, settings.privacy_value, "allowCollectingData", defaultPrivacy),
-    cookies: settingAllowed(settings.main_key, settings.main_value, "trackingCookies", defaultTrackingCookies),
-    collectingFlowIds: flows.map((row) => String(row.flow_id)),
-  };
+  if (reads.some((read) => !read.success) || !settings || !Array.isArray(flows)) return partialSideEffectControls();
+  const privacy = settingAllowed(settings.privacy_key, settings.privacy_value, "allowCollectingData", defaultPrivacy);
+  const cookies = settingAllowed(settings.main_key, settings.main_value, "trackingCookies", defaultTrackingCookies);
+  const collectingFlowIds = flows.map((row) => String(row.flow_id));
+  // #622：真实空（查询完整但无 collecting flow）是合法结果，不是失败——调用方据此「无动作」而非回源误判。
+  if (collectingFlowIds.length === 0) return { status: "empty", privacy, cookies };
+  return { status: "ok", privacy, cookies, collectingFlowIds };
 }
 async function prepareDeliveryOfferResponse(
   flags: ReturnType<typeof controls>,
