@@ -20,6 +20,7 @@
 | W-C6(DO SQLite DDL) | C | ✅ 实现+review PASS+lead hardening, PR #768 | `module/w-c6-dosql` | seen_keys 幂等自建+索引修复; 118测试绿 |
 | W-D(D4) 后端拆分 | D | ⏳ Batch 5 | — | click/entities/admin 巨型文件拆分(错批避开 W-B) |
 | W-F(F2/F3) 迟来回传 | F | ⏳ Batch 5 | — | 迟来回传回滚核心（F1 已核验 #633 覆盖现状，F2 待决残差） |
+| 热路径 L0/Singleflight/≤2s 失效 | A/B | ✅ **MERGED** PR #766 | `perf/hotpath-cache-l0` | 命名缓存 livecfg-v1 + L0/singleflight + 1.5s selector + offer/landingEpoch |
 
 ## 已完成
 - 2026-12-03：三份权威裁决 + 全量 54 issue 分类（`docs/authority-triage-2026-12-03.md`，committed）。
@@ -34,13 +35,14 @@
 - 2026-12-04：**main-line follow-up**：W-D gate 抓到 W-E 新文件 `offer-import.ts` 复杂度 17>15 → main 直接重构修复（commit `92f7e086`，per-field validators）。**pre-push lint 由此全绿。**
 - 2026-12-04：Batch-5 完成——W-D5 后端 admin 路由抽取至 src/modules（PR #763）+ W-C5 UniqueSqlCore SEEN_SQLite（PR #764），review PASS，均 rebase 到 latest main。**PR #763/#764 均已 MERGED。**
 
+- 2026-12-04：Batch-6 完成——W-E2 object-list 批量动作（PR #767）+ W-C6 DO SQLite seen_keys 自建（PR #768），review PASS，均 MERGED。
+- 2026-12-04：**main 直加** W-C6 幂等 DDL 索引修复（commit `47f00972`，reviewer Minor：表在但索引缺时恒执行 IF NOT EXISTS 补建）。
+
 ## 已完成模块（全部合入 main）
-Batch 1-5 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)。加 main 直改 offer-import gate 修复。
+Batch 1-6 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)/#767(W-E2 批量动作)/#768(W-C6 DO DDL)。加 main 直改 offer-import gate 修复 + W-C6 索引修复。
 
 ## 正在 CI / 待 merge
-- #767 (W-E2 object-list bulk actions，Batch-6) → CI → merge。
-- #768 (W-C6 DO SQLite seen_keys self-provision，Batch-6) → CI → merge。
-- Batch 7 待派：剩余 parity（#543 Landing ZIP 解包、#552 Groups、#538 剩余对标）。
+- Batch 7 待派：#543 (Landing ZIP 解包)、#552 (Groups)，+ 其余 parity/#538 剩余对标。
 
 ## 已关闭 Issue（本批 9 个，均附证据注释）
 - **#544** Offer CSV 导入 → PR #762 merged
