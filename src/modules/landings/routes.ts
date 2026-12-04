@@ -5,6 +5,8 @@
 // 路径相对 /api/admin/landings；鉴权由 app.ts 的 requireAdmin(/api/admin/*) 覆盖。
 import { Hono } from "hono";
 
+import { unpackZip } from "../../lib/landing-site/zip";
+import { replaceLandingSite } from "../../lib/landing-site/store";
 import type { Env } from "../../types";
 
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
@@ -83,6 +85,24 @@ export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
       uploadedAt: new Date().toISOString(),
       data: toBase64(bytes),
     };
+    // #543 K2：解包并按相对路径落 KV 站点树。路径穿越/单文件超限视为整包缺陷拒绝；
+    // 非白名单扩展名仅跳过不阻断（站点可含平台不服务的杂项文件）。
+    const unpacked = await unpackZip(bytes, MAX_ZIP_BYTES);
+    const defective = unpacked.skipped.filter((entry) => entry.reason === "unsafe_path" || entry.reason === "oversize");
+    if (defective.length) {
+      return c.json(
+        {
+          ok: false,
+          status: 400,
+          error: `zip contains unsafe or oversized entries: ${defective
+            .map((entry) => `${entry.path}(${entry.reason})`)
+            .slice(0, 5)
+            .join(", ")}`,
+        },
+        400,
+      );
+    }
+    await replaceLandingSite(c.env, id, unpacked.files);
     await c.env.LANDING_PAGE_CACHE.put(zipKey(id), JSON.stringify(envelope));
     return c.json({ ok: true, zip: { name: envelope.name, size: envelope.size, uploadedAt: envelope.uploadedAt } });
   });
