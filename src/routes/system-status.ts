@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import {
   CACHE_TTL,
@@ -33,7 +34,7 @@ interface StatusAggregation {
 
 async function scalar<T>(db: D1Database, sql: string): Promise<T | null> {
   try {
-    return await db.prepare(sql).first<T>();
+    return await queryOne<T>(db, sql);
   } catch {
     return null;
   }

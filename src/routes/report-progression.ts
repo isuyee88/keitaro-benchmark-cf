@@ -16,6 +16,7 @@ import { readProgressionAggregate } from "../lib/progression-report";
 import { readProgressionLandingMetrics } from "../lib/progression-landing-metrics";
 import { readCapturedProgressionSummary } from "../lib/progression-capture-report";
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 
 export const reportProgression = new Hono<{ Bindings: Env }>();
 export const reportProgressionDiagnostic = new Hono<{ Bindings: Env }>();
@@ -85,14 +86,14 @@ reportProgression.get("/", async (c) => {
   }
   try {
     const flow = await boundedMembership(
-      c.env.DB.prepare(
+      queryOne<{ id: string; campaign_id: string }>(
+        c.env.DB,
         `SELECT CAST(f.id AS TEXT) AS id, CAST(c.id AS TEXT) AS campaign_id FROM flows f
 JOIN campaigns c ON c.id = ?
 WHERE f.id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL
   AND ${flowVisibleForCampaignExprSql("f", "c.id")} LIMIT 1`,
-      )
-        .bind(request.campaignId, request.flowId)
-        .first<{ id: string; campaign_id: string }>(),
+        [request.campaignId, request.flowId],
+      ),
     );
     if (!flow) return c.json({ ok: false, code: "scope_not_found" }, 404);
     if (flow.id !== request.flowId || flow.campaign_id !== request.campaignId)

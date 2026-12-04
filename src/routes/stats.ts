@@ -7,6 +7,7 @@ import { reportCacheKey } from "../lib/report-cache-key";
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { CACHE_TTL } from "../lib/cache";
 import { requireAdmin } from "../lib/auth";
 import { sinceFromQuery } from "../lib/time";
@@ -102,9 +103,7 @@ stats.get("/summary", async (c) => {
     const bindings = [since, ...(until ? [until] : []), ...(campaignId ? [campaignId] : [])];
     const [clickRows, conv, currencyRows] = await Promise.all([
       queryReport<ClickRow>(c.env.ANALYTICS_SQL, summaryClicksQuery(since, until, campaignId, dataset)),
-      c.env.DB.prepare(filteredSummarySql)
-        .bind(...bindings)
-        .first<ConversionRow>(),
+      queryOne<ConversionRow>(c.env.DB, filteredSummarySql, bindings),
       queryConversionCurrencies(c.env.DB, since, until, campaignId, types),
     ]);
     const click = clickRows[0];

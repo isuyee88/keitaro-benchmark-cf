@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { bearerToken, safeEqual } from "../lib/auth";
 import { signJwt, verifyJwt } from "../lib/jwt";
 import { countAdministrators, findUserByUsername, parsePermissions, verifyPassword } from "../lib/users";
@@ -139,9 +140,11 @@ auth.post("/refresh", async (c) => {
     return c.json({ ok: false, status: 401, error: "token refresh not available for legacy session" }, 401);
 
   // 重新从头部取当前 token_version 并重签（sub/role/permissions 沿用 claims，刷新不重复凭据输入）。
-  const version = await env.DB.prepare("SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL")
-    .bind(claims.sub)
-    .first<{ token_version: number }>();
+  const version = await queryOne<{ token_version: number }>(
+    env.DB,
+    "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
+    [claims.sub],
+  );
   if (!version || version.token_version !== claims.token_version) {
     return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
   }

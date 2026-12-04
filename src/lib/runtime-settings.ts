@@ -3,6 +3,7 @@
 // 点击实时分配通过 live-click-config 从 primary D1 读取，再复用 buildRuntimeSettings。
 // 此处 KV loader 保留给其他消费者和无 DB 的单测；未命中时由管理保存与 Cron 回填。
 import type { Env } from "../types";
+import { queryAll } from "../infra/db";
 import {
   botSettingsSchema,
   conversionTypesSchema,
@@ -159,8 +160,8 @@ export async function putRuntimeSettings(env: Env, settings: RuntimeSettings): P
 
 /** 从 D1 重建并写穿；GET/PUT 后调用。D1 失败向上抛，由路由转 502。 */
 export async function refreshRuntimeSettings(env: Env): Promise<RuntimeSettings> {
-  const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
-  const runtime = buildRuntimeSettings(res.results ?? []);
+  const rows = await queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings");
+  const runtime = buildRuntimeSettings(rows);
   await putRuntimeSettings(env, runtime);
   return runtime;
 }

@@ -1,6 +1,7 @@
 // retention.ts —— #663 C3 高增长 D1 表保留策略（只读 dry-run 审计）。
 // 严格遵循 AGENTS.md：任何自动删除/purge 须取得用户明确批准；本模块只做 SELECT COUNT(*) 过期行数统计。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryOne } from "../infra/db";
 
 export const DEFAULT_RETENTION_DAYS = {
   admin_logs: 30,
@@ -50,10 +51,11 @@ export async function auditRetentionDryRun(
         : DEFAULT_RETENTION_DAYS[table];
     const cutoffISO = new Date(nowMs - retentionDays * 86_400_000).toISOString();
     const dateColumn = RETENTION_TABLE_DATE_COL[table];
-    const row = await db
-      .prepare(`SELECT COUNT(*) AS expired FROM ${table} WHERE ${dateColumn} < ?`)
-      .bind(cutoffISO)
-      .first<{ expired: number | string }>();
+    const row = await queryOne<{ expired: number | string }>(
+      db,
+      `SELECT COUNT(*) AS expired FROM ${table} WHERE ${dateColumn} < ?`,
+      [cutoffISO],
+    );
     tables.push({
       table,
       dateColumn,
