@@ -332,7 +332,7 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(await queueHasLiveWork(boom as any, "SELECT 1")).toBe(true);
   });
 
-  it("队列为空时跳过 drain（成绩单语义不变：rollup/domain 仍照跑）", async () => {
+  it("队列为空时跳过所有 drain/monitoring/publication，并在非 5 分钟槽跳过低优先级任务 (#682 E2)", async () => {
     const emptyDb = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
     const env = { DB: emptyDb, ENVIRONMENT: "test" } as unknown as Env;
     await scheduled(
@@ -341,8 +341,24 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
       {} as ExecutionContext,
     );
     expect(mocks.drainPostbackOutbox).not.toHaveBeenCalled();
+    expect(mocks.runDueMonitoringTasks).not.toHaveBeenCalled();
+    expect(mocks.drainFlowRuntimePublications).not.toHaveBeenCalled();
+    expect(mocks.repairRuntimeSnapshots).not.toHaveBeenCalled();
+    expect(mocks.runIpDbUpdatesDue).not.toHaveBeenCalled();
     expect(mocks.runRollup).toHaveBeenCalledOnce();
     expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+  });
+
+  it("整 5 分钟槽仍执行 repairRuntimeSnapshots 与 runIpDbUpdatesDue (#682 E2)", async () => {
+    const emptyDb = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
+    const env = { DB: emptyDb, ENVIRONMENT: "test" } as unknown as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(mocks.repairRuntimeSnapshots).toHaveBeenCalledOnce();
+    expect(mocks.runIpDbUpdatesDue).toHaveBeenCalledOnce();
   });
 
   it("队列有活时仍执行 drain", async () => {
