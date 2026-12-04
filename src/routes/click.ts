@@ -651,6 +651,12 @@ export async function executeClick(
     return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
   }
   entryDeliveryControls = resolvedDeliveryControls;
+  // #622：entry 是 pre-delivery 副作用的主授权来源。查询不完整（partial）必须 fail-closed——
+  // 读不到隐私/收集授权就不能放心做 uniqueness/cookie/markFlowSeen 副作用（安全违规 0 次），
+  // 与「拿不到→回源/D1 权威」的保守语义一致；原因已由 loadDeliverySideEffectControls 记录。
+  if (entryDeliveryControls?.status === "partial") {
+    return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
+  }
   if (ipReputation && options.onReputation) {
     try {
       options.onReputation(ipReputation);
@@ -1234,13 +1240,17 @@ export async function executeClick(
         throw error;
       }
     }
+    // #622 三态：只有完整「ok」结果能授权该 flow 的 affinity 写入；empty（无 collecting flow）/partial
+    // （查询不完整）都不得据此创建浏览器绑定——部分失败保守降级为不绑定，绝不把已知子集当精准成功。
     const bindingAllowed = (flow: FlowConfig) =>
-      flow.flowDeliveryVersion !== 2 || !!sideEffectControls?.collectingFlowIds.includes(flow.flowId);
+      flow.flowDeliveryVersion !== 2 ||
+      (sideEffectControls?.status === "ok" && sideEffectControls.collectingFlowIds.includes(flow.flowId));
     const bindingEnabled =
       !payload.flowId &&
       !forcedFlow &&
       uniqueStub &&
       runtime.main.trackingCookies &&
+      (sideEffectControls === null || sideEffectControls === undefined || sideEffectControls.status !== "partial") &&
       sideEffectControls?.privacy !== false &&
       sideEffectControls?.cookies !== false &&
       (campaignCfg?.bindVisitors === "s" ||
@@ -1538,6 +1548,10 @@ export async function executeClick(
       // Only emitted parents may retain raw context; current primary authority can remove, never add, scopes.
       for (const parent of observedParents) {
         const controls = await sideEffectControlsFor(parent.payload.campaignId);
+        // #622：partial（查询不完整）→ 保守回退，不能把已知子集当精准成功——不捕获该 parent 的原始上下文。
+        if (controls.status === "partial") return null;
+        // #622：empty（无 collecting flow）→ 该 parent 无副作用作用域可保留，无动作，直接跳过。
+        if (controls.status === "empty") continue;
         if (!controls.privacy) return null;
         if (parent.selectedFlow && controls.collectingFlowIds.includes(parent.selectedFlow.flowId))
           campaignIds = [...campaignIds, parent.payload.campaignId];
