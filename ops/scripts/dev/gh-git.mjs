@@ -45,16 +45,19 @@ function runCmd(cmd, args, { env = process.env, capture = false } = {}) {
 }
 
 function hasOutgoingWorkflowChanges() {
-  try {
-    const out = execFileSync("git", ["diff", "--name-only", "@{u}..HEAD"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    return out.split(/\r?\n/).some((line) => line.startsWith(".github/workflows/"));
-  } catch {
-    return false;
+  for (const range of ["@{u}..HEAD", "origin/main..HEAD"]) {
+    try {
+      const out = execFileSync("git", ["diff", "--name-only", range], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      return out.split(/\r?\n/).some((line) => line.startsWith(".github/workflows/"));
+    } catch {
+      /* 新分支尚无 @{u}，回退到 origin/main..HEAD */
+    }
   }
+  return false;
 }
 
 function runGitWithFallback(subcmd, rawArgs) {

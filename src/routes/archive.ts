@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings";
 import {
   ENTITY_NAMES,
@@ -33,8 +34,7 @@ const SELF_HEAL_LIMIT = 100;
 
 async function retentionDays(env: Env): Promise<number | null> {
   try {
-    const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
-    const rows = res.results ?? [];
+    const rows = await queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings");
     const row = rows.find((r) => r.key === "system");
     // 缺行回默认；坏 JSON/结构非法/字段非法 → null（fail-closed 跳过自动清理，
     // 绝不按默认 60 天误删用户归档）。解释逻辑与 Settings 的 effective 元数据共用（src/lib/settings.ts）。
@@ -54,19 +54,21 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
   let purged = 0;
   for (const name of ENTITY_NAMES) {
     const def = getEntity(name)!;
-    const expired = await env.DB.prepare(`SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`)
-      .bind(cutoff)
-      .all();
+    const expired = await queryAll<Record<string, unknown>>(
+      env.DB,
+      `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`,
+      [cutoff],
+    );
     // 逐行条件删除：SELECT 与 DELETE 之间若被并发 restore，changes=0，不碰刚恢复对象的缓存。
-    for (const row of expired.results ?? []) {
-      const res = await env.DB.prepare(
+    for (const row of expired) {
+      const res = await executeSql(
+        env.DB,
         `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL AND archived_at < ?`,
-      )
-        .bind((row as Record<string, unknown>).id, cutoff)
-        .run();
-      if (Number(res.meta?.changes ?? 0) !== 1) continue;
+        [row.id, cutoff],
+      );
+      if (res.changes !== 1) continue;
       purged += 1;
-      await dropCache(env, name, row as Record<string, unknown>);
+      await dropCache(env, name, row);
     }
   }
   return purged;
@@ -142,12 +144,12 @@ archive.get("/", async (c) => {
   // 自愈：归档时墓碑写入可能因 KV 故障失败，打开 Archive 时补写，避免点击侧 fail-open 永久放量。
   // 最新归档优先、单次最多 100 条；单条 KV 失败只跳过该条，不中断整批。
   try {
-    const ac = await c.env.DB.prepare(
+    const acRows = await queryAll<{ id: number | string }>(
+      c.env.DB,
       "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?",
-    )
-      .bind(SELF_HEAL_LIMIT)
-      .all<{ id: number | string }>();
-    for (const { id } of ac.results ?? []) {
+      [SELF_HEAL_LIMIT],
+    );
+    for (const { id } of acRows) {
       // #60：INTEGER 自增 id，KV 键构造须回到字符串形态。
       const cid = String(id);
       try {
@@ -169,11 +171,11 @@ archive.get("/", async (c) => {
   }
 
   const q = listArchived(getEntity(name)!);
-  const res = await c.env.DB.prepare(q.sql).all();
+  const rows = await queryAll<Record<string, unknown>>(c.env.DB, q.sql);
   const counts: Record<string, number> = {};
   for (const n of ENTITY_NAMES) {
     const cq = countArchived(getEntity(n)!);
-    const row = await c.env.DB.prepare(cq.sql).first<{ n: number }>();
+    const row = await queryOne<{ n: number }>(c.env.DB, cq.sql);
     counts[n] = Number(row?.n ?? 0);
   }
   return c.json({
@@ -183,7 +185,7 @@ archive.get("/", async (c) => {
     purged,
     counts,
     // #60：INTEGER 自增 id 出 API 序列化为字符串。
-    rows: serializeEntityRows((res.results ?? []) as Record<string, unknown>[]),
+    rows: serializeEntityRows(rows),
   });
 });
 
@@ -199,16 +201,14 @@ archive.post("/:entity/:id/restore", async (c) => {
     name === "flows" || name === "campaigns"
       ? q.sql.replace("SET archived_at", "SET state = 'inactive', archived_at")
       : q.sql;
-  const res = await c.env.DB.prepare(restoreSql)
-    .bind(...q.params)
-    .run();
-  if (Number(res.meta?.changes ?? 0) === 0) {
+  const res = await executeSql(c.env.DB, restoreSql, q.params);
+  if (res.changes === 0) {
     return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
   }
 
-  const row = (await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE id = ?`)
-    .bind(c.req.param("id"))
-    .first()) as Record<string, unknown> | null;
+  const row = await queryOne<Record<string, unknown>>(c.env.DB, `SELECT * FROM ${def.table} WHERE id = ?`, [
+    c.req.param("id"),
+  ]);
   // #60：先序列化再 resync——offer/campaign/landing 的 KV 写穿守卫要求 string id。
   const serialized = row ? serializeEntityRow(row) : null;
   if (serialized) await resync(c.env, name, serialized);
@@ -222,23 +222,22 @@ archive.delete("/:entity/:id", async (c) => {
   if (!name) return c.json({ ok: false, status: 400, error: "unknown entity" }, 400);
   const def = getEntity(name)!;
 
-  const row = await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`)
-    .bind(c.req.param("id"))
-    .first();
+  const row = await queryOne<Record<string, unknown>>(
+    c.env.DB,
+    `SELECT * FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`,
+    [c.req.param("id")],
+  );
   if (!row) return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
 
   const q = purgeEntity(def, c.req.param("id"));
-  const res = await c.env.DB.prepare(q.sql)
-    .bind(...q.params)
-    .run();
-  if (Number(res.meta?.changes ?? 0) === 0) {
+  const res = await executeSql(c.env.DB, q.sql, q.params);
+  if (res.changes === 0) {
     return c.json({ ok: false, status: 404, error: "not found in archive" }, 404);
   }
   // Only after the guarded purge committed: deleting the associations first would strip them from
   // a Flow that a concurrent restore made active again, leaving it unreachable on every reader.
-  if (name === "flows")
-    await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?").bind(c.req.param("id")).run();
-  await dropCache(c.env, name, row as Record<string, unknown>);
+  if (name === "flows") await executeSql(c.env.DB, "DELETE FROM campaign_flows WHERE flow_id = ?", [c.req.param("id")]);
+  await dropCache(c.env, name, row);
   if (ROUTING_ENTITIES.includes(name)) await bumpLiveConfigVersion(c.env);
   return c.json({ ok: true, purged: true });
 });
@@ -248,21 +247,21 @@ archive.delete("/", async (c) => {
   const purged: Record<string, number> = {};
   for (const name of ENTITY_NAMES) {
     const def = getEntity(name)!;
-    const rows = await c.env.DB.prepare(`SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL`).all();
+    const rows = await queryAll<Record<string, unknown>>(
+      c.env.DB,
+      `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL`,
+    );
     purged[name] = 0;
     // 逐行条件删除：与并发 restore 竞争时只删仍处于归档态的行，且只对真正删掉的行清缓存。
-    for (const row of rows.results ?? []) {
-      const res = await c.env.DB.prepare(`DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`)
-        .bind((row as Record<string, unknown>).id)
-        .run();
-      if (Number(res.meta?.changes ?? 0) !== 1) continue;
-      if (name === "flows")
-        await c.env.DB.prepare("DELETE FROM campaign_flows WHERE flow_id = ?")
-          .bind((row as Record<string, unknown>).id)
-          .run();
+    for (const row of rows) {
+      const res = await executeSql(c.env.DB, `DELETE FROM ${def.table} WHERE id = ? AND archived_at IS NOT NULL`, [
+        row.id,
+      ]);
+      if (res.changes !== 1) continue;
+      if (name === "flows") await executeSql(c.env.DB, "DELETE FROM campaign_flows WHERE flow_id = ?", [row.id]);
       purged[name] += 1;
       // 归档时 KV 删除可能失败；清空前按行兜底，避免旧缓存继续接流量。
-      await dropCache(c.env, name, row as Record<string, unknown>);
+      await dropCache(c.env, name, row);
     }
   }
   const purgedTotal = Object.values(purged).reduce((sum, n) => sum + n, 0);
