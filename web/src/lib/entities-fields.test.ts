@@ -85,25 +85,31 @@ describe("#108 unconsumed type fields must disclose their delivery state", () =>
     {
       entity: "offers" as const,
       key: "offer_type",
+      pattern: /redirect.*preload.*action|not active/i,
       reason: "offer_type has no runtime branch; only local semantics deliver today",
     },
     {
       entity: "landings" as const,
       key: "type",
-      reason: "landing preload/action are delivered as local HTML until #104 S3 lands",
+      pattern: /preload and action.*not active/i,
+      reason: "landing preload/action are not active in published Flows",
     },
-  ])("$entity.$key helpText names the unconsumed values", ({ entity, key, reason }) => {
-    const field = ENTITY_CONFIGS[entity].fields.find((candidate) => candidate.key === key)!;
+  ])(
+    "$entity.$key helpText accurately discloses active vs inactive types without stale issue IDs",
+    ({ entity, key, pattern, reason }) => {
+      const field = ENTITY_CONFIGS[entity].fields.find((candidate) => candidate.key === key)!;
 
-    expect(field.helpText, reason).toMatch(/#104/);
-  });
+      expect(field.helpText, reason).toMatch(pattern);
+      expect(field.helpText).not.toMatch(/#\d+/);
+    },
+  );
 
-  it("scopes the landing disclaimer to the unconsumed values", () => {
+  it("scopes the landing disclaimer to active local/redirect vs inactive preload/action", () => {
     const field = ENTITY_CONFIGS.landings.fields.find((candidate) => candidate.key === "type")!;
 
-    // local/redirect 是已生效语义，说明文案只应把 preload/action 点名为待接线值。
-    expect(field.helpText).toMatch(/#104 S3/);
-    expect(field.helpText).toMatch(/preload\/action/);
+    expect(field.helpText).toMatch(/local.*redirect.*active/i);
+    expect(field.helpText).toMatch(/preload and action/i);
+    expect(field.helpText).not.toMatch(/#\d+/);
   });
 });
 

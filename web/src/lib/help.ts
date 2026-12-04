@@ -53,7 +53,7 @@ export const HELP_TOPICS: Record<HelpTopic, HelpSection> = {
     paragraphs: [
       "A local Landing renders your own HTML. Its CTA link uses the {offer} placeholder so the click continues to the chosen Offer.",
       "A redirect Landing points at an external URL using the configured redirect type.",
-      "Preload/action Landing types are reserved (#104) and currently deliver as local HTML.",
+      "Preload and action Landing types are not active in published Flows and require local or redirect for live delivery.",
     ],
   },
   sources: {
