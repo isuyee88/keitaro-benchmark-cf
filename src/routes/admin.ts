@@ -122,6 +122,16 @@ const BULK_DELETE_ENTITIES: ReadonlySet<EntityName> = new Set([
   "domains",
 ]);
 
+/** #538：批量 Enable/Disable 的对象及各自状态列与「停用」值。
+ *  campaigns 用 state(inactive)，offers/landings/sources 用 status/paused（active↔paused）。
+ *  domains/networks 无同义启停状态语义，列为 bulk-state out-of-scope（见 Report Concerns）。 */
+const BULK_STATE_ENTITIES: Readonly<Partial<Record<EntityName, { column: "state" | "status"; off: string }>>> = {
+  campaigns: { column: "state", off: "inactive" },
+  offers: { column: "status", off: "paused" },
+  landings: { column: "state", off: "paused" },
+  sources: { column: "status", off: "paused" },
+};
+
 /** Publish after D1 commit; periodic D1 reconciliation repairs failures without relying on a KV dirty write. */
 async function syncOfferCache(
   c: Context<{ Bindings: Env }>,
@@ -451,6 +461,86 @@ async function updateEntityObject(
     if (domainOldHost && domainOldHost !== next) await invalidateHostPolicyCache(c.env, domainOldHost);
   }
   return c.json({ ok: true, row: serialized });
+}
+
+/**
+ * #538：批量状态切换——已达成目标状态的行计成功；offers/landings 仅在与目标相反方向（关闭）时施加
+ * 目标生命周期守卫（当前 active 且被活跃投放引用者不可停用，与单行保存同语义）；sources 直接落库。
+ * 返回 { updated, failed:[{id,reason}] }；不整体回滚（逐行隔离），与 bulk-group / bulk-clone 同契约。
+ */
+async function applyBulkState(
+  c: Context<{ Bindings: Env }>,
+  name: EntityName,
+  ids: string[],
+  state: string,
+): Promise<{ updated: number; failed: Array<{ id: string; reason: string }> }> {
+  const def = ENTITIES[name];
+  const column = name === "offers" || name === "sources" ? "status" : "state";
+  const isPaused = state !== "active";
+  const now = new Date().toISOString();
+  let updated = 0;
+  const failed: { id: string; reason: string }[] = [];
+  for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
+    const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM ${def.table} WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
+    )
+      .bind(JSON.stringify(chunk))
+      .all<Record<string, unknown>>();
+    const byId = new Map(results.map((row) => [String(row.id), row]));
+    for (const id of chunk) {
+      const row = byId.get(id);
+      if (!row) {
+        failed.push({ id, reason: "not found" });
+        continue;
+      }
+      if (String(row[column] ?? "") === state) {
+        // 已是目标状态：不重复写，计为已达成。
+        updated += 1;
+        continue;
+      }
+      const baseQuery = {
+        sql: `UPDATE ${def.table} SET ${column} = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
+        params: [state, now, id],
+      };
+      // 关闭（state=inactive/paused）：offers/landings 若为活跃投放引用的当前 active 目标，禁止停用。
+      const lifecycleQuery =
+        isPaused && (name === "offers" || name === "landings")
+          ? guardTargetLifecycle(baseQuery, name as "offers" | "landings", id, true)
+          : baseQuery;
+      let result;
+      try {
+        const res = await c.env.DB.prepare(lifecycleQuery.sql)
+          .bind(...lifecycleQuery.params)
+          .run();
+        result = res;
+      } catch {
+        failed.push({ id, reason: "update failed" });
+        continue;
+      }
+      if (Number(result.meta?.changes ?? 0) === 0) {
+        if (name === "offers" || name === "landings") {
+          const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
+          if (conflict) {
+            const body = (await conflict.json()) as { error?: string };
+            failed.push({ id, reason: body.error ?? "referenced by active delivery" });
+            continue;
+          }
+        }
+        failed.push({ id, reason: "not found" });
+        continue;
+      }
+      updated += 1;
+      // 与单行保存同语义：状态进入运行时快照并 bump 配置版本。
+      await syncOfferCache(c, name, { ...serializeEntityRow(row), [column]: state });
+      try {
+        await invalidateConfigForEntity(c.env, name, id);
+      } catch {
+        console.warn("[runtime] state bump publication deferred", { entity: name, id });
+      }
+    }
+  }
+  return { updated, failed };
 }
 
 /**
@@ -920,81 +1010,90 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     return c.json({ ok: true, updated, failed });
   });
 
-  // #538：批量状态切换（能力矩阵：仅 Campaigns Enable/Disable）。
-  // 逐行复用单行保存的守卫面：active 需通过 prepareCampaignActivation（无 Offer/Flow 目标的行记 failed），
-  // inactive 直接落库；行级失败不回滚其余行，返回 {updated, failed:[{id,reason}]}（与 bulk-group 同语义）。
+  // #538：批量状态切换（能力矩阵：Campaigns/Offers/Landings/Sources Enable/Disable）。
+  // 逐行复用单行保存的守卫面：campaigns active 需通过 prepareCampaignActivation（无 Offer/Flow 目标的行记 failed），
+  // offers/landings 关闭时受目标生命周期守卫（被活跃投放引用的当前 active 目标禁止停用）；
+  // 行级失败不回滚其余行，返回 {updated, failed:[{id,reason}]}（与 bulk-group 同语义）。
+  // 请求 state：active=启用，inactive/paused=停用（按对象各自 off 值归一：campaigns→inactive，其余→paused）。
   r.post("/bulk-state", async (c) => {
-    if (name !== "campaigns") {
-      return c.json({ ok: false, status: 400, error: "bulk-state is supported for campaigns only" }, 400);
+    const spec = BULK_STATE_ENTITIES[name];
+    if (!spec) {
+      return c.json(
+        { ok: false, status: 400, error: "bulk-state is supported for campaigns, offers, landings and sources" },
+        400,
+      );
     }
     const body = await readObject(c);
     const { ids, error } = validateBulkIds(body);
     if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
     const rawState = body?.state;
-    if (rawState !== "active" && rawState !== "inactive")
-      return c.json({ ok: false, status: 400, error: "state must be active or inactive" }, 400);
-    const state = rawState;
-    const now = new Date().toISOString();
-    let updated = 0;
-    const failed: { id: string; reason: string }[] = [];
-    for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
-      const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
-      const { results } = await c.env.DB.prepare(
-        `SELECT * FROM campaigns WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
-      )
-        .bind(JSON.stringify(chunk))
-        .all<Record<string, unknown>>();
-      const byId = new Map(results.map((row) => [String(row.id), row]));
-      for (const id of chunk) {
-        const row = byId.get(id);
-        if (!row) {
-          failed.push({ id, reason: "not found" });
-          continue;
-        }
-        if (String(row.state ?? "") === state) {
-          // 已是目标状态：不重复写，计为已达成。
-          updated += 1;
-          continue;
-        }
-        if (state === "active") {
-          try {
-            const prepared = await prepareCampaignActivation(
-              c.env.DB,
-              { ...row, state },
-              c.req.url,
-              id,
-              undefined,
-              c.env.TRACKER_ORIGIN,
-              c.env,
-            );
-            if ("error" in prepared) {
-              failed.push({ id, reason: prepared.error });
-              continue;
-            }
-          } catch {
-            failed.push({ id, reason: "activation failed" });
+    if (rawState !== "active" && rawState !== "inactive" && rawState !== "paused")
+      return c.json({ ok: false, status: 400, error: "state must be active, inactive or paused" }, 400);
+    const state = rawState === "active" ? "active" : spec.off;
+    // campaigns 启用仍需激活守卫（无 Offer/Flow 目标的行记 failed）；其余对象沿用通用逐行管线。
+    if (name === "campaigns") {
+      const now = new Date().toISOString();
+      let updated = 0;
+      const failed: { id: string; reason: string }[] = [];
+      for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
+        const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
+        const { results } = await c.env.DB.prepare(
+          `SELECT * FROM campaigns WHERE id IN (SELECT value FROM json_each(?)) AND archived_at IS NULL`,
+        )
+          .bind(JSON.stringify(chunk))
+          .all<Record<string, unknown>>();
+        const byId = new Map(results.map((row) => [String(row.id), row]));
+        for (const id of chunk) {
+          const row = byId.get(id);
+          if (!row) {
+            failed.push({ id, reason: "not found" });
             continue;
           }
-        }
-        const res = await c.env.DB.prepare(
-          "UPDATE campaigns SET state = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
-        )
-          .bind(state, now, id)
-          .run();
-        if (Number(res.meta?.changes ?? 0) === 0) {
-          failed.push({ id, reason: "not found" });
-          continue;
-        }
-        updated += 1;
-        // 与单行保存同语义：状态进入运行时快照并 bump 配置版本（click 侧按快照 state 裁决）。
-        await syncOfferCache(c, name, { ...serializeEntityRow(row), state });
-        try {
-          await invalidateConfigForEntity(c.env, name, id);
-        } catch {
-          console.warn("[runtime] state bump publication deferred", { entity: name, id });
+          if (String(row.state ?? "") === state) {
+            updated += 1;
+            continue;
+          }
+          if (state === "active" && row.state === "inactive") {
+            try {
+              const prepared = await prepareCampaignActivation(
+                c.env.DB,
+                { ...row, state },
+                c.req.url,
+                id,
+                undefined,
+                c.env.TRACKER_ORIGIN,
+                c.env,
+              );
+              if ("error" in prepared) {
+                failed.push({ id, reason: prepared.error });
+                continue;
+              }
+            } catch {
+              failed.push({ id, reason: "activation failed" });
+              continue;
+            }
+          }
+          const res = await c.env.DB.prepare(
+            "UPDATE campaigns SET state = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL",
+          )
+            .bind(state, now, id)
+            .run();
+          if (Number(res.meta?.changes ?? 0) === 0) {
+            failed.push({ id, reason: "not found" });
+            continue;
+          }
+          updated += 1;
+          await syncOfferCache(c, name, { ...serializeEntityRow(row), state });
+          try {
+            await invalidateConfigForEntity(c.env, name, id);
+          } catch {
+            console.warn("[runtime] state bump publication deferred", { entity: name, id });
+          }
         }
       }
+      return c.json({ ok: true, updated, failed });
     }
+    const { updated, failed } = await applyBulkState(c, name, ids, state);
     return c.json({ ok: true, updated, failed });
   });
 

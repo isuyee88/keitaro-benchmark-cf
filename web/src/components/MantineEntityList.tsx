@@ -401,7 +401,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const supportsReplaceDomain = name === "offers";
   const supportsGroup = config.fields.some((field) => field.key === "group_name");
   // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
-  const supportsBulkState = name === "campaigns";
+  // bulk-state 支持 campaigns/offers/landings/sources（domains/networks 无同义启停状态语义）。
+  const supportsBulkState = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
   const supportsBulkClone = name === "campaigns" || name === "offers" || name === "landings" || name === "sources";
   const supportsBulkDelete = supportsBulkClone || name === "domains";
   // #538：批量 Report（矩阵：仅 Campaigns）——报表页经 dims + filter_<dim>=in:… 共享选中集。
@@ -1133,10 +1134,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     });
   };
   const runBulkDisable = () => {
+    // #538：offers/landings/sources 的停用值为 paused；campaigns 为 inactive。
+    const off = name === "campaigns" ? "inactive" : "paused";
     void executeBulkAction({
       action: "state",
       endpoint: `/api/admin/${name}/bulk-state`,
-      payload: (chunk) => ({ ids: chunk, state: "inactive" }),
+      payload: (chunk) => ({ ids: chunk, state: off }),
     });
   };
   const runBulkClone = () => {
