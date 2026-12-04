@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
+import { queryAll, queryOne } from "../infra/db";
 import { createCt3 } from "../lib/ct3";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import { trackingReadiness } from "../lib/tracking-readiness";
@@ -84,11 +85,11 @@ trackingLinks.post("/", async (c) => {
   }
 
   if (!c.env.DB) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
-  const campaign = await c.env.DB.prepare(
+  const campaign = await queryOne<CampaignRow>(
+    c.env.DB,
     "SELECT id, default_offer_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
-  )
-    .bind(parsed.data.campaignId)
-    .first<CampaignRow>();
+    [parsed.data.campaignId],
+  );
   if (!campaign || campaign.state !== "active")
     return c.json({ ok: false, status: 404, error: "campaign not found or inactive" }, 404);
   const campaignId = String(campaign.id);
@@ -100,11 +101,11 @@ trackingLinks.post("/", async (c) => {
   // arbitrary link): a Flow attached to Campaign 1 and 2 must be signable from both.
   const flowId = parsed.data.flowId;
   const boundFlow = flowId
-    ? await c.env.DB.prepare(
+    ? await queryOne<FlowTargetRow>(
+        c.env.DB,
         FLOW_TARGET_SELECT + ` WHERE f.id = ? AND ${flowVisibleForCampaignSql("f")} AND f.archived_at IS NULL`,
+        [flowId, campaignId, campaignId],
       )
-        .bind(flowId, campaignId, campaignId)
-        .first<FlowTargetRow>()
     : null;
   if (boundFlow && !["paired", "independent"].includes(boundFlow.landing_offer_mode))
     return c.json({ ok: false, status: 400, error: "unsupported Flow mode" }, 400);
@@ -113,11 +114,11 @@ trackingLinks.post("/", async (c) => {
 
   let offerId = parsed.data.offerId || campaign.default_offer_id || "";
   if (offerId) {
-    const offer = await c.env.DB.prepare(
+    const offer = await queryOne<{ id: string }>(
+      c.env.DB,
       "SELECT id FROM offers WHERE id = ? AND archived_at IS NULL AND status = 'active'",
-    )
-      .bind(offerId)
-      .first<{ id: string }>();
+      [offerId],
+    );
     if (!offer && parsed.data.offerId) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
     if (!offer) offerId = "";
   }
@@ -125,14 +126,12 @@ trackingLinks.post("/", async (c) => {
     // Direct/Action and Flow-owned Offers need no Campaign default. Preserve click-time selection.
     const candidates = boundFlow
       ? [boundFlow]
-      : (
-          await c.env.DB.prepare(
-            FLOW_TARGET_SELECT +
-              ` WHERE ${flowVisibleForCampaignSql("f")} AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL`,
-          )
-            .bind(campaignId, campaignId)
-            .all<FlowTargetRow>()
-        ).results;
+      : await queryAll<FlowTargetRow>(
+          c.env.DB,
+          FLOW_TARGET_SELECT +
+            ` WHERE ${flowVisibleForCampaignSql("f")} AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL`,
+          [campaignId, campaignId],
+        );
     if (
       !candidates.some(
         (flow) =>

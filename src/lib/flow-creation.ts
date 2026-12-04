@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { prepareStmt, queryOne } from "../infra/db";
 import { ENTITIES, monitoringTaskSchema } from "./entities";
 
 type Row = Record<string, unknown>;
@@ -88,10 +89,11 @@ export function flowCreationPayload(flow: Row, children: Record<string, Row[]>, 
 }
 
 export function loadFlowCreationReceipt(db: D1Database, requestId: string): Promise<FlowCreationReceipt | null> {
-  return db
-    .prepare("SELECT payload_json, response_json FROM flow_creation_receipts WHERE request_id = ?")
-    .bind(requestId)
-    .first<FlowCreationReceipt>();
+  return queryOne<FlowCreationReceipt>(
+    db,
+    "SELECT payload_json, response_json FROM flow_creation_receipts WHERE request_id = ?",
+    [requestId],
+  );
 }
 
 const flowFields = ["legacy_id", "created_at", "updated_at", "archived_at", "is_favourite", ...ENTITIES.flows.fields];
@@ -152,21 +154,21 @@ export function flowCreationStatements(
 ): D1PreparedStatement[] {
   const parent = "id = (SELECT MAX(id) FROM flows) AND schema_revision = ?";
   const tasks = creation.tasks.map((task) =>
-    db
-      .prepare(
-        `INSERT INTO monitoring_tasks (flow_id, ${taskFields.join(", ")})
+    prepareStmt(
+      db,
+      `INSERT INTO monitoring_tasks (flow_id, ${taskFields.join(", ")})
       SELECT id, ${taskFields.map(() => "?").join(", ")} FROM flows WHERE ${parent}`,
-      )
-      .bind(...taskFields.map((field) => task[field]), revision),
+      [...taskFields.map((field) => task[field]), revision],
+    ),
   );
   return [
     ...tasks,
-    db
-      .prepare(
-        `INSERT INTO flow_creation_receipts (request_id, payload_json, flow_id, response_json)
+    prepareStmt(
+      db,
+      `INSERT INTO flow_creation_receipts (request_id, payload_json, flow_id, response_json)
       SELECT ?, ?, id, ${responseSnapshot} FROM flows WHERE ${parent}`,
-      )
-      .bind(creation.requestId, payload, revision),
-    db.prepare("SELECT response_json FROM flow_creation_receipts WHERE request_id = ?").bind(creation.requestId),
+      [creation.requestId, payload, revision],
+    ),
+    prepareStmt(db, "SELECT response_json FROM flow_creation_receipts WHERE request_id = ?", [creation.requestId]),
   ];
 }
