@@ -49,6 +49,7 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - W-E5 需 lead 落地 `user_api_keys` 迁移后 API-key 管理真上线（现 503 防御）。
 
 ## 已关闭 Issue（均附证据注释）
+- **#486** Networks → superseded（Mantine/workbench 重构已解重复查询：dropdown 懒加载+缓存）
 - **#491** Sources → PR #778 merged（bots/botShare/三层 UC/每状态 revenue 列，default-hidden）
 - **#497** Reports·Exported → PR #779 merged（i18n 0 硬编码；命名/保留策略如实记录）
 - **#468** Users → PR #776 merged（Language/Time zone/API-keys 列 + 行内密钥管理；API-key 持久化待 lead user_api_keys 迁移）
