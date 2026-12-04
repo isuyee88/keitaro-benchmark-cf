@@ -7,6 +7,7 @@
 // （见 report.ts 头注释）；conversions 无独立 rollup 表，I1 校验的是报表 SQL 与原始账本的映射一致性。
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  AE_SAMPLING_DISCLOSURE,
   DEFAULT_AE_D1_DIFF_RATIO,
   DEFAULT_OUTBOX_STALE_LEASE_MS,
   RECONCILIATION_UTC_HOUR,
@@ -150,6 +151,19 @@ describe("I2 evaluateOutboxViolations", () => {
 });
 
 describe("I3 evaluateClickRollup", () => {
+  it("#546/#662：I3 结果携带 AE 采样口径披露（采样加权 + 14 KiB 丢弃）", () => {
+    const result = evaluateClickRollup({
+      window: WINDOW,
+      aeClicks: 1000,
+      d1Clicks: 1000,
+      rollupFailedHours: 0,
+      withinRetention: true,
+    });
+    expect(result.weightedDisclosure).toContain("采样");
+    expect(result.weightedDisclosure).toContain("14 KiB");
+    expect(AE_SAMPLING_DISCLOSURE).toContain("_sample_interval");
+  });
+
   it("passes when the AE weighted clicks match D1 rollup within the threshold", () => {
     const result = evaluateClickRollup({
       window: WINDOW,
@@ -258,6 +272,10 @@ describe("reconciliationToLogs", () => {
     expect(logs[0]).toMatchObject({ category: "cron", action: "reconciliation" });
     expect(logs[0].error).toBeTruthy();
     expect(logs[0].metadata).toContain('"pass":false');
+    // #546：对账落痕携带 AE 采样口径披露（可信度注解）。
+    expect(logs[0].metadata).toContain('"disclosure"');
+    expect(logs[0].metadata).toContain("采样");
+    expect(logs[0].metadata).toContain("14 KiB");
 
     const passing = { ...failing, pass: true };
     const okLogs = reconciliationToLogs(passing);

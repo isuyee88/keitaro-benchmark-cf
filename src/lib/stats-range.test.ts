@@ -148,7 +148,7 @@ describe("stats-range", () => {
     expect(out.coverage.complete).toBe(true);
   });
 
-  it("sub_id_N 区间超出 AE 90 天保留 → 从保留起点读并标记 coverage 不完整", async () => {
+  it("sub_id_N 区间超出 AE 90 天保留 → 从保留起点读并标记 coverage 不完整 + 披露截断", async () => {
     const db = await createTestD1();
     const cutoff = new Date(NOW - 90 * 86_400_000).toISOString();
     const q = ae((p) => {
@@ -164,6 +164,22 @@ describe("stats-range", () => {
     );
     expect(out.source).toBe("ae");
     expect(out.coverage.complete).toBe(false);
+    // #662 R2：与 /over、/group 一致，明确披露 AE 90 天保留截断。
+    expect(out.retention).toEqual({ truncated: true, retentionDays: 90 });
+  });
+
+  it("sub_id_N 区间在 AE 90 天保留内 → 披露字段缺省（不伪装截断）", async () => {
+    const db = await createTestD1();
+    const q = ae(() => [{ subId1: "zone-7", clicks: 3, uniques: 1 }]);
+    const out = await dimensionRange(
+      { DB: db, ANALYTICS_SQL: q as any },
+      "subId1",
+      "2026-11-01T00:00:00.000Z",
+      "2026-11-02T00:00:00.000Z",
+      NOW,
+    );
+    expect(out.coverage.complete).toBe(true);
+    expect(out.retention).toBeUndefined();
   });
 
   it("reportTimezone = America/New_York 时按纽约午夜（UTC-5）切分 D1/AE 边界", async () => {
