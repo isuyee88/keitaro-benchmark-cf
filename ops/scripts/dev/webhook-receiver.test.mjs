@@ -1,0 +1,110 @@
+/**
+ * webhook-receiver 集成测试。
+ *
+ * 这个接收器会被 Cloudflare Tunnel 暴露到公网，所以「无签名/错签名一律拒绝」
+ * 是必须锁死的行为 —— 用真实 HTTP 往返验证，而不是单测桩。
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+const RECEIVER = resolve(import.meta.dirname, "webhook-receiver.mjs");
+const SECRET = "test-webhook-secret";
+
+const PORT = 8799;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+function sign(body) {
+  return "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
+}
+
+async function waitForHealth(timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${BASE}/health`);
+      if (r.ok) return;
+    } catch {
+      /* 还没起来 */
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error("receiver 未在超时内就绪");
+}
+
+test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "wh-"));
+  const out = join(dir, "events.jsonl");
+  const child = spawn(process.execPath, [RECEIVER, "--port", String(PORT), "--out", out], {
+    env: { ...process.env, GITHUB_WEBHOOK_SECRET: SECRET },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  t.after(() => {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await waitForHealth();
+
+  // 1) 合法签名 → 202 + 入队
+  const payload = JSON.stringify({
+    action: "completed",
+    repository: { full_name: "isuyee88/keitaro-benchmark-cf" },
+    workflow_run: { name: "ci", conclusion: "success", head_sha: "abc123", pull_requests: [{ number: 42 }] },
+  });
+  const ok = await fetch(`${BASE}/github`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-github-event": "workflow_run",
+      "x-github-delivery": "d-1",
+      "x-hub-signature-256": sign(payload),
+    },
+    body: payload,
+  });
+  assert.equal(ok.status, 202);
+
+  // 2) 错签名 → 401，且不写队列
+  const bad = await fetch(`${BASE}/github`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-github-event": "workflow_run",
+      "x-hub-signature-256": "sha256=" + "0".repeat(64),
+    },
+    body: payload,
+  });
+  assert.equal(bad.status, 401);
+
+  // 3) 无签名 → 401
+  const none = await fetch(`${BASE}/github`, { method: "POST", body: payload });
+  assert.equal(none.status, 401);
+
+  // 4) 非 /github 路径 → 404
+  const wrongPath = await fetch(`${BASE}/`, { method: "POST", body: payload });
+  assert.equal(wrongPath.status, 404);
+
+  // 5) 队列里只有那 1 条合法事件，且字段被正确提取
+  assert.ok(existsSync(out), "队列文件应已创建");
+  const lines = readFileSync(out, "utf8").trim().split("\n").filter(Boolean);
+  assert.equal(lines.length, 1);
+  const rec = JSON.parse(lines[0]);
+  assert.equal(rec.event, "workflow_run");
+  assert.equal(rec.pr, 42);
+  assert.equal(rec.sha, "abc123");
+  assert.equal(rec.conclusion, "success");
+  assert.equal(rec.workflow, "ci");
+});
+
+test("webhook receiver: 缺少密钥时拒绝启动", async () => {
+  const env = { ...process.env };
+  delete env.GITHUB_WEBHOOK_SECRET;
+  const child = spawn(process.execPath, [RECEIVER, "--port", "8798"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const code = await new Promise((r) => child.on("exit", r));
+  assert.equal(code, 1, "无 GITHUB_WEBHOOK_SECRET 必须退出 1，不允许无签名校验地暴露公网");
+});

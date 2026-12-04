@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/**
+ * webhook-receiver.mjs —— 接收 GitHub webhook 并落到本地 JSONL 队列（配合 Cloudflare Tunnel 使用）。
+ *
+ * 为什么需要：DSH GUI 只监听 127.0.0.1:6978（回环），GitHub 的 webhook 打不进来。
+ * 用 cloudflared 把本机的这个接收器暴露成一个公网 HTTPS 端点，GitHub 就能**主动推送**
+ * CI/PR/部署事件，agent 不再需要反复轮询 GitHub API（省额度、降延迟、agent 未运行时也不丢事件）。
+ *
+ * 安全设计（暴露公网端口，必须做）：
+ *   1. 只绑定 127.0.0.1 —— 公网流量只能经 cloudflared 进来，不直接暴露端口。
+ *   2. **强制 HMAC-SHA256 校验**（X-Hub-Signature-256），密钥来自 GITHUB_WEBHOOK_SECRET；
+ *      未配置密钥时**拒绝启动**（不允许裸奔）。
+ *   3. 常量时间比较（crypto.timingSafeEqual），避免签名比较的时序侧信道。
+ *   4. 只接受 POST /github；其它路径一律 404。
+ *   5. 请求体上限 1 MiB；每 IP 简单令牌桶限流（防被刷爆磁盘）。
+ *   6. 只把**校验通过**的事件写入队列，文件名按月分片，便于轮转。
+ *
+ * 用法：
+ *   GITHUB_WEBHOOK_SECRET=xxx node ops/scripts/dev/webhook-receiver.mjs [--port 8788] [--out .webhook-events.jsonl]
+ *
+ * 输出队列：每行一个 JSON { receivedAt, event, delivery, action, pr, sha, conclusion, raw }
+ */
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { dirname, resolve } from "node:path";
+
+function arg(name, fallback = "") {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+
+const PORT = Number(arg("port", "8788"));
+const OUT = resolve(arg("out", ".webhook-events.jsonl"));
+const SECRET = process.env.GITHUB_WEBHOOK_SECRET ?? "";
+const MAX_BODY = 1024 * 1024;
+/** 每 IP 每分钟允许的事件数（GitHub 单次推送量很小，20 足够）。 */
+const RATE_LIMIT = 20;
+const RATE_WINDOW_MS = 60_000;
+
+if (!SECRET) {
+  console.error("[webhook] 拒绝启动：必须设置 GITHUB_WEBHOOK_SECRET（不允许无签名校验地暴露公网端口）。");
+  process.exit(1);
+}
+
+mkdirSync(dirname(OUT), { recursive: true });
+
+/** 极简令牌桶：ip -> 窗口起点 + 计数。 */
+const buckets = new Map();
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const b = buckets.get(ip);
+  if (!b || now - b.start > RATE_WINDOW_MS) {
+    buckets.set(ip, { start: now, n: 1 });
+    return false;
+  }
+  b.n += 1;
+  return b.n > RATE_LIMIT;
+}
+
+/** GitHub 签名格式：`sha256=<hex>`。常量时间比较。 */
+function verifySignature(rawBody, header) {
+  if (!header || !header.startsWith("sha256=")) return false;
+  const expected = createHmac("sha256", SECRET).update(rawBody).digest();
+  let provided;
+  try {
+    provided = Buffer.from(header.slice("sha256=".length), "hex");
+  } catch {
+    return false;
+  }
+  if (provided.length !== expected.length) return false;
+  return timingSafeEqual(provided, expected);
+}
+
+/** 提取后续处理最常用的字段，避免下游反复解析原始 payload。 */
+function summarize(event, delivery, payload) {
+  const pr = payload?.pull_request;
+  const run = payload?.workflow_run;
+  return {
+    receivedAt: new Date().toISOString(),
+    event,
+    delivery,
+    action: payload?.action ?? run?.conclusion ?? null,
+    pr: pr?.number ?? run?.pull_requests?.[0]?.number ?? null,
+    sha: pr?.head?.sha ?? run?.head_sha ?? payload?.after ?? null,
+    conclusion: run?.conclusion ?? null,
+    workflow: run?.name ?? null,
+    repo: payload?.repository?.full_name ?? null,
+    url: pr?.html_url ?? run?.html_url ?? null,
+  };
+}
+
+const server = createServer((req, res) => {
+  const ip = req.socket.remoteAddress ?? "unknown";
+
+  // 健康检查：供 tunnel/运维探活，不含任何敏感信息。
+  if (req.method === "GET" && req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, queue: OUT }));
+    return;
+  }
+
+  if (req.method !== "POST" || req.url !== "/github") {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("not found");
+    return;
+  }
+
+  if (rateLimited(ip)) {
+    res.writeHead(429, { "retry-after": "60", "content-type": "text/plain" });
+    res.end("rate limited");
+    return;
+  }
+
+  const chunks = [];
+  let size = 0;
+  req.on("data", (c) => {
+    size += c.length;
+    if (size > MAX_BODY) {
+      res.writeHead(413, { "content-type": "text/plain" });
+      res.end("payload too large");
+      req.destroy();
+      return;
+    }
+    chunks.push(c);
+  });
+
+  req.on("end", () => {
+    if (res.writableEnded) return;
+    const rawBody = Buffer.concat(chunks);
+    if (!verifySignature(rawBody, req.headers["x-hub-signature-256"])) {
+      res.writeHead(401, { "content-type": "text/plain" });
+      res.end("bad signature");
+      return;
+    }
+
+    const event = String(req.headers["x-github-event"] ?? "unknown");
+    const delivery = String(req.headers["x-github-delivery"] ?? "");
+    let payload = {};
+    try {
+      payload = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      payload = {};
+    }
+
+    const record = summarize(event, delivery, payload);
+    try {
+      appendFileSync(OUT, JSON.stringify(record) + "\n", "utf8");
+    } catch (e) {
+      console.error("[webhook] 队列写入失败：" + (e instanceof Error ? e.message : String(e)));
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end("queue write failed");
+      return;
+    }
+
+    console.log(`[webhook] ${event}/${record.action ?? "-"} pr=${record.pr ?? "-"} -> queued`);
+    res.writeHead(202, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`[webhook] listening on 127.0.0.1:${PORT}`);
+  console.log(`[webhook] queue: ${OUT}`);
+  console.log(`[webhook] 下一步：cloudflared 暴露本端口 + 在 GitHub 仓库 Settings→Webhooks 填该 URL 与同一 secret`);
+});
