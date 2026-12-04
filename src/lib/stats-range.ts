@@ -5,6 +5,7 @@
 //   - 跨今天 → D1 [from, 今天起点) + AE [今天起点, to) 按维度键合并求和。
 // 「今天」= Asia/Shanghai 的 00:00（UTC+8）。D1 侧只覆盖已汇总的完整小时，coverage 字段如实暴露缺口。
 import type { Env } from "../types";
+import { queryAll, queryOne } from "../infra/db";
 import {
   DIM_D1_COL,
   DIMS,
@@ -98,21 +99,19 @@ export async function queryD1Totals(
 ): Promise<RangeTotals[]> {
   const q = d1DimensionQuery(dim, fromISO, toISO, opts);
   if (!q) return []; // sub_id_N 等 D1 未物化维度：历史段为空，交由 AE 段。
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all();
-  return mapTotals(res?.results ?? []);
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return mapTotals(rows);
 }
 
 /** 汇总覆盖率：应覆盖小时 vs rollup_runs 中成功记录数（含 0 点击小时）。 */
 export async function rangeCoverage(db: D1Database, fromISO: string, toISO: string): Promise<Coverage> {
   const hours = Math.max(0, Math.round((Date.parse(toISO) - Date.parse(fromISO)) / 3600_000));
   if (hours === 0) return { hours: 0, rolled: 0, complete: true };
-  const row = await db
-    .prepare("SELECT COUNT(*) AS c FROM rollup_runs WHERE hour_utc >= ? AND hour_utc < ? AND ok = 1")
-    .bind(fromISO, toISO)
-    .first<{ c: number | string }>();
+  const row = await queryOne<{ c: number | string }>(
+    db,
+    "SELECT COUNT(*) AS c FROM rollup_runs WHERE hour_utc >= ? AND hour_utc < ? AND ok = 1",
+    [fromISO, toISO],
+  );
   const rolled = Number(row?.c) || 0;
   return { hours, rolled, complete: rolled >= hours };
 }

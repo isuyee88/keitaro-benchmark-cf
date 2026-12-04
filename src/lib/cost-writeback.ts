@@ -8,6 +8,7 @@
 //    （ledger 钩子），需 lead 以新 D1 表 + 路由接线（见提交报告 §4）。审计与修正 overlay
 //    已在此层完整产出，报表侧经 applyCostOverride 在共享边界应用一次。
 import type { D1Database } from "@cloudflare/workers-types";
+import { executeSql, queryOne } from "../infra/db";
 import { costWritebackFingerprint, resolveClickCost, type ClickCostBasis } from "./cost-model";
 
 /** scope 内一条点击（来自 AE 明细读模型：isBot=blob10、cost=double2、key=分组维度值）。 */
@@ -143,10 +144,11 @@ export async function applyCostWriteback(
 ): Promise<CostWritebackApplyResult> {
   const resolved = resolveCostWriteback(clicks, request);
 
-  const existing = await db
-    .prepare("SELECT id FROM admin_logs WHERE category = ? AND action = ? AND entity_id = ?")
-    .bind("cost_writeback", "writeback_cost", resolved.fingerprint)
-    .first<{ id: number }>();
+  const existing = await queryOne<{ id: number }>(
+    db,
+    "SELECT id FROM admin_logs WHERE category = ? AND action = ? AND entity_id = ?",
+    ["cost_writeback", "writeback_cost", resolved.fingerprint],
+  );
 
   let auditInserted = 0;
   const alreadyPresent = Boolean(existing);
@@ -171,12 +173,11 @@ export async function applyCostWriteback(
       excludedBots: resolved.corrections.filter((c) => c.excluded).length,
       explicitApplied: resolved.corrections.filter((c) => c.source === "explicit").length,
     });
-    await db
-      .prepare(
-        "INSERT INTO admin_logs (category, entity_type, entity_id, action, status, metadata) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .bind("cost_writeback", "cost_scope", resolved.fingerprint, "writeback_cost", 1, metadata)
-      .run();
+    await executeSql(
+      db,
+      "INSERT INTO admin_logs (category, entity_type, entity_id, action, status, metadata) VALUES (?, ?, ?, ?, ?, ?)",
+      ["cost_writeback", "cost_scope", resolved.fingerprint, "writeback_cost", 1, metadata],
+    );
     auditInserted = 1;
   }
 
