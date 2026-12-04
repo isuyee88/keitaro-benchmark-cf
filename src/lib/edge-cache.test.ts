@@ -11,6 +11,7 @@ import {
   serverTimingRecorder,
 } from "./edge-cache";
 import { reportCacheKey } from "./report-cache-key";
+import { getCacheTelemetrySnapshot, resetCacheTelemetry } from "./cache-telemetry";
 
 /** Minimal in-memory Cache API double: stores Responses by URL and records put metadata. */
 function memoryCache() {
@@ -28,6 +29,7 @@ function memoryCache() {
 afterEach(() => {
   vi.unstubAllGlobals();
   resetEdgeCacheL0();
+  resetCacheTelemetry();
 });
 
 describe("edgeCache (Cache API adapter with a KV-shaped surface)", () => {
@@ -147,5 +149,20 @@ describe("edgeCache (Cache API adapter with a KV-shaped surface)", () => {
     const compute = async () => ({ n: ++n });
     expect(await readThroughEdgeJson(undefined, "rt:off", 60, compute)).toEqual({ n: 1 });
     expect(await readThroughEdgeJson(undefined, "rt:off", 60, compute)).toEqual({ n: 2 });
+    const snap = getCacheTelemetrySnapshot().layers.report;
+    expect(snap.bypasses).toBe(2);
+  });
+
+  it("records report cache hit/miss telemetry for both observed and plain Edge caches", async () => {
+    const { cache } = memoryCache();
+    const observed = observeEdgeCache(edgeCache(cache), () => {});
+    await readThroughEdgeJson(observed, "rt:obs", 60, async () => ({ ok: 1 }));
+    await readThroughEdgeJson(observed, "rt:obs", 60, async () => ({ ok: 2 }));
+    resetEdgeCacheL0();
+    await readThroughEdgeJson(edgeCache(cache), "rt:obs", 60, async () => ({ ok: 3 }));
+    const snap = getCacheTelemetrySnapshot().layers.report;
+    expect(snap.misses).toBe(1);
+    expect(snap.hits).toBe(2);
+    expect(snap.sources).toEqual({ cache: 2, memo: 1 });
   });
 });
