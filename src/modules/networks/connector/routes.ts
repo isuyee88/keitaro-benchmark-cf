@@ -13,8 +13,11 @@ import type { Env } from "../../../types";
 import { writeConversion } from "../../../lib/conversions";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
 import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnectorConfig } from "./registry";
-import { dedupeConversions, planOfferSync, type ExistingOffer } from "./plan";
+import { dedupeConversions, planOfferSync, reconcileConversions, type ExistingOffer } from "./plan";
 import type { ConnectorConversion, TimeRange } from "./types";
+
+/** 对账时单次读取 tracker 转化行数上限（有界，防大数据量拖死请求）。 */
+const RECONCILE_MAX_TRACKER_ROWS = 20_000;
 
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -178,6 +181,36 @@ async function syncConversions(c: ConnectorCtx) {
   return c.json({ ok: true, fetched: fetched.length, unique: unique.length, duplicates, invalid, ...applied });
 }
 
+/**
+ * #783 P2：外部对账 —— 联盟上报 vs tracker 实收。
+ * 只读：不写库、不投递、不改任何转化状态。
+ */
+async function reconcile(c: ConnectorCtx) {
+  const networkId = networkIdOf(c);
+  if (!networkId) return c.json({ ok: false, status: 400, error: "network id required" }, 400);
+  const cfg = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId);
+  if (!cfg?.conversionsUrl) return c.json({ ok: false, status: 400, error: "connector not configured" }, 400);
+  const url = new URL(c.req.url);
+  const range = isoRange(url.searchParams.get("from"), url.searchParams.get("to"));
+  const connector = resolveConnector(cfg.kind);
+  let fetched;
+  try {
+    fetched = await connector.listConversions(cfg, { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS }, range);
+  } catch (e) {
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
+  }
+  const { unique, duplicates, invalid } = dedupeConversions(fetched);
+  const tracked = await c.env.DB.prepare(
+    `SELECT c.conversion_id AS conversionId, c.revenue AS revenue
+       FROM conversions c JOIN offers o ON o.id = c.offer_id
+      WHERE o.network_id = ? AND c.created_at >= ? AND c.created_at <= ?
+      LIMIT ?`,
+  )
+    .bind(networkId, range.from, range.to, RECONCILE_MAX_TRACKER_ROWS)
+    .all<{ conversionId: string; revenue: number | null }>();
+  const result = reconcileConversions(unique, tracked.results ?? []);
+  return c.json({ ok: true, from: range.from, to: range.to, duplicates, invalid, ...result });
+}
 export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
   const kv = (env: Env) => env.DOMAIN_CONFIG_CACHE;
 
@@ -207,5 +240,6 @@ export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
   });
 
   r.post("/:id/sync-offers", (c) => syncOffers(c));
+  r.get("/:id/reconcile", (c) => reconcile(c));
   r.post("/:id/sync-conversions", (c) => syncConversions(c));
 }
