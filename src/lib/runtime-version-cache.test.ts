@@ -4,6 +4,7 @@ import {
   loadFlowRuntimeVersionCached,
   loadLandingRuntimeVersionCached,
   runtimeVersionCacheKey,
+  resetRuntimeVersionCache,
 } from "./runtime-version-cache";
 
 /** 内存 KV（读写可见，供断言 KV 命中避开 D1 / 回填）。 */
@@ -52,5 +53,92 @@ describe("#379 runtime version KV read-cache", () => {
     expect(got).toBeNull();
     const gl = await loadLandingRuntimeVersionCached(DB, kv as never, "landing1", v64);
     expect(gl).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #753 子系统 A：L0 + Singleflight 接入契约（2026-12-04）
+// ---------------------------------------------------------------------------
+
+describe("#753 L0 + singleflight in runtime version cache", () => {
+  /** 计数 KV：断言 L0 命中后不再触达 KV。 */
+  class CountingKV {
+    gets = 0;
+    puts = 0;
+    private m = new Map<string, string>();
+    async get(k: string) {
+      this.gets += 1;
+      return this.m.get(k) ?? null;
+    }
+    async put(k: string, v: string, _o?: { expirationTtl?: number }) {
+      this.puts += 1;
+      this.m.set(k, v);
+    }
+  }
+
+  afterEach(() => resetRuntimeVersionCache());
+
+  it("serves the second read from L0 without touching KV", async () => {
+    resetRuntimeVersionCache();
+    const kv = new CountingKV();
+    await kv.put(runtimeVersionCacheKey("flow", "f9", "h9"), JSON.stringify({ id: "f9" }));
+    const before = kv.gets;
+
+    const first = await loadFlowRuntimeVersionCached({} as never, kv as never, "f9", "h9");
+    const second = await loadFlowRuntimeVersionCached({} as never, kv as never, "f9", "h9");
+
+    expect(first).toEqual({ id: "f9" });
+    expect(second).toEqual({ id: "f9" });
+    // 第一次可能命中 KV，第二次必须走 L0 → KV 读次数不增加
+    expect(kv.gets).toBe(before + 1);
+  });
+
+  it("dedupes concurrent cold reads (singleflight): one KV read for N callers", async () => {
+    resetRuntimeVersionCache();
+    const kv = new CountingKV();
+    await kv.put(runtimeVersionCacheKey("landing", "l1", "hh"), JSON.stringify({ id: "l1" }));
+    const before = kv.gets;
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => loadLandingRuntimeVersionCached({} as never, kv as never, "l1", "hh")),
+    );
+
+    expect(results.every((r) => JSON.stringify(r) === JSON.stringify({ id: "l1" }))).toBe(true);
+    // 8 个并发调用只应触发 1 次 KV 读
+    expect(kv.gets).toBe(before + 1);
+  });
+
+  it("does not memoize a miss, so a later request re-reads", async () => {
+    resetRuntimeVersionCache();
+    let calls = 0;
+    const missingKv = {
+      async get() {
+        calls += 1;
+        return null;
+      },
+      async put() {},
+    };
+    const db = {
+      prepare: () => {
+        throw new Error("D1 reached (expected for miss path)");
+      },
+    };
+
+    await expect(loadFlowRuntimeVersionCached(db as never, missingKv as never, "nope", "v0")).rejects.toThrow();
+    const afterFirst = calls;
+    await expect(loadFlowRuntimeVersionCached(db as never, missingKv as never, "nope", "v0")).rejects.toThrow();
+    // miss 未被 L0 贴住 → 第二次仍重新读 KV
+    expect(calls).toBeGreaterThan(afterFirst);
+  });
+
+  it("resetRuntimeVersionCache clears L0 so the next read goes back to KV", async () => {
+    resetRuntimeVersionCache();
+    const kv = new CountingKV();
+    await kv.put(runtimeVersionCacheKey("flow", "f7", "h7"), JSON.stringify({ id: "f7" }));
+    await loadFlowRuntimeVersionCached({} as never, kv as never, "f7", "h7");
+    const mid = kv.gets;
+    resetRuntimeVersionCache();
+    await loadFlowRuntimeVersionCached({} as never, kv as never, "f7", "h7");
+    expect(kv.gets).toBe(mid + 1);
   });
 });
