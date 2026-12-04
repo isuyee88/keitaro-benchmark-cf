@@ -6,6 +6,7 @@
 // 归因规则（docs/m3-plan.md §5）：click↔conversion 以 clickId 为关联键；clickId 是点击唯一真源。
 // 两个查询 mapRows 归一化自 binding 返回的扁平行。
 import { CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import { queryAll, queryOne } from "../infra/db";
 
 export interface AttributionRow {
   clickId: string;
@@ -71,23 +72,23 @@ export function mapClickRows(rows: unknown[]): AttributionRow[] {
 export async function readConversionAttribution(db: D1Database, clickId: string): Promise<AttributionRow[] | null> {
   // 探测 sqlite_master；缺表环境返回 null。
   try {
-    const probe = await db
-      .prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name='conversion_attribution'")
-      .first<{ c: number }>();
+    const probe = await queryOne<{ c: number }>(
+      db,
+      "SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name='conversion_attribution'",
+    );
     if (Number(probe?.c) !== 1) return null;
   } catch {
     return null; // D1 查询异常按「归因不可用」处理，不抛断链路
   }
   // 表已存在（M4）：按 clickId 读实时归因（无写）。
-  const rows = await db
-    .prepare(
-      `SELECT click_id AS clickId, campaign_id AS campaignId, offer_id AS offerId,
+  const rows = await queryAll<AttributionRow>(
+    db,
+    `SELECT click_id AS clickId, campaign_id AS campaignId, offer_id AS offerId,
               flow_id AS flowId, landing_id AS landingId, source_id AS sourceId
        FROM conversion_attribution WHERE click_id = ? LIMIT 1`,
-    )
-    .bind(clickId)
-    .all<AttributionRow>();
-  return (rows.results ?? []).map((r) => ({ ...r, isUnique: 0, ts: null }));
+    [clickId],
+  );
+  return rows.map((r) => ({ ...r, isUnique: 0, ts: null }));
 }
 
 // #545 点击上下文 7 天硬 TTL 的 D1 兜底：DO 归因记录过期后，已转化过的点击仍可在
@@ -116,9 +117,16 @@ export async function readClickAttributionFallback(
   clickId: string,
 ): Promise<ClickAttributionFallbackLookup> {
   try {
-    const row = await db
-      .prepare(
-        `SELECT a.campaign_id AS campaignId, a.offer_id AS offerId, a.flow_id AS flowId,
+    const row = await queryOne<{
+      campaignId?: unknown;
+      offerId?: unknown;
+      flowId?: unknown;
+      landingId?: unknown;
+      sourceId?: unknown;
+      clickAt?: unknown;
+    }>(
+      db,
+      `SELECT a.campaign_id AS campaignId, a.offer_id AS offerId, a.flow_id AS flowId,
                 a.landing_id AS landingId, a.source_id AS sourceId,
                 COALESCE(MIN(c.click_datetime), MIN(c.created_at)) AS clickAt
          FROM conversion_attribution a
@@ -126,16 +134,8 @@ export async function readClickAttributionFallback(
          WHERE a.click_id = ?
          GROUP BY a.click_id
          LIMIT 1`,
-      )
-      .bind(clickId)
-      .first<{
-        campaignId?: unknown;
-        offerId?: unknown;
-        flowId?: unknown;
-        landingId?: unknown;
-        sourceId?: unknown;
-        clickAt?: unknown;
-      }>();
+      [clickId],
+    );
     const campaignId = fallbackField(row?.campaignId, false);
     if (!campaignId) return { status: "missing" };
     const clickAt =

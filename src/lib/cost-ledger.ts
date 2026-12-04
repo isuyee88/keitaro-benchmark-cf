@@ -4,6 +4,7 @@
 // 与 cost-writeback.ts / admin_logs.entity_id 严格同一指纹契约，不建第二套。
 // entity_id 仅为文档化/检索用的 scope 复合标识，不参与幂等。
 import type { D1Database } from "@cloudflare/workers-types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import type { CostWritebackResolution } from "./cost-writeback";
 
 export interface CostLedgerRow {
@@ -113,16 +114,15 @@ function rowFromRecord(r: Record<string, unknown>): CostLedgerRow {
 
 /** 幂等写入：PRIMARY KEY(basis_fingerprint) 冲突 → inserted=false（不重复累加）。 */
 export async function insertCostLedgerRow(db: D1Database, row: CostLedgerRow): Promise<{ inserted: boolean }> {
-  const res = await db
-    .prepare(
-      `INSERT OR IGNORE INTO cost_writeback_ledger
+  const res = await executeSql(
+    db,
+    `INSERT OR IGNORE INTO cost_writeback_ledger
         (basis_fingerprint, entity_type, entity_id, period_from, period_until, operator, source,
          basis_model, basis_static_cost, basis_cost_auto, skip_bot_cost, filters_json,
          clicks_count, total_original, total_corrected, excluded_bots_count, explicit_applied_count,
          corrections_json, aggregated_json, audit_log_fingerprint)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    )
-    .bind(
+    [
       row.basisFingerprint,
       row.entityType,
       row.entityId,
@@ -143,16 +143,17 @@ export async function insertCostLedgerRow(db: D1Database, row: CostLedgerRow): P
       row.correctionsJson,
       row.aggregatedJson,
       row.auditLogFingerprint,
-    )
-    .run();
-  return { inserted: Number(res.meta?.changes ?? 0) === 1 };
+    ],
+  );
+  return { inserted: res.changes === 1 };
 }
 
 export async function getCostLedgerByFingerprint(db: D1Database, fingerprint: string): Promise<CostLedgerRow | null> {
-  const r = await db
-    .prepare("SELECT * FROM cost_writeback_ledger WHERE basis_fingerprint = ?")
-    .bind(fingerprint)
-    .first<Record<string, unknown>>();
+  const r = await queryOne<Record<string, unknown>>(
+    db,
+    "SELECT * FROM cost_writeback_ledger WHERE basis_fingerprint = ?",
+    [fingerprint],
+  );
   return r ? rowFromRecord(r) : null;
 }
 
@@ -175,11 +176,8 @@ export async function listCostLedgers(
   const sql = `SELECT * FROM cost_writeback_ledger${where.length ? " WHERE " + where.join(" AND ") : ""}
     ORDER BY created_at DESC
     LIMIT ${limit}`;
-  const res = await db
-    .prepare(sql)
-    .bind(...params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map(rowFromRecord);
+  const rows = await queryAll<Record<string, unknown>>(db, sql, params);
+  return rows.map(rowFromRecord);
 }
 
 /**

@@ -1,4 +1,6 @@
 /** Click API capability lifecycle. Never store or return the plaintext outside rotation. */
+import { queryOne } from "../infra/db";
+
 const TOKEN_FORMAT = /^cai1_[A-Za-z0-9_-]{43}$/;
 
 export interface ClickApiTokenMetadata {
@@ -54,14 +56,13 @@ export async function readCampaignClickApiToken(
   db: D1Database,
   campaignId: string,
 ): Promise<ClickApiTokenMetadata | null> {
-  const row = await primary(db)
-    .prepare(
-      `SELECT t.enabled, t.token_hash IS NOT NULL AS has_token, t.issued_at
+  const row = await queryOne<MetadataRow>(
+    primary(db),
+    `SELECT t.enabled, t.token_hash IS NOT NULL AS has_token, t.issued_at
      FROM campaigns c LEFT JOIN campaign_click_api_tokens t ON t.campaign_id = c.id
      WHERE c.id = ? AND c.archived_at IS NULL`,
-    )
-    .bind(campaignId)
-    .first<MetadataRow>();
+    [campaignId],
+  );
   return row ? metadata(row) : null;
 }
 
@@ -82,15 +83,14 @@ export async function mutateCampaignClickApiToken(
       : action === "revoke"
         ? "token_hash = NULL, enabled = 0, updated_at = excluded.updated_at"
         : "enabled = 0, updated_at = excluded.updated_at";
-  const row = await session
-    .prepare(
-      `INSERT INTO campaign_click_api_tokens (campaign_id, token_hash, enabled, issued_at, updated_at)
+  const row = await queryOne<MetadataRow>(
+    session,
+    `INSERT INTO campaign_click_api_tokens (campaign_id, token_hash, enabled, issued_at, updated_at)
      SELECT id, ?, ?, ?, ? FROM campaigns WHERE id = ? AND archived_at IS NULL
      ON CONFLICT (campaign_id) DO UPDATE SET ${updates}
      RETURNING enabled, token_hash IS NOT NULL AS has_token, issued_at`,
-    )
-    .bind(hash, action === "rotate" ? 1 : 0, token ? now : null, now, campaignId)
-    .first<MetadataRow>();
+    [hash, action === "rotate" ? 1 : 0, token ? now : null, now, campaignId],
+  );
   return row ? { ...metadata(row), ...(token ? { token } : {}) } : null;
 }
 
@@ -98,20 +98,19 @@ export async function mutateCampaignClickApiToken(
 export async function authenticateClickApiToken(db: D1Database, token: string): Promise<ClickApiAuthentication> {
   if (!TOKEN_FORMAT.test(token)) return { ok: false, status: 401 };
   const session = primary(db);
-  const row = await session
-    .prepare(
-      `SELECT c.id, c.default_offer_id, c.default_source_id, c.cookies_ttl, t.enabled
+  const row = await queryOne<{
+    id: number | string;
+    default_offer_id: string | null;
+    default_source_id: string | null;
+    cookies_ttl: number | null;
+    enabled: number;
+  }>(
+    session,
+    `SELECT c.id, c.default_offer_id, c.default_source_id, c.cookies_ttl, t.enabled
      FROM campaign_click_api_tokens t JOIN campaigns c ON c.id = t.campaign_id
      WHERE t.token_hash = ? AND c.archived_at IS NULL AND c.state = 'active'`,
-    )
-    .bind(await digest(token))
-    .first<{
-      id: number | string;
-      default_offer_id: string | null;
-      default_source_id: string | null;
-      cookies_ttl: number | null;
-      enabled: number;
-    }>();
+    [await digest(token)],
+  );
   if (!row) return { ok: false, status: 401 };
   if (row.enabled !== 1) return { ok: false, status: 409 };
   return {

@@ -39,6 +39,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
+import { executeSql, queryOne } from "../infra/db";
 import { batchInsertAdminLogs } from "./admin-logs";
 
 export type CloudflareAttachStatus = "external" | "attaching" | "attached" | "detaching" | "detached" | "error";
@@ -94,27 +95,23 @@ export function validateCloudflareCandidate(hostname: string): string | null {
 }
 
 export async function loadDomainForCf(db: D1Database, id: string): Promise<DomainCloudflareRow | null> {
-  const row = await db
-    .prepare(
-      `SELECT id, hostname, archived_at, cf_status, cf_zone_id, cf_domain_id,
+  return queryOne<DomainCloudflareRow>(
+    db,
+    `SELECT id, hostname, archived_at, cf_status, cf_zone_id, cf_domain_id,
               cf_err_note, cf_attached_at, cf_updated_at
          FROM domains WHERE id = ?`,
-    )
-    .bind(id)
-    .first<DomainCloudflareRow>();
-  return row ?? null;
+    [id],
+  );
 }
 
 export async function loadDomainByHostname(db: D1Database, hostname: string): Promise<DomainCloudflareRow | null> {
-  const row = await db
-    .prepare(
-      `SELECT id, hostname, archived_at, cf_status, cf_zone_id, cf_domain_id,
+  return queryOne<DomainCloudflareRow>(
+    db,
+    `SELECT id, hostname, archived_at, cf_status, cf_zone_id, cf_domain_id,
               cf_err_note, cf_attached_at, cf_updated_at
          FROM domains WHERE hostname = ? AND archived_at IS NULL`,
-    )
-    .bind(hostname)
-    .first<DomainCloudflareRow>();
-  return row ?? null;
+    [hostname],
+  );
 }
 
 interface CfPatch {
@@ -129,9 +126,9 @@ const nowIso = () => new Date().toISOString();
 
 async function applyCfPatch(db: D1Database, id: string, patch: CfPatch): Promise<boolean> {
   try {
-    const res = await db
-      .prepare(
-        `UPDATE domains SET
+    const res = await executeSql(
+      db,
+      `UPDATE domains SET
             cf_status = ?,
             cf_zone_id = ?,
             cf_domain_id = ?,
@@ -139,8 +136,7 @@ async function applyCfPatch(db: D1Database, id: string, patch: CfPatch): Promise
             cf_attached_at = ?,
             cf_updated_at = ?
           WHERE id = ?`,
-      )
-      .bind(
+      [
         patch.status ?? "error",
         patch.zoneId === undefined ? null : patch.zoneId,
         patch.domainId === undefined ? null : patch.domainId,
@@ -148,9 +144,9 @@ async function applyCfPatch(db: D1Database, id: string, patch: CfPatch): Promise
         patch.attachedAt === undefined ? null : patch.attachedAt,
         nowIso(),
         id,
-      )
-      .run();
-    return Number(res.meta?.changes ?? 0) > 0;
+      ],
+    );
+    return res.changes > 0;
   } catch {
     // D1 写失败 → 返回 false，由调用方走补偿分支（不把底层错误抛给 API 层）。
     return false;

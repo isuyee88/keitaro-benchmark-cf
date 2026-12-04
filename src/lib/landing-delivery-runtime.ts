@@ -32,7 +32,7 @@ import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
 import type { VisitorPairedRow } from "./visitor-binding";
-import { hotPathSession } from "./hot-path-session";
+import { executeBatch, hotPathSession, prepareStmt, queryOne } from "../infra/db";
 
 export type DeliveryTargetChoice = IndependentTargetChoice;
 export type DeliveryTargetBinding = IndependentTargetBinding;
@@ -170,21 +170,24 @@ export async function loadDeliverySideEffectControls(
     results?: ReadonlyArray<ControlRow>;
   }>;
   try {
-    reads = await db.batch<ControlRow>([
-      db.prepare(`SELECT p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
+    reads = await executeBatch<ControlRow>(db, [
+      prepareStmt(
+        db,
+        `SELECT p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
         FROM (SELECT 1) scope LEFT JOIN app_settings p ON p.key='privacy'
-        LEFT JOIN app_settings m ON m.key='main'`),
-      db
-        .prepare(
-          `SELECT f.id AS flow_id FROM flows f
+        LEFT JOIN app_settings m ON m.key='main'`,
+      ),
+      prepareStmt(
+        db,
+        `SELECT f.id AS flow_id FROM flows f
           LEFT JOIN campaign_flows cf ON cf.flow_id=f.id AND cf.campaign_id=?
           WHERE f.id IN ${visibleFlowIds}
             AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id=? AND c.state='active' AND c.archived_at IS NULL)
             AND f.state='active' AND f.archived_at IS NULL
             AND (cf.flow_id IS NULL OR cf.state='active')
             AND COALESCE(cf.collect_clicks,f.collect_clicks)=1`,
-        )
-        .bind(campaignId, campaignId, campaignId, campaignId),
+        [campaignId, campaignId, campaignId, campaignId],
+      ),
     ]);
   } catch {
     // 依赖读抛错（传输/存储故障）= 查询不完整，不得当作成功空或精准成功。
@@ -223,9 +226,9 @@ async function currentFlow(db: D1Database, version: FlowDeliveryVersion): Promis
   // `flows.campaign_id` mirror: that column names one arbitrary association, so a shared Flow
   // would look inactive in every other Campaign it is attached to.
   return storage(() =>
-    primary(db)
-      .prepare(
-        `
+    queryOne<CurrentFlow>(
+      primary(db),
+      `
     SELECT COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,c.parameters,c.use_title_as_keyword,
       p.key AS privacy_key,p.value AS privacy_value,m.key AS main_key,m.value AS main_value
     FROM flows f JOIN campaigns c ON c.id=?
@@ -239,9 +242,8 @@ async function currentFlow(db: D1Database, version: FlowDeliveryVersion): Promis
       AND (cf.flow_id IS NOT NULL OR (f.campaign_id=c.id
         AND NOT EXISTS (SELECT 1 FROM campaign_flows any_cf WHERE any_cf.flow_id=f.id)))
   `,
-      )
-      .bind(version.campaignId, version.flowId, version.mode)
-      .first<CurrentFlow>(),
+      [version.campaignId, version.flowId, version.mode],
+    ),
   );
 }
 async function eligible(db: D1Database, kind: "landing" | "offer", ids: readonly string[]): Promise<Set<string>> {
@@ -249,14 +251,13 @@ async function eligible(db: D1Database, kind: "landing" | "offer", ids: readonly
   if (!unique.length) return new Set();
   const marks = unique.map(() => "?").join(",");
   const result = await storage(() =>
-    primary(db)
-      .prepare(
-        kind === "landing"
-          ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect')`
-          : `SELECT id FROM offers WHERE id IN (${marks}) AND status='active' AND archived_at IS NULL`,
-      )
-      .bind(...unique)
-      .all<{ id: string | number }>(),
+    prepareStmt(
+      primary(db),
+      kind === "landing"
+        ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect')`
+        : `SELECT id FROM offers WHERE id IN (${marks}) AND status='active' AND archived_at IS NULL`,
+      unique,
+    ).all<{ id: string | number }>(),
   );
   if (!result.success || !Array.isArray(result.results))
     throw new RuntimeStorageError("Landing eligibility unavailable");
@@ -426,10 +427,11 @@ async function landingFor(db: D1Database, reference: LandingReference): Promise<
   );
   if (!landing) return null;
   const current = await storage(() =>
-    primary(db)
-      .prepare("SELECT type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
-      .bind(reference.landingId)
-      .first<{ type: string }>(),
+    queryOne<{ type: string }>(
+      primary(db),
+      "SELECT type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      [reference.landingId],
+    ),
   );
   return current?.type === landing.delivery.kind ? landing : null;
 }
