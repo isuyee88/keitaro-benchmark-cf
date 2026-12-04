@@ -45,10 +45,12 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - 2026-12-04：Batch-8 完成——W-E5 Users 列/API-keys（PR #776）+ W-E6 Landings LP clicks/CTR（PR #777），review PASS（W-E5 API-key 持久化需 lead 迁移 `user_api_keys` DDL；W-E6 LP 页脚 totals 为已知 inert follow-up）。已开 PR 待 CI。
 
 ## 待 merge / 待派
-- #776/#777 → CI → merge。
-- 后续批：W-E5 需 lead 落地 `user_api_keys` 迁移后方让 API-key 管理真上线；#543 bound-domain 映射、#538 Report 批量、#530/#497/#494/#492/#491/#486 各模块对标汇总；#664/#720 生产实测后再关。
+- 后续批：#543 bound-domain 映射、#538 Report 批量、#530/#497/#494/#492/#491/#486 各模块对标汇总；#664/#720 生产实测后再关。
+- W-E5 需 lead 落地 `user_api_keys` 迁移后 API-key 管理真上线（现 503 防御）。
 
 ## 已关闭 Issue（均附证据注释）
+- **#468** Users → PR #776 merged（Language/Time zone/API-keys 列 + 行内密钥管理；API-key 持久化待 lead user_api_keys 迁移）
+- **#465** Landings → PR #777 merged（LP clicks/CTR 列 + per-landing 读；LP 页脚 totals 为已知 follow-up）
 - **#552** Groups → PR #774 merged（Count 列+删除占用确认+per-type 标注+archived 对齐；Ruling 保留全局单表）
 - **#544** Offer CSV 导入 → PR #762 merged
 - **#632**/**#633** Offer 容量/迟来回传 → main 2503afd0 + PR #760 merged
