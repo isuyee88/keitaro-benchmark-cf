@@ -29,6 +29,9 @@ export const SITE_CONTENT_TYPES: Record<string, string> = {
 /** 站点内单个文件的最大未压缩字节数（与 ZIP 上传上限一致，保证 base64 后仍远低于 KV 25 MiB 单值上限）。 */
 export const MAX_SITE_FILE_BYTES = 5 * 1024 * 1024;
 
+/** 站点全量解压后的聚合未压缩字节预算（防多小条 zip-bomb 各自 < 单条上限、合计内存爆炸）。 */
+export const MAX_SITE_TOTAL_BYTES = 25 * 1024 * 1024;
+
 const EXT = /(\.[a-z0-9]+)$/i;
 
 /** 按扩展名返回白名单 Content-Type；未命中返回 null（调用方据此拒绝）。 */

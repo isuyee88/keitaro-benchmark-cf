@@ -80,4 +80,20 @@ describe("landing-site unpackZip", () => {
     expect(result.files.map((file) => file.path)).toEqual(["index.html"]);
     expect(result.skipped).toEqual([{ path: "readme.txt", reason: "type" }]);
   });
+
+  it("rejects the archive when aggregate inflated size exceeds the total budget (zip-bomb)", async () => {
+    // 用较小的 maxTotalBytes 触发聚合预算（每条 < 单条上限，但累计超过总预算 → 整包按 oversize 拒绝）。
+    const chunk = new Uint8Array(64 * 1024); // 64 KiB
+    const zip = await buildZip([
+      { path: "index.html", content: "ok" },
+      { path: "a.js", content: chunk, method: 0 },
+      { path: "b.js", content: chunk, method: 0 },
+    ]);
+    const result = await unpackZip(zip, 5 * 1024 * 1024, 96 * 1024); // 总预算 96KiB < 128KiB(两 chunk)
+    expect(
+      result.skipped.some((entry) => entry.reason === "oversize" && entry.detail?.includes("total inflated")),
+    ).toBe(true);
+    // 超限即中断：未把全部条目当完整站点交付。
+    expect(result.files.length).toBeLessThan(3);
+  });
 });

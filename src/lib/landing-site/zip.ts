@@ -7,7 +7,7 @@
  * 不引入新依赖，覆盖 web 落地页 ZIP 的绝大多数形态。
  */
 
-import { contentTypeFor, normalizeSitePath, MAX_SITE_FILE_BYTES } from "./paths";
+import { contentTypeFor, normalizeSitePath, MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES } from "./paths";
 
 /** 中央目录里单个文件条目（解包所需字段）。 */
 export interface ZipEntry {
@@ -29,6 +29,8 @@ export interface UnpackedFile {
 export interface SkippedEntry {
   path: string;
   reason: "unsafe_path" | "type" | "oversize" | "inflate";
+  /** 附加说明（如聚合超限、解压被拒），供回执/日志使用。 */
+  detail?: string;
 }
 
 export interface UnpackResult {
@@ -134,9 +136,14 @@ async function inflateEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: number
  * unsafe_path / oversize 条目会被记录（调用方据此决定是否整包拒绝）；
  * type（非白名单扩展名）仅跳过、不视为包级缺陷。
  */
-export async function unpackZip(bytes: Uint8Array, maxFileBytes = MAX_SITE_FILE_BYTES): Promise<UnpackResult> {
+export async function unpackZip(
+  bytes: Uint8Array,
+  maxFileBytes = MAX_SITE_FILE_BYTES,
+  maxTotalBytes = MAX_SITE_TOTAL_BYTES,
+): Promise<UnpackResult> {
   const files: UnpackedFile[] = [];
   const skipped: SkippedEntry[] = [];
+  let inflatedTotal = 0;
   for (const entry of listEntries(bytes)) {
     const path = normalizeSitePath(entry.path);
     if (!path) {
@@ -156,10 +163,25 @@ export async function unpackZip(bytes: Uint8Array, maxFileBytes = MAX_SITE_FILE_
     try {
       content = await inflateEntry(bytes, entry, maxFileBytes);
     } catch {
-      skipped.push({ path, reason: "inflate" });
-      continue;
+      // 解压异常（含单条 zip-bomb 触发输出上限）→ 整包拒绝：声明可能被伪造且后端不得静默接受不完整站点。
+      skipped.push({
+        path,
+        reason: "oversize",
+        detail: "inflate rejected (oversize/invalid)",
+      });
+      return { files, skipped };
     }
     if (!content.length) continue;
+    inflatedTotal += content.length;
+    if (inflatedTotal > maxTotalBytes) {
+      // 聚合解压总量超预算 → 整包拒绝（多小条 deflate 各自 < 单条上限、合计却超限的 zip-bomb）。
+      skipped.push({
+        path,
+        reason: "oversize",
+        detail: `total inflated exceeds ${maxTotalBytes}`,
+      });
+      return { files, skipped };
+    }
     files.push({ path, type, bytes: content });
   }
   return { files, skipped };
