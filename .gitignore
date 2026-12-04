@@ -37,3 +37,6 @@ lighthouse-report.json
 
 # 临时抓取/脚手架产物（不参与 prettier/eslint 门禁）
 .tmp-*
+
+# autopilot 收据（运行时产物，不入库）
+.autopilot-receipts.jsonl
