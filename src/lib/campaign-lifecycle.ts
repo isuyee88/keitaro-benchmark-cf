@@ -1,4 +1,5 @@
 import type { EntityQuery } from "./entities";
+import { queryAll, queryOne } from "../infra/db";
 import { loadFlowDetail } from "./flow-config";
 import { gatherPreparedFlowTargetReferences, validatePreparedFlowTargets } from "./tracking-readiness";
 import { independentLandingGuard } from "./independent-activation";
@@ -81,18 +82,20 @@ export async function prepareCampaignActivation(
   environment: LandingPublicationEnvironment = {},
 ): Promise<{ error: string } | PreparedRoutes> {
   const generation = campaignId
-    ? await db
-        .prepare("SELECT generation FROM flow_campaign_publications WHERE campaign_id=?")
-        .bind(campaignId)
-        .first<{ generation: number }>()
+    ? await queryOne<{ generation: number }>(
+        db,
+        "SELECT generation FROM flow_campaign_publications WHERE campaign_id=?",
+        [campaignId],
+      )
     : null;
   const revisions = campaignId
-    ? (
-        await db
-          .prepare(activeFlows)
-          .bind(campaignId)
-          .all<{ id: number; schema_revision: string; runtime_revision: string; weight: number; is_default: number }>()
-      ).results
+    ? await queryAll<{
+        id: number;
+        schema_revision: string;
+        runtime_revision: string;
+        weight: number;
+        is_default: number;
+      }>(db, activeFlows, [campaignId])
     : [];
   const refs: Array<{ type: "offer" | "landing" | "campaign"; id: string }> = [];
   const fallback = String(next.default_offer_id || "");
@@ -219,10 +222,11 @@ export async function prepareSourceCampaignRoutes(
     params: [before.id, before.state, before.campaign_id, before.schema_revision, before.runtime_revision],
   };
   if (!campaignId || before.state !== "active") return routeGuards([guardFlow]);
-  const campaign = await db
-    .prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
-    .bind(campaignId)
-    .first<Record<string, unknown>>();
+  const campaign = await queryOne<Record<string, unknown>>(
+    db,
+    "SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL",
+    [campaignId],
+  );
   if (!campaign) return routeGuards([guardFlow]);
   const remaining =
     campaign.state === "active"
@@ -273,9 +277,9 @@ export async function prepareCampaignFlowAssociation(
 ): Promise<{ ok: false; status: 404 | 409; error: string } | { ok: true; guard: (query: EntityQuery) => EntityQuery }> {
   const before = await loadFlowDetail(db, flowId);
   if (!before) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
-  const association = await db
-    .prepare(
-      `SELECT
+  const association = await queryOne<CampaignFlowPatch & { generation: number | null }>(
+    db,
+    `SELECT
     COALESCE(cf.weight,f.weight) AS weight, COALESCE(cf.position,f.position) AS position,
     COALESCE(cf.is_default,f.is_default) AS is_default, COALESCE(cf.state,f.state) AS state,
     COALESCE(cf.collect_clicks,f.collect_clicks) AS collect_clicks,
@@ -283,9 +287,8 @@ export async function prepareCampaignFlowAssociation(
     FROM flows f JOIN campaigns c ON c.id=? AND c.archived_at IS NULL
     LEFT JOIN campaign_flows cf ON cf.flow_id=CAST(f.id AS TEXT) AND cf.campaign_id=CAST(c.id AS TEXT)
     WHERE f.id=? AND f.archived_at IS NULL AND ${flowVisibleForCampaignExprSql("f", "c.id")}`,
-    )
-    .bind(campaignId, campaignId, flowId)
-    .first<CampaignFlowPatch & { generation: number | null }>();
+    [campaignId, campaignId, flowId],
+  );
   if (!association) return { ok: false, status: 404, error: "Flow is not attached to this Campaign" };
   const next: Record<string, unknown> | undefined = patch
     ? {

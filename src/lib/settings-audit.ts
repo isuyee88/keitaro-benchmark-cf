@@ -3,6 +3,7 @@
 // 与 app_settings 一行一页的存储形态一致，便于按页回放。
 // 保留期取 Settings → System 的 auditLogRetentionDays（0 = 永久保留），写入时顺带清理过期行。
 import type { Env } from "../types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import { defaultSettings, isSettingsKey, systemSettingsSchema, type SettingsKey } from "./settings";
 
 export interface SettingsAuditRow {
@@ -37,7 +38,7 @@ function parseJson(raw: string | null): unknown {
 /** 保留天数：读 D1 的 system 页；缺行/损坏回落到代码默认值（7 天）。 */
 async function auditRetentionDays(env: Env): Promise<number> {
   try {
-    const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'system'").first<{ value: string }>();
+    const row = await queryOne<{ value: string }>(env.DB, "SELECT value FROM app_settings WHERE key = 'system'");
     const parsed = row?.value ? systemSettingsSchema.safeParse(parseJson(row.value)) : null;
     return parsed?.success
       ? parsed.data.auditLogRetentionDays
@@ -59,17 +60,19 @@ export async function writeSettingsAudit(
   after: Record<string, unknown>,
 ): Promise<void> {
   try {
-    await env.DB.prepare(
+    await executeSql(
+      env.DB,
       "INSERT INTO settings_audit (settings_key, actor, before_json, after_json) VALUES (?, ?, ?, ?)",
-    )
-      .bind(key, actor, before, JSON.stringify(after))
-      .run();
+      [key, actor, before, JSON.stringify(after)],
+    );
 
     const days = await auditRetentionDays(env);
     if (days > 0) {
-      await env.DB.prepare("DELETE FROM settings_audit WHERE changed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now', ?)")
-        .bind(`-${days} days`)
-        .run();
+      await executeSql(
+        env.DB,
+        "DELETE FROM settings_audit WHERE changed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now', ?)",
+        [`-${days} days`],
+      );
     }
   } catch (e) {
     console.warn("[settings] audit write failed", e);
@@ -85,14 +88,13 @@ export async function listSettingsAudit(env: Env, limitRaw: unknown): Promise<Se
   let bytes = 0;
   while (rows.length < limit && bytes < MAX_AUDIT_BYTES) {
     const batchSize = Math.min(25, limit - rows.length);
-    const res: D1Result<StoredAuditRow> = await env.DB.prepare(
+    const batch: StoredAuditRow[] = await queryAll<StoredAuditRow>(
+      env.DB,
       `SELECT id, settings_key AS key, actor, before_json AS beforeJson, after_json AS afterJson,
               changed_at AS changedAt
          FROM settings_audit WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
-    )
-      .bind(beforeId, beforeId, batchSize)
-      .all<StoredAuditRow>();
-    const batch = res.results ?? [];
+      [beforeId, beforeId, batchSize],
+    );
     if (!batch.length) break;
     for (const r of batch) {
       const size = new TextEncoder().encode(`${r.beforeJson ?? ""}${r.afterJson}`).length;
