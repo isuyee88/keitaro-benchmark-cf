@@ -5,6 +5,7 @@ import { isLandingRedirectTemplate } from "./click-response";
 import { prepareIndependentOfferTargets, type IndependentTargetContext } from "./independent-offer-targets";
 import { prepareOfferUrlTargets } from "./offer-url-targets";
 import { flowCampaignLinkSql } from "./flow-visibility";
+import { queryAll, queryOne } from "../infra/db";
 
 export interface TrackingReadinessIssue {
   flowId: string;
@@ -24,21 +25,18 @@ export async function trackingReadiness(
 ): Promise<TrackingReadinessIssue | null> {
   const flows = explicitFlowId
     ? [{ id: explicitFlowId }]
-    : (
-        await db
-          .prepare(
-            // Diagnostics must cover the same Flow set the click path resolves, so membership is
-            // the association rule; `flows.campaign_id` is a derived mirror naming one arbitrary
-            // Campaign and would leave every other Campaign's shared Flows unreported.
-            `SELECT f.id AS id FROM flows f
+    : await queryAll<{ id: string | number }>(
+        db,
+        // Diagnostics must cover the same Flow set the click path resolves, so membership is
+        // the association rule; `flows.campaign_id` is a derived mirror naming one arbitrary
+        // Campaign and would leave every other Campaign's shared Flows unreported.
+        `SELECT f.id AS id FROM flows f
            JOIN (${flowCampaignLinkSql()}) link ON link.flow_id=CAST(f.id AS TEXT)
            WHERE link.campaign_id=? AND f.state='active' AND f.archived_at IS NULL
              AND (link.linked=0 OR link.state='active')
            ORDER BY f.created_at ASC,f.id ASC`,
-          )
-          .bind(campaignId)
-          .all<{ id: string | number }>()
-      ).results;
+        [campaignId],
+      );
   if (!flows.length && fallbackOfferId) {
     const fallback = await prepareOfferUrlTargets(db, [fallbackOfferId]);
     if ("error" in fallback)
@@ -86,10 +84,9 @@ export async function validatePreparedFlowTargets(
       const targetId = campaignTransferTargetId(flow.actionPayload) ?? "";
       const destination =
         targetId && targetId !== campaignId
-          ? await db
-              .prepare("SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL")
-              .bind(targetId)
-              .first()
+          ? await queryOne(db, "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL", [
+              targetId,
+            ])
           : null;
       if (!destination)
         return issue(
@@ -111,16 +108,15 @@ export async function validatePreparedFlowTargets(
   for (const ref of refs) {
     const object = !ref.id
       ? null
-      : await db
-          .prepare(
-            ref.type === "campaign"
-              ? "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL"
-              : ref.type === "offer"
-                ? "SELECT id FROM offers WHERE id=? AND status='active' AND archived_at IS NULL"
-                : "SELECT id FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
-          )
-          .bind(ref.id)
-          .first();
+      : await queryOne(
+          db,
+          ref.type === "campaign"
+            ? "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL"
+            : ref.type === "offer"
+              ? "SELECT id FROM offers WHERE id=? AND status='active' AND archived_at IS NULL"
+              : "SELECT id FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+          [ref.id],
+        );
     if (!object)
       return issue(
         ref.type,
@@ -131,10 +127,10 @@ export async function validatePreparedFlowTargets(
   const campaign =
     context.campaign ??
     (campaignId
-      ? await db.prepare("SELECT domain_id FROM campaigns WHERE id=?").bind(campaignId).first<Record<string, unknown>>()
+      ? await queryOne<Record<string, unknown>>(db, "SELECT domain_id FROM campaigns WHERE id=?", [campaignId])
       : null);
   const domain = campaign?.domain_id
-    ? await db.prepare("SELECT hostname FROM domains WHERE id=?").bind(campaign.domain_id).first<{ hostname: string }>()
+    ? await queryOne<{ hostname: string }>(db, "SELECT hostname FROM domains WHERE id=?", [campaign.domain_id])
     : null;
   const audiences = [
     new URL(requestUrl).origin,
@@ -142,10 +138,11 @@ export async function validatePreparedFlowTargets(
     ...(domain?.hostname ? [new URL(`https://${domain.hostname}`).origin] : []),
   ];
   for (const id of [...new Set(refs.filter((ref) => ref.type === "landing").map((ref) => ref.id))]) {
-    const landing = await db
-      .prepare("SELECT type,html,url,redirect_type FROM landings WHERE id=?")
-      .bind(id)
-      .first<Record<string, unknown>>();
+    const landing = await queryOne<Record<string, unknown>>(
+      db,
+      "SELECT type,html,url,redirect_type FROM landings WHERE id=?",
+      [id],
+    );
     if (!landing) return issue("landing", id, "Landing is unavailable");
     if (!["local", "redirect"].includes(String(landing.type)))
       return issue("landing", id, "unsupported Landing delivery type");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 
 const encoder = new TextEncoder();
 const id = z
@@ -263,17 +264,17 @@ export async function saveLandingRuntimeVersion(
   const contentHash = await digest(input.html);
   const cta = { kind: "anchor_href" as const, placeholder: "{offer}" as const };
   const ctaJson = JSON.stringify(cta);
-  const results = await db.batch<LandingRow>([
-    db
-      .prepare(
-        "INSERT INTO runtime_landing_versions(landing_id,content_hash,html,cta_json) VALUES (?,?,?,?) ON CONFLICT(landing_id,content_hash) DO NOTHING",
-      )
-      .bind(input.landingId, contentHash, input.html, ctaJson),
-    db
-      .prepare(
-        "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
-      )
-      .bind(input.landingId, contentHash),
+  const results = await executeBatch<LandingRow>(db, [
+    prepareStmt(
+      db,
+      "INSERT INTO runtime_landing_versions(landing_id,content_hash,html,cta_json) VALUES (?,?,?,?) ON CONFLICT(landing_id,content_hash) DO NOTHING",
+      [input.landingId, contentHash, input.html, ctaJson],
+    ),
+    prepareStmt(
+      db,
+      "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
+      [input.landingId, contentHash],
+    ),
   ]);
   const row = results[1].results?.[0];
   if (!row || row.html !== input.html || row.cta_json !== ctaJson) throw new Error("Runtime version conflict");
@@ -286,12 +287,11 @@ export async function loadLandingRuntimeVersion(
   contentHash: string,
 ): Promise<LandingRuntimeVersion | null> {
   if (!id.safeParse(landingId).success || !hash.safeParse(contentHash).success) invalid();
-  const row = await db
-    .prepare(
-      "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
-    )
-    .bind(landingId, contentHash)
-    .first<LandingRow>();
+  const row = await queryOne<LandingRow>(
+    db,
+    "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
+    [landingId, contentHash],
+  );
   if (!row) return null;
   const result = parseLanding(row);
   if ((await digest(result.html)) !== contentHash || !hasCta(result.html)) invalid();
@@ -305,17 +305,17 @@ export async function saveFlowRuntimeVersion(
   const payload = parseFlow(input);
   const json = canonical(payload);
   const flowVersionId = await digest(json);
-  const results = await db.batch<FlowRow>([
-    db
-      .prepare(
-        "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
-      )
-      .bind(payload.flowId, flowVersionId, payload.schemaRevision, json),
-    db
-      .prepare(
-        "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
-      )
-      .bind(payload.flowId, flowVersionId),
+  const results = await executeBatch<FlowRow>(db, [
+    prepareStmt(
+      db,
+      "INSERT INTO runtime_flow_versions(flow_id,flow_version_id,schema_revision,payload_json) VALUES (?,?,?,?) ON CONFLICT(flow_id,flow_version_id) DO NOTHING",
+      [payload.flowId, flowVersionId, payload.schemaRevision, json],
+    ),
+    prepareStmt(
+      db,
+      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+      [payload.flowId, flowVersionId],
+    ),
   ]);
   const row = results[1].results?.[0];
   if (!row || row.flow_version_id !== flowVersionId || row.payload_json !== json)
@@ -329,12 +329,11 @@ export async function loadFlowRuntimeVersion(
   flowVersionId: string,
 ): Promise<FlowRuntimeVersion | null> {
   if (!id.safeParse(flowId).success || !hash.safeParse(flowVersionId).success) invalid();
-  const row = await db
-    .prepare(
-      "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
-    )
-    .bind(flowId, flowVersionId)
-    .first<FlowRow>();
+  const row = await queryOne<FlowRow>(
+    db,
+    "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",
+    [flowId, flowVersionId],
+  );
   if (!row) return null;
   const result = parseFlowRow(row);
   const { flowVersionId: _, ...payload } = result;
