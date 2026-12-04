@@ -1,4 +1,5 @@
 import { hasControlledLandingCta } from "./runtime-versions";
+import { queryAll, queryOne } from "../infra/db";
 import { isLandingRedirectTemplate } from "./click-response";
 import { flowCampaignLinkSql } from "./flow-visibility";
 import {
@@ -48,12 +49,17 @@ export async function independentLandingGuard(
     redirect_type: string;
   }> = [];
   for (const id of unique) {
-    const row = await db
-      .prepare(
-        "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
-      )
-      .bind(id)
-      .first<{ id: number | string; html: string | null; type: string; url: string | null; redirect_type: string }>();
+    const row = await queryOne<{
+      id: number | string;
+      html: string | null;
+      type: string;
+      url: string | null;
+      redirect_type: string;
+    }>(
+      db,
+      "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      [id],
+    );
     if (!row || independentLandingShapeError(row.type, row.html, row.url, row.redirect_type))
       return { error: "independent Landing target changed; local HTML with an explicit CTA is required" };
     rows.push(row);
@@ -73,37 +79,35 @@ export async function independentActivationError(
 ): Promise<string | null> {
   const offerIds = offers.filter((row) => Number(row.weight ?? 100) > 0).map((row) => String(row.offer_id));
   if (!offerIds.length) return "active independent Flows require a positive-weight Offer pool";
-  const activeOffer = await db
-    .prepare(
-      `SELECT id FROM offers WHERE archived_at IS NULL AND status='active'
+  const activeOffer = await queryOne(
+    db,
+    `SELECT id FROM offers WHERE archived_at IS NULL AND status='active'
     AND id IN (${offerIds.map(() => "?").join(",")}) LIMIT 1`,
-    )
-    .bind(...offerIds)
-    .first();
+    offerIds,
+  );
   if (!activeOffer) return "active independent Flows require an active Offer";
   if (!landings.length) return null;
   const landingIds = landings.filter((row) => Number(row.weight ?? 100) > 0).map((row) => String(row.landing_id));
   if (!landingIds.length) return "active independent Flows require a positive-weight Landing or an empty Landing pool";
-  const result = await db
-    .prepare(
-      `SELECT id,html,type,url,redirect_type,state FROM landings WHERE archived_at IS NULL
+  const landingRows = await queryAll<{
+    id: string;
+    html: string | null;
+    type: string;
+    url: string | null;
+    redirect_type: string;
+    state: string;
+  }>(
+    db,
+    `SELECT id,html,type,url,redirect_type,state FROM landings WHERE archived_at IS NULL
     AND id IN (${landingIds.map(() => "?").join(",")})`,
-    )
-    .bind(...landingIds)
-    .all<{
-      id: string;
-      html: string | null;
-      type: string;
-      url: string | null;
-      redirect_type: string;
-      state: string;
-    }>();
+    landingIds,
+  );
   if (
-    result.results.length !== landingIds.length ||
-    result.results.some((row) => independentLandingShapeError(row.type, row.html, row.url, row.redirect_type) !== null)
+    landingRows.length !== landingIds.length ||
+    landingRows.some((row) => independentLandingShapeError(row.type, row.html, row.url, row.redirect_type) !== null)
   )
     return 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
-  return result.results.some((row) => row.state === "active")
+  return landingRows.some((row) => row.state === "active")
     ? null
     : "active independent Flows require an active Landing";
 }

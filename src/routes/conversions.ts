@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import {
   conversionLogQuery,
   mapConversionRows,
@@ -51,16 +52,18 @@ conversions.get("/:id/history", async (c) => {
   try {
     const limit = Number(rawLimit);
     const queries = [
-      c.env.DB.prepare("SELECT conversion_id FROM conversions WHERE id = ?").bind(Number(id)),
-      c.env.DB.prepare(
+      prepareStmt(c.env.DB, "SELECT conversion_id FROM conversions WHERE id = ?", [Number(id)]),
+      prepareStmt(
+        c.env.DB,
         `SELECT id,from_status AS fromStatus,from_conversion_type AS fromConversionType,
         from_status_raw AS fromStatusRaw,to_status AS toStatus,to_conversion_type AS toConversionType,
         to_status_raw AS toStatusRaw,source,observed_at AS observedAt
         FROM conversion_status_history WHERE conversion_row_id = ?${before ? " AND id < ?" : ""}
         ORDER BY id DESC LIMIT ?`,
-      ).bind(Number(id), ...(before ? [Number(before)] : []), limit + 1),
+        [Number(id), ...(before ? [Number(before)] : []), limit + 1],
+      ),
     ];
-    const result = await c.env.DB.batch(queries);
+    const result = await executeBatch(c.env.DB, queries);
     const conversion = result[0]?.results?.[0] as { conversion_id: string } | undefined;
     if (!conversion) return c.json({ ok: false, error: "conversion not found" }, 404);
     const allRows = (result[1]?.results ?? []) as Array<Record<string, unknown>>;
@@ -275,14 +278,12 @@ conversions.get("/", async (c) => {
       limit,
       ...(sortActive ? { sortCol, sortDir: sortDir ?? "asc", offset } : {}),
     });
-    const res = await c.env.DB.prepare(q.sql)
-      .bind(...q.params)
-      .all<Record<string, unknown>>();
+    const rowsRaw = await queryAll<Record<string, unknown>>(c.env.DB, q.sql, q.params);
     // #281 隐私开关：collecting=false 表示当前采集通道关闭，读模型把非 captured 的缺失快照
     // 记作「未采集（privacy_disabled）」，不再显示为会继续推进的 pending。
     const runtime = await loadRuntimeSettings(c.env);
     const collecting = runtime.privacy.allowCollectingData === true;
-    const all = mapConversionRows(res.results ?? [], { collecting });
+    const all = mapConversionRows(rowsRaw, { collecting });
     const hasMore = all.length > limit;
     const rows = hasMore ? all.slice(0, limit) : all;
     const tail = rows[rows.length - 1];

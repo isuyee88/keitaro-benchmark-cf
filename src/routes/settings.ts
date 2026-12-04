@@ -6,6 +6,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import {
   SETTINGS_KEYS,
   isSettingsKey,
@@ -32,8 +33,7 @@ async function botSettingsRevision(value: string | null): Promise<string> {
 }
 
 async function readRows(env: Env): Promise<Array<{ key: string; value: string }>> {
-  const res = await env.DB.prepare("SELECT key, value FROM app_settings").all<{ key: string; value: string }>();
-  return res.results ?? [];
+  return queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings");
 }
 
 settings.get("/", async (c) => {
@@ -121,9 +121,7 @@ settings.put("/:key", async (c) => {
 
   try {
     // #14：审计的 before 取写入前的原始行（首存为 null，表示该页此前是代码默认值）。
-    const prev = await c.env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
-      .bind(key)
-      .first<{ value: string }>();
+    const prev = await queryOne<{ value: string }>(c.env.DB, "SELECT value FROM app_settings WHERE key = ?", [key]);
     if (revision !== undefined && revision !== (await botSettingsRevision(prev?.value ?? null)))
       return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
 
@@ -142,14 +140,14 @@ settings.put("/:key", async (c) => {
     // 仅归一 extraIpList / trustedIpList；runtime 读取不做归并（避免点击热路径额外 CPU）。
     if (key === "bots") value = normalizeBotIpLists(value);
 
-    const saved = await c.env.DB.prepare(
+    const saved = await executeSql(
+      c.env.DB,
       `INSERT INTO app_settings (key, value)
        SELECT ?, ? WHERE ? = 0 OR (SELECT value FROM app_settings WHERE key = ?) IS ?
        ON CONFLICT(key) DO UPDATE SET value = excluded.value,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
        WHERE ? = 0 OR app_settings.value = ?`,
-    )
-      .bind(
+      [
         key,
         JSON.stringify(value),
         preserveCatalog || revision !== undefined ? 1 : 0,
@@ -157,11 +155,11 @@ settings.put("/:key", async (c) => {
         prev?.value ?? null,
         preserveCatalog || revision !== undefined ? 1 : 0,
         prev?.value ?? null,
-      )
-      .run();
-    if (revision !== undefined && saved.meta.changes === 0)
+      ],
+    );
+    if (revision !== undefined && saved.changes === 0)
       return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
-    if (preserveCatalog && saved.meta.changes === 0)
+    if (preserveCatalog && saved.changes === 0)
       return c.json({ ok: false, status: 409, error: "Bot settings changed. Reload before saving again." }, 409);
     // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
     await refreshRuntimeSettings(c.env);

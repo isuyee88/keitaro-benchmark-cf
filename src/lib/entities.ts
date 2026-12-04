@@ -13,6 +13,7 @@ import { parseS2SStatusMapping } from "../../shared/s2s-status-mapping";
 import { validOfferUrl } from "./offer-url";
 import { isLandingRedirectTemplate } from "./click-response";
 import { flowCampaignIdsSql, flowRowColumns, flowVisibleForCampaignSql, linkedFlowColumns } from "./flow-visibility";
+import { D1_MAX_BIND_PARAMS, queryAll } from "../infra/db";
 
 const idRef = z.string().trim().min(1).max(128).nullable().default(null);
 const notes = z.string().trim().max(2000).nullable().default(null);
@@ -911,7 +912,7 @@ export async function readLandingOfferCounts(
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "")).filter(Boolean)));
   const out = new Map<string, number>();
   if (ids.length === 0) return out;
-  const CHUNK = 99;
+  const CHUNK = D1_MAX_BIND_PARAMS;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
     const sql = `WITH l(id) AS (VALUES ${chunk.map(() => "(?)").join(",")})
@@ -919,11 +920,8 @@ export async function readLandingOfferCounts(
         (SELECT COUNT(DISTINCT f.offer_id) FROM flows f
           WHERE f.landing_id = l.id AND f.offer_id IS NOT NULL) AS offer_count
       FROM l`;
-    const res = await db
-      .prepare(sql)
-      .bind(...chunk)
-      .all<{ id: string; offer_count: number }>();
-    for (const row of res.results ?? []) out.set(String(row.id), Number(row.offer_count ?? 0));
+    const found = await queryAll<{ id: string; offer_count: number }>(db, sql, chunk);
+    for (const row of found) out.set(String(row.id), Number(row.offer_count ?? 0));
   }
   return out;
 }
@@ -937,18 +935,15 @@ export async function readDomainCampaignCounts(
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
   const out = new Map<string, number>();
   if (ids.length === 0) return out;
-  const CHUNK = 99;
+  const CHUNK = D1_MAX_BIND_PARAMS;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
     const sql = `SELECT domain_id, COUNT(*) AS n FROM campaigns
       WHERE archived_at IS NULL AND domain_id IS NOT NULL
         AND domain_id IN (${chunk.map(() => "?").join(",")})
       GROUP BY domain_id`;
-    const res = await db
-      .prepare(sql)
-      .bind(...chunk)
-      .all<{ domain_id: string; n: number }>();
-    for (const row of res.results ?? []) out.set(String(row.domain_id).trim(), Number(row.n));
+    const found = await queryAll<{ domain_id: string; n: number }>(db, sql, chunk);
+    for (const row of found) out.set(String(row.domain_id).trim(), Number(row.n));
   }
   return out;
 }
@@ -1012,15 +1007,12 @@ export async function readCampaignFlowCounts(
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
   const out = new Map<string, number>();
   if (ids.length === 0) return out;
-  const CHUNK = 99;
+  const CHUNK = D1_MAX_BIND_PARAMS;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const query = campaignFlowCountsQuery(ids.slice(offset, offset + CHUNK));
     if (!query) continue;
-    const res = await db
-      .prepare(query.sql)
-      .bind(...query.params)
-      .all<{ id: string; flow_count: number }>();
-    for (const row of res.results ?? []) {
+    const found = await queryAll<{ id: string; flow_count: number }>(db, query.sql, query.params);
+    for (const row of found) {
       // 先验原值（非负安全整数），再写入；非法值不降级为 0（路由层对该行标 unavailable）。
       const n = nonNegativeCount(row.flow_count);
       if (n !== null) out.set(String(row.id).trim(), n);
@@ -1044,16 +1036,13 @@ export async function readFlowCampaignLinks(
   const ids = Array.from(new Set(rows.map((row) => String(row.id ?? "").trim()).filter(Boolean)));
   const out = new Map<string, string[]>();
   if (ids.length === 0) return out;
-  const CHUNK = 99;
+  const CHUNK = D1_MAX_BIND_PARAMS;
   for (let offset = 0; offset < ids.length; offset += CHUNK) {
     const chunk = ids.slice(offset, offset + CHUNK);
     const sql = `SELECT id, ${flowCampaignIdsSql()} AS campaign_ids FROM flows
       WHERE id IN (${chunk.map(() => "?").join(",")})`;
-    const res = await db
-      .prepare(sql)
-      .bind(...chunk)
-      .all<{ id: unknown; campaign_ids: string }>();
-    for (const row of res.results ?? []) {
+    const found = await queryAll<{ id: unknown; campaign_ids: string }>(db, sql, chunk);
+    for (const row of found) {
       out.set(String(row.id), JSON.parse(row.campaign_ids) as string[]);
     }
   }
