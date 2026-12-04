@@ -118,3 +118,12 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **#682 未做（有运维牵连，需设计决策）**：`wrangler.jsonc` 仍 `workers_dev: true` / `preview_urls: true` / `crons: ["* * * * *"]`。但第 150 行注释明确「预发仅经 workers.dev Preview URL 访问」——单独关闭会破坏既有 remote-preview/stage-verify 链路。需先定「关闭后预发如何暴露」再改，不在本轮擅改 lead-owned 配置。
 - 开放 issue：**37**（38 − #666）。
 - 注：`#622` 复核结论 —— 现有「失败→抛错→503 失败关闭」已是 #622 要求的保守 fallback，改造主要是可观测性（区分空集/部分失败原因），非行为缺陷；列为低优先。
+
+## 2026-12-04 Round 12 —— needs-verification 批量核验（3 票关闭）
+方法：优先处理带 `status/needs-verification` 标签的票（本质是「待核实」，核验成本最低、证据最硬）。三票均为**代码早已实现、仅缺核验与记账**。
+
+- **#640 关闭**（转化导入越界领取回传任务）：已按 issue 给定最小修复方向实现 —— `import-conversions.ts:135` 仅把**有回传目标**的新增转化放入 scope；`conversions.ts:129` 空集合不触发 drain（不退化为全局）；单次 `drainPostbackOutbox` 共享 `MAX_DRAIN_ITEMS=25` + `budgetMs:10_000`；领取侧 `OutboxScope{kind:"set"}`。测试：`conversions.test.ts:404` 正是验收条款（无目标导入对无关 due 领取/外发为 0，Cron 仍发）、`:435`、`postback-outbox.test.ts:405`（6 项）。4 files / 67 tests passed。
+- **#617 关闭**（Domains 手动复检）：`MantineEntityList.tsx:1899` `name==="domains" && writable`、`:1907` `disabled\|\|status==="archived"`、`:1597` `POST /api/admin/domains/:id/check`、`:1599` invalidate 刷新、409→重试提示、按 id in-flight 去重。证据：专用 E2E `e2e/domain-recheck.spec.ts` + `admin.test.ts:1501/1519/1553/1562`；2 files / 102 tests passed。
+- **#614 关闭**（Offer 工作台按权限呈现）：列表 `offersReadable`/`writable` 门控所有写入口（复制/行操作/批量 state·clone·delete/换域名/分配组）；编辑器 `offersBlocked` → 保存/删除/提交禁用 + "Offers are read-only for this account"。证据：专用 E2E `e2e/offer-permissions.spec.ts`。
+- 开放 issue：37 → **34**。
+- 教训沉淀：`status/needs-verification` 标签的票应优先批量核验 —— 本季多票是「已实现未记账」，核验比开发更划算。
