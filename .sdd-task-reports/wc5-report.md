@@ -104,6 +104,6 @@ CREATE INDEX IF NOT EXISTS seen_keys_exp_idx ON seen_keys(exp);  -- 支撑 WHERE
 
 ## 7. Commit
 
-- hash：`ba681554d4e15a0ddad3cc338132ee1553c9e3d8`
+- hash：`847b17e03770ccff135f7e09e0d82a4bf6f484a4`（代码所在提交；本报告文件为跟随提交）
 - 改动：`src/durable/UniqueShard.ts`（-130）、`src/durable/GlobalUniqueShard.ts`（-95）、
   `src/durable/UniqueSqlCore.ts`（+185，新）、`src/durable/UniqueSqlCore.test.ts`（+122，新）、`src/lib/uniqueness.ts`（+8/-2）。
