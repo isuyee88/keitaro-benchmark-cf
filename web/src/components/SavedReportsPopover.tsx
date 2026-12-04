@@ -15,6 +15,93 @@ import {
 } from "../lib/report";
 import { Icon } from "./icons";
 
+function PresetList({
+  presets,
+  loading,
+  deleting,
+  emptyLabel,
+  onSelect,
+  onDelete,
+}: {
+  presets: SavedReportPreset[];
+  loading: boolean;
+  deleting: boolean;
+  emptyLabel: string;
+  onSelect: (preset: SavedReportPreset) => void;
+  onDelete: (id: string) => void;
+}) {
+  if (loading) {
+    return (
+      <Text size="xs" c="dimmed">
+        ...
+      </Text>
+    );
+  }
+  if (presets.length === 0) {
+    return (
+      <Text size="xs" c="dimmed" data-testid="saved-reports-empty">
+        {emptyLabel}
+      </Text>
+    );
+  }
+  return (
+    <Stack gap={4} mah={220} style={{ overflowY: "auto" }}>
+      {presets.map((preset) => (
+        <Group key={preset.id} justify="space-between" wrap="nowrap" gap="xs">
+          <Button
+            variant="subtle"
+            size="xs"
+            justify="flex-start"
+            style={{ flex: 1, minWidth: 0 }}
+            onClick={() => onSelect(preset)}
+            data-testid={`saved-report-apply-${preset.name}`}
+          >
+            <Text size="xs" truncate>
+              {preset.name}
+            </Text>
+          </Button>
+          <ActionIcon
+            size="xs"
+            variant="subtle"
+            color="red"
+            aria-label={`Delete ${preset.name}`}
+            onClick={() => onDelete(preset.id)}
+            disabled={deleting}
+            data-testid={`saved-report-delete-${preset.name}`}
+          >
+            <Icon name="close" width={12} height={12} />
+          </ActionIcon>
+        </Group>
+      ))}
+    </Stack>
+  );
+}
+
+function useSavedReportsState(opened: boolean) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const listQ = useQuery({ queryKey: ["saved-reports"], queryFn: fetchSavedReports, enabled: opened });
+  const saveM = useMutation({
+    mutationFn: (payload: SaveReportPresetInput) => saveReportPreset(payload),
+    onSuccess: (reports) => {
+      qc.setQueryData(["saved-reports"], reports);
+      setErrorMsg(null);
+    },
+    onError: (err) =>
+      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "保存失败" })),
+  });
+  const deleteM = useMutation({
+    mutationFn: (id: string) => deleteReportPreset(id),
+    onSuccess: (reports) => {
+      qc.setQueryData(["saved-reports"], reports);
+      setErrorMsg(null);
+    },
+    onError: (err) => setErrorMsg(err instanceof Error ? err.message : "Delete failed"),
+  });
+  return { listQ, saveM, deleteM, errorMsg };
+}
+
 export default function SavedReportsPopover({
   currentConfig,
   canSave,
@@ -25,44 +112,15 @@ export default function SavedReportsPopover({
   onApply: (preset: SavedReportPreset) => void;
 }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const listQ = useQuery({
-    queryKey: ["saved-reports"],
-    queryFn: fetchSavedReports,
-    enabled: opened,
-  });
-
-  const saveM = useMutation({
-    mutationFn: (payload: SaveReportPresetInput) => saveReportPreset(payload),
-    onSuccess: (reports) => {
-      qc.setQueryData(["saved-reports"], reports);
-      setName("");
-      setErrorMsg(null);
-    },
-    onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "保存失败" })),
-  });
-
-  const deleteM = useMutation({
-    mutationFn: (id: string) => deleteReportPreset(id),
-    onSuccess: (reports) => {
-      qc.setQueryData(["saved-reports"], reports);
-      setErrorMsg(null);
-    },
-    onError: (err) => setErrorMsg(err instanceof Error ? err.message : "Delete failed"),
-  });
+  const { listQ, saveM, deleteM, errorMsg } = useSavedReportsState(opened);
 
   const handleSave = () => {
     const trimmed = name.trim();
     if (!trimmed || !canSave || saveM.isPending) return;
-    saveM.mutate({ ...currentConfig, name: trimmed });
+    saveM.mutate({ ...currentConfig, name: trimmed }, { onSuccess: () => setName("") });
   };
-
-  const presets = listQ.data ?? [];
 
   return (
     <Popover opened={opened} onChange={setOpened} position="bottom-end" width={320} withArrow shadow="md">
@@ -90,9 +148,7 @@ export default function SavedReportsPopover({
               style={{ flex: 1 }}
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleSave();
-              }}
+              onKeyDown={(e) => e.key === "Enter" && handleSave()}
               placeholder={t("common.name", { defaultValue: "Report name" })}
               data-testid="saved-report-name-input"
               maxLength={80}
@@ -111,48 +167,17 @@ export default function SavedReportsPopover({
               {errorMsg}
             </Text>
           )}
-          {listQ.isLoading ? (
-            <Text size="xs" c="dimmed">
-              ...
-            </Text>
-          ) : presets.length === 0 ? (
-            <Text size="xs" c="dimmed" data-testid="saved-reports-empty">
-              {t("common.empty", { defaultValue: "No saved reports" })}
-            </Text>
-          ) : (
-            <Stack gap={4} mah={220} style={{ overflowY: "auto" }}>
-              {presets.map((preset) => (
-                <Group key={preset.id} justify="space-between" wrap="nowrap" gap="xs">
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    justify="flex-start"
-                    style={{ flex: 1, minWidth: 0 }}
-                    onClick={() => {
-                      onApply(preset);
-                      setOpened(false);
-                    }}
-                    data-testid={`saved-report-apply-${preset.name}`}
-                  >
-                    <Text size="xs" truncate>
-                      {preset.name}
-                    </Text>
-                  </Button>
-                  <ActionIcon
-                    size="xs"
-                    variant="subtle"
-                    color="red"
-                    aria-label={`Delete ${preset.name}`}
-                    onClick={() => deleteM.mutate(preset.id)}
-                    disabled={deleteM.isPending}
-                    data-testid={`saved-report-delete-${preset.name}`}
-                  >
-                    <Icon name="close" width={12} height={12} />
-                  </ActionIcon>
-                </Group>
-              ))}
-            </Stack>
-          )}
+          <PresetList
+            presets={listQ.data ?? []}
+            loading={listQ.isLoading}
+            deleting={deleteM.isPending}
+            emptyLabel={t("common.empty", { defaultValue: "No saved reports" })}
+            onSelect={(preset) => {
+              onApply(preset);
+              setOpened(false);
+            }}
+            onDelete={(id) => deleteM.mutate(id)}
+          />
         </Stack>
       </Popover.Dropdown>
     </Popover>
