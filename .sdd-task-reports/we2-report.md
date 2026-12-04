@@ -39,7 +39,7 @@
 前端 Delete 二次确认迁至 Mantine ConfirmDialog + i18n「归档」+ e2e 同步：148 后端/前端单测通过、eslint 0 error、tsc 0 error。
 
 ## Commit
-`ee4c29e1`（分支 `module/w-e2-bulk`）。
+`52331e0b`（代码提交）；随后 docs commit 落档本报告。分支 `module/w-e2-bulk`。
 
 ## Concerns
 1. **后端能力矩阵未扩大**：brief 与 #538 parity 口吻倾向「对 6 对象补齐 Enable/Disable」，但既有后端 + e2e 明确限定 Enable/Disable 仅 Campaigns（Keitaro 对齐、track-quality 已验证）。本批保守不改矩阵；若 lead 决策要求把 bulk-state 扩到 offers/landings/sources/domains，需要新增各对象启停字段映射 + 逐对象生命周期守卫，且会推翻既有 `admin.test.ts`(84) 中 «offers/bulk-state → 400» 与 e2e 的「仅 Campaigns」断言——应作为独立模块排期并改测。
