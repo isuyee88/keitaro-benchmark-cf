@@ -102,15 +102,29 @@ function listEntries(bytes: Uint8Array): ZipEntry[] {
   return entries;
 }
 
-/** 解压单条：store 直拷；deflate 用原生 deflate-raw 流；其它方法抛错。 */
-async function inflateEntry(bytes: Uint8Array, entry: ZipEntry): Promise<Uint8Array> {
+/**
+ * 解压单条：store 直拷；deflate 用原生 deflate-raw 流；其它方法抛错。
+ * 对 deflate 做**真实输出预算校验**：流式累计实际解压字节，超过 maxBytes 立即中止（防 zip-bomb——
+ * 声明 uncompressedSize 可被伪造为小值，但实际膨胀任意大）。
+ */
+async function inflateEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: number): Promise<Uint8Array> {
   const compressed = bytes.subarray(entry.dataBegin, entry.dataBegin + entry.compressedSize);
   if (entry.method === 0) return compressed.slice();
   if (entry.method === 8) {
-    const decompressed = await new Response(
-      new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")),
-    ).arrayBuffer();
-    return new Uint8Array(decompressed);
+    const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        void reader.cancel();
+        throw new Error(`entry inflates beyond ${maxBytes} bytes (zip-bomb guard)`);
+      }
+      chunks.push(value);
+    }
+    return new Uint8Array(await new Blob(chunks).arrayBuffer());
   }
   throw new Error(`Unsupported ZIP compression method: ${entry.method}`);
 }
@@ -140,7 +154,7 @@ export async function unpackZip(bytes: Uint8Array, maxFileBytes = MAX_SITE_FILE_
     }
     let content: Uint8Array;
     try {
-      content = await inflateEntry(bytes, entry);
+      content = await inflateEntry(bytes, entry, maxFileBytes);
     } catch {
       skipped.push({ path, reason: "inflate" });
       continue;

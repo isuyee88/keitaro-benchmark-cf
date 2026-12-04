@@ -55,10 +55,11 @@ async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterO
   if (!LANDING_ID.test(id)) return badRequest();
   const derived = deriveSitePath(c.req.url, id);
   if (!derived) return notFound();
-  const safe = normalizeSitePath(derived.raw === "" ? "index.html" : derived.raw);
-  if (!safe) return badRequest();
   const index = await readLandingSiteIndex(c.env, id);
   if (!index) return notFound();
+  // 根路径兜底用实际存档的索引文件（index 可为 index.html 或 INDEX.html），避免硬编码漏掉大写变体。
+  const safe = normalizeSitePath(derived.raw === "" ? (index.index ?? "index.html") : derived.raw);
+  if (!safe) return badRequest();
   const meta = index.files.find((file) => file.path === safe);
   if (!meta) return notFound();
   const bytes = await readSiteFile(c.env, id, meta.path);
