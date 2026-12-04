@@ -2,6 +2,7 @@
 // Public Campaign entry reads the current graph from D1 via live-click-config;
 // immutable independent versions are prepared before activation, outside the KV lease.
 import { FLOW_ACTION_TYPES, type FlowActionType } from "../../shared/flow-schema";
+import { executeBatch, prepareStmt, queryAll, queryOne } from "../infra/db";
 import { drainCampaignPublications, publishCampaignFlows } from "./flow-publication";
 import { attachIndependentRuntimeVersions, type LandingPublicationEnvironment } from "./runtime-publication";
 import {
@@ -102,23 +103,27 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
 
 /** Read the complete schema before publishing a new snapshot; read failures keep the old KV value. */
 export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Record<string, unknown> | null> {
-  const results = await db.batch<Record<string, unknown>>([
-    db
-      .prepare(`SELECT *, ${flowCampaignIdsSql()} AS campaign_ids FROM flows WHERE id = ? AND archived_at IS NULL`)
-      .bind(flowId),
-    db
-      .prepare(
-        "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
-      )
-      .bind(flowId),
-    db
-      .prepare(
-        "SELECT landing_id, weight, position FROM flow_landing_pool WHERE flow_id = ? ORDER BY position ASC, id ASC",
-      )
-      .bind(flowId),
-    db
-      .prepare("SELECT offer_id, weight, position FROM flow_offer_pool WHERE flow_id = ? ORDER BY position ASC, id ASC")
-      .bind(flowId),
+  const results = await executeBatch<Record<string, unknown>>(db, [
+    prepareStmt(
+      db,
+      `SELECT *, ${flowCampaignIdsSql()} AS campaign_ids FROM flows WHERE id = ? AND archived_at IS NULL`,
+      [flowId],
+    ),
+    prepareStmt(
+      db,
+      "SELECT landing_id, offer_id, weight, position FROM flow_schema_rows WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      [flowId],
+    ),
+    prepareStmt(
+      db,
+      "SELECT landing_id, weight, position FROM flow_landing_pool WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      [flowId],
+    ),
+    prepareStmt(
+      db,
+      "SELECT offer_id, weight, position FROM flow_offer_pool WHERE flow_id = ? ORDER BY position ASC, id ASC",
+      [flowId],
+    ),
   ]);
   const row = results[0].results?.[0];
   if (!row) return null;
@@ -139,10 +144,11 @@ async function writeCampaignFlowSnapshot(
   environment: LandingPublicationEnvironment = {},
 ): Promise<void> {
   const key = campaignFlowsKey(campaignId);
-  const suppressed = await db
-    .prepare("SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?")
-    .bind(campaignId)
-    .first<{ suppressed: unknown }>();
+  const suppressed = await queryOne<{ suppressed: unknown }>(
+    db,
+    "SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?",
+    [campaignId],
+  );
   if (Number(suppressed?.suppressed ?? 0) === 1) {
     await kv.delete(key);
     return;
@@ -151,45 +157,45 @@ async function writeCampaignFlowSnapshot(
   // Flow has no association at all (see flow-visibility.ts for the full rule).
   const visibleFlows = visibleFlowIdsSql;
   // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const results = await db.batch<Record<string, unknown>>([
-    db
-      .prepare(
-        // Same duplicate-column argument as live-click-config.ts: every column explicit, routing
-        // fields from the association, no `f.*` shadowing the COALESCE aliases.
-        `SELECT ${flowRowColumns()}
+  const results = await executeBatch<Record<string, unknown>>(db, [
+    prepareStmt(
+      db,
+      // Same duplicate-column argument as live-click-config.ts: every column explicit, routing
+      // fields from the association, no `f.*` shadowing the COALESCE aliases.
+      `SELECT ${flowRowColumns()}
          FROM flows f
          LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
          WHERE f.id IN ${visibleFlows}
          ORDER BY f.created_at ASC, f.id ASC`,
-      )
-      .bind(campaignId, campaignId, campaignId),
-    db
-      .prepare(
-        `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows
+      [campaignId, campaignId, campaignId],
+    ),
+    prepareStmt(
+      db,
+      `SELECT flow_id, landing_id, offer_id, weight, position FROM flow_schema_rows
          WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
-      )
-      .bind(campaignId, campaignId),
-    db
-      .prepare(
-        `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool
+      [campaignId, campaignId],
+    ),
+    prepareStmt(
+      db,
+      `SELECT flow_id, landing_id, weight, position FROM flow_landing_pool
          WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
-      )
-      .bind(campaignId, campaignId),
-    db
-      .prepare(
-        `SELECT flow_id, offer_id, weight, position FROM flow_offer_pool
+      [campaignId, campaignId],
+    ),
+    prepareStmt(
+      db,
+      `SELECT flow_id, offer_id, weight, position FROM flow_offer_pool
          WHERE flow_id IN ${visibleFlows} ORDER BY position, id`,
-      )
-      .bind(campaignId, campaignId),
-    db
-      .prepare(
-        `SELECT id, html,type,url,redirect_type FROM landings WHERE archived_at IS NULL AND state <> 'archived'
+      [campaignId, campaignId],
+    ),
+    prepareStmt(
+      db,
+      `SELECT id, html,type,url,redirect_type FROM landings WHERE archived_at IS NULL AND state <> 'archived'
       AND (id IN (SELECT landing_id FROM flow_landing_pool WHERE flow_id IN ${visibleFlows})
         OR id IN (SELECT landing_id FROM flow_schema_rows WHERE flow_id IN ${visibleFlows})
         OR id IN (SELECT landing_id FROM flows WHERE id IN ${visibleFlows}))`,
-      )
-      .bind(campaignId, campaignId, campaignId, campaignId, campaignId, campaignId),
-    db.prepare("SELECT default_offer_id FROM campaigns WHERE id=?").bind(campaignId),
+      [campaignId, campaignId, campaignId, campaignId, campaignId, campaignId],
+    ),
+    prepareStmt(db, "SELECT default_offer_id FROM campaigns WHERE id=?", [campaignId]),
   ]);
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
   const flows = (results[0].results ?? []).map((r) => {
@@ -240,17 +246,16 @@ export async function syncLandingFlowVersions(
   if (!kv) return;
   // Shared Flows reach a Landing through the association, not the mirror column; a legacy row
   // still counts while it has no association at all (see flow-visibility.ts).
-  const referenced = await db
-    .prepare(
-      `SELECT f.id FROM flows f
+  const referenced = await queryAll<{ id: string }>(
+    db,
+    `SELECT f.id FROM flows f
        WHERE f.archived_at IS NULL
          AND (f.landing_id = ?
            OR EXISTS (SELECT 1 FROM flow_landing_pool p WHERE p.flow_id = f.id AND p.landing_id = ?)
            OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id = f.id AND r.landing_id = ?))`,
-    )
-    .bind(landingId, landingId, landingId)
-    .all<{ id: string }>();
-  const flowIds = (referenced.results ?? []).map((row) => String(row.id));
+    [landingId, landingId, landingId],
+  );
+  const flowIds = referenced.map((row) => String(row.id));
   if (flowIds.length === 0) return;
   const found: string[] = [];
   // flowCampaignReferencesSql repeats the placeholder list twice (association branch + legacy
@@ -259,11 +264,11 @@ export async function syncLandingFlowVersions(
   for (let offset = 0; offset < flowIds.length; offset += CHUNK) {
     const chunk = flowIds.slice(offset, offset + CHUNK);
     const placeholders = chunk.map(() => "?").join(",");
-    const rows = await db
-      .prepare(flowCampaignReferencesSql(placeholders))
-      .bind(...chunk, ...chunk)
-      .all<{ campaign_id: string | null }>();
-    found.push(...(rows.results ?? []).map((row) => String(row.campaign_id ?? "")).filter(Boolean));
+    const rows = await queryAll<{ campaign_id: string | null }>(db, flowCampaignReferencesSql(placeholders), [
+      ...chunk,
+      ...chunk,
+    ]);
+    found.push(...rows.map((row) => String(row.campaign_id ?? "")).filter(Boolean));
   }
   let failed = false;
   for (const campaignId of [...new Set(found)]) {
