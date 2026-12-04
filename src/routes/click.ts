@@ -1458,339 +1458,503 @@ export async function executeClick(
     return c.json({ ok: false, status }, status);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
-  // 终端 flow 的下游失败退还入口（成功落定不退；调用点散布在非成功 return 之前，同步 await）。
+  // #664 H4：终端 flow 名额退还收拢到单一 try/finally（默认未交付即退还，只有实际交付前才置 true）。
   const releaseTerminalReservation = () =>
     releaseFlowCap(payload.campaignId, selectedFlow?.flowId ?? "", terminal.capReservationId);
-  // 补充终端 Flow 报表和 Click API 分类；不影响选流、计费或父级共享点击上下文。
-  let isBotFinal = isBot;
-  if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
-    const flowPatterns = parseFlowBotUaPatterns(selectedFlow.customBotUaPatterns);
-    if (flowPatterns.length > 0 && matchesFlowBotUa(ua, flowPatterns)) isBotFinal = true;
-  }
-  // #347 stream 层数据面：AE d5 只对本批批判定覆盖到的 (entry campaign, flow) 组合给出判定值；
-  // 转发链上非 entry campaign 的 flow 未在本次 RPC 判定 → 记 0（不伪造「判新」）。
-  const streamUniqueFor = (campaignId: string, flowId: string | null | undefined): number =>
-    campaignId === entryPayload.campaignId && flowId && streamPerFlow[flowId] !== undefined
-      ? streamPerFlow[flowId]
-        ? 1
-        : 0
-      : 0;
-  // 选中 flow 的 stream 首见写回：waitUntil 异步（设计 §3 方案 A 的延迟预算——响应热路径 0 新增跳；
-  // 仅对判新的 flow 落 v3 键，repeat/未判定的不写）。无 executionCtx（单测 app.request）时落地为
-  // 自吞 promise，语义与 541-547 行 fetchFlowClickCounts 的容错一致。
-  if (uniqueStub && !shortCircuitedByCookie && typeof uniqueStub.markFlowSeen === "function") {
-    const markFlowSeen = uniqueStub.markFlowSeen.bind(uniqueStub);
-    for (const entered of [
-      ...parents.map((parent) => ({
-        campaignId: parent.payload.campaignId,
-        flowId: parent.selectedFlow?.flowId,
-      })),
-      { campaignId: payload.campaignId, flowId: selectedFlow?.flowId },
-    ]) {
-      if (entered.campaignId !== entryPayload.campaignId || !entered.flowId || streamPerFlow[entered.flowId] !== true)
-        continue;
-      const task = markFlowSeen(entered.flowId, ip, ua, { ttlMs }).catch(() => {
-        /* 写回失败不阻断响应：下次点击按判新重判（与 DO 异常时旧行为一致）。 */
-      });
-      try {
-        c.executionCtx.waitUntil(task);
-      } catch {
-        /* 无执行上下文的测试环境：promise 已自吞错误。 */
+  let terminalDelivered = false;
+  try {
+    // 补充终端 Flow 报表和 Click API 分类；不影响选流、计费或父级共享点击上下文。
+    let isBotFinal = isBot;
+    if (!isBotFinal && selectedFlow?.customBotUaPatterns) {
+      const flowPatterns = parseFlowBotUaPatterns(selectedFlow.customBotUaPatterns);
+      if (flowPatterns.length > 0 && matchesFlowBotUa(ua, flowPatterns)) isBotFinal = true;
+    }
+    // #347 stream 层数据面：AE d5 只对本批批判定覆盖到的 (entry campaign, flow) 组合给出判定值；
+    // 转发链上非 entry campaign 的 flow 未在本次 RPC 判定 → 记 0（不伪造「判新」）。
+    const streamUniqueFor = (campaignId: string, flowId: string | null | undefined): number =>
+      campaignId === entryPayload.campaignId && flowId && streamPerFlow[flowId] !== undefined
+        ? streamPerFlow[flowId]
+          ? 1
+          : 0
+        : 0;
+    // 选中 flow 的 stream 首见写回：waitUntil 异步（设计 §3 方案 A 的延迟预算——响应热路径 0 新增跳；
+    // 仅对判新的 flow 落 v3 键，repeat/未判定的不写）。无 executionCtx（单测 app.request）时落地为
+    // 自吞 promise，语义与 541-547 行 fetchFlowClickCounts 的容错一致。
+    if (uniqueStub && !shortCircuitedByCookie && typeof uniqueStub.markFlowSeen === "function") {
+      const markFlowSeen = uniqueStub.markFlowSeen.bind(uniqueStub);
+      for (const entered of [
+        ...parents.map((parent) => ({
+          campaignId: parent.payload.campaignId,
+          flowId: parent.selectedFlow?.flowId,
+        })),
+        { campaignId: payload.campaignId, flowId: selectedFlow?.flowId },
+      ]) {
+        if (entered.campaignId !== entryPayload.campaignId || !entered.flowId || streamPerFlow[entered.flowId] !== true)
+          continue;
+        const task = markFlowSeen(entered.flowId, ip, ua, { ttlMs }).catch(() => {
+          /* 写回失败不阻断响应：下次点击按判新重判（与 DO 异常时旧行为一致）。 */
+        });
+        try {
+          c.executionCtx.waitUntil(task);
+        } catch {
+          /* 无执行上下文的测试环境：promise 已自吞错误。 */
+        }
       }
     }
-  }
-  let observedParents: readonly Selection[] = [];
-  const captureContext = async (
-    terminalAllowed = true,
-    privacyAllowed = runtime.privacy.allowCollectingData,
-    parentCampaignIds: readonly string[] = parents
-      .filter((parent) => parent.selectedFlow?.collectClicks !== false)
-      .map((parent) => parent.payload.campaignId),
-  ) => {
-    if (!env.CLICK_CONTEXT_DO || !privacyAllowed || !runtime.privacySnapshotConfirmed || !uniqueStub) return;
-    const target = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
-    const capturesTerminal =
-      terminalAllowed &&
-      selectedFlow?.collectClicks !== false &&
-      !(target.mode === "action" && ["show_404", "do_nothing"].includes(target.actionType));
-    const campaignIds = [...parentCampaignIds, ...(capturesTerminal ? [payload.campaignId] : [])];
-    if (campaignIds.length) {
-      let status = "unavailable";
+    let observedParents: readonly Selection[] = [];
+    const captureContext = async (
+      terminalAllowed = true,
+      privacyAllowed = runtime.privacy.allowCollectingData,
+      parentCampaignIds: readonly string[] = parents
+        .filter((parent) => parent.selectedFlow?.collectClicks !== false)
+        .map((parent) => parent.payload.campaignId),
+    ) => {
+      if (!env.CLICK_CONTEXT_DO || !privacyAllowed || !runtime.privacySnapshotConfirmed || !uniqueStub) return;
+      const target = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
+      const capturesTerminal =
+        terminalAllowed &&
+        selectedFlow?.collectClicks !== false &&
+        !(target.mode === "action" && ["show_404", "do_nothing"].includes(target.actionType));
+      const campaignIds = [...parentCampaignIds, ...(capturesTerminal ? [payload.campaignId] : [])];
+      if (campaignIds.length) {
+        let status = "unavailable";
+        try {
+          const observation = await buildClickContext({
+            clickId,
+            campaignIds,
+            capturedAt: new Date().toISOString(),
+            network: collection.requestContext,
+            client: collection.context,
+            subIds: collection.subIds,
+            dimensions: {
+              country: dims.country,
+              device: isBot ? "bot" : dims.device,
+              os: dims.os,
+              browser: dims.browser,
+              referrer: dims.referrer,
+              isBot,
+            },
+            rawCf: input.cf,
+          });
+          status = (await timed(timingOn, c, "click-context", () => captureClickContext(env, observation))).status;
+        } catch {
+          /* Invalid/oversize context never breaks the existing click response. */
+        }
+        collection = { ...collection, context: { ...collection.context, clickContextStatus: status } };
+        if (status !== "captured") console.warn({ event: "click-context-capture", status });
+      }
+    };
+    const loadCurrentParentCampaignIds = async (): Promise<readonly string[] | null> => {
       try {
-        const observation = await buildClickContext({
+        let campaignIds: readonly string[] = [];
+        // Only emitted parents may retain raw context; current primary authority can remove, never add, scopes.
+        for (const parent of observedParents) {
+          const controls = await sideEffectControlsFor(parent.payload.campaignId);
+          // #622：partial（查询不完整）→ 保守回退，不能把已知子集当精准成功——不捕获该 parent 的原始上下文。
+          if (controls.status === "partial") return null;
+          // #622：empty（无 collecting flow）→ 该 parent 无副作用作用域可保留，无动作，直接跳过。
+          if (controls.status === "empty") continue;
+          if (!controls.privacy) return null;
+          if (parent.selectedFlow && controls.collectingFlowIds.includes(parent.selectedFlow.flowId))
+            campaignIds = [...campaignIds, parent.payload.campaignId];
+        }
+        return campaignIds;
+      } catch {
+        return null;
+      }
+    };
+    const captureFailedDeliveryParents = async () => {
+      if (
+        selectedFlow?.flowDeliveryVersion !== 2 ||
+        !env.CLICK_CONTEXT_DO ||
+        !runtime.privacySnapshotConfirmed ||
+        !uniqueStub ||
+        !observedParents.length
+      )
+        return;
+      const campaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
+      if (campaignIds) await timed(timingOn, c, "capture-context", () => captureContext(false, true, campaignIds));
+    };
+    // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
+    // A1：click-context DO 写入改为 waitUntil 后台执行，不再 await 在 302 主路径上（消 ~150ms 冷分片等待）。
+    // 语义取舍：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（仍异步落 DO、可查）；见 #perf 记录。
+    if (selectedFlow?.flowDeliveryVersion !== 2) defer(captureContext().catch(() => {}));
+    const entryCost = parents.length ? 0 : clickCost;
+    // #347 Phase 2 + P1：有同步消费者（Click API / simulate 的 onDecision）时 await 兑现 globalUnique；
+    // 普通 302 跳转（!options.onDecision）不再阻塞等待跨区 GLOBAL_UNIQUE_DO（省 24ms–271ms），改由 waitUntil 后台写 DO，
+    // 本击 AE d6 按本地 unique 乐观落位（新访客写入 DO 后，后续点击及全球判重均保持一致）。
+    if (options.onDecision) {
+      await resolveGlobalUnique();
+    } else if (unique && !shortCircuitedByCookie && env.GLOBAL_UNIQUE_DO) {
+      globalUnique = true;
+      defer(globalUniquePromise.catch(() => null));
+    }
+    const globalUniqueBit = globalUnique === true ? 1 : 0;
+    const appendUniquenessCookie = async () => {
+      if (
+        options.dryRun ||
+        !runtime.privacy.allowCollectingData ||
+        entryDeliveryControls?.privacy === false ||
+        shortCircuitedByCookie ||
+        !env.CLICK_TOKEN_SECRET
+      ) {
+        return;
+      }
+      const nextState = mergeUniquenessState(
+        cookieState,
+        entryPayload.campaignId,
+        selectedFlow?.flowId,
+        Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
+      );
+      const cookieHeader = await signUniquenessCookieHeader(nextState, env.CLICK_TOKEN_SECRET);
+      if (cookieHeader) c.header("Set-Cookie", cookieHeader, { append: true });
+    };
+    // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
+    const reportDecision = (
+      value: Omit<
+        ClickDecisionInfo,
+        "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
+      >,
+    ) => {
+      const collecting = runtime.privacy.allowCollectingData;
+      // dryRun 未执行判重（不占 DO）；unique 相关字段一律 null，不伪造“判新”。
+      const evaluated = collecting && !options.dryRun;
+      // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
+      // flow 未判定 → null（不伪造）。privacy 关闭 → 整层 null。
+      const streamUniqueness: boolean | null =
+        evaluated && value.campaignId === entryPayload.campaignId && !!value.flowId
+          ? (streamPerFlow[value.flowId] ?? null)
+          : null;
+      options.onDecision?.({
+        ...value,
+        clickId,
+        unique: evaluated ? unique : null,
+        streamUnique: streamUniqueness,
+        globalUnique: evaluated ? globalUnique : null,
+        isBot: isBotFinal,
+        cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
+      });
+    };
+    if (uniqueStub)
+      for (const [index, parent] of parents.entries()) {
+        if (parent.selectedFlow?.collectClicks === false) continue;
+        writeClick({
+          ...collection,
+          campaignId: parent.payload.campaignId,
           clickId,
-          campaignIds,
-          capturedAt: new Date().toISOString(),
-          network: collection.requestContext,
-          client: collection.context,
-          subIds: collection.subIds,
-          dimensions: {
+          offerId: "",
+          landingId: "",
+          flowId: parent.selectedFlow?.flowId ?? "",
+          sourceId,
+          subId,
+          country: dims.country,
+          device: isBot ? "bot" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+          isBot: isBot ? "1" : "0",
+          referrer: dims.referrer,
+          ts: new Date().toISOString(),
+          isUnique: unique ? 1 : 0,
+          streamUnique: streamUniqueFor(parent.payload.campaignId, parent.selectedFlow?.flowId),
+          globalUnique: globalUniqueBit,
+          cost: index === 0 ? clickCost : 0,
+          revenue: 0,
+        });
+        observedParents = [...observedParents, parent];
+      }
+
+    if (selectedFlow && (selectedFlow.flowDeliveryVersion === 2 || selectedFlow.landingOfferMode === "independent")) {
+      try {
+        let version: Awaited<ReturnType<typeof loadFlowRuntimeVersion | typeof loadFlowDeliveryVersion>>;
+        try {
+          version =
+            selectedFlow.flowDeliveryVersion === 2
+              ? await timed(timingOn, c, "flow-version", () =>
+                  loadFlowDeliveryVersion(
+                    hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
+                    selectedFlow.flowId,
+                    selectedFlow.flowVersionId!,
+                  ),
+                )
+              : await timed(timingOn, c, "flow-version", () =>
+                  loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!),
+                );
+        } catch {
+          await captureFailedDeliveryParents();
+          return c.json({ ok: false, status: 503 }, 503);
+        }
+        if (!version || version.campaignId !== payload.campaignId) {
+          await captureFailedDeliveryParents();
+          return c.json({ ok: false, status: 404 }, 404);
+        }
+        const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
+        const browser =
+          campaignCfg?.bindingGeneration &&
+          runtime.main.trackingCookies &&
+          selectedFlow.collectClicks !== false &&
+          uniqueStub &&
+          (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+            ? await identity()
+            : null;
+        const targetBinding =
+          browser && campaignCfg?.bindingGeneration
+            ? independentVisitorBinding(
+                env.UNIQUE_DO.get(
+                  env.UNIQUE_DO.idFromName(
+                    visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+                  ),
+                ) as unknown as VisitorBundleStub,
+                {
+                  visitorKey: browser.visitorKey,
+                  generation: campaignCfg.bindingGeneration,
+                  flowId: selectedFlow.flowId,
+                  policy: campaignCfg.bindVisitors,
+                  ttlSeconds: campaignCfg.cookiesTtl,
+                  privacy: runtime.privacy.allowCollectingData,
+                  trackingCookies: runtime.main.trackingCookies,
+                },
+              )
+            : undefined;
+        const dimensions: IndependentDimensions = {
+          country: dims.country,
+          device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+        };
+        const deliveryInput = {
+          root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
+          audience: requestUrl.origin,
+          macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
+          privacy: runtime.privacy.allowCollectingData,
+          collectClicks: selectedFlow.collectClicks !== false,
+          dimensions,
+          // #530 ordinal11：dry-run 不读取 capture generation（本地 authority 探针也算读取，须为 0）。
+          captureGeneration: options.dryRun
+            ? null
+            : ((
+                await readTrustedCapture(env, {
+                  campaignId: version.campaignId,
+                  flowId: version.flowId,
+                  schemaRevision: version.schemaRevision,
+                })
+              )?.generation ?? null),
+          binding: targetBinding,
+          defer,
+          // #530 ordinal11：V1/V2 独立交付上下文携带 dryRun，守卫 DO 归因与 progression 观察。
+          dryRun: options.dryRun ?? false,
+        };
+        const prepared:
+          { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
+          version.v === 2
+            ? {
+                kind: "v2",
+                result: await timed(timingOn, c, "delivery-prepare", () =>
+                  prepareDeliveryEntry(env, { ...deliveryInput, version }),
+                ),
+              }
+            : {
+                kind: "legacy",
+                result: await timed(timingOn, c, "delivery-prepare", () =>
+                  prepareIndependentEntry(env, { ...deliveryInput, version }),
+                ),
+              };
+        mark("delivery-ready");
+        const result = prepared.result;
+        if (!result.ok) {
+          await captureFailedDeliveryParents();
+          const status = result.reason === "storage_unavailable" ? 503 : 404;
+          // Preserve the empty terminal delivery failure used by paired Offer responses and Click API.
+          if (version.v === 2 && status === 404) return c.body(null, 404);
+          return c.json({ ok: false, status }, status);
+        }
+        const finalControls = prepared.kind === "v2" && prepared.result.ok ? prepared.result.deliveryControls : null;
+        const finalObserve = prepared.kind !== "v2" || finalControls?.observe === true;
+        const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
+        if (prepared.kind === "v2") {
+          const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
+          // v2 需在交付控制终态后同步完成 parent 原始 context 的再授权捕获（语义要求），不 defer（A1 仅主路径）。
+          if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
+        }
+        // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+        const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
+        if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
+          writeClick({
+            ...collection,
+            context: {
+              ...collection.context,
+              outboundAction: result.landingId ? "landing" : "redirect",
+              ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
+            },
+            campaignId: payload.campaignId,
+            clickId,
+            offerId: result.actualOfferId,
+            flowId: selectedFlow.flowId,
+            landingId: result.landingId,
+            sourceId,
+            subId,
             country: dims.country,
-            device: isBot ? "bot" : dims.device,
+            device: isBotFinal ? "bot" : dims.device,
             os: dims.os,
             browser: dims.browser,
+            isBot: isBotFinal ? "1" : "0",
             referrer: dims.referrer,
-            isBot,
-          },
-          rawCf: input.cf,
+            ts: new Date().toISOString(),
+            isUnique: unique ? 1 : 0,
+            streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
+            globalUnique: globalUniqueBit,
+            // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
+            bridgeTimeMs: workerMsV2,
+            httpStatus: result.response.status,
+            cost: entryCost,
+            revenue: 0,
+          });
+        }
+        if (browser && targetBinding && finalCookies)
+          c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+        if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
+          c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+        c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
+        reportDecision({
+          campaignId: payload.campaignId,
+          flowId: selectedFlow.flowId,
+          landingId: result.landingId,
+          offerId: result.actualOfferId,
+          token: result.entryToken,
+          type: result.landingId ? "landing" : "redirect",
+          url: result.url,
         });
-        status = (await timed(timingOn, c, "click-context", () => captureClickContext(env, observation))).status;
-      } catch {
-        /* Invalid/oversize context never breaks the existing click response. */
-      }
-      collection = { ...collection, context: { ...collection.context, clickContextStatus: status } };
-      if (status !== "captured") console.warn({ event: "click-context-capture", status });
-    }
-  };
-  const loadCurrentParentCampaignIds = async (): Promise<readonly string[] | null> => {
-    try {
-      let campaignIds: readonly string[] = [];
-      // Only emitted parents may retain raw context; current primary authority can remove, never add, scopes.
-      for (const parent of observedParents) {
-        const controls = await sideEffectControlsFor(parent.payload.campaignId);
-        // #622：partial（查询不完整）→ 保守回退，不能把已知子集当精准成功——不捕获该 parent 的原始上下文。
-        if (controls.status === "partial") return null;
-        // #622：empty（无 collecting flow）→ 该 parent 无副作用作用域可保留，无动作，直接跳过。
-        if (controls.status === "empty") continue;
-        if (!controls.privacy) return null;
-        if (parent.selectedFlow && controls.collectingFlowIds.includes(parent.selectedFlow.flowId))
-          campaignIds = [...campaignIds, parent.payload.campaignId];
-      }
-      return campaignIds;
-    } catch {
-      return null;
-    }
-  };
-  const captureFailedDeliveryParents = async () => {
-    if (
-      selectedFlow?.flowDeliveryVersion !== 2 ||
-      !env.CLICK_CONTEXT_DO ||
-      !runtime.privacySnapshotConfirmed ||
-      !uniqueStub ||
-      !observedParents.length
-    )
-      return;
-    const campaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
-    if (campaignIds) await timed(timingOn, c, "capture-context", () => captureContext(false, true, campaignIds));
-  };
-  // Legacy routes keep their original capture point; v2 waits for the runtime's final primary authorization.
-  // A1：click-context DO 写入改为 waitUntil 后台执行，不再 await 在 302 主路径上（消 ~150ms 冷分片等待）。
-  // 语义取舍：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（仍异步落 DO、可查）；见 #perf 记录。
-  if (selectedFlow?.flowDeliveryVersion !== 2) defer(captureContext().catch(() => {}));
-  const entryCost = parents.length ? 0 : clickCost;
-  // #347 Phase 2 + P1：有同步消费者（Click API / simulate 的 onDecision）时 await 兑现 globalUnique；
-  // 普通 302 跳转（!options.onDecision）不再阻塞等待跨区 GLOBAL_UNIQUE_DO（省 24ms–271ms），改由 waitUntil 后台写 DO，
-  // 本击 AE d6 按本地 unique 乐观落位（新访客写入 DO 后，后续点击及全球判重均保持一致）。
-  if (options.onDecision) {
-    await resolveGlobalUnique();
-  } else if (unique && !shortCircuitedByCookie && env.GLOBAL_UNIQUE_DO) {
-    globalUnique = true;
-    defer(globalUniquePromise.catch(() => null));
-  }
-  const globalUniqueBit = globalUnique === true ? 1 : 0;
-  const appendUniquenessCookie = async () => {
-    if (
-      options.dryRun ||
-      !runtime.privacy.allowCollectingData ||
-      entryDeliveryControls?.privacy === false ||
-      shortCircuitedByCookie ||
-      !env.CLICK_TOKEN_SECRET
-    ) {
-      return;
-    }
-    const nextState = mergeUniquenessState(
-      cookieState,
-      entryPayload.campaignId,
-      selectedFlow?.flowId,
-      Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
-    );
-    const cookieHeader = await signUniquenessCookieHeader(nextState, env.CLICK_TOKEN_SECRET);
-    if (cookieHeader) c.header("Set-Cookie", cookieHeader, { append: true });
-  };
-  // Parent/child observations share one root; only the original entry carries cost and uniqueness is never rerun.
-  const reportDecision = (
-    value: Omit<
-      ClickDecisionInfo,
-      "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
-    >,
-  ) => {
-    const collecting = runtime.privacy.allowCollectingData;
-    // dryRun 未执行判重（不占 DO）；unique 相关字段一律 null，不伪造“判新”。
-    const evaluated = collecting && !options.dryRun;
-    // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
-    // flow 未判定 → null（不伪造）。privacy 关闭 → 整层 null。
-    const streamUniqueness: boolean | null =
-      evaluated && value.campaignId === entryPayload.campaignId && !!value.flowId
-        ? (streamPerFlow[value.flowId] ?? null)
-        : null;
-    options.onDecision?.({
-      ...value,
-      clickId,
-      unique: evaluated ? unique : null,
-      streamUnique: streamUniqueness,
-      globalUnique: evaluated ? globalUnique : null,
-      isBot: isBotFinal,
-      cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
-    });
-  };
-  if (uniqueStub)
-    for (const [index, parent] of parents.entries()) {
-      if (parent.selectedFlow?.collectClicks === false) continue;
-      writeClick({
-        ...collection,
-        campaignId: parent.payload.campaignId,
-        clickId,
-        offerId: "",
-        landingId: "",
-        flowId: parent.selectedFlow?.flowId ?? "",
-        sourceId,
-        subId,
-        country: dims.country,
-        device: isBot ? "bot" : dims.device,
-        os: dims.os,
-        browser: dims.browser,
-        isBot: isBot ? "1" : "0",
-        referrer: dims.referrer,
-        ts: new Date().toISOString(),
-        isUnique: unique ? 1 : 0,
-        streamUnique: streamUniqueFor(parent.payload.campaignId, parent.selectedFlow?.flowId),
-        globalUnique: globalUniqueBit,
-        cost: index === 0 ? clickCost : 0,
-        revenue: 0,
-      });
-      observedParents = [...observedParents, parent];
-    }
-
-  if (selectedFlow && (selectedFlow.flowDeliveryVersion === 2 || selectedFlow.landingOfferMode === "independent")) {
-    try {
-      let version: Awaited<ReturnType<typeof loadFlowRuntimeVersion | typeof loadFlowDeliveryVersion>>;
-      try {
-        version =
-          selectedFlow.flowDeliveryVersion === 2
-            ? await timed(timingOn, c, "flow-version", () =>
-                loadFlowDeliveryVersion(
-                  hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
-                  selectedFlow.flowId,
-                  selectedFlow.flowVersionId!,
-                ),
-              )
-            : await timed(timingOn, c, "flow-version", () =>
-                loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!),
-              );
+        terminalDelivered = true;
+        return c.newResponse(result.response.body, result.response);
       } catch {
         await captureFailedDeliveryParents();
-        await releaseTerminalReservation();
-        return c.json({ ok: false, status: 503 }, 503);
-      }
-      if (!version || version.campaignId !== payload.campaignId) {
-        await captureFailedDeliveryParents();
-        await releaseTerminalReservation();
         return c.json({ ok: false, status: 404 }, 404);
       }
-      const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
-      const browser =
-        campaignCfg?.bindingGeneration &&
-        runtime.main.trackingCookies &&
-        selectedFlow.collectClicks !== false &&
-        uniqueStub &&
-        (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
-          ? await identity()
-          : null;
-      const targetBinding =
-        browser && campaignCfg?.bindingGeneration
-          ? independentVisitorBinding(
-              env.UNIQUE_DO.get(
-                env.UNIQUE_DO.idFromName(
-                  visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
-                ),
-              ) as unknown as VisitorBundleStub,
-              {
-                visitorKey: browser.visitorKey,
-                generation: campaignCfg.bindingGeneration,
-                flowId: selectedFlow.flowId,
-                policy: campaignCfg.bindVisitors,
-                ttlSeconds: campaignCfg.cookiesTtl,
-                privacy: runtime.privacy.allowCollectingData,
-                trackingCookies: runtime.main.trackingCookies,
-              },
-            )
-          : undefined;
-      const dimensions: IndependentDimensions = {
-        country: dims.country,
-        device: isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device,
-        os: dims.os,
-        browser: dims.browser,
-      };
-      const deliveryInput = {
-        root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
-        audience: requestUrl.origin,
-        macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
-        privacy: runtime.privacy.allowCollectingData,
-        collectClicks: selectedFlow.collectClicks !== false,
-        dimensions,
-        // #530 ordinal11：dry-run 不读取 capture generation（本地 authority 探针也算读取，须为 0）。
-        captureGeneration: options.dryRun
-          ? null
-          : ((
-              await readTrustedCapture(env, {
-                campaignId: version.campaignId,
-                flowId: version.flowId,
-                schemaRevision: version.schemaRevision,
-              })
-            )?.generation ?? null),
-        binding: targetBinding,
+    }
+
+    // Paired rows resolve configured fallbacks before eligibility; an empty filtered set stays unavailable.
+    const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
+    let rowOfferId: string | null = null;
+    let rowLandingId: string | null = null;
+    let eligibleRows: ReturnType<typeof pairedRows> | undefined;
+    if (selectedFlow && schemaTarget.mode === "landings") {
+      const originalRows = pairedRows(selectedFlow, payload.offerId);
+      const cachedElig = liveConfigsByCampaign.get(payload.campaignId)?.pairedEligibility;
+      const canFilterInMemory =
+        !!cachedElig &&
+        originalRows.every(
+          (row) =>
+            (!row.landingId || cachedElig.checkedLandingIds.includes(row.landingId)) &&
+            (!row.offerId || cachedElig.checkedOfferIds.includes(row.offerId)),
+        );
+      if (canFilterInMemory && cachedElig) {
+        const activeLandings = new Set(cachedElig.activeLandingIds);
+        const activeOffers = new Set(cachedElig.activeOfferIds);
+        eligibleRows = originalRows.filter(
+          (row) => (!row.landingId || activeLandings.has(row.landingId)) && activeOffers.has(row.offerId),
+        );
+      } else {
+        try {
+          eligibleRows = env.DB
+            ? await timed(timingOn, c, "d1-paired-eligibility", () => loadEligiblePairedRows(env.DB, originalRows))
+            : originalRows;
+        } catch {
+          return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
+        }
+      }
+      if (!eligibleRows.length) {
+        return c.json({ ok: false, status: 404 }, 404);
+      }
+      const picked = pickPairedRow(eligibleRows, hash32(`${clickId}:row`));
+      rowOfferId = picked.offerId;
+      rowLandingId = picked.landingId;
+    }
+
+    // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
+    if (
+      selectedFlow &&
+      eligibleRows &&
+      campaignCfg?.bindingGeneration &&
+      runtime.main.trackingCookies &&
+      uniqueStub &&
+      (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
+    ) {
+      try {
+        const browser = await identity();
+        const pair = await pairedVisitorBinding(
+          env.UNIQUE_DO.get(
+            env.UNIQUE_DO.idFromName(
+              visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+            ),
+          ) as unknown as VisitorBundleStub,
+          {
+            visitorKey: browser.visitorKey,
+            generation: campaignCfg.bindingGeneration,
+            flowId: selectedFlow.flowId,
+            policy: campaignCfg.bindVisitors,
+            ttlSeconds: campaignCfg.cookiesTtl,
+            privacy: runtime.privacy.allowCollectingData,
+            trackingCookies: runtime.main.trackingCookies,
+          },
+          selectedFlow,
+          payload.offerId,
+          hash32(`${clickId}:row`),
+          eligibleRows,
+        );
+        rowLandingId = pair.landingId;
+        rowOfferId = pair.offerId;
+        c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+      } catch {
+        return c.json({ ok: false, status: 404 }, 404);
+      }
+    }
+
+    // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
+    //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
+    //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
+    if (selectedFlow && schemaTarget.mode === "direct") {
+      const tsDirect = new Date().toISOString();
+      // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
+      const directToken = await ct3.sign(
+        { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
+        env.CLICK_TOKEN_SECRET,
+      );
+      // 出站 subid 只承载短点击引用；directToken 仍用于 reportDecision / Click API 输出。
+      const outboundSubId = await emitOutboundSubId(
+        env,
+        { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
+        directToken,
         defer,
-        // #530 ordinal11：V1/V2 独立交付上下文携带 dryRun，守卫 DO 归因与 progression 观察。
-        dryRun: options.dryRun ?? false,
-      };
-      const prepared:
-        { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult } =
-        version.v === 2
-          ? {
-              kind: "v2",
-              result: await timed(timingOn, c, "delivery-prepare", () =>
-                prepareDeliveryEntry(env, { ...deliveryInput, version }),
-              ),
-            }
-          : {
-              kind: "legacy",
-              result: await timed(timingOn, c, "delivery-prepare", () =>
-                prepareIndependentEntry(env, { ...deliveryInput, version }),
-              ),
-            };
-      mark("delivery-ready");
-      const result = prepared.result;
-      if (!result.ok) {
-        await captureFailedDeliveryParents();
-        await releaseTerminalReservation();
-        const status = result.reason === "storage_unavailable" ? 503 : 404;
-        // Preserve the empty terminal delivery failure used by paired Offer responses and Click API.
-        if (version.v === 2 && status === 404) return c.body(null, 404);
-        return c.json({ ok: false, status }, status);
-      }
-      const finalControls = prepared.kind === "v2" && prepared.result.ok ? prepared.result.deliveryControls : null;
-      const finalObserve = prepared.kind !== "v2" || finalControls?.observe === true;
-      const finalCookies = prepared.kind !== "v2" || finalControls?.cookies === true;
-      if (prepared.kind === "v2") {
-        const parentCampaignIds = await timed(timingOn, c, "parent-campaigns", () => loadCurrentParentCampaignIds());
-        // v2 需在交付控制终态后同步完成 parent 原始 context 的再授权捕获（语义要求），不 defer（A1 仅主路径）。
-        if (parentCampaignIds) await captureContext(finalObserve, finalControls?.privacy === true, parentCampaignIds);
-      }
+        options.dryRun,
+      );
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
-      const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
-      if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
+      const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
+      const outboundParams = campaignOutboundParams(
+        campaignCfg,
+        requestUrl,
+        runtime,
+        outboundSubId,
+        header("referer"),
+        sourceId,
+        subId,
+        keyword,
+        clickCost,
+        normalizedInput,
+      );
+      const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
+      if (uniqueStub && selectedFlow.collectClicks !== false) {
         writeClick({
           ...collection,
           context: {
             ...collection.context,
-            outboundAction: result.landingId ? "landing" : "redirect",
-            ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
+            outboundAction: "direct_redirect",
+            offerUrl: schemaTarget.directUrl.slice(0, 512),
+            destinationUrl: targetUrl.slice(0, 512),
           },
           campaignId: payload.campaignId,
           clickId,
-          offerId: result.actualOfferId,
+          offerId: "",
           flowId: selectedFlow.flowId,
-          landingId: result.landingId,
+          landingId: "",
           sourceId,
           subId,
           country: dims.country,
@@ -1799,222 +1963,127 @@ export async function executeClick(
           browser: dims.browser,
           isBot: isBotFinal ? "1" : "0",
           referrer: dims.referrer,
-          ts: new Date().toISOString(),
+          ts: tsDirect,
           isUnique: unique ? 1 : 0,
           streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
           globalUnique: globalUniqueBit,
-          // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
-          bridgeTimeMs: workerMsV2,
-          httpStatus: result.response.status,
           cost: entryCost,
           revenue: 0,
+          // #perf d7 口径统一：direct-url 也是真实用户响应，同样记「生成响应前的 worker 耗时」。
+          // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
+          bridgeTimeMs: workerMsDirect,
+          httpStatus: 302,
         });
       }
-      if (browser && targetBinding && finalCookies)
-        c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
-      if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
-        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-      c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
+      await appendUniquenessCookie();
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
         flowId: selectedFlow.flowId,
-        landingId: result.landingId,
-        offerId: result.actualOfferId,
-        token: result.entryToken,
-        type: result.landingId ? "landing" : "redirect",
-        url: result.url,
-      });
-      return c.newResponse(result.response.body, result.response);
-    } catch {
-      await captureFailedDeliveryParents();
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 404 }, 404);
-    }
-  }
-
-  // Paired rows resolve configured fallbacks before eligibility; an empty filtered set stays unavailable.
-  const schemaTarget = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
-  let rowOfferId: string | null = null;
-  let rowLandingId: string | null = null;
-  let eligibleRows: ReturnType<typeof pairedRows> | undefined;
-  if (selectedFlow && schemaTarget.mode === "landings") {
-    const originalRows = pairedRows(selectedFlow, payload.offerId);
-    const cachedElig = liveConfigsByCampaign.get(payload.campaignId)?.pairedEligibility;
-    const canFilterInMemory =
-      !!cachedElig &&
-      originalRows.every(
-        (row) =>
-          (!row.landingId || cachedElig.checkedLandingIds.includes(row.landingId)) &&
-          (!row.offerId || cachedElig.checkedOfferIds.includes(row.offerId)),
-      );
-    if (canFilterInMemory && cachedElig) {
-      const activeLandings = new Set(cachedElig.activeLandingIds);
-      const activeOffers = new Set(cachedElig.activeOfferIds);
-      eligibleRows = originalRows.filter(
-        (row) => (!row.landingId || activeLandings.has(row.landingId)) && activeOffers.has(row.offerId),
-      );
-    } else {
-      try {
-        eligibleRows = env.DB
-          ? await timed(timingOn, c, "d1-paired-eligibility", () => loadEligiblePairedRows(env.DB, originalRows))
-          : originalRows;
-      } catch {
-        await releaseTerminalReservation();
-        return c.json({ ok: false, status: 503, error: "Live paired target storage unavailable" }, 503);
-      }
-    }
-    if (!eligibleRows.length) {
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 404 }, 404);
-    }
-    const picked = pickPairedRow(eligibleRows, hash32(`${clickId}:row`));
-    rowOfferId = picked.offerId;
-    rowLandingId = picked.landingId;
-  }
-
-  // Paired affinity selects a complete legal row atomically; capacity fallback is resolved afterwards.
-  if (
-    selectedFlow &&
-    eligibleRows &&
-    campaignCfg?.bindingGeneration &&
-    runtime.main.trackingCookies &&
-    uniqueStub &&
-    (campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo")
-  ) {
-    try {
-      const browser = await identity();
-      const pair = await pairedVisitorBinding(
-        env.UNIQUE_DO.get(
-          env.UNIQUE_DO.idFromName(
-            visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
-          ),
-        ) as unknown as VisitorBundleStub,
-        {
-          visitorKey: browser.visitorKey,
-          generation: campaignCfg.bindingGeneration,
-          flowId: selectedFlow.flowId,
-          policy: campaignCfg.bindVisitors,
-          ttlSeconds: campaignCfg.cookiesTtl,
-          privacy: runtime.privacy.allowCollectingData,
-          trackingCookies: runtime.main.trackingCookies,
-        },
-        selectedFlow,
-        payload.offerId,
-        hash32(`${clickId}:row`),
-        eligibleRows,
-      );
-      rowLandingId = pair.landingId;
-      rowOfferId = pair.offerId;
-      c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
-    } catch {
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 404 }, 404);
-    }
-  }
-
-  // 2.1.2 #104-S2：Direct URL schema（Keitaro「Direct Redirect」）——direct_url 完全取代 offer 决策，
-  //  不走 offer/LP（与 rows 互斥，写入层已拦）。点击侧防御性校验：仅 https 且非本域（防把流量弹回
-  //  自身造成回环）；不合规 → 回退下方 offer 链（不让点击落空）。AE 沿用 #107 collectClicks 判定。
-  if (selectedFlow && schemaTarget.mode === "direct") {
-    const tsDirect = new Date().toISOString();
-    // Direct URL 无 offer/landing 维度：token 与 AE 记空串（归因记 flow 级）。
-    const directToken = await ct3.sign(
-      { ...payload, clickId, offerId: "", flowId: selectedFlow.flowId, landingId: "", issuedAt: tsDirect },
-      env.CLICK_TOKEN_SECRET,
-    );
-    // 出站 subid 只承载短点击引用；directToken 仍用于 reportDecision / Click API 输出。
-    const outboundSubId = await emitOutboundSubId(
-      env,
-      { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
-      directToken,
-      defer,
-      options.dryRun,
-    );
-    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
-    const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
-    const outboundParams = campaignOutboundParams(
-      campaignCfg,
-      requestUrl,
-      runtime,
-      outboundSubId,
-      header("referer"),
-      sourceId,
-      subId,
-      keyword,
-      clickCost,
-      normalizedInput,
-    );
-    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
-    if (uniqueStub && selectedFlow.collectClicks !== false) {
-      writeClick({
-        ...collection,
-        context: {
-          ...collection.context,
-          outboundAction: "direct_redirect",
-          offerUrl: schemaTarget.directUrl.slice(0, 512),
-          destinationUrl: targetUrl.slice(0, 512),
-        },
-        campaignId: payload.campaignId,
-        clickId,
-        offerId: "",
-        flowId: selectedFlow.flowId,
         landingId: "",
-        sourceId,
-        subId,
-        country: dims.country,
-        device: isBotFinal ? "bot" : dims.device,
-        os: dims.os,
-        browser: dims.browser,
-        isBot: isBotFinal ? "1" : "0",
-        referrer: dims.referrer,
-        ts: tsDirect,
-        isUnique: unique ? 1 : 0,
-        streamUnique: streamUniqueFor(payload.campaignId, selectedFlow.flowId),
-        globalUnique: globalUniqueBit,
-        cost: entryCost,
-        revenue: 0,
-        // #perf d7 口径统一：direct-url 也是真实用户响应，同样记「生成响应前的 worker 耗时」。
-        // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
-        bridgeTimeMs: workerMsDirect,
-        httpStatus: 302,
+        offerId: "",
+        token: directToken,
+        type: "redirect",
+        url: targetUrl,
       });
+      mark("pre-redirect");
+      terminalDelivered = true;
+      return c.redirect(targetUrl, 302);
     }
-    await appendUniquenessCookie();
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
-    reportDecision({
-      campaignId: payload.campaignId,
-      flowId: selectedFlow.flowId,
-      landingId: "",
-      offerId: "",
-      token: directToken,
-      type: "redirect",
-      url: targetUrl,
-    });
-    mark("pre-redirect");
-    return c.redirect(targetUrl, 302);
-  }
 
-  // 2.1.3 #104-S3：Action schema（Keitaro「Action」）——actionType 非空时完全取代 offer 决策。
-  //  show_text/show_html → 写 AE（沿 #107 collectClicks）+ 200 返回 payload；
-  //  show_404 → 404（不写 AE）；do_nothing → 200 空体（不写 AE）。优先级在 directUrl 之后
-  //  （旧配置保留 direct → action → offer 优先级；新写入三类互斥）。
-  //  防御：快照可能来自旧数据/直写 KV（未经 toFlowConfig 归一）——界外 actionType 视为无 action，
-  //  回退 offer 链（不让点击落空；与 toFlowConfig 收敛口径一致，双保险）。
-  const actionType = schemaTarget.mode === "action" ? schemaTarget.actionType : null;
-  // actionType 非空蕴含 selectedFlow 存在（上面条件式全部以 selectedFlow?. 起头）；
-  // 显式再取一次供 TS 收窄（避免闭包内 selectedFlow 被判 possibly undefined）。
-  const actionFlow = actionType ? selectedFlow : null;
-  if (actionType && actionFlow) {
-    if (actionType === "show_404") {
-      recordClickSystemLog({
-        category: "click_404",
-        action: "show_404",
-        status: 404,
-        error: "Flow action: show_404",
-        campaignId: payload.campaignId,
-        flowId: actionFlow.flowId,
-      });
+    // 2.1.3 #104-S3：Action schema（Keitaro「Action」）——actionType 非空时完全取代 offer 决策。
+    //  show_text/show_html → 写 AE（沿 #107 collectClicks）+ 200 返回 payload；
+    //  show_404 → 404（不写 AE）；do_nothing → 200 空体（不写 AE）。优先级在 directUrl 之后
+    //  （旧配置保留 direct → action → offer 优先级；新写入三类互斥）。
+    //  防御：快照可能来自旧数据/直写 KV（未经 toFlowConfig 归一）——界外 actionType 视为无 action，
+    //  回退 offer 链（不让点击落空；与 toFlowConfig 收敛口径一致，双保险）。
+    const actionType = schemaTarget.mode === "action" ? schemaTarget.actionType : null;
+    // actionType 非空蕴含 selectedFlow 存在（上面条件式全部以 selectedFlow?. 起头）；
+    // 显式再取一次供 TS 收窄（避免闭包内 selectedFlow 被判 possibly undefined）。
+    const actionFlow = actionType ? selectedFlow : null;
+    if (actionType && actionFlow) {
+      if (actionType === "show_404") {
+        recordClickSystemLog({
+          category: "click_404",
+          action: "show_404",
+          status: 404,
+          error: "Flow action: show_404",
+          campaignId: payload.campaignId,
+          flowId: actionFlow.flowId,
+        });
+        reportDecision({
+          campaignId: payload.campaignId,
+          flowId: actionFlow.flowId,
+          landingId: "",
+          offerId: "",
+          token: null,
+          type: "action",
+        });
+        terminalDelivered = true;
+        return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
+      }
+      if (actionType === "do_nothing") {
+        recordClickSystemLog({
+          category: "click_404",
+          action: "do_nothing",
+          status: 200,
+          error: "Flow action: do_nothing",
+          campaignId: payload.campaignId,
+          flowId: actionFlow.flowId,
+        });
+        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+        c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
+        reportDecision({
+          campaignId: payload.campaignId,
+          flowId: actionFlow.flowId,
+          landingId: "",
+          offerId: "",
+          token: null,
+          type: "do_nothing",
+        });
+        terminalDelivered = true;
+        return c.body(null, 200); // 200 空体，不写 AE、不跳转
+      }
+      // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
+      //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
+      const tsAction = new Date().toISOString();
+      // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
+      const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
+      if (uniqueStub && actionFlow.collectClicks !== false) {
+        writeClick({
+          ...collection,
+          context: {
+            ...collection.context,
+            outboundAction: actionType,
+          },
+          campaignId: payload.campaignId,
+          clickId,
+          offerId: "",
+          flowId: actionFlow.flowId,
+          landingId: "",
+          sourceId,
+          subId,
+          country: dims.country,
+          device: isBotFinal ? "bot" : dims.device,
+          os: dims.os,
+          browser: dims.browser,
+          isBot: isBotFinal ? "1" : "0",
+          referrer: dims.referrer,
+          ts: tsAction,
+          isUnique: unique ? 1 : 0,
+          streamUnique: streamUniqueFor(payload.campaignId, actionFlow.flowId),
+          globalUnique: globalUniqueBit,
+          cost: entryCost,
+          revenue: 0,
+          // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
+          bridgeTimeMs: workerMsAction,
+          httpStatus: 200,
+        });
+      }
+      await appendUniquenessCookie();
+      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
         flowId: actionFlow.flowId,
@@ -2023,46 +2092,214 @@ export async function executeClick(
         token: null,
         type: "action",
       });
-      return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
+      terminalDelivered = true;
+      return actionType === "show_html"
+        ? c.html(actionFlow.actionPayload ?? "", 200)
+        : c.text(actionFlow.actionPayload ?? "", 200);
     }
-    if (actionType === "do_nothing") {
+
+    // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
+    const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
+    let offerId = selectedOfferId;
+    // #perf 容量判定来源（memo|cache|kv|d1|none）：只有 d1 表示本击付了跨区往返。
+    // 用对象持有：赋值发生在回调里，TS 的控制流分析看不见，直接写 let 会被窄化成字面量。
+    const capState: { src: CapacitySource } = { src: "none" };
+    // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
+    // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
+    const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
+    // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
+    const resolvedLandingId =
+      rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
+    // #753 B2：landing HTML 与 offer 容量决策互不依赖——在容量读取之前即并行发起 landing 读取，
+    // 消除旧的「capacity → landing」串行等待。需判重场景的 isUniqueBatch / ipdbTask 已在 config
+    // 读取后立即创建（本段之前），与 selectFlow / capacity / landing 天然并发。
+    const landingTask = timed(timingOn, c, "d1-landing-html", () =>
+      readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
+    ).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    let offer: Pick<
+      OfferRecord,
+      "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
+    > | null;
+    if (env.DB) {
+      try {
+        mark("pre-capacity-offer");
+        // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
+        // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
+        const actual = await resolveCapacityOfferCached(
+          env,
+          selectedOfferId,
+          env.DB,
+          cacheBase,
+          (source) => {
+            capState.src = source;
+          },
+          undefined,
+          defer,
+        );
+        mark("post-capacity-offer");
+        offer = actual;
+        offerId = actual?.offerId ?? "";
+      } catch {
+        return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
+      }
+    } else {
+      offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
+    }
+    if (!offer || !offer.url) {
       recordClickSystemLog({
         category: "click_404",
-        action: "do_nothing",
-        status: 200,
-        error: "Flow action: do_nothing",
+        action: "not_found",
+        status: 404,
+        error: "Offer not found or missing URL",
         campaignId: payload.campaignId,
-        flowId: actionFlow.flowId,
+        flowId: resolvedFlowId,
+        offerId,
       });
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-      c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
-      reportDecision({
-        campaignId: payload.campaignId,
-        flowId: actionFlow.flowId,
-        landingId: "",
-        offerId: "",
-        token: null,
-        type: "do_nothing",
-      });
-      return c.body(null, 200); // 200 空体，不写 AE、不跳转
+      return c.json({ ok: false, status: 404 }, 404);
     }
-    // show_text / show_html：写 AE（offer/landing 维度空、flow 归因保留）+ 200 返回内容。
-    //  action 分支无跳转（直接回内容），故不签发 clickToken——下游无 302 目标可携带。
-    const tsAction = new Date().toISOString();
-    // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
-    const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
-    if (uniqueStub && actionFlow.collectClicks !== false) {
-      writeClick({
+    // paused/archived offer 不跳转；旧 KV 缓存无 status 字段时按 active 处理（向后兼容）。
+    if (offer.status && offer.status !== "active") {
+      recordClickSystemLog({
+        category: "click_404",
+        action: "not_found",
+        status: 404,
+        error: `Offer status=${offer.status}`,
+        campaignId: payload.campaignId,
+        flowId: resolvedFlowId,
+        offerId,
+      });
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+    let landing: LandingHtmlValue | null;
+    {
+      const outcome = await landingTask;
+      if (!outcome.ok) {
+        return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
+      }
+      landing = outcome.value;
+    }
+    if (env.DB && landing && !landing.available) {
+      recordClickSystemLog({
+        category: "click_404",
+        action: "not_found",
+        status: 404,
+        error: "Landing not found or inactive",
+        campaignId: payload.campaignId,
+        flowId: resolvedFlowId,
+        offerId,
+        landingId: resolvedLandingId,
+      });
+      return c.json({ ok: false, status: 404 }, 404);
+    }
+    // Active paired Landings without HTML keep their established Offer fallback and attribution.
+    const landingHtml = landing?.html ?? null;
+
+    // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
+    //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
+    // #107：Collect clicks（streams.html）——被选中 flow 关闭采集时仍照常 302/LP，
+    // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
+    mark("pre-ae-write");
+    const ts = new Date().toISOString();
+    const clickToken = await ct3.sign(
+      {
+        ...payload,
+        clickId,
+        offerId,
+        flowId: resolvedFlowId,
+        landingId: resolvedLandingId,
+        sourceId,
+        issuedAt: ts,
+        attributionLocked: true,
+      },
+      env.CLICK_TOKEN_SECRET,
+    );
+    // 出站 subid 换成短点击引用并落归因；clickToken 仍用于 reportDecision / Click API 输出与 CTA 能力令牌。
+    const outboundSubId = await emitOutboundSubId(
+      env,
+      {
+        clickId,
+        campaignId: payload.campaignId,
+        offerId,
+        flowId: resolvedFlowId,
+        landingId: resolvedLandingId,
+        sourceId,
+      },
+      clickToken,
+      defer,
+      options.dryRun,
+    );
+    mark("post-token-sign");
+    // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
+    // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
+    mark("pre-response");
+    let response: Response;
+    let targetUrl: string | undefined;
+    if (landingHtml) {
+      response = rewriteLandingCta(landingHtml, null, offer);
+      response.headers.set("Cache-Control", "no-store");
+    } else {
+      const outboundParams = campaignOutboundParams(
+        campaignCfg,
+        requestUrl,
+        runtime,
+        outboundSubId,
+        header("referer"),
+        sourceId,
+        subId,
+        keyword,
+        clickCost,
+        normalizedInput,
+      );
+      targetUrl = buildOfferRedirectUrl(
+        offer.url,
+        outboundSubId,
+        "subid",
+        outboundParams,
+        networkOfferOutboundParams(offer.networkOfferParameters, outboundSubId, {
+          ...normalizedInput.canonical,
+          offer_id: offerId,
+          campaign_id: payload.campaignId,
+          flow_id: resolvedFlowId,
+          landing_id: resolvedLandingId,
+          referrer: header("referer"),
+          title: keyword,
+          source: sourceId,
+          cost: decimalClickCost(clickCost),
+        }),
+      );
+      response = await createOfferResponseAsync(targetUrl, offer.redirectType);
+    }
+    // #perf 真实用户时长回读：302 是在 Server-Timing 打出时定型的，d7 必须记「生成首跳响应前的
+    // worker 耗时」，否则该指标无量可读（此前只有 flow-v2 分支写 d7，主 302 路径恒为 0）。
+    const workerMs302 = Math.max(0, Math.round(performance.now() - t0));
+    c.header("Server-Timing", `worker;dur=${workerMs302.toFixed(1)}`);
+    // #perf D1 落地证据：把本击命中了哪些回源段也记入 AE，才能按「真实用户」区分
+    // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
+    const servedFromD1: string[] = [];
+    for (const span of clickSpans.get(c) ?? []) {
+      // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
+      if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
+    }
+    // 只有真的回源 D1 才有资格记冷击；none/memo/cache/kv 都不是。
+    if (capState.src === "d1") servedFromD1.push("cap-src:d1");
+    // 容量判定来源始终进 Server-Timing：线上可直接区分稳态（memo/cache/kv）与冷击（d1）。
+    collectClickSpan(c, `cap-src:${capState.src}`, 0);
+    if (response.status < 200 || response.status >= 400) {
+      return c.newResponse(response.body, response);
+    }
+
+    if (uniqueStub && selectedFlow?.collectClicks !== false) {
+      // 4) 写 AE（非阻塞，不 await）。
+      const row: ClickAnalyticsRow = {
         ...collection,
-        context: {
-          ...collection.context,
-          outboundAction: actionType,
-        },
         campaignId: payload.campaignId,
         clickId,
-        offerId: "",
-        flowId: actionFlow.flowId,
-        landingId: "",
+        offerId: offerId,
+        flowId: resolvedFlowId,
+        landingId: resolvedLandingId,
         sourceId,
         subId,
         country: dims.country,
@@ -2071,307 +2308,69 @@ export async function executeClick(
         browser: dims.browser,
         isBot: isBotFinal ? "1" : "0",
         referrer: dims.referrer,
-        ts: tsAction,
+        ts,
         isUnique: unique ? 1 : 0,
-        streamUnique: streamUniqueFor(payload.campaignId, actionFlow.flowId),
+        streamUnique: streamUniqueFor(payload.campaignId, resolvedFlowId),
         globalUnique: globalUniqueBit,
+        // #65 TTB / #perf：主 302 路径此前不写 d7，导致真实用户 worker 耗时无法回读（AE d7 恒 0）。
+        bridgeTimeMs: workerMs302,
+        httpStatus: response.status,
+        // #perf 本击回源 D1 的段名（逗号分隔，""=全部命中缓存）。按 d7 × 此列可分稳态/冷击 P95。
+        // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
+        context: {
+          ...collection.context,
+          outboundAction: landingHtml
+            ? "landing"
+            : !offer.redirectType || offer.redirectType === "302"
+              ? "redirect"
+              : offer.redirectType,
+          offerUrl: offer.url.slice(0, 512),
+          ...(targetUrl ? { destinationUrl: targetUrl.slice(0, 512) } : {}),
+          cfgSrc,
+          capSrc: capState.src,
+          ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
+        },
         cost: entryCost,
         revenue: 0,
-        // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
-        bridgeTimeMs: workerMsAction,
-        httpStatus: 200,
-      });
+      };
+      writeClick(row);
+      mark("post-ae-write");
     }
+
+    // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
+    // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
+    const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
     await appendUniquenessCookie();
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-    c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
-    reportDecision({
-      campaignId: payload.campaignId,
-      flowId: actionFlow.flowId,
-      landingId: "",
-      offerId: "",
-      token: null,
-      type: "action",
-    });
-    return actionType === "show_html"
-      ? c.html(actionFlow.actionPayload ?? "", 200)
-      : c.text(actionFlow.actionPayload ?? "", 200);
-  }
+    c.header("Set-Cookie", cookieVal, { append: true });
 
-  // 2.2 Offer 决策：行 offer 优先 → flow 绑定 offer → token 绑定 offer（签发时已含 campaign 默认 offer）。
-  const selectedOfferId = rowOfferId || selectedFlow?.offerId || payload.offerId;
-  let offerId = selectedOfferId;
-  // #perf 容量判定来源（memo|cache|kv|d1|none）：只有 d1 表示本击付了跨区往返。
-  // 用对象持有：赋值发生在回调里，TS 的控制流分析看不见，直接写 let 会被窄化成字面量。
-  const capState: { src: CapacitySource } = { src: "none" };
-  // 记录「实际决策」而不是 token 名义值：绑定 flow 被停用时 resolved 为空，
-  // 避免 AE/归因把未参与的 flow 记成已使用；flow 快照整体缺失（历史数据）时保留 token 值。
-  const resolvedFlowId = selectedFlow?.flowId ?? (boundFlow ? "" : payload.flowId);
-  // #104-S1：命中行时 AE 记实际命中的行值；未命中行回退 flow 顶层（与旧行为一致）。
-  const resolvedLandingId =
-    rowLandingId || (selectedFlow ? (selectedFlow.landingId ?? "") : boundFlow ? "" : payload.landingId);
-  // #753 B2：landing HTML 与 offer 容量决策互不依赖——在容量读取之前即并行发起 landing 读取，
-  // 消除旧的「capacity → landing」串行等待。需判重场景的 isUniqueBatch / ipdbTask 已在 config
-  // 读取后立即创建（本段之前），与 selectFlow / capacity / landing 天然并发。
-  const landingTask = timed(timingOn, c, "d1-landing-html", () =>
-    readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
-  ).then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
-  let offer: Pick<
-    OfferRecord,
-    "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
-  > | null;
-  if (env.DB) {
-    try {
-      mark("pre-capacity-offer");
-      // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
-      // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
-      const actual = await resolveCapacityOfferCached(
-        env,
-        selectedOfferId,
-        env.DB,
-        cacheBase,
-        (source) => {
-          capState.src = source;
-        },
-        undefined,
-        defer,
-      );
-      mark("post-capacity-offer");
-      offer = actual;
-      offerId = actual?.offerId ?? "";
-    } catch {
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
+    // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
+    if (landingHtml) {
+      reportDecision({
+        campaignId: payload.campaignId,
+        flowId: resolvedFlowId,
+        landingId: resolvedLandingId,
+        offerId,
+        token: clickToken,
+        type: "landing",
+      });
+      terminalDelivered = true;
+      return c.newResponse(response.body, response);
     }
-  } else {
-    offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
-  }
-  if (!offer || !offer.url) {
-    await releaseTerminalReservation();
-    recordClickSystemLog({
-      category: "click_404",
-      action: "not_found",
-      status: 404,
-      error: "Offer not found or missing URL",
-      campaignId: payload.campaignId,
-      flowId: resolvedFlowId,
-      offerId,
-    });
-    return c.json({ ok: false, status: 404 }, 404);
-  }
-  // paused/archived offer 不跳转；旧 KV 缓存无 status 字段时按 active 处理（向后兼容）。
-  if (offer.status && offer.status !== "active") {
-    await releaseTerminalReservation();
-    recordClickSystemLog({
-      category: "click_404",
-      action: "not_found",
-      status: 404,
-      error: `Offer status=${offer.status}`,
-      campaignId: payload.campaignId,
-      flowId: resolvedFlowId,
-      offerId,
-    });
-    return c.json({ ok: false, status: 404 }, 404);
-  }
-  let landing: LandingHtmlValue | null;
-  {
-    const outcome = await landingTask;
-    if (!outcome.ok) {
-      await releaseTerminalReservation();
-      return c.json({ ok: false, status: 503, error: "Live Landing storage unavailable" }, 503);
-    }
-    landing = outcome.value;
-  }
-  if (env.DB && landing && !landing.available) {
-    await releaseTerminalReservation();
-    recordClickSystemLog({
-      category: "click_404",
-      action: "not_found",
-      status: 404,
-      error: "Landing not found or inactive",
-      campaignId: payload.campaignId,
-      flowId: resolvedFlowId,
-      offerId,
-      landingId: resolvedLandingId,
-    });
-    return c.json({ ok: false, status: 404 }, 404);
-  }
-  // Active paired Landings without HTML keep their established Offer fallback and attribution.
-  const landingHtml = landing?.html ?? null;
 
-  // 3) 写 AE（非阻塞，不 await）。判重已在 2.1 前完成（#102 Uniqueness filter 需要；
-  //    privacy.allowCollectingData=false 时不判重也不写 AE，只做跳转）。
-  // #107：Collect clicks（streams.html）——被选中 flow 关闭采集时仍照常 302/LP，
-  // 但不写 AE 统计；快照缺失（历史数据）或旧快照无字段（undefined）→ 按 true 回退，正常写。
-  mark("pre-ae-write");
-  const ts = new Date().toISOString();
-  const clickToken = await ct3.sign(
-    {
-      ...payload,
-      clickId,
-      offerId,
-      flowId: resolvedFlowId,
-      landingId: resolvedLandingId,
-      sourceId,
-      issuedAt: ts,
-      attributionLocked: true,
-    },
-    env.CLICK_TOKEN_SECRET,
-  );
-  // 出站 subid 换成短点击引用并落归因；clickToken 仍用于 reportDecision / Click API 输出与 CTA 能力令牌。
-  const outboundSubId = await emitOutboundSubId(
-    env,
-    {
-      clickId,
-      campaignId: payload.campaignId,
-      offerId,
-      flowId: resolvedFlowId,
-      landingId: resolvedLandingId,
-      sourceId,
-    },
-    clickToken,
-    defer,
-    options.dryRun,
-  );
-  mark("post-token-sign");
-  // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
-  // Empty active Landing HTML takes this same Offer fallback. Healthy 301/302 are successful too.
-  mark("pre-response");
-  let response: Response;
-  let targetUrl: string | undefined;
-  if (landingHtml) {
-    response = rewriteLandingCta(landingHtml, null, offer);
-    response.headers.set("Cache-Control", "no-store");
-  } else {
-    const outboundParams = campaignOutboundParams(
-      campaignCfg,
-      requestUrl,
-      runtime,
-      outboundSubId,
-      header("referer"),
-      sourceId,
-      subId,
-      keyword,
-      clickCost,
-      normalizedInput,
-    );
-    targetUrl = buildOfferRedirectUrl(
-      offer.url,
-      outboundSubId,
-      "subid",
-      outboundParams,
-      networkOfferOutboundParams(offer.networkOfferParameters, outboundSubId, {
-        ...normalizedInput.canonical,
-        offer_id: offerId,
-        campaign_id: payload.campaignId,
-        flow_id: resolvedFlowId,
-        landing_id: resolvedLandingId,
-        referrer: header("referer"),
-        title: keyword,
-        source: sourceId,
-        cost: decimalClickCost(clickCost),
-      }),
-    );
-    response = await createOfferResponseAsync(targetUrl, offer.redirectType);
-  }
-  // #perf 真实用户时长回读：302 是在 Server-Timing 打出时定型的，d7 必须记「生成首跳响应前的
-  // worker 耗时」，否则该指标无量可读（此前只有 flow-v2 分支写 d7，主 302 路径恒为 0）。
-  const workerMs302 = Math.max(0, Math.round(performance.now() - t0));
-  c.header("Server-Timing", `worker;dur=${workerMs302.toFixed(1)}`);
-  // #perf D1 落地证据：把本击命中了哪些回源段也记入 AE，才能按「真实用户」区分
-  // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
-  const servedFromD1: string[] = [];
-  for (const span of clickSpans.get(c) ?? []) {
-    // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
-    if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
-  }
-  // 只有真的回源 D1 才有资格记冷击；none/memo/cache/kv 都不是。
-  if (capState.src === "d1") servedFromD1.push("cap-src:d1");
-  // 容量判定来源始终进 Server-Timing：线上可直接区分稳态（memo/cache/kv）与冷击（d1）。
-  collectClickSpan(c, `cap-src:${capState.src}`, 0);
-  if (response.status < 200 || response.status >= 400) {
-    await releaseTerminalReservation();
-    return c.newResponse(response.body, response);
-  }
-
-  if (uniqueStub && selectedFlow?.collectClicks !== false) {
-    // 4) 写 AE（非阻塞，不 await）。
-    const row: ClickAnalyticsRow = {
-      ...collection,
-      campaignId: payload.campaignId,
-      clickId,
-      offerId: offerId,
-      flowId: resolvedFlowId,
-      landingId: resolvedLandingId,
-      sourceId,
-      subId,
-      country: dims.country,
-      device: isBotFinal ? "bot" : dims.device,
-      os: dims.os,
-      browser: dims.browser,
-      isBot: isBotFinal ? "1" : "0",
-      referrer: dims.referrer,
-      ts,
-      isUnique: unique ? 1 : 0,
-      streamUnique: streamUniqueFor(payload.campaignId, resolvedFlowId),
-      globalUnique: globalUniqueBit,
-      // #65 TTB / #perf：主 302 路径此前不写 d7，导致真实用户 worker 耗时无法回读（AE d7 恒 0）。
-      bridgeTimeMs: workerMs302,
-      httpStatus: response.status,
-      // #perf 本击回源 D1 的段名（逗号分隔，""=全部命中缓存）。按 d7 × 此列可分稳态/冷击 P95。
-      // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
-      context: {
-        ...collection.context,
-        outboundAction: landingHtml
-          ? "landing"
-          : !offer.redirectType || offer.redirectType === "302"
-            ? "redirect"
-            : offer.redirectType,
-        offerUrl: offer.url.slice(0, 512),
-        ...(targetUrl ? { destinationUrl: targetUrl.slice(0, 512) } : {}),
-        cfgSrc,
-        capSrc: capState.src,
-        ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
-      },
-      cost: entryCost,
-      revenue: 0,
-    };
-    writeClick(row);
-    mark("post-ae-write");
-  }
-
-  // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
-  // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
-  const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-  await appendUniquenessCookie();
-  c.header("Set-Cookie", cookieVal, { append: true });
-
-  // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
-  if (landingHtml) {
+    // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
+    //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
     reportDecision({
       campaignId: payload.campaignId,
       flowId: resolvedFlowId,
       landingId: resolvedLandingId,
       offerId,
       token: clickToken,
-      type: "landing",
+      type: "redirect",
+      url: targetUrl,
     });
+    terminalDelivered = true;
     return c.newResponse(response.body, response);
+  } finally {
+    if (!terminalDelivered) await releaseTerminalReservation();
   }
-
-  // 6) 按 Offer 跳转方式返回目标（仅来自 offers 表映射，绝不由 client 提供 URL）。
-  //    每击新签的 clickToken 作为 subid 交给下游，postback 用它回查本次点击。
-  reportDecision({
-    campaignId: payload.campaignId,
-    flowId: resolvedFlowId,
-    landingId: resolvedLandingId,
-    offerId,
-    token: clickToken,
-    type: "redirect",
-    url: targetUrl,
-  });
-  return c.newResponse(response.body, response);
 }
