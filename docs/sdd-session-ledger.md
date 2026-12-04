@@ -35,6 +35,22 @@
 ## 已完成模块（全部合入 main）
 Batch 1-5 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)。加 main 直改 offer-import gate 修复。
 
+## 已关闭 Issue（本批 9 个，均附证据注释）
+- **#544** Offer CSV 导入 → PR #762 merged
+- **#632**/**#633** Offer 容量/迟来回传 → main 2503afd0 + PR #760 merged
+- **#703**/**#680** Admin JWT 静默续期 → PR #756 merged（5/5 验收）
+- **#546** AE 采样/14KiB 披露 → #750/#751/#758
+- **#684** 六维度路由表 → 被权威 #753/#720/#719 收口（supersede）
+- **#589** delivery 接续清单 → coordinator/sdd-ledger 取代（supersede）
+- **#453** 历史 bypass 通报 → 有 strict 路径覆盖（supersede）
+> 未关：#664/#720（需生产 P95/缓存命中/Lighthouse 实测，非代码级）、#543（Landing ZIP 需真解包能力，非当前 envelope 存储）。
+
+## 已交付但未关（等发布/实测闭环）
+- #720 三条性能门禁 → 代码优化已合（#736/#755/#759），P95<200ms/命中>95%/Lighthouse>90 需线上实测后关。
+- #664 302 冷击 → #736/#759；P95 需 prod 实测。
+- #543 Landing ZIP 解包 → 现状仅存 envelope，#pending 需真解压能力。
+- #543/#538/#537/#555/#554/#552/#530/#500/#497/#494/#492/#491/#486/#468/#465（对标/parity）→ 部分由 #762(W-E) 与时序批次覆盖，多数仍待后续批。
+
 ## 待跟进（非模块核心、后续批）
 - W-C5 `seen_keys` 在 **DO SQLite storage（非 D1）** 的 provisioning DDL —— lead d1-migrations 后续项（代码 graceful KV fallback，安全）。
 - W-D5 剩余域抽取：offers `/import`（拆函数降复杂度）、domains Cloudflare、flows monitoring、entities registry。
