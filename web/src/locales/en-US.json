@@ -302,6 +302,7 @@
   "bulk.disableConfirm": "Disable {{count}} selected {{name}}?",
   "bulk.cloneConfirm": "Clone {{count}} selected {{name}}? Copies get \"(copy)\" in their name.",
   "bulk.deleteConfirm": "Delete {{count}} selected {{name}}? They are archived and can be restored from Archive.",
+  "bulk.deleteConfirmAction": "Archive",
   "bulk.stateDone": "State updated on {{updated}} of {{total}}",
   "bulk.clonedDone": "Cloned {{updated}} of {{total}}",
   "bulk.deletedDone": "Deleted {{updated}} of {{total}}",

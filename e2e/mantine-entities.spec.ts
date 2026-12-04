@@ -397,13 +397,20 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
     });
 
     if (name === "sources" || name === "landings") {
-      test("#538 capability matrix exposes Clone/Delete and executes one bulk request each", async ({ page }) => {
+      test("#538 capability matrix exposes Clone/Delete/Enable/Disable and executes one bulk request each", async ({
+        page,
+      }) => {
         // 共享夹具的 /auth/me 缺 role（#614 写入口门禁需 administrator）；本用例需写权。
         await page.route("**/api/admin/auth/me**", (route) =>
           route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } }),
         );
+        const stateBodies: unknown[] = [];
         const cloneBodies: unknown[] = [];
         const deleteBodies: unknown[] = [];
+        await page.route(`**/api/admin/${name}/bulk-state`, (route) => {
+          stateBodies.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
+        });
         await page.route(`**/api/admin/${name}/bulk-clone`, (route) => {
           cloneBodies.push(route.request().postDataJSON());
           return route.fulfill({ json: { ok: true, updated: 1, failed: [] } });
@@ -414,21 +421,34 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
         });
         await page.goto(`/${name}`);
         await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        await expect(page.getByTestId(`${name}-bulk-enable`)).toBeVisible();
+        await expect(page.getByTestId(`${name}-bulk-disable`)).toBeVisible();
         await expect(page.getByTestId(`${name}-bulk-clone`)).toBeVisible();
         await expect(page.getByTestId(`${name}-bulk-delete`)).toBeVisible();
-        await expect(page.getByTestId(`${name}-bulk-enable`)).toHaveCount(0); // Enable/Disable 仅 Campaigns
 
-        page.once("dialog", (dialog) => dialog.accept());
+        // #538：状态/复制类直接调端点（无 confirm）；sources/landings 的停用值为 paused。
+        await page.getByTestId(`${name}-bulk-disable`).click();
+        await expect.poll(() => stateBodies.length).toBe(1);
+        expect(stateBodies[0]).toEqual({ ids: ["1"], state: "paused" });
+        await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("State updated on 1 of 1");
+
+        await expect(page.getByTestId(`${name}-bulk-bar`)).toHaveCount(0);
+        await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        await page.getByTestId(`${name}-bulk-enable`).click();
+        await expect.poll(() => stateBodies.length).toBe(2);
+        expect(stateBodies[1]).toMatchObject({ ids: ["1"], state: "active" });
+
         await page.getByTestId(`${name}-bulk-clone`).click();
         await expect.poll(() => cloneBodies.length).toBe(1);
         expect(cloneBodies[0]).toEqual({ ids: ["1"] });
         await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Cloned 1 of 1");
 
-        // 成功后清空选择 → 重新勾选再执行 Delete。
+        // 成功后清空选择 → 重新勾选再执行 Delete（ConfirmDialog 二次确认）。
         await expect(page.getByTestId(`${name}-bulk-bar`)).toHaveCount(0);
         await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
-        page.once("dialog", (dialog) => dialog.accept());
         await page.getByTestId(`${name}-bulk-delete`).click();
+        await expect(page.getByTestId("confirm-accept")).toBeVisible();
+        await page.getByTestId("confirm-accept").click();
         await expect.poll(() => deleteBodies.length).toBe(1);
         expect(deleteBodies[0]).toEqual({ ids: ["1"] });
         await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Deleted 1 of 1");

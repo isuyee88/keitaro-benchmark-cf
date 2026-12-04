@@ -2191,7 +2191,7 @@ describe("Sources and Networks workbench metrics", () => {
 });
 
 describe("#538 批量动作（bulk-state / bulk-clone / bulk-delete）", () => {
-  it("bulk-state：仅 Campaigns；启用需激活守卫，停用直接落库；已在目标状态计成功", async () => {
+  it("bulk-state：Campaigns/Offers 启停；启用需激活守卫，停用直接落库；已在目标状态计成功", async () => {
     // 无 Offer/Flow 的裸 campaign：启用被激活守卫拒绝。
     const bare = ((await (await call("POST", "/api/admin/campaigns", { name: "Bare" })).json()) as any).row;
     const disabled = (await (
@@ -2229,11 +2229,31 @@ describe("#538 批量动作（bulk-state / bulk-clone / bulk-delete）", () => {
       await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id], state: "inactive" })
     ).json()) as any;
     expect(deactivated.updated).toBe(1);
-    expect((await call("POST", "/api/admin/offers/bulk-state", { ids: [offer.id], state: "active" })).status).toBe(400);
+    // #538 扩展：offers 支持 bulk-state（disable→paused / enable→active，行级隔离）。
+    // 用独立的未引用 offer（默认 active）避免与 active campaign 的 default_offer 目标生命周期守卫冲突。
+    const stateOffer = (
+      (await (await call("POST", "/api/admin/offers", { name: "Bulk State", url: "https://s.test/" })).json()) as any
+    ).row;
+    const offerPaused = (await (
+      await call("POST", "/api/admin/offers/bulk-state", { ids: [stateOffer.id], state: "inactive" })
+    ).json()) as any;
+    expect(offerPaused.ok).toBe(true);
+    expect(offerPaused.updated).toBe(1);
+    expect(offerPaused.failed).toEqual([]);
+    const offerAfterPause = (await (await call("GET", `/api/admin/offers/${stateOffer.id}`)).json()) as any;
+    expect(offerAfterPause.row.status).toBe("paused");
+    const offerEnabled = (await (
+      await call("POST", "/api/admin/offers/bulk-state", { ids: [stateOffer.id], state: "active" })
+    ).json()) as any;
+    expect(offerEnabled.updated).toBe(1);
+    const offerAfterEnable = (await (await call("GET", `/api/admin/offers/${stateOffer.id}`)).json()) as any;
+    expect(offerAfterEnable.row.status).toBe("active");
+    // 不支持的 state 与空 ids 仍拒绝；不支持 bulk-state 的 domains/networks 仍拒绝。
     expect((await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id], state: "bogus" })).status).toBe(
       400,
     );
     expect((await call("POST", "/api/admin/campaigns/bulk-state", { ids: [], state: "active" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/domains/bulk-state", { ids: ["1"], state: "active" })).status).toBe(400);
   });
 
   it("bulk-clone：Campaigns/Offers/Landings/Sources 复制成功，缺行与不支持对象按契约失败", async () => {
