@@ -120,18 +120,10 @@ describe("maintenance safety boundary（#530 删除边界修正）", () => {
     expect((await call("/api/admin/maintenance/limits", "GET", undefined, "")).status).toBe(401);
   });
 
-  it("simulate 正控：旧维护模拟端点仍经共享 AE 写入器产生 test-tagged 点击", async () => {
+  it("deprecated simulate：旧假写入端点已移除（JSON 404 + 零 AE 写，模拟走 /api/admin/simulate）", async () => {
     const res = await call("/api/admin/maintenance/simulate", "POST", { campaignId: "7", clicks: 3, tag: "qa" });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { simulated: number; marker: string; clickIds: string[] };
-    expect(body.simulated).toBe(3);
-    expect(body.marker).toBe("sim");
-    expect(body.clickIds).toHaveLength(3);
-    expect(clickSpy).toHaveBeenCalledTimes(3);
-    for (const [point] of clickSpy.mock.calls) {
-      const p = point as { indexes: string[]; blobs: string[] };
-      expect(p.indexes[0]).toBe("7");
-      expect(p.blobs.join(" ")).toContain("sim");
-    }
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ ok: false, status: 404 });
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 });
