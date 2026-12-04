@@ -49,7 +49,9 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("flowPayloadNowRef.current !== flowPayloadCleanRef.current");
   });
   it("Flow 内嵌 Esc 豁免保留；保存/删除成功先标记 clean 再导航", () => {
-    expect(editor).toContain('if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen) navigate(leaveTo);');
+    expect(editor).toContain(
+      'if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen) navigate(leaveTo);',
+    );
     expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current);");
   });
   it("createFlow 内不再写父提交快照（子成功不可清父）", () => {
