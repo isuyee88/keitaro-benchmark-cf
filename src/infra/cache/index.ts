@@ -22,7 +22,6 @@ export {
   resetCacheTelemetry,
   type CacheLayer,
   type CacheOutcome,
-  type CacheSource,
 } from "../../lib/cache-telemetry";
 export {
   EDGE_CACHE_MAX_BYTES,
