@@ -39,6 +39,7 @@ import { pairedRows, pairedVisitorBinding, pickPairedRow } from "../lib/paired-v
 import { loadEligiblePairedRows } from "../lib/paired-candidate-eligibility";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
 import { type FlowConfig } from "../lib/flow-config";
@@ -394,6 +395,44 @@ export async function executeClick(
     if (options.dryRun) return;
     writeClickDataPoint(env.CLICK_AE, row);
   };
+  // 404 / do_nothing / 名单拦截等未进主跳转的异常行为异步写入 admin_logs，在 System log 可见；
+  // 仅当存在真实 D1（含 prepare）且非 dryRun 时落库，失败静默不阻断点击响应。
+  const recordClickSystemLog = (entry: {
+    category: "click_404" | "click_blocked";
+    action: string;
+    status: number;
+    error: string;
+    campaignId?: string;
+    flowId?: string;
+    offerId?: string;
+    landingId?: string;
+    url?: string;
+  }) => {
+    if (options.dryRun || !env.DB || typeof (env.DB as { prepare?: unknown }).prepare !== "function") return;
+    const reqUrl = `${requestUrl.pathname}${requestUrl.search}`.slice(0, 512);
+    defer(
+      batchInsertAdminLogs(env.DB, [
+        {
+          category: entry.category,
+          entityType: entry.campaignId ? "campaign_id" : undefined,
+          entityId: entry.campaignId || undefined,
+          action: entry.action,
+          method: "GET",
+          url: (entry.url ?? reqUrl).slice(0, 512),
+          status: entry.status,
+          error: entry.error.slice(0, 512),
+          metadata: JSON.stringify({
+            ip,
+            country: dims.country || undefined,
+            ua: ua.slice(0, 200),
+            ...(entry.flowId ? { flowId: entry.flowId } : {}),
+            ...(entry.offerId ? { offerId: entry.offerId } : {}),
+            ...(entry.landingId ? { landingId: entry.landingId } : {}),
+          }),
+        },
+      ]).catch(() => {}),
+    );
+  };
   // Cache API 只能缓存本 zone 内的 URL：用请求 origin 作为缓存 key 前缀。
   const cacheBase = new URL(c.req.url).origin;
   mark("start");
@@ -445,7 +484,16 @@ export async function executeClick(
     collectClickSpan(c, `cfg-src:${cfgSrc}`, 0);
   }
   mark("config-loaded");
-  if (env.DB && !live) return c.json({ ok: false, status: 404 }, 404);
+  if (env.DB && !live) {
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: "Campaign not found or inactive",
+      campaignId: entryPayload.campaignId,
+    });
+    return c.json({ ok: false, status: 404 }, 404);
+  }
   if (options.publicCampaignEntry && live)
     entryPayload = {
       ...entryPayload,
@@ -485,10 +533,25 @@ export async function executeClick(
     entryPayload.flowId &&
     (!explicitFlow || explicitFlow.state !== "active" || flowRuntimeUnavailable(explicitFlow))
   ) {
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: "Explicit flow missing or inactive",
+      campaignId: entryPayload.campaignId,
+      flowId: entryPayload.flowId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
   // campaign 配置存在且明确非 active → 404；配置缺失或旧缓存无 state 字段 → 放行。
   if (entryCampaignCfg?.state && entryCampaignCfg.state !== "active") {
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: `Campaign state=${entryCampaignCfg.state}`,
+      campaignId: entryPayload.campaignId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
 
@@ -689,15 +752,28 @@ export async function executeClick(
       )
     : null;
   if (entryBlockRule) {
-    recordBlockedClick(
-      entryPayload.campaignId,
-      entryBlockRule.value ? `${entryBlockRule.type}:${entryBlockRule.value}` : "whitelist_gate",
-    );
+    const blockReason = entryBlockRule.value ? `${entryBlockRule.type}:${entryBlockRule.value}` : "whitelist_gate";
+    recordBlockedClick(entryPayload.campaignId, blockReason);
     const target = safeBlockRedirect(entryCampaignCfg?.blockRedirect);
     if (target) {
+      recordClickSystemLog({
+        category: "click_blocked",
+        action: "block_redirect",
+        status: 302,
+        error: `Blocked (${blockReason})`,
+        campaignId: entryPayload.campaignId,
+        url: target,
+      });
       c.header("Cache-Control", "no-store");
       return c.redirect(target, 302);
     }
+    recordClickSystemLog({
+      category: "click_blocked",
+      action: "blocked_404",
+      status: 404,
+      error: `Blocked (${blockReason})`,
+      campaignId: entryPayload.campaignId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
 
@@ -1384,17 +1460,30 @@ export async function executeClick(
     );
     if (!traversal.ok) {
       await releaseTransferredReservations();
-      return c.json(
-        { ok: false, status: traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404 },
-        traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404,
-      );
+      const status = traversal.reason === "storage_unavailable" || routingStorageUnavailable ? 503 : 404;
+      recordClickSystemLog({
+        category: "click_404",
+        action: status === 503 ? "storage_unavailable" : "not_found",
+        status,
+        error: `Flow transfer failed: ${traversal.reason}`,
+        campaignId: entryPayload.campaignId,
+      });
+      return c.json({ ok: false, status }, status);
     }
     terminal = traversal.value;
     // 转走链已完整收敛：父 flow 名额立即退还；终端 flow 名额保留，仅在后续下游失败时退还。
     await releaseTransferredReservations();
   } catch {
     await releaseTransferredReservations();
-    return c.json({ ok: false, status: routingStorageUnavailable ? 503 : 404 }, routingStorageUnavailable ? 503 : 404);
+    const status = routingStorageUnavailable ? 503 : 404;
+    recordClickSystemLog({
+      category: "click_404",
+      action: status === 503 ? "storage_unavailable" : "not_found",
+      status,
+      error: "Flow traversal error",
+      campaignId: entryPayload.campaignId,
+    });
+    return c.json({ ok: false, status }, status);
   }
   const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
   // 终端 flow 的下游失败退还入口（成功落定不退；调用点散布在非成功 return 之前，同步 await）。
@@ -1716,6 +1805,11 @@ export async function executeClick(
       if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
         writeClick({
           ...collection,
+          context: {
+            ...collection.context,
+            outboundAction: result.landingId ? "landing" : "redirect",
+            ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
+          },
           campaignId: payload.campaignId,
           clickId,
           offerId: result.actualOfferId,
@@ -1861,9 +1955,28 @@ export async function executeClick(
     );
     // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
     const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
+    const outboundParams = campaignOutboundParams(
+      campaignCfg,
+      requestUrl,
+      runtime,
+      outboundSubId,
+      header("referer"),
+      sourceId,
+      subId,
+      keyword,
+      clickCost,
+      normalizedInput,
+    );
+    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
     if (uniqueStub && selectedFlow.collectClicks !== false) {
       writeClick({
         ...collection,
+        context: {
+          ...collection.context,
+          outboundAction: "direct_redirect",
+          offerUrl: schemaTarget.directUrl.slice(0, 512),
+          destinationUrl: targetUrl.slice(0, 512),
+        },
         campaignId: payload.campaignId,
         clickId,
         offerId: "",
@@ -1891,19 +2004,6 @@ export async function executeClick(
     await appendUniquenessCookie();
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
-    const outboundParams = campaignOutboundParams(
-      campaignCfg,
-      requestUrl,
-      runtime,
-      outboundSubId,
-      header("referer"),
-      sourceId,
-      subId,
-      keyword,
-      clickCost,
-      normalizedInput,
-    );
-    const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
     reportDecision({
       campaignId: payload.campaignId,
       flowId: selectedFlow.flowId,
@@ -1929,6 +2029,14 @@ export async function executeClick(
   const actionFlow = actionType ? selectedFlow : null;
   if (actionType && actionFlow) {
     if (actionType === "show_404") {
+      recordClickSystemLog({
+        category: "click_404",
+        action: "show_404",
+        status: 404,
+        error: "Flow action: show_404",
+        campaignId: payload.campaignId,
+        flowId: actionFlow.flowId,
+      });
       reportDecision({
         campaignId: payload.campaignId,
         flowId: actionFlow.flowId,
@@ -1940,6 +2048,14 @@ export async function executeClick(
       return c.json({ ok: false, status: 404 }, 404); // 与现有 404 路径同口径（不写 AE）
     }
     if (actionType === "do_nothing") {
+      recordClickSystemLog({
+        category: "click_404",
+        action: "do_nothing",
+        status: 200,
+        error: "Flow action: do_nothing",
+        campaignId: payload.campaignId,
+        flowId: actionFlow.flowId,
+      });
       c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
       reportDecision({
@@ -1960,6 +2076,10 @@ export async function executeClick(
     if (uniqueStub && actionFlow.collectClicks !== false) {
       writeClick({
         ...collection,
+        context: {
+          ...collection.context,
+          outboundAction: actionType,
+        },
         campaignId: payload.campaignId,
         clickId,
         offerId: "",
@@ -2052,11 +2172,29 @@ export async function executeClick(
   }
   if (!offer || !offer.url) {
     await releaseTerminalReservation();
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: "Offer not found or missing URL",
+      campaignId: payload.campaignId,
+      flowId: resolvedFlowId,
+      offerId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
   // paused/archived offer 不跳转；旧 KV 缓存无 status 字段时按 active 处理（向后兼容）。
   if (offer.status && offer.status !== "active") {
     await releaseTerminalReservation();
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: `Offer status=${offer.status}`,
+      campaignId: payload.campaignId,
+      flowId: resolvedFlowId,
+      offerId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
   let landing: LandingHtmlValue | null;
@@ -2070,6 +2208,16 @@ export async function executeClick(
   }
   if (env.DB && landing && !landing.available) {
     await releaseTerminalReservation();
+    recordClickSystemLog({
+      category: "click_404",
+      action: "not_found",
+      status: 404,
+      error: "Landing not found or inactive",
+      campaignId: payload.campaignId,
+      flowId: resolvedFlowId,
+      offerId,
+      landingId: resolvedLandingId,
+    });
     return c.json({ ok: false, status: 404 }, 404);
   }
   // Active paired Landings without HTML keep their established Offer fallback and attribution.
@@ -2197,6 +2345,9 @@ export async function executeClick(
       // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
       context: {
         ...collection.context,
+        outboundAction: landingHtml ? "landing" : offer.redirectType === "302" ? "redirect" : offer.redirectType,
+        offerUrl: offer.url.slice(0, 512),
+        ...(targetUrl ? { destinationUrl: targetUrl.slice(0, 512) } : {}),
         cfgSrc,
         capSrc: capState.src,
         ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
