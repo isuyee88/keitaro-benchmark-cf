@@ -1,0 +1,211 @@
+/**
+ * connector/routes.ts —— 联盟 Connector 的 admin 端点（挂 /api/admin/networks 下）。
+ *
+ * P1 能力边界（诚实声明，见 docs/renovation-review-2026-12-04.md §二）：
+ *   - sync-offers：**只产出同步计划**（create/update/unchanged + 本地独有数）。真正落库复用既有
+ *     `POST /api/admin/offers/import`（单源幂等 + 配置同步/缓存失效），不在本模块重复写 offer。
+ *   - sync-conversions：可直接落库，复用 `writeConversion`（conversion_id 幂等 + 容量计数原子提交）。
+ *   - 凭据加密存储、真实联盟 API 适配器、余额/外部对账：P2。
+ */
+import type { Context, Hono } from "hono";
+
+import type { Env } from "../../../types";
+import { writeConversion } from "../../../lib/conversions";
+import { loadRuntimeSettings } from "../../../lib/runtime-settings";
+import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnectorConfig } from "./registry";
+import { dedupeConversions, planOfferSync, type ExistingOffer } from "./plan";
+import type { ConnectorConversion, TimeRange } from "./types";
+
+const FETCH_TIMEOUT_MS = 10_000;
+
+interface OfferRow {
+  name: string;
+  url: string;
+  status: string;
+  payout?: number | null;
+  currency?: string | null;
+}
+
+/** 统一 fetch：带超时，避免联盟侧挂起拖死 Worker（额度/可用性红线）。 */
+function timedFetch(): (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }> {
+  return async (url) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { signal: ac.signal });
+      return { ok: res.ok, status: res.status, text: () => res.text() };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+function str(v: unknown, max = 2048): string | undefined {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  try {
+    const body = await c.req.json();
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOffer[]> {
+  const res = await db
+    .prepare("SELECT name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL")
+    .bind(networkId)
+    .all<OfferRow>();
+  return (res.results ?? []).map((r) => ({
+    name: r.name,
+    url: r.url,
+    status: r.status,
+    payout: r.payout ?? null,
+    currency: r.currency ?? null,
+  }));
+}
+
+/** 把 ConnectorConversion 落库；幂等由 writeConversion 保证（conversion_id）。 */
+async function applyConversions(
+  env: Env,
+  rows: ConnectorConversion[],
+): Promise<{ inserted: number; duplicate: number; failed: { id: string; reason: string }[] }> {
+  const runtime = await loadRuntimeSettings(env);
+  const failed: { id: string; reason: string }[] = [];
+  let inserted = 0;
+  let duplicate = 0;
+  for (const row of rows) {
+    try {
+      const res = await writeConversion(
+        env.DB,
+        {
+          conversionId: row.conversionId,
+          clickId: row.clickId,
+          ...(row.revenue !== undefined ? { revenue: row.revenue } : {}),
+          ...(row.payout !== undefined ? { payout: row.payout } : {}),
+          ...(row.currency ? { currency: row.currency } : {}),
+          ...(row.createdAt ? { createdAt: row.createdAt } : {}),
+          status: row.status,
+        },
+        [],
+        runtime.conversionTypes,
+      );
+      if (res.inserted) inserted += 1;
+      else duplicate += 1;
+    } catch (e) {
+      failed.push({ id: row.conversionId, reason: e instanceof Error ? e.message : "write failed" });
+      if (failed.length >= 50) break; // 有界：失败过多即停，避免整批拖死
+    }
+  }
+  return { inserted, duplicate, failed };
+}
+
+function isoRange(from: unknown, to: unknown): TimeRange {
+  const toIso = (v: unknown, fallback: Date) =>
+    typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v : fallback.toISOString();
+  const now = new Date();
+  const dayAgo = new Date(now.getTime() - 24 * 3600 * 1000);
+  return { from: toIso(from, dayAgo), to: toIso(to, now) };
+}
+
+type ConnectorCtx = Context<{ Bindings: Env }>;
+
+/** 取路径 network id；缺失即 400（不把空串当有效 id 去查 KV/D1）。 */
+function networkIdOf(c: ConnectorCtx): string | null {
+  const id = c.req.param("id");
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+async function syncOffers(c: ConnectorCtx) {
+  const networkId = networkIdOf(c);
+  if (!networkId) return c.json({ ok: false, status: 400, error: "network id required" }, 400);
+  const cfg = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId);
+  if (!cfg?.offersUrl) return c.json({ ok: false, status: 400, error: "connector not configured" }, 400);
+  const connector = resolveConnector(cfg.kind);
+  let incoming;
+  try {
+    incoming = await connector.listOffers(cfg, { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS });
+  } catch (e) {
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
+  }
+  const existing = await loadExistingOffers(c.env.DB, networkId);
+  const plan = planOfferSync(incoming, existing);
+  // 落库交给既有 /api/admin/offers/import（单源 upsert + 配置同步/缓存失效），这里只回计划与可提交行。
+  const rows = [...plan.create, ...plan.update].map((o) => ({
+    name: o.name,
+    url: o.url,
+    status: o.status,
+    ...(o.payout !== undefined ? { payout: o.payout } : {}),
+    ...(o.currency ? { currency: o.currency } : {}),
+    network_id: networkId,
+  }));
+  return c.json({
+    ok: true,
+    fetched: incoming.length,
+    create: plan.create.length,
+    update: plan.update.length,
+    unchanged: plan.unchanged.length,
+    staleLocalOnly: plan.staleLocalOnly,
+    importRows: rows,
+    applyHint: "POST /api/admin/offers/import with { rows } to apply (single idempotent upsert path)",
+  });
+}
+
+async function syncConversions(c: ConnectorCtx) {
+  const networkId = networkIdOf(c);
+  if (!networkId) return c.json({ ok: false, status: 400, error: "network id required" }, 400);
+  const cfg = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId);
+  if (!cfg?.conversionsUrl) return c.json({ ok: false, status: 400, error: "connector not configured" }, 400);
+  const body = await readJson(c);
+  const connector = resolveConnector(cfg.kind);
+  let fetched;
+  try {
+    fetched = await connector.listConversions(
+      cfg,
+      { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS },
+      isoRange(body.from, body.to),
+    );
+  } catch (e) {
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
+  }
+  const { unique, duplicates, invalid } = dedupeConversions(fetched);
+  if (body.apply !== true) {
+    return c.json({ ok: true, dryRun: true, fetched: fetched.length, unique: unique.length, duplicates, invalid });
+  }
+  const applied = await applyConversions(c.env, unique);
+  return c.json({ ok: true, fetched: fetched.length, unique: unique.length, duplicates, invalid, ...applied });
+}
+
+export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
+  const kv = (env: Env) => env.DOMAIN_CONFIG_CACHE;
+
+  r.get("/:id/connector", async (c) => {
+    const cfg = await readConnectorConfig(kv(c.env), c.req.param("id"));
+    return c.json({ ok: true, connector: cfg });
+  });
+
+  r.put("/:id/connector", async (c) => {
+    const body = await readJson(c);
+    const kind = body.kind;
+    if (kind !== "generic_csv") {
+      return c.json({ ok: false, status: 400, error: "unsupported connector kind" }, 400);
+    }
+    const offersUrl = str(body.offersUrl);
+    const conversionsUrl = str(body.conversionsUrl);
+    if (!offersUrl && !conversionsUrl) {
+      return c.json({ ok: false, status: 400, error: "offersUrl or conversionsUrl required" }, 400);
+    }
+    await writeConnectorConfig(kv(c.env), c.req.param("id"), {
+      kind: "generic_csv",
+      ...(offersUrl ? { offersUrl } : {}),
+      ...(conversionsUrl ? { conversionsUrl } : {}),
+      headerRow: body.headerRow !== false,
+    });
+    return c.json({ ok: true });
+  });
+
+  r.post("/:id/sync-offers", (c) => syncOffers(c));
+  r.post("/:id/sync-conversions", (c) => syncConversions(c));
+}
