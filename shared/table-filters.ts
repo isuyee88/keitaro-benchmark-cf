@@ -102,6 +102,8 @@ export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
     })),
     field("referrer", "Referrer"),
     field("cost", "Cost", "number"),
+    field("httpStatus", "HTTP status", "number"),
+    field("botScore", "Bot score", "number"),
     bool("isBot", "Bot"),
     bool("isUnique", "Unique"),
   ],

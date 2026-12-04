@@ -40,6 +40,9 @@ export interface ClickRow {
   subId4?: string;
   subId5?: string;
   schemaVersion?: number;
+  httpStatus?: number;
+  botScore?: number;
+  outboundAction?: string;
 }
 
 export interface ClickCursor {
@@ -129,6 +132,7 @@ export type ClickColumnKey =
   | "secFetchDest"
   | "secFetchSite"
   | "inboundUrl"
+  | "httpStatus"
   | "creativeId"
   | "currency"
   | "cfRay"
@@ -175,6 +179,19 @@ const capturedText = (value: unknown): string =>
       ? String(value)
       : DASH;
 const network = (row: ClickRow, key: string) => capturedText(row.requestContext?.[key]);
+const domainFromInbound = (row: ClickRow): string => {
+  const direct = context(row, "domain");
+  if (direct !== DASH) return direct;
+  const inbound = row.context?.inboundUrl;
+  if (typeof inbound === "string" && inbound) {
+    try {
+      return new URL(inbound).hostname || DASH;
+    } catch {
+      return DASH;
+    }
+  }
+  return DASH;
+};
 const context = (row: ClickRow, key: string) => capturedText(row.context?.[key] ?? row.requestContext?.[key]);
 const subIdValue = (row: ClickRow, index: number) => {
   const values = row.subIds ?? (Array.isArray(row.context?.subIds) ? row.context.subIds : []);
@@ -250,7 +267,7 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       operatingSystem: (r) => r.os ?? "—",
       osVersion: (r) => context(r, "osVersion"),
       browserVersion: (r) => context(r, "browserVersion"),
-      domain: (r) => context(r, "domain"),
+      domain: (r) => domainFromInbound(r),
       year: (r) => logDatePart(r.ts, "year"),
       month: (r) => logDatePart(r.ts, "month"),
       day: (r) => logDatePart(r.ts, "day"),
@@ -281,6 +298,7 @@ export const CLICK_COLUMNS: ClickColumn[] = [
     key: "secFetchMode",
     label: "Outbound action",
     value: (r) => {
+      if (r.outboundAction) return r.outboundAction;
       const action = context(r, "outboundAction");
       return action !== DASH ? action : network(r, "secFetchMode");
     },
@@ -302,11 +320,20 @@ export const CLICK_COLUMNS: ClickColumn[] = [
     },
   },
   { key: "inboundUrl", label: "Request URL", value: (r) => context(r, "inboundUrl") },
+  {
+    key: "httpStatus",
+    label: "HTTP status",
+    value: (r) => (r.httpStatus != null && r.httpStatus > 0 ? String(r.httpStatus) : DASH),
+  },
   { key: "creativeId", label: "Creative ID", value: (r) => context(r, "creativeId") },
   { key: "currency", label: "Currency", value: (r) => context(r, "currency") },
   { key: "ipClass", label: "IP reputation", value: (r) => network(r, "ip_class") },
   { key: "ipScore", label: "IP score", value: (r) => network(r, "ip_score") },
-  { key: "botScore", label: "Bot score", value: (r) => network(r, "bot_score") },
+  {
+    key: "botScore",
+    label: "Bot score",
+    value: (r) => (r.botScore != null ? String(r.botScore) : network(r, "bot_score")),
+  },
   {
     key: "isEuCountry",
     label: "EU country",

@@ -878,7 +878,6 @@ export async function executeClick(
   const osVersionVal = availableText("os_version");
   const browserVersionVal = availableText("browser_version");
   const siteVal = availableText("site");
-  const domainVal = requestUrl.hostname;
   const externalIdVal = normalizedInput.canonical.external_id;
   const adCampaignIdVal = normalizedInput.canonical.ad_campaign_id;
   const creativeIdVal = normalizedInput.canonical.creative_id;
@@ -906,7 +905,6 @@ export async function executeClick(
       ...(osVersionVal ? { osVersion: osVersionVal } : {}),
       ...(browserVersionVal ? { browserVersion: browserVersionVal } : {}),
       ...(siteVal ? { site: siteVal } : {}),
-      ...(domainVal ? { domain: domainVal } : {}),
       inboundUrl: requestUrl.toString().slice(0, 1024),
       ...(externalIdVal ? { externalId: externalIdVal } : {}),
       ...(adCampaignIdVal ? { adCampaignId: adCampaignIdVal } : {}),
@@ -1830,6 +1828,7 @@ export async function executeClick(
           globalUnique: globalUniqueBit,
           // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
           bridgeTimeMs: workerMsV2,
+          httpStatus: result.response.status,
           cost: entryCost,
           revenue: 0,
         });
@@ -2000,6 +1999,7 @@ export async function executeClick(
         // #perf d7 口径统一：direct-url 也是真实用户响应，同样记「生成响应前的 worker 耗时」。
         // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
         bridgeTimeMs: workerMsDirect,
+        httpStatus: 302,
       });
     }
     await appendUniquenessCookie();
@@ -2102,6 +2102,7 @@ export async function executeClick(
         revenue: 0,
         // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
         bridgeTimeMs: workerMsAction,
+        httpStatus: 200,
       });
     }
     await appendUniquenessCookie();
@@ -2342,11 +2343,16 @@ export async function executeClick(
       globalUnique: globalUniqueBit,
       // #65 TTB / #perf：主 302 路径此前不写 d7，导致真实用户 worker 耗时无法回读（AE d7 恒 0）。
       bridgeTimeMs: workerMs302,
+      httpStatus: response.status,
       // #perf 本击回源 D1 的段名（逗号分隔，""=全部命中缓存）。按 d7 × 此列可分稳态/冷击 P95。
       // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
       context: {
         ...collection.context,
-        outboundAction: landingHtml ? "landing" : offer.redirectType === "302" ? "redirect" : offer.redirectType,
+        outboundAction: landingHtml
+          ? "landing"
+          : !offer.redirectType || offer.redirectType === "302"
+            ? "redirect"
+            : offer.redirectType,
         offerUrl: offer.url.slice(0, 512),
         ...(targetUrl ? { destinationUrl: targetUrl.slice(0, 512) } : {}),
         cfgSrc,

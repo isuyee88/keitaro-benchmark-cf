@@ -149,6 +149,7 @@ it("prefers outbound behavior fields in secFetch slots and exposes newly surface
     },
   };
   expect(col("inboundUrl").value(row)).toBe("https://p.isuyee.com/c/61?external_id=ext-1&keyword=kw");
+  expect(col("domain").value(row)).toBe("p.isuyee.com");
   expect(col("secFetchMode").value(row)).toBe("redirect");
   expect(col("secFetchDest").value(row)).toBe("https://offer.example/base?a=1");
   expect(col("secFetchSite").value(row)).toBe("https://offer.example/base?a=1&subid=abc");

@@ -6,9 +6,28 @@
 // #304（阶段1 影子期）不递增：仅在 b19 requestContext JSON 追加可选键 bot_reason[] / bot_score，
 // 不改变任何 blob/double 槽位或语义（内容级 expand-only，旧读者忽略未知键即兼容）。
 // v6（IP 信誉 B 阶段）：d9 = ip_score，d10 = blocked（正常点击 0）；b19 追加 ip_class/ip_proxy/ip_reason/ip_src。
-export const CLICK_SCHEMA_VERSION = 6;
+// v7（输入/输出归一化与增量 double 槽位）：d11 = httpStatus，d12 = botScore，d13 = outboundActionCode；
+//     b19 瘦身（移除冗余样板与 not_projected 噪音）；b20 扩至 6KB 并仅存 subId6-10 + 出站/追踪扩展字段。
+export const CLICK_SCHEMA_VERSION = 7;
 export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
 export const CLICK_BLOB_HARD_LIMIT = 16 * 1024;
+export const CLICK_CONTEXT_MAX_BYTES = 6144;
+export const CLICK_REQUEST_CONTEXT_MAX_BYTES = 4096;
+
+export const OUTBOUND_ACTION_CODES: Record<string, number> = {
+  redirect: 1,
+  direct_redirect: 2,
+  landing: 3,
+  show_text: 4,
+  show_html: 5,
+  show_404: 6,
+  do_nothing: 7,
+  block_redirect: 8,
+  blocked_404: 9,
+};
+export const OUTBOUND_ACTION_BY_CODE: Record<number, string> = Object.fromEntries(
+  Object.entries(OUTBOUND_ACTION_CODES).map(([k, v]) => [v, k]),
+);
 export const CLICK_FIELDS = {
   subId1: { slot: 14, label: "Sub ID 1", filter: true },
   subId2: { slot: 15, label: "Sub ID 2", filter: true },
@@ -28,7 +47,15 @@ export const CLICK_NETWORK_FILTERS = [
   "timezone",
   "xRequestedWith",
 ] as const;
-export const CLICK_CONTEXT_FILTERS = ["keyword", "searchEngine"] as const;
+export const CLICK_CONTEXT_FILTERS = [
+  "keyword",
+  "searchEngine",
+  "externalId",
+  "adCampaignId",
+  "creativeId",
+  "outboundAction",
+  "visitorCode",
+] as const;
 export const utf8Length = (value: string): number => new TextEncoder().encode(value).byteLength;
 export function truncateUtf8(value: string, maximum: number): string {
   if (utf8Length(value) <= maximum) return value;
@@ -53,4 +80,9 @@ export const CLICK_FIELD_LABELS: Record<string, string> = {
   xRequestedWith: "X-Requested-With",
   keyword: "Keyword",
   searchEngine: "Search engine",
+  externalId: "External ID",
+  adCampaignId: "Ad Campaign ID",
+  creativeId: "Creative ID",
+  outboundAction: "Outbound action",
+  visitorCode: "Visitor code",
 };

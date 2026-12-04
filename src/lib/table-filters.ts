@@ -27,6 +27,8 @@ const CLICK_COLUMNS: Record<string, Column> = {
   subId: { sql: "blob13" },
   isUnique: { sql: "double1", numeric: true },
   cost: { sql: "double2", numeric: true },
+  httpStatus: { sql: "double11", numeric: true },
+  botScore: { sql: "double12", numeric: true },
 };
 const CONVERSION_COLUMNS: Record<string, Column> = {
   ...Object.fromEntries(

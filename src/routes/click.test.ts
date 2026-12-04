@@ -191,7 +191,7 @@ describe("GET /c/:token 点击热路径", () => {
     expect(response.status).toBe(302);
     expect(writeDataPoint).toHaveBeenCalledTimes(1);
     expect(JSON.parse(writeDataPoint.mock.calls[0][0].blobs[19])).toMatchObject({
-      keyword,
+      ...(keyword ? { keyword } : {}),
       searchEngine,
       searchEngineSource: source,
     });
@@ -237,7 +237,9 @@ describe("GET /c/:token 点击热路径", () => {
     const workerDur = Number(/worker;dur=([\d.]+)/.exec(res.headers.get("server-timing") || "")?.[1]);
     expect(Number.isFinite(workerDur)).toBe(true);
     expect(dp.doubles[6]).toBe(Math.round(workerDur));
-    expect(dp.doubles[7]).toBe(6); // d8 schema v6
+    expect(dp.doubles[7]).toBe(7); // d8 schema v7
+    expect(dp.doubles[10]).toBe(302); // d11 httpStatus
+    expect(dp.doubles[12]).toBe(1); // d13 outboundActionCode=redirect
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link
@@ -2042,7 +2044,7 @@ it("projects normalized Sub IDs independently and stores actual request headers"
   expect(point.blobs.slice(13, 18)).toEqual(["one", "two", "", "", "five"]);
   expect(JSON.parse(point.blobs[18])).toMatchObject({ ip: "2001:db8::1234", xRequestedWith: "XMLHttpRequest" });
   expect(JSON.parse(point.blobs[19])).toMatchObject({
-    subIds: ["one", "two", "", "", "five", "", "", "", "", "ten"],
+    subIds: [null, null, null, null, null, "", "", "", "", "ten"],
     searchEngine: "claimed",
     searchEngineSource: "client_asserted",
   });

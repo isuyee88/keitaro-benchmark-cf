@@ -1,4 +1,4 @@
-import { truncateUtf8, utf8Length } from "../../shared/click-field-registry";
+import { CLICK_REQUEST_CONTEXT_MAX_BYTES, truncateUtf8, utf8Length } from "../../shared/click-field-registry";
 export interface ProjectionOmission {
   field: string;
   reason: "oversize" | "serialization" | "not_projected";
@@ -49,7 +49,7 @@ const HEADERS: Record<string, string> = {
 export function extractClickRequestContext(request: { headers: Headers; cf?: unknown }): ClickRequestContext {
   const cf = request.cf && typeof request.cf === "object" ? (request.cf as Record<string, unknown>) : {};
   const omissions: ProjectionOmission[] = [];
-  const result: ClickRequestContext = { projection: "allowlist-v2", rawCfArchived: false, rawCfStatus: "not_archived" };
+  const result: ClickRequestContext = {};
   const setText = (key: string, value: string, maximum: number) => {
     if (utf8Length(value) <= maximum) result[key] = value;
     else omissions.push({ field: key, reason: "oversize" });
@@ -75,15 +75,12 @@ export function extractClickRequestContext(request: { headers: Headers; cf?: unk
     if (typeof value === "string") setText(key, value, 256);
     else if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) result[key] = value;
   }
-  const projectedCf = new Set([...CF_FIELDS, "isEUCountry", "edgeL4", "botManagement"]);
-  for (const key of Object.keys(cf))
-    if (!projectedCf.has(key)) omissions.push({ field: `cf.${truncateUtf8(key, 64)}`, reason: "not_projected" });
   if (omissions.length) result.projectionOmissions = omissions;
-  // AE is a bounded projection. Restricted handshake/certificate material has no raw archive in this release.
+  // AE is a bounded projection; non-allowlisted cf fields are silently skipped rather than stored per click.
   return result;
 }
 export function serializeClickRequestContext(context: ClickRequestContext): string {
-  return boundedJson(context, 5120);
+  return boundedJson(context, CLICK_REQUEST_CONTEXT_MAX_BYTES);
 }
 export function boundedJson(context: Record<string, unknown>, maximum: number): string {
   let selected: Record<string, unknown> = {};

@@ -1,4 +1,10 @@
-import { CLICK_SCHEMA_VERSION, CLICK_BLOB_SOFT_LIMIT, utf8Length } from "../../shared/click-field-registry";
+import {
+  CLICK_SCHEMA_VERSION,
+  CLICK_BLOB_SOFT_LIMIT,
+  CLICK_CONTEXT_MAX_BYTES,
+  OUTBOUND_ACTION_CODES,
+  utf8Length,
+} from "../../shared/click-field-registry";
 import { boundedJson, serializeClickRequestContext, type ClickRequestContext } from "./click-request-context";
 // AE 槽位工厂：把一次「点击事件」映射到 AE 40 列布局契约（append-only）。
 // 槽位布局冻结见 docs/90-PLAN.md §4.3 与 docs/m2-plan.md §2。
@@ -42,16 +48,18 @@ export interface ClickAnalyticsRow {
   // 旧行缺省为 0；报表/rollup 不读 d10，blocked 点击走独立 index，不影响既有口径。
   ipScore?: number;
   blocked?: 0 | 1;
+  // v7（方案 A 增量槽位）：d11 = httpStatus，d12 = botScore，d13 = outboundActionCode
+  httpStatus?: number;
+  botScore?: number;
+  outboundAction?: string;
   cost: number; // 点击时解析的投流成本。
   revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
 }
 
-/**
- * 按 AE 契约写入一个 datapoint。writeDataPoint 非阻塞，**不得 await**（避免拖慢热路径）。
- * 返回 void；调用方自行保留 row。
- */
-export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyticsRow): void {
-  // A legacy flattened subId has no reliable ordinal; never infer Sub ID 1 from it.
+function buildClickContextJson(row: ClickAnalyticsRow): {
+  indexedSubIds: string[];
+  contextJson: string;
+} {
   const rawSubIds = Array.from({ length: 10 }, (_, i) => row.subIds?.[i]);
   const subIdStates = rawSubIds.map((value) =>
     value === undefined
@@ -65,21 +73,53 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
   const subIds = rawSubIds.map((value, i) =>
     subIdStates[i] === "not_projected" || value === undefined ? null : value,
   );
+  // b14–b18 已独立存 subId1–5，b20 仅保留 subId6–10（前 5 位置 null 避免重复占用 JSON 字节）。
+  const contextSubIds = subIds.map((value, i) => (i < 5 ? null : value));
   const oversizeFields = rawSubIds.flatMap((_, i) => (subIdStates[i] === "not_projected" ? [`subId${i + 1}`] : []));
   const extra = Object.fromEntries(
     Object.entries(row.context ?? {}).filter(
-      ([key]) => !["subIds", "subIdStates", "oversizeFields", "projectionTruncated", "truncatedFields"].includes(key),
+      ([key, value]) =>
+        !["subIds", "subIdStates", "oversizeFields", "projectionTruncated", "truncatedFields"].includes(key) &&
+        value !== "" &&
+        value !== undefined &&
+        value !== null,
     ),
   );
-  const context = boundedJson(
+  const contextJson = boundedJson(
     {
-      subIds,
+      subIds: contextSubIds,
       subIdStates,
       ...(oversizeFields.length ? { oversizeFields } : {}),
       ...extra,
     },
-    4096,
+    CLICK_CONTEXT_MAX_BYTES,
   );
+  return {
+    indexedSubIds: subIds.slice(0, 5).map((value) => value ?? ""),
+    contextJson,
+  };
+}
+
+function resolveTelemetryDoubles(row: ClickAnalyticsRow): {
+  botScore: number;
+  outboundActionCode: number;
+} {
+  const rawAction = row.outboundAction ?? row.context?.outboundAction;
+  const outboundAction = typeof rawAction === "string" ? rawAction : undefined;
+  const outboundActionCode = outboundAction ? (OUTBOUND_ACTION_CODES[outboundAction] ?? 0) : 0;
+  const rawBotScore = row.botScore ?? row.requestContext?.bot_score;
+  const botScore = typeof rawBotScore === "number" && Number.isFinite(rawBotScore) ? rawBotScore : 0;
+  return { botScore, outboundActionCode };
+}
+
+/**
+ * 按 AE 契约写入一个 datapoint。writeDataPoint 非阻塞，**不得 await**（避免拖慢热路径）。
+ * 返回 void；调用方自行保留 row。
+ */
+export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyticsRow): void {
+  // A legacy flattened subId has no reliable ordinal; never infer Sub ID 1 from it.
+  const { indexedSubIds, contextJson } = buildClickContextJson(row);
+  const { botScore, outboundActionCode } = resolveTelemetryDoubles(row);
   const point = {
     indexes: [row.campaignId],
     doubles: [
@@ -93,6 +133,9 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       CLICK_SCHEMA_VERSION, // d8 schema version
       row.ipScore ?? 0, // d9 IP reputation score（schema v6）
       row.blocked ?? 0, // d10 blocked-by-rule（schema v6；正常点击 0）
+      row.httpStatus ?? 0, // d11 最终 HTTP 状态码（schema v7）
+      botScore, // d12 Bot 评分（schema v7）
+      outboundActionCode, // d13 出站动作枚举码（schema v7）
     ],
     blobs: [
       row.clickId, // b1
@@ -108,9 +151,9 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.referrer, // b11
       row.ts, // b12
       row.subId, // b13（M5 启用：子渠道 ID）
-      ...subIds.slice(0, 5).map((value) => value ?? ""),
+      ...indexedSubIds,
       serializeClickRequestContext(row.requestContext ?? {}),
-      context,
+      contextJson,
     ],
   };
   // Keep the legacy equality/attribution contract intact. Optional JSON is bounded above;
