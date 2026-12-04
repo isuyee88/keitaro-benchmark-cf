@@ -10,6 +10,7 @@
 import type { Context, Hono } from "hono";
 
 import type { Env } from "../../../types";
+import { queryAll } from "../../../infra/db";
 import { writeConversion } from "../../../lib/conversions";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
 import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnectorConfig } from "./registry";
@@ -57,11 +58,12 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 }
 
 async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOffer[]> {
-  const res = await db
-    .prepare("SELECT name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL")
-    .bind(networkId)
-    .all<OfferRow>();
-  return (res.results ?? []).map((r) => ({
+  const rows = await queryAll<OfferRow>(
+    db,
+    "SELECT name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
+    [networkId],
+  );
+  return rows.map((r) => ({
     name: r.name,
     url: r.url,
     status: r.status,
@@ -200,15 +202,15 @@ async function reconcile(c: ConnectorCtx) {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
   }
   const { unique, duplicates, invalid } = dedupeConversions(fetched);
-  const tracked = await c.env.DB.prepare(
+  const tracked = await queryAll<{ conversionId: string; revenue: number | null }>(
+    c.env.DB,
     `SELECT c.conversion_id AS conversionId, c.revenue AS revenue
        FROM conversions c JOIN offers o ON o.id = c.offer_id
       WHERE o.network_id = ? AND c.created_at >= ? AND c.created_at <= ?
       LIMIT ?`,
-  )
-    .bind(networkId, range.from, range.to, RECONCILE_MAX_TRACKER_ROWS)
-    .all<{ conversionId: string; revenue: number | null }>();
-  const result = reconcileConversions(unique, tracked.results ?? []);
+    [networkId, range.from, range.to, RECONCILE_MAX_TRACKER_ROWS],
+  );
+  const result = reconcileConversions(unique, tracked);
   return c.json({ ok: true, from: range.from, to: range.to, duplicates, invalid, ...result });
 }
 export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
