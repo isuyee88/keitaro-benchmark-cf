@@ -65,6 +65,22 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
 
+  ops-gate:
+    name: ops release-gate self-tests
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    # 2026-12-04：发布门禁自测此前**没有任何 runner 执行**（仅被 BOOTSTRAP_PATHS 哈希追踪）。
+    # 13 个文件 / 590 项测试覆盖 do-lifecycle、local-deploy、stage-verify、manual-release、
+    # prod-smoke/prod-verify、Landing QA 全链路与 local-upload-confirmation。
+    # 全部纯本地、不触网、确定性，故设为阻塞门禁。
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Run ops release-gate self-tests
+        run: npm run test:ops
+
   unit:
     name: unit (vitest)
     needs: changes
@@ -231,7 +247,7 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    needs: [changes, quality, unit, qa, cloudflare, e2e, perf, codex]
+    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, perf, codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -246,6 +262,7 @@ jobs:
           | `changes` (docs_only=${{ needs.changes.outputs.docs_only }}) | Routing | `${{ needs.changes.result }}` |
           | `quality` (lint + typecheck) | **Blocking** | `${{ needs.quality.result }}` |
           | `unit` (vitest) | **Blocking** | `${{ needs.unit.result }}` |
+          | `ops-gate` (release-gate self-tests, 590) | **Blocking** | `${{ needs.ops-gate.result }}` |
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
           | `e2e` (Playwright workerd+fixture) | Non-blocking | `${{ needs.e2e.result }}` |
@@ -253,10 +270,11 @@ jobs:
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
           EOF
 
-          for gate in quality unit qa cloudflare; do
+          for gate in quality unit ops-gate qa cloudflare; do
             case "$gate" in
               quality) res="${{ needs.quality.result }}" ;;
               unit) res="${{ needs.unit.result }}" ;;
+              ops-gate) res="${{ needs.ops-gate.result }}" ;;
               qa) res="${{ needs.qa.result }}" ;;
               cloudflare) res="${{ needs.cloudflare.result }}" ;;
             esac
