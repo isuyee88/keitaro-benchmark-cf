@@ -53,7 +53,11 @@ export function prepareStmt(db: DbLike, sql: string, params: readonly unknown[] 
     throw new Error(`D1 bind limit exceeded: ${params.length} > ${D1_MAX_BIND_PARAMS}`);
   }
   const stmt = db.prepare(sql);
-  return params.length > 0 ? stmt.bind(...params) : stmt;
+  if (params.length > 0) return stmt.bind(...params);
+  // 兼容部分测试桩只在 bind() 后暴露 .first() / .all() 的写法。
+  return typeof (stmt as { first?: unknown }).first === "function" || typeof stmt.bind !== "function"
+    ? stmt
+    : stmt.bind();
 }
 
 /** 查询多行（返回归一化数组，无结果返回 `[]`）。 */
