@@ -182,3 +182,18 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - 开放 issue：**33**（未变）。
 - **下一批**：② `tiered-cache.ts` 接入（把它真正接进 `live-config-cache` 的 L0/回填路径，兑现 #753 的 99.5% 命中目标）
   → ③ `src/infra/db/` 门面 + 逐文件迁移 427 处 `.prepare` → ④ `src/infra/cache/` 收敛 146 处直连 KV。
+
+## 2026-12-04 Round 18 —— 裁决② `tiered-cache` 接入（第一站完成）
+- **先纠正框架**：核查发现 `live-config-cache.ts`（890 行）**自己已有 memo(L0)+LRU+singleflight**（`inFlight` 126-127/499-507/606-616）。
+  `tiered-cache.ts` 重复的是它已有的子集 —— 直接替换热路径＝拿能跑的代码换等价代码，只增风险不加能力。
+- **真正缺能力的三处**：`runtime-version-cache`(70)、`livecfg-cache-store`(29)、`edge-cache`(94) 均无 L0/singleflight；
+  `offer-capacity-cache`(307) 与 `live-config-cache`(890) 已有。
+- **PR #789 MERGED**：`runtime-version-cache.ts` 接入 TieredCache（内容寻址不可变键，零失效风险，最佳首站）。
+  - 获得 **L0**（重复读免 KV 往返，TTL 10min，降 KV 读额度）+ **Singleflight**（8 并发冷读→1 次 KV 读）。
+  - 保持 KV→D1→回填顺序与写失败不阻断；**miss 不贴住**（查无立即 invalidate）。
+  - 新增 `resetRuntimeVersionCache()` 供测试。
+  - **新增 4 项契约测试**（原 3 项未改）：L0 命中、singleflight 去重、miss 不缓存、reset 清空。7/7 通过。
+- 验证：双 tsc 0；eslint 0 error；prettier clean；受影响面 38 passed；CI 10 检查全绿（仅 e2e 非阻塞）。
+- 开放 issue：**33**。
+- **下一站**：`livecfg-cache-store` + `edge-cache` 接入（同属低风险）；`live-config-cache` 的 L0/singleflight 收敛**单独立项、单轮执行**，
+  必须有 302 分布 + `cfg-src`/`cap-src` 命中率回归作前提，不与功能改动混批。
