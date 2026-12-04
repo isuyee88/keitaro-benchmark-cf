@@ -1,5 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { EntityQuery } from "./entities";
+import { chunkedInQuery, executeBatch, executeSql, isUniqueError, prepareStmt, queryAll, queryOne } from "../infra/db";
 
 /** Campaign-scoped routing fields for a shared Flow. */
 export interface CampaignFlowPatch {
@@ -20,17 +21,10 @@ export type CampaignFlowWriteResult =
 
 const ID = /^[1-9]\d{0,18}$/;
 const PATCH_FIELDS = ["weight", "position", "is_default", "state", "collect_clicks"] as const;
-const MAX_IDS_PER_QUERY = 99;
 
 const ids = (values: Iterable<string>) => [
   ...new Set([...values].filter((value) => typeof value === "string" && ID.test(value))),
 ];
-
-function chunks<T>(values: T[], size = MAX_IDS_PER_QUERY): T[][] {
-  const out: T[][] = [];
-  for (let index = 0; index < values.length; index += size) out.push(values.slice(index, index + size));
-  return out;
-}
 
 /**
  * Re-runnable backfill for legacy rows created while shared creation rolls out.
@@ -38,19 +32,18 @@ function chunks<T>(values: T[], size = MAX_IDS_PER_QUERY): T[][] {
  * A single INSERT SELECT cannot see its own new rows, so promotion must run afterwards.
  */
 export async function backfillCampaignFlows(db: D1Database): Promise<number> {
-  const attached = await db
-    .prepare(
-      `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks, created_at, updated_at)
+  const attached = await executeSql(
+    db,
+    `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks, created_at, updated_at)
        SELECT campaign_id, id, weight, position, 0, state, collect_clicks, created_at, updated_at
        FROM flows
        WHERE campaign_id IS NOT NULL AND campaign_id <> ''
        ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-    )
-    .run();
+  );
   for (const kind of [1, 2] as const) {
-    await db
-      .prepare(
-        `UPDATE campaign_flows
+    await executeSql(
+      db,
+      `UPDATE campaign_flows
          SET is_default = ${kind}
          WHERE is_default = 0
            AND flow_id = (
@@ -62,19 +55,19 @@ export async function backfillCampaignFlows(db: D1Database): Promise<number> {
              SELECT 1 FROM campaign_flows existing
              WHERE existing.campaign_id = campaign_flows.campaign_id AND existing.is_default = ${kind}
            )`,
-      )
-      .run();
+    );
   }
-  return Number(attached.meta?.changes ?? 0);
+  return attached.changes;
 }
 
 export async function listCampaignFlowIds(db: D1Database, campaignId: string): Promise<string[]> {
   if (!ID.test(campaignId)) return [];
-  const result = await db
-    .prepare("SELECT flow_id FROM campaign_flows WHERE campaign_id = ? ORDER BY position ASC, flow_id ASC")
-    .bind(campaignId)
-    .all<{ flow_id: unknown }>();
-  return (result.results ?? []).map((row) => String(row.flow_id));
+  const rows = await queryAll<{ flow_id: unknown }>(
+    db,
+    "SELECT flow_id FROM campaign_flows WHERE campaign_id = ? ORDER BY position ASC, flow_id ASC",
+    [campaignId],
+  );
+  return rows.map((row) => String(row.flow_id));
 }
 
 /**
@@ -85,36 +78,31 @@ export async function listCampaignFlowIds(db: D1Database, campaignId: string): P
  */
 export async function listFlowCampaigns(db: D1Database, flowId: string): Promise<string[]> {
   if (!ID.test(flowId)) return [];
-  const result = await db
-    .prepare(
-      `SELECT cf.campaign_id FROM campaign_flows cf
+  const rows = await queryAll<{ campaign_id: unknown }>(
+    db,
+    `SELECT cf.campaign_id FROM campaign_flows cf
         JOIN campaigns c ON CAST(c.id AS TEXT) = cf.campaign_id AND c.archived_at IS NULL
         WHERE cf.flow_id = ? ORDER BY cf.campaign_id ASC`,
-    )
-    .bind(flowId)
-    .all<{ campaign_id: unknown }>();
-  return (result.results ?? []).map((row) => String(row.campaign_id));
+    [flowId],
+  );
+  return rows.map((row) => String(row.campaign_id));
 }
 
 export async function countFlowCampaigns(db: D1Database, flowId: string): Promise<number> {
   if (!ID.test(flowId)) return 0;
-  const row = await db
-    .prepare("SELECT COUNT(*) AS n FROM campaign_flows WHERE flow_id = ?")
-    .bind(flowId)
-    .first<{ n: unknown }>();
+  const row = await queryOne<{ n: unknown }>(db, "SELECT COUNT(*) AS n FROM campaign_flows WHERE flow_id = ?", [
+    flowId,
+  ]);
   return Number(row?.n ?? 0);
 }
 
 async function activeIds(db: D1Database, table: "campaigns" | "flows", values: string[]): Promise<Set<string>> {
-  const found = new Set<string>();
-  for (const chunk of chunks(values)) {
-    const result = await db
-      .prepare(`SELECT id FROM ${table} WHERE archived_at IS NULL AND id IN (${chunk.map(() => "?").join(",")})`)
-      .bind(...chunk)
-      .all<{ id: unknown }>();
-    for (const row of result.results ?? []) found.add(String(row.id));
-  }
-  return found;
+  const rows = await chunkedInQuery<{ id: unknown }>(
+    db,
+    (ph) => `SELECT id FROM ${table} WHERE archived_at IS NULL AND id IN (${ph})`,
+    values,
+  );
+  return new Set(rows.map((row) => String(row.id)));
 }
 
 /** Seed values for a new association: the Flow's own routing fields, exactly as migration 0063 backfills. */
@@ -128,13 +116,11 @@ interface FlowRoutingSeed {
   collect_clicks: number;
 }
 async function flowRoutingSeed(db: D1Database, flowId: string): Promise<FlowRoutingSeed | null> {
-  const row = await db
-    .prepare(
-      "SELECT weight, position, is_default, state, collect_clicks, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
-    )
-    .bind(flowId)
-    .first<FlowRoutingSeed>();
-  return row ? row : null;
+  return queryOne<FlowRoutingSeed>(
+    db,
+    "SELECT weight, position, is_default, state, collect_clicks, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
+    [flowId],
+  );
 }
 
 /**
@@ -156,7 +142,7 @@ const MIRROR_UPDATE_SQL = `UPDATE flows SET campaign_id = (
 
 export async function refreshFlowCampaignMirror(db: D1Database, flowId: string): Promise<void> {
   if (!ID.test(flowId)) return;
-  await db.prepare(MIRROR_UPDATE_SQL).bind(flowId, flowId).run();
+  await executeSql(db, MIRROR_UPDATE_SQL, [flowId, flowId]);
 }
 
 /**
@@ -191,15 +177,17 @@ export async function attachFlows(
   const targets = `SELECT CAST(target.id AS TEXT) AS id FROM json_each(?) requested
     JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
     WHERE f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT)`;
-  const results = await db.batch([
-    db
-      .prepare(`SELECT 1 FROM flows f WHERE ${matchesSeed} AND ${legacyConflict}`)
-      .bind(flowId, seed.schema_revision, seed.runtime_revision),
+  const results = await executeBatch(db, [
+    prepareStmt(db, `SELECT 1 FROM flows f WHERE ${matchesSeed} AND ${legacyConflict}`, [
+      flowId,
+      seed.schema_revision,
+      seed.runtime_revision,
+    ]),
     // Materialize the old owner before another association takes authority. If the owner
     // is explicitly requested, let the second statement insert and count it instead.
-    db
-      .prepare(
-        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+    prepareStmt(
+      db,
+      `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
       SELECT f.campaign_id, f.id, f.weight, f.position, ${kindAt("f.campaign_id")}, f.state, f.collect_clicks
       FROM flows f JOIN campaigns owner ON owner.id=f.campaign_id AND owner.archived_at IS NULL
       WHERE ${matchesSeed}
@@ -207,21 +195,21 @@ export async function attachFlows(
         AND NOT ${legacyConflict}
         AND NOT EXISTS (SELECT 1 FROM campaign_flows linked WHERE linked.flow_id=CAST(f.id AS TEXT))
       ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-      )
-      .bind(flowId, seed.schema_revision, seed.runtime_revision, targetIds, targetIds),
-    db
-      .prepare(
-        `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
+      [flowId, seed.schema_revision, seed.runtime_revision, targetIds, targetIds],
+    ),
+    prepareStmt(
+      db,
+      `INSERT INTO campaign_flows (campaign_id, flow_id, weight, position, is_default, state, collect_clicks)
       SELECT CAST(target.id AS TEXT), f.id, f.weight, f.position, ${kindAt("CAST(target.id AS TEXT)")}, f.state, f.collect_clicks
       FROM flows f JOIN json_each(?) requested
       JOIN campaigns target ON target.id=requested.value AND target.archived_at IS NULL
       WHERE ${matchesSeed} AND NOT ${legacyConflict}
         AND (f.action_type IS NOT 'send_to_campaign' OR trim(f.action_payload) <> CAST(target.id AS TEXT))
       ON CONFLICT(campaign_id, flow_id) DO NOTHING`,
-      )
-      .bind(targetIds, flowId, seed.schema_revision, seed.runtime_revision),
-    db.prepare("SELECT changes() AS attached"),
-    db.prepare(`${MIRROR_UPDATE_SQL} AND changes() > 0`).bind(flowId, flowId),
+      [targetIds, flowId, seed.schema_revision, seed.runtime_revision],
+    ),
+    prepareStmt(db, "SELECT changes() AS attached"),
+    prepareStmt(db, `${MIRROR_UPDATE_SQL} AND changes() > 0`, [flowId, flowId]),
   ]);
   if (results[0].results?.length) return { attached: 0, skipped: requested.length, conflict: "legacy_slot" };
   const attached = Number((results[3].results?.[0] as { attached?: number } | undefined)?.attached ?? 0);
@@ -251,11 +239,7 @@ export async function mirrorFlowRoutingToAssociation(
   const seed = await flowRoutingSeed(db, flowId);
   if (!seed) return;
   const query = flowRoutingAssociationQuery(flowId, previous, seed, changed);
-  if (query)
-    await db
-      .prepare(query.sql)
-      .bind(...query.params)
-      .run();
+  if (query) await executeSql(db, query.sql, query.params);
 }
 
 /** The Flow writer puts this statement in the parent CAS transaction. */
@@ -317,12 +301,13 @@ export async function detachFlow(
     )`,
     params: [campaignId, flowId, campaignId, campaignId],
   });
-  const [updated, deleted] = await db.batch([
-    db.prepare(query.sql).bind(...query.params),
+  const [updated, deleted] = await executeBatch(db, [
+    prepareStmt(db, query.sql, query.params),
     // changes() refers to the preceding guarded parent UPDATE, excluding trigger writes.
-    db
-      .prepare("DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ? AND changes() > 0")
-      .bind(campaignId, flowId),
+    prepareStmt(db, "DELETE FROM campaign_flows WHERE campaign_id = ? AND flow_id = ? AND changes() > 0", [
+      campaignId,
+      flowId,
+    ]),
   ]);
   return Number(updated.meta?.changes ?? 0) > 0 || Number(deleted.meta?.changes ?? 0) > 0;
 }
@@ -353,16 +338,15 @@ export async function updateCampaignFlow(
     params: [...values, campaignId, campaignId, flowId, campaignId],
   });
   try {
-    const result = await db
-      .prepare(
-        `${query.sql}
+    const result = await executeSql(
+      db,
+      `${query.sql}
          ON CONFLICT(campaign_id, flow_id) DO UPDATE SET ${assignments}, updated_at = excluded.updated_at`,
-      )
-      .bind(...query.params)
-      .run();
-    return Number(result.meta?.changes ?? 0) > 0 ? { ok: true } : { ok: false, reason: "not_found" };
+      query.params,
+    );
+    return result.changes > 0 ? { ok: true } : { ok: false, reason: "not_found" };
   } catch (error) {
-    if (String((error as { message?: unknown }).message ?? "").includes("UNIQUE constraint failed")) {
+    if (isUniqueError(error)) {
       const field = patch.is_default === 1 ? "default" : "forced";
       return { ok: false, reason: "conflict", field };
     }
