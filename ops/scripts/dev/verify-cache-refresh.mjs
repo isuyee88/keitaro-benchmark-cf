@@ -118,12 +118,12 @@ async function main() {
   await api(`/api/admin/offers/${offerA.id}`, {
     method: "PUT",
     token,
-    body: { url: `https://example.com/${probeTag}-a-${suffix}`, status: "active" },
+    body: { name: offerA.name, url: `https://example.com/${probeTag}-a-${suffix}`, status: "active" },
   });
   await api(`/api/admin/offers/${offerB.id}`, {
     method: "PUT",
     token,
-    body: { url: `https://example.com/${probeTag}-b-${suffix}`, status: "active" },
+    body: { name: offerB.name, url: `https://example.com/${probeTag}-b-${suffix}`, status: "active" },
   });
 
   let camp = existingCamps.find((c) => c.name === `${probeTag}-camp`);
@@ -228,11 +228,12 @@ async function main() {
 
   // 场景 B: 修改 Offer B 自身 URL
   const tStartB = performance.now();
-  await api(`/api/admin/offers/${offerB.id}`, {
+  const putB = await api(`/api/admin/offers/${offerB.id}`, {
     method: "PUT",
     token,
-    body: { url: `https://example.com/${probeTag}-b-v2-${suffix}` },
+    body: { name: offerB.name, url: `https://example.com/${probeTag}-b-v2-${suffix}` },
   });
+  if (putB.status !== 200) throw new Error(`Offer B PUT failed: ${putB.status} ${JSON.stringify(putB.json)}`);
   const tApiDoneB = performance.now();
   let afterApiMsB = null;
   while (performance.now() - tApiDoneB <= POLL_MAX_MS) {
