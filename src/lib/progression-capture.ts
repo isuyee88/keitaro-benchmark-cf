@@ -8,6 +8,7 @@ import {
 } from "../../shared/progression-report-contract";
 import { progressionDataset } from "./progression-query";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
+import { dbSession, executeBatch, executeSql, prepareStmt, queryOne } from "../infra/db";
 import { flowVisibleForCampaignExprSql } from "./flow-visibility";
 
 export interface TrustedCapture {
@@ -38,7 +39,7 @@ const validTime = (value: unknown): value is string => progressionReportTime.saf
 function primary(env: CaptureEnv): D1DatabaseSession {
   // Missing session support is an unknown authority, never a replica/fallback decision.
   if (typeof env.DB?.withSession !== "function") throw new Error("Capture primary unavailable");
-  return env.DB.withSession("first-primary");
+  return dbSession(env.DB, "first-primary") as unknown as D1DatabaseSession;
 }
 function servingVersion(env: CaptureEnv): { id: string; tag: string } | null {
   const version = env.CF_VERSION_METADATA;
@@ -173,12 +174,11 @@ export async function registerVerifiedCaptureDeployment(env: CaptureEnv, proof: 
   if (!role || !verified) return { ok: false, code: "invalid_evidence" };
   try {
     const db = primary(env);
-    const existing = await db
-      .prepare(
-        "SELECT worker_version_id,worker_version_tag,release_message,resource_role,revoked_at FROM progression_capture_deployments WHERE id=?",
-      )
-      .bind(verified.deploymentId)
-      .first<Record<string, unknown>>();
+    const existing = await queryOne<Record<string, unknown>>(
+      db,
+      "SELECT worker_version_id,worker_version_tag,release_message,resource_role,revoked_at FROM progression_capture_deployments WHERE id=?",
+      [verified.deploymentId],
+    );
     if (existing)
       return existing.worker_version_id === verified.versionId &&
         existing.worker_version_tag === verified.tag &&
@@ -187,18 +187,18 @@ export async function registerVerifiedCaptureDeployment(env: CaptureEnv, proof: 
         existing.revoked_at === null
         ? { ok: true }
         : { ok: false, code: "invalid_evidence" };
-    const results = await db.batch([
-      db
-        .prepare(
-          `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW}) WHERE resource_role=? AND revoked_at IS NULL`,
-        )
-        .bind(role),
-      db
-        .prepare(
-          `INSERT INTO progression_capture_deployments(id,resource_role,worker_version_id,worker_version_tag,release_message,evidence)
+    const results = await executeBatch(db, [
+      prepareStmt(
+        db,
+        `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW}) WHERE resource_role=? AND revoked_at IS NULL`,
+        [role],
+      ),
+      prepareStmt(
+        db,
+        `INSERT INTO progression_capture_deployments(id,resource_role,worker_version_id,worker_version_tag,release_message,evidence)
         VALUES(?,?,?,?,?,?)`,
-        )
-        .bind(verified.deploymentId, role, verified.versionId, verified.tag, verified.message, verified.evidence),
+        [verified.deploymentId, role, verified.versionId, verified.tag, verified.message, verified.evidence],
+      ),
     ]);
     return results.every((result) => result.success === true) && results[1]?.meta.changes === 1
       ? { ok: true }
@@ -213,14 +213,13 @@ export async function closeCaptureDeployment(env: CaptureEnv): Promise<ControlRe
   const role = progressionDataset(env.ENVIRONMENT);
   if (!role) return failed();
   try {
-    const result = await primary(env)
-      .prepare(
-        `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW})
+    const result = await executeSql(
+      primary(env),
+      `UPDATE progression_capture_deployments SET revoked_at=MAX(verified_at,${NOW})
       WHERE resource_role=? AND revoked_at IS NULL`,
-      )
-      .bind(role)
-      .run();
-    return result.success === true ? { ok: true } : failed();
+      [role],
+    );
+    return result.success ? { ok: true } : failed();
   } catch {
     return failed();
   }
@@ -244,9 +243,9 @@ export async function readTrustedCapture(
   try {
     const db = primary(env);
     const current = (session: D1DatabaseSession) =>
-      session
-        .prepare(
-          `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
+      queryOne<Record<string, unknown>>(
+        session,
+        `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
       FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id
       JOIN flows f ON CAST(f.id AS TEXT)=e.flow_id JOIN campaigns c ON CAST(c.id AS TEXT)=e.campaign_id
       JOIN app_settings p ON p.key='privacy'
@@ -254,9 +253,8 @@ export async function readTrustedCapture(
       WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL AND e.enabled_at<=${NOW}
       AND d.resource_role=e.resource_role AND d.revoked_at IS NULL AND d.verified_at<=e.enabled_at
       AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
-        )
-        .bind(role, scope.campaignId, scope.flowId, version.id, version.tag)
-        .first<Record<string, unknown>>();
+        [role, scope.campaignId, scope.flowId, version.id, version.tag],
+      );
     const row = await boundedRead(
       (async () => {
         const candidate = await current(db);
@@ -298,16 +296,15 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
   if (!role || !version || !progressionScopeSchema.safeParse(scope).success) return failed();
   try {
     const db = primary(env);
-    const candidate = await db
-      .prepare(
-        `SELECT p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
+    const candidate = await queryOne<Record<string, unknown>>(
+      db,
+      `SELECT p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
       FROM flows f JOIN campaigns c ON CAST(c.id AS TEXT)=?
       JOIN app_settings p ON p.key='privacy' ${PUBLICATION_JOIN}
       WHERE CAST(f.id AS TEXT)=? AND (${ELIGIBILITY})
       ORDER BY v.created_at DESC,v.flow_version_id LIMIT 1`,
-      )
-      .bind(scope.campaignId, scope.flowId)
-      .first<Record<string, unknown>>();
+      [scope.campaignId, scope.flowId],
+    );
     if (
       !candidate ||
       !privacyAllowed(candidate.privacy_value) ||
@@ -317,9 +314,9 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
     )
       return failed();
     const generation = `business:${crypto.randomUUID()}`;
-    const result = await db
-      .prepare(
-        `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id)
+    const result = await executeSql(
+      db,
+      `INSERT INTO progression_capture_epochs(generation,resource_role,campaign_id,flow_id,deployment_id)
       SELECT ?,?,CAST(c.id AS TEXT),CAST(f.id AS TEXT),d.id FROM flows f JOIN campaigns c ON CAST(c.id AS TEXT)=?
       JOIN app_settings p ON p.key='privacy' JOIN progression_capture_deployments d ON d.resource_role=? AND d.revoked_at IS NULL
       ${PUBLICATION_JOIN}
@@ -328,8 +325,7 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
       AND f.schema_revision=? AND f.landing_offer_mode=?
       AND (f.landing_offer_mode='independent' OR (v.flow_version_id=? AND v.payload_json=?))
       AND NOT EXISTS(SELECT 1 FROM progression_capture_epochs old WHERE old.resource_role=? AND old.campaign_id=? AND old.flow_id=? AND old.disabled_at IS NULL)`,
-      )
-      .bind(
+      [
         generation,
         role,
         scope.campaignId,
@@ -344,9 +340,9 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
         role,
         scope.campaignId,
         scope.flowId,
-      )
-      .run();
-    return result.success === true && result.meta.changes === 1 ? { ok: true } : failed();
+      ],
+    );
+    return result.success && result.changes === 1 ? { ok: true } : failed();
   } catch {
     return failed();
   }
@@ -355,14 +351,13 @@ export async function disableProgressionCapture(env: CaptureEnv, scope: Progress
   const role = progressionDataset(env.ENVIRONMENT);
   if (!role || !progressionScopeSchema.safeParse(scope).success) return failed();
   try {
-    const result = await primary(env)
-      .prepare(
-        `UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,${NOW})
+    const result = await executeSql(
+      primary(env),
+      `UPDATE progression_capture_epochs SET disabled_at=MAX(enabled_at,${NOW})
       WHERE resource_role=? AND campaign_id=? AND flow_id=? AND disabled_at IS NULL`,
-      )
-      .bind(role, scope.campaignId, scope.flowId)
-      .run();
-    return result.success === true ? { ok: true } : failed();
+      [role, scope.campaignId, scope.flowId],
+    );
+    return result.success ? { ok: true } : failed();
   } catch {
     return failed();
   }
@@ -383,16 +378,15 @@ export async function readCaptureEpochs(
     return { ok: false };
   try {
     const result = await boundedRead(
-      primary(env)
-        .prepare(
-          `SELECT e.generation,e.enabled_at,e.disabled_at,e.ingestion_until,e.ingestion_evidence,
+      prepareStmt(
+        primary(env),
+        `SELECT e.generation,e.enabled_at,e.disabled_at,e.ingestion_until,e.ingestion_evidence,
       d.evidence,d.verified_at,d.revoked_at,d.worker_version_id,d.worker_version_tag
       FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id AND d.resource_role=e.resource_role
       WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=?${range ? " AND e.enabled_at<? AND (e.disabled_at IS NULL OR e.disabled_at>?)" : ""}
       ORDER BY e.enabled_at,e.generation LIMIT 65`,
-        )
-        .bind(role, scope.campaignId, scope.flowId, ...(range ? [range.until, range.since] : []))
-        .all<Record<string, unknown>>(),
+        [role, scope.campaignId, scope.flowId, ...(range ? [range.until, range.since] : [])],
+      ).all<Record<string, unknown>>(),
     );
     if (result.success !== true || !Array.isArray(result.results) || result.results.length > 64) return { ok: false };
     let epochs: CaptureEpoch[] = [];
