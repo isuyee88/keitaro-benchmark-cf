@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { executeSql, queryOne } from "../infra/db";
 import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 
@@ -99,9 +100,9 @@ async function claimOne(
     bindings.push(MAX_POSTBACK_TARGETS, MAX_POSTBACK_TARGETS);
   }
 
-  return db
-    .prepare(
-      `UPDATE postback_outbox
+  return queryOne<OutboxRow>(
+    db,
+    `UPDATE postback_outbox
        SET state = 'in_flight', lease_token = ?,
          lease_expires_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
          attempts = attempts + 1, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -109,9 +110,8 @@ async function claimOne(
          ${selector}
        )
        RETURNING id, conversion_id, target_index, method, url, body, entity_type, entity_id, attempts, lease_token`,
-    )
-    .bind(...bindings)
-    .first<OutboxRow>();
+    bindings,
+  );
 }
 
 export async function drainPostbackOutbox(
@@ -171,14 +171,13 @@ export async function drainPostbackOutbox(
       // Older versions persisted an inbound callback reference as an outbound target.
       // Keep those tasks for audit, but prevent Cron, replays and manual retries from sending them.
       if (row.entity_type === "network_id") {
-        const update = await db
-          .prepare(
-            `UPDATE postback_outbox SET state='failed', last_error='callback_reference_not_outbound',
+        const update = await executeSql(
+          db,
+          `UPDATE postback_outbox SET state='failed', last_error='callback_reference_not_outbound',
             lease_token=NULL, lease_expires_at=NULL, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE id=? AND state='in_flight' AND lease_token=?`,
-          )
-          .bind(row.id, row.lease_token)
-          .run();
+          [row.id, row.lease_token],
+        );
         return {
           url: row.url,
           method: row.method,
@@ -187,26 +186,25 @@ export async function drainPostbackOutbox(
           entityType: "network_id",
           entityId: row.entity_id ?? undefined,
           error: "callback_reference_not_outbound",
-          queueState: Number(update.meta?.changes ?? 0) === 1 ? "failed" : "lease_lost",
+          queueState: update.changes === 1 ? "failed" : "lease_lost",
         };
       }
       const remainingMs = Math.min(timeoutMs, deadline - now());
       if (remainingMs <= 0) {
-        const update = await db
-          .prepare(
-            `UPDATE postback_outbox
+        const update = await executeSql(
+          db,
+          `UPDATE postback_outbox
           SET state = 'pending', lease_token = NULL, lease_expires_at = NULL, attempts = attempts - 1
           WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-          )
-          .bind(row.id, row.lease_token)
-          .run();
+          [row.id, row.lease_token],
+        );
         return {
           url: row.url,
           method: row.method,
           latency: 0,
           attempts: row.attempts - 1,
           error: "Background delivery budget exhausted",
-          queueState: Number(update.meta?.changes ?? 0) === 1 ? "deferred" : "lease_lost",
+          queueState: update.changes === 1 ? "deferred" : "lease_lost",
         };
       }
       // #629 目标内顺序合同（发送侧守卫）：旧版本的重试若在新版本已送达/终态之后补发，会覆盖
@@ -215,46 +213,43 @@ export async function drainPostbackOutbox(
       // 仅存在更新版本正在投递（in_flight）→ 释放租约稍后重估，绝不并发逆序送达。
       const guardAtMs = now();
       const target = row.target_index % MAX_POSTBACK_TARGETS;
-      const newerBlocking = await db
-        .prepare(
-          `SELECT state FROM postback_outbox
+      const newerBlocking = await queryOne<{ state: string }>(
+        db,
+        `SELECT state FROM postback_outbox
            WHERE conversion_id = ? AND target_index % ? = ? AND target_index > ?
              AND state IN ('delivered', 'failed', 'in_flight')
            ORDER BY target_index DESC LIMIT 1`,
-        )
-        .bind(row.conversion_id, MAX_POSTBACK_TARGETS, target, row.target_index)
-        .first<{ state: string }>();
+        [row.conversion_id, MAX_POSTBACK_TARGETS, target, row.target_index],
+      );
       if (newerBlocking) {
         const guardAt = new Date(guardAtMs).toISOString();
         if (newerBlocking.state === "in_flight") {
-          const update = await db
-            .prepare(
-              `UPDATE postback_outbox
+          const update = await executeSql(
+            db,
+            `UPDATE postback_outbox
                SET state = 'pending', lease_token = NULL, lease_expires_at = NULL,
                    attempts = attempts - 1, last_error = ?,
                    updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-            )
-            .bind("newer_version_in_flight", options.now ? guardAt : null, row.id, row.lease_token)
-            .run();
+            ["newer_version_in_flight", options.now ? guardAt : null, row.id, row.lease_token],
+          );
           return {
             url: row.url,
             method: row.method,
             latency: 0,
             attempts: row.attempts - 1,
             error: "newer_version_in_flight",
-            queueState: Number(update.meta?.changes ?? 0) === 1 ? "deferred" : "lease_lost",
+            queueState: update.changes === 1 ? "deferred" : "lease_lost",
           };
         }
-        const update = await db
-          .prepare(
-            `UPDATE postback_outbox
+        const update = await executeSql(
+          db,
+          `UPDATE postback_outbox
              SET state = 'failed', last_error = ?, lease_token = NULL, lease_expires_at = NULL,
                  last_status = NULL, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-          )
-          .bind("superseded_by_newer_version", options.now ? guardAt : null, row.id, row.lease_token)
-          .run();
+          ["superseded_by_newer_version", options.now ? guardAt : null, row.id, row.lease_token],
+        );
         return {
           url: row.url,
           method: row.method,
@@ -263,7 +258,7 @@ export async function drainPostbackOutbox(
           entityType: row.entity_type ?? undefined,
           entityId: row.entity_id ?? undefined,
           error: "superseded_by_newer_version",
-          queueState: Number(update.meta?.changes ?? 0) === 1 ? "failed" : "lease_lost",
+          queueState: update.changes === 1 ? "failed" : "lease_lost",
         };
       }
       const request: PostbackRequest = {
@@ -282,28 +277,21 @@ export async function drainPostbackOutbox(
       };
 
       if (delivered) {
-        const update = await db
-          .prepare(
-            `UPDATE postback_outbox
+        const update = await executeSql(
+          db,
+          `UPDATE postback_outbox
              SET state = 'delivered', lease_token = NULL, lease_expires_at = NULL,
                  last_status = ?, last_error = NULL,
                  delivered_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                  updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-          )
-          .bind(
-            result.status,
-            options.now ? finishedAt : null,
-            options.now ? finishedAt : null,
-            row.id,
-            row.lease_token,
-          )
-          .run();
+          [result.status, options.now ? finishedAt : null, options.now ? finishedAt : null, row.id, row.lease_token],
+        );
         return {
           ...result,
           ...owner,
           attempts: row.attempts,
-          queueState: Number(update.meta?.changes ?? 0) === 1 ? "delivered" : "lease_lost",
+          queueState: update.changes === 1 ? "delivered" : "lease_lost",
         };
       }
 
@@ -316,15 +304,14 @@ export async function drainPostbackOutbox(
           result.status >= 500);
       const terminal = !retryable || row.attempts >= MAX_ATTEMPTS;
       const nextAttempt = new Date(finishedAtMs + retryDelayMs(row.attempts)).toISOString();
-      const update = await db
-        .prepare(
-          `UPDATE postback_outbox
+      const update = await executeSql(
+        db,
+        `UPDATE postback_outbox
              SET state = ?, available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
                  lease_token = NULL, lease_expires_at = NULL,
                  last_status = ?, last_error = ?, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-        )
-        .bind(
+        [
           terminal ? "failed" : "pending",
           options.now ? nextAttempt : null,
           `+${retryDelayMs(row.attempts) / 1000} seconds`,
@@ -333,9 +320,9 @@ export async function drainPostbackOutbox(
           options.now ? finishedAt : null,
           row.id,
           row.lease_token,
-        )
-        .run();
-      const updated = Number(update.meta?.changes ?? 0) === 1;
+        ],
+      );
+      const updated = update.changes === 1;
       return {
         ...result,
         ...owner,
