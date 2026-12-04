@@ -16,6 +16,8 @@
 | W-C(C1/C2) DO SQLite 迁移 | C | ⏳ 未派 | — | seen_keys 迁移+4h Alarm 需 lead d1-migrations 收口 |
 | W-D(D1) 前端瘦身 | D | ✅ 实现+review PASS, PR #761 | `module/w-d-frontend` | eslint 规范门禁; 0 error; 新文件强 error |
 | W-E(E1) Offer CSV | E | ✅ 实现+fixloop+re-review PASS, PR #762 | `module/w-e-parity` | 单一 /import upsert; partial-update 防丢数据 |
+| W-E2(批量动作) | E | ✅ 实现+fixloop+re-review PASS, PR #767 | `module/w-e2-bulk` | bulk Enable/Disable(campaigns/offers/landings/sources)+Clone+Delete(ConfirmDialog)+i18n |
+| W-C6(DO SQLite DDL) | C | ✅ 实现+review PASS+lead hardening, PR #768 | `module/w-c6-dosql` | seen_keys 幂等自建+索引修复; 118测试绿 |
 | W-D(D4) 后端拆分 | D | ⏳ Batch 5 | — | click/entities/admin 巨型文件拆分(错批避开 W-B) |
 | W-F(F2/F3) 迟来回传 | F | ⏳ Batch 5 | — | 迟来回传回滚核心（F1 已核验 #633 覆盖现状，F2 待决残差） |
 
@@ -34,6 +36,11 @@
 
 ## 已完成模块（全部合入 main）
 Batch 1-5 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)。加 main 直改 offer-import gate 修复。
+
+## 正在 CI / 待 merge
+- #767 (W-E2 object-list bulk actions，Batch-6) → CI → merge。
+- #768 (W-C6 DO SQLite seen_keys self-provision，Batch-6) → CI → merge。
+- Batch 7 待派：剩余 parity（#543 Landing ZIP 解包、#552 Groups、#538 剩余对标）。
 
 ## 已关闭 Issue（本批 9 个，均附证据注释）
 - **#544** Offer CSV 导入 → PR #762 merged
