@@ -3,6 +3,7 @@
 // 失败时保留上一份 KV 数据与 last_success_at，只更新 D1 状态。
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
+import { executeSql, queryOne } from "../infra/db";
 import {
   IP_DB_SOURCES,
   splitCsvRow,
@@ -97,10 +98,7 @@ function isTimeout(err: unknown): boolean {
 /** 读 `app_settings` 的 `ip_dbs`；缺行/JSON 坏/校验失败一律回落默认（源码目录再 normalize）。 */
 export async function loadIpDbConfig(db: D1Database): Promise<IpDbSettings> {
   try {
-    const row = await db
-      .prepare("SELECT value FROM app_settings WHERE key = ?")
-      .bind("ip_dbs")
-      .first<{ value: string }>();
+    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", ["ip_dbs"]);
     if (!row || typeof row.value !== "string") return normalizeIpDbSettings(null);
     const parsed = parseSettingsValue("ip_dbs", JSON.parse(row.value));
     return normalizeIpDbSettings(parsed);
@@ -396,15 +394,14 @@ async function updateOneSource(
 }
 
 export async function isIpDbLocked(db: D1Database, nowMs = Date.now()): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `SELECT 1 AS locked FROM app_meta
+  const row = await queryOne<{ locked: number }>(
+    db,
+    `SELECT 1 AS locked FROM app_meta
        WHERE key = ?
          AND json_valid(value) = 1
          AND COALESCE(CAST(json_extract(value, '$.expiresAt') AS INTEGER), 0) > ?`,
-    )
-    .bind(LOCK_KEY, nowMs)
-    .first<{ locked: number }>();
+    [LOCK_KEY, nowMs],
+  );
   return row !== null;
 }
 
@@ -429,16 +426,15 @@ export async function updateIpDbSources(
 
   const runId = crypto.randomUUID();
   const lockValue = JSON.stringify({ runId, expiresAt: nowMs + LOCK_TTL_MS });
-  const lockResult = await db
-    .prepare(
-      `INSERT INTO app_meta (key, value) VALUES (?, ?)
+  const lockResult = await executeSql(
+    db,
+    `INSERT INTO app_meta (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value
        WHERE json_valid(app_meta.value) = 0
           OR COALESCE(CAST(json_extract(app_meta.value, '$.expiresAt') AS INTEGER), 0) <= ?`,
-    )
-    .bind(LOCK_KEY, lockValue, nowMs)
-    .run();
-  if (lockResult.meta?.changes !== 1) throw new IpDbLockedError();
+    [LOCK_KEY, lockValue, nowMs],
+  );
+  if (lockResult.changes !== 1) throw new IpDbLockedError();
 
   try {
     const states = await readIpDbStates(db);
@@ -511,10 +507,10 @@ export async function updateIpDbSources(
     return results;
   } finally {
     try {
-      await db
-        .prepare("DELETE FROM app_meta WHERE key = ? AND json_extract(value, '$.runId') = ?")
-        .bind(LOCK_KEY, runId)
-        .run();
+      await executeSql(db, "DELETE FROM app_meta WHERE key = ? AND json_extract(value, '$.runId') = ?", [
+        LOCK_KEY,
+        runId,
+      ]);
     } catch {
       // 删除失败交由 TTL 自动过期。
     }
@@ -524,10 +520,9 @@ export async function updateIpDbSources(
 /** 读取 ip_reputation.enabled（仅用于决定下载后是否重建索引；坏值按 false）。 */
 async function ipReputationEnabled(db: D1Database): Promise<boolean> {
   try {
-    const row = await db
-      .prepare("SELECT value FROM app_settings WHERE key = ?")
-      .bind("ip_reputation")
-      .first<{ value: string }>();
+    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", [
+      "ip_reputation",
+    ]);
     if (!row || typeof row.value !== "string") return false;
     return parseSettingsValue("ip_reputation", JSON.parse(row.value)).enabled === true;
   } catch {
