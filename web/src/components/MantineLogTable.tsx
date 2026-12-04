@@ -2,8 +2,6 @@ import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type
 import { useMediaQuery } from "@mantine/hooks";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 
-import "@mantine/core/styles.layer.css";
-import "mantine-datatable/styles.layer.css";
 import "./MantineLogTable.css";
 
 import DragHandle from "./DragHandle";
