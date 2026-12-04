@@ -47,8 +47,9 @@ export class UniqueSqlCore {
   }
 
   /**
-   * seen_keys 表是否可用（缺表时幂等自建后视为可用）。结果按实例缓存；force 用于 alarm 冷路径重探，
-   * 可自愈一次失败的自建并拾取任何事后补建。无 sql 句柄（非 sqlite-backed/测试 storage）恒返回 false → KV 回退。
+   * seen_keys 表/索引是否可用（每次运行幂等 DDL 确保表与 exp 索引都在，缺则自建/补建）。结果按实例缓存；
+   * force 用于 alarm 冷路径重探，可自愈一次失败并拾取任何事后补建。无 sql 句柄（非 sqlite-backed/测试 storage）
+   * 恒返回 false → KV 回退。DDL 全部 IF NOT EXISTS，表已存在时只需补建缺失索引，成本可忽略。
    */
   async provisioned(force = false): Promise<boolean> {
     if (!force && this.provisionedCache !== null) return this.provisionedCache;
@@ -56,9 +57,9 @@ export class UniqueSqlCore {
     let ok = false;
     if (sql) {
       try {
-        const present =
-          sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name=?", SEEN_TABLE).toArray().length > 0;
-        ok = present || this.provisionSeenTable(sql);
+        // 恒执行幂等 DDL：表缺失→自建；表已在但索引缺失→补建索引。CREATE * IF NOT EXISTS 均为 no-op，
+        // 成本可忽略。任何一条失败抛错 → 走 KV 回退（catch 兜底），不破坏判重。
+        ok = this.provisionSeenTable(sql);
       } catch {
         ok = false;
       }

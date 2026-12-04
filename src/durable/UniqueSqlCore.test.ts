@@ -109,12 +109,20 @@ describe("UniqueSqlCore seen_keys（SQLite）双读路径", () => {
     expect(ddlCalls()).toBe(before); // 已缓存，不再重复建表
   });
 
-  it("表已存在：不触发任何自建 DDL", async () => {
+  it("表已存在：幂等 DDL 恒执行以补建缺失索引（无副作用）", async () => {
     const { core, ddlCalls } = makeSqliteStorage(true);
     await core.provisioned(true);
-    expect(ddlCalls()).toBe(0);
-    await core.provisioned(true); // force 重探也不重建
-    expect(ddlCalls()).toBe(0);
+    // 恒执行幂等 DDL（CREATE TABLE/INDEX IF NOT EXISTS）以修复「表在但索引缺」；2 条均为 no-op。
+    expect(ddlCalls()).toBe(2);
+    await core.provisioned(true); // force 重探仍幂等
+    expect(ddlCalls()).toBe(4);
+    // 已存在表不受影响：判重仍走表路径
+    const { core: core2, table, kv } = makeSqliteStorage(true);
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    await core2.provisioned(true);
+    expect(await core2.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: true });
+    expect(table.get("K")).toBe(2_000);
+    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 双写语义不变
   });
 
   it("force 重探在缺表且自建失败后自愈：失败先回退 KV，alarm 冷路径再建成功切表", async () => {
