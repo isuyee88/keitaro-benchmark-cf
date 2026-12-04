@@ -27,6 +27,7 @@
 // - 命中/回源类型经 onSource 回报（memo|cache|kv|d1），供线上统计命中率。
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
+import { readKvText } from "../infra/cache";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
@@ -631,7 +632,7 @@ export async function loadLandingHtml(env: Env, landingId: string): Promise<Land
     );
     return { available: !!row, html: row?.html?.trim() ? row.html : null };
   }
-  return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
+  return { available: true, html: await readKvText(env.DOMAIN_CONFIG_CACHE, landingConfigKey(landingId)) };
 }
 
 /** 直读版本（绕过 memo）：失效时不得用陈旧版本构造旧键。 */
