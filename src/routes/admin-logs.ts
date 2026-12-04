@@ -10,8 +10,105 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { parseLogFilters, readPostbackLogs } from "../lib/postback-log";
+import { parseLogSearch } from "../lib/log-search";
+
+const escapeSqlLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
 export const adminLogs = new Hono<{ Bindings: Env }>();
+
+const SYSTEM_LOG_CATEGORIES = ["click_404", "click_blocked", "cron", "maintenance"] as const;
+
+interface SystemAdminLogRow {
+  id: number;
+  category: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  action: string;
+  method: string | null;
+  url: string | null;
+  status: number | null;
+  error: string | null;
+  metadata: string | null;
+  created_at: string;
+}
+
+function buildSystemLogQuery(opts: {
+  until: string;
+  before?: string;
+  level?: "ok" | "error";
+  q?: string;
+  limit: number;
+}) {
+  const placeholders = SYSTEM_LOG_CATEGORIES.map(() => "?").join(",");
+  const where = [`category IN (${placeholders})`, "created_at < ?"];
+  const params: (string | number)[] = [...SYSTEM_LOG_CATEGORIES, opts.until];
+  if (opts.before) {
+    where.push("created_at < ?");
+    params.push(opts.before);
+  }
+  if (opts.level === "error") where.push("(status >= 400 OR error IS NOT NULL)");
+  else if (opts.level === "ok") where.push("(status IS NULL OR status < 400) AND error IS NULL");
+  if (opts.q) {
+    const like = `%${escapeSqlLike(opts.q)}%`;
+    where.push(
+      "(category LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR COALESCE(entity_id, '') LIKE ? ESCAPE '\\' OR COALESCE(url, '') LIKE ? ESCAPE '\\' OR COALESCE(error, '') LIKE ? ESCAPE '\\' OR COALESCE(metadata, '') LIKE ? ESCAPE '\\')",
+    );
+    params.push(like, like, like, like, like, like);
+  }
+  params.push(opts.limit + 1);
+  return {
+    sql: `SELECT id, category, entity_type, entity_id, action, method, url, status, error, metadata, created_at
+          FROM admin_logs WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
+    params,
+  };
+}
+
+adminLogs.get("/system", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const limit = Number(c.req.query("limit") ?? 100);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    return c.json({ ok: false, error: "bad limit, 1..200 required" }, 400);
+  }
+  const rawLevel = c.req.query("level");
+  if (rawLevel !== undefined && rawLevel !== "ok" && rawLevel !== "error") {
+    return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
+  }
+  let q: string | undefined;
+  try {
+    q = parseLogSearch(c.req.queries("q"));
+  } catch (error) {
+    return c.json({ ok: false, error: (error as Error).message }, 400);
+  }
+  const query = buildSystemLogQuery({
+    until: c.req.query("until_iso") ?? new Date().toISOString(),
+    before: c.req.query("before"),
+    level: rawLevel,
+    q,
+    limit,
+  });
+  try {
+    const res = await c.env.DB.prepare(query.sql)
+      .bind(...query.params)
+      .all<SystemAdminLogRow>();
+    const rows = res.results ?? [];
+    const logs = rows.slice(0, limit).map((r) => ({
+      id: r.id,
+      category: r.category,
+      entityType: r.entity_type,
+      entityId: r.entity_id,
+      action: r.action,
+      method: r.method,
+      url: r.url,
+      status: r.status,
+      error: r.error,
+      metadata: r.metadata,
+      createdAt: r.created_at,
+    }));
+    return c.json({ ok: true, logs, next_before: rows.length > limit ? (logs.at(-1)?.createdAt ?? null) : null });
+  } catch {
+    return c.json({ ok: false, status: 502, error: "System logs unavailable" }, 502);
+  }
+});
 
 for (const [path, view] of [
   ["/s2s/queue", "queue"],

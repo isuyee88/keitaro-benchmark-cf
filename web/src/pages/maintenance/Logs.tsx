@@ -24,6 +24,20 @@ interface RollupRun {
   updatedAt: string;
 }
 
+interface SystemAdminLog {
+  id: number;
+  category: string;
+  entityType: string | null;
+  entityId: string | null;
+  action: string;
+  method: string | null;
+  url: string | null;
+  status: number | null;
+  error: string | null;
+  metadata: string | null;
+  createdAt: string;
+}
+
 /** #528：服务端检索输入去抖——连续输入只发一次请求。 */
 function useDebouncedValue(value: string, ms = 300): string {
   const [debounced, setDebounced] = useState(value);
@@ -120,6 +134,16 @@ export default function Logs() {
     retry: false,
     enabled: tab === "System",
   });
+  const systemAdminLogs = useQuery({
+    queryKey: ["system-admin-logs", "maintenance", window.revision, window.page, cursor, query, level],
+    queryFn: ({ signal }) =>
+      apiFetch<{ ok: true; logs: SystemAdminLog[]; next_before?: string | null }>(
+        `/api/admin/logs/system?${rollupParams}`,
+        { signal },
+      ),
+    retry: false,
+    enabled: tab === "System",
+  });
   const conversions = useQuery({
     queryKey: ["maintenance-received", window.revision, window.page, cursor, query],
     queryFn: () =>
@@ -152,13 +176,26 @@ export default function Logs() {
 
   const rows = useMemo<LogRow[]>(() => {
     if (tab === "System") {
-      return (rollup.data?.runs ?? []).map((r) => ({
+      const rollupRows: LogRow[] = (rollup.data?.runs ?? []).map((r) => ({
         ts: r.updatedAt,
         level: r.ok ? "OK" : "ERROR",
         context: "rollup",
         message: `${r.hour} · ${r.rows} rows${r.error ? ` · ${r.error}` : ""}`,
         reason: null,
       }));
+      const adminRows: LogRow[] = (systemAdminLogs.data?.logs ?? []).map((l) => {
+        const isErr = (l.status !== null && l.status >= 400) || Boolean(l.error);
+        const ctx = l.entityId ? `${l.category}:${l.entityId}` : l.category;
+        const msgParts = [l.action, l.status != null ? `HTTP ${l.status}` : null, l.url].filter(Boolean);
+        return {
+          ts: l.createdAt,
+          level: isErr ? "ERROR" : "OK",
+          context: ctx,
+          message: msgParts.join(" · "),
+          reason: l.error,
+        };
+      });
+      return [...adminRows, ...rollupRows].sort((a, b) => (b.ts > a.ts ? 1 : b.ts < a.ts ? -1 : 0));
     }
     if (tab === "Received postbacks") {
       return (conversions.data?.rows ?? []).map((r) => ({
@@ -190,7 +227,7 @@ export default function Logs() {
       ];
     }
     return [];
-  }, [tab, rollup.data, conversions.data, clicks.data]);
+  }, [tab, rollup.data, systemAdminLogs.data, conversions.data, clicks.data]);
 
   // 三个数据 tab 的检索已在服务端完成（跨页）；SSL 是单条静态说明，仍按输入本地过滤。
   const filtered = useMemo(() => {

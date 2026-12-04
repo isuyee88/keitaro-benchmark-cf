@@ -128,6 +128,15 @@ export type ClickColumnKey =
   | "secFetchMode"
   | "secFetchDest"
   | "secFetchSite"
+  | "creativeId"
+  | "currency"
+  | "cfRay"
+  | "ipSource"
+  | "ipClass"
+  | "ipScore"
+  | "botScore"
+  | "isEuCountry"
+  | "workerVersion"
   | "browserLogo"
   | "clickId"
   | "ts"
@@ -262,11 +271,49 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       ["clientTcpRtt", "Client TCP RTT"],
       ["clientQuicRtt", "Client QUIC RTT"],
       ["edgeDeliveryRate", "Edge delivery rate"],
-      ["secFetchMode", "Request mode"],
-      ["secFetchDest", "Request destination"],
-      ["secFetchSite", "Request site"],
+      ["cfRay", "CF Ray"],
+      ["ipSource", "IP source"],
     ] as const
   ).map(([key, label]) => ({ key, label, value: (r: ClickRow) => network(r, key) })),
+  // 出站行为字段：复用原 secFetch* 槽位（向后兼容旧记录/测试），展示采取的措施、Offer 网址与最终去向网址。
+  {
+    key: "secFetchMode",
+    label: "Outbound action",
+    value: (r) => {
+      const action = context(r, "outboundAction");
+      return action !== DASH ? action : network(r, "secFetchMode");
+    },
+  },
+  {
+    key: "secFetchDest",
+    label: "Offer URL",
+    value: (r) => {
+      const url = context(r, "offerUrl");
+      return url !== DASH ? url : network(r, "secFetchDest");
+    },
+  },
+  {
+    key: "secFetchSite",
+    label: "Destination URL",
+    value: (r) => {
+      const url = context(r, "destinationUrl");
+      return url !== DASH ? url : network(r, "secFetchSite");
+    },
+  },
+  { key: "creativeId", label: "Creative ID", value: (r) => context(r, "creativeId") },
+  { key: "currency", label: "Currency", value: (r) => context(r, "currency") },
+  { key: "ipClass", label: "IP reputation", value: (r) => network(r, "ip_class") },
+  { key: "ipScore", label: "IP score", value: (r) => network(r, "ip_score") },
+  { key: "botScore", label: "Bot score", value: (r) => network(r, "bot_score") },
+  {
+    key: "isEuCountry",
+    label: "EU country",
+    value: (r) => {
+      const raw = r.requestContext?.isEuCountry;
+      return raw === true ? "Yes" : raw === false ? "No" : DASH;
+    },
+  },
+  { key: "workerVersion", label: "Worker version", value: (r) => context(r, "workerVersion") },
   { key: "browserLogo", label: "Browser logo", value: (r) => r.browser ?? "—" },
 ];
 export const ALL_COLUMN_KEYS = CLICK_COLUMNS.map((c) => c.key);

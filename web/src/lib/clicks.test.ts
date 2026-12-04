@@ -125,3 +125,38 @@ it("shows and exports complete IPv6, network metadata and all ten Sub IDs", () =
   expect(col("secFetchSite").value(row)).toBe("cross-site");
   expect(clicksToCsv([row], [col("ip"), col("subId10")])).toContain("2001:db8:1234:5678:9abc:def0:1234:5678,tenth");
 });
+
+it("prefers outbound behavior fields in secFetch slots and exposes newly surfaced backend fields", () => {
+  const row: ClickRow = {
+    ...ROW,
+    requestContext: {
+      cfRay: "a647689f483334b7",
+      ipSource: "cloudflare_header",
+      ip_class: "clean",
+      ip_score: 0,
+      bot_score: 0,
+      isEuCountry: false,
+      secFetchMode: "navigate",
+    },
+    context: {
+      outboundAction: "redirect",
+      offerUrl: "https://offer.example/base?a=1",
+      destinationUrl: "https://offer.example/base?a=1&subid=abc",
+      creativeId: "cr-42",
+      currency: "USD",
+      workerVersion: "v123",
+    },
+  };
+  expect(col("secFetchMode").value(row)).toBe("redirect");
+  expect(col("secFetchDest").value(row)).toBe("https://offer.example/base?a=1");
+  expect(col("secFetchSite").value(row)).toBe("https://offer.example/base?a=1&subid=abc");
+  expect(col("creativeId").value(row)).toBe("cr-42");
+  expect(col("currency").value(row)).toBe("USD");
+  expect(col("cfRay").value(row)).toBe("a647689f483334b7");
+  expect(col("ipSource").value(row)).toBe("cloudflare_header");
+  expect(col("ipClass").value(row)).toBe("clean");
+  expect(col("ipScore").value(row)).toBe("0");
+  expect(col("botScore").value(row)).toBe("0");
+  expect(col("isEuCountry").value(row)).toBe("No");
+  expect(col("workerVersion").value(row)).toBe("v123");
+});

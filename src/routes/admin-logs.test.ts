@@ -85,3 +85,34 @@ describe("POST /api/admin/logs/clean", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("GET /api/admin/logs/system", () => {
+  it("returns click_404, click_blocked, cron, and maintenance records and filters by level/q", async () => {
+    await DB.prepare(
+      `INSERT INTO admin_logs (category, entity_type, entity_id, action, method, url, status, error, created_at)
+       VALUES
+         ('click_404', 'campaign_id', '61', 'show_404', 'GET', '/c/61', 404, 'Flow action: show_404', '2026-06-01T10:00:00.000Z'),
+         ('click_blocked', 'campaign_id', '61', 'block_redirect', 'GET', 'https://blocked.example', 302, 'Blocked (ip:1.2.3.4)', '2026-06-01T10:01:00.000Z'),
+         ('postback', 'campaign_id', '61', 'outbound_fetch', 'GET', 'https://pb.example', 200, NULL, '2026-06-01T10:02:00.000Z'),
+         ('cron', NULL, NULL, 'reconciliation', NULL, NULL, NULL, NULL, '2026-06-01T10:03:00.000Z')`,
+    ).run();
+
+    const allRes = await app.request(
+      "/api/admin/logs/system?until_iso=2026-06-02T00:00:00.000Z",
+      { headers: AUTH },
+      env(),
+    );
+    expect(allRes.status).toBe(200);
+    const allBody = (await allRes.json()) as { logs: Array<{ category: string; action: string }> };
+    expect(allBody.logs.map((l) => l.category)).toEqual(["cron", "click_blocked", "click_404"]);
+
+    const qRes = await app.request(
+      "/api/admin/logs/system?until_iso=2026-06-02T00:00:00.000Z&q=show_404&level=error",
+      { headers: AUTH },
+      env(),
+    );
+    expect(qRes.status).toBe(200);
+    const qBody = (await qRes.json()) as { logs: Array<{ action: string; status: number }> };
+    expect(qBody.logs).toEqual([expect.objectContaining({ action: "show_404", status: 404 })]);
+  });
+});
