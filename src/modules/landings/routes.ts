@@ -1,0 +1,89 @@
+// modules/landings/routes.ts —— landings 域管理端子路由（#719 后端四层依赖：domain/routes）。
+// ZIP 上传（F7 #20）：内容存 LANDING_PAGE_CACHE（KV），D1 只保留 landing 元数据；
+// 不做解压（不引入 zip 依赖），仅校验类型/大小/魔数并保留原包供后续处理。
+// 由 src/routes/admin.ts 的 entityRoutes("landings") 在 name === "landings" 时装配挂载，
+// 路径相对 /api/admin/landings；鉴权由 app.ts 的 requireAdmin(/api/admin/*) 覆盖。
+import { Hono } from "hono";
+
+import type { Env } from "../../types";
+
+const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
+
+interface ZipEnvelope {
+  name: string;
+  size: number;
+  uploadedAt: string;
+  data: string; // base64
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let out = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    out += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(out);
+}
+
+/**
+ * 登记 landings 域专属子路由：ZIP 查询 / 上传。
+ * 行为与迁移前 admin.ts 内联块逐字节一致；保持导出以便装配入口单独注册。
+ */
+export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
+  const zipKey = (id: string) => `landing-zip:${id}`;
+
+  r.get("/:id/zip", async (c) => {
+    const raw = await c.env.LANDING_PAGE_CACHE.get(zipKey(c.req.param("id")));
+    if (!raw) return c.json({ ok: true, zip: null });
+    try {
+      const env = JSON.parse(raw) as ZipEnvelope;
+      return c.json({ ok: true, zip: { name: env.name, size: env.size, uploadedAt: env.uploadedAt } });
+    } catch {
+      return c.json({ ok: true, zip: null });
+    }
+  });
+
+  r.post("/:id/zip", async (c) => {
+    const id = c.req.param("id");
+    const exists = await c.env.DB.prepare("SELECT id FROM landings WHERE id = ? AND archived_at IS NULL")
+      .bind(id)
+      .first();
+    if (!exists) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+
+    let form: Record<string, unknown>;
+    try {
+      form = await c.req.parseBody();
+    } catch {
+      return c.json({ ok: false, status: 400, error: "multipart/form-data required" }, 400);
+    }
+    const file = form.file;
+    if (!(file instanceof File)) {
+      return c.json({ ok: false, status: 400, error: "file field is required" }, 400);
+    }
+    if (!/\.zip$/i.test(file.name)) {
+      return c.json({ ok: false, status: 400, error: "only .zip archives are accepted" }, 400);
+    }
+    if (file.size === 0 || file.size > MAX_ZIP_BYTES) {
+      return c.json({ ok: false, status: 400, error: `zip size must be 1..${MAX_ZIP_BYTES} bytes` }, 400);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // ZIP 魔数：普通包 PK\x03\x04，空包 PK\x05\x06。
+    const isZip =
+      bytes.length >= 4 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x4b &&
+      ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06));
+    if (!isZip) {
+      return c.json({ ok: false, status: 400, error: "file content is not a ZIP archive" }, 400);
+    }
+
+    const envelope: ZipEnvelope = {
+      name: file.name,
+      size: file.size,
+      uploadedAt: new Date().toISOString(),
+      data: toBase64(bytes),
+    };
+    await c.env.LANDING_PAGE_CACHE.put(zipKey(id), JSON.stringify(envelope));
+    return c.json({ ok: true, zip: { name: envelope.name, size: envelope.size, uploadedAt: envelope.uploadedAt } });
+  });
+}
