@@ -79,3 +79,26 @@ GitHub Actions 恢复为日常主 CI（2026-12-03 用户修订：仓库已公开
 - 无用即删：孤立/无引用/已被后继覆盖的代码、脚本、文档、分支、Issue 直接清理，交付说明附清理清单与判定证据（引用检索、PR 合并记录、Issue 覆盖关系）。
 - 落后即换：确认存在能完整替代现有功能逻辑的更优方案时，先报告（旧→新、范围、迁移与回滚路径）再替换。
 - 目标是**完整替代 Keitaro**，不止对齐：优先用 Cloudflare 原生能力做 Keitaro 做不到的事（账户域名/三级域名管理、`request.cf` 全字段 Bot 判定、Workers 原生性能），并按需配置 MCP/工具提升效率。
+
+## 零等待异步交付与 GitHub Actions 自动部署（2026-12-04 起）
+
+为消除「本地等待 CI / 部署」的阻塞，全仓交付与部署统一走以下零等待闭环：
+
+1. **零等待交付入口**：完成编码后，一律调用 `node ops/scripts/dev/module-deliver.mjs autopilot`：
+   ```bash
+   node ops/scripts/dev/module-deliver.mjs autopilot \
+     --branch <branch> --title "<title>" --body <pr-body-file> \
+     [--dir <worktree>] [--tests a.test.ts,b.test.ts] --no-wait --auto-merge
+   ```
+   - **本地失败即告警**：先运行 `--tests` 与 `verify`（双 `tsc` + 全仓 `eslint` + `prettier`）；任一失败立即向 `http://127.0.0.1:8788/local`（带 `x-local-token` 校验）推送失败事件并退出 `1`，不污染远端。
+   - **本地通过即异步**：自动 `commit` → 经 `gh-git.mjs` `push`（支持新分支 `.github/workflows/` 检测）→ 开 PR → 开启 `gh pr merge --auto --merge`（仓库已开启 `allow_auto_merge`），**不等 CI 立即返回**，立刻推进下一项工作。
+2. **GitHub Actions 自动测试与自动部署**：
+   - `ci.yml` 执行阻塞门禁（`quality`、`ops-gate`、`unit`、`qa`、`cloudflare`）；`e2e` / `perf` / `codex` 非阻塞。阻塞门禁全绿后 GitHub 自动合并 PR。
+   - `.github/workflows/deploy.yml` 监听 `main` 上 `ci` 成功 → 使用 `./.github/actions/setup-workspace`（`.node-version` = 24）生成并发布 `local/preflight` 精确 HEAD 状态 → 调用仓库唯一发布入口 `node ops/run.mjs deploy prod --yes`（strict 门禁合法通过，禁止裸 `wrangler deploy`）→ 完成后校验 `/api/health`。
+3. **实时 Webhook 事件通知（拉取队列而非轮询 API）**：
+   - Cloudflare Tunnel `dsh-webhooks`（`https://hooks.isuyee.com`）将 GitHub `workflow_run` / `pull_request` Webhook 实时转发至本机 `ops/scripts/dev/webhook-receiver.mjs`（仅绑 `127.0.0.1:8788`，强制 `HMAC-SHA256` / `x-local-token` 常量时间校验）。
+   - 所有本地失败与远端 CI / Merge / Deploy 终态均落盘至 `.webhook-events.jsonl`，每轮只需 1 秒读取队列尾部即可感知异常或上线完成。
+4. **基础设施单一入口约束（#719 / #753）**：
+   - 新增或重构后端 D1 访问一律使用 `src/infra/db/`（`queryAll` / `queryOne` / `executeSql` / `executeBatch` / `prepareStmt` / `chunkedInQuery` / `dbSession`），禁止在路由与业务模块中新增裸 `.prepare(...)`。
+   - 新增或重构缓存与 KV 访问一律使用 `src/infra/cache/`（`readThroughKvJson` / `writeThroughKvJson` / `invalidateKvKey` / `readThroughEdgeJson` / `TieredCache` / `CACHE_TTL`）。
+
