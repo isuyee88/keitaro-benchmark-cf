@@ -45,3 +45,47 @@
 1. **后端能力矩阵未扩大**：brief 与 #538 parity 口吻倾向「对 6 对象补齐 Enable/Disable」，但既有后端 + e2e 明确限定 Enable/Disable 仅 Campaigns（Keitaro 对齐、track-quality 已验证）。本批保守不改矩阵；若 lead 决策要求把 bulk-state 扩到 offers/landings/sources/domains，需要新增各对象启停字段映射 + 逐对象生命周期守卫，且会推翻既有 `admin.test.ts`(84) 中 «offers/bulk-state → 400» 与 e2e 的「仅 Campaigns」断言——应作为独立模块排期并改测。
 2. **Assign / Replace Domain / Report 仍用 window.confirm**：brief 明示「保留」，故未动。若 #719 要求全站无 window.confirm，可后续把这三处一并迁到 ConfirmDialog（涉及 campaigns/offers 相关 e2e 的原生 dialog 断言，需同步改）。
 3. e2e 改动仅静态核对（本地不跑 Playwright；CI 的 GitHub Actions 承担），已按新交互（直接调用 vs 模态确认）同步断言。
+
+## Fix-loop（Reviewer 裁定：补齐 #538 P2 的 offers/landings/sources 批量启停）
+
+### 状态
+DONE — 把 bulk Enable/Disable 从「仅 Campaigns」扩到 **offers/landings/sources**（前后端），
+修正先前 deferred 造成的 parity 缺口；Commit `8ac8c4c9`。
+
+### 后端 `src/routes/admin.ts`
+- 新常量 `BULK_STATE_ENTITIES`：`{ campaigns: state/inactive, offers: status/paused, landings: state/paused, sources: status/paused }`
+  ——按对象各自状态列与「停用」值归一；**domains/networks 无同义启停语义，列为 bulk-state out-of-scope**。
+- `PATCH /api/admin/<name>/bulk-state` 从 `if (name !== "campaigns") 400` 改为按 spec 泛化：
+  - 请求 `state`：`active`=启用；`inactive`/`paused`=停用（按对象 off 值归一）。
+  - 逐行隔离，返回 `{ ok, updated, failed:[{id,reason}] }`，不回滚整体，维持行级 failed[] 契约。
+  - 新 `applyBulkState()` 助手：offers/landings 关闭（→paused）时经 `guardTargetLifecycle(..., true)`
+    施加目标生命周期守卫——**当前 active 且被活跃投放引用的目标禁止停用**（与单行保存同语义），
+    冲突行进 failed 并带原因；sources 直接落库。写后 `syncOfferCache` + `invalidateConfigForEntity`。
+  - campaigns 分支保留 `prepareCampaignActivation` 激活守卫（无 Offer/Flow 目标的行记 failed），语义不变。
+- bulk-clone 原本已覆盖 campaigns/offers/landings/sources（非 campaigns-only），**无需扩展**，与 state 对象集一致。
+
+### 前端 `web/src/components/MantineEntityList.tsx`
+- `supportsBulkState` 从 `name==="campaigns"` 扩到 campaigns/offers/landings/sources。
+- `runBulkDisable` 停用值按对象归一（campaigns→`inactive`，其余→`paused`）；Enable→`active`。
+- 状态/复制仍直接调端点（无 confirm）；**Delete 保留 ConfirmDialog + 归档语义不变**；i18n 无新增硬编码（复用 `bulk.*` 键）。
+
+### 测试
+- `src/routes/admin.test.ts`：原 «offers/bulk-state → 400» 改为断言 **offers/bulk-state 成功**
+  （独立未引用 offer：disable→`status=paused` updated=1、enable→`status=active` updated=1）；
+  新增检测 domains 的 bulk-state 仍返回 400（out-of-scope）；保留 bogus state / 空 ids 400 断言。
+- `e2e/mantine-entities.spec.ts`：sources/landings 能力矩阵用例断言 Enable/Disable 可见并各自发一次
+  bulk-state（disable→`state:"paused"`、enable→`state:"active"`），Clone/Delete 行为不变。
+
+### 验证
+1. `npx vitest run src/routes/admin.test.ts web/src/lib/bulk-group.test.ts` → **96 passed**（admin 84，web bulk-group 12）。
+2. `npx eslint .` → **0 errors**（301 warnings 均为棘轮白名单既有）。
+3. `npx tsc --noEmit` → exit 0。
+4. `npx prettier --write` 改动文件 → 全部 formatted。
+
+### 对象支持矩阵（bulk state / clone）
+- **bulk-state（Enable/Disable）**：campaigns、offers、landings、sources（domains/networks 无同义启停语义，out-of-scope）。
+- **bulk-clone**：campaigns、offers、landings、sources（原本已覆盖，未改）。
+- **bulk-delete（归档）**：campaigns、offers、landings、sources、domains（未改，保留 ConfirmDialog + 归档）。
+
+### Commit
+`8ac8c4c9`（代码+测试）。分支 `module/w-e2-bulk`。
