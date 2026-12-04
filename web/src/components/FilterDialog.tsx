@@ -104,8 +104,33 @@ function EntityValue({
         placeholder={multiple ? "Or enter IDs separated by commas" : "Or enter ID (including archived objects)"}
         className="tc-input w-full"
         value={rule.values.join(multiple ? "," : "")}
-        onChange={(event) => onChange(multiple ? event.target.value.split(",") : [event.target.value])}
+        onChange={(event) =>
+          onChange(multiple ? event.target.value.split(",").map((s) => s.trim()) : [event.target.value])
+        }
       />
+      {multiple && (
+        <div className="flex flex-wrap gap-1.5" aria-label={`Quick toggle ${field.label}`}>
+          {options.slice(0, 12).map((row) => {
+            const active = rule.values.includes(row.id);
+            return (
+              <button
+                key={row.id}
+                type="button"
+                aria-pressed={active}
+                className={`tc-btn min-h-[36px] px-2.5 text-xs ${active ? "bg-[var(--tc-active)] font-medium border-[var(--tc-border-strong)]" : ""}`}
+                onClick={() => {
+                  const next = active
+                    ? rule.values.filter((v) => v !== row.id)
+                    : [...rule.values.filter(Boolean), row.id];
+                  onChange(next);
+                }}
+              >
+                {String(row.name ?? row.id)}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {query.isFetching && (
         <p className="text-xs text-[var(--tc-muted)]" role="status">
           Loading options…
@@ -168,7 +193,39 @@ export default function FilterDialog({
   const update = (id: number, rule: FilterRule) =>
     setRows((current) => current.map((row) => (row.id === id ? { id, rule } : row)));
   return (
-    <Modal title="Filters" onClose={onClose}>
+    <Modal
+      title="Filters"
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="mr-auto min-h-[44px] px-1 text-sm text-[var(--tc-link)] sm:min-h-0"
+            onClick={() => {
+              setRows([]);
+              if (dateRange) setDateDraft({ kind: "preset", key: "24h" });
+              setDateOpen(false);
+            }}
+          >
+            Reset filters
+          </button>
+          <button type="button" className="tc-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary"
+            disabled={Boolean(error)}
+            onClick={() => {
+              onApply(validated, dateDraft);
+              onClose();
+            }}
+          >
+            Apply
+          </button>
+        </div>
+      }
+    >
       {dateDraft && (
         <div className="relative mb-6">
           <button
@@ -323,33 +380,6 @@ export default function FilterDialog({
           {error}
         </p>
       )}
-      <div className="mt-8 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="mr-auto text-sm text-[var(--tc-link)]"
-          onClick={() => {
-            setRows([]);
-            if (dateRange) setDateDraft({ kind: "preset", key: "24h" });
-            setDateOpen(false);
-          }}
-        >
-          Reset filters
-        </button>
-        <button type="button" className="tc-btn" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary"
-          disabled={Boolean(error)}
-          onClick={() => {
-            onApply(validated, dateDraft);
-            onClose();
-          }}
-        >
-          Apply
-        </button>
-      </div>
     </Modal>
   );
 }

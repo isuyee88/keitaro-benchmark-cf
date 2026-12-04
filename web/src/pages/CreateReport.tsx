@@ -333,6 +333,7 @@ export default function CreateReport() {
   const [timeBasis, setTimeBasis] = useState<ConversionTimeBasis>("conversion");
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
+  const chipContainerRef = useRef<HTMLDivElement>(null);
   const [chipDraft, setChipDraft] = useState("");
   // #170：过滤操作符（服务端认 eq/neq/in/not_in；编码为 `<op>:<value>`，无前缀=eq）。
   const [chipOperator, setChipOperator] = useState<ReportFilterOperator>("eq");
@@ -534,11 +535,33 @@ export default function CreateReport() {
       setOpenChip(null);
       return;
     }
+    setDateOpen(false);
     setOpenChip(dim);
     const parsed = splitReportFilter(filters[dim]);
     setChipOperator(parsed.op);
     setChipDraft(parsed.value);
   };
+
+  useEffect(() => {
+    if (!openChip) return;
+    const onDown = (event: MouseEvent) => {
+      if (chipContainerRef.current && !chipContainerRef.current.contains(event.target as Node)) {
+        setOpenChip(null);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpenChip(null);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openChip]);
 
   const commitChip = () => {
     if (!openChip) return;
@@ -569,13 +592,11 @@ export default function CreateReport() {
 
   return (
     <section>
-      <header className="relative mb-[30px] h-[30.8px]">
-        <h1 className="page-title" style={{ marginBottom: 0 }}>
-          {t("report.create.heading")}
-        </h1>
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title !m-0 min-w-0">{t("report.create.heading")}</h1>
         <button
           type="button"
-          className="tc-btn tc-btn-primary absolute right-0 top-[8px] w-[72.6px]"
+          className="tc-btn tc-btn-primary shrink-0"
           onClick={create}
           disabled={dims.length === 0}
           title={titleForCreate}
@@ -584,7 +605,7 @@ export default function CreateReport() {
         </button>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div ref={chipContainerRef} className="flex flex-wrap items-center gap-2">
         {CHIPS.map((chip) =>
           chip.disabled || !chip.dim ? (
             <button
@@ -615,7 +636,7 @@ export default function CreateReport() {
                 </span>
               </button>
               {openChip === chip.dim && (
-                <div className="absolute left-0 top-10 z-30 w-64 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg">
+                <div className="fixed inset-x-3 top-24 z-30 w-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg sm:absolute sm:inset-x-auto sm:left-0 sm:top-10 sm:w-64">
                   <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
                     {t("report.chip.operator", { label: t(chip.i18nKey) })}
                   </label>
@@ -674,7 +695,10 @@ export default function CreateReport() {
             aria-label={t("report.create.calendar")}
             className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
             aria-expanded={dateOpen}
-            onClick={() => setDateOpen((v) => !v)}
+            onClick={() => {
+              setOpenChip(null);
+              setDateOpen((v) => !v);
+            }}
           >
             <span className="truncate">
               {dateRange.kind === "custom"

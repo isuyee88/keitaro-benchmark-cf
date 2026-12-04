@@ -4,7 +4,15 @@ import { groupLogDetails, type LogDetailField } from "../lib/log-details";
 
 const COPY_KEYS = new Set(["clickId", "ip", "userAgent", "inboundUrl", "secFetchDest", "secFetchSite"]);
 
-function Fields({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: LogDetailField) => Promise<void> }) {
+function Fields({
+  fields,
+  copiedKey,
+  onCopy,
+}: {
+  fields: LogDetailField[];
+  copiedKey: string | null;
+  onCopy: (field: LogDetailField) => Promise<void>;
+}) {
   return (
     <dl className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
       {fields.map((field) => (
@@ -20,9 +28,9 @@ function Fields({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: 
                 type="button"
                 aria-label={"Copy " + field.label}
                 onClick={() => void onCopy(field)}
-                className="rounded border border-[var(--tc-border)] px-2 py-1 text-xs text-[var(--tc-text)] hover:bg-[var(--tc-active)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="rounded border border-[var(--tc-border)] px-2 py-1 text-xs text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
               >
-                Copy
+                {copiedKey === field.key ? "Copied" : "Copy"}
               </button>
             )}
           </dt>
@@ -33,7 +41,15 @@ function Fields({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: 
   );
 }
 
-function Groups({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: LogDetailField) => Promise<void> }) {
+function Groups({
+  fields,
+  copiedKey,
+  onCopy,
+}: {
+  fields: LogDetailField[];
+  copiedKey: string | null;
+  onCopy: (field: LogDetailField) => Promise<void>;
+}) {
   const id = useId();
   return groupLogDetails(fields).map((group) => (
     <section key={group.key} aria-labelledby={id + "-" + group.key} className="mb-5 min-w-0">
@@ -43,7 +59,7 @@ function Groups({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: 
       >
         {group.label}
       </h3>
-      <Fields fields={group.fields} onCopy={onCopy} />
+      <Fields fields={group.fields} copiedKey={copiedKey} onCopy={onCopy} />
     </section>
   ));
 }
@@ -60,10 +76,13 @@ export default function LogRecordDetails({
   children?: ReactNode;
 }) {
   const [copyStatus, setCopyStatus] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   async function copy(field: LogDetailField) {
     try {
       await navigator.clipboard.writeText(field.value);
       setCopyStatus("Copied " + field.label + ".");
+      setCopiedKey(field.key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === field.key ? null : cur)), 1600);
     } catch {
       setCopyStatus("Could not copy " + field.label + ". Select the value and copy it manually.");
     }
@@ -74,12 +93,16 @@ export default function LogRecordDetails({
   return (
     <Modal title={title} onClose={onClose}>
       <p className="mb-3 text-sm text-[var(--tc-text)]">Details reflect the displayed record. Times are UTC.</p>
-      <p role="status" className="mb-2 text-sm text-[var(--tc-text)]">
+      <p role="status" className={copyStatus ? "mb-2 text-sm text-[var(--tc-text)]" : "sr-only"}>
         {copyStatus}
       </p>
-      <div className="max-h-[60vh] min-w-0 overflow-y-auto pr-2">
+      <div className="min-w-0">
         {context && <p className="mb-3 rounded bg-[var(--tc-active)] p-3 text-sm">Visitor context: {context.value}.</p>}
-        {available.length > 0 ? <Groups fields={available} onCopy={copy} /> : <p>No captured details</p>}
+        {available.length > 0 ? (
+          <Groups fields={available} copiedKey={copiedKey} onCopy={copy} />
+        ) : (
+          <p>No captured details</p>
+        )}
         {children}
         {missing.length > 0 && (
           <details className="mt-4">
@@ -90,7 +113,7 @@ export default function LogRecordDetails({
               No value: absent in this record. Not collected: unsupported by this log. Unavailable: original visitor
               context is not available.
             </p>
-            <Groups fields={missing} onCopy={copy} />
+            <Groups fields={missing} copiedKey={copiedKey} onCopy={copy} />
           </details>
         )}
       </div>

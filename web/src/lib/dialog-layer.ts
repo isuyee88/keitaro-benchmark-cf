@@ -20,6 +20,7 @@ export function useDialogLayer(
   element: RefObject<HTMLElement | null>,
   onClose: () => void,
   initialFocus?: RefObject<HTMLElement | null>,
+  active = true,
 ) {
   const depth = useContext(DialogDepth) + 1;
   const close = useRef(onClose);
@@ -27,6 +28,7 @@ export function useDialogLayer(
     close.current = onClose;
   }, [onClose]);
   useLayoutEffect(() => {
+    if (!active) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const layer = { depth, element };
     layers = [...layers, layer].sort((a, b) => a.depth - b.depth);
@@ -69,6 +71,6 @@ export function useDialogLayer(
       const parent = layers.at(-1)?.element.current;
       if (wasTop && trigger?.isConnected && (!parent || parent.contains(trigger))) trigger.focus();
     };
-  }, [depth, element, initialFocus]);
+  }, [depth, element, initialFocus, active]);
   return { depth, zIndex: 40 + depth * 10 };
 }

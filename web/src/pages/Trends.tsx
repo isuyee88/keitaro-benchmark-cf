@@ -407,7 +407,7 @@ export default function Trends() {
             <button
               type="button"
               aria-label={t("_3")}
-              className="tc-select flex h-[36px] w-[190px] items-center justify-between px-3 text-left"
+              className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
               aria-expanded={dateOpen}
               onClick={() => setDateOpen((open) => !open)}
             >
@@ -416,6 +416,7 @@ export default function Trends() {
                   ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
                   : RANGES.find((range) => range.key === dateValue.key)?.label}
               </span>
+              <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-muted)]" />
             </button>
             {dateOpen && (
               <DateRange
@@ -459,7 +460,7 @@ export default function Trends() {
           <select
             aria-label="Group by"
             data-testid="trends-group-dim"
-            className="tc-input h-[36px]"
+            className="tc-select"
             value={groupDim ?? ""}
             onChange={(event) => {
               const value = event.target.value as Dim | "";

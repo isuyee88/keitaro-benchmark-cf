@@ -145,6 +145,7 @@ function EntityNameActions({
   reportDim,
   allowCopyLink,
   allowDuplicate,
+  narrow,
 }: {
   row: EntityRow;
   onDuplicate: (row: EntityRow) => void;
@@ -153,6 +154,7 @@ function EntityNameActions({
   entityLabel: string;
   reportDim?: Dim;
   allowCopyLink: boolean;
+  narrow?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -176,7 +178,7 @@ function EntityNameActions({
       {allowCopyLink && (
         <Tooltip label={copyError ?? (active ? (copied ? "已复制" : "复制链接") : "对象未激活，无法签发链接")}>
           <ActionIcon
-            size="sm"
+            size={narrow ? "md" : "sm"}
             variant="subtle"
             color={copyError ? "red" : "gray"}
             aria-label={`复制链接 ${id}`}
@@ -191,7 +193,7 @@ function EntityNameActions({
       {reportDim && (
         <Tooltip label="查看报表">
           <ActionIcon
-            size="sm"
+            size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
             component={Link}
@@ -206,7 +208,7 @@ function EntityNameActions({
       {allowDuplicate && (
         <Tooltip label={duplicateBusy ? "复制中…" : `复制 ${entityLabel}`}>
           <ActionIcon
-            size="sm"
+            size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
             aria-label={`复制 ${id}`}
@@ -352,6 +354,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
+  const columnsPanelRef = useRef<HTMLDivElement>(null);
   const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0 });
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -788,9 +791,31 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   useEffect(() => {
     if (!columnsOpen) return;
+    placeColumnsPanel();
+    columnsPanelRef.current?.focus();
     const reposition = () => placeColumnsPanel();
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (columnsPanelRef.current?.contains(target) || columnsButtonRef.current?.contains(target)) return;
+      setColumnsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setColumnsOpen(false);
+        columnsButtonRef.current?.focus();
+      }
+    };
     window.addEventListener("resize", reposition);
-    return () => window.removeEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [columnsOpen]);
 
   const clearSelection = () => {
@@ -1715,6 +1740,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               reportDim={REPORT_DIM[name]}
               allowCopyLink={name === "campaigns"}
               allowDuplicate={writable}
+              narrow={narrow}
             />
           </Group>
         );
@@ -1821,19 +1847,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           },
         ]
       : [];
+  const actionsWidth = name === "domains" && writable ? 96 : name === "groups" && writable ? 68 : 44;
   const columnsWithActions: DataTableColumn<EntityRow>[] = [
     ...columns,
     ...groupsCountColumn,
     {
       accessor: "__actions",
       title: "",
-      width: 56,
+      width: narrow ? Math.max(actionsWidth, 64) : actionsWidth,
       resizable: false,
       render: (row) => (
         <Group gap={2} wrap="nowrap">
           {name === "domains" && writable && (
             <ActionIcon
-              size="sm"
+              size={narrow ? "md" : "sm"}
               variant="subtle"
               color="gray"
               aria-label={`${row.cf_status === "attached" ? "解除附挂" : "附挂"} ${row.id}`}
@@ -1847,7 +1874,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           )}
           {name === "domains" && writable && (
             <ActionIcon
-              size="sm"
+              size={narrow ? "md" : "sm"}
               variant="subtle"
               color="gray"
               aria-label={`${L("重新检查")} ${row.id}`}
@@ -1861,7 +1888,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           )}
           {name === "groups" && writable && (
             <ActionIcon
-              size="sm"
+              size={narrow ? "md" : "sm"}
               variant="subtle"
               color="red"
               aria-label={`删除 ${row.id}`}
@@ -1874,7 +1901,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             </ActionIcon>
           )}
           <ActionIcon
-            size="sm"
+            size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
             aria-label={`导出 ${row.id}`}
@@ -1901,7 +1928,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       <Group gap="xs" align="flex-end" wrap="wrap">
         {writable && (
           <span data-testid="object-create">
-            <Button component={Link} to={`${config.path}/new`} color="dark" data-testid={`${name}-create`}>
+            <Button
+              component={Link}
+              to={`${config.path}/new`}
+              className="tc-btn tc-btn-primary"
+              style={{
+                background: "var(--tc-primary)",
+                color: "var(--tc-on-success)",
+                borderColor: "var(--tc-primary)",
+              }}
+              data-testid={`${name}-create`}
+            >
               {L(ui.createLabel)}
             </Button>
           </span>
@@ -2094,6 +2131,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           {columnsOpen && (
             <div data-testid="column-picker-panel">
               <Paper
+                ref={columnsPanelRef}
                 shadow="md"
                 p="sm"
                 withBorder
@@ -2111,7 +2149,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 aria-label={L("Columns")}
                 tabIndex={-1}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") setColumnsOpen(false);
+                  if (event.key === "Escape") {
+                    setColumnsOpen(false);
+                    columnsButtonRef.current?.focus();
+                  }
                 }}
               >
                 <Stack gap={4}>
@@ -2654,7 +2695,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           size="xs"
           variant="subtle"
           disabled={selected.length === 0}
-          onClick={() => setSelected([])}
+          onClick={clearSelection}
           data-testid={`${name}-mantine-clear-selection`}
         >
           Clear selection

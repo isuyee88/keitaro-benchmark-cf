@@ -1,4 +1,5 @@
 import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useMediaQuery } from "@mantine/hooks";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 
 import "@mantine/core/styles.layer.css";
@@ -59,6 +60,7 @@ export default function MantineLogTable<T>({
   emptyText,
   pinFirst = true,
 }: MantineLogTableProps<T>) {
+  const narrow = useMediaQuery("(max-width: 48em)") ?? false;
   const reorder = useColumnReorder(order, onOrderChange);
   // DataTable caches measured column widths after mount; remount once a drag ends.
   const [widthVersion, setWidthVersion] = useState(0);
@@ -150,7 +152,7 @@ export default function MantineLogTable<T>({
     cellsClassName: column.align === "right" ? "tabular-nums" : undefined,
     sortable: false,
     resizable: false,
-    pinned: pinFirst && column.key === firstKey ? "left" : undefined,
+    pinned: pinFirst && !narrow && column.key === firstKey ? "left" : undefined,
     render: (row) => {
       const content = column.render(row);
       if (column.key !== firstKey || !firstColumnDetail) return content;
@@ -158,7 +160,7 @@ export default function MantineLogTable<T>({
         <button
           type="button"
           data-log-detail
-          className="tc-link"
+          className="tc-link max-w-full truncate text-left"
           aria-label={firstColumnDetail.label(row)}
           disabled={firstColumnDetail.disabled}
           onClick={() => firstColumnDetail.open(row)}
@@ -187,8 +189,8 @@ export default function MantineLogTable<T>({
         columns={dataColumns}
         withTableBorder={false}
         highlightOnHover
-        minHeight={420}
-        maxHeight="calc(100vh - 220px)"
+        minHeight={narrow ? 280 : 420}
+        maxHeight={narrow ? undefined : "calc(100dvh - 220px)"}
         fetching={loading}
         customLoader={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}

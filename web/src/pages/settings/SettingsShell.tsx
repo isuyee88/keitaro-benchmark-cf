@@ -102,10 +102,10 @@ export function SettingsRow({
       className={
         responsive
           ? "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_minmax(0,374px)]"
-          : "mb-6 grid grid-cols-[211px_374px] items-start"
+          : "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_374px]"
       }
     >
-      <Label htmlFor={htmlFor} className="pt-[9px] text-sm text-[var(--tc-text)]">
+      <Label htmlFor={htmlFor} className="pt-0 text-sm text-[var(--tc-text)] lg:pt-[9px]">
         {label}
       </Label>
       <div className="min-w-0">

@@ -14,7 +14,7 @@ const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts",
 describe("#610 实体弹窗短视口布局", () => {
   it("弹窗外层恒为 flex 布局（不再只对 landings），正文单一纵滚，无 55vh 上限", () => {
     expect(editor).toContain(
-      "max-h-[calc(100vh-80px)] w-[800px] max-w-[calc(100vw-32px)] overflow-hidden rounded-md bg-[var(--tc-surface)] shadow-xl flex flex-col",
+      "flex max-h-[calc(100dvh-1rem)] w-[800px] max-w-full flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]",
     );
     expect(editor).toContain('className="flex min-h-0 flex-col"');
     expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
@@ -49,7 +49,9 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("flowPayloadNowRef.current !== flowPayloadCleanRef.current");
   });
   it("Flow 内嵌 Esc 豁免保留；保存/删除成功先标记 clean 再导航", () => {
-    expect(editor).toContain('if (e.key === "Escape" && !flowOverlayId) navigate(leaveTo);');
+    expect(editor).toContain(
+      'if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen) navigate(leaveTo);',
+    );
     expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current);");
   });
   it("createFlow 内不再写父提交快照（子成功不可清父）", () => {

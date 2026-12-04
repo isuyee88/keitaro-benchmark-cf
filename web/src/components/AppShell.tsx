@@ -291,6 +291,20 @@ export default function AppShell() {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
   }, [pathname, labels]);
 
+  const closeMobileSidebar = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setSidebarOpen(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   const searchable = useMemo(
     () =>
       NAV.flatMap((node) =>
@@ -418,6 +432,7 @@ export default function AppShell() {
                   <NavLink
                     to={node.to}
                     end={node.to === "/"}
+                    onClick={closeMobileSidebar}
                     className={({ isActive }) =>
                       [
                         "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
@@ -461,6 +476,7 @@ export default function AppShell() {
                           {"to" in child ? (
                             <NavLink
                               to={child.to}
+                              onClick={closeMobileSidebar}
                               className={({ isActive }) =>
                                 [
                                   "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",
@@ -483,8 +499,13 @@ export default function AppShell() {
                             <button
                               type="button"
                               data-testid={`app-nav-action-${child.action}`}
-                              onClick={() => setAction(child.action)}
-                              className="flex h-10 w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
+                              onClick={() => {
+                                setAction(child.action);
+                                if (typeof window !== "undefined" && window.innerWidth < 768) {
+                                  setSidebarOpen(false);
+                                }
+                              }}
+                              className="flex min-h-[44px] w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)] md:min-h-[40px]"
                             >
                               {labels(child.label)}
                             </button>
@@ -504,11 +525,17 @@ export default function AppShell() {
         id="main-content"
         tabIndex={-1}
         className={[
-          "min-h-screen bg-[var(--tc-surface)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
+          "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="grid min-h-[40vh] place-items-center text-sm text-[var(--tc-muted)]">
+              {t("common.loading", { defaultValue: "Loading…" })}
+            </div>
+          }
+        >
           <TcMantineProvider>
             <Outlet />
           </TcMantineProvider>
