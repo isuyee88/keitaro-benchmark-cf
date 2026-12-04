@@ -529,6 +529,7 @@ describe("POST /api/admin/tracking-links", () => {
       expect(vi.mocked(KV.get).mock.calls.map((call: unknown[]) => call[0])).toEqual([
         "livecfg:v1:version",
         "livecfg:v1:epoch:1",
+        "livecfg:v1:offer-epoch:1",
       ]);
       await DB.prepare("UPDATE sources SET inbound_parameters=? WHERE id=7").bind('{"keyword":["next_kw"]}').run();
       expect((await loadLiveClickConfig(DB, "1"))?.sourceAliases).toEqual({ keyword: ["next_kw"] });
@@ -736,7 +737,12 @@ describe("POST /api/admin/tracking-links", () => {
         clickIds.push(point.blobs[0]);
       }
       expect(clickIds[1]).not.toBe(clickIds[0]);
-      expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version", "livecfg:v1:epoch:1"]);
+      expect(kvGet.mock.calls.map(([key]) => key)).toEqual([
+        "livecfg:v1:version",
+        "livecfg:v1:epoch:1",
+        "livecfg:v1:offer-epoch:1",
+        "livecfg:v1:offer-epoch:2",
+      ]);
     });
     it("Default Flow ignores dormant filters, position and weight using live primary D1 (#328)", async () => {
       await seedCampaignAndOffer({ defaultOffer: false });
@@ -762,7 +768,11 @@ describe("POST /api/admin/tracking-links", () => {
       expect(point.indexes).toEqual(["1"]);
       expect(point.blobs.slice(1, 3)).toEqual(["1", "1"]); // offerId / flowId
       expect(session).toHaveBeenCalledWith("first-unconstrained");
-      expect(kvGet.mock.calls.map(([key]) => key)).toEqual(["livecfg:v1:version", "livecfg:v1:epoch:1"]);
+      expect(kvGet.mock.calls.map(([key]) => key)).toEqual([
+        "livecfg:v1:version",
+        "livecfg:v1:epoch:1",
+        "livecfg:v1:offer-epoch:1",
+      ]);
     });
     it.each(["schema_revision", "runtime_revision"])(
       "reads live D1 despite an outdated same-ID Flow snapshot (%s)",

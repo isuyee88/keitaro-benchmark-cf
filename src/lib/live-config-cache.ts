@@ -14,7 +14,7 @@
 // 两者 TTL 默认 300s（CLICK_CONFIG_CACHE_TTL 可覆盖）。
 //
 // Cache API L1：
-// - KV 之前先查 caches.default；key 用 URL `https://livecfg.internal/v2/<version>/<campaignId>`
+// - KV 之前先查命名 Cache API（livecfg-v1）；key 用合成 URL `https://livecfg.internal/v2/...`
 //   （landing 同理），`Cache-Control: max-age=60`。无 caches（node 单测）或读写失败 → 静默跳过。
 // - 命中解析失败 → 删除该条目并回源。
 //
@@ -30,6 +30,7 @@ import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-pat
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
+import { liveConfigApiCache, resetLiveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
@@ -89,15 +90,41 @@ const landingApiUrl = (version: string, landingId: string, base = DEFAULT_CACHE_
 const DEFAULT_TTL_SECONDS = 300;
 const MAX_TTL_SECONDS = 86_400;
 
-const MEMO_TTL_MS = 2_000;
+// 内容缓存（config / landing / 容量）TTL 统一来自 CLICK_CONFIG_CACHE_TTL（env），
+// 这里不再硬编另一份内容缓存时长（用户 2026-12-04 定案）。
 const MEMO_MAX_ENTRIES = 200;
-const VERSION_MEMO_TTL_MS = 5_000;
 
-/** 单 isolate 短时 memo：跳过 KV/含 DB 往返承接同 campaign 突发。有界、过期即弃。 */
+// —— 失效选择器（version / epoch）的重读间隔（一致性守卫，非内容缓存 TTL）——
+// 内容 memo 采用 epoch/version 分片键后，一次编辑会立即改变令牌 → 键变化 → memo miss → 重读，
+// 因此内容 memo 可以安全地使用长 TTL（=CLICK_CONFIG_CACHE_TTL）。
+// 为满足「DB 更新后 ≤2 秒刷新到边缘缓存」，选择器重读间隔定为 1.5s，且 KV 读不设 cacheTtl。
+const VERSION_MEMO_TTL_MS = 1_500;
+const EPOCH_MEMO_TTL_MS = 1_500;
+
+/**
+ * 单 isolate 内容 memo：键已含 version+epoch，命中即零 KV/D1 往返。
+ * 有界（LRU）、按 env TTL 过期即抛；同 isolate 编辑后由 invalidate/bump 立即失效。
+ */
 const liveConfigMemo = new Map<string, { savedAt: number; config: LiveConfig }>();
 
 /** 全局版本 memo：null = 无条目；value 可为 null（版本不可用/缺失）。 */
 let versionMemo: { at: number; value: string | null } | null = null;
+
+/** 单 isolate 的 campaign 代次 memo：本轮应使用哪个 epoch token（一致性守卫，秒级刷新）。 */
+const epochMemo = new Map<string, { token: string | null; at: number }>();
+
+/** 单 isolate 的 Landing HTML memo：键含 version(+epoch)（编辑或版本变更即换键失效），TTL 用 env。 */
+const landingMemo = new Map<string, { savedAt: number; value: LandingHtmlValue }>();
+
+/** 单 isolate 的 Landing / Offer 代次 memo（一致性守卫，≤2s 刷新）。 */
+const landingEpochMemo = new Map<string, { token: string | null; at: number }>();
+const offerEpochMemo = new Map<string, { token: string | null; at: number }>();
+
+export const landingEpochKey = (landingId: string): string => `livecfg:v1:landing-epoch:${landingId}`;
+export const offerEpochKey = (offerId: string): string => `livecfg:v1:offer-epoch:${offerId}`;
+
+/** 单 isolate 冷回源 singleflight：同 key 并发只回源一次（防击穿，削 900ms 尖峰）。 */
+const inFlight = new Map<string, Promise<unknown>>();
 
 /** #630 按 Campaign 的失效代次（KV，**持久**：不设 TTL，标记不能因到期回退旧键）。
  *  定向失效只改受影响 Campaign 的代次，旧代键与迟到旧填从此不可见，无关键层级原样保留。
@@ -109,14 +136,19 @@ let epochRevision = 0;
 /** 测试/运维用：清空全部进程内 memo（隔离单测，不改变写入语义）。 */
 export function resetLiveConfigCacheMemos(): void {
   liveConfigMemo.clear();
+  landingMemo.clear();
   versionMemo = null;
+  epochMemo.clear();
+  landingEpochMemo.clear();
+  offerEpochMemo.clear();
   epochRevision = 0;
+  resetLiveConfigApiCache();
 }
 
-function memoGet(memoKey: string): LiveConfig | null {
+function memoGet(memoKey: string, ttlMs: number): LiveConfig | null {
   const entry = liveConfigMemo.get(memoKey);
   if (!entry) return null;
-  if (Date.now() - entry.savedAt > MEMO_TTL_MS) {
+  if (Date.now() - entry.savedAt > ttlMs) {
     liveConfigMemo.delete(memoKey);
     return null;
   }
@@ -206,38 +238,43 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
   const token = crypto.randomUUID();
   if (!cache || typeof cache.put !== "function") {
     versionMemo = { at: Date.now(), value: null };
+    liveConfigMemo.clear();
+    landingMemo.clear();
+    epochMemo.clear();
+    landingEpochMemo.clear();
+    offerEpochMemo.clear();
     return;
   }
   try {
     await cache.put(liveConfigVersionKey, token);
     versionMemo = { at: Date.now(), value: token };
     liveConfigMemo.clear();
+    landingMemo.clear();
+    epochMemo.clear();
+    landingEpochMemo.clear();
+    offerEpochMemo.clear();
   } catch {
     console.warn({ event: "livecfg_cache_version_bump_failed" });
     versionMemo = { at: Date.now(), value: null };
+    liveConfigMemo.clear();
+    landingMemo.clear();
+    epochMemo.clear();
+    landingEpochMemo.clear();
+    offerEpochMemo.clear();
   }
 }
 
-/** Cache API：`caches.default` 存在时使用；命中/写失败一律静默降级。 */
-interface ApiCache {
-  match(request: Request | string): Promise<Response | undefined>;
-  put(request: Request | string, response: Response): Promise<void>;
-  delete(request: Request | string): Promise<boolean>;
-}
-
-function apiCache(): ApiCache | null {
-  const cachesGlobal = (globalThis as { caches?: { default?: ApiCache } }).caches;
-  if (!cachesGlobal || typeof cachesGlobal !== "object") return null;
-  const api = cachesGlobal.default;
-  return api && typeof api === "object" ? api : null;
+/** Cache API：命名缓存 `livecfg-v1`（非 caches.default，避免污染对外命中率报表/暴露合成路径）。 */
+function apiCache(): Promise<LiveConfigApiCache> | null {
+  return liveConfigApiCache();
 }
 
 async function readApiJson<T>(url: string, validate: (value: unknown) => value is T): Promise<T | undefined> {
   const cache = apiCache();
-  if (!cache || typeof cache.match !== "function") return undefined;
+  if (!cache) return undefined;
   let res: Response | undefined;
   try {
-    res = await cache.match(url);
+    res = await (await cache).match(url);
   } catch {
     return undefined;
   }
@@ -250,7 +287,7 @@ async function readApiJson<T>(url: string, validate: (value: unknown) => value i
     /* 落到删除 + 回源 */
   }
   try {
-    await cache.delete(url);
+    await (await cache).delete(url);
   } catch {
     /* 删除失败不影响回源 */
   }
@@ -259,12 +296,11 @@ async function readApiJson<T>(url: string, validate: (value: unknown) => value i
 
 async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Promise<void> {
   const cache = apiCache();
-  if (!cache || typeof cache.put !== "function") return;
+  if (!cache) return;
   try {
-    await cache.put(
-      url,
-      new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${ttlSeconds}` } }),
-    );
+    await (
+      await cache
+    ).put(url, new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${ttlSeconds}` } }));
   } catch {
     /* 写失败不影响本次响应 */
   }
@@ -272,18 +308,27 @@ async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Pr
 
 /** 读 Campaign 代次：known（token 可为 null=未失效过，沿用旧键格式）或 unavailable（KV 故障）。
  *  unavailable 时调用方必须回源 D1 且不写缓存——不能用旧代次或空代次冒充。
- *  **不本地缓存结果**：KV 边缘本身可能仍返回保存前的旧值/旧负查（cacheTtl 最小 30s）。
- *  本地再缓存一个完整 TTL 会把可见窗口延长，因此每次需要代次时都向 KV 读取（由 KV 边缘缓存承接成本）。 */
+ *  isolate 内先查 epochMemo（≤5s 一致性守卫），命中即零 KV；未命中读 KV（cacheTtl 30）并回填。
+ *  该 5s 快照只决定「跨 isolate 多久看到一次编辑」，内容 memo 的 TTL 由 CLICK_CONFIG_CACHE_TTL 独立决定。 */
 async function readCampaignEpoch(
   env: Env,
   campaignId: string,
 ): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
+  const now = Date.now();
+  const cached = epochMemo.get(campaignId);
+  if (cached && now - cached.at <= EPOCH_MEMO_TTL_MS) {
+    return { status: "known", token: cached.token };
+  }
   const cache = kv(env);
-  if (!cache || typeof cache.get !== "function") return { status: "known", token: null };
+  if (!cache || typeof cache.get !== "function") {
+    epochMemo.set(campaignId, { token: null, at: now });
+    return { status: "known", token: null };
+  }
   try {
-    // cacheTtl 用 KV 允许的最小值 30s：边缘缓存本身即可能陈旧，本层不再叠加本地缓存。
-    const raw = await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: 30 });
+    // 不传 cacheTtl：避免 KV 边缘层额外锁定 30s 旧值，确保 DB 更新后 ≤2s 传播。
+    const raw = await cache.get(liveConfigEpochKey(campaignId));
     const token = raw && raw.trim() ? raw.trim() : null;
+    epochMemo.set(campaignId, { token, at: now });
     return { status: "known", token };
   } catch {
     console.warn({ event: "livecfg_epoch_read_failed" });
@@ -402,16 +447,9 @@ export async function readLiveClickConfigCached(
     return loader(env.DB, campaignId, readMode);
   }
 
-  // memo 与代次无关（命中零 KV；同 isolate 保存在下方定向删除）。跨 isolate 的 memo 陈旧上限=2s。
-  const memoKey = `${version}:${campaignId}`;
-  const memo = memoGet(memoKey);
-  if (memo) {
-    onSource?.("memo");
-    recordCacheOutcome("live-config", "hit", "memo");
-    return memo;
-  }
-
   // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
+  // 内容 memo 采用 epoch 分片键 + env TTL：命中即零 KV/D1；编辑会改 epoch → 键变 → miss → 重读。
+  const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
   let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
@@ -427,7 +465,13 @@ export async function readLiveClickConfigCached(
     }
   }
   const revisionAtFill = epochRevision;
-  const { kvKey: key } = epochScopedNames(version, epoch.token, campaignId);
+  const { memoKey, kvKey } = epochScopedNames(version, epoch.token, campaignId);
+  const memo = memoGet(memoKey, ttlMs);
+  if (memo !== null) {
+    onSource?.("memo");
+    recordCacheOutcome("live-config", "hit", "memo");
+    return memo;
+  }
   const cache = kv(env);
   const apiUrl = epochScopedApiUrl(version, epoch.token, campaignId, cacheBase);
   const api = await readApiJson(apiUrl, isLiveConfig);
@@ -440,7 +484,7 @@ export async function readLiveClickConfigCached(
 
   if (cache && typeof cache.get === "function") {
     try {
-      const hit = parseConfig(await cache.get(key));
+      const hit = parseConfig(await cache.get(kvKey));
       if (hit) {
         memoSet(memoKey, hit);
         onSource?.("kv");
@@ -452,14 +496,69 @@ export async function readLiveClickConfigCached(
     }
   }
 
-  const config = await loader(env.DB, campaignId, readMode);
+  // 冷回源 singleflight：同 isolate 并发穿透同 campaign 时只回源一次（防击穿，削 900ms 尖峰）。
+  let fillPromise = inFlight.get(memoKey) as Promise<LiveConfig> | undefined;
+  if (!fillPromise) {
+    const p = loader(env.DB, campaignId, readMode).then((config) => {
+      if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, kvKey, config, revisionAtFill, defer);
+      return config;
+    });
+    inFlight.set(memoKey, p);
+    p.finally(() => inFlight.delete(memoKey));
+    fillPromise = p;
+  }
+  const config = await fillPromise;
   onSource?.("d1");
   recordCacheOutcome("live-config", "miss", "d1");
-  if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, key, config, revisionAtFill, defer);
   return config;
 }
 
-/** 读 Landing HTML：版本 → Cache API → KV → DB。命中零 D1；未命中回源一次并 fire-and-forget 写缓存。 */
+async function readEntityEpoch(
+  env: Env,
+  memoMap: Map<string, { token: string | null; at: number }>,
+  keyFn: (id: string) => string,
+  id: string,
+): Promise<string | null> {
+  const now = Date.now();
+  const cached = memoMap.get(id);
+  if (cached && now - cached.at <= EPOCH_MEMO_TTL_MS) return cached.token;
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") {
+    memoMap.set(id, { token: null, at: now });
+    return null;
+  }
+  try {
+    const raw = await cache.get(keyFn(id));
+    const token = raw && raw.trim() ? raw.trim() : null;
+    memoMap.set(id, { token, at: now });
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+export function readOfferEpoch(env: Env, offerId: string): Promise<string | null> {
+  return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId);
+}
+
+async function bumpEntityEpoch(
+  env: Env,
+  memoMap: Map<string, { token: string | null; at: number }>,
+  keyFn: (id: string) => string,
+  id: string,
+): Promise<void> {
+  const cache = kv(env);
+  if (!cache || typeof cache.put !== "function") return;
+  const token = crypto.randomUUID();
+  try {
+    await cache.put(keyFn(id), token);
+    memoMap.set(id, { token, at: Date.now() });
+  } catch {
+    /* best-effort：失败仍由后续 TTL/version 兜底 */
+  }
+}
+
+/** 读 Landing HTML：isolate memo → 版本 → Cache API → KV → DB。命中零 I/O；未命中回源一次并写缓存。 */
 export async function readLandingHtmlCached(
   env: Env,
   landingId: string,
@@ -468,26 +567,56 @@ export async function readLandingHtmlCached(
   defer?: DeferTask,
 ): Promise<LandingHtmlValue | null> {
   if (!landingId) return null;
-  const version = await readLiveConfigVersion(env);
+  const [version, landingEpoch] = await Promise.all([
+    readLiveConfigVersion(env),
+    readEntityEpoch(env, landingEpochMemo, landingEpochKey, landingId),
+  ]);
   if (version === null) return loader(env, landingId); // 降级：直接回源，不写缓存
 
+  const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
+  const memoKey = landingEpoch ? `${version}:${landingEpoch}:${landingId}` : `${version}:${landingId}`;
+  const cached = landingMemo.get(memoKey);
+  if (cached && Date.now() - cached.savedAt <= ttlMs) return cached.value;
+
   const cache = kv(env);
-  const apiUrl = landingApiUrl(version, landingId, cacheBase);
+  const kvKey = landingEpoch
+    ? `livecfg:v2:${version}:landing:${landingEpoch}:${landingId}`
+    : landingHtmlCacheKey(version, landingId);
+  const apiUrl = landingEpoch
+    ? `${cacheBase ?? DEFAULT_CACHE_BASE}/__livecfg/v2/${version}/landing/${landingEpoch}/${landingId}`
+    : landingApiUrl(version, landingId, cacheBase);
   const api = await readApiJson(apiUrl, isLandingValue);
-  if (api) return api;
+  if (api) {
+    landingMemo.set(memoKey, { savedAt: Date.now(), value: api });
+    return api;
+  }
 
   if (cache && typeof cache.get === "function") {
     try {
-      const hit = parseLanding(await cache.get(landingHtmlCacheKey(version, landingId)));
-      if (hit) return hit;
+      const hit = parseLanding(await cache.get(kvKey));
+      if (hit) {
+        landingMemo.set(memoKey, { savedAt: Date.now(), value: hit });
+        return hit;
+      }
     } catch {
       /* 退化回源 */
     }
   }
 
-  const value = await loader(env, landingId);
-  if (value) fillLandingCache(env, version, landingId, apiUrl, landingHtmlCacheKey(version, landingId), value, defer);
-  return value;
+  let fillPromise = inFlight.get(memoKey) as Promise<LandingHtmlValue | null> | undefined;
+  if (!fillPromise) {
+    const p = loader(env, landingId).then((value) => {
+      if (value) {
+        fillLandingCache(env, version, landingId, apiUrl, kvKey, value, defer);
+        landingMemo.set(memoKey, { savedAt: Date.now(), value });
+      }
+      return value;
+    });
+    inFlight.set(memoKey, p);
+    p.finally(() => inFlight.delete(memoKey));
+    fillPromise = p as Promise<LandingHtmlValue | null>;
+  }
+  return fillPromise;
 }
 
 /** 回源读当前 active Landing HTML（原 click.ts 私有实现迁移至此，供缓存 miss 回源）。 */
@@ -529,6 +658,7 @@ async function bumpCampaignEpochWithToken(env: Env, campaignId: string): Promise
     return null;
   }
   epochRevision += 1; // 本 isolate 内保存后的新状态
+  epochMemo.set(campaignId, { token, at: Date.now() }); // 本 isolate 立即用新代次 → 内容 memo 键变 → 失效
   return token;
 }
 
@@ -570,8 +700,13 @@ async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<voi
       await conservativeInvalidationFallback(env, "epoch-bump-failed");
       return;
     }
-    // 本 isolate 的 memo 定向删除（不清无关项；memo 键与代次无关，跨 isolate 陈旧上限=2s）。
-    if (version) liveConfigMemo.delete(`${version}:${campaignId}`);
+    // 本 isolate 的 memo 定向删除（vid+tid 分片键：旧代自此不可达；迭代删除同 campaign 所有分片条目）。
+    if (version) {
+      const prefix = `${version}:`;
+      for (const key of [...liveConfigMemo.keys()]) {
+        if (key.startsWith(prefix) && key.endsWith(`:${campaignId}`)) liveConfigMemo.delete(key);
+      }
+    }
     if (version && cache && typeof cache.delete === "function") {
       try {
         await cache.delete(liveConfigCacheKey(version, campaignId));
@@ -810,6 +945,8 @@ export async function invalidateConfigForEntity(env: Env, entity: string, id: st
   if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
   if (affected.ids.length === 0) return; // 完整空：无版本读写、无 delete、无 memo 清理
   if (affected.ids.length > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
+  if (entity === "offers") await bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id);
+  if (entity === "landings") await bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id);
   await invalidateCampaigns(env, affected.ids);
 }
 

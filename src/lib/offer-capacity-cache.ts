@@ -35,7 +35,13 @@
 // - 关闭开关 CLICK_CAP_CACHE=off → 完全退回逐击 D1（保留一键回滚）。
 import type { D1Database } from "@cloudflare/workers-types";
 import { resolveCapacityOffer, type OfferCapacity } from "./offer-capacity";
-import { readLiveConfigVersion, capacityCacheKey, liveConfigCacheTtlSeconds } from "./live-config-cache";
+import {
+  readLiveConfigVersion,
+  readOfferEpoch,
+  capacityCacheKey,
+  liveConfigCacheTtlSeconds,
+} from "./live-config-cache";
+import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
 import type { OfferLandingMetadata } from "./offer-landing-metadata";
@@ -75,12 +81,6 @@ interface CacheLike {
   delete(key: string): Promise<void>;
 }
 
-interface ApiCache {
-  match(request: string): Promise<Response | undefined>;
-  put(request: string, response: Response): Promise<void>;
-  delete(request: string): Promise<boolean>;
-}
-
 /** 单 isolate 窗口内 memo：同一 offer 的突发点击不再打 KV。 */
 const memo = new Map<string, Entry>();
 
@@ -91,15 +91,21 @@ export function resetCapacityMemo(): void {
 
 const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unknown as CacheLike | undefined) ?? null;
 
-function apiCache(): ApiCache | null {
-  const cachesGlobal = (globalThis as { caches?: { default?: ApiCache } }).caches;
-  if (!cachesGlobal || typeof cachesGlobal !== "object") return null;
-  const api = cachesGlobal.default;
-  return api && typeof api === "object" ? api : null;
+/** 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次（防击穿，削 900ms 尖峰）。 */
+const inFlight = new Map<string, Promise<CapacityOffer>>();
+
+function apiCache(): Promise<LiveConfigApiCache> | null {
+  return liveConfigApiCache();
 }
 
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
-const apiUrl = (version: string, offerId: string, base: string) => `${base}/__livecfg/v2/${version}/cap/${offerId}`;
+const scopedCapacityKeys = (version: string, offerEpoch: string | null, offerId: string, base: string) => ({
+  memoKey: offerEpoch ? `${version}:${offerEpoch}:${offerId}` : `${version}:${offerId}`,
+  kvKey: offerEpoch ? `livecfg:v2:${version}:cap:${offerEpoch}:${offerId}` : capacityCacheKey(version, offerId),
+  apiUrl: offerEpoch
+    ? `${base}/__livecfg/v2/${version}/cap/${offerEpoch}/${offerId}`
+    : `${base}/__livecfg/v2/${version}/cap/${offerId}`,
+});
 export { capacityCacheKey };
 
 /** 关闭开关：CLICK_CAP_CACHE=off / 0 / false → 逐击 D1（立即回退旧行为）。 */
@@ -162,12 +168,12 @@ const fresh = (entry: Entry, now: number, ttlMs: number): boolean => now - entry
 const fromD1 = (db: D1Database, offerId: string, nowMs?: number): Promise<CapacityOffer> =>
   nowMs === undefined ? resolveCapacityOffer(db, offerId) : resolveCapacityOffer(db, offerId, nowMs);
 
-async function readApi(version: string, offerId: string, base: string): Promise<Entry | undefined> {
+async function readApi(url: string): Promise<Entry | undefined> {
   const cache = apiCache();
-  if (!cache || typeof cache.match !== "function") return undefined;
+  if (!cache) return undefined;
   let res: Response | undefined;
   try {
-    res = await cache.match(apiUrl(version, offerId, base));
+    res = await (await cache).match(url);
   } catch {
     return undefined;
   }
@@ -179,7 +185,7 @@ async function readApi(version: string, offerId: string, base: string): Promise<
     /* 落到删除 + 回源 */
   }
   try {
-    await cache.delete(apiUrl(version, offerId, base));
+    await (await cache).delete(url);
   } catch {
     /* 删除失败不影响回源 */
   }
@@ -193,9 +199,13 @@ type DeferTask = (task: Promise<unknown>) => void;
  * `at` 必须是**本次回源 D1 的时刻**（由调用方传入），三层共用同一个值——回填晚几毫秒不影响判定，
  * 用各自的写入时刻会让 KV/Cache 的条目凭空变新。
  */
-function fill(env: Env, version: string, offerId: string, base: string, entry: Entry, defer?: DeferTask): void {
-  const memoKey = `${version}:${offerId}`;
-  memo.set(memoKey, entry);
+function fill(
+  env: Env,
+  keys: { memoKey: string; kvKey: string; apiUrl: string },
+  entry: Entry,
+  defer?: DeferTask,
+): void {
+  memo.set(keys.memoKey, entry);
   if (memo.size > MEMO_MAX_ENTRIES) {
     const oldest = memo.keys().next().value;
     if (oldest !== undefined) memo.delete(oldest);
@@ -204,24 +214,27 @@ function fill(env: Env, version: string, offerId: string, base: string, entry: E
   const ttlMs = capacityCacheTtlMs(env);
   const tasks: Promise<unknown>[] = [];
   const cache = apiCache();
-  if (cache && typeof cache.put === "function") {
+  if (cache) {
     tasks.push(
-      cache
-        .put(
-          apiUrl(version, offerId, base),
-          // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
-          new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
-        )
-        .catch(() => {
-          /* 写失败不影响本次响应 */
-        }),
+      (async () => {
+        const c = await cache;
+        await c
+          .put(
+            keys.apiUrl,
+            // max-age 只负责「别早于 TTL 被淘汰」，可以比 TTL 长；新鲜度由条目内 `at` 判定。
+            new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
+          )
+          .catch(() => {
+            /* 写失败不影响本次响应 */
+          });
+      })(),
     );
   }
   const kv = kvCache(env);
   if (kv && typeof kv.put === "function") {
     tasks.push(
       kv
-        .put(capacityCacheKey(version, offerId), serialized, {
+        .put(keys.kvKey, serialized, {
           // KV 下限 60s，钳住以免写入被拒；同样不影响新鲜度（内嵌 `at` 判定）。
           expirationTtl: Math.max(KV_MIN_EXPIRATION_SECONDS, Math.ceil(ttlMs / 1000)),
         })
@@ -260,7 +273,7 @@ export async function resolveCapacityOfferCached(
     return fromD1(db, offerId, nowMs);
   }
 
-  const version = await readLiveConfigVersion(env);
+  const [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
   if (version === null) {
     // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
     onSource?.("d1");
@@ -268,9 +281,9 @@ export async function resolveCapacityOfferCached(
     return fromD1(db, offerId, nowMs);
   }
 
-  const memoKey = `${version}:${offerId}`;
+  const keys = scopedCapacityKeys(version, offerEpoch, offerId, cacheBase);
   const ttlMs = capacityCacheTtlMs(env);
-  const hitMemo = memo.get(memoKey);
+  const hitMemo = memo.get(keys.memoKey);
   if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
     onSource?.("memo");
     recordCacheOutcome("offer-capacity", "hit", "memo");
@@ -279,9 +292,9 @@ export async function resolveCapacityOfferCached(
 
   // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
   // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
-  const fromApi = await readApi(version, offerId, cacheBase);
+  const fromApi = await readApi(keys.apiUrl);
   if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
-    memo.set(memoKey, fromApi);
+    memo.set(keys.memoKey, fromApi);
     onSource?.("cache");
     recordCacheOutcome("offer-capacity", "hit", "cache");
     return fromApi.value;
@@ -290,9 +303,9 @@ export async function resolveCapacityOfferCached(
   const kv = kvCache(env);
   if (kv && typeof kv.get === "function") {
     try {
-      const parsed = parse(await kv.get(capacityCacheKey(version, offerId)));
+      const parsed = parse(await kv.get(keys.kvKey));
       if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
-        memo.set(memoKey, parsed.entry);
+        memo.set(keys.memoKey, parsed.entry);
         onSource?.("kv");
         recordCacheOutcome("offer-capacity", "hit", "kv");
         return parsed.entry.value;
@@ -302,13 +315,20 @@ export async function resolveCapacityOfferCached(
     }
   }
 
-  const fetchedAt = Date.now();
-  const value = await fromD1(db, offerId, nowMs);
+  // 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次。
+  let fillPromise = inFlight.get(keys.memoKey);
+  if (!fillPromise) {
+    const fetchedAt = Date.now();
+    const p = fromD1(db, offerId, nowMs).then((value) => {
+      fill(env, keys, { at: fetchedAt, value }, defer);
+      return value;
+    });
+    inFlight.set(keys.memoKey, p);
+    p.finally(() => inFlight.delete(keys.memoKey));
+    fillPromise = p;
+  }
+  const value = await fillPromise;
   onSource?.("d1");
   recordCacheOutcome("offer-capacity", "miss", "d1");
-  // `at` 记录「快照最早可能被读到的时刻」= 发起回源前，而不是回源完成后：
-  // 计数器快照产生于这次往返之内，若用完成时刻，陈旧上限会变成 TTL + 一次 D1 往返（≈160ms）。
-  // 取发起时刻则只会让窗口更保守（提前过期），不会多放过期判定。
-  fill(env, version, offerId, cacheBase, { at: fetchedAt, value }, defer);
   return value;
 }
