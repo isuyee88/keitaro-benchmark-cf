@@ -96,3 +96,10 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **PR #782 MERGED**：Network Connector P1（联盟数据自动同步地基：可插拔适配器 + generic CSV + offer 同步计划 + 转化直接入账；12 新测试 + 104 回归绿）
 - **新建 Epic #783**：联盟 API 集成 P2/P3（加密凭据、Affise 适配器、余额、外部对账）
 - 当前开放 issue：38 → 37（#486 关，+1 新 epic）
+
+## 2026-12-04 第二轮（B10 前半）
+- **PR #784 MERGED**：#677 剩余可做的 4 处接线（Groups 列 → 列表按组筛选；Campaigns Flows 计数 → /campaigns/:id）。
+  - 已在 #677 留言：9/11 可点击；剩 #6（需扩 landing URL 参数）、#7（networks offer_count 小改）；#8 随 #668 重写。
+- 修 pre-push 真因：自写 `module-deliver.mjs` 未过 prettier → 已格式化（此前误判为网络问题）。
+- 工具实测通过：`module-deliver.mjs ci` 正确区分 4 阻塞门禁 vs e2e 非阻塞，并在全绿时放行合并。
+- 下一批：B10 后半 #622（依赖查询三态，热路径需谨慎）、#677 剩余 #6/#7、#630/#623 缓存家族。
