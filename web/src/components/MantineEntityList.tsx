@@ -311,6 +311,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [group, setGroup] = useState<string | null>(init.group || null);
   const [source, setSource] = useState<string | null>(init.source || null);
   const [network, setNetwork] = useState<string | null>(init.network || null);
+  const [landing, setLanding] = useState<string | null>(name === "offers" ? init.landing || null : null);
   const [page, setPage] = useState(init.page);
   // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
   const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
@@ -459,6 +460,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         group: group ?? "",
         source: source ?? "",
         network: network ?? "",
+        landing: landing ?? "",
         dns: "",
         clicks: withClicks ? "1" : "",
         page,
@@ -481,6 +483,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     group,
     source,
     network,
+    landing,
     withClicks,
     page,
     pageSize,
@@ -501,10 +504,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       group: group || undefined,
       source: source || undefined,
       network: network || undefined,
+      landing: landing || undefined,
       // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
       clicks: withClicks || undefined,
     }),
-    [deferredSearch, state, group, source, network, withClicks],
+    [deferredSearch, state, group, source, network, landing, withClicks],
   );
   const sortOptions = useMemo(
     () => ({
@@ -531,6 +535,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           group: listFilters.group,
           source: listFilters.source,
           network: listFilters.network,
+          landing: listFilters.landing,
           clicks: listFilters.clicks,
           sort,
           order,
@@ -549,6 +554,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       listFilters.group,
       listFilters.source,
       listFilters.network,
+      listFilters.landing,
       listFilters.clicks,
       sort,
       order,
@@ -1811,6 +1817,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             return (
               <Link
                 to={`/offers?network=${encodeURIComponent(String(row.id))}`}
+                data-testid={`${name}-count-link-${row.id}`}
+              >
+                {String(row.offer_count)}
+              </Link>
+            );
+          }
+          // #537 / #677：Landings 的 Offers 计数一步直达 `/offers?landing=<id>`（与 readLandingOfferCounts 同口径）。
+          if (name === "landings" && column.key === "offer_count" && row.offer_count != null) {
+            return (
+              <Link
+                to={`/offers?landing=${encodeURIComponent(String(row.id))}`}
                 data-testid={`${name}-count-link-${row.id}`}
               >
                 {String(row.offer_count)}

@@ -513,6 +513,7 @@ export interface EntityListQuery {
   group?: string;
   source?: string;
   network?: string;
+  landing?: string;
   /** #540：With clicks（Sources）——服务器在所选统计窗口内过滤 clicks > 0；需带 since_iso/until_iso。 */
   clicks?: boolean;
   campaignId?: string;
@@ -544,6 +545,7 @@ export async function listEntitiesPage(name: EntityName, params: EntityListQuery
   if (params.group) qs.set("group", params.group);
   if (params.source) qs.set("source", params.source);
   if (params.network) qs.set("network", params.network);
+  if (params.landing) qs.set("landing", params.landing);
   if (params.clicks) qs.set("clicks", "1");
   if (params.campaignId) qs.set("campaign_id", params.campaignId);
   if (params.favourite !== undefined) qs.set("favourite", params.favourite ? "1" : "0");

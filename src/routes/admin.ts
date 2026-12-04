@@ -746,6 +746,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const listFilters = workbenchEntityFilter((key) => c.req.query(key));
     const source = (c.req.query("source") ?? "").trim().slice(0, 128) || undefined;
     const network = (c.req.query("network") ?? "").trim().slice(0, 128) || undefined;
+    const landing = name === "offers" ? (c.req.query("landing") ?? "").trim().slice(0, 128) || undefined : undefined;
     const campaignId = c.req.query("campaign_id");
     if (
       campaignId !== undefined &&
@@ -757,7 +758,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     if (rawFavourite !== undefined && (name !== "flows" || !["0", "1"].includes(rawFavourite)))
       return c.json({ ok: false, status: 400, error: "bad ?favourite=, 0|1 (Flows only)" }, 400);
     const favourite = rawFavourite === undefined ? undefined : rawFavourite === "1";
-    const filter = { ...listFilters, source, network, campaignId, favourite };
+    const filter = { ...listFilters, source, network, landing, campaignId, favourite };
     // Use the same D1 session for membership, metrics and the current page.
     const db = fresh ? c.env.DB : adminReadSession(c.env.DB, adminReadMode(c.env.ADMIN_READ_MODE));
     let listRows: Record<string, unknown>[];

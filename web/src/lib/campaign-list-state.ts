@@ -19,6 +19,8 @@ export interface CampaignListState {
   until: string;
   /** #540：With clicks（Sources 专属；"1" = 仅统计窗口内 clicks > 0 的对象，与生命周期状态取交集）。 */
   clicks?: string;
+  /** #537 / #677：按关联 Landing ID 过滤 Offers（由 Landings 列表 Offers 计数跳转写入）。 */
+  landing?: string;
 }
 
 export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
@@ -45,6 +47,7 @@ const MANAGED_KEYS = [
   "network",
   "dns",
   "clicks",
+  "landing",
   "page",
   "size",
   "sort",
@@ -93,6 +96,7 @@ export function parseCampaignListState(
     since: custom ? (params.get("since") ?? "") : "",
     until: custom ? (params.get("until") ?? "") : "",
     clicks: params.get("clicks") === "1" ? "1" : undefined,
+    landing: (params.get("landing") ?? "").trim().slice(0, 128) || undefined,
   };
 }
 
@@ -113,6 +117,7 @@ export function writeCampaignListState(
   if (state.network) next.set("network", state.network);
   if (state.dns) next.set("dns", state.dns);
   if (state.clicks === "1") next.set("clicks", "1");
+  if (state.landing) next.set("landing", state.landing);
   if (state.page > 0) next.set("page", String(state.page));
   if (state.size !== defaultSize) next.set("size", String(state.size));
   if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);
