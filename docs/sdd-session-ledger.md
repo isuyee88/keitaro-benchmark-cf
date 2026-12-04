@@ -127,3 +127,9 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **#614 关闭**（Offer 工作台按权限呈现）：列表 `offersReadable`/`writable` 门控所有写入口（复制/行操作/批量 state·clone·delete/换域名/分配组）；编辑器 `offersBlocked` → 保存/删除/提交禁用 + "Offers are read-only for this account"。证据：专用 E2E `e2e/offer-permissions.spec.ts`。
 - 开放 issue：37 → **34**。
 - 教训沉淀：`status/needs-verification` 标签的票应优先批量核验 —— 本季多票是「已实现未记账」，核验比开发更划算。
+
+## 2026-12-04 Round 13
+- **#616 关闭**（转化导入中断保留已确认结果与继续位置）：已完整实现 —— `ImportRunState` 状态机（`instanceId`/`generation`/`fingerprint`）+ `ChunkDisposition = confirmed|unknown|unsent` 三态 + `confirmedSkipped` 与 `replaySkipped` 分列（后者不可倒推前次写入成功）+ 坏 2xx 回执不复确认。13 项专项测试与 issue 六个验收场景逐条对应（写前故障/提交后丢回执/部分提交/短回执/取消/指纹变更/首页丢回执）。`import-conversions.integration.test.ts` 27 tests passed。
+- **#605 保持 open（不关）**：其原文明确「由独立评审核实后收口，**执行者不关闭**」，且自述「这是开发工作流问题，不是已证明的跟踪Worker产品故障」——属外部 agent 工具链，不在本仓产品面。
+- **#530 保持 open**：需产品裁决「统计删除」破坏性策略（不可逆动作策略不得由我单方决定），另需 Simulate 输入浏览器 E2E。已留待用户裁决。
+- 开放 issue：34 → **33**。
