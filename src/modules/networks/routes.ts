@@ -4,8 +4,8 @@
 import { Hono } from "hono";
 
 import type { Env } from "../../types";
+import { executeSql, isUniqueError } from "../../infra/db";
 import { generateNetworkPostbackKey } from "../../lib/network-postback-key";
-import { isUniqueError } from "../shared/db-util";
 import { registerConnectorRoutes } from "./connector/routes";
 
 /**
@@ -19,12 +19,12 @@ export function registerNetworkRoutes(r: Hono<{ Bindings: Env }>): void {
     const generated = await generateNetworkPostbackKey();
     let changes: number;
     try {
-      const res = await c.env.DB.prepare(
+      const res = await executeSql(
+        c.env.DB,
         "UPDATE networks SET postback_key_hash = ?, postback_key_prefix = ?, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
-      )
-        .bind(generated.hash, generated.prefix, id)
-        .run();
-      changes = Number(res.meta?.changes ?? 0);
+        [generated.hash, generated.prefix, id],
+      );
+      changes = res.changes;
     } catch (e) {
       if (isUniqueError(e)) return c.json({ ok: false, status: 409, error: "unique constraint violated" }, 409);
       throw e;
@@ -35,12 +35,12 @@ export function registerNetworkRoutes(r: Hono<{ Bindings: Env }>): void {
   });
   // 吊销：清空摘要后旧密钥立即失效（下一次回传即 401）。
   r.delete("/:id/postback-key", async (c) => {
-    const res = await c.env.DB.prepare(
+    const res = await executeSql(
+      c.env.DB,
       "UPDATE networks SET postback_key_hash = NULL, postback_key_prefix = NULL, postback_key_rotated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL",
-    )
-      .bind(c.req.param("id"))
-      .run();
-    if (Number(res.meta?.changes ?? 0) === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      [c.req.param("id")],
+    );
+    if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
     c.header("Cache-Control", "no-store");
     return c.json({ ok: true });
   });
