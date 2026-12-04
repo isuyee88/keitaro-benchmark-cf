@@ -3,7 +3,15 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { invalidateKvKey, readThroughKvJson, resetKvCacheL0, writeThroughKvJson, type KvLike } from "./index";
+import {
+  getCacheTelemetrySnapshot,
+  invalidateKvKey,
+  readThroughKvJson,
+  resetCacheTelemetry,
+  resetKvCacheL0,
+  writeThroughKvJson,
+  type KvLike,
+} from "./index";
 
 function makeCountingKv() {
   const store = new Map<string, string>();
@@ -18,7 +26,10 @@ function makeCountingKv() {
 }
 
 describe("src/infra/cache facade", () => {
-  afterEach(() => resetKvCacheL0());
+  afterEach(() => {
+    resetKvCacheL0();
+    resetCacheTelemetry();
+  });
 
   it("readThroughKvJson dedupes concurrent misses via singleflight and serves subsequent reads from L0", async () => {
     const { kv, get, put } = makeCountingKv();
@@ -73,5 +84,19 @@ describe("src/infra/cache facade", () => {
     const loader = async () => ++n;
     expect(await readThroughKvJson(undefined, "k:nokv", 60, loader)).toBe(1);
     expect(await readThroughKvJson(undefined, "k:nokv", 60, loader)).toBe(2);
+    const snap = getCacheTelemetrySnapshot().layers["kv-store"];
+    expect(snap.bypasses).toBe(2);
+  });
+
+  it("records kv-store hit/miss telemetry across origin, kv and L0 memo", async () => {
+    const { kv } = makeCountingKv();
+    await readThroughKvJson(kv, "k:tel", 60, async () => ({ v: 1 }));
+    await readThroughKvJson(kv, "k:tel", 60, async () => ({ v: 2 }));
+    resetKvCacheL0();
+    await readThroughKvJson(kv, "k:tel", 60, async () => ({ v: 3 }));
+    const snap = getCacheTelemetrySnapshot().layers["kv-store"];
+    expect(snap.misses).toBe(1);
+    expect(snap.hits).toBe(2);
+    expect(snap.sources).toEqual({ origin: 1, memo: 1, kv: 1 });
   });
 });

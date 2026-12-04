@@ -12,6 +12,7 @@
  *          避免并发冷读重复消耗 KV 额度（#753「KV 读 ↓85%」）。
  */
 import { TieredCache } from "../../lib/tiered-cache";
+import { recordCacheOutcome } from "../../lib/cache-telemetry";
 import { deleteKvKey as deleteKvKeyInternal, readKvJson, writeKvJson, type KvLike } from "../../lib/kv-store";
 
 export { CACHE_TTL, type AppContext } from "../../lib/cache";
@@ -66,16 +67,26 @@ export async function readThroughKvJson<T>(
   ttlSeconds: number,
   loader: () => Promise<T>,
 ): Promise<T> {
-  if (!kv) return loader();
+  if (!kv) {
+    recordCacheOutcome("kv-store", "bypass", "no-kv");
+    return loader();
+  }
+  let ranLoader = false;
   const value = (await kvL0.get(key, async () => {
+    ranLoader = true;
     const cached = await readKvJson<T>(kv, key);
-    if (cached !== null) return cached;
+    if (cached !== null) {
+      recordCacheOutcome("kv-store", "hit", "kv");
+      return cached;
+    }
+    recordCacheOutcome("kv-store", "miss", "origin");
     const computed = await loader();
     if (computed !== null && computed !== undefined) {
       await writeKvJson(kv, key, computed, ttlSeconds);
     }
     return computed;
   })) as T;
+  if (!ranLoader) recordCacheOutcome("kv-store", "hit", "memo");
   if (value === null || value === undefined) kvL0.invalidate(key);
   return value;
 }

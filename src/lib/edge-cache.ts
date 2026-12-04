@@ -9,6 +9,7 @@
 // serverTimingRecorder 在响应上追加 `Server-Timing: rc;desc=hit|miss|off`，供上线核验。
 
 import { TieredCache } from "./tiered-cache";
+import { recordCacheOutcome } from "./cache-telemetry";
 
 /** 单条缓存值的字节上限：超出不写缓存（报表大页直接回源，不挤占 colo 缓存）。 */
 export const EDGE_CACHE_MAX_BYTES = 1024 * 1024;
@@ -102,12 +103,15 @@ export function observeEdgeCache(
 ): EdgeJsonCache | undefined {
   if (!cache) {
     record("off");
+    recordCacheOutcome("report", "bypass", "off");
     return undefined;
   }
   const observed = {
     async get(key: string, type?: "json") {
       const value = await (type === "json" ? cache.get(key, "json") : cache.get(key));
-      record(value === null || value === undefined ? "miss" : "hit");
+      const outcome = value === null || value === undefined ? "miss" : "hit";
+      record(outcome);
+      recordCacheOutcome("report", outcome, "cache");
       return value;
     },
     put: (key: string, value: string, options?: { expirationTtl?: number }) => cache.put(key, value, options),
@@ -138,14 +142,23 @@ export async function readThroughEdgeJson<T>(
   compute: () => Promise<T>,
   onL0Hit?: () => void,
 ): Promise<T> {
-  if (!cache) return compute();
+  if (!cache) {
+    recordCacheOutcome("report", "bypass", "off");
+    return compute();
+  }
+  const hasEdgeRecord = typeof (cache as ObservedEdgeCache)[EDGE_RECORD] === "function";
   let ranLoader = false;
   const value = (await edgeL0.get(key, async () => {
     ranLoader = true;
     try {
       const hit = await cache.get<T>(key, "json");
-      if (hit !== null && hit !== undefined) return hit;
+      if (hit !== null && hit !== undefined) {
+        if (!hasEdgeRecord) recordCacheOutcome("report", "hit", "cache");
+        return hit;
+      }
+      if (!hasEdgeRecord) recordCacheOutcome("report", "miss", "cache");
     } catch {
+      if (!hasEdgeRecord) recordCacheOutcome("report", "miss", "cache");
       /* 缓存读失败→回源，不阻断报表/状态页 */
     }
     const computed = await compute();
@@ -161,6 +174,7 @@ export async function readThroughEdgeJson<T>(
   if (!ranLoader) {
     onL0Hit?.();
     (cache as ObservedEdgeCache)[EDGE_RECORD]?.("hit");
+    recordCacheOutcome("report", "hit", "memo");
   }
   if (value === null || value === undefined) edgeL0.invalidate(key);
   return value;
