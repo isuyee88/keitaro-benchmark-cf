@@ -195,9 +195,20 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
 
 export const DEFAULT_CLICK_COLUMNS: ClickColumnKey[] = DEFAULT_COLUMNS.map((c) => c.key);
 
-// 点击日志不出现的维度：X-Requested-With 仅 XHR/App 客户端发送，普通点击恒为空值（用户 2026-11-23 指定移除）；
-// 转化日志仍保留该列（原始点击数据里通常有值）。
-const CLICK_OMITTED_DIMENSIONS = ["requestedWith"] as const;
+// 点击日志精简掉无法从点击事件采集的静态分组/联盟网络列及普通点击恒为空的 X-Requested-With；
+// 转化日志仍保留完整维度（含原始点击数据里的 requestedWith 等）。
+const CLICK_OMITTED_DIMENSIONS = [
+  "requestedWith",
+  "campaignGroup",
+  "campaignGroupId",
+  "landingGroup",
+  "landingGroupId",
+  "offerGroup",
+  "offerGroupId",
+  "affiliateNetworkId",
+  "domainGroup",
+  "domainGroupId",
+] as const;
 
 export const CLICK_COLUMNS: ClickColumn[] = [
   ...DEFAULT_COLUMNS,
@@ -207,8 +218,16 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       ...Object.fromEntries(
         Array.from({ length: 10 }, (_, index) => [`subId${index + 1}`, (r: ClickRow) => subIdValue(r, index)]),
       ),
+      campaignName: (r) => entityLabel(r.labels?.campaign, r.campaignId),
+      flowName: (r) => entityLabel(r.labels?.flow, r.flowId),
+      site: (r) => context(r, "site"),
       searchEngine: (r) => context(r, "searchEngine"),
       keyword: (r) => context(r, "keyword"),
+      visitorCode: (r) => context(r, "visitorCode"),
+      adCampaignId: (r) => context(r, "adCampaignId"),
+      externalId: (r) => context(r, "externalId"),
+      mobileOperator: (r) => network(r, "mobileOperator"),
+      isp: (r) => network(r, "asOrganization"),
       userAgent: (r) => context(r, "userAgent"),
       language: (r) => network(r, "acceptLanguage"),
       eventType: () => "Click",
@@ -219,6 +238,9 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
       countryName: (r) => r.country ?? "—",
       operatingSystem: (r) => r.os ?? "—",
+      osVersion: (r) => context(r, "osVersion"),
+      browserVersion: (r) => context(r, "browserVersion"),
+      domain: (r) => context(r, "domain"),
       year: (r) => logDatePart(r.ts, "year"),
       month: (r) => logDatePart(r.ts, "month"),
       day: (r) => logDatePart(r.ts, "day"),

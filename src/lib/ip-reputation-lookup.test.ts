@@ -2,7 +2,12 @@
 // 背景：p95 302 有硬指标（<=300ms），ipdb 每击打 3 次 KV（bucket + hosting ASN + vpn ASN）是尾延迟来源。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
-import { resetIpReputationGenerationMemo, resetAsnMemo, classifyClickIp } from "./ip-reputation-lookup";
+import {
+  resetIpReputationGenerationMemo,
+  resetAsnMemo,
+  classifyClickIp,
+  lookupMobileCarrier,
+} from "./ip-reputation-lookup";
 import type { IpReputationSettings } from "../../shared/ip-reputation";
 import { serializeBucket } from "./ip-reputation-index";
 
@@ -261,5 +266,18 @@ describe("ipdb ASN 读取的 KV 往返", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("looks up mobile carrier from KV and caches in isolate memo", async () => {
+    const kv = makeKv({
+      "ipdb:idx:gen": GEN,
+      [`ipdb:idx:${GEN}:meta`]: JSON.stringify({ version: 2, generation: GEN, complete: true }),
+      [`ipdb:idx:${GEN}:asn:mobile-carrier`]: JSON.stringify({ "9808": "China Mobile" }),
+    });
+    const env = { IP_DB_CACHE: kv } as unknown as Pick<Env, "IP_DB_CACHE">;
+    expect(await lookupMobileCarrier(env, 9808)).toBe("China Mobile");
+    expect(await lookupMobileCarrier(env, "AS9808")).toBe("China Mobile");
+    expect(await lookupMobileCarrier(env, 12345)).toBeNull();
+    expect(kv.get.mock.calls.filter(([k]) => k === `ipdb:idx:${GEN}:asn:mobile-carrier`)).toHaveLength(1);
   });
 });
