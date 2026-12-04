@@ -3,6 +3,7 @@
 // 转化、归因与出站 outbox 在同一 D1 batch 提交，写入失败全部回滚。
 // 表结构见 docs/db-plan.md §3.7 / §3.8 / migrations/0002_conversions.sql。
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 import { normalizeStatus } from "./conversion";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings";
@@ -64,13 +65,13 @@ function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (s
 }
 function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const conflict = attributionConflict(rec);
-  return db
-    .prepare(
-      `SELECT (SELECT outbound_version FROM conversions WHERE conversion_id = ?) AS outbound_version,
+  return prepareStmt(
+    db,
+    `SELECT (SELECT outbound_version FROM conversions WHERE conversion_id = ?) AS outbound_version,
     (SELECT conversion_type FROM conversions WHERE conversion_id = ?) AS conversion_type,
     (${conflict.sql}) AS attribution_conflict`,
-    )
-    .bind(rec.conversionId, rec.conversionId, ...conflict.bindings);
+    [rec.conversionId, rec.conversionId, ...conflict.bindings],
+  );
 }
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
 export function conversionInsertStatement(
@@ -90,16 +91,15 @@ export function conversionInsertStatement(
   const originalStatus = rec.statusRaw ?? rec.status?.trim() ?? normalized.status_raw;
   const currency = (rec.currency ?? "USD").toUpperCase();
   // Validated imported timestamps are retained; otherwise use the database clock.
-  return db
-    .prepare(
-      `INSERT INTO conversions
+  return prepareStmt(
+    db,
+    `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, audit_write_token)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'import', ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO NOTHING`,
-    )
-    .bind(
+    [
       rec.conversionId,
       rec.clickId,
       rec.campaignId ?? null,
@@ -121,7 +121,8 @@ export function conversionInsertStatement(
         : 0,
       crypto.randomUUID(),
       ...conflict.bindings,
-    );
+    ],
+  );
 }
 
 export interface PostbackWriteResult extends WriteResult {
@@ -143,9 +144,9 @@ function conversionOutboxStatement(
   conversionId: string,
   requests: ConversionOutboxRequest[],
 ): D1PreparedStatement {
-  return db
-    .prepare(
-      `INSERT INTO postback_outbox
+  return prepareStmt(
+    db,
+    `INSERT INTO postback_outbox
     (conversion_id, target_index, method, url, body, entity_type, entity_id, state, available_at, updated_at)
     SELECT c.conversion_id, c.outbound_version * ? + CAST(target.key AS INTEGER),
       json_extract(target.value, '$.method'), json_extract(target.value, '$.url'),
@@ -155,8 +156,8 @@ function conversionOutboxStatement(
     FROM conversions c CROSS JOIN json_each(?) target
     WHERE c.conversion_id = ? AND changes() = 1
     ON CONFLICT(conversion_id, target_index) DO NOTHING`,
-    )
-    .bind(MAX_POSTBACK_TARGETS, JSON.stringify(requests), conversionId);
+    [MAX_POSTBACK_TARGETS, JSON.stringify(requests), conversionId],
+  );
 }
 
 /** 归因 upsert 语句；campaign/offer 是表 NOT NULL 字段，缺失则跳过归因（不伪造）。 */
@@ -166,9 +167,9 @@ export function attributionUpsertStatement(
   acceptedStatus?: string,
 ): D1PreparedStatement {
   const conflict = attributionConflict(rec);
-  return db
-    .prepare(
-      `INSERT INTO conversion_attribution (click_id,campaign_id,offer_id,flow_id,landing_id,source_id,updated_at)
+  return prepareStmt(
+    db,
+    `INSERT INTO conversion_attribution (click_id,campaign_id,offer_id,flow_id,landing_id,source_id,updated_at)
     SELECT click_id,campaign_id,offer_id,flow_id,landing_id,source_id,strftime('%Y-%m-%dT%H:%M:%fZ','now')
     FROM conversions WHERE conversion_id = ? AND campaign_id IS NOT NULL AND campaign_id != '' AND offer_id IS NOT NULL AND offer_id != ''
       AND (? IS NULL OR conversion_type = ?) AND NOT (${conflict.sql})
@@ -179,8 +180,8 @@ export function attributionUpsertStatement(
       landing_id = COALESCE(NULLIF(conversion_attribution.landing_id, ''), excluded.landing_id),
       source_id = COALESCE(NULLIF(conversion_attribution.source_id, ''), excluded.source_id),
       updated_at = excluded.updated_at`,
-    )
-    .bind(rec.conversionId, acceptedStatus ?? null, acceptedStatus ?? null, ...conflict.bindings);
+    [rec.conversionId, acceptedStatus ?? null, acceptedStatus ?? null, ...conflict.bindings],
+  );
 }
 
 /** 原子幂等写：一条 postback → 一行 conversions。重复 conversion_id 不覆盖（api-plan §5 Keitaro 覆盖语义不采纳）。
@@ -220,10 +221,11 @@ export async function offerCapacityCounterStatements(
 ): Promise<D1PreparedStatement[] | null> {
   if (!rec.offerId) return null;
   // 读 Offer 时区以计算转化所在民事日；Offer 不存在则跳过（对账兜底，不伪造计数）。
-  const offer = await db
-    .prepare("SELECT conversion_timezone FROM offers WHERE id = ?")
-    .bind(rec.offerId)
-    .first<{ conversion_timezone: string | null }>();
+  const offer = await queryOne<{ conversion_timezone: string | null }>(
+    db,
+    "SELECT conversion_timezone FROM offers WHERE id = ?",
+    [rec.offerId],
+  );
   if (!offer) return null;
   const createdAtMs =
     rec.createdAt && Number.isFinite(Date.parse(rec.createdAt)) ? Date.parse(rec.createdAt) : Date.now();
@@ -235,9 +237,9 @@ export async function offerCapacityCounterStatements(
   const updatedAt = new Date(createdAtMs).toISOString();
   // 注意：本语句紧跟转化写入（outbox 之后），changes() 反映转化写入的真实改动行数。
   // 语句 1：总计数 +1；同一民事日顺带 O(1) 累加 day_used（不触发聚合）。
-  const totals = db
-    .prepare(
-      `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+  const totals = prepareStmt(
+    db,
+    `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
       SELECT c.offer_id, 1, ?, 1, ?
       FROM conversions c
       WHERE c.conversion_id = ? AND c.offer_id IS NOT NULL AND changes() > 0
@@ -250,12 +252,12 @@ export async function offerCapacityCounterStatements(
         updated_at = CASE WHEN offer_capacity_counters.day_key = excluded.day_key
                           THEN excluded.updated_at
                           ELSE offer_capacity_counters.updated_at END`,
-    )
-    .bind(dayKey, updatedAt, rec.conversionId);
+    [dayKey, updatedAt, rec.conversionId],
+  );
   // 语句 2：仅跨日切换时重算当日桶（执行边界比较已提交行；未来日不得挤占今天桶）。
-  const switchDay = db
-    .prepare(
-      `UPDATE offer_capacity_counters
+  const switchDay = prepareStmt(
+    db,
+    `UPDATE offer_capacity_counters
        SET day_key = ?,
            day_used = (SELECT COUNT(*) FROM conversions c2
                        WHERE c2.offer_id = ? AND c2.capacity_counted = 1
@@ -265,8 +267,7 @@ export async function offerCapacityCounterStatements(
          (? = 1 AND (day_key IS NULL OR (day_key <> ? AND ? >= day_key)))
          OR (? = 0 AND ? > ? AND (day_key IS NULL OR (day_key <> ? AND day_key <> ? AND ? >= day_key)))
        )`,
-    )
-    .bind(
+    [
       dayKey,
       rec.offerId,
       window.since,
@@ -282,7 +283,8 @@ export async function offerCapacityCounterStatements(
       buildDayKey,
       dayKey,
       dayKey,
-    );
+    ],
+  );
   return [totals, switchDay];
 }
 
@@ -303,7 +305,7 @@ export async function writeConversion(
     attributionUpsertStatement(db, rec),
     persistedStatement(db, rec),
   );
-  const batch = await db.batch(statements);
+  const batch = await executeBatch(db, statements);
   const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
   if (persisted?.attribution_conflict) throw new AttributionConflictError();
   const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
@@ -352,9 +354,9 @@ function postbackConversionUpsertStatement(
   const currency = (rec.currency ?? "USD").toUpperCase();
   const createdAt = rec.createdAt ?? null;
   const transition = postbackTransitionCondition(conversionTypes, rec.status ?? "");
-  const statement = db
-    .prepare(
-      `INSERT INTO conversions
+  const statement = prepareStmt(
+    db,
+    `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?
@@ -398,8 +400,7 @@ function postbackConversionUpsertStatement(
           OR conversions.conversion_type IS NOT excluded.conversion_type
           OR (? IS NOT NULL AND conversions.created_at IS NOT excluded.created_at))
          AND ${transition.sql}`,
-    )
-    .bind(
+    [
       rec.conversionId,
       rec.clickId,
       rec.campaignId ?? null,
@@ -424,7 +425,8 @@ function postbackConversionUpsertStatement(
       createdAt,
       createdAt,
       ...transition.bindings,
-    );
+    ],
+  );
   return statement;
 }
 
@@ -448,7 +450,7 @@ export async function writePostbackConversion(
   if (attribution) statements.push(attribution);
   statements.push(persistedStatement(db, rec));
 
-  const batch = await db.batch(statements);
+  const batch = await executeBatch(db, statements);
   const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
   const persisted = batch.at(-1)?.results?.[0] as
     { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
