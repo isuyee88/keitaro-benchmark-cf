@@ -4,6 +4,7 @@
 // M7 同步简化：postback 路由内直接 fetch + 可配超时（默认 5s），失败不回滚转化（502 让上游重试）。
 // M7+ 异步队列：Queues or DO Alarms 改造，加指数退避重试。
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryOne } from "../infra/db";
 import type { ConversionRecord } from "./conversions";
 import {
   isAllowedOutboundPostbackDestination,
@@ -36,10 +37,11 @@ export interface SourceEntity {
 }
 
 export function loadSourcePostback(db: D1Database, sourceId: string) {
-  return db
-    .prepare("SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping FROM sources WHERE id = ?")
-    .bind(sourceId)
-    .first<SourceEntity>();
+  return queryOne<SourceEntity>(
+    db,
+    "SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping FROM sources WHERE id = ?",
+    [sourceId],
+  );
 }
 
 export interface NetworkEntity {

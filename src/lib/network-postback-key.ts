@@ -2,6 +2,8 @@
 // 只存 SHA-256 摘要；明文仅在生成/轮换时返回一次。密钥为 256 位随机数，摘要后按唯一索引点查，
 // 不存在可被逐字符探测的比较步骤；全局 POSTBACK_KEY 路径仍用 safeEqual。
 
+import { queryOne } from "../infra/db";
+
 export const NETWORK_POSTBACK_KEY_TAG = "npk_";
 
 export type GlobalKeyMode = "allow" | "warn" | "deny";
@@ -45,9 +47,10 @@ export async function resolveNetworkByPostbackKey(
   presented: string,
 ): Promise<ResolvedNetworkKey | null> {
   if (!presented.startsWith(NETWORK_POSTBACK_KEY_TAG) || presented.length > 256) return null;
-  const row = await db
-    .prepare("SELECT id, status FROM networks WHERE postback_key_hash = ? AND archived_at IS NULL")
-    .bind(await sha256Hex(presented))
-    .first<{ id: number | string; status: string }>();
+  const row = await queryOne<{ id: number | string; status: string }>(
+    db,
+    "SELECT id, status FROM networks WHERE postback_key_hash = ? AND archived_at IS NULL",
+    [await sha256Hex(presented)],
+  );
   return row ? { networkId: String(row.id), status: String(row.status) } : null;
 }

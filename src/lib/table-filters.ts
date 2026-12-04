@@ -1,6 +1,7 @@
 import { CLICK_FIELDS, CLICK_NETWORK_FILTERS, CLICK_CONTEXT_FILTERS } from "../../shared/click-field-registry";
 import { FILTER_FIELDS, type FilterOperator, type FilterRule } from "../../shared/table-filters";
 import type { D1Database } from "@cloudflare/workers-types";
+import { queryAll } from "../infra/db";
 import { CONVERSION_VISITOR_FIELDS } from "../../shared/conversion-visitor-fields";
 
 type Value = string | number;
@@ -134,13 +135,12 @@ export async function resolveClickNetworkFilters(
       },
       "d1",
     );
-    const result = await db
-      .prepare(
-        "SELECT CAST(id AS TEXT) AS id FROM offers WHERE " + condition + " LIMIT " + (MAX_NETWORK_FILTER_OFFERS + 1),
-      )
-      .bind(...params)
-      .all<{ id: string }>();
-    const offerIds = (result.results ?? []).map((row) => String(row.id));
+    const rows = await queryAll<{ id: string }>(
+      db,
+      "SELECT CAST(id AS TEXT) AS id FROM offers WHERE " + condition + " LIMIT " + (MAX_NETWORK_FILTER_OFFERS + 1),
+      params,
+    );
+    const offerIds = rows.map((row) => String(row.id));
     total += offerIds.length;
     if (total > MAX_NETWORK_FILTER_OFFERS)
       throw new FilterExpansionError("Affiliate Network matches too many offers (maximum 500); narrow the filter");

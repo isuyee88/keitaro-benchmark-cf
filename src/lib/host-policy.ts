@@ -8,6 +8,7 @@
 
 import type { Context } from "hono";
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 
 export interface HostTrackingDomainRow {
@@ -135,13 +136,13 @@ export function robotsTxtBody(noindex: boolean): string {
 /** 依据请求 host 查已登记 tracking 域（只读 D1；DB 缺失 → null，中间件退化为 passthrough）。 */
 export async function loadDomainForHostPolicy(env: Env, host: string): Promise<HostTrackingDomainRow | null> {
   if (!host || !env.DB) return null;
-  const row = await env.DB.prepare(
+  const row = await queryOne<HostTrackingDomainRow>(
+    env.DB,
     `SELECT hostname, campaign_id, status, admin_dashboard, catch_not_found,
             default_campaign_id, allow_indexing, https_only, index_page, cf_status, archived_at
        FROM domains WHERE hostname = ?`,
-  )
-    .bind(host)
-    .first<HostTrackingDomainRow>();
+    [host],
+  );
   return row ?? null;
 }
 

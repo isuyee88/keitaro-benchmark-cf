@@ -1,12 +1,13 @@
 import { GEO_PROFILES_MAX_STORED_CHARS, type GeoProfileOption } from "../../shared/geo-profiles";
 import { geoProfilesSchema } from "./settings";
 import type { Env } from "../types";
+import { queryOne } from "../infra/db";
 
 /** Reads only the fixed Geo profile setting. No runtime snapshot/KV access. */
 export async function readGeoProfileOptions(env: Env): Promise<GeoProfileOption[]> {
-  const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = ? LIMIT 1")
-    .bind("geo_profiles")
-    .first<{ value: unknown }>();
+  const row = await queryOne<{ value: unknown }>(env.DB, "SELECT value FROM app_settings WHERE key = ? LIMIT 1", [
+    "geo_profiles",
+  ]);
   let stored: unknown;
   if (row === null) stored = {};
   else {

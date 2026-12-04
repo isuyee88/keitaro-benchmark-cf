@@ -1,4 +1,5 @@
 import { VALID_RECEIPT } from "./flow-click-ledger-store";
+import { prepareStmt } from "../infra/db";
 import {
   FLOW_CLICK_HOUR_MS,
   flowClickDeadline,
@@ -56,9 +57,9 @@ export async function readFlowLifetimeCounts(
     const statements = chunks.map((chunk) => {
       const earliest = chunk.reduce((value, flow) => (flow.since < value ? flow.since : value), cutoff);
       // Materialize receipt validation once per chunk, instead of once per Flow/hour pair.
-      return db
-        .prepare(
-          `WITH requested(flow_id,since_hour) AS (VALUES ${chunk.map(() => "(?,?)").join(",")}),
+      return prepareStmt(
+        db,
+        `WITH requested(flow_id,since_hour) AS (VALUES ${chunk.map(() => "(?,?)").join(",")}),
         valid_hours AS MATERIALIZED (
           SELECT h.hour_start_utc,s.id FROM flow_click_ledger_hours h
           JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
@@ -70,14 +71,8 @@ export async function readFlowLifetimeCounts(
             JOIN flow_click_ledger_counts v ON v.snapshot_id=vh.id AND v.flow_id=r.flow_id
             WHERE vh.hour_start_utc>=r.since_hour) AS clicks
         FROM requested r`,
-        )
-        .bind(
-          ...chunk.flatMap((flow) => [flow.flowId, flow.since]),
-          scope.resourceRole,
-          scope.campaignId,
-          earliest,
-          cutoff,
-        );
+        [...chunk.flatMap((flow) => [flow.flowId, flow.since]), scope.resourceRole, scope.campaignId, earliest, cutoff],
+      );
     });
     const results = await flowClickDeadline(db.batch(statements), timeoutMs);
     if (results.length !== chunks.length) return null;

@@ -1,4 +1,5 @@
 import { validOfferUrl } from "./offer-url";
+import { queryAll } from "../infra/db";
 
 interface OfferUrlSnapshot {
   id: string | number;
@@ -12,14 +13,11 @@ export async function prepareOfferUrlTargets(
 ): Promise<{ offerId: string; error: string } | { sql: string; params: unknown[] }> {
   const ids = [...new Set(offerIds)];
   const rows = ids.length
-    ? (
-        await db
-          .prepare(
-            "SELECT id,url FROM offers WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND archived_at IS NULL",
-          )
-          .bind(JSON.stringify(ids))
-          .all<OfferUrlSnapshot>()
-      ).results
+    ? await queryAll<OfferUrlSnapshot>(
+        db,
+        "SELECT id,url FROM offers WHERE id IN (SELECT value FROM json_each(?)) AND status='active' AND archived_at IS NULL",
+        [JSON.stringify(ids)],
+      )
     : [];
   for (const offerId of ids) {
     const row = rows.find((candidate) => String(candidate.id) === offerId);
