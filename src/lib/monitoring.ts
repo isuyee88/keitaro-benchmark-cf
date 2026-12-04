@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
 import { applyMonitoringFlowAction } from "./flow-runtime-mutation";
 import {
   extractMonitoringUrl,
@@ -73,19 +74,22 @@ async function claimTask(
   dueAt: string,
   requestUrl?: string,
 ): Promise<Lease | RunOutcome> {
-  const task = await env.DB.prepare("SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?")
-    .bind(input.id, input.flow_id)
-    .first<MonitoringTaskRow>();
+  const task = await queryOne<MonitoringTaskRow>(
+    env.DB,
+    "SELECT * FROM monitoring_tasks WHERE id = ? AND flow_id = ?",
+    [input.id, input.flow_id],
+  );
   if (!task || task.state !== "active") return receipt({ outcome: "skipped", cause: "task-unavailable" });
-  const flow = await env.DB.prepare(
+  const flow = await queryOne<{ runtime_revision: string }>(
+    env.DB,
     "SELECT runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL AND monitoring = 1",
-  )
-    .bind(task.flow_id)
-    .first<{ runtime_revision: string }>();
+    [task.flow_id],
+  );
   if (!flow) return receipt({ outcome: "skipped", cause: "flow-unavailable" });
   const startedAt = new Date().toISOString();
   const token = crypto.randomUUID();
-  const claimed = await env.DB.prepare(
+  const claimed = await queryOne<MonitoringTaskRow>(
+    env.DB,
     `UPDATE monitoring_tasks SET lease_token = ?, lease_until = ?
      WHERE id = ? AND task_revision = ? AND state = 'active'
        AND (lease_until IS NULL OR lease_until <= ?)
@@ -94,9 +98,8 @@ async function claimTask(
        AND EXISTS (SELECT 1 FROM flows WHERE id = monitoring_tasks.flow_id
          AND archived_at IS NULL AND monitoring = 1)
      RETURNING *`,
-  )
-    .bind(token, new Date(Date.now() + LEASE_MS).toISOString(), task.id, task.task_revision, startedAt, source, dueAt)
-    .first<MonitoringTaskRow>();
+    [token, new Date(Date.now() + LEASE_MS).toISOString(), task.id, task.task_revision, startedAt, source, dueAt],
+  );
   if (!claimed) return receipt({ outcome: "skipped", cause: "lease-held" });
   const lease = {
     task: claimed,
@@ -106,12 +109,12 @@ async function claimTask(
     startedAt,
     requestUrl,
   };
-  await env.DB.prepare(
+  await executeSql(
+    env.DB,
     `INSERT INTO monitoring_events
      (id,task_id,flow_id,task_revision,flow_revision,source,started_at,condition_outcome,cause,action_type,action_state)
      VALUES (?,?,?,?,?,?,?,'running','running',?,'not_applied')`,
-  )
-    .bind(
+    [
       lease.eventId,
       task.id,
       task.flow_id,
@@ -120,29 +123,29 @@ async function claimTask(
       source,
       startedAt,
       task.action_type,
-    )
-    .run();
+    ],
+  );
   return lease;
 }
 
 /** Both entry points use the same task and Flow revision checks after every external request. */
 async function leaseIsCurrent(env: Env, lease: Lease): Promise<boolean> {
-  const current = await env.DB.prepare(
+  const current = await queryOne(
+    env.DB,
     `SELECT t.id FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
      WHERE t.id = ? AND t.task_revision = ? AND t.lease_token = ? AND t.lease_until > ?
        AND t.state = 'active' AND f.runtime_revision = ? AND f.archived_at IS NULL AND f.monitoring = 1`,
-  )
-    .bind(lease.task.id, lease.task.task_revision, lease.token, new Date().toISOString(), lease.flowRevision)
-    .first();
+    [lease.task.id, lease.task.task_revision, lease.token, new Date().toISOString(), lease.flowRevision],
+  );
   return current !== null;
 }
 
 async function resolveTargetUrl(env: Env, task: MonitoringTaskRow): Promise<string | null> {
   if (task.target_type === "url") return task.target_value;
   if (task.target_type !== "offer" || !/^[1-9]\d*$/.test(task.target_value)) return null;
-  const offer = await env.DB.prepare("SELECT url FROM offers WHERE id = ? AND archived_at IS NULL")
-    .bind(task.target_value)
-    .first<{ url: string }>();
+  const offer = await queryOne<{ url: string }>(env.DB, "SELECT url FROM offers WHERE id = ? AND archived_at IS NULL", [
+    task.target_value,
+  ]);
   return offer?.url ?? null;
 }
 
@@ -252,29 +255,33 @@ async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
 }
 
 async function finish(env: Env, lease: Lease, result: RunOutcome): Promise<RunOutcome> {
-  await env.DB.batch([
-    env.DB.prepare(
+  await executeBatch(env.DB, [
+    prepareStmt(
+      env.DB,
       `UPDATE monitoring_tasks SET last_run_at = ?, last_result = ?, lease_token = NULL, lease_until = NULL
        WHERE id = ? AND task_revision = ? AND lease_token = ? AND lease_until > ?`,
-    ).bind(
-      result.last_run_at,
-      result.last_result,
-      lease.task.id,
-      lease.task.task_revision,
-      lease.token,
-      result.last_run_at,
+      [
+        result.last_run_at,
+        result.last_result,
+        lease.task.id,
+        lease.task.task_revision,
+        lease.token,
+        result.last_run_at,
+      ],
     ),
-    env.DB.prepare(
+    prepareStmt(
+      env.DB,
       `UPDATE monitoring_events SET completed_at = ?, condition_outcome = ?, cause = ?,
        action_state = ?, action_applied = ?, action_reason = ? WHERE id = ?`,
-    ).bind(
-      result.last_run_at,
-      result.outcome,
-      result.cause,
-      result.actionState,
-      result.actionApplied ? 1 : 0,
-      result.actionReason ?? null,
-      lease.eventId,
+      [
+        result.last_run_at,
+        result.outcome,
+        result.cause,
+        result.actionState,
+        result.actionApplied ? 1 : 0,
+        result.actionReason ?? null,
+        lease.eventId,
+      ],
     ),
   ]);
   return result;
@@ -338,21 +345,21 @@ export async function runDueMonitoringTasks(
     ? Math.min(MAX_DUE_BATCH_LIMIT, Math.max(1, options.limit!))
     : DUE_BATCH_LIMIT;
   const now = new Date(options.now ?? Date.now()).toISOString();
-  const due = await env.DB.prepare(
+  const dueRows = await queryAll<MonitoringTaskRow>(
+    env.DB,
     `SELECT t.* FROM monitoring_tasks t JOIN flows f ON f.id = t.flow_id
      WHERE t.state = 'active' AND f.archived_at IS NULL AND f.monitoring = 1
        AND (t.lease_until IS NULL OR t.lease_until <= ?)
        AND (t.last_run_at IS NULL OR julianday(t.last_run_at) + t.interval_minutes / 1440.0 <= julianday(?))
      ORDER BY COALESCE(t.last_run_at, ''), t.id LIMIT ?`,
-  )
-    .bind(now, now, limit)
-    .all<MonitoringTaskRow>();
+    [now, now, limit],
+  );
   let results: RunOutcome[] = [];
-  for (let offset = 0; offset < due.results.length; offset += DUE_CONCURRENCY) {
+  for (let offset = 0; offset < dueRows.length; offset += DUE_CONCURRENCY) {
     results = [
       ...results,
       ...(await Promise.all(
-        due.results
+        dueRows
           .slice(offset, offset + DUE_CONCURRENCY)
           .map((task) => runMonitoringTask(env, task, { source: "cron", now: options.now })),
       )),
