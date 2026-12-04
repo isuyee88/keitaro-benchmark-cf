@@ -39,13 +39,13 @@
 - 2026-12-04：**main 直加** W-C6 幂等 DDL 索引修复（commit `47f00972`，reviewer Minor：表在但索引缺时恒执行 IF NOT EXISTS 补建）。
 
 ## 已完成模块（全部合入 main）
-Batch 1-6 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)/#767(W-E2 批量动作)/#768(W-C6 DO DDL)。加 main 直改 offer-import gate 修复 + W-C6 索引修复。Batch-7 (#773/#774) 已开 PR 待 CI。
+Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#756(W-G 验收)/#757(W-C cron)/#758(W-H 报表)/#759(W-B 热路径)/#760(W-F 容量)/#761(W-D 门禁)/#762(W-E offer csv)/#763(W-D5 模块化)/#764(W-C5 DO SQLite)/#767(W-E2 批量动作)/#768(W-C6 DO DDL)/#773(W-E3 landing ZIP site)/#774(W-E4 Groups)。加 main 直改 offer-import gate 修复 + W-C6 索引修复。
 
-## 正在 CI / 待 merge
-- #773 (W-E3 landing ZIP site，Batch-7)、#774 (W-E4 Groups，Batch-7) → CI → merge。
-- Batch 8 待派：剩余 parity（#543 bound-domain 映射 follow-up、#530/#497/#494/#492/#491/#486/#468/#465 各模块对标汇总）。
+## 待 merge / 待派
+- Batch 8：剩余 parity（#543 bound-domain 映射 follow-up、#538 Report bulk、#530/#497/#494/#492/#491/#486/#468/#465 各模块对标汇总）。
 
-## 已关闭 Issue（本批 9 个，均附证据注释）
+## 已关闭 Issue（均附证据注释）
+- **#552** Groups → PR #774 merged（Count 列+删除占用确认+per-type 标注+archived 对齐；Ruling 保留全局单表）
 - **#544** Offer CSV 导入 → PR #762 merged
 - **#632**/**#633** Offer 容量/迟来回传 → main 2503afd0 + PR #760 merged
 - **#703**/**#680** Admin JWT 静默续期 → PR #756 merged（5/5 验收）
@@ -53,13 +53,14 @@ Batch 1-6 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **#684** 六维度路由表 → 被权威 #753/#720/#719 收口（supersede）
 - **#589** delivery 接续清单 → coordinator/sdd-ledger 取代（supersede）
 - **#453** 历史 bypass 通报 → 有 strict 路径覆盖（supersede）
-> 未关：#664/#720（需生产 P95/缓存命中/Lighthouse 实测，非代码级）、#543（Landing ZIP 需真解包能力，非当前 envelope 存储）。
+> 未关：#664/#720（需生产 P95/缓存命中/Lighthouse 实测，非代码级）、#543（部分，待 bound-domain 映射）、#538（Report bulk 待补）。
 
-## 已交付但未关（等发布/实测闭环）
-- #720 三条性能门禁 → 代码优化已合（#736/#755/#759），P95<200ms/命中>95%/Lighthouse>90 需线上实测后关。
+## 已交付但未关（等发布/实测/补齐）
+- #720 三条性能门禁 → 代码已合（#736/#755/#759），P95<200ms/命中>95%/Lighthouse>90 需线上实测后关。
 - #664 302 冷击 → #736/#759；P95 需 prod 实测。
-- #543 Landing ZIP 解包 → 现状仅存 envelope，#pending 需真解压能力。
-- #543/#538/#537/#555/#554/#552/#530/#500/#497/#494/#492/#491/#486/#468/#465（对标/parity）→ 部分由 #762(W-E) 与时序批次覆盖，多数仍待后续批。
+- #543 Landing ZIP → #773 已交付核心站点服务（/lp/site/:id/*），待 bound-domain naked-path 映射 follow-up。
+- #538 批量动作 → #767 已交付 Enable/Disable/Clone/Delete，Report 批量导出待补。
+- #537/#555/#554/#530/#500/#497/#494/#492/#491/#486/#468/#465（对标/parity）多数待后续批。
 
 ## 待跟进（非模块核心、后续批）
 - W-C5 `seen_keys` 在 **DO SQLite storage（非 D1）** 的 provisioning DDL —— lead d1-migrations 后续项（代码 graceful KV fallback，安全）。
