@@ -144,3 +144,57 @@ export async function countAdministrators(db: D1Database): Promise<number> {
     .first<{ n: number }>();
   return Number(row?.n ?? 0);
 }
+
+// ---- #468 API keys（用户级凭据）----
+// 说明：users 表暂无 language/time_zone/api_keys 列，也不新增 migration（本任务禁区）。
+// API keys 存 D1 `user_api_keys` 表（DDL 见 we5-report.md，交 lead 评估后单独迁移）；
+// 生产在 lead 落表前，管理端点返回明确「存储未就绪」503，列表 api_key_count 回落 0，
+// 不阻断既有 Users 页面。哈希存储：仅存 sha256 摘要 + 展示前缀，明文只在创建时返回一次。
+export type ApiKeyStatus = "active" | "revoked";
+
+export interface ApiKeyRow {
+  id: number;
+  user_id: number;
+  name: string;
+  key_hash: string;
+  key_prefix: string;
+  status: ApiKeyStatus;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+export interface ApiKeyPublic {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  status: ApiKeyStatus;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export function apiKeyPublic(row: ApiKeyRow): ApiKeyPublic {
+  return {
+    id: row.id,
+    name: row.name,
+    keyPrefix: row.key_prefix,
+    status: row.status,
+    createdAt: row.created_at,
+    revokedAt: row.revoked_at,
+  };
+}
+
+/** sha256 十六进制摘要：用于存储（验证时对同一串再次摘要，明文不入库）。 */
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const KEY_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/** 生成随机 API key。返回 { raw, hash, prefix }；raw 仅在创建响应中出现一次。 */
+export async function generateApiKey(): Promise<{ raw: string; hash: string; prefix: string }> {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const raw = Array.from(bytes, (b) => KEY_ALPHABET[b % KEY_ALPHABET.length]).join("");
+  const hash = await sha256Hex(raw);
+  return { raw, hash, prefix: `…${raw.slice(0, 8)}` };
+}

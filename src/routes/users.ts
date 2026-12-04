@@ -7,7 +7,18 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
-import { AUTH_OBJECTS, ROLES, countUsers, hashPassword, userPublic, type Role, type UserRow } from "../lib/users";
+import {
+  AUTH_OBJECTS,
+  ROLES,
+  apiKeyPublic,
+  countUsers,
+  generateApiKey,
+  hashPassword,
+  userPublic,
+  type ApiKeyRow,
+  type Role,
+  type UserRow,
+} from "../lib/users";
 
 export const users = new Hono<{ Bindings: Env }>();
 
@@ -37,6 +48,28 @@ const updateSchema = z
     permissions: permissionShape.optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: "no fields to update" });
+
+const apiKeyNameSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+});
+
+/** 在日志里脱敏 API key 明文，只留展示前缀（#468 CF 配套，防误打点）。 */
+function redactKey(raw: string): string {
+  return `…${raw.slice(0, 4)}`;
+}
+
+/**
+ * 校验 user_api_keys 表是否已就绪。生产在 lead 落表前返回 503，避免把「缺表」伪装成业务错误。
+ * DDL（评估用）：见 we5-report.md —— 仅当 lead 批准迁移后才应存在该表。
+ */
+async function apiKeysTableAvailable(db: Env["DB"]): Promise<boolean> {
+  try {
+    await db.prepare("SELECT 1 FROM user_api_keys LIMIT 0").run();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** 权限对象白名单校验：未知对象直接 400（不静默丢弃）；动作仅 read/write。 */
 function sanitizePermissions(raw: Record<string, unknown> | undefined): string {
@@ -78,11 +111,23 @@ users.get("/", async (c) => {
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE archived_at IS NULL ORDER BY id ASC",
   ).all<UserRow>();
   const rows = res.results ?? [];
+  // #468：活跃 API key 计数（表未就绪时回落 0，不阻断列表）。
+  let counts = new Map<number, number>();
+  if (await apiKeysTableAvailable(c.env.DB)) {
+    const countRes = await c.env.DB.prepare(
+      "SELECT user_id, COUNT(*) AS n FROM user_api_keys WHERE status = 'active' GROUP BY user_id",
+    ).all<{ user_id: number; n: number }>();
+    counts = new Map((countRes.results ?? []).map((r) => [r.user_id, Number(r.n)]));
+  }
   // Login falls back to ADMIN_USERNAME only while the table has no active user (routes/auth.ts).
   // Report that account so the list never hides the administrator who is signed in.
   const environmentAdmin =
     rows.length === 0 && c.env.ADMIN_USERNAME ? { username: c.env.ADMIN_USERNAME, role: "administrator" } : null;
-  return c.json({ ok: true, users: rows.map(publicUser), environmentAdmin });
+  return c.json({
+    ok: true,
+    users: rows.map((row) => ({ ...publicUser(row), apiKeyCount: counts.get(row.id) ?? 0 })),
+    environmentAdmin,
+  });
 });
 
 users.post("/", async (c) => {
@@ -201,4 +246,96 @@ users.delete("/:id", async (c) => {
     .bind(id)
     .run();
   return c.json({ ok: true, archived: id });
+});
+
+// ---- #468 API keys（用户级凭据）----
+
+/** 校验目标用户存在且未归档；不存在返回 404 标记。 */
+async function requireActiveUser(db: Env["DB"], id: number): Promise<UserRow | null> {
+  return db
+    .prepare("SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL")
+    .bind(id)
+    .first<UserRow>();
+}
+
+users.get("/:id/api-keys", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  if (!(await apiKeysTableAvailable(c.env.DB)))
+    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
+  if (!(await requireActiveUser(c.env.DB, id))) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+  const res = await c.env.DB.prepare(
+    "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE user_id = ? ORDER BY id ASC",
+  )
+    .bind(id)
+    .all<ApiKeyRow>();
+  return c.json({ ok: true, apiKeys: (res.results ?? []).map(apiKeyPublic) });
+});
+
+users.post("/:id/api-keys", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  if (!(await apiKeysTableAvailable(c.env.DB)))
+    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
+  if (!(await requireActiveUser(c.env.DB, id))) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+  const parsed = apiKeyNameSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json({ ok: false, status: 400, error: "invalid api key payload", issues: parsed.error.issues }, 400);
+  const { raw, hash, prefix } = await generateApiKey();
+  const insert = await c.env.DB.prepare(
+    "INSERT INTO user_api_keys (user_id, name, key_hash, key_prefix, status) VALUES (?, ?, ?, ?, 'active')",
+  )
+    .bind(id, parsed.data.name, hash, prefix)
+    .run();
+  const row = await c.env.DB.prepare(
+    "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE id = ?",
+  )
+    .bind(insert.meta.last_row_id)
+    .first<ApiKeyRow>();
+  // 打点：#468 记录创建（明文已脱敏为前缀；错误不影响主流程）。
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_create', NULL, ?)",
+    )
+      .bind(String(id), JSON.stringify({ name: parsed.data.name, key: redactKey(raw) }))
+      .run();
+  } catch {
+    // 审计写入失败不阻断创建。
+  }
+  return c.json({ ok: true, apiKey: row ? apiKeyPublic(row) : null, raw }, 201);
+});
+
+users.post("/:id/api-keys/:keyId/revoke", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = Number(c.req.param("id"));
+  const keyId = Number(c.req.param("keyId"));
+  if (!Number.isInteger(id) || id < 1 || !Number.isInteger(keyId) || keyId < 1)
+    return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  if (!(await apiKeysTableAvailable(c.env.DB)))
+    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
+  const existing = await c.env.DB.prepare(
+    "SELECT id, name, key_prefix, status FROM user_api_keys WHERE id = ? AND user_id = ?",
+  )
+    .bind(keyId, id)
+    .first<{ id: number; name: string; key_prefix: string; status: string }>();
+  if (!existing) return c.json({ ok: false, status: 404, error: "api key not found" }, 404);
+  if (existing.status === "revoked") return c.json({ ok: false, status: 409, error: "api key already revoked" }, 409);
+  await c.env.DB.prepare(
+    "UPDATE user_api_keys SET status = 'revoked', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?",
+  )
+    .bind(keyId, id)
+    .run();
+  // 打点：记录撤销（明文脱敏）。
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_revoke', NULL, ?)",
+    )
+      .bind(String(id), JSON.stringify({ name: existing.name, key: existing.key_prefix }))
+      .run();
+  } catch {
+    // 审计写入失败不阻断撤销。
+  }
+  return c.json({ ok: true, revoked: keyId });
 });

@@ -615,5 +615,21 @@
   "settings.conversionTypes.cancel": "Cancel",
   "settings.conversionTypes.save": "Save",
   "settings.conversionTypes.saving": "Saving…",
-  "settings.conversionTypes.confirmDelete": "Delete conversion type \"{{name}}\"?"
+  "settings.conversionTypes.confirmDelete": "Delete conversion type \"{{name}}\"?",
+  "users.columns.language": "Language",
+  "users.columns.timeZone": "Time zone",
+  "users.columns.apiKeys": "API keys",
+  "users.apiKeys.noneShort": "None",
+  "users.apiKeys.manage": "Manage",
+  "users.apiKeys.title": "API keys",
+  "users.apiKeys.namePlaceholder": "Key name",
+  "users.apiKeys.create": "Create",
+  "users.apiKeys.createdOnce": "Store this key now — shown only once:",
+  "users.apiKeys.dismiss": "Dismiss",
+  "users.apiKeys.loading": "Loading…",
+  "users.apiKeys.none": "No API keys",
+  "users.apiKeys.active": "active",
+  "users.apiKeys.revoked": "revoked",
+  "users.apiKeys.revoke": "Revoke",
+  "users.apiKeys.close": "Close"
 }

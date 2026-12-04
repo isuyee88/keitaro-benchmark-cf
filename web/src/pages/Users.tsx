@@ -1,7 +1,9 @@
 // Users.tsx —— #70 多用户：列表 + 新建/编辑（Account/Access）+ 逐对象权限矩阵。
+// #468：新增 Language / Time zone / API keys 列；行内 API key 管理（ApiKeysModal）。
 // 仅 administrator 可 Create/Manage；member 只读列表（后端 403 会兜底）。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { DataTableColumn } from "mantine-datatable";
 
 import TcDataTable from "../components/TcDataTable";
@@ -16,8 +18,10 @@ import {
   type PermissionMap,
   type User,
 } from "../lib/users";
+import ApiKeysModal from "./users/ApiKeysModal";
 
 type EditorState = { user: User | null } | null;
+type ApiKeyModalState = { user: User } | null;
 
 const ROLE_LABEL: Record<User["role"], string> = { member: "Member", administrator: "Administrator" };
 const ACTION_KEYS = ["read", "write"] as const;
@@ -26,11 +30,13 @@ const ACTION_KEYS = ["read", "write"] as const;
 type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind: "user"; user: User };
 
 export default function Users() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const me = useQuery({ queryKey: ["me"], queryFn: fetchMe, retry: false });
   const users = useQuery({ queryKey: ["users"], queryFn: fetchUsers, retry: false });
   const isAdmin = !me.isLoading && me.data?.role === "administrator";
   const [editor, setEditor] = useState<EditorState>(null);
+  const [apiKeyModal, setApiKeyModal] = useState<ApiKeyModalState>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] });
@@ -104,6 +110,55 @@ export default function Users() {
                 render: (row) => ROLE_LABEL[row.kind === "environment-admin" ? row.admin.role : row.user.role],
               },
               {
+                accessor: "language",
+                title: t("users.columns.language", "Language"),
+                sortable: false,
+                render: (row) =>
+                  row.kind === "environment-admin" ? (
+                    <span className="text-xs text-[var(--tc-muted)]">—</span>
+                  ) : (
+                    <span className="text-xs text-[var(--tc-muted)]">{row.user.language ?? "—"}</span>
+                  ),
+              },
+              {
+                accessor: "timeZone",
+                title: t("users.columns.timeZone", "Time zone"),
+                sortable: false,
+                render: (row) =>
+                  row.kind === "environment-admin" ? (
+                    <span className="text-xs text-[var(--tc-muted)]">—</span>
+                  ) : (
+                    <span className="text-xs text-[var(--tc-muted)]">{row.user.timeZone ?? "—"}</span>
+                  ),
+              },
+              {
+                accessor: "apiKeys",
+                title: t("users.columns.apiKeys", "API keys"),
+                sortable: false,
+                render: (row) =>
+                  row.kind === "environment-admin" ? (
+                    <span className="text-xs text-[var(--tc-muted)]">—</span>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[var(--tc-muted)]">
+                        {row.user.apiKeyCount && row.user.apiKeyCount > 0
+                          ? String(row.user.apiKeyCount)
+                          : t("users.apiKeys.noneShort", "无")}
+                      </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="tc-link"
+                          onClick={() => setApiKeyModal({ user: row.user })}
+                          data-testid={`manage-api-keys-${row.user.id}`}
+                        >
+                          {t("users.apiKeys.manage", "Manage")}
+                        </button>
+                      )}
+                    </div>
+                  ),
+              },
+              {
                 accessor: "access",
                 title: "Access",
                 render: (row) => {
@@ -172,6 +227,14 @@ export default function Users() {
               })
               .catch((e: unknown) => setError((e as Error).message));
           }}
+        />
+      )}
+
+      {apiKeyModal && (
+        <ApiKeysModal
+          userId={apiKeyModal.user.id}
+          username={apiKeyModal.user.username}
+          onClose={() => setApiKeyModal(null)}
         />
       )}
     </section>
