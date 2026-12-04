@@ -83,4 +83,4 @@ Users 列表新增 **Language / Time zone / API keys** 三列：
 
 ---
 
-commit hash：见下（git rev-parse HEAD 输出）。
+commit hash: `b2047c28`（`feat(users): Language/Time zone/API keys columns + inline API-key manage (#468 w-e5)`）。
