@@ -1,7 +1,7 @@
 # W-H 报表口径剩余验收报告（#662 + #546）
 
 - 分支：`module/w-h-report`（工作树 `D:\suyee\affiliate\track-wh`，基线 `eb9d0524`）
-- 本批补码/测试/报告 commit：**`9591f698`**（见文末 git id）
+- 本批补码/测试/报告 commit：**`66b8df2c`**（见文末 git id）
 - 时间：2026-12-05
 
 ## 结论
@@ -55,4 +55,4 @@
 
 ## commit
 
-- **`9591f698`** `feat(reports): #662/#546 reconcile report-scope —— /range AE-retention truncation disclosure + I3 sampling/14KiB disclosure + Top200 default tests`
+- **`66b8df2c`** `feat(reports): #662/#546 reconcile report-scope —— /range AE-retention truncation disclosure + I3 sampling/14KiB disclosure + Top200 default tests`
