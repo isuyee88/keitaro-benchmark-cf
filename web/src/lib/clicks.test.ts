@@ -139,6 +139,7 @@ it("prefers outbound behavior fields in secFetch slots and exposes newly surface
       secFetchMode: "navigate",
     },
     context: {
+      inboundUrl: "https://p.isuyee.com/c/61?external_id=ext-1&keyword=kw",
       outboundAction: "redirect",
       offerUrl: "https://offer.example/base?a=1",
       destinationUrl: "https://offer.example/base?a=1&subid=abc",
@@ -147,6 +148,7 @@ it("prefers outbound behavior fields in secFetch slots and exposes newly surface
       workerVersion: "v123",
     },
   };
+  expect(col("inboundUrl").value(row)).toBe("https://p.isuyee.com/c/61?external_id=ext-1&keyword=kw");
   expect(col("secFetchMode").value(row)).toBe("redirect");
   expect(col("secFetchDest").value(row)).toBe("https://offer.example/base?a=1");
   expect(col("secFetchSite").value(row)).toBe("https://offer.example/base?a=1&subid=abc");

@@ -907,6 +907,7 @@ export async function executeClick(
       ...(browserVersionVal ? { browserVersion: browserVersionVal } : {}),
       ...(siteVal ? { site: siteVal } : {}),
       ...(domainVal ? { domain: domainVal } : {}),
+      inboundUrl: requestUrl.toString().slice(0, 1024),
       ...(externalIdVal ? { externalId: externalIdVal } : {}),
       ...(adCampaignIdVal ? { adCampaignId: adCampaignIdVal } : {}),
       ...(creativeIdVal ? { creativeId: creativeIdVal } : {}),

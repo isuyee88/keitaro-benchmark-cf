@@ -261,4 +261,13 @@ describe("one normalized click input", () => {
     });
     expect(frozen.values.device_model).toMatchObject({ state: "unavailable" });
   });
+
+  it("recognizes camelCase and common aliases for external_id, ad_campaign_id, and creative_id", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://track.test/c/t?externalId=ext-1&adCampaignId=adc-2&creativeId=cr-3"),
+    });
+    expect(input.canonical.external_id).toBe("ext-1");
+    expect(input.canonical.ad_campaign_id).toBe("adc-2");
+    expect(input.canonical.creative_id).toBe("cr-3");
+  });
 });

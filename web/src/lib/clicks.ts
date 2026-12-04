@@ -128,6 +128,7 @@ export type ClickColumnKey =
   | "secFetchMode"
   | "secFetchDest"
   | "secFetchSite"
+  | "inboundUrl"
   | "creativeId"
   | "currency"
   | "cfRay"
@@ -300,6 +301,7 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       return url !== DASH ? url : network(r, "secFetchSite");
     },
   },
+  { key: "inboundUrl", label: "Request URL", value: (r) => context(r, "inboundUrl") },
   { key: "creativeId", label: "Creative ID", value: (r) => context(r, "creativeId") },
   { key: "currency", label: "Currency", value: (r) => context(r, "currency") },
   { key: "ipClass", label: "IP reputation", value: (r) => network(r, "ip_class") },

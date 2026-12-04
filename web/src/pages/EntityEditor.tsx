@@ -914,6 +914,21 @@ interface EntityEditorProps {
   embedded?: boolean;
 }
 
+const ENTITY_LOG_FILTER_FIELD: Partial<Record<EntityName, string>> = {
+  campaigns: "campaignId",
+  flows: "flowId",
+  offers: "offerId",
+  landings: "landingId",
+  sources: "sourceId",
+};
+
+function entityClicksLogUrl(name: EntityName, id: string | undefined): string | null {
+  const field = ENTITY_LOG_FILTER_FIELD[name];
+  if (!field || !id) return null;
+  const filters = JSON.stringify([{ field, operator: "EQUALS", values: [id] }]);
+  return `/logs/clicks?filters=${encodeURIComponent(filters)}`;
+}
+
 export default function EntityEditor(props: EntityEditorProps) {
   // 路由变化时重新取当前身份；换账号后整棵 Offer 表单重建，丢弃上一身份的草稿与加载基线。
   useLocation();
@@ -2209,7 +2224,16 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link is not available yet">
                 <Icon name="external" width={16} height={16} />
               </button>
-              <button type="button" className="tc-btn" disabled title="Change log is not available yet">
+              <button
+                type="button"
+                className="tc-btn"
+                disabled={isNew || !id}
+                title={isNew ? "Save first to view click logs" : "View raw click logs for this campaign"}
+                onClick={() => {
+                  const target = entityClicksLogUrl("campaigns", id);
+                  if (target) void navigate(target);
+                }}
+              >
                 Log
               </button>
             </div>
@@ -3013,6 +3037,19 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             <header className="flex items-center justify-between px-6 pb-2 pt-5">
               <h2 className="text-[18px] font-medium">{isNew ? ui.createTitle : `${ui.editTitle} #${id}`}</h2>
               <div className="flex items-center gap-4">
+                {!isNew && entityClicksLogUrl(name, id) && (
+                  <button
+                    type="button"
+                    className="tc-btn"
+                    title="View raw click logs for this item"
+                    onClick={() => {
+                      const target = entityClicksLogUrl(name, id);
+                      if (target) void navigate(target);
+                    }}
+                  >
+                    Log
+                  </button>
+                )}
                 <a
                   className="tc-link inline-flex items-center gap-1 text-sm"
                   href="#"

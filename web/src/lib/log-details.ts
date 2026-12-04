@@ -43,6 +43,7 @@ const DETAIL_GROUPS = [
     label: "Data",
     keys: [
       "eventType",
+      "inboundUrl",
       "secFetchMode",
       "secFetchDest",
       "secFetchSite",

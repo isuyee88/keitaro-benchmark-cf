@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import Modal from "./Modal";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
 
-const COPY_KEYS = new Set(["clickId", "ip", "userAgent"]);
+const COPY_KEYS = new Set(["clickId", "ip", "userAgent", "inboundUrl", "secFetchDest", "secFetchSite"]);
 
 function Fields({ fields, onCopy }: { fields: LogDetailField[]; onCopy: (field: LogDetailField) => Promise<void> }) {
   return (
