@@ -19,6 +19,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit && npm run typecheck:qa",
     "typecheck:qa": "tsc -p qa/landing-receiver/tsconfig.json --noEmit",
+    "cf:typegen": "wrangler types",
     "test": "vitest run && npm run test:qa",
     "test:qa": "vitest run --config qa/landing-receiver/vitest.config.ts",
     "stage:qa": "node ops/scripts/dev/landing-qa-stage.mjs",
