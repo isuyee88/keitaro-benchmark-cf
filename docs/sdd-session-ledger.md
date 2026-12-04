@@ -21,6 +21,7 @@
 | W-D(D4) 后端拆分 | D | ⏳ Batch 5 | — | click/entities/admin 巨型文件拆分(错批避开 W-B) |
 | W-F(F2/F3) 迟来回传 | F | ⏳ Batch 5 | — | 迟来回传回滚核心（F1 已核验 #633 覆盖现状，F2 待决残差） |
 | 热路径 L0/Singleflight/≤2s 失效 | A/B | ✅ **MERGED** PR #766 | `perf/hotpath-cache-l0` | 命名缓存 livecfg-v1 + L0/singleflight + 1.5s selector + offer/landingEpoch |
+| Click details/System log/AE v7 归一化 | G | ✅ **MERGED** PR #771/#772 | `feat/inbound-url-and-entity-logs` | 出站行为+inboundUrl+实体Log入口+AE v7 (d11-d13, 瘦身 b19/b20) |
 
 ## 已完成
 - 2026-12-03：三份权威裁决 + 全量 54 issue 分类（`docs/authority-triage-2026-12-03.md`，committed）。
