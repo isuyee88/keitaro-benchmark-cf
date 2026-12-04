@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { apiFetch } from "../lib/api";
 import Modal from "./Modal";
+import TcDataTable from "./TcDataTable";
 
 interface StatusPayload {
   ok: true;
@@ -80,20 +81,19 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
           />
 
           <h3 className="mb-2 mt-5 text-lg font-medium">Components</h3>
-          <table className="tc-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Detail</th>
-                <th className="w-[180px]">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {q.data.components.map((c) => (
-                <tr key={c.name}>
-                  <td>{c.name}</td>
-                  <td>{c.detail}</td>
-                  <td
+          <TcDataTable
+            rows={q.data.components}
+            getKey={(c) => c.name}
+            emptyText="No components"
+            columns={[
+              { accessor: "name", title: "Name" },
+              { accessor: "detail", title: "Detail" },
+              {
+                accessor: "status",
+                title: "Status",
+                width: 180,
+                render: (c) => (
+                  <span
                     className={
                       c.status.startsWith("OK") || c.status === "BOUND"
                         ? "text-[var(--tc-success)]"
@@ -101,11 +101,11 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
                     }
                   >
                     {c.status}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </span>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
     </Modal>
