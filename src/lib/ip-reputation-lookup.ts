@@ -10,6 +10,7 @@ import { classifyIp, type IpIndexReader } from "./ip-reputation";
 import { bucketKeyV4, bucketKeyV6, normalizeIp, parseBucket, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
+import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import { recordCacheOutcome } from "./cache-telemetry";
 
 const GENERATION_KEY = "ipdb:idx:gen";
@@ -119,18 +120,8 @@ export async function lookupMobileCarrier(
   return map?.[text] ?? null;
 }
 
-interface CacheLike {
-  match(request: string): Promise<Response | undefined>;
-  put(request: string, response: Response): Promise<void>;
-}
-
-function edgeCache(): CacheLike | null {
-  try {
-    const cache = (caches as unknown as { default?: CacheLike }).default;
-    return cache ?? null;
-  } catch {
-    return null;
-  }
+function edgeCache(): Promise<LiveConfigApiCache> | null {
+  return liveConfigApiCache();
 }
 
 async function readBucket(
@@ -145,7 +136,7 @@ async function readBucket(
   const url = `${cacheBase}/.ipdb-cache/${key}`;
   if (cache) {
     try {
-      const hit = await cache.match(url);
+      const hit = await (await cache).match(url);
       if (hit) {
         recordCacheOutcome("ipdb", "hit", "cache");
         return parseBucket(await hit.text());
@@ -165,7 +156,9 @@ async function readBucket(
     // 代际已完整（meta 校验过）→ 该桶为空 = clean；缓存空结果，避免住宅 IP 每击回源 KV。
     if (cache) {
       try {
-        await cache.put(url, new Response("[]", { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
+        await (
+          await cache
+        ).put(url, new Response("[]", { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
       } catch {
         // 忽略缓存写失败。
       }
@@ -174,7 +167,9 @@ async function readBucket(
   }
   if (cache) {
     try {
-      await cache.put(url, new Response(raw, { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
+      await (
+        await cache
+      ).put(url, new Response(raw, { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
     } catch {
       // 写缓存失败不影响本次结果。
     }

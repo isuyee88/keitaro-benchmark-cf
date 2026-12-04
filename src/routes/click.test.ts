@@ -215,14 +215,15 @@ describe("GET /c/:token 点击热路径", () => {
     expect(outboundToken).toBeTruthy();
     // 点击 302 是实时路径：任何层都不得缓存
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // KV 读六次：offer + campaign + flows + settings snapshot + 全局版本 + landing
-    expect(kvGet).toHaveBeenCalledTimes(6);
+    // KV 读七次：offer + campaign + flows + settings snapshot + 全局版本 + landing-epoch + landing
+    expect(kvGet).toHaveBeenCalledTimes(7);
     expect(kvGet.mock.calls.map(([k]) => k)).toEqual([
       "offer:offer-1",
       "campaign:camp-1",
       "flows:camp-1",
       "settings:runtime:v1:test",
       "livecfg:v1:version",
+      "livecfg:v1:landing-epoch:landing-1",
       "landing:landing-1",
     ]);
 

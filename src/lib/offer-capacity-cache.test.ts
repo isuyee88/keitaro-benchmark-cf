@@ -257,7 +257,7 @@ describe("#perf 容量判定边缘缓存", () => {
         return store.delete(key);
       },
     };
-    (globalThis as any).caches = { default: cache };
+    (globalThis as any).caches = { open: async () => cache };
     try {
       const { env } = makeEnv(DB, { kv: new Map([["livecfg:v1:version", "v1"]]) });
       // 预热：首次回源后 fill 会写 Cache API（fire-and-forget，须让微任务落地再断言）。
@@ -273,6 +273,7 @@ describe("#perf 容量判定边缘缓存", () => {
       expect(hit?.offerId).toBe("1");
     } finally {
       (globalThis as any).caches = undefined;
+      resetLiveConfigCacheMemos();
     }
   });
 
@@ -290,7 +291,7 @@ describe("#perf 容量判定边缘缓存", () => {
         return store.delete(key);
       },
     };
-    (globalThis as any).caches = { default: cache };
+    (globalThis as any).caches = { open: async () => cache };
     try {
       // 显式收 TTL 到 5s，使 10s 偏移必然超限（见上一条用例同样的默认值变化说明）。
       const { env } = makeEnv(DB, {
@@ -310,6 +311,7 @@ describe("#perf 容量判定边缘缓存", () => {
       expect(src).toEqual(["kv"]);
     } finally {
       (globalThis as any).caches = undefined;
+      resetLiveConfigCacheMemos();
     }
   });
 });
