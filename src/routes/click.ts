@@ -2194,7 +2194,13 @@ export async function executeClick(
       // #65 TTB / #perf：主 302 路径此前不写 d7，导致真实用户 worker 耗时无法回读（AE d7 恒 0）。
       bridgeTimeMs: workerMs302,
       // #perf 本击回源 D1 的段名（逗号分隔，""=全部命中缓存）。按 d7 × 此列可分稳态/冷击 P95。
-      ...(servedFromD1.length ? { context: { ...collection.context, d1From: servedFromD1.join(",") } } : {}),
+      // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
+      context: {
+        ...collection.context,
+        cfgSrc,
+        capSrc: capState.src,
+        ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
+      },
       cost: entryCost,
       revenue: 0,
     };
