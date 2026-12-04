@@ -112,3 +112,9 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
   - 已将 `module-deliver.mjs` 的 fetch/push 全部改为经 `gh-git.mjs`（新增 `gitNet()`），不再直连 git。
 - 当前开放 issue：**38**（39 − #677）。
 - 下一批：B10 后半 #622（依赖查询三态，热路径）、#630/#623 缓存家族、#492/#494 报表、#666/#682 安全、#783 P2 对账/余额。
+
+## 2026-12-04 Round 11
+- **#666 关闭**（回传与会话鉴权加固）：逐项核验四项均已实现且有测试覆盖 —— A1 `safeEqual` 常量时间（`auth.ts:76`，长度 XOR+逐字节 XOR，无早退）+ 显式单测（`postback.test.ts:290`）；A2 按 Network 密钥（`npk_` 前缀 + SHA-256 摘要点查，从不比明文，非 npk_ 零 D1 读，已归档无效）+ 7 项单测；A3 原已勾选；A4 限流按 `postback::` 分桶（摘要截 12 位 hex，明文不入键名），无密钥落 anon 桶。验证 3 files / 100 tests passed。
+- **#682 未做（有运维牵连，需设计决策）**：`wrangler.jsonc` 仍 `workers_dev: true` / `preview_urls: true` / `crons: ["* * * * *"]`。但第 150 行注释明确「预发仅经 workers.dev Preview URL 访问」——单独关闭会破坏既有 remote-preview/stage-verify 链路。需先定「关闭后预发如何暴露」再改，不在本轮擅改 lead-owned 配置。
+- 开放 issue：**37**（38 − #666）。
+- 注：`#622` 复核结论 —— 现有「失败→抛错→503 失败关闭」已是 #622 要求的保守 fallback，改造主要是可观测性（区分空集/部分失败原因），非行为缺陷；列为低优先。
