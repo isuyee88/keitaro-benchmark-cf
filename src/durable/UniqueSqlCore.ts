@@ -7,8 +7,10 @@
 //   - 清理：seen_keys 用 `DELETE ... WHERE exp <= ? LIMIT N` 取代逐键 list+delete；同时保留对
 //     旧 KV seen:* 前缀的有界回收，回收双写/迁移前遗留的 KV 记录（防泄漏）。空表不调度 Alarm。
 //
-// 本核心不新增/修改迁移文件：seen_keys 的 DDL 由 lead 另行收口（建议见 wc5-report.md）。实例缓存的
-// provisioned 探测为 false 时走纯 KV 回退，alarm() 时强制重探，迁移落地后下一轮 alarm 自动切到表路径。
+// 本核心不新增/修改 D1 迁移文件（DO SQLite storage 的 DDL 不经 migrations/*.sql）：seen_keys 表由核心在
+// 首次探测到实例缺表时**幂等自建**（见 SEEN_TABLE_DDL 与 provisioned()/provisionSeenTable()），实例缓存
+// 探测结果。表自建成功即走表路径（双读双写）；任何情况下（无 sql 句柄、建表失败、表仍缺失）都优雅回退 KV，
+// 判重语义零变化。alarm() 时强制重探，可自愈一次失败的自建与事后补建。
 import {
   SEEN_CLEANUP_INTERVAL_MS,
   SEEN_WRITE_MODE,
@@ -18,6 +20,12 @@ import {
 } from "../lib/uniqueness";
 
 const SEEN_TABLE = "seen_keys";
+// DO SQLite storage 的幂等自建 DDL（集中一处，便于 lead 发布时统一核对/落地迁移说明）。两条语句都用
+// IF NOT EXISTS，整体幂等、并发安全（单实例 DO 单线程，exec 同步执行）。exec 逐条执行以避免依赖多语句支持。
+const SEEN_TABLE_DDL = [
+  "CREATE TABLE IF NOT EXISTS seen_keys (k TEXT PRIMARY KEY, exp INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS idx_seen_keys_exp ON seen_keys(exp)",
+];
 // 每轮 alarm 从 seen_keys 一次性回收的过期行上限（bounded，非逐键扫描；4h 周期内足够排干积压）。
 const SEEN_SQL_CLEANUP_BATCH = 1000;
 const MAX_LRU = 50_000;
@@ -38,20 +46,31 @@ export class UniqueSqlCore {
     return (this.storage as unknown as { sql?: SqlStorage }).sql;
   }
 
-  /** seen_keys 表是否可用（迁移已执行）。结果按实例缓存；force 用于 alarm 冷路径重探以拾取事后迁移。 */
+  /**
+   * seen_keys 表是否可用（缺表时幂等自建后视为可用）。结果按实例缓存；force 用于 alarm 冷路径重探，
+   * 可自愈一次失败的自建并拾取任何事后补建。无 sql 句柄（非 sqlite-backed/测试 storage）恒返回 false → KV 回退。
+   */
   async provisioned(force = false): Promise<boolean> {
     if (!force && this.provisionedCache !== null) return this.provisionedCache;
     const sql = this.sqlHandle();
     let ok = false;
     if (sql) {
       try {
-        ok = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name=?", SEEN_TABLE).toArray().length > 0;
+        const present =
+          sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name=?", SEEN_TABLE).toArray().length > 0;
+        ok = present || this.provisionSeenTable(sql);
       } catch {
         ok = false;
       }
     }
     this.provisionedCache = ok;
     return ok;
+  }
+
+  /** 幂等自建 seen_keys（CREATE TABLE / INDEX，均 IF NOT EXISTS）。表已存在时为 no-op；失败抛错由调用方兜底回退 KV。 */
+  private provisionSeenTable(sql: SqlStorage): boolean {
+    for (const stmt of SEEN_TABLE_DDL) sql.exec(stmt);
+    return true;
   }
 
   withKeyQueue<T>(key: string, operation: () => Promise<T>): Promise<T> {

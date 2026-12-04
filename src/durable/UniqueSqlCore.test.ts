@@ -1,6 +1,7 @@
 // UniqueSqlCore 的 seen_keys（DO SQLite 双读）路径单测。现有 DO 测试的 storage 用 Map 模拟（无 sql），
-// 只覆盖 KV 回退；本文件用一个内存「seen_keys 表」最小实现验证迁移后的 SQLite 优先路径：
-// provisioned 探测、判重写 seen_keys+KV（双写）、重复读走表、alarm 的 `DELETE..LIMIT` 与空表不调度 Alarm。
+// 只覆盖 KV 回退；本文件用一个内存「seen_keys 表」最小实现验证 SQLite 路径的缺表自建与优先读写：
+// 缺表 → 首调幂等自建一次 → 走表路径；表已存在 → 不重建；判重写 seen_keys+KV（双写）、重复读走表、
+// alarm 的 `DELETE..LIMIT` 与空表不调度 Alarm；无 sql 句柄时 KV 回退语义不变。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UniqueSqlCore } from "./UniqueSqlCore";
 
@@ -25,13 +26,27 @@ function makeSqliteStorage(exists = true): {
   table: Map<string, number>;
   kv: Map<string, unknown>;
   alarms: number[];
+  /** 触发 DDL 的累计次数（CREATE TABLE + CREATE INDEX 各计 1）。 */
+  ddlCalls: () => number;
+  hasTable: () => boolean;
 } {
   const table = new Map<string, number>();
   const kv = new Map<string, unknown>();
   const alarms: number[] = [];
+  let present = exists; // mutable：缺表自建后翻转为 true
+  let ddlCount = 0;
   const sql = {
     exec(query: string, ...bindings: unknown[]): Cursor<Record<string, unknown>> {
-      if (query.startsWith("SELECT name FROM sqlite_master")) return rows(exists ? [{ name: "seen_keys" }] : []);
+      if (query.startsWith("SELECT name FROM sqlite_master")) return rows(present ? [{ name: "seen_keys" }] : []);
+      if (query.startsWith("CREATE TABLE IF NOT EXISTS seen_keys")) {
+        ddlCount += 1;
+        present = true;
+        return rows([]);
+      }
+      if (query.startsWith("CREATE INDEX IF NOT EXISTS idx_seen_keys_exp")) {
+        ddlCount += 1;
+        return rows([]);
+      }
       if (query.startsWith("SELECT exp FROM seen_keys WHERE k = ?")) {
         const exp = table.get(bindings[0] as string);
         return rows(exp !== undefined ? [{ exp }] : []);
@@ -66,19 +81,94 @@ function makeSqliteStorage(exists = true): {
     },
     sql,
   };
-  return { core: new UniqueSqlCore(storage as never), storage, table, kv, alarms };
+  return {
+    core: new UniqueSqlCore(storage as never),
+    storage,
+    table,
+    kv,
+    alarms,
+    ddlCalls: () => ddlCount,
+    hasTable: () => present,
+  };
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("UniqueSqlCore seen_keys（SQLite）双读路径", () => {
-  it("provisioned 探测：表存在返回 true，缺失返回 false", async () => {
-    expect(await makeSqliteStorage(true).core.provisioned(true)).toBe(true);
-    expect(await makeSqliteStorage(false).core.provisioned(true)).toBe(false);
+  it("缺表：首调幂等自建一次并走表路径；后续命中缓存不重复建", async () => {
+    const { core, table, kv, ddlCalls, hasTable } = makeSqliteStorage(false);
+    expect(hasTable()).toBe(false);
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    expect(await core.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: true });
+    expect(hasTable()).toBe(true); // 自建成功
+    expect(ddlCalls()).toBe(2); // CREATE TABLE + CREATE INDEX 各一次
+    expect(table.get("K")).toBe(2_000); // 自建后走表路径（写表）
+    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 双写 KV 语义不变
+    const before = ddlCalls();
+    expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(false); // 重复读走表
+    expect(ddlCalls()).toBe(before); // 已缓存，不再重复建表
   });
 
-  it("判重写 seen_keys（INSERT OR IGNORE）+ 双写 KV；重复读走表返回 repeat", async () => {
-    const { core, table, kv } = makeSqliteStorage();
+  it("表已存在：不触发任何自建 DDL", async () => {
+    const { core, ddlCalls } = makeSqliteStorage(true);
+    await core.provisioned(true);
+    expect(ddlCalls()).toBe(0);
+    await core.provisioned(true); // force 重探也不重建
+    expect(ddlCalls()).toBe(0);
+  });
+
+  it("force 重探在缺表且自建失败后自愈：失败先回退 KV，alarm 冷路径再建成功切表", async () => {
+    const base = makeSqliteStorage(false);
+    let failDdl = true;
+    const failingStorage = {
+      ...(base.storage as object),
+      sql: {
+        exec(query: string, ...bindings: unknown[]) {
+          if (query.startsWith("CREATE TABLE IF NOT EXISTS seen_keys")) {
+            if (failDdl) {
+              failDdl = false; // 第一次失败，第二次成功
+              throw new Error("ddl transient error");
+            }
+          }
+          return (base.storage as { sql: { exec(q: string, ...b: unknown[]): unknown } }).sql.exec(query, ...bindings);
+        },
+      },
+    };
+    const core = new UniqueSqlCore(failingStorage as never);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    // 首次：自建失败 → 探测 false → 纯 KV 回退，判重语义零变化
+    expect(await core.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: true });
+    expect(base.hasTable()).toBe(false); // 表未被创建
+    expect(base.kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 写进 KV（回退）
+    // alarm 冷路径 force 重探：自建成功 → 切表路径
+    expect(await core.provisioned(true)).toBe(true);
+    expect(base.hasTable()).toBe(true);
+    expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(false); // 表路径判 repeat
+    now.mockRestore();
+  });
+
+  it("无 sql 句柄：provisioned 恒 false，纯 KV 回退语义不变", async () => {
+    const kv = new Map<string, unknown>();
+    const storage = {
+      get: async <T>(key: string): Promise<T | undefined> => kv.get(key) as T | undefined,
+      put: async (key: string, value: unknown): Promise<void> => {
+        kv.set(key, value);
+      },
+      delete: async (key: string): Promise<boolean> => kv.delete(key),
+      getAlarm: async (): Promise<number | null> => null,
+      setAlarm: async (): Promise<void> => undefined,
+    };
+    const core = new UniqueSqlCore(storage as never);
+    expect(await core.provisioned(true)).toBe(false);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    expect(await core.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: true });
+    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 只写 KV
+    expect(await core.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: false }); // KV 判 repeat
+    now.mockRestore();
+  });
+
+  it("表已存在时判重仍走表路径优先（回归）", async () => {
+    const { core, table, kv } = makeSqliteStorage(true);
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
     expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(true);
     expect(table.get("K")).toBe(2_000);
