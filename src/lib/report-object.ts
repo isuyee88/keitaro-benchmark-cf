@@ -1,4 +1,5 @@
 import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
+import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import { CACHE_TTL } from "./cache";
 // Object reports deliberately use current D1 offer membership (see docs/report-metrics.md).
 import {
@@ -80,19 +81,19 @@ export async function networkReport(
   types?: MetricConversionType[],
   scope?: { ids: string[]; clicks: Promise<GroupedRow[]> },
 ) {
-  const [networkIds, offers, clicks, conversions] = await Promise.all([
+  const [networkIds, offerRows, clicks, conversions] = await Promise.all([
     scope?.ids ??
-      db
-        .prepare("SELECT CAST(id AS TEXT) AS id FROM networks")
-        .all<{ id: string }>()
-        .then((result) => (result.results ?? []).map((row) => row.id)),
-    db
-      .prepare("SELECT CAST(id AS TEXT) AS id, network_id FROM offers WHERE network_id IS NOT NULL")
-      .all<{ id: string; network_id: string }>(),
+      queryAll<{ id: string }>(db, "SELECT CAST(id AS TEXT) AS id FROM networks").then((rows) =>
+        rows.map((row) => row.id),
+      ),
+    queryAll<{ id: string; network_id: string }>(
+      db,
+      "SELECT CAST(id AS TEXT) AS id, network_id FROM offers WHERE network_id IS NOT NULL",
+    ),
     scope?.clicks ?? queryAllClickGroups(ai, ["offerId"], since, undefined, until, dataset),
     queryConversionDimension(db, "offerId", since, until, undefined, types),
   ]);
-  const memberships = new Map((offers.results ?? []).map((o) => [String(o.id), String(o.network_id)]));
+  const memberships = new Map(offerRows.map((o) => [String(o.id), String(o.network_id)]));
   const metrics = mergeGroupedMetrics(
     clicks,
     conversions.map((c) => ({ ...c, values: [c.value] })),
@@ -222,10 +223,7 @@ export function workbenchWindow(rawSince?: string, rawUntil?: string): Workbench
 
 export async function readWorkbenchIds(db: D1Database, name: WorkbenchEntityName, filter: WorkbenchEntityFilter) {
   const statement = workbenchEntityIds(name, filter, WORKBENCH_LIMIT + 1);
-  const { results } = await db
-    .prepare(statement.sql)
-    .bind(...statement.params)
-    .all<{ id: string }>();
+  const results = await queryAll<{ id: string }>(db, statement.sql, statement.params);
   if (results.length > WORKBENCH_LIMIT) throw new WorkbenchEntityLimitError();
   return results.map(({ id }) => id);
 }
@@ -272,11 +270,8 @@ export async function workbenchHasMembers(
   filter: WorkbenchEntityFilter,
 ): Promise<boolean> {
   const statement = workbenchEntityExists(name, filter);
-  const { results } = await db
-    .prepare(statement.sql)
-    .bind(...statement.params)
-    .all<Record<string, unknown>>();
-  return (results?.length ?? 0) > 0;
+  const results = await queryAll<Record<string, unknown>>(db, statement.sql, statement.params);
+  return results.length > 0;
 }
 
 /**
@@ -297,7 +292,10 @@ export async function readWorkbenchMembers(
   }
   for (let index = 0; index < statements.length; index += WORKBENCH_MEMBER_BATCH) {
     const group = statements.slice(index, index + WORKBENCH_MEMBER_BATCH);
-    const results = await db.batch(group.map((statement) => db.prepare(statement.sql).bind(...statement.params)));
+    const results = await executeBatch(
+      db,
+      group.map((statement) => prepareStmt(db, statement.sql, statement.params)),
+    );
     for (const result of results ?? []) {
       const rows = (result as { results?: Array<{ id: string; legacy_id: string | null }> }).results ?? [];
       for (const { id, legacy_id } of rows) {
@@ -716,11 +714,8 @@ export async function queryTrendDimensionConversions(
 > {
   const q = trendDimensionConversionQuery(dim, bucket, sinceISO, untilISO, filters, types);
   if (!q) return [];
-  const res = await db
-    .prepare(q.sql)
-    .bind(...q.params)
-    .all<Record<string, unknown>>();
-  return (res?.results ?? []).map((r) => ({
+  const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+  return rows.map((r) => ({
     dimValue: r.dim_value == null ? "" : String(r.dim_value),
     bucket: r.bucket == null ? "" : String(r.bucket),
     conversions: Number(r.conversions) || 0,
