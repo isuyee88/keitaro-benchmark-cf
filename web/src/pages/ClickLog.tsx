@@ -234,8 +234,19 @@ function ClickLogView({
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" aria-label="刷新" className="tc-btn tc-icon-btn" onClick={log.refresh}>
-            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+          <button
+            type="button"
+            aria-label="Refresh"
+            className="tc-btn tc-icon-btn"
+            disabled={query.isFetching}
+            onClick={log.refresh}
+          >
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+            />
           </button>
           <ColumnPicker
             columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
@@ -301,7 +312,7 @@ function ClickLogView({
         onNext={next}
         onExport={exportCsv}
         exportLabel={exporting ? "Exporting…" : "Export matching rows"}
-        exportDisabled={rows.length === 0 || exporting}
+        exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
       />
 
       {exportNote && (

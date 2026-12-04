@@ -437,15 +437,26 @@ export default function Dashboard() {
         </p>
       )}
       {campaignsQuery.isError && (
-        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-          Campaign list failed: {campaignsQuery.error.message}
+        <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
+          <span>Campaign list failed: {campaignsQuery.error.message}</span>
+          <button type="button" className="tc-btn" onClick={() => void campaignsQuery.refetch()}>
+            Retry
+          </button>
         </p>
       )}
       {preferences.metrics.length === 0 ? (
-        <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No metrics selected.</p>
+        <div className="tc-panel flex flex-wrap items-center justify-between gap-2 p-3 text-sm text-[var(--tc-muted)]">
+          <span>No metrics selected.</span>
+          <button type="button" className="tc-btn" onClick={() => setPreferencesOpen(true)}>
+            Configure dashboard
+          </button>
+        </div>
       ) : summaryQuery.isError ? (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Summary failed: {summaryQuery.error.message}
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
+          <span>Summary failed: {summaryQuery.error.message}</span>
+          <button type="button" className="tc-btn" onClick={() => void summaryQuery.refetch()}>
+            Retry
+          </button>
         </p>
       ) : summaryQuery.isPending ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
@@ -466,8 +477,11 @@ export default function Dashboard() {
 
       <div className="mt-[40px]">
         {seriesQuery.isError ? (
-          <p role="alert" className="text-sm text-[var(--tc-neg)]">
-            Chart failed: {seriesQuery.error.message}
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
+            <span>Chart failed: {seriesQuery.error.message}</span>
+            <button type="button" className="tc-btn" onClick={() => void seriesQuery.refetch()}>
+              Retry
+            </button>
           </p>
         ) : seriesQuery.isPending ? (
           <p role="status" className="text-sm text-[var(--tc-muted)]">

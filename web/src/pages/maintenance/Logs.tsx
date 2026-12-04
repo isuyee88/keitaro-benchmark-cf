@@ -323,10 +323,10 @@ export default function Logs() {
 
   return (
     <section data-testid="maintenance-logs">
-      <header className="mb-4 flex items-center gap-4">
-        <h1 className="page-title mb-0">Logs</h1>
+      <header className="mb-4 flex flex-wrap items-center gap-3">
+        <h1 className="page-title !mb-0">Logs</h1>
         <a
-          className="tc-link inline-flex items-center gap-1"
+          className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
           href="#"
           onClick={(e) => {
             e.preventDefault();
@@ -337,7 +337,7 @@ export default function Logs() {
         </a>
       </header>
 
-      <div className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm">
+      <div className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6">
         {TABS.map((t) => (
           <button
             key={t}
@@ -350,7 +350,7 @@ export default function Logs() {
                 setWindow(newWindow());
               }
             }}
-            className={`-mb-px border-b-2 px-1 pb-2 ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 pb-2 ${
               tab === t
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"
@@ -392,7 +392,7 @@ export default function Logs() {
           )}
 
           {active && (
-            <p className="mb-3 text-sm text-[var(--tc-muted)]">
+            <p className="mb-3 text-sm text-[var(--tc-muted)] [overflow-wrap:anywhere]">
               {tab === "System"
                 ? "Search runs on the server across hourly records before the current snapshot, not just this page."
                 : tab === "SSL"
@@ -407,7 +407,7 @@ export default function Logs() {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <input
               aria-label="日志搜索"
-              className="tc-input w-[464px]"
+              className="tc-input w-full sm:w-[464px]"
               placeholder={tab === "System" ? "Search hour or error" : tab === "SSL" ? "Search" : "Search by ID"}
               value={search}
               maxLength={64}
@@ -416,7 +416,7 @@ export default function Logs() {
             {tab === "System" && (
               <select
                 aria-label="日志级别"
-                className="tc-select w-[140px]"
+                className="tc-select w-full sm:w-[140px]"
                 data-testid="logs-level"
                 value={level}
                 onChange={(e) => setLevel(e.target.value as "" | "ok" | "error")}
@@ -538,14 +538,21 @@ export default function Logs() {
                     accessor: "reason",
                     title: "Reason",
                     width: 280,
+                    cellsClassName: "[overflow-wrap:anywhere]",
                     // #298：实际管线分支原因；无分支信息显示 —。
                     render: (r) => r.reason ?? "—",
                   },
-                  { accessor: "context", title: "Context", width: 120, render: (r) => r.context },
+                  {
+                    accessor: "context",
+                    title: "Context",
+                    width: 120,
+                    cellsClassName: "[overflow-wrap:anywhere]",
+                    render: (r) => r.context,
+                  },
                   {
                     accessor: "message",
                     title: "Message",
-                    cellsClassName: "text-[var(--tc-muted)]",
+                    cellsClassName: "text-[var(--tc-muted)] [overflow-wrap:anywhere]",
                     render: (r) => r.message,
                   },
                 ] satisfies DataTableColumn<LogRow>[]

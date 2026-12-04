@@ -9,11 +9,13 @@ import { Icon } from "./icons";
 export default function Modal({
   title,
   children,
+  footer,
   onClose,
   width = 800,
 }: {
   title: string;
   children: ReactNode;
+  footer?: ReactNode;
   onClose: () => void;
   width?: 500 | 800;
 }) {
@@ -37,22 +39,27 @@ export default function Modal({
           role="dialog"
           aria-modal="true"
           aria-label={title}
-          className="flex max-h-[calc(100dvh-1rem)] w-full flex-col rounded-md bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]"
+          className="flex max-h-[calc(100dvh-1rem)] w-full flex-col rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]"
           style={{ maxWidth: width }}
         >
-          <header className="flex shrink-0 items-center justify-between border-b border-[var(--tc-border)] px-6 py-4">
-            <h2 className="text-lg font-medium text-[var(--tc-text)]">{title}</h2>
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--tc-border)] px-4 py-3 sm:px-6 sm:py-4">
+            <h2 className="min-w-0 flex-1 truncate text-lg font-medium text-[var(--tc-text)]">{title}</h2>
             <button
               ref={closeRef}
               type="button"
               aria-label={t("_24")}
               onClick={onClose}
-              className="rounded p-1 text-[var(--tc-muted)] hover:bg-[var(--tc-active)]"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-muted)] hover:bg-[var(--tc-active)] sm:h-8 sm:w-8"
             >
               <Icon name="close" width={20} height={20} />
             </button>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</div>
+          {footer ? (
+            <footer className="shrink-0 border-t border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-3 sm:px-6 sm:py-4">
+              {footer}
+            </footer>
+          ) : null}
         </div>
       </div>
     </DialogDepth>

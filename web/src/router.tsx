@@ -44,6 +44,18 @@ const clickLogRoute = {
   },
 };
 
+const clickLogLegacyRoute = {
+  path: "logs/clicks",
+  lazy: async () => {
+    const { useLocation, Navigate: Nav } = await import("react-router");
+    function LegacyClicksRedirect() {
+      const { search } = useLocation();
+      return <Nav to={`/reports/clicks${search}`} replace />;
+    }
+    return { Component: LegacyClicksRedirect };
+  },
+};
+
 // M4.1：转化明细（D1 conversions），与 Click log 并列。
 const conversionLogRoute = {
   path: "reports/conversions",
@@ -196,6 +208,7 @@ export const router = createBrowserRouter([
       trendsAliasRoute,
       createReportRoute,
       clickLogRoute,
+      clickLogLegacyRoute,
       conversionLogRoute,
       reportExportedRoute,
       campaignsRoute,

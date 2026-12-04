@@ -309,24 +309,32 @@ textarea {
 }
 .tc-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   overflow: hidden;
   border: 1px solid var(--tc-border);
   border-radius: 6px;
 }
 .tc-seg > button {
-  height: 34.8px;
-  padding: 0 16px;
+  min-height: 34.8px;
+  padding: 6px 14px;
   border: 0;
   border-right: 1px solid var(--tc-border);
   background: var(--tc-surface);
+  color: var(--tc-text);
   font-size: 14px;
+  line-height: 1.3;
   cursor: pointer;
+}
+.tc-seg > button:hover:not([aria-pressed="true"]) {
+  background: var(--tc-surface-muted);
 }
 .tc-seg > button:last-child {
   border-right: 0;
 }
 .tc-seg > button[aria-pressed="true"] {
-  background: var(--tc-border);
+  background: var(--tc-active);
+  color: var(--tc-text-strong);
+  font-weight: 500;
 }
 .tc-link {
   color: var(--tc-link);
@@ -436,7 +444,7 @@ textarea {
 }
 /* #56：六点手柄填充走 token（SVG presentation attribute 不支持 var()，故经 CSS 级联）。 */
 .tc-drag-dots circle {
-  fill: var(--tc-text-faint);
+  fill: var(--tc-text-muted);
 }
 .tc-table th.tc-th-drop {
   box-shadow: inset 3px 0 0 var(--tc-accent);
@@ -539,6 +547,17 @@ textarea {
   left: 0;
   z-index: 1;
   background: var(--tc-surface);
+}
+
+@media (max-width: 48em) {
+  .tc-report-table thead th:first-child,
+  .tc-report-table tbody td:first-child {
+    position: static;
+    left: auto;
+  }
+  .tc-report-scroll {
+    max-height: none;
+  }
 }
 
 .tc-report-table tbody tr:hover td:first-child {

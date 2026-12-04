@@ -3,7 +3,7 @@
 // 选择预设 = onChange(key)（range=<key> 写 URL，#47 语义保持）；手选起止 = onChange(null, {since, until})。
 // 键盘可达：预设按钮原生 focus、日历单元格为 <button>、Esc 关闭（Modal 契约同源）。
 // 明暗主题：tc-btn/tc-select/--tc-* var，与 ObjectList/Filters 同源。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDialogLayer } from "../lib/dialog-layer";
 
@@ -100,25 +100,55 @@ export default function DateRange({
   const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSince));
   const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntil));
   const [customError, setCustomError] = useState("");
-  const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 639px)").matches);
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 48em)").matches);
   const grid = useMemo(() => monthGrid(cursor), [cursor]);
   const grid2 = useMemo(() => monthGrid(nextMonth(cursor)), [cursor]);
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const { zIndex } = useDialogLayer(dialogRef, onClose);
+  const [desktopPos, setDesktopPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 639px)");
+    const media = window.matchMedia("(max-width: 48em)");
     const update = () => setIsMobile(media.matches);
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
 
-  // 点弹层外关闭（与 Modal 遮罩关闭同义，但 DateRange 是内联弹层）。
-  // #119：排除触发按钮——否则 mousedown 先 onClose 卸载弹层，随后 click 到按钮的
-  // toggle 重开，弹层永远关不掉（确定性 100% 复现）。五页触发按钮 aria-label 不一
-  // 致（"时间范围"/"Calendar"/"Date range"），但都等于本弹层的 ariaLabel 且带
-  // aria-expanded——用 label 匹配，避免误伤 CreateReport 的分组 chip（也有 aria-expanded）。
   const triggerSelector = `button[aria-expanded][aria-label="${ariaLabel}"]`;
+
+  const updateDesktopPos = useCallback(() => {
+    if (isMobile) return;
+    const anchorParent = anchorRef.current?.parentElement;
+    const triggerEl =
+      anchorParent?.querySelector<HTMLElement>(triggerSelector) ??
+      document.querySelector<HTMLElement>(`${triggerSelector}[aria-expanded="true"]`) ??
+      anchorParent;
+    if (!triggerEl) return;
+    const rect = triggerEl.getBoundingClientRect();
+    const width = Math.min(680, window.innerWidth - 24);
+    const preferredLeft = rect.right - width;
+    const left = Math.max(12, Math.min(preferredLeft, window.innerWidth - width - 12));
+    const maxHeight = Math.min(640, window.innerHeight - 24);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const top =
+      spaceBelow >= 340 || spaceBelow >= rect.top - 12
+        ? Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - maxHeight - 12))
+        : Math.max(12, rect.top - maxHeight - 6);
+    setDesktopPos({ top, left, width });
+  }, [isMobile, triggerSelector]);
+
+  useLayoutEffect(() => {
+    if (isMobile) return;
+    updateDesktopPos();
+    window.addEventListener("resize", updateDesktopPos);
+    window.addEventListener("scroll", updateDesktopPos, true);
+    return () => {
+      window.removeEventListener("resize", updateDesktopPos);
+      window.removeEventListener("scroll", updateDesktopPos, true);
+    };
+  }, [isMobile, updateDesktopPos]);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement | null;
@@ -198,108 +228,136 @@ export default function DateRange({
     return "normal";
   };
 
-  const cls = "tc-btn h-[32px] px-3 text-sm";
+  const cls = "tc-btn min-h-[44px] sm:min-h-[32px] sm:h-[32px] px-3 text-sm";
 
-  const dialog = (
+  const dialogContent = (
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       tabIndex={-1}
-      style={{ zIndex }}
+      style={
+        isMobile
+          ? { zIndex }
+          : {
+              zIndex,
+              position: "fixed",
+              top: desktopPos?.top ?? 64,
+              left: desktopPos?.left ?? 12,
+              width: desktopPos?.width ?? "min(680px, calc(100vw - 24px))",
+            }
+      }
       aria-label={ariaLabel}
       className={
         isMobile
-          ? "fixed left-3 right-3 top-[120px] z-40 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4 shadow-lg"
-          : "absolute right-0 top-10 z-40 max-h-[calc(100dvh-24px)] w-[min(680px,calc(100vw-24px))] overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4 shadow-lg"
+          ? "flex max-h-[calc(100dvh-1rem)] w-full flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
+          : "flex max-h-[calc(100dvh-24px)] flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-lg"
       }
     >
-      <div className="mb-3 flex flex-wrap gap-2">
-        {RANGES.map((r) => (
-          <button
-            key={r.key}
-            type="button"
-            className={`${cls} ${value?.kind === "preset" && value.key === r.key ? "bg-[var(--tc-active)]" : ""}`}
-            onClick={() => {
-              onChange({ kind: "preset", key: r.key });
-              onClose();
-            }}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-col items-start gap-4 sm:flex-row">
-        <div className="flex-1">
-          <div className="mb-2 flex items-center justify-between">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="mb-3 flex flex-wrap gap-2">
+          {RANGES.map((r) => (
             <button
+              key={r.key}
               type="button"
-              aria-label="上一月"
-              className="tc-btn tc-icon-btn h-[28px]"
-              disabled={!canGoPrev}
-              onClick={goPrev}
+              className={`${cls} ${value?.kind === "preset" && value.key === r.key ? "bg-[var(--tc-active)]" : ""}`}
+              onClick={() => {
+                onChange({ kind: "preset", key: r.key });
+                onClose();
+              }}
             >
-              <Icon name="chevron" width={14} height={14} className="rotate-180" />
+              {r.label}
             </button>
-            <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(cursor)}</span>
-            {/* 双月并排：左月箭头占位对齐 */}
-            <span className="w-[28px]" />
-          </div>
-          <CalendarGrid cells={grid} dayState={dayState} onPick={(d) => applyPickCursor(d, grid)} />
+          ))}
         </div>
-        <div className="flex-1">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="w-[28px]" />
-            <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(nextMonth(cursor))}</span>
-            <button type="button" aria-label="下一月" className="tc-btn tc-icon-btn h-[28px]" onClick={goNext}>
-              <Icon name="chevron" width={14} height={14} />
-            </button>
+
+        <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-start">
+          <div className="flex-1">
+            <div className="mb-2 flex items-center justify-between">
+              <button
+                type="button"
+                aria-label="上一月"
+                className="tc-btn tc-icon-btn h-[40px] w-[40px] sm:h-[28px] sm:w-[28px]"
+                disabled={!canGoPrev}
+                onClick={goPrev}
+              >
+                <Icon name="chevron" width={14} height={14} className="rotate-180" />
+              </button>
+              <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(cursor)}</span>
+              {isMobile ? (
+                <button
+                  type="button"
+                  aria-label="下一月"
+                  className="tc-btn tc-icon-btn h-[40px] w-[40px]"
+                  onClick={goNext}
+                >
+                  <Icon name="chevron" width={14} height={14} />
+                </button>
+              ) : (
+                <span className="w-[28px]" />
+              )}
+            </div>
+            <CalendarGrid cells={grid} dayState={dayState} onPick={(d) => applyPickCursor(d, grid)} />
           </div>
-          <CalendarGrid cells={grid2} dayState={dayState} onPick={(d) => applyPickCursor(d, grid2)} />
+          {!isMobile && (
+            <div className="flex-1">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="w-[28px]" />
+                <span className="text-sm font-medium text-[var(--tc-text)]">{monthLabel(nextMonth(cursor))}</span>
+                <button type="button" aria-label="下一月" className="tc-btn tc-icon-btn h-[28px]" onClick={goNext}>
+                  <Icon name="chevron" width={14} height={14} />
+                </button>
+              </div>
+              <CalendarGrid cells={grid2} dayState={dayState} onPick={(d) => applyPickCursor(d, grid2)} />
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 items-end gap-3 border-t border-[var(--tc-border-divider)] pt-3 sm:grid-cols-[1fr_1fr_auto]">
+          <label className="space-y-1 text-xs text-[var(--tc-muted)]">
+            <span className="block">Start (UTC+8)</span>
+            <input
+              aria-label="Custom start time"
+              className="tc-input min-h-[44px] w-full sm:h-[32px] sm:min-h-0"
+              type="datetime-local"
+              value={customSince}
+              max={isoToDateTimeLocal(new Date().toISOString())}
+              onChange={(event) => {
+                setCustomSince(event.target.value);
+                setCustomError("");
+              }}
+            />
+          </label>
+          <label className="space-y-1 text-xs text-[var(--tc-muted)]">
+            <span className="block">End (UTC+8)</span>
+            <input
+              aria-label="Custom end time"
+              className="tc-input min-h-[44px] w-full sm:h-[32px] sm:min-h-0"
+              type="datetime-local"
+              value={customUntil}
+              max={isoToDateTimeLocal(new Date().toISOString())}
+              onChange={(event) => {
+                setCustomUntil(event.target.value);
+                setCustomError("");
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="tc-btn min-h-[44px] bg-[var(--tc-active)] sm:h-[32px] sm:min-h-0"
+            onClick={applyCustom}
+          >
+            Apply custom range
+          </button>
+          {customError && (
+            <p className="text-xs text-[var(--tc-neg)] sm:col-span-3" role="alert">
+              {customError}
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 items-end gap-3 border-t border-[var(--tc-border-divider)] pt-3 sm:grid-cols-[1fr_1fr_auto]">
-        <label className="space-y-1 text-xs text-[var(--tc-muted)]">
-          <span className="block">Start (UTC+8)</span>
-          <input
-            aria-label="Custom start time"
-            className="tc-input h-[32px] w-full"
-            type="datetime-local"
-            value={customSince}
-            max={isoToDateTimeLocal(new Date().toISOString())}
-            onChange={(event) => {
-              setCustomSince(event.target.value);
-              setCustomError("");
-            }}
-          />
-        </label>
-        <label className="space-y-1 text-xs text-[var(--tc-muted)]">
-          <span className="block">End (UTC+8)</span>
-          <input
-            aria-label="Custom end time"
-            className="tc-input h-[32px] w-full"
-            type="datetime-local"
-            value={customUntil}
-            max={isoToDateTimeLocal(new Date().toISOString())}
-            onChange={(event) => {
-              setCustomUntil(event.target.value);
-              setCustomError("");
-            }}
-          />
-        </label>
-        <button type="button" className="tc-btn h-[32px] bg-[var(--tc-active)]" onClick={applyCustom}>
-          Apply custom range
-        </button>
-        {customError && (
-          <p className="text-xs text-[var(--tc-neg)] sm:col-span-3" role="alert">
-            {customError}
-          </p>
-        )}
-      </div>
-
-      <div className="mt-3 flex items-center justify-between border-t border-[var(--tc-border-divider)] pt-3">
+      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--tc-border-divider)] bg-[var(--tc-surface)] px-4 py-3">
         <span className="text-xs text-[var(--tc-muted)]">
           {pick ? (pick[1] == null ? "Select end date" : "Range selected") : "Pick dates for a custom range"}
         </span>
@@ -313,10 +371,30 @@ export default function DateRange({
             </button>
           )}
         </div>
-      </div>
+      </footer>
     </div>
   );
-  return isMobile ? createPortal(dialog, document.body) : dialog;
+
+  const portalBody = isMobile ? (
+    <div
+      style={{ zIndex }}
+      className="fixed inset-0 flex items-center justify-center bg-black/40 p-2"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      {dialogContent}
+    </div>
+  ) : (
+    dialogContent
+  );
+
+  return (
+    <div>
+      <span ref={anchorRef} className="hidden" aria-hidden="true" />
+      {typeof document !== "undefined" ? createPortal(portalBody, document.body) : portalBody}
+    </div>
+  );
 
   /** 跨月选择：第二月选终点也归一 [start, end]（起点可能在第一月）。 */
   function applyPickCursor(dayMs: number, cells: DayCell[]) {
@@ -361,7 +439,7 @@ function CalendarGrid({
             disabled={disabled}
             onClick={() => onPick(c.dayMs)}
             className={[
-              "mx-auto grid h-[32px] w-[32px] place-items-center rounded-full text-sm",
+              "mx-auto grid h-[40px] w-[40px] place-items-center rounded-full text-sm sm:h-[32px] sm:w-[32px]",
               st === "selected"
                 ? "bg-[var(--tc-accent,#0070f3)] text-white"
                 : st === "in-range"
