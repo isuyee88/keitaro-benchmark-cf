@@ -73,6 +73,15 @@ function verifySignature(rawBody, header) {
   return timingSafeEqual(provided, expected);
 }
 
+/** 校验本地脚本通知令牌（x-local-token），防止经 Cloudflare Tunnel 公网误触 /local。 */
+function verifyLocalToken(header) {
+  if (!header || typeof header !== "string") return false;
+  const a = Buffer.from(header, "utf8");
+  const b = Buffer.from(SECRET, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 /** 提取后续处理最常用的字段，避免下游反复解析原始 payload。 */
 function summarize(event, delivery, payload) {
   const pr = payload?.pull_request;
@@ -101,7 +110,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (req.method !== "POST" || req.url !== "/github") {
+  if (req.method !== "POST" || (req.url !== "/github" && req.url !== "/local")) {
     res.writeHead(404, { "content-type": "text/plain" });
     res.end("not found");
     return;
@@ -129,14 +138,16 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     if (res.writableEnded) return;
     const rawBody = Buffer.concat(chunks);
-    if (!verifySignature(rawBody, req.headers["x-hub-signature-256"])) {
+    const isLocal = req.url === "/local";
+    const authed = isLocal
+      ? verifyLocalToken(req.headers["x-local-token"])
+      : verifySignature(rawBody, req.headers["x-hub-signature-256"]);
+    if (!authed) {
       res.writeHead(401, { "content-type": "text/plain" });
       res.end("bad signature");
       return;
     }
 
-    const event = String(req.headers["x-github-event"] ?? "unknown");
-    const delivery = String(req.headers["x-github-delivery"] ?? "");
     let payload = {};
     try {
       payload = JSON.parse(rawBody.toString("utf8"));
@@ -144,7 +155,22 @@ const server = createServer((req, res) => {
       payload = {};
     }
 
-    const record = summarize(event, delivery, payload);
+    const record = isLocal
+      ? {
+          receivedAt: new Date().toISOString(),
+          event: "local_check",
+          source: "local",
+          stage: payload?.stage ?? "unknown",
+          branch: payload?.branch ?? null,
+          pr: payload?.pr ?? null,
+          ok: Boolean(payload?.ok),
+          error: payload?.error ?? null,
+        }
+      : summarize(
+          String(req.headers["x-github-event"] ?? "unknown"),
+          String(req.headers["x-github-delivery"] ?? ""),
+          payload,
+        );
     try {
       appendFileSync(OUT, JSON.stringify(record) + "\n", "utf8");
     } catch (e) {
@@ -154,7 +180,11 @@ const server = createServer((req, res) => {
       return;
     }
 
-    console.log(`[webhook] ${event}/${record.action ?? "-"} pr=${record.pr ?? "-"} -> queued`);
+    console.log(
+      isLocal
+        ? `[webhook] local/${record.stage} ok=${record.ok} branch=${record.branch ?? "-"} -> queued`
+        : `[webhook] ${record.event}/${record.action ?? "-"} pr=${record.pr ?? "-"} -> queued`,
+    );
     res.writeHead(202, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
   });

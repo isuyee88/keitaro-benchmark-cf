@@ -21,7 +21,8 @@
  * 退出码：0 成功；1 失败；2 前置不满足（如阻塞门禁红）。
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 const BLOCKING = ["quality", "unit", "ops", "qa", "cloudflare"];
@@ -263,25 +264,70 @@ function merge() {
 }
 
 /**
- * autopilot —— 一条命令跑完「本地校验 → 提交 → 推送 → 开 PR → 等 CI →（可选）合并 → 落收据」。
+ * autopilot —— 一条命令跑完「可选单测 → 本地校验 → 提交 → 推送 → 开 PR →（等待或 --no-wait 异步自动合并）→ 落收据」。
  *
- * 设计取舍：
- *   - 复用已验收的原子子命令（baseline/verify/pr/ci/merge），用子进程串起来，
- *     不把这些「失败即 exit」的路径重构成异常流，减少自身成为风险源的可能。
- *   - **默认不合并**。合并会触发 deploy.yml 自动上线，属不可逆动作；
- *     必须显式 --merge，且调用方应已跑过独立评审。
- *   - 每轮结果落 JSONL 收据，供下一轮/外部 watcher 读取（拉模式通知，无需公网 ingress）。
+ * 零等待模式（--no-wait，配合 --auto-merge）：
+ *   1) 先在本地跑 --tests（如有）与 verify（双 tsc + eslint + prettier）；
+ *      若失败，立即向本地 webhook-receiver（POST http://127.0.0.1:8788/local）推送失败事件并 exit 1；
+ *   2) 若通过，提交推送建 PR 并启用 GitHub auto-merge（--auto-merge），**不等待 CI，秒级退出 0**；
+ *      后续 CI / 合并 / Cloudflare 部署结果由 GitHub Webhook 自动推入 .webhook-events.jsonl。
  *
  * 用法：
  *   node ops/scripts/dev/module-deliver.mjs autopilot --branch <b> --title <t> --body <file> \
- *        [--dir <path>] [--merge] [--wait 900] [--receipt <path>]
+ *        [--dir <path>] [--tests a.test.ts,b.test.ts] [--no-wait] [--auto-merge] [--merge] [--wait 900]
  */
+function notifyLocalWebhook(payload) {
+  const url = process.env.LOCAL_WEBHOOK_URL || "http://127.0.0.1:8788/local";
+  let secret = process.env.GITHUB_WEBHOOK_SECRET || "";
+  if (!secret) {
+    try {
+      secret = readFileSync(resolve(homedir(), ".dsh", "github-webhook-secret.txt"), "utf8").trim();
+    } catch {
+      return;
+    }
+  }
+  if (!secret) return;
+  spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `fetch(${JSON.stringify(url)},{method:"POST",headers:{"content-type":"application/json","x-local-token":${JSON.stringify(secret)}},body:${JSON.stringify(JSON.stringify(payload))}}).catch(()=>{})`,
+    ],
+    { cwd: REPO, encoding: "utf8", timeout: 4000, stdio: "ignore" },
+  );
+}
+
+function runLocalTests(dir, rawTests) {
+  const files = rawTests
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (files.length === 0) return { ok: true, out: "" };
+  const mjs = files.filter((f) => /\.mjs$/.test(f));
+  const vitest = files.filter((f) => !/\.mjs$/.test(f));
+  if (vitest.length > 0) {
+    const r = run(process.execPath, [resolve(dir, "node_modules/vitest/vitest.mjs"), "run", ...vitest], dir, {
+      allowFail: true,
+      quiet: true,
+    });
+    if (r.code !== 0) return { ok: false, out: r.out };
+  }
+  if (mjs.length > 0) {
+    const r = run(process.execPath, ["--test", ...mjs], dir, { allowFail: true, quiet: true });
+    if (r.code !== 0) return { ok: false, out: r.out };
+  }
+  return { ok: true, out: "" };
+}
+
 function autopilot() {
   const dir = resolve(arg("dir", "."));
   const branch = arg("branch");
   const title = arg("title");
   const body = arg("body");
+  const testsArg = arg("tests");
   const wantMerge = process.argv.includes("--merge");
+  const autoMerge = process.argv.includes("--auto-merge");
+  const noWait = process.argv.includes("--no-wait");
   const wait = arg("wait", "900");
   const receiptPath = resolve(dir, arg("receipt", ".autopilot-receipts.jsonl"));
   if (!branch || !title) throw new Error("autopilot 需要 --branch 与 --title");
@@ -311,6 +357,7 @@ function autopilot() {
     receipt.outcome = "failed-at:" + stepName;
     receipt.reason = msg;
     writeReceipt(receiptPath, receipt);
+    notifyLocalWebhook({ stage: stepName, branch, title, ok: false, error: msg.slice(-400) });
     console.error(`[autopilot] ✗ ${stepName}: ${msg}`);
     console.error(`[autopilot] receipt -> ${receiptPath}`);
     process.exit(code);
@@ -321,12 +368,19 @@ function autopilot() {
   receipt.steps.baseline = b.code === 0 ? "ok" : "fail";
   if (b.code !== 0) fail("baseline", "落后 origin/main，请先 rebase", 2);
 
-  // 2) 本地全量校验（双 tsc + 全仓 eslint + prettier）
+  // 2) 可选本地单测/模块测试
+  if (testsArg) {
+    const t = runLocalTests(dir, testsArg);
+    receipt.steps.tests = t.ok ? "ok" : "fail";
+    if (!t.ok) fail("tests", t.out.slice(-800) || "本地测试失败", 1);
+  }
+
+  // 3) 本地全量校验（双 tsc + 全仓 eslint + prettier）
   const v = self(["verify", "--dir", dir]);
   receipt.steps.verify = v.code === 0 ? "ok" : "fail";
-  if (v.code !== 0) fail("verify", "本地校验失败（详见上方输出）", 1);
+  if (v.code !== 0) fail("verify", v.out.slice(-800) || "本地校验失败（详见上方输出）", 1);
 
-  // 3) 提交 + 推送 + 开 PR
+  // 4) 提交 + 推送 + 开 PR
   const p = self(["pr", "--dir", dir, "--branch", branch, "--title", title, ...(body ? ["--body", body] : [])]);
   receipt.steps.pr = "ok"; // 若未解析出编号，下面会立即改写为 failed 并退出
   const m = /https:\/\/github\.com\/[^\s]+\/pull\/(\d+)/.exec(p.out);
@@ -334,7 +388,34 @@ function autopilot() {
   receipt.pr = Number(m[1]);
   console.log(`[autopilot] PR #${receipt.pr}`);
 
-  // 4) 等 CI：只把阻塞门禁当门禁
+  // 5) 零等待异步模式：启用 GitHub auto-merge 后立即返回，后续结果由 Webhook 通知
+  if (noWait) {
+    if (autoMerge || wantMerge) {
+      const am = run(
+        "gh",
+        [
+          "pr",
+          "merge",
+          String(receipt.pr),
+          "--repo",
+          "isuyee88/keitaro-benchmark-cf",
+          "--auto",
+          "--merge",
+          "--delete-branch=false",
+        ],
+        REPO,
+        { allowFail: true, quiet: true },
+      );
+      receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
+    }
+    receipt.outcome = "dispatched-async";
+    writeReceipt(receiptPath, receipt);
+    console.log(`[autopilot] ✓ dispatched-async PR #${receipt.pr} (CI/Deploy 将经 Webhook 推送)`);
+    console.log(`[autopilot] receipt -> ${receiptPath}`);
+    return;
+  }
+
+  // 6) 同步模式：等 CI，只把阻塞门禁当门禁
   const c = self(["ci", "--pr", String(receipt.pr), "--wait", wait]);
   const bf = /blockingFail=(\d+)/.exec(c.out);
   const nf = /nonBlockingFail=(\d+)/.exec(c.out);
