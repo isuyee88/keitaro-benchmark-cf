@@ -143,3 +143,14 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - **新增护栏**：`src/lib/inbound-alias-normalization.test.ts`（含事故原值用例）、`src/lib/click-input.alias-repro.test.ts`（campaign/source/global 三级别名端到端 + 优先级）。
 - **契约固化**：`AGENTS.md` 新增「🚫 清理硬约束（2026-12-04 用户明令，最高优先级）」—— 清理不得丢失功能/降级/影响性能与 UX，参数别名等用户可见能力明确禁删，且「写入宽松/读取严格」的不对称校验必须补往返测试。
 - **诚实边界**：配置层已线上核验；解析层由 13 项单测证明；**未**做真实点击流量验证。
+
+## 2026-12-04 Round 12（用户新指令）
+- **用户指定：#753 与 #719 提为最高优先**。产出 `docs/priority-753-719-2026-12-04.md`。
+- **诚实量化（实测）**：核心代码 80,206 行（基线 79,110）→ **净增 1,096 行，距 #753 的 45k–49k 目标尚差 31k–35k**；`ops/` 48,734（基线 29,909，目标 ~7,500）。**代码瘦身目标未达成且方向相反**，本季新增能力（Connector/Landing 站点/列扩展/批量动作）抵消了 ObjectList 下线的收益。
+- 但 #753 另三项多数已落地：tiered-cache(#755)、热路径 DO 异步化(#759)、DO SQLite seen_keys(#764/#768)、Cron 门控 + Status 入 Cache(#757)。
+- **优先批次**：B-A `click.ts` 2,359 行四分支统一管线（最高）→ B-B `EntityEditor.tsx` 3,285 行 Schema 化 → B-C `MantineEntityList` 抽 UnifiedDataTable → B-D `ops/` 历史脚本清理（须先出引用证据，遵新契约）→ B-E `loadDeliverySideEffectControls` 并入 LiveConfig（顺带结 #622）。
+- **GitHub Actions 自动部署已落地**：`.github/workflows/deploy.yml`（commit ac8cdaf7）。
+  - 不是裸 wrangler：走仓库唯一入口 `node ops/run.mjs deploy prod --yes`，并在 job 内**真实跑出 local/preflight 收据 + 发布 commit status**，使 strict 模式合法通过（非 bypass）。
+  - 触发：`ci` 在 main 成功 → 自动；或手动 dispatch（含事故 `--bypass` 选项）。
+  - **待用户配置 secrets**：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；缺省时 workflow 安全跳过并告警。
+  - 强烈建议同时建 `production` Environment + Required reviewers，避免 main 一绿即上线。
