@@ -2,7 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
 import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
-import { hotPathSession } from "./hot-path-session";
+import { executeBatch, hotPathSession, prepareStmt, queryOne } from "../infra/db";
 
 export const MAX_ALTERNATIVE_HOPS = 8;
 const DAY_MS = 86_400_000;
@@ -158,26 +158,24 @@ export async function readOfferCapacities(
   });
   const session = primary(db);
   const statements = [];
-  for (let offset = 0; offset < subjects.length; offset += 25) {
-    const chunk = subjects.slice(offset, offset + 25);
+  for (let offset = 0; offset < subjects.length; offset += 24) {
+    const chunk = subjects.slice(offset, offset + 24);
     statements.push(
-      session
-        .prepare(
-          `WITH requested(since,until,id,timezone) AS (VALUES ${chunk.map(() => "(?,?,?,?)").join(",")})
+      prepareStmt(
+        session,
+        `WITH requested(since,until,id,timezone) AS (VALUES ${chunk.map(() => "(?,?,?,?)").join(",")})
           SELECT o.*, COUNT(c.id) AS total_used,
           COALESCE(SUM(CASE WHEN c.created_at >= r.since AND c.created_at < r.until THEN 1 ELSE 0 END),0) AS day_used
           FROM requested r JOIN offers o ON o.id = r.id AND o.conversion_timezone IS r.timezone
           LEFT JOIN conversions c ON c.offer_id = CAST(o.id AS TEXT) AND c.capacity_counted = 1
           WHERE o.archived_at IS NULL GROUP BY o.id`,
-        )
-        .bind(
-          ...chunk.flatMap((subject) => [subject.window.since, subject.window.until, subject.id, subject.timezone]),
-        ),
+        chunk.flatMap((subject) => [subject.window.since, subject.window.until, subject.id, subject.timezone]),
+      ),
     );
   }
   const capacities = new Map<string, OfferCapacity>();
   if (!statements.length) return capacities;
-  const results = await session.batch<UsageRow>(statements);
+  const results = await executeBatch<UsageRow>(session, statements);
   for (const result of results) {
     if (!result.success || !Array.isArray(result.results)) throw new Error("Offer capacity unavailable");
     for (const row of result.results) {
@@ -195,7 +193,7 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skip
   if (skipCounts) {
     const session = primary(db);
     // 单次往返：offer 行 + network 参数 + 物化计数器（LEFT JOIN 一次取回，见 HOT_OFFER_SQL 注释）。
-    const hot = await session.prepare(HOT_OFFER_SQL).bind(offerId).first<CapacityOfferRow>();
+    const hot = await queryOne<CapacityOfferRow>(session, HOT_OFFER_SQL, [offerId]);
     if (!hot) return null;
     const timezone = hot.conversion_timezone || "UTC";
     const window = offerCapacityDay(timezone, nowMs);
@@ -213,22 +211,23 @@ async function loadCapacity(db: D1Database, offerId: string, nowMs: number, skip
     };
     return { row: hot, capacity: capacityFromUsage(usage, window) };
   }
-  const row = await primary(db)
-    .prepare(
-      "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ? AND archived_at IS NULL",
-    )
-    .bind(offerId)
-    .first<CapacityOfferRow>();
+  const row = await queryOne<CapacityOfferRow>(
+    primary(db),
+    "SELECT id,url,status,archived_at,conversion_cap_enabled,daily_cap,total_cap,conversion_timezone,alternative_offer_id,redirect_type FROM offers WHERE id = ? AND archived_at IS NULL",
+    [offerId],
+  );
   if (!row) return null;
   const timezone = row.conversion_timezone || "UTC";
   const window = offerCapacityDay(timezone, nowMs);
   // 后台/管理端读取保留 conversions 全量聚合（准确），不做任何物化折损。
   // #379 P0.5：conversion_cap_enabled!==1 时 exhausted 恒为 false（capacityFromUsage 依 enabled 判定），
   // 仍走 USAGE_SQL 以对后台/展示给出真实用量。
-  const usage = await primary(db)
-    .prepare(USAGE_SQL)
-    .bind(window.since, window.until, offerId, row.conversion_timezone)
-    .first<UsageRow>();
+  const usage = await queryOne<UsageRow>(primary(db), USAGE_SQL, [
+    window.since,
+    window.until,
+    offerId,
+    row.conversion_timezone,
+  ]);
   if (!usage) throw new Error("Offer capacity unavailable");
   const capacity = capacityFromUsage(usage, window);
   return { row: usage, capacity };
