@@ -1,3 +1,5 @@
+import { executeBatch, prepareStmt } from "../infra/db";
+
 type Row = Record<string, unknown>;
 type Reference =
   { kind: "landing"; id: string; hash: string } | { kind: "campaign" | "domain"; id: string; value: string | null };
@@ -22,17 +24,17 @@ export async function saveLandingPublicationSnapshot(db: D1Database, row: Row): 
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([id, metadata, html]))),
   );
   const hash = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const results = await db.batch<Row>([
-    db
-      .prepare(
-        "INSERT INTO landing_publication_guard_snapshots(landing_id,snapshot_hash,metadata_json,html) VALUES(?,?,?,?) ON CONFLICT(landing_id,snapshot_hash) DO NOTHING",
-      )
-      .bind(id, hash, metadata, html),
-    db
-      .prepare(
-        "SELECT metadata_json,html FROM landing_publication_guard_snapshots WHERE landing_id=? AND snapshot_hash=?",
-      )
-      .bind(id, hash),
+  const results = await executeBatch<Row>(db, [
+    prepareStmt(
+      db,
+      "INSERT INTO landing_publication_guard_snapshots(landing_id,snapshot_hash,metadata_json,html) VALUES(?,?,?,?) ON CONFLICT(landing_id,snapshot_hash) DO NOTHING",
+      [id, hash, metadata, html],
+    ),
+    prepareStmt(
+      db,
+      "SELECT metadata_json,html FROM landing_publication_guard_snapshots WHERE landing_id=? AND snapshot_hash=?",
+      [id, hash],
+    ),
   ]);
   const saved = results[1]?.results?.[0];
   if (results.some((result) => !result.success) || !saved || saved.metadata_json !== metadata || saved.html !== html)
