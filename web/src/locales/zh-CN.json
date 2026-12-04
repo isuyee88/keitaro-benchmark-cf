@@ -310,6 +310,8 @@
   "bulk.reportTooMany": "所选数量超出共享报表链接上限（120 字符）。请缩小选择后重试。",
   "csvImport.preview": "{{valid}} 条有效，{{skipped}} 条重复跳过，{{failed}} 条错误",
   "csvImport.empty": "CSV 文件中未解析出任何行。",
+  "groups.deleteEmpty": "删除分组\"{{name}}\"？删除会将其归档，可从归档中恢复。",
+  "groups.deleteInUse": "分组\"{{name}}\"被 {{total}} 个对象引用（{{detail}}）。占用中的分组无法归档，请先移除或改派这些引用。",
   "ui.Report": "报表",
   "ui.Import": "导入",
   "ui.Import CSV": "导入 CSV",

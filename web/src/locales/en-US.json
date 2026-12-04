@@ -310,6 +310,8 @@
   "bulk.reportTooMany": "Selection is too large for a shared report URL (limit 120 characters). Narrow the selection and retry.",
   "csvImport.preview": "{{valid}} valid, {{skipped}} duplicates skipped, {{failed}} errors",
   "csvImport.empty": "No rows parsed from the CSV file.",
+  "groups.deleteEmpty": "Delete group \"{{name}}\"? It will be archived and can be restored from Archive.",
+  "groups.deleteInUse": "Group \"{{name}}\" is referenced by {{total}} objects ({{detail}}). A group in use cannot be archived until those references are removed or reassigned.",
   "ui.Report": "Report",
   "ui.Import": "Import",
   "ui.Import CSV": "Import CSV",
