@@ -11,16 +11,10 @@ import {
   type VisitorBundleBindingResult,
 } from "../lib/visitor-binding";
 // 共享的三层唯一性 TTL/清理/seent 记录判据（GlobalUniqueShard 与 UniqueShard 同语义），见 ../lib/uniqueness.ts。
-import {
-  clampUniqueTtlMs,
-  MAX_UNIQUE_KEY_TTL_MS,
-  SEEN_CLEANUP_BATCH,
-  SEEN_CLEANUP_INTERVAL_MS,
-  validSeenRecord,
-  type SeenRecord,
-} from "../lib/uniqueness";
-
-const MAX_LRU = 50_000; // 内存 LRU 上限（超出淘汰最旧）
+import { clampUniqueTtlMs, MAX_UNIQUE_KEY_TTL_MS, SEEN_CLEANUP_BATCH, validSeenRecord } from "../lib/uniqueness";
+// 判重/清理核心（UniqueShard 与 GlobalUniqueShard 共享）：seen:* 读写走索引化 seen_keys 表（双读，缺失回退 KV），
+// 清理周期 60s → 4h、空表不调度 Alarm。见 src/durable/UniqueSqlCore.ts。
+import { UniqueSqlCore } from "./UniqueSqlCore";
 // Limit clicks: atomic per-flow reservations. Sliding windows store per-minute buckets (≤60 / ≤1440 entries,
 // independent of the cap size); all_time stores a single count.
 const FLOW_CAP_PREFIX = "flow_cap:v1:";
@@ -199,38 +193,13 @@ interface ShardState {
 
 export class UniqueShard extends DurableObject {
   private state: ShardState;
-  // Only opaque keys live in memory or new durable records.
-  private lru: Map<string, SeenRecord> = new Map();
-  // Same-key calls wait; unrelated visitor/bind keys run independently.
-  private keyQueues: Map<string, Promise<void>> = new Map();
+  // 判重/清理公共核心（LRU、per-key 队列、seen_keys 双读双写、alarm）。
+  private readonly core = new UniqueSqlCore(this.ctx.storage);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // 每实例只存一份 campaignId（用其命名分片时写入，作为持久化标记/扩展点）
     this.state = { campaignId: (ctx.id as unknown as { name?: string }).name || "" };
-  }
-
-  private touch(key: string, record: SeenRecord): void {
-    this.lru.delete(key);
-    this.lru.set(key, record);
-    if (this.lru.size > MAX_LRU) {
-      const oldest = this.lru.keys().next().value;
-      if (oldest !== undefined) this.lru.delete(oldest);
-    }
-  }
-
-  private lruHit(key: string, now: number): boolean {
-    const stored = this.lru.get(key);
-    if (stored === undefined) return false;
-    if (now >= stored.expiresAt) {
-      this.lru.delete(key);
-      return false;
-    }
-    // 固定窗口：命中仅提升淘汰序，不续期（与下方 storage 分支「从记录时间起算」一致，
-    // 也对齐 cookies_ttl 的 cookie 签发语义——滑动续期会让活跃访客永不判新）。
-    this.lru.delete(key);
-    this.lru.set(key, stored);
-    return true;
   }
 
   private async seenKey(tuple: string[]): Promise<string> {
@@ -244,13 +213,8 @@ export class UniqueShard extends DurableObject {
     return prefix + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  private async scheduleSeenCleanup(): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null)
-      await this.ctx.storage.setAlarm(Date.now() + SEEN_CLEANUP_INTERVAL_MS);
-  }
-
-  /** Bounded pages only; unrelated visitor affinity records are never scanned or deleted. */
-  async alarm(): Promise<void> {
+  /** 有界分页回收旧 KV seen:* 记录（有无 seen_keys 表都执行，防双写/迁移前记录泄漏）；返回是否仍有记录。 */
+  private async sweepKvSeen(): Promise<boolean> {
     const hasRecords = await this.ctx.storage.transaction(async (txn) => {
       const meta = (await txn.get<Record<string, string>>(SEEN_CLEANUP_META)) ?? {};
       const next: Record<string, string> = {};
@@ -270,7 +234,7 @@ export class UniqueShard extends DurableObject {
                 : 0;
           if (expiresAt <= Date.now()) {
             await txn.delete(key);
-            this.lru.delete(key);
+            this.core.lru.delete(key);
           } else remaining = true;
         }
         next[prefix] = page.size === CLEANUP_BATCH ? [...page.keys()][page.size - 1] : "";
@@ -281,22 +245,12 @@ export class UniqueShard extends DurableObject {
       else await txn.delete(SEEN_CLEANUP_META);
       return remaining;
     });
-    if (hasRecords) await this.ctx.storage.setAlarm(Date.now() + SEEN_CLEANUP_INTERVAL_MS);
+    return hasRecords;
   }
 
-  private async withKeyQueue<T>(key: string, operation: () => Promise<T>): Promise<T> {
-    const previous = this.keyQueues.get(key) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => (release = resolve));
-    this.keyQueues.set(key, current);
-
-    await previous;
-    try {
-      return await operation();
-    } finally {
-      release();
-      if (this.keyQueues.get(key) === current) this.keyQueues.delete(key);
-    }
+  /** 统一 alarm：seen_keys 过期回收 + KV 旧键有界回收，空表不调度。 */
+  async alarm(): Promise<void> {
+    await this.core.alarm({ sweepKv: () => this.sweepKvSeen() });
   }
 
   /**
@@ -329,26 +283,8 @@ export class UniqueShard extends DurableObject {
       ? [bind, ip, ua, opts?.landingId ?? "", ...(bind === "slo" ? [opts?.offerId ?? ""] : [])]
       : ["s", ip, ua];
     const storageKey = await this.seenKey(tuple);
-    return this.withKeyQueue(storageKey, async () => {
-      const now = Date.now();
-
-      if (this.lruHit(storageKey, now)) return { isUnique: false, dupe: bind ?? "ip_ua" };
-      const seen = await this.ctx.storage.get<unknown>(storageKey);
-      if (validSeenRecord(seen) && seen.expiresAt > now) {
-        await this.scheduleSeenCleanup();
-        this.touch(storageKey, seen);
-        return { isUnique: false, dupe: bind ?? "ip_ua" };
-      }
-      const legacy = seen === undefined ? await this.ctx.storage.get<unknown>(legacyKey) : undefined;
-      const reusable = typeof legacy === "number" && Number.isFinite(legacy) && legacy + ttlMs > now;
-      const firstSeen = reusable ? legacy : now;
-      const record = { firstSeen, expiresAt: firstSeen + ttlMs };
-      await this.scheduleSeenCleanup();
-      await this.ctx.storage.put(storageKey, record);
-      if (legacy !== undefined) await this.ctx.storage.delete(legacyKey);
-      this.touch(storageKey, record);
-      return { isUnique: !reusable, dupe: bind ?? "ip_ua" };
-    });
+    const result = await this.core.judgeSeen({ key: storageKey, ttlMs, legacyKey });
+    return { isUnique: result.isUnique, dupe: bind ?? "ip_ua" };
   }
 
   /** 回传/清洗扩展点：显式把某个 ip_ua 标记为已见（预留给 M4 关联，本轮无调用方）。 */
@@ -389,17 +325,9 @@ export class UniqueShard extends DurableObject {
     const judged = await Promise.all(
       candidates.map(async (flowId) => {
         const key = await this.flowSeenKey(flowId, ip, ua);
-        return this.withKeyQueue(key, async () => {
-          const now = Date.now();
-          if (this.lruHit(key, now)) return false;
-          const stored = await this.ctx.storage.get<unknown>(key);
-          if (validSeenRecord(stored) && stored.expiresAt > now) {
-            this.touch(key, stored);
-            return false;
-          }
-          // 只判定不写回：写回责任在 markFlowSeen（选中后），避免把未进入的 flow 记成已见。
-          return true;
-        });
+        const alive = await this.core.seenAlive(key);
+        // 只判定不写回：写回责任在 markFlowSeen（选中后），避免把未进入的 flow 记成已见。
+        return !alive;
       }),
     );
     const perFlow: Record<string, boolean> = {};
@@ -419,19 +347,7 @@ export class UniqueShard extends DurableObject {
     if (typeof flowId !== "string" || !flowId || flowId.length > 128) return;
     const ttlMs = clampUniqueTtlMs(opts?.ttlMs);
     const key = await this.flowSeenKey(flowId, ip, ua);
-    await this.withKeyQueue(key, async () => {
-      const now = Date.now();
-      if (this.lruHit(key, now)) return;
-      const stored = await this.ctx.storage.get<unknown>(key);
-      if (validSeenRecord(stored) && stored.expiresAt > now) {
-        this.touch(key, stored);
-        return;
-      }
-      const record = { firstSeen: now, expiresAt: now + ttlMs };
-      await this.scheduleSeenCleanup();
-      await this.ctx.storage.put(key, record);
-      this.touch(key, record);
-    });
+    await this.core.judgeSeen({ key, ttlMs });
   }
 
   private flowSeenKey(flowId: string, ip: string, ua: string): Promise<string> {
@@ -466,7 +382,7 @@ export class UniqueShard extends DurableObject {
     ) {
       throw new Error("Invalid flow cap request");
     }
-    return this.withKeyQueue(`${FLOW_CAP_PREFIX}${flowId}`, () =>
+    return this.core.withKeyQueue(`${FLOW_CAP_PREFIX}${flowId}`, () =>
       this.ctx.storage.transaction(async (txn) => {
         const minute = Math.floor(Date.now() / 60_000);
         const windows = [...new Set(caps.map((cap) => cap.window))];
@@ -532,7 +448,7 @@ export class UniqueShard extends DurableObject {
     ) {
       throw new Error("Invalid flow cap release request");
     }
-    return this.withKeyQueue(`${FLOW_CAP_PREFIX}${input.flowId}`, () =>
+    return this.core.withKeyQueue(`${FLOW_CAP_PREFIX}${input.flowId}`, () =>
       this.ctx.storage.transaction(async (txn) => {
         const receiptKey = `${FLOW_CAP_RES_PREFIX}${input.reservationId}`;
         const receipt = await txn.get<FlowCapReservation>(receiptKey);
@@ -578,7 +494,7 @@ export class UniqueShard extends DurableObject {
       throw new Error("Invalid visitor binding request");
     }
     // The shared count/cursor also belongs to this queue; uniqueness retains its independent per-key queues.
-    return this.withKeyQueue(BINDING_META, async () => {
+    return this.core.withKeyQueue(BINDING_META, async () => {
       const result = await this.ctx.storage.transaction(async (txn) => {
         const now = Date.now();
         const storageKey = `${BINDING_PREFIX}${input.visitorKey}`;
@@ -647,7 +563,7 @@ export class UniqueShard extends DurableObject {
       return proposed;
     // A Before capability already fixes its Offer; sl never binds Offers at CTA.
     if (input.stage === "cta" && (input.selectionStage === "before" || input.policy === "sl")) return proposed;
-    return this.withKeyQueue(BUNDLE_META, async () => {
+    return this.core.withKeyQueue(BUNDLE_META, async () => {
       const result = await this.ctx.storage.transaction(async (txn) => {
         const now = Date.now();
         const storageKey = `${BUNDLE_PREFIX}${input.visitorKey}:${encodeURIComponent(input.flowId)}`;

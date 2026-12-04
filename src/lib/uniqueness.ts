@@ -8,8 +8,14 @@
 // campaign.cookies_ttl（秒）仍可覆盖（clampUniqueTtlMs）。
 export const DEFAULT_UNIQUE_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_UNIQUE_KEY_TTL_MS = 31_536_000 * 1000; // 365d 上限
-export const SEEN_CLEANUP_INTERVAL_MS = 60_000;
+// #753 子系统 C：清理周期 60s → 4h。索引化 seen_keys（WHERE exp <= ? LIMIT N）使过期回收一次即可
+// 成批完成，不再需要高频逐键扫描；空表（无过期 + 无存活行时）不调度 Alarm（见 UniqueSqlCore.alarm）。
+export const SEEN_CLEANUP_INTERVAL_MS = 14_400_000;
 export const SEEN_CLEANUP_BATCH = 32;
+
+/** #753：seen:* 写入模式开关。dual=双写 seen_keys+KV（迁移过渡，读任一层都不丢判重）；sqlite=只写新表（收敛）。 */
+export type SeenWriteMode = "dual" | "sqlite";
+export const SEEN_WRITE_MODE: SeenWriteMode = "dual";
 
 export interface SeenRecord {
   firstSeen: number;
