@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
+import { chunkedInQuery, executeBatch, isUniqueError, prepareStmt, queryOne } from "../infra/db";
 import { invalidateConfigForEntity } from "./live-config-cache";
 import { isSupportedFlowBotUaPattern, parseFlowBotUaPatterns } from "./flow-bot-ua";
 import {
@@ -117,12 +118,13 @@ async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[
   const ids = rows.map((r) => String(r[column]));
   if (new Set(ids).size !== ids.length) return false;
   if (!ids.length) return true;
-  const result = await c.env.DB.prepare(
-    `SELECT id FROM ${table} WHERE archived_at IS NULL AND ${state} ${requireActive ? "= 'active'" : "<> 'archived'"} AND id IN (${ids.map(() => "?").join(",")})`,
-  )
-    .bind(...ids)
-    .all();
-  return result.results?.length === ids.length;
+  const found = await chunkedInQuery<{ id: unknown }>(
+    c.env.DB,
+    (ph) =>
+      `SELECT id FROM ${table} WHERE archived_at IS NULL AND ${state} ${requireActive ? "= 'active'" : "<> 'archived'"} AND id IN (${ph})`,
+    ids,
+  );
+  return found.length === ids.length;
 }
 
 /** The only writer for Flow parents and all three child collections. */
@@ -261,11 +263,11 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   let usesCampaignFallback = false;
   if (checkDelivery) {
     if (next.campaign_id) {
-      const campaign = await c.env.DB.prepare(
+      const campaign = await queryOne<{ default_offer_id: string | null }>(
+        c.env.DB,
         "SELECT default_offer_id FROM campaigns WHERE id=? AND archived_at IS NULL",
-      )
-        .bind(next.campaign_id)
-        .first<{ default_offer_id: string | null }>();
+        [next.campaign_id],
+      );
       fallbackOfferId = campaign?.default_offer_id ?? "";
     }
     const prepared = {
@@ -346,13 +348,13 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       // the same Campaign on both sides.
       const replacementCampaignId =
         campaignId === String(before?.campaign_id ?? "") ? (next.campaign_id ?? null) : campaignId;
-      const snapshot = await c.env.DB.prepare(
+      const snapshot = await queryOne<{ routing: string | null; generation: number | null }>(
+        c.env.DB,
         `SELECT
         (SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=? AND campaign_id=?) AS routing,
         (SELECT generation FROM flow_campaign_publications WHERE campaign_id=?) AS generation`,
-      )
-        .bind(id, campaignId, campaignId)
-        .first<{ routing: string | null; generation: number | null }>();
+        [id, campaignId, campaignId],
+      );
       const association = snapshot?.routing ? (JSON.parse(snapshot.routing) as Record<string, unknown>) : null;
       sourceGuards.push({
         sql: `(SELECT ${associationRoutingJson} FROM campaign_flows WHERE flow_id=flows.id AND campaign_id=?) IS ?
@@ -367,9 +369,11 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
           if (!equal(association[field], before![field])) effective[field] = association[field];
         if (
           Number(effective.is_default) !== 0 &&
-          (await c.env.DB.prepare("SELECT 1 FROM campaign_flows WHERE campaign_id=? AND flow_id<>? AND is_default=?")
-            .bind(campaignId, id, effective.is_default)
-            .first())
+          (await queryOne(
+            c.env.DB,
+            "SELECT 1 FROM campaign_flows WHERE campaign_id=? AND flow_id<>? AND is_default=?",
+            [campaignId, id, effective.is_default],
+          ))
         )
           effective.is_default = association.is_default;
         effective.state = next.state === "active" && effective.state === "active" ? "active" : "inactive";
@@ -419,9 +423,10 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   // The explicit INSERT remains protected by the primary key under concurrent creates.
   const candidate =
     !id && deliveryActive && deliveryCampaigns.length
-      ? await c.env.DB.prepare(
+      ? await queryOne<{ id: number }>(
+          c.env.DB,
           "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name='flows'),0),COALESCE((SELECT MAX(id) FROM flows),0))+1 AS id",
-        ).first<{ id: number }>()
+        )
       : null;
   const preparedId = id ?? (candidate ? String(candidate.id) : undefined);
   const q = id ? updateEntity(ENTITIES.flows, id, data) : insertEntity(ENTITIES.flows, preparedId, data);
@@ -459,9 +464,11 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   }
   if (deliveryActive) {
     for (const campaignId of deliveryCampaigns) {
-      const campaign = await c.env.DB.prepare("SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL")
-        .bind(campaignId)
-        .first<Record<string, unknown>>();
+      const campaign = await queryOne<Record<string, unknown>>(
+        c.env.DB,
+        "SELECT * FROM campaigns WHERE id=? AND archived_at IS NULL",
+        [campaignId],
+      );
       // An archived Campaign holds no live route; its stale association no longer needs a payload.
       if (!campaign) continue;
       let runtimeGuard: LandingPublicationGuard;
@@ -541,7 +548,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     ? [...q.params, before!.schema_revision, before!.runtime_revision, ...guardParams]
     : [...q.params, ...guardParams];
   const parentQuery = guardSharedCampaignRoutes({ sql: unguardedParentSql, params: parentParams }, sourceGuards);
-  const statements = [c.env.DB.prepare(parentQuery.sql).bind(...parentQuery.params)];
+  const statements = [prepareStmt(c.env.DB, parentQuery.sql, parentQuery.params)];
   if (id && before) {
     const propagation = flowRoutingAssociationQuery(
       id,
@@ -549,7 +556,7 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
       data,
       ROUTING_FIELDS.filter((field) => !equal(before[field], next[field])),
     );
-    if (propagation) statements.push(c.env.DB.prepare(propagation.sql).bind(...propagation.params));
+    if (propagation) statements.push(prepareStmt(c.env.DB, propagation.sql, propagation.params));
   }
   for (const collection of collections) {
     if (before && equal(before[collection.result] ?? [], children[collection.key])) continue;
@@ -560,31 +567,35 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
     const guardParams = id ? [id, revision] : [revision];
     if (id)
       statements.push(
-        c.env.DB.prepare(
+        prepareStmt(
+          c.env.DB,
           `DELETE FROM ${collection.table} WHERE flow_id = ? AND EXISTS (SELECT 1 FROM flows WHERE ${parent})`,
-        ).bind(id, ...guardParams),
+          [id, ...guardParams],
+        ),
       );
     for (const row of children[collection.key])
       statements.push(
-        c.env.DB.prepare(
+        prepareStmt(
+          c.env.DB,
           `INSERT INTO ${collection.table} (flow_id, ${collection.columns.join(", ")}) SELECT id, ${collection.columns.map(() => "?").join(", ")} FROM flows WHERE ${parent}`,
-        ).bind(...collection.columns.map((col) => row[col] ?? null), ...guardParams),
+          [...collection.columns.map((col) => row[col] ?? null), ...guardParams],
+        ),
       );
   }
   if (creation) statements.push(...flowCreationStatements(c.env.DB, creation, creationPayload!, revision));
   let results: D1Result<Row>[];
   try {
-    results = await c.env.DB.batch<Row>(statements);
+    results = await executeBatch<Row>(c.env.DB, statements);
   } catch (error) {
     if (creation) {
       // A competing transaction may have committed this request while ours was waiting.
       const receipt = await loadFlowCreationReceipt(c.env.DB, creation.requestId);
       if (receipt) return creationReplay(c, receipt, creationPayload!);
-      if (/unique constraint/i.test(String(error)))
+      if (isUniqueError(error))
         return creationNotCommitted(c, "Flow creation conflicted with another insert; refresh targets and retry");
     }
     if (/invalid independent pool target/.test(String(error))) return invalid(c, "pool target changed during save");
-    if (/unique constraint/i.test(String(error))) return invalid(c, "unique constraint violated", 409);
+    if (isUniqueError(error)) return invalid(c, "unique constraint violated", 409);
     throw error;
   }
   if (!id && Number(results[0].meta.changes) === 0) {
@@ -598,11 +609,11 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         `A Campaign using this Flow had its routing change; reload the Campaign, configure a fallback Offer or deactivate it first`,
         409,
       );
-    const live = await c.env.DB.prepare(
+    const live = await queryOne<{ id: number; schema_revision: string; runtime_revision: string }>(
+      c.env.DB,
       "SELECT id, schema_revision, runtime_revision FROM flows WHERE id = ? AND archived_at IS NULL",
-    )
-      .bind(id)
-      .first<{ id: number; schema_revision: string; runtime_revision: string }>();
+      [id],
+    );
     if (live && live.schema_revision === before!.schema_revision && live.runtime_revision === before!.runtime_revision)
       return invalid(
         c,
