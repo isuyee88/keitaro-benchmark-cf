@@ -789,7 +789,6 @@ export async function executeClick(
     const tlsLite = await tlsLiteV1(requestContext);
     if (tlsLite) requestContext.tls_lite = tlsLite;
   }
-  const [mobileCarrier, visitorCode] = await Promise.all([mobileCarrierTask, visitorCodeTask]);
   const availableText = (key: string) => {
     const v = normalizedInput.values[key];
     return v?.state === "available" ? v.value : "";
@@ -799,7 +798,6 @@ export async function executeClick(
       ? requestContext.deviceModel
       : availableText("device_model");
   if (resolvedDeviceModel && !requestContext.deviceModel) requestContext.deviceModel = resolvedDeviceModel;
-  if (mobileCarrier) requestContext.mobileOperator = mobileCarrier;
 
   const osVersionVal = availableText("os_version");
   const browserVersionVal = availableText("browser_version");
@@ -837,7 +835,6 @@ export async function executeClick(
       ...(adCampaignIdVal ? { adCampaignId: adCampaignIdVal } : {}),
       ...(creativeIdVal ? { creativeId: creativeIdVal } : {}),
       ...(currencyVal ? { currency: currencyVal } : {}),
-      ...(visitorCode ? { visitorCode } : {}),
       // Worker version (CF_VERSION_METADATA) to compare latency and bot rates per release.
       ...(env.CF_VERSION_METADATA?.id ? { workerVersion: env.CF_VERSION_METADATA.id } : {}),
     },
@@ -1057,6 +1054,13 @@ export async function executeClick(
     }
   }
   mark("post-uniqueness");
+  // 解析移动运营商与访客码：这两个是 async KV/SHA 读取，值不影响与本请求的判定（uniqueness/flow/容量）。
+  // #fix #765：必须在此之后（unique task 已消费）再 await，避免给预先启动的 parallelUniqueTask 的
+  // 拒绝值空出一个 Vitest 未处理拒绝窗口（visitor-binding `storage unavailable` 单测复现）。
+  const [mobileCarrier, visitorCode] = await Promise.all([mobileCarrierTask, visitorCodeTask]);
+  if (mobileCarrier && !requestContext.mobileOperator) requestContext.mobileOperator = mobileCarrier;
+  if (visitorCode && !(collection.context as Record<string, unknown>).visitorCode)
+    (collection.context as Record<string, unknown>).visitorCode = visitorCode;
   let identityPromise: ReturnType<typeof visitorIdentity> | undefined;
   const identity = () =>
     (identityPromise ??= visitorIdentity(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS));
