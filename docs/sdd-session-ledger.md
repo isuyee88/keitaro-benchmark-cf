@@ -197,3 +197,17 @@ Batch 1-7 全部模块 PR 已并入 main：#754(单测修复)/#755(W-A cache)/#7
 - 开放 issue：**33**。
 - **下一站**：`livecfg-cache-store` + `edge-cache` 接入（同属低风险）；`live-config-cache` 的 L0/singleflight 收敛**单独立项、单轮执行**，
   必须有 302 分布 + `cfg-src`/`cap-src` 命中率回归作前提，不与功能改动混批。
+
+## 2026-12-04 Round 19 —— 一条命令自动化 + Webhook 可行性评估
+- **PR #790 MERGED**：`module-deliver.mjs autopilot` —— 一条命令跑完「基线 → 四项本地校验 → 提交 → 推送 → 开 PR → 等 CI →（可选）合并 → 落 JSONL 收据」。
+  - **dogfooding 验证**：本 PR 自身即由 autopilot 交付；收据 `{"steps":{"baseline":"ok","verify":"ok","pr":"ok","ci":"ok"},"pr":790,"ciBlockingFail":0,"nonBlockingFail":0,"outcome":"pr-ready"}`。
+  - **默认不合并**：合并会触发 `deploy.yml` 自动上线（不可逆），必须显式 `--merge`。
+- **dogfooding 当场抓出 3 个真 bug（此前潜伏）**：
+  1. `pr()` 用 `allowFail:true` **吞掉 commit 失败** → 变更停留 staged 却继续开 PR；
+  2. `autopilot` 传 `--branch` 却**从不切分支** → 会在 main 上直接提交；
+  3. `run()` 在 Windows 用 `shell:true` → **含空格的标题被拆成多个 pathspec**（`git commit -m "含 空格"` 报 `pathspec ... did not match`）。
+     已改 `shell:false`，并把 `verify()` 从 `npx` 改为 **`node <工具 JS 入口>`**（tsc/eslint/prettier 均为纯 JS，跨 Windows/WSL/Linux 行为一致，彻底免 shell 与 .cmd 问题）。
+- **WSL 环境已核实**：Ubuntu-24.04 可用；`~/work/track` 为**原生 Linux 克隆**（自有 .git、node v24.9.0、node_modules 齐备），符合 AGENTS.md「Linux 兼容命令优先在 WSL 跑」且不违反「禁止在 WSL 内对 Windows 盘 worktree 执行 git」。
+- **Webhook 可行性结论（重要）**：本机仅 `127.0.0.1:6978`（DSH GUI 回环）+ `7897`（代理），**无公网 ingress** → **GitHub webhook 现在打不进本机**。
+  - 现已用「**拉模式**」替代：JSONL 收据 + `gh pr checks` 轮询，零基础设施。
+  - 如需真实时推送，需二选一：① `cloudflared` tunnel 暴露本机 receiver；② 部署一个 Cloudflare Worker 作中转队列，agent 轮询队列。
