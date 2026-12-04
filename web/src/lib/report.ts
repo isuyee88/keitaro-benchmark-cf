@@ -785,3 +785,52 @@ export async function fetchLandingProgression(
   const decoded = decodeLandingProgression(data);
   return new Map(decoded.rows.map((row) => [row.landingId, row]));
 }
+
+export interface SavedReportPreset {
+  id: string;
+  name: string;
+  dims: string[];
+  filters: Record<string, string>;
+  range: string | null;
+  since: string | null;
+  until: string | null;
+  timeBasis: "click" | "conversion";
+  columns?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveReportPresetInput {
+  name: string;
+  dims: string[];
+  filters: Record<string, string>;
+  range: string | null;
+  since: string | null;
+  until: string | null;
+  timeBasis: "click" | "conversion";
+  columns?: string[];
+}
+
+export async function fetchSavedReports(): Promise<SavedReportPreset[]> {
+  const data = await apiFetch<{ ok: boolean; reports?: SavedReportPreset[] }>("/api/report/saved", {
+    cache: "no-store",
+  });
+  return Array.isArray(data.reports) ? data.reports : [];
+}
+
+export async function saveReportPreset(input: SaveReportPresetInput): Promise<SavedReportPreset[]> {
+  const data = await apiFetch<{ ok: boolean; reports?: SavedReportPreset[] }>("/api/report/saved", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return Array.isArray(data.reports) ? data.reports : [];
+}
+
+export async function deleteReportPreset(id: string): Promise<SavedReportPreset[]> {
+  const data = await apiFetch<{ ok: boolean; reports?: SavedReportPreset[] }>(
+    `/api/report/saved/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+  return Array.isArray(data.reports) ? data.reports : [];
+}
