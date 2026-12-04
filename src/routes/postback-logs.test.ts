@@ -5,6 +5,7 @@ import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { writeConversion } from "../lib/conversions";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
+import { resetS2SSummaryCache } from "../lib/postback-log";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
 let auth: { authorization: string };
@@ -13,6 +14,7 @@ beforeAll(async () => {
   auth = { authorization: `Bearer ${(await signJwt("admin", SECRET)).token}` };
 });
 beforeEach(async () => {
+  resetS2SSummaryCache();
   db = await createTestD1();
 });
 afterEach(() => {
@@ -281,5 +283,40 @@ describe("S2S read APIs (#272)", () => {
       ["succeeded", null, null],
       ["failed", "http_error", "Destination responded with a non-2xx status"],
     ]);
+  });
+
+  it("reuses bounded summary cache on cursor pagination and refreshes on un-cursored query (#628)", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await db
+        .prepare(
+          `INSERT INTO admin_logs (category, action, entity_type, entity_id, method, url, status, created_at)
+           VALUES ('postback', 'outbound_fetch', 'campaign_id', '628', 'GET', 'https://partner.example/cb', 200, '2026-11-10T00:00:00.000Z')`,
+        )
+        .run();
+    }
+    const prepSpy = vi.spyOn(db, "prepare");
+    const countGroupBy = () =>
+      prepSpy.mock.calls.filter(([sql]) => typeof sql === "string" && sql.includes("GROUP BY display_state")).length;
+
+    const p1 = (await (await get("?entity_id=628&limit=2")).json()) as any;
+    expect(p1.rows).toHaveLength(2);
+    expect(p1.summary.total).toBe(3);
+    expect(countGroupBy()).toBe(1);
+
+    const p2 = (await (await get(`?entity_id=628&limit=2&before_id=${p1.nextCursor}`)).json()) as any;
+    expect(p2.rows).toHaveLength(1);
+    expect(p2.summary.total).toBe(3);
+    expect(countGroupBy()).toBe(1); // 翻页复用 summary，0 次额外 GROUP BY
+
+    await db
+      .prepare(
+        `INSERT INTO admin_logs (category, action, entity_type, entity_id, method, url, status, created_at)
+         VALUES ('postback', 'outbound_fetch', 'campaign_id', '628', 'GET', 'https://partner.example/cb', 500, '2026-11-10T00:00:00.000Z')`,
+      )
+      .run();
+    const refreshed = (await (await get("?entity_id=628&limit=2")).json()) as any;
+    expect(refreshed.summary.total).toBe(4);
+    expect(refreshed.summary.failed).toBe(1);
+    expect(countGroupBy()).toBe(2); // 无游标刷新重新计算准确总数
   });
 });

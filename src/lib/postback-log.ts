@@ -1,4 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { executeBatch, prepareStmt, queryAll } from "../infra/db";
+import { TieredCache } from "../infra/cache";
 import {
   ATTEMPT_STATES,
   ENTITY_TYPES,
@@ -9,6 +11,28 @@ import {
 } from "../../shared/postback-log";
 import { redactOutboundPostbackUrl } from "./outbound-url";
 import { s2sAttemptReason, s2sQueueReason, type S2SReasonError } from "./log-reasons";
+
+// #628：S2S 日志翻页时复用有界（30s / 128 条）summary 缓存，仅在无游标（首屏/显式刷新）或缓存未命中时重算 GROUP BY。
+const SUMMARY_CACHE_TTL_MS = 30_000;
+const summaryCache = new TieredCache<string, Record<string, number>>({
+  ttlMs: SUMMARY_CACHE_TTL_MS,
+  maxEntries: 128,
+});
+
+export function resetS2SSummaryCache(): void {
+  summaryCache.invalidateAll();
+}
+
+function summaryCacheKey(view: S2SView, filters: LogFilters): string {
+  return JSON.stringify([
+    view,
+    filters.since ?? null,
+    filters.until ?? null,
+    filters.entityType ?? null,
+    filters.entityId ?? null,
+    filters.state ?? null,
+  ]);
+}
 
 const KEYS = ["limit", "before_id", "since", "until", "entity_type", "entity_id", "state"];
 export interface LogFilters {
@@ -136,26 +160,89 @@ export async function readPostbackLogs(db: D1Database, view: S2SView, filters: L
   const args = active.map(([, value]) => value);
   const cursor = filters.beforeId === undefined ? "" : " AND id < ?";
   const pageArgs = filters.beforeId === undefined ? args : [...args, filters.beforeId];
-  const [page, counts] = await db.batch<StoredRow | { display_state: string; count: number }>([
-    db
-      .prepare(`SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`)
-      .bind(...pageArgs, filters.limit + 1),
-    db
-      .prepare(`SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`)
-      .bind(...args),
-  ]);
-  const records = page.results as StoredRow[];
-  const emptySummary: Record<string, number> = Object.fromEntries(
-    ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((key) => [key, 0]),
-  );
-  const summary = (counts.results as { display_state: string; count: number }[]).reduce(
-    (result, row) => ({
-      ...result,
-      [row.display_state]: Number(row.count),
-      total: result.total + Number(row.count),
+  const key = summaryCacheKey(view, filters);
+  if (filters.beforeId === undefined) {
+    // 无游标（首屏/显式刷新）：同批执行分页与 GROUP BY 汇总并刷新有界缓存。
+    summaryCache.invalidate(key);
+    const [page, counts] = await executeBatch<StoredRow | { display_state: string; count: number }>(db, [
+      prepareStmt(db, `SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`, [
+        ...pageArgs,
+        filters.limit + 1,
+      ]),
+      prepareStmt(
+        db,
+        `SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`,
+        args,
+      ),
+    ]);
+    const records = page.results as StoredRow[];
+    const emptySummary: Record<string, number> = Object.fromEntries(
+      ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((k) => [k, 0]),
+    );
+    const summary = (counts.results as { display_state: string; count: number }[]).reduce(
+      (result, row) => ({
+        ...result,
+        [row.display_state]: Number(row.count),
+        total: result.total + Number(row.count),
+      }),
+      emptySummary,
+    );
+    summaryCache.set(key, summary);
+    const rows = records.slice(0, filters.limit).map((row): S2SLogRow => {
+      const error = safeError(row.error, row.status);
+      const reason =
+        view === "queue" ? s2sQueueReason(row.error, row.display_state) : s2sAttemptReason(error, row.display_state);
+      return {
+        id: row.id,
+        createdAt: row.created_at,
+        entityType: row.entity_type,
+        entityId: row.entity_id,
+        method: row.method,
+        destination: redactOutboundPostbackUrl(row.url),
+        status: row.status,
+        error,
+        state: row.display_state,
+        reason: reason?.text ?? null,
+        ...(view === "queue"
+          ? {
+              attempts: row.attempts ?? 0,
+              queueState: null,
+              conversionId: row.conversion_id,
+              availableAt: row.available_at,
+              deliveredAt: row.delivered_at,
+              updatedAt: row.updated_at,
+            }
+          : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
+      };
+    });
+    return { ok: true, rows, summary, nextCursor: records.length > filters.limit ? rows.at(-1)!.id : null };
+  }
+
+  // 有游标翻页：优先复用有界 summaryCache（命中时省去 GROUP BY），未命中/过期时独立回源。
+  const [records, summary] = await Promise.all([
+    queryAll<StoredRow>(db, `SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`, [
+      ...pageArgs,
+      filters.limit + 1,
+    ]),
+    summaryCache.get(key, async () => {
+      const rows = await queryAll<{ display_state: string; count: number }>(
+        db,
+        `SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`,
+        args,
+      );
+      const emptySummary: Record<string, number> = Object.fromEntries(
+        ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((k) => [k, 0]),
+      );
+      return rows.reduce(
+        (result, row) => ({
+          ...result,
+          [row.display_state]: Number(row.count),
+          total: result.total + Number(row.count),
+        }),
+        emptySummary,
+      );
     }),
-    emptySummary,
-  );
+  ]);
   const rows = records.slice(0, filters.limit).map((row): S2SLogRow => {
     // #298：reason 由本行真实字段（display_state + 分类后错误代码）映射，不臆造。
     const error = safeError(row.error, row.status);
