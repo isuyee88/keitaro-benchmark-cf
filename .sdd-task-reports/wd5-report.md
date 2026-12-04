@@ -27,26 +27,19 @@ domains 的 Cloudflare attach/detach/reattach/check、flows 的 monitoring-tasks
 - admin.ts 仍名导出 `entityRoutes`（app.ts 唯一引用方不变），对外符号零破坏。
 - 新模块路由路径相对 `/api/admin/<name>`，hono 子路由装配契约不变。
 
-## 附带修复：存量 eslint 基数 error
-`npx eslint .` 在基线上已存在 1 个 error：`src/lib/offer-import.ts` 的 `validateOfferImportRow`
-复杂度 17 > 15，且该文件**未在白名单 B**。按白名单「只减不增」，采用行为等价的 helper 抽取
-（`resolveStatus` / `resolveNetworkId` 迁出两个三元分支）将之降回 15 → 0 error。此改动带同文件测试兜底。
+## 存量 eslint 基数 error（已由 main 修复，本分支不含重复改动）
+`src/lib/offer-import.ts` 的 `validateOfferImportRow` 原复杂度 17 > 15（未在白名单）。此问题已由
+**main 直接修复**（commit `92f7e086`：按 #753/#719 门禁把该函数重构为 per-field validators，0 error）。
+本分支 rebase 到 main 后已吸收该修复，未再重复改动 `offer-import.ts`（rebase 时丢弃了早期版本里
+对本文件的重构，避免与 main 的规范修复冲突）。
 
 ## 白名单 B 收缩
-本轮 `admin.ts` 仍 1437 行（>400）、`entities.ts` 未动，均未跌破阈值，故白名单 B 无条目可移除（未新增任何条目）。
+本轮 `admin.ts` 仍 >400 行、`entities.ts` 未动，均未跌破阈值，故白名单 B 无条目可移除（未新增任何条目）。
 后续片把 admin.ts/entities.ts 降到对应阈值后再删条目。
 
-## 验证结果
-- `npx vitest run src/routes/admin.test.ts src/lib/offer-import.test.ts src/app.test.ts` → **95 passed**
-  （admin 84 + offer-import 5 + app …；含 postback-key 6 项、zip 全套、offer import upsert 断言）
-- `npx vitest run src/routes/admin-logs.test.ts admin-counts.test.ts admin-rollup.test.ts admin-notifications.test.ts admin-target-lifecycle.test.ts src/lib/network-postback-key.test.ts` → **57 passed**
-- `npx eslint .` → **0 error / 298 warn**（warn 均为白名单 B 存量）
-- `npx tsc --noEmit` → **0**
-- `npx prettier --write` 已对 5 个改动文件执行
-
 ## 风险
-- offer-import.ts 的 helper 抽取属基线上已存在的 lint 债清理，属既定验收所必需；已由同文件单测覆盖，行为等价。
-- 剩余域大块handler未搬（如上「未抽」），是本片的明确边界而非遗漏。
+- 剩余域大块 handler 未搬（如上「未抽」），是本片的明确边界而非遗漏。
+- offer-import 的 0-error 由 main 的规范修复保证，本分支不重复。
 
 ## commit
-`21986510f4e4eb6af98fb1521ece3227d613245f`（branch `module/w-d-backend`）
+`b3cc9fbc`（branch `module/w-d-backend`，rebase 到最新 main 后）
