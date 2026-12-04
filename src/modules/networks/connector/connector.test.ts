@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { num, parseCsv, pick, toObjects } from "./csv";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
-import { dedupeConversions, planOfferSync } from "./plan";
+import { dedupeConversions, planOfferSync, reconcileConversions } from "./plan";
 import type { FetchContext } from "./types";
 
 const ctx = (body: string, maxRows = 100): FetchContext => ({
@@ -162,5 +162,82 @@ describe("connector/plan", () => {
     expect(res.unique).toHaveLength(1);
     expect(res.duplicates).toBe(1);
     expect(res.invalid).toBe(1);
+  });
+});
+
+describe("connector/reconcile (#783 P2)", () => {
+  const net = (id: string, revenue?: number) => ({ conversionId: id, clickId: `c-${id}`, status: "sale", revenue });
+
+  it("classifies matched / 漏回传 / 多算 / 金额不一致", () => {
+    const r = reconcileConversions(
+      [net("both", 10), net("only-net", 5), net("diff", 10), net("diff2", 10)],
+      [
+        { conversionId: "both", revenue: 10 },
+        { conversionId: "only-tracker", revenue: 7 },
+        { conversionId: "diff", revenue: 8 },
+        { conversionId: "diff2", revenue: 10.004 },
+      ],
+    );
+    expect(r.matched).toBe(3); // both, diff, diff2
+    expect(r.missingInTracker.count).toBe(1); // only-net
+    expect(r.missingInTracker.samples[0].conversionId).toBe("only-net");
+    expect(r.missingAtNetwork.count).toBe(1); // only-tracker
+    // diff: 10 vs 8 → 2 元差异；diff2: 10 vs 10.004 四舍五入后相等 → 不算不一致
+    expect(r.amountMismatch.count).toBe(1);
+    expect(r.amountMismatch.samples[0]).toEqual({
+      conversionId: "diff",
+      networkRevenue: 10,
+      trackerRevenue: 8,
+      delta: 2,
+    });
+  });
+
+  it("computes revenue totals and signed delta (network - tracker)", () => {
+    const r = reconcileConversions([net("a", 10), net("b", 5)], [{ conversionId: "a", revenue: 10 }]);
+    expect(r.networkRevenueTotal).toBe(15);
+    expect(r.trackerRevenueTotal).toBe(10);
+    expect(r.revenueDelta).toBe(5); // 联盟多报 5
+  });
+
+  it("caps samples but keeps true counts", () => {
+    const rows = Array.from({ length: 50 }, (_, i) => net(`n${i}`, 1));
+    const r = reconcileConversions(rows, [], 5);
+    expect(r.missingInTracker.count).toBe(50);
+    expect(r.missingInTracker.samples).toHaveLength(5);
+  });
+
+  it("does not double count duplicate conversionIds on either side", () => {
+    const r = reconcileConversions(
+      [net("dup", 10), net("dup", 999)],
+      [
+        { conversionId: "dup", revenue: 10 },
+        { conversionId: "dup", revenue: 777 },
+      ],
+    );
+    expect(r.networkCount).toBe(1);
+    expect(r.trackerCount).toBe(1);
+    expect(r.networkRevenueTotal).toBe(10);
+    expect(r.trackerRevenueTotal).toBe(10);
+    expect(r.revenueDelta).toBe(0);
+  });
+
+  it("treats missing tracker revenue as 0 (DB column is NOT NULL DEFAULT 0)", () => {
+    const r = reconcileConversions([net("x", 3)], [{ conversionId: "x" }]);
+    expect(r.amountMismatch.count).toBe(1);
+    expect(r.amountMismatch.samples[0].trackerRevenue).toBe(0);
+  });
+
+  it("empty network side means every tracker row is 多算", () => {
+    const r = reconcileConversions(
+      [],
+      [
+        { conversionId: "t1", revenue: 4 },
+        { conversionId: "t2", revenue: 6 },
+      ],
+    );
+    expect(r.matched).toBe(0);
+    expect(r.missingAtNetwork.count).toBe(2);
+    expect(r.missingInTracker.count).toBe(0);
+    expect(r.revenueDelta).toBe(-10);
   });
 });
