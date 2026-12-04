@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import MonitoringTaskFields from "./MonitoringTaskFields";
+import TcDataTable from "./TcDataTable";
 import { EMPTY_TASK_FORM, taskToForm, type MonitoringTaskForm as TaskForm } from "../lib/monitoring-task-form";
 import type { FlowMonitoringTasks, MonitoringTask } from "../lib/flow-monitoring";
 import { monitoringActionLabel, monitoringConditionLabel } from "../../../shared/flow-display-labels";
@@ -330,43 +331,48 @@ export default function FlowMonitoringPanel({
         ) : events.length === 0 ? (
           <p className="text-sm text-[var(--tc-muted)]">No monitoring runs yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr>
-                  <th className="p-2">Time (UTC)</th>
-                  <th className="p-2">Task / source</th>
-                  <th className="p-2">Condition</th>
-                  <th className="p-2">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event) => (
-                  <tr
-                    key={event.id}
-                    data-testid={`monitoring-event-${event.id}`}
-                    className="border-t border-[var(--tc-border)]"
-                  >
-                    <td className="p-2 align-top">
-                      {formatTime(event.started_at)}
-                      {!event.completed_at && <div>In progress</div>}
-                    </td>
-                    <td className="p-2 align-top">
-                      #{event.task_id} · {event.source}
-                    </td>
-                    <td className="p-2 align-top">
-                      {event.condition_outcome}
-                      {event.cause && <div>{event.cause}</div>}
-                    </td>
-                    <td className="p-2 align-top">
-                      {event.action_state}
-                      {event.action_reason && <div>{event.action_reason}</div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TcDataTable
+            rows={events}
+            getKey={(event) => event.id}
+            emptyText="No monitoring runs yet."
+            columns={[
+              {
+                accessor: "started_at",
+                title: "Time (UTC)",
+                render: (event) => (
+                  <>
+                    {formatTime(event.started_at)}
+                    {!event.completed_at && <div>In progress</div>}
+                  </>
+                ),
+              },
+              {
+                accessor: "task_id",
+                title: "Task / source",
+                render: (event) => `#${event.task_id} · ${event.source}`,
+              },
+              {
+                accessor: "condition_outcome",
+                title: "Condition",
+                render: (event) => (
+                  <>
+                    {event.condition_outcome}
+                    {event.cause && <div>{event.cause}</div>}
+                  </>
+                ),
+              },
+              {
+                accessor: "action_state",
+                title: "Action",
+                render: (event) => (
+                  <>
+                    {event.action_state}
+                    {event.action_reason && <div>{event.action_reason}</div>}
+                  </>
+                ),
+              },
+            ]}
+          />
         )}
         <div className="flex items-center justify-between gap-2 text-xs">
           <button

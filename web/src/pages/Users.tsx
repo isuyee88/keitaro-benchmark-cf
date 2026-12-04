@@ -344,37 +344,37 @@ function EditorModal({
 
         <fieldset className="mb-4">
           <legend className="text-xs text-[var(--tc-muted)]">Access (per-object permissions)</legend>
-          <div className="mt-2 overflow-auto rounded-md border border-[var(--tc-border)]">
-            <table className="tc-table">
-              <thead>
-                <tr>
-                  <th>Object</th>
-                  <th className="w-16 text-center">Read</th>
-                  <th className="w-16 text-center">Write</th>
-                </tr>
-              </thead>
-              <tbody>
-                {AUTH_OBJECTS.map((object) => {
-                  const actions = new Set(permissions[object] ?? []);
-                  return (
-                    <tr key={object}>
-                      <td className="text-sm">{label(object)}</td>
-                      {ACTION_KEYS.map((action) => (
-                        <td key={action} className="text-center">
-                          <input
-                            type="checkbox"
-                            aria-label={`${object} ${action}`}
-                            disabled={role === "administrator"}
-                            checked={role === "administrator" ? true : actions.has(action)}
-                            onChange={() => toggle(object, action)}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="mt-2">
+            <TcDataTable
+              rows={[...AUTH_OBJECTS]}
+              getKey={(object) => object}
+              emptyText="No permission objects"
+              columns={[
+                {
+                  accessor: "object",
+                  title: "Object",
+                  render: (object) => <span className="text-sm">{label(object)}</span>,
+                },
+                ...ACTION_KEYS.map((action) => ({
+                  accessor: action,
+                  title: action === "read" ? "Read" : "Write",
+                  width: 64,
+                  textAlign: "center" as const,
+                  render: (object: (typeof AUTH_OBJECTS)[number]) => {
+                    const actions = new Set(permissions[object] ?? []);
+                    return (
+                      <input
+                        type="checkbox"
+                        aria-label={`${object} ${action}`}
+                        disabled={role === "administrator"}
+                        checked={role === "administrator" ? true : actions.has(action)}
+                        onChange={() => toggle(object, action)}
+                      />
+                    );
+                  },
+                })),
+              ]}
+            />
           </div>
           {role === "administrator" && (
             <p className="mt-1 text-xs text-[var(--tc-muted)]">Administrator has full read/write on all objects.</p>
