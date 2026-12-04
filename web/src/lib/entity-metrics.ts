@@ -87,9 +87,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return sum("clicks") > 0 ? fmtPct(sum("conversions") / sum("clicks")) : "—";
     case "roi":
       return sum("cost") > 0 ? fmtPct(sum("profit") / sum("cost")) : "—";
-    case "botShare":
+    case "botShare": {
       const bClicks = sum("clicks");
       return bClicks > 0 ? fmtPct(sum("bots") / bClicks) : "—";
+    }
     case "epc":
       return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
     case "cpc":
