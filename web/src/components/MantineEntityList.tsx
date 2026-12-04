@@ -75,7 +75,15 @@ import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLoca
 import { fromRowPage, parseCampaignListState, writeCampaignListState } from "../lib/campaign-list-state";
 // #539：分页控件共享页数学（服务器 offset 预算 / 跳页解析）。
 import { maxOffsetPage, parseJumpPage, totalPages } from "../lib/pagination";
-import { RANGES, fetchDimensionReport, fetchNetworkReport, presetRange, type Dim, type ReportRow } from "../lib/report";
+import {
+  RANGES,
+  fetchDimensionReport,
+  fetchNetworkReport,
+  fetchLandingProgression,
+  presetRange,
+  type Dim,
+  type ReportRow,
+} from "../lib/report";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"] as const;
@@ -614,11 +622,33 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     staleTime: 30_000,
     retry: false,
   });
+  // #465：Landings 额外读 progression AE 的落地页 LP 指标（LP clicks / LP CTR），并入 stats 供列渲染。
+  // 读取非阻塞：progression 不可用/超时降级为空表，不阻塞列表主指标。
+  const landingLpQ = useQuery({
+    queryKey: ["entity-landing-lp", since, until],
+    queryFn: () => (name === "landings" ? fetchLandingProgression(since, until) : new Map<string, never>()),
+    enabled: name === "landings" && hasMetrics,
+    staleTime: 30_000,
+    retry: false,
+  });
   const stats = useMemo(() => {
     const map = new Map<string, ReportRow>();
     for (const row of statsQ.data ?? []) map.set(row.name, row);
+    // #465：只增强已在列表中的 landing 的 LP 指标；不凭空造行（phantom 行会污染列表渲染）。
+    if (name === "landings" && landingLpQ.data) {
+      for (const [landingId, lp] of landingLpQ.data) {
+        const existing = map.get(landingId);
+        if (!existing) continue;
+        map.set(landingId, {
+          ...existing,
+          lpViews: lp.lpViews,
+          lpClicks: lp.lpClicks,
+          lpCtr: lp.lpCtr ?? undefined,
+        });
+      }
+    }
     return map;
-  }, [statsQ.data]);
+  }, [statsQ.data, landingLpQ.data, name]);
 
   const totals = useMemo(
     // #540：With clicks 时 Σ 只统计窗口内 clicks > 0 的匹配对象（与服务端列表谓词同源 AE 数据）。
@@ -1385,6 +1415,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     leads: 82,
     rejected: 92,
     cpc: 82,
+    lpViews: 96,
+    lpClicks: 96,
+    lpCtr: 92,
   };
 
   const columnWidth = (key: string) => widths[key] ?? baseWidthByKey[key] ?? 110;

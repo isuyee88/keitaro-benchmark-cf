@@ -13,6 +13,7 @@ import { requireAdmin } from "../lib/auth";
 import { flowVisibleForCampaignExprSql } from "../lib/flow-visibility";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
+import { readProgressionLandingMetrics } from "../lib/progression-landing-metrics";
 import { readCapturedProgressionSummary } from "../lib/progression-capture-report";
 import type { Env } from "../types";
 
@@ -103,6 +104,44 @@ WHERE f.id = ? AND f.archived_at IS NULL AND c.archived_at IS NULL
   if (summary.capture.state === "unavailable")
     return c.json({ ok: false, code: summary.metrics.lpViews.reason, summary }, 503);
   return c.json({ ok: true, summary });
+});
+
+// #465：落地页维度 LP 指标（LP clicks / LP CTR），按 landingId 跨 flow/campaign 聚合。
+// GET /api/report/progression/landings?since_iso=..&until_iso=..[&campaign_id=..]
+// 仅读 PROGRESSION AE；reads are bounded (limit literal), no new counter/write.
+reportProgression.get("/landings", async (c) => {
+  const params = new URL(c.req.url).searchParams;
+  const allowed = ["since_iso", "until_iso", "campaign_id"];
+  if (
+    [...params.keys()].some((key) => !allowed.includes(key)) ||
+    allowed.filter((k) => params.get(k) !== null).length === 0
+  )
+    return c.json({ ok: false, code: "invalid_query" }, 400);
+  const rawSince = params.get("since_iso");
+  if (!/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(rawSince ?? "") || !Number.isFinite(Date.parse(rawSince ?? "")))
+    return c.json({ ok: false, code: "invalid_query" }, 400);
+  const rawUntil = params.get("until_iso");
+  const untilISO = rawUntil === null ? undefined : /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(rawUntil) ? rawUntil : null;
+  if (untilISO === null) return c.json({ ok: false, code: "invalid_query" }, 400);
+  if (untilISO !== undefined && Date.parse(untilISO) <= Date.parse(rawSince!))
+    return c.json({ ok: false, code: "invalid_query" }, 400);
+  const campaignId = params.get("campaign_id");
+  if (campaignId !== null && !/^[1-9][0-9]{0,19}$/.test(campaignId))
+    return c.json({ ok: false, code: "invalid_query" }, 400);
+  const role = progressionDataset(c.env.ENVIRONMENT);
+  if (role === null) return c.json({ ok: false, code: "environment_unknown" }, 503);
+  if (typeof c.env.ANALYTICS_SQL?.query !== "function") return c.json({ ok: false, code: "binding_missing" }, 503);
+  const limit = await limited(c.env, "report-progression-landings");
+  if (limit !== "allowed") {
+    if (limit === "rate_limited") c.header("Retry-After", "60");
+    return c.json({ ok: false, code: limit }, limit === "rate_limited" ? 429 : 503);
+  }
+  const result = await readProgressionLandingMetrics(c.env.ANALYTICS_SQL, role, rawSince!, {
+    ...(untilISO === undefined ? {} : { untilISO }),
+    ...(campaignId === null ? {} : { campaignId }),
+  });
+  if (result.queryState !== "ready") return c.json({ ok: false, code: result.reason }, 503);
+  return c.json({ ok: true, since: rawSince, rows: result.rows });
 });
 
 const ACCEPTED_PROBE = "def17dce-eff5-46c9-86d2-1fd9f50da6e9";

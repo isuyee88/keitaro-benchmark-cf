@@ -365,3 +365,90 @@ describe("#250 Preview-only read diagnostic", () => {
     expect(e.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
   });
 });
+
+describe("#465 per-landing LP metrics route", () => {
+  const landingPath = `${path}/landings`;
+  const landingQuery = new URLSearchParams({ since_iso: range.since_iso, until_iso: range.until_iso }).toString();
+
+  function landingEnv() {
+    const e = env();
+    e.ANALYTICS_SQL.query = vi.fn().mockResolvedValue({
+      data: [
+        { landingId: "7", lpViews: 4, lpClicks: 2 },
+        { landingId: "8", lpViews: 0, lpClicks: 0 },
+      ],
+      rows: 2,
+      statistics: { elapsed_ms: 1, rows_read: 2, bytes_read: 80 },
+    });
+    return e;
+  }
+
+  it("returns per-landing LP metrics across flows/campaigns", async () => {
+    const e = landingEnv();
+    const response = await app.request(`${landingPath}?${landingQuery}`, { headers: { authorization } }, e as never);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      since: range.since_iso,
+      rows: [
+        { landingId: "7", lpViews: 4, lpClicks: 2, lpCtr: 50 },
+        { landingId: "8", lpViews: 0, lpClicks: 0, lpCtr: null },
+      ],
+    });
+    expect(e.DB.prepare).not.toHaveBeenCalled();
+    expect(e.PROGRESSION_AE.writeDataPoint).not.toHaveBeenCalled();
+    expect(e.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("accepts an optional campaign_id scope and forwards it to the query", async () => {
+    const e = landingEnv();
+    const response = await app.request(
+      `${landingPath}?${new URLSearchParams({ ...range, campaign_id: "42" })}`,
+      { headers: { authorization } },
+      e as never,
+    );
+    expect(response.status).toBe(200);
+    const [query] = e.ANALYTICS_SQL.query.mock.calls[0];
+    expect(query.params.campaignId).toBe("42");
+    expect(query.query).toMatch(/index1 = \$campaignId/);
+  });
+
+  it("rejects malformed query params before touching limiter/resources", async () => {
+    const e = env();
+    for (const query of [
+      "?since_iso=2026-11-09T20:38:00.000Z&until_iso=junk",
+      "?since_iso=junk&until_iso=2026-11-09T20:40:00.000Z",
+      "?since_iso=2026-11-10T00:00:00.000Z&until_iso=2026-11-09T20:40:00.000Z",
+      `?${landingQuery}&sql=SELECT`,
+      `?${landingQuery}&campaign_id=abc`,
+      "?until_iso=2026-11-09T20:40:00.000Z",
+    ]) {
+      const response = await app.request(`${landingPath}${query}`, { headers: { authorization } }, e as never);
+      expect(response.status).toBe(400);
+    }
+    expect(e.ADMIN_RATE_LIMITER.limit).not.toHaveBeenCalled();
+    expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 without auth and does not query", async () => {
+    const e = env();
+    const response = await app.request(`${landingPath}?${landingQuery}`, {}, e as never);
+    expect(response.status).toBe(401);
+    expect(e.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+    expect(e.ADMIN_RATE_LIMITER.limit).not.toHaveBeenCalled();
+  });
+
+  it("relays query failure and rate limiting honestly", async () => {
+    const e = env();
+    e.ANALYTICS_SQL.query = vi.fn().mockRejectedValue(new Error("boom"));
+    const failed = await app.request(`${landingPath}?${landingQuery}`, { headers: { authorization } }, e as never);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toMatchObject({ ok: false, code: "query_failed" });
+
+    const e2 = env();
+    e2.ADMIN_RATE_LIMITER.limit.mockResolvedValue({ success: false } as never);
+    const limited = await app.request(`${landingPath}?${landingQuery}`, { headers: { authorization } }, e2 as never);
+    expect(limited.status).toBe(429);
+    expect(e2.ANALYTICS_SQL.query).not.toHaveBeenCalled();
+  });
+});
