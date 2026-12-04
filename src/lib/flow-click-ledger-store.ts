@@ -14,6 +14,7 @@ import {
   type FlowClickLedgerScope,
   type FlowClickSource,
 } from "./flow-click-ledger-query";
+import { executeBatch, prepareStmt } from "../infra/db";
 
 type LedgerDb = Pick<D1Database, "prepare" | "batch">;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -66,20 +67,20 @@ export async function acquireFlowClickHour(
   const attemptId = crypto.randomUUID();
   const queryStartedAt = new Date().toISOString();
   try {
-    const result = await db.batch([
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO flow_click_ledger_hours
+    const result = await executeBatch(db, [
+      prepareStmt(
+        db,
+        `INSERT OR IGNORE INTO flow_click_ledger_hours
         (hour_key,resource_role,campaign_id,hour_start_utc) VALUES (?,?,?,?)`,
-        )
-        .bind(hourKey, scope.resourceRole, scope.campaignId, hourStartUtc),
-      db
-        .prepare(
-          `UPDATE flow_click_ledger_hours SET fence=fence+1,latest_attempt_id=?
+        [hourKey, scope.resourceRole, scope.campaignId, hourStartUtc],
+      ),
+      prepareStmt(
+        db,
+        `UPDATE flow_click_ledger_hours SET fence=fence+1,latest_attempt_id=?
         WHERE hour_key=? AND fence<${SAFE}`,
-        )
-        .bind(attemptId, hourKey),
-      db.prepare("SELECT fence,latest_attempt_id FROM flow_click_ledger_hours WHERE hour_key=?").bind(hourKey),
+        [attemptId, hourKey],
+      ),
+      prepareStmt(db, "SELECT fence,latest_attempt_id FROM flow_click_ledger_hours WHERE hour_key=?", [hourKey]),
     ]);
     const row = resultRows(result[2])?.[0];
     if (
@@ -118,14 +119,13 @@ export async function publishFlowClickHour(
   const snapshotId = lease.attemptId;
   const queryCompletedAt = new Date().toISOString();
   const statements: D1PreparedStatement[] = [
-    db
-      .prepare(
-        `INSERT INTO flow_click_ledger_snapshots
+    prepareStmt(
+      db,
+      `INSERT INTO flow_click_ledger_snapshots
       (id,hour_key,fence,group_count,total_clicks,query_started_at,query_completed_at,published_at,elapsed_ms,rows_read,bytes_read)
       SELECT ?,?,?,?,?,?,?,${NOW},?,?,? FROM flow_click_ledger_hours
       WHERE hour_key=? AND fence=? AND latest_attempt_id=?`,
-      )
-      .bind(
+      [
         snapshotId,
         lease.hourKey,
         lease.fence,
@@ -139,7 +139,8 @@ export async function publishFlowClickHour(
         lease.hourKey,
         lease.fence,
         lease.attemptId,
-      ),
+      ],
+    ),
   ];
   for (let start = 0; start < source.groups.length; start += CHUNK_SIZE) {
     const chunk = source.groups.slice(start, start + CHUNK_SIZE);
@@ -147,34 +148,34 @@ export async function publishFlowClickHour(
       .map((_, i) => (i === 0 ? "SELECT ? AS flow_id, ? AS clicks" : "SELECT ?, ?"))
       .join(" UNION ALL ");
     statements.push(
-      db
-        .prepare(
-          `INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
+      prepareStmt(
+        db,
+        `INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
       SELECT ?,v.flow_id,v.clicks FROM (${supplied}) v
       WHERE EXISTS (SELECT 1 FROM flow_click_ledger_snapshots WHERE id=? AND hour_key=? AND fence=?)`,
-        )
-        .bind(snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence),
+        [snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence],
+      ),
     );
   }
   const pointerIndex = statements.length;
   statements.push(
-    db
-      .prepare(
-        `UPDATE flow_click_ledger_hours AS h SET published_snapshot_id=?
+    prepareStmt(
+      db,
+      `UPDATE flow_click_ledger_hours AS h SET published_snapshot_id=?
       WHERE hour_key=? AND fence=? AND latest_attempt_id=? AND EXISTS (
         SELECT 1 FROM flow_click_ledger_snapshots s WHERE s.id=? AND ${VALID_RECEIPT})`,
-      )
-      .bind(snapshotId, lease.hourKey, lease.fence, lease.attemptId, snapshotId),
-    db
-      .prepare(
-        `SELECT h.fence,h.published_snapshot_id,s.group_count,s.total_clicks,s.query_completed_at,s.published_at
+      [snapshotId, lease.hourKey, lease.fence, lease.attemptId, snapshotId],
+    ),
+    prepareStmt(
+      db,
+      `SELECT h.fence,h.published_snapshot_id,s.group_count,s.total_clicks,s.query_completed_at,s.published_at
       FROM flow_click_ledger_hours h LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
       WHERE h.hour_key=?`,
-      )
-      .bind(lease.hourKey),
+      [lease.hourKey],
+    ),
   );
   try {
-    const result = await db.batch(statements);
+    const result = await executeBatch(db, statements);
     const row = resultRows(result.at(-1))?.[0];
     if (
       result[pointerIndex]?.success !== true ||
@@ -240,23 +241,23 @@ export async function readFlowClickHistory(
   try {
     // A single D1 batch makes coverage and aggregates observe the SAME publication pointers.
     const result = await flowClickDeadline(
-      db.batch([
-        db
-          .prepare(
-            `SELECT COUNT(*) AS observedHours,
+      executeBatch(db, [
+        prepareStmt(
+          db,
+          `SELECT COUNT(*) AS observedHours,
         SUM(CASE WHEN ${VALID_RECEIPT} THEN 1 ELSE 0 END) AS coveredHours
         FROM flow_click_ledger_hours h LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
         WHERE ${where}`,
-          )
-          .bind(...bindings),
-        db
-          .prepare(
-            `SELECT v.flow_id AS flowId,SUM(v.clicks) AS clicks
+          bindings,
+        ),
+        prepareStmt(
+          db,
+          `SELECT v.flow_id AS flowId,SUM(v.clicks) AS clicks
         FROM flow_click_ledger_hours h JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
         JOIN flow_click_ledger_counts v ON v.snapshot_id=s.id WHERE ${where} AND ${VALID_RECEIPT}
         GROUP BY v.flow_id ORDER BY v.flow_id LIMIT ${MAX_FLOW_CLICK_GROUPS + 1}`,
-          )
-          .bind(...bindings),
+          bindings,
+        ),
       ]),
       timeoutMs,
     );
