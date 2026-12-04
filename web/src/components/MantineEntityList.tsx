@@ -1806,6 +1806,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               </span>
             );
           }
+          // #677 × 7：Networks 的 Offers 计数一步直达 `/offers?network=<id>`（后端已支持 network 筛选）。
+          if (name === "networks" && column.key === "offer_count" && row.offer_count != null) {
+            return (
+              <Link
+                to={`/offers?network=${encodeURIComponent(String(row.id))}`}
+                data-testid={`${name}-count-link-${row.id}`}
+              >
+                {String(row.offer_count)}
+              </Link>
+            );
+          }
           return entityCellText(column, row);
         case "source": {
           // #677：Source 引用可点击直达 `/sources/:id`，标签沿用名称回退。
