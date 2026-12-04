@@ -21,17 +21,23 @@
  * 退出码：0 成功；1 失败；2 前置不满足（如阻塞门禁红）。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 
 const BLOCKING = ["quality", "unit", "ops", "qa", "cloudflare"];
 const NONBLOCKING = ["e2e", "perf", "codex"];
 
 function run(cmd, args, cwd, { allowFail = false, quiet = false } = {}) {
-  const r = spawnSync(cmd, args, {
+  // 绝不用 shell:true —— Windows 下它把参数直接拼进命令行且不做转义，
+  // 含空格的 -m/-title 会被拆成多个路径参数（dogfooding 实测：
+  // `git commit -m "含 空格 的标题"` → "pathspec '空格' did not match any file(s)"）。
+  // 需要 node 生态的 .cmd 时显式补后缀。
+  const isWin = process.platform === "win32";
+  const realCmd = isWin && (cmd === "npm" || cmd === "npx") ? `${cmd}.cmd` : cmd;
+  const r = spawnSync(realCmd, args, {
     cwd,
     encoding: "utf8",
-    shell: process.platform === "win32",
+    shell: false,
     stdio: quiet ? "pipe" : ["ignore", "pipe", "pipe"],
   });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
@@ -106,11 +112,19 @@ function baseline() {
 /** 2) 全量校验（双 tsc + 全仓 eslint + prettier），杜绝「只跑单文件」漏检。 */
 function verify() {
   const dir = arg("dir", REPO);
+  // 用 node 直接调工具的 JS 入口，而不是 npx：
+  //   - Windows 下 npx 是 .cmd，spawnSync 在 shell:false 时无法直接执行；
+  //   - 而 shell:true 会把含空格的参数拆开（曾导致路径参数报错）。
+  // 三者都是纯 JS 入口，跨 Windows / WSL / Linux 行为一致。
   const steps = [
-    ["tsc root", "npx", ["tsc", "--noEmit"]],
-    ["tsc web", "npx", ["tsc", "-p", "tsconfig.web.json", "--noEmit"]],
-    ["eslint", "npx", ["eslint", "."]],
-    ["prettier", "npx", ["prettier", "--check", "."]],
+    ["tsc root", process.execPath, [resolve(dir, "node_modules/typescript/lib/tsc.js"), "--noEmit"]],
+    [
+      "tsc web",
+      process.execPath,
+      [resolve(dir, "node_modules/typescript/lib/tsc.js"), "-p", "tsconfig.web.json", "--noEmit"],
+    ],
+    ["eslint", process.execPath, [resolve(dir, "node_modules/eslint/bin/eslint.js"), "."]],
+    ["prettier", process.execPath, [resolve(dir, "node_modules/prettier/bin/prettier.cjs"), "--check", "."]],
   ];
   for (const [label, cmd, args] of steps) {
     process.stdout.write(`[..] ${label}`);
@@ -139,15 +153,51 @@ function pr() {
   const title = arg("title");
   const body = arg("body");
   if (!branch || !title) throw new Error("pr 需要 --branch 与 --title");
+
+  // 0) 确保在目标分支上。dogfooding 发现：此前只传 --branch 却从不切换，
+  //    会在 main 上直接 commit（危险），必须显式创建/切换。
+  const current = run("git", ["branch", "--show-current"], dir, { allowFail: true }).out.trim();
+  if (current !== branch) {
+    const exists = run("git", ["rev-parse", "--verify", `refs/heads/${branch}`], dir, { allowFail: true }).code === 0;
+    if (!exists) {
+      run("git", ["checkout", "-b", branch], dir);
+      console.log(`[ok] 新建分支 ${branch}`);
+    } else {
+      run("git", ["checkout", branch], dir);
+      console.log(`[i] 切换到已有分支 ${branch}`);
+    }
+  }
+
   run("git", ["add", "-A"], dir);
   const st = run("git", ["status", "--porcelain"], dir, { allowFail: true });
-  if (st.out.trim()) run("git", ["commit", "-m", title], dir, { allowFail: true });
+  if (st.out.trim()) {
+    // 不能吞掉 commit 失败：pre-commit hook（lint-staged/prettier）失败时若继续推送，
+    // 会推上一个「没有本次改动」的分支并开出误导性的 PR。
+    const commit = run("git", ["commit", "-m", title], dir, { allowFail: true, quiet: true });
+    if (commit.code !== 0) {
+      console.error("[FAIL] git commit 失败（常见原因：pre-commit 格式/lint 未过）\n" + commit.out.slice(-1500));
+      process.exit(1);
+    }
+    console.log("[ok] 已提交");
+  } else {
+    console.log("[i] 无待提交改动");
+  }
+
   const pushed = gitNet("push", ["-u", "origin", branch], dir);
-  if (pushed.code !== 0) console.warn("[warn] push 未成功，可重试:" + pushed.out.slice(-300));
-  const ghArgs = ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", body];
+  if (pushed.code !== 0) {
+    console.error("[FAIL] push 失败（网络/权限）\n" + pushed.out.slice(-800));
+    process.exit(1);
+  }
+
+  const ghArgs = ["pr", "create", "--base", "main", "--head", branch, "--title", title];
+  if (body) ghArgs.push("--body-file", body);
   const r = run("gh", ghArgs, dir, { allowFail: true });
   const url = (/(https:\/\/github\.com\/\S+\/pull\/\d+)/.exec(r.out) || [])[1];
-  console.log(url ? `[ok] PR ${url}` : `[i] ${r.out.slice(-500)}`);
+  if (!url) {
+    console.error("[FAIL] PR 创建失败\n" + r.out.slice(-800));
+    process.exit(1);
+  }
+  console.log(`[ok] PR ${url}`);
 }
 
 /** 5) CI 判定：只把 4 个阻塞门禁当门禁；e2e/perf/codex 为已知非阻塞。 */
@@ -212,8 +262,112 @@ function merge() {
   console.log(`[ok] PR #${prNum} merged`);
 }
 
+/**
+ * autopilot —— 一条命令跑完「本地校验 → 提交 → 推送 → 开 PR → 等 CI →（可选）合并 → 落收据」。
+ *
+ * 设计取舍：
+ *   - 复用已验收的原子子命令（baseline/verify/pr/ci/merge），用子进程串起来，
+ *     不把这些「失败即 exit」的路径重构成异常流，减少自身成为风险源的可能。
+ *   - **默认不合并**。合并会触发 deploy.yml 自动上线，属不可逆动作；
+ *     必须显式 --merge，且调用方应已跑过独立评审。
+ *   - 每轮结果落 JSONL 收据，供下一轮/外部 watcher 读取（拉模式通知，无需公网 ingress）。
+ *
+ * 用法：
+ *   node ops/scripts/dev/module-deliver.mjs autopilot --branch <b> --title <t> --body <file> \
+ *        [--dir <path>] [--merge] [--wait 900] [--receipt <path>]
+ */
+function autopilot() {
+  const dir = resolve(arg("dir", "."));
+  const branch = arg("branch");
+  const title = arg("title");
+  const body = arg("body");
+  const wantMerge = process.argv.includes("--merge");
+  const wait = arg("wait", "900");
+  const receiptPath = resolve(dir, arg("receipt", ".autopilot-receipts.jsonl"));
+  if (!branch || !title) throw new Error("autopilot 需要 --branch 与 --title");
+
+  const self = (args) => {
+    const r = spawnSync(process.execPath, [resolve(REPO, "ops/scripts/dev/module-deliver.mjs"), ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  };
+
+  const receipt = {
+    at: new Date().toISOString(),
+    dir,
+    branch,
+    title,
+    steps: {},
+    pr: null,
+    ciBlockingFail: null,
+    ciNonBlockingFail: null,
+    merged: false,
+  };
+
+  const fail = (stepName, msg, code = 1) => {
+    receipt.outcome = "failed-at:" + stepName;
+    receipt.reason = msg;
+    writeReceipt(receiptPath, receipt);
+    console.error(`[autopilot] ✗ ${stepName}: ${msg}`);
+    console.error(`[autopilot] receipt -> ${receiptPath}`);
+    process.exit(code);
+  };
+
+  // 1) 基线：worktree 落后 origin 会产生「假删除」diff
+  const b = self(["baseline", "--dir", dir]);
+  receipt.steps.baseline = b.code === 0 ? "ok" : "fail";
+  if (b.code !== 0) fail("baseline", "落后 origin/main，请先 rebase", 2);
+
+  // 2) 本地全量校验（双 tsc + 全仓 eslint + prettier）
+  const v = self(["verify", "--dir", dir]);
+  receipt.steps.verify = v.code === 0 ? "ok" : "fail";
+  if (v.code !== 0) fail("verify", "本地校验失败（详见上方输出）", 1);
+
+  // 3) 提交 + 推送 + 开 PR
+  const p = self(["pr", "--dir", dir, "--branch", branch, "--title", title, ...(body ? ["--body", body] : [])]);
+  receipt.steps.pr = "ok"; // 若未解析出编号，下面会立即改写为 failed 并退出
+  const m = /https:\/\/github\.com\/[^\s]+\/pull\/(\d+)/.exec(p.out);
+  if (!m) fail("pr", "未解析出 PR 编号：" + p.out.slice(-300), 1);
+  receipt.pr = Number(m[1]);
+  console.log(`[autopilot] PR #${receipt.pr}`);
+
+  // 4) 等 CI：只把阻塞门禁当门禁
+  const c = self(["ci", "--pr", String(receipt.pr), "--wait", wait]);
+  const bf = /blockingFail=(\d+)/.exec(c.out);
+  const nf = /nonBlockingFail=(\d+)/.exec(c.out);
+  receipt.ciBlockingFail = bf ? Number(bf[1]) : null;
+  receipt.ciNonBlockingFail = nf ? Number(nf[1]) : null;
+  receipt.steps.ci = c.code === 0 ? "ok" : `pending-or-fail(${c.code})`;
+  if (c.code === 2) fail("ci", "阻塞门禁红或仍在运行", 2);
+
+  // 5) 可选合并（会触发 deploy.yml 自动上线）
+  if (wantMerge) {
+    const g = self(["merge", "--pr", String(receipt.pr)]);
+    receipt.steps.merge = g.code === 0 ? "ok" : "fail";
+    receipt.merged = g.code === 0;
+    if (g.code !== 0) fail("merge", "合并失败", 1);
+  }
+
+  receipt.outcome = wantMerge ? "merged" : "pr-ready";
+  writeReceipt(receiptPath, receipt);
+  console.log(`[autopilot] ✓ ${receipt.outcome} PR #${receipt.pr}`);
+  console.log(`[autopilot] receipt -> ${receiptPath}`);
+}
+
+/** 追加一行 JSONL 收据：供下一轮或外部 watcher 以「拉」方式获知结果，无需公网 webhook。 */
+function writeReceipt(path, receipt) {
+  try {
+    appendFileSync(path, JSON.stringify(receipt) + "\n", "utf8");
+  } catch (e) {
+    console.error("[autopilot] 收据写入失败：" + (e instanceof Error ? e.message : String(e)));
+  }
+}
+
 const cmd = process.argv[2];
-const table = { setup, verify, baseline, pr, ci, merge };
+const table = { setup, verify, baseline, pr, ci, merge, autopilot };
 if (!table[cmd]) {
   console.error(`用法: node ops/scripts/dev/module-deliver.mjs <${Object.keys(table).join("|")}> [--flags]`);
   process.exit(1);
