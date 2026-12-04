@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
-import "mantine-datatable/styles.layer.css";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 

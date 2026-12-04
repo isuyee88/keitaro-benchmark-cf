@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { MantineProvider, type CSSVariablesResolver } from "@mantine/core";
 
 import "@mantine/core/styles.layer.css";
+import "mantine-datatable/styles.layer.css";
 import { MANTINE_THEME } from "../lib/mantine-theme";
 
 type TcThemeState = {
