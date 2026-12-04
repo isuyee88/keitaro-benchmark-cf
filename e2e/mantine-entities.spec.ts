@@ -418,17 +418,17 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
         await expect(page.getByTestId(`${name}-bulk-delete`)).toBeVisible();
         await expect(page.getByTestId(`${name}-bulk-enable`)).toHaveCount(0); // Enable/Disable 仅 Campaigns
 
-        page.once("dialog", (dialog) => dialog.accept());
         await page.getByTestId(`${name}-bulk-clone`).click();
         await expect.poll(() => cloneBodies.length).toBe(1);
         expect(cloneBodies[0]).toEqual({ ids: ["1"] });
         await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Cloned 1 of 1");
 
-        // 成功后清空选择 → 重新勾选再执行 Delete。
+        // 成功后清空选择 → 重新勾选再执行 Delete（ConfirmDialog 二次确认）。
         await expect(page.getByTestId(`${name}-bulk-bar`)).toHaveCount(0);
         await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
-        page.once("dialog", (dialog) => dialog.accept());
         await page.getByTestId(`${name}-bulk-delete`).click();
+        await expect(page.getByTestId("confirm-accept")).toBeVisible();
+        await page.getByTestId("confirm-accept").click();
         await expect.poll(() => deleteBodies.length).toBe(1);
         expect(deleteBodies[0]).toEqual({ ids: ["1"] });
         await expect(page.getByTestId(`${name}-bulk-result`)).toContainText("Deleted 1 of 1");

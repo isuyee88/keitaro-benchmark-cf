@@ -5,6 +5,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
+import ConfirmDialog from "./ConfirmDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
@@ -337,6 +338,18 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectAllBusy, setSelectAllBusy] = useState(false);
+  // #538/#753：批量 Delete 走 Mantine ConfirmDialog 二次确认（禁用 window.confirm），
+  // 内容走 i18n；danger 色调并说明归档语义。空对象 = 无待确认动作。
+  // Assign / Replace Domain / Report 按 brief「保留」维持 window.confirm。
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    tone: "default" | "danger";
+    confirmLabel?: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const openConfirm = (request: Omit<NonNullable<typeof pendingConfirm>, "onConfirm"> & { onConfirm: () => void }) =>
+    setPendingConfirm(request);
   const [bulkResult, setBulkResult] = useState<{
     updated: number;
     failed: Array<{ id: string; reason: string }>;
@@ -823,7 +836,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     if (!bulkGroup || selected.length === 0) return;
     if (!scopeActionable) return;
     if (unknownUnresolved) return; // #538 C06：unknown 未对账前阻断重新派发
-    // 确认前展示实际对象数与目标组（本地化）；取消 = 零次 PATCH（window.confirm 天然阻断）。
+    // 确认前展示实际对象数与目标组（本地化）；取消 = 零次 PATCH。
     if (
       !window.confirm(
         i18n.t("bulk.assignConfirm", {
@@ -835,8 +848,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       )
     )
       return;
-    const epoch = selectionEpoch.current();
     const targetGroup = bulkGroup;
+    const epoch = selectionEpoch.current();
     setBulkBusy(true);
     setBulkResult(null);
     try {
@@ -1047,21 +1060,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  // #538：通用批量动作执行器——确认 → 分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
+  // #538：通用批量动作执行器——分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
+  // Delete 的二次确认由打开的 ConfirmDialog 承担（#753）；状态/复制类直接调用端点。
   // 与批量 Assign 共用 runBulkGroupAssignment（确认成功/结果未知/尚未尝试三分 + 代次/会话校验）。
-  const runBulkAction = async ({
+  const executeBulkAction = async ({
     action,
     endpoint,
     payload,
-    confirmText,
   }: {
     action: "state" | "clone" | "delete";
     endpoint: string;
     payload: (chunk: string[]) => Record<string, unknown>;
-    confirmText: string;
   }) => {
     if (selected.length === 0 || !scopeActionable || unknownUnresolved || bulkBusy || selectAllBusy) return;
-    if (!window.confirm(confirmText)) return;
     const epoch = selectionEpoch.current();
     setBulkBusy(true);
     setBulkResult(null);
@@ -1114,51 +1125,45 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   };
 
   const runBulkEnable = () => {
-    void runBulkAction({
+    // #538：状态/复制类动作直接调批量端点（brief：#753 仅 Delete 需二次确认）。
+    void executeBulkAction({
       action: "state",
       endpoint: `/api/admin/${name}/bulk-state`,
       payload: (chunk) => ({ ids: chunk, state: "active" }),
-      confirmText: i18n.t("bulk.enableConfirm", {
-        defaultValue: `Enable {{count}} selected ${name}?`,
-        count: selected.length,
-        name,
-      }),
     });
   };
   const runBulkDisable = () => {
-    void runBulkAction({
+    void executeBulkAction({
       action: "state",
       endpoint: `/api/admin/${name}/bulk-state`,
       payload: (chunk) => ({ ids: chunk, state: "inactive" }),
-      confirmText: i18n.t("bulk.disableConfirm", {
-        defaultValue: `Disable {{count}} selected ${name}?`,
-        count: selected.length,
-        name,
-      }),
     });
   };
   const runBulkClone = () => {
-    void runBulkAction({
+    void executeBulkAction({
       action: "clone",
       endpoint: `/api/admin/${name}/bulk-clone`,
       payload: (chunk) => ({ ids: chunk }),
-      confirmText: i18n.t("bulk.cloneConfirm", {
-        defaultValue: `Clone {{count}} selected ${name}? Copies get "(copy)" in their name.`,
-        count: selected.length,
-        name,
-      }),
     });
   };
   const runBulkDelete = () => {
-    void runBulkAction({
-      action: "delete",
-      endpoint: `/api/admin/${name}/bulk-delete`,
-      payload: (chunk) => ({ ids: chunk }),
-      confirmText: i18n.t("bulk.deleteConfirm", {
+    openConfirm({
+      title: L("Delete"),
+      message: i18n.t("bulk.deleteConfirm", {
         defaultValue: `Delete {{count}} selected ${name}? They are archived and can be restored from Archive.`,
         count: selected.length,
         name,
       }),
+      tone: "danger",
+      confirmLabel: i18n.t("bulk.deleteConfirmAction", {
+        defaultValue: "Archive",
+      }),
+      onConfirm: () =>
+        void executeBulkAction({
+          action: "delete",
+          endpoint: `/api/admin/${name}/bulk-delete`,
+          payload: (chunk) => ({ ids: chunk }),
+        }),
     });
   };
   // #538：批量 Report——报表页完全由 URL 派生（dims + filter_<dim>=in:ids），
@@ -2391,6 +2396,23 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         >
           {recheckError}
         </Alert>
+      )}
+
+      {/* #753：批量 Delete 走 Mantine ConfirmDialog 二次确认（禁用 window.confirm）。 */}
+      {pendingConfirm && (
+        <ConfirmDialog
+          open
+          title={pendingConfirm.title}
+          message={pendingConfirm.message}
+          tone={pendingConfirm.tone}
+          confirmLabel={pendingConfirm.confirmLabel}
+          onConfirm={() => {
+            const { onConfirm } = pendingConfirm;
+            setPendingConfirm(null);
+            onConfirm();
+          }}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
 
       {name === "networks" && (

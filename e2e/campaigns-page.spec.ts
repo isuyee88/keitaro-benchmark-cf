@@ -1119,7 +1119,7 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     await expect(page.getByTestId("campaigns-bulk-clone")).toBeVisible();
     await expect(page.getByTestId("campaigns-bulk-delete")).toBeVisible();
 
-    page.once("dialog", (dialog) => dialog.accept());
+    // #538：状态/复制类直接调端点（无 confirm）；Delete 走 ConfirmDialog。
     await page.getByTestId("campaigns-bulk-disable").click();
     await expect.poll(() => stateBodies.length).toBe(1);
     expect(stateBodies[0]).toEqual({ ids: ["1"], state: "inactive" });
@@ -1128,14 +1128,12 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     // 成功后清空选择 → 再执行下一动作需重新勾选。
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
     await selectFirst();
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("campaigns-bulk-enable").click();
     await expect.poll(() => stateBodies.length).toBe(2);
     expect(stateBodies[1]).toMatchObject({ ids: ["1"], state: "active" });
 
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
     await selectFirst();
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("campaigns-bulk-clone").click();
     await expect.poll(() => cloneBodies.length).toBe(1);
     expect(cloneBodies[0]).toEqual({ ids: ["1"] });
@@ -1143,8 +1141,10 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
 
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
     await selectFirst();
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("campaigns-bulk-delete").click();
+    // #753：Delete 走 ConfirmDialog 二次确认。
+    await expect(page.getByTestId("confirm-accept")).toBeVisible();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => deleteBodies.length).toBe(1);
     expect(deleteBodies[0]).toEqual({ ids: ["1"] });
     await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Deleted 1 of 1");
@@ -1160,8 +1160,10 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     });
     await page.goto("/campaigns-mantine");
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
-    page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByTestId("campaigns-bulk-delete").click();
+    // #753：取消 ConfirmDialog → 零次请求、选择保留。
+    await expect(page.getByTestId("confirm-cancel")).toBeVisible();
+    await page.getByTestId("confirm-cancel").click();
     await expect.poll(() => deleteBodies.length).toBe(0);
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected");
   });
@@ -1221,8 +1223,9 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     });
     await page.goto("/campaigns-mantine");
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("campaigns-bulk-delete").click();
+    await expect(page.getByTestId("confirm-accept")).toBeVisible();
+    await page.getByTestId("confirm-accept").click();
     await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Deleted 0 of 1");
     await expect(page.getByTestId("campaigns-bulk-failed-details")).toContainText(
       "1 (Offer is used by active delivery; replace it first)",

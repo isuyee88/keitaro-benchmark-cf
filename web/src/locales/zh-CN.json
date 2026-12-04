@@ -302,6 +302,7 @@
   "bulk.disableConfirm": "停用所选 {{count}} 个{{name}}？",
   "bulk.cloneConfirm": "复制所选 {{count}} 个{{name}}？副本名称附带“ (copy)”。",
   "bulk.deleteConfirm": "删除所选 {{count}} 个{{name}}？删除会将其归档，可从归档中恢复。",
+  "bulk.deleteConfirmAction": "归档",
   "bulk.stateDone": "已更新状态 {{updated}} / {{total}}",
   "bulk.clonedDone": "已复制 {{updated}} / {{total}}",
   "bulk.deletedDone": "已删除 {{updated}} / {{total}}",
