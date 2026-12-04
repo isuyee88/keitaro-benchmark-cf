@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { metricText, metricTone, totalsText } from "./entity-metrics";
 import { fmtMoney, fmtPct, type ReportRow } from "./report";
+import type { MetricKey } from "./entity-ui";
 
 const row: ReportRow = {
   name: "campaign",
@@ -85,5 +86,42 @@ describe("metricTone (#676 盈利绿专档)", () => {
     }
     expect(metricTone("clicks", 5)).toBe("");
     expect(metricTone(undefined, 5)).toBe("");
+  });
+});
+
+describe("#491 sources supplement columns formatting", () => {
+  const srow: ReportRow = {
+    ...row,
+    bots: 2,
+    streamUniques: 3,
+    globalUniques: 1,
+    revenueSale: 12.5,
+    revenueLead: 4,
+    revenueRejected: -2,
+    revenueTrash: 0,
+  };
+
+  it("renders counts as integers and per-status revenue as money", () => {
+    expect(metricText("bots", srow)).toBe("2");
+    expect(metricText("streamUniques", srow)).toBe("3");
+    expect(metricText("globalUniques", srow)).toBe("1");
+    expect(metricText("revenueSale", srow)).toBe(fmtMoney(12.5));
+    expect(metricText("revenueLead", srow)).toBe(fmtMoney(4));
+    expect(metricText("revenueRejected", srow)).toBe(fmtMoney(-2));
+    expect(metricText("revenueTrash", srow)).toBe(fmtMoney(0));
+  });
+
+  it("computes bot share from bots/clicks", () => {
+    expect(metricText("botShare", srow)).toBe(fmtPct(2 / 12));
+    expect(metricText("botShare", { ...srow, clicks: 0, bots: 0 })).toBe("0%");
+  });
+
+  it("totals sum counts and per-status revenue; bot share from summed operands", () => {
+    const second: ReportRow = { ...srow, clicks: 8, bots: 2, revenueSale: 2.5 };
+    expect(totalsText("bots" as MetricKey, [srow, second])).toBe("4");
+    expect(totalsText("streamUniques" as MetricKey, [srow, second])).toBe("6");
+    expect(totalsText("revenueSale" as MetricKey, [srow, second])).toBe(fmtMoney(15));
+    expect(totalsText("revenueTrash" as MetricKey, [srow, second])).toBe(fmtMoney(0));
+    expect(totalsText("botShare" as MetricKey, [srow, second])).toBe(fmtPct(4 / 20));
   });
 });

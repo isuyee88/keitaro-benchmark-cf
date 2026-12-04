@@ -13,7 +13,10 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "leads":
     case "rejected":
     case "offers":
-      return fmtInt(stats[metric]);
+      return fmtInt(stats[metric] ?? 0);
+    case "bots":
+    case "streamUniques":
+    case "globalUniques":
     case "lpViews":
     case "lpClicks":
       return stats[metric] == null ? "—" : fmtInt(stats[metric]);
@@ -24,9 +27,17 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "epc":
     case "cpc":
       return fmtMoney(stats[metric]);
+    case "revenueSale":
+    case "revenueLead":
+    case "revenueRejected":
+    case "revenueTrash":
+      return stats[metric] == null ? "—" : fmtMoney(stats[metric]);
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
+    case "botShare":
+      // Bot share = bots / clicks（同 AE blob10=is_bot 口径）。
+      return stats.clicks > 0 ? fmtPct((stats.bots ?? 0) / stats.clicks) : "0%";
     case "lpCtr":
       // lpCtr 已是 100 * clicks/views 的百分比值（与 progression-report 同口径），直接带 % 展示。
       return stats.lpCtr == null ? "—" : `${fmtInt(stats.lpCtr)}%`;
@@ -47,10 +58,15 @@ export function metricTone(metric: MetricKey | undefined, value: number | null |
 
 /** Sum counts and amounts; recompute ratios from their summed operands. */
 export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
-  const sum = (key: MetricKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
+  // 仅对数值字段求和（ReportRow 中非数值键只有 name；botShare 为派生比例不在此列）。
+  type NumericRowKey = Exclude<keyof ReportRow, "name">;
+  const sum = (key: NumericRowKey) => all.reduce((total, row) => total + (row[key] ?? 0), 0);
   switch (metric) {
     case "clicks":
     case "uniques":
+    case "streamUniques":
+    case "globalUniques":
+    case "bots":
     case "conversions":
     case "sales":
     case "leads":
@@ -63,6 +79,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return all.some((row) => row[metric] != null) ? fmtInt(sum(metric)) : null;
     case "cost":
     case "revenue":
+    case "revenueSale":
+    case "revenueLead":
+    case "revenueRejected":
+    case "revenueTrash":
     case "payout":
     case "profit":
       return fmtMoney(sum(metric));
@@ -70,6 +90,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return sum("clicks") > 0 ? fmtPct(sum("conversions") / sum("clicks")) : "—";
     case "roi":
       return sum("cost") > 0 ? fmtPct(sum("profit") / sum("cost")) : "—";
+    case "botShare": {
+      const bClicks = sum("clicks");
+      return bClicks > 0 ? fmtPct(sum("bots") / bClicks) : "—";
+    }
     case "epc":
       return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
     case "cpc":

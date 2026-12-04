@@ -1,5 +1,6 @@
 // report-metrics.test.ts —— F4 转化/收入合并：SQL 口径 + 派生指标 + 维度/桶对齐。
 import { describe, it, expect } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 
 import type { ReportRow } from "./report";
 import {
@@ -13,6 +14,7 @@ import {
   mergeBucketMetrics,
   mergeDimensionMetrics,
   queryConversionCurrencies,
+  queryConversionDimension,
   withDerivedMetrics,
 } from "./report-metrics";
 
@@ -386,5 +388,91 @@ describe("#662 R5 conversion timeBasis (click vs conversion)", () => {
     const cur = conversionCurrencyQuery("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "camp", undefined, "click");
     expect(cur.sql).toContain(`${expr} >= ?`);
     expect(cur.sql).toContain(`${expr} < ?`);
+  });
+});
+
+describe("#491 per-status revenue (sources list)", () => {
+  it("conversionDimensionQuery 输出 per-status 收入列（status × conversion_type 口径）", () => {
+    const q = conversionDimensionQuery("sourceId", "2026-11-01T00:00:00Z")!;
+    expect(q.sql).toContain("revenue_sale");
+    expect(q.sql).toContain("revenue_lead");
+    expect(q.sql).toContain("revenue_rejected");
+    expect(q.sql).toContain("revenue_trash");
+    expect(q.sql).toContain("status = 'approved' AND conversion_type = 'sale' THEN revenue");
+    expect(q.sql).toContain("status = 'rejected' AND conversion_type = 'trash' THEN revenue");
+  });
+
+  it("queryConversionDimension 把 per-status 收入列映射为数字字段", async () => {
+    const rows = [
+      {
+        dim_value: "1",
+        conversions: 1,
+        sales: 1,
+        leads: 0,
+        rejected: 0,
+        revenue: 10,
+        payout: 5,
+        revenue_sale: "10",
+        revenue_lead: "0",
+        revenue_rejected: "0",
+        revenue_trash: "0",
+      },
+      {
+        dim_value: "2",
+        conversions: 1,
+        sales: 0,
+        leads: 0,
+        rejected: 1,
+        revenue: -2,
+        payout: 0,
+        revenue_sale: "0",
+        revenue_lead: "0",
+        revenue_rejected: "-2",
+        revenue_trash: "0",
+      },
+    ];
+    const db = {
+      prepare: () => ({ bind: () => ({ all: async () => ({ results: rows }) }) }),
+    } as unknown as D1Database;
+    const out = await queryConversionDimension(db, "sourceId", "2026-11-01T00:00:00Z");
+    expect(out[0]).toMatchObject({ value: "1", revenueSale: 10, revenueLead: 0 });
+    expect(out[1]).toMatchObject({ value: "2", revenueRejected: -2, revenueTrash: 0 });
+  });
+
+  it("mergeDimensionMetrics 把 per-status 收入并入行（含 only-conversion 行补 0）", () => {
+    const clicks = [baseRow({ sourceId: "1", clicks: 4, uniques: 2, bots: 1, streamUniques: 2, globalUniques: 1 })];
+    const metrics = [
+      {
+        value: "1",
+        conversions: 1,
+        sales: 1,
+        leads: 0,
+        rejected: 0,
+        revenue: 10,
+        payout: 5,
+        revenueSale: 10,
+        revenueLead: 0,
+        revenueRejected: 0,
+        revenueTrash: 0,
+      },
+      {
+        value: "2",
+        conversions: 0,
+        sales: 0,
+        leads: 0,
+        rejected: 0,
+        revenue: 0,
+        payout: 0,
+        revenueSale: 0,
+        revenueLead: 0,
+        revenueRejected: 0,
+        revenueTrash: 0,
+      },
+    ];
+    const out = mergeDimensionMetrics(clicks, metrics, "sourceId");
+    const one = out.find((r) => String(r.sourceId) === "1")!;
+    expect(one).toMatchObject({ bots: 1, streamUniques: 2, globalUniques: 1, revenueSale: 10 });
+    const two = out.find((r) => String(r.sourceId) === "2")!;
+    expect(two).toMatchObject({ revenueSale: 0, revenueLead: 0, revenueRejected: 0, revenueTrash: 0 });
   });
 });

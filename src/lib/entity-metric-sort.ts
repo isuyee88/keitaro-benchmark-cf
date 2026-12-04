@@ -16,6 +16,14 @@ const metricColumns = {
   roi: "roi",
   epc: "epc",
   offers: "offers",
+  // #491 Sources 补充运营列（bots / UC stream·global / per-status revenue）排序。
+  bots: "bots",
+  streamUniques: "streamUniques",
+  globalUniques: "globalUniques",
+  revenueSale: "revenueSale",
+  revenueLead: "revenueLead",
+  revenueRejected: "revenueRejected",
+  revenueTrash: "revenueTrash",
 } as const;
 
 type MetricSort = keyof typeof metricColumns;

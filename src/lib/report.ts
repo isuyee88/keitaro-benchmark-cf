@@ -32,6 +32,9 @@ export interface ReportRow {
   browser: string | null;
   clicks: number; // 加权点击数（SUM _sample_interval）
   uniques: number; // 加权唯一访客（SUM _sample_interval * double1）
+  streamUniques?: number; // #347 stream 层唯一（d5），缺省=该层未判定，不伪造 0
+  globalUniques?: number; // #347 global 层唯一（d6），缺省=该层不可用/未判定
+  bots?: number; // 机器人点击数（blob10=is_bot，加权）
   cost?: number; // AE 点击成本（double2，按点击时解析的 campaign/参数成本写入）。
   sales?: number;
   leads?: number;
@@ -45,6 +48,11 @@ export interface ReportRow {
   ttbAvg?: number;
   revenue?: number; // 已确认收入（D1 approved）
   payout?: number; // 已确认 payout（D1 approved）
+  // #491 per-status 收入（D1 conversions，按 status/conversion_type 口径，与 sales/leads/rejected 计数同源）。
+  revenueSale?: number;
+  revenueLead?: number;
+  revenueRejected?: number;
+  revenueTrash?: number;
   profit?: number; // revenue - cost（已确认）
   cr?: number; // conversions / clicks
   epc?: number; // revenue / clicks
@@ -102,6 +110,9 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost,
+  SUM(double5)          AS streamUniques,
+  SUM(double6)          AS globalUniques,
+  SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots,
   AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
@@ -127,6 +138,9 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost,
+  SUM(double5)          AS streamUniques,
+  SUM(double6)          AS globalUniques,
+  SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots,
   AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE timestamp >= $from
@@ -505,6 +519,9 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     browser: r.browser ?? null,
     clicks: +r.clicks || 0,
     uniques: +r.uniques || 0,
+    ...(r.bots == null ? {} : { bots: +r.bots || 0 }),
+    ...(r.streamUniques == null ? {} : { streamUniques: +r.streamUniques || 0 }),
+    ...(r.globalUniques == null ? {} : { globalUniques: +r.globalUniques || 0 }),
     cost: +r.cost || 0,
     ...optionalTypeMetrics(r),
     ...(r.conversions == null ? {} : { conversions: +r.conversions || 0 }),
@@ -514,6 +531,10 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.cr == null ? {} : { cr: +r.cr || 0 }),
     ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
     ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
+    ...(r.revenueSale == null ? {} : { revenueSale: +r.revenueSale || 0 }),
+    ...(r.revenueLead == null ? {} : { revenueLead: +r.revenueLead || 0 }),
+    ...(r.revenueRejected == null ? {} : { revenueRejected: +r.revenueRejected || 0 }),
+    ...(r.revenueTrash == null ? {} : { revenueTrash: +r.revenueTrash || 0 }),
     ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
   }));
