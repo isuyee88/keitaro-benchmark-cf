@@ -1,4 +1,4 @@
-import { CLICK_FIELDS } from "../../shared/click-field-registry";
+import { CLICK_CONTEXT_MAX_BYTES, CLICK_FIELDS, OUTBOUND_ACTION_BY_CODE } from "../../shared/click-field-registry";
 import { parseClickRequestContext, type ClickRequestContext } from "./click-request-context";
 // clicks.ts —— G6 点击明细读模型（只读，AE 明细查询）。
 // 列布局见 src/lib/ae.ts：index1=campaignId，blob1=clickId，blob2=offerId，…
@@ -44,6 +44,9 @@ export interface ClickDetailRow {
   cost: number;
   isBot: boolean;
   isUnique: boolean;
+  httpStatus?: number;
+  botScore?: number;
+  outboundAction?: string;
 }
 
 export interface ClickQuery {
@@ -171,7 +174,10 @@ SELECT
   ${Object.entries(CLICK_FIELDS)
     .map(([key, value]) => `blob${value.slot} AS ${key}`)
     .join(",\n  ")},
-  double8 AS schemaVersion
+  double8  AS schemaVersion,
+  double11 AS httpStatus,
+  double12 AS botScore,
+  double13 AS outboundActionCode
 FROM ${clickAeTable(o.dataset ?? CLICK_AE_DATASETS.production)}
 WHERE ${where.join("\n  AND ")}
 ${orderBy}
@@ -182,8 +188,19 @@ LIMIT ${o.limit + 1}${offsetSql}`;
 export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailRow[] {
   return rows.map((r) => {
     const context = parseContext(r.context);
+    const requestContext = parseClickRequestContext(r.requestContext);
+    const httpStatus = Number(r.httpStatus) || undefined;
+    const botScore =
+      r.botScore != null && Number.isFinite(Number(r.botScore)) && Number(r.botScore) > 0
+        ? Number(r.botScore)
+        : typeof requestContext.bot_score === "number"
+          ? requestContext.bot_score
+          : undefined;
+    const outboundAction =
+      OUTBOUND_ACTION_BY_CODE[Number(r.outboundActionCode)] ??
+      (typeof context.outboundAction === "string" ? context.outboundAction : undefined);
     return {
-      requestContext: parseClickRequestContext(r.requestContext),
+      requestContext,
       context,
       subIds: Array.from({ length: 10 }, (_, i) => {
         const stored = context.subIds;
@@ -211,12 +228,15 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
       cost: Number(r.cost) || 0,
       isBot: Number(r.isBot) === 1,
       isUnique: Number(r.isUnique) === 1,
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      ...(botScore !== undefined ? { botScore } : {}),
+      ...(outboundAction !== undefined ? { outboundAction } : {}),
     };
   });
 }
 
 function parseContext(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > 4096) return {};
+  if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > CLICK_CONTEXT_MAX_BYTES) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
