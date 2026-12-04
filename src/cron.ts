@@ -2,6 +2,7 @@
 // 调度：wrangler.jsonc `triggers.crons`（UTC）。Cron 在整点后触发，汇总「最近 N 个完整小时」，
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
+import { queryOne } from "./infra/db";
 import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
@@ -28,10 +29,7 @@ export async function queueHasLiveWork(
 ): Promise<boolean> {
   if (!db || typeof (db as { prepare?: unknown }).prepare !== "function") return true;
   try {
-    const row = await db
-      .prepare(sql)
-      .bind(...params)
-      .first();
+    const row = await queryOne(db, sql, params);
     return row != null;
   } catch {
     return true; // 探测不可用 → 不跳过（fail-open），保证既有任务语义不变。

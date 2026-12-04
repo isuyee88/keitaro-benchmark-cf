@@ -100,6 +100,20 @@ export default tseslint.config(
     },
   },
   {
+    // #719/#753：全仓 D1 访问唯一入口门禁——禁止在业务/路由中直接调用 .prepare(...)，须走 src/infra/db/。
+    files: ["src/**/*.ts"],
+    ignores: ["**/*.test.ts", "src/infra/db/**", "src/lib/testing/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.property.name='prepare']",
+          message: "禁止在业务代码中直接调用 .prepare()，请使用 src/infra/db/ 门面（#719/#753）。",
+        },
+      ],
+    },
+  },
+  {
     // 棘轮白名单（只减不增）：以下文件在 2026-12-03 实测已超 max-lines 门槛，整体豁免
     // 体量/复杂度三规则，直到被拆分进 src/infra 或 web/src/features（#719 Phase 3）。
     // 拆完一个即从本列表删除对应路径，不得新增条目（新文件/新超标文件必须先拆分）。

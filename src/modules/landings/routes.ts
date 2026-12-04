@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { unpackZip } from "../../lib/landing-site/zip";
 import { replaceLandingSite } from "../../lib/landing-site/store";
 import type { Env } from "../../types";
+import { queryOne } from "../../infra/db";
 
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
 
@@ -47,9 +48,7 @@ export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
 
   r.post("/:id/zip", async (c) => {
     const id = c.req.param("id");
-    const exists = await c.env.DB.prepare("SELECT id FROM landings WHERE id = ? AND archived_at IS NULL")
-      .bind(id)
-      .first();
+    const exists = await queryOne(c.env.DB, "SELECT id FROM landings WHERE id = ? AND archived_at IS NULL", [id]);
     if (!exists) return c.json({ ok: false, status: 404, error: "not found" }, 404);
 
     let form: Record<string, unknown>;

@@ -26,7 +26,7 @@
 // - 不新增 D1 查询：cold fill 只复用 loadLiveClickConfig 的一次 batch 与 loadLandingHtml 的一次读。
 // - 命中/回源类型经 onSource 回报（memo|cache|kv|d1），供线上统计命中率。
 import { loadLiveClickConfig } from "./live-click-config";
-import { hotPathSession, hotPathReadMode, type HotPathReadMode } from "./hot-path-session";
+import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
@@ -624,10 +624,11 @@ export async function loadLandingHtml(env: Env, landingId: string): Promise<Land
   if (!landingId) return null;
   if (env.DB) {
     const db = hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE));
-    const row = await db
-      .prepare("SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL")
-      .bind(landingId)
-      .first<{ html: string | null }>();
+    const row = await queryOne<{ html: string | null }>(
+      db,
+      "SELECT html FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      [landingId],
+    );
     return { available: !!row, html: row?.html?.trim() ? row.html : null };
   }
   return { available: true, html: await env.DOMAIN_CONFIG_CACHE.get(landingConfigKey(landingId)) };
@@ -767,10 +768,7 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
   /** 异常 / success!==true / results 非数组 / 畸形行一律 { ok:false }，与「真实空」分开，绝不吞成空。 */
   const collect = async (sql: string, ...params: unknown[]): Promise<ReadRows> => {
     try {
-      const res = await db
-        .prepare(sql)
-        .bind(...params)
-        .all<{ campaign_id: string | number }>();
+      const res = await prepareStmt(db, sql, params).all<{ campaign_id: string | number }>();
       if (!res || res.success !== true || !Array.isArray(res.results)) return { ok: false };
       const rows: string[] = [];
       for (const row of res.results) {
@@ -809,10 +807,7 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
   };
   const flowIds = async (sql: string, ...params: unknown[]): Promise<ReadRows> => {
     try {
-      const res = await db
-        .prepare(sql)
-        .bind(...params)
-        .all<{ id: string | number }>();
+      const res = await prepareStmt(db, sql, params).all<{ id: string | number }>();
       if (!res || res.success !== true || !Array.isArray(res.results)) return { ok: false };
       const rows: string[] = [];
       for (const row of res.results) {
