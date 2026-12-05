@@ -643,5 +643,9 @@
   "users.apiKeys.active": "有效",
   "users.apiKeys.revoked": "已撤销",
   "users.apiKeys.revoke": "撤销",
-  "users.apiKeys.close": "关闭"
+  "users.apiKeys.close": "关闭",
+  "privacy.allow.label": "允许采集数据",
+  "privacy.allow.help": "采集入站点击数据（判重、上下文捕获与报表维度），用于统计与归因。关闭即停用点击路径的数据采集——跳转仍正常工作，但点击级统计将缺失；已采集的历史数据保留。",
+  "privacy.allow.note": "关闭 = 不再采集点击路径数据（点击判重、上下文捕获与报表数据）。跳转本身与转化归因写入不受影响；历史数据保留。",
+  "privacy.learnMore": "了解更多"
 }
