@@ -155,3 +155,12 @@ test("390px date portal is clickable above Filters and scrolls to custom times",
   await expect(trigger).toHaveText("Yesterday");
   await expect(trigger).toBeFocused();
 });
+
+test("desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter selects", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLog(page, "clicks");
+  await expect(page.getByTestId("log-quick-date")).toBeVisible();
+  await expect(page.getByTestId("quick-filter-campaign")).toBeVisible();
+  await expect(page.getByTestId("quick-filter-offer")).toBeVisible();
+  await expect(page.getByTestId("quick-filter-country")).toBeVisible();
+});

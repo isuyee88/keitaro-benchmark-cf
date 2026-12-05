@@ -1,0 +1,6 @@
+## Summary
+
+- **P0 Mobile Overlay Occlusion (`Modal.tsx`, `DateRange.tsx`)**: pass `zIndex={300 + depth * 10}` and `lockScroll={false}` on `MantineModal` so portaled `DateRange` (mobile & desktop), `RelationSelect` create-modals, and nested dialogs always stack above parent modals without `react-remove-scroll` touch/click blocking; use `aria-label^="..."` for `DateRange` desktop anchor matching.
+- **Clicks & Conversions Log Quick-Filter Bar (`LogQuickFilterBar.tsx`, `ClickLog.tsx`, `ConversionLog.tsx`)**: surface one-click `DateRange` trigger and desktop 3-dimension quick-filter dropdowns (`Campaign`, `Offer`, `Country`/`Status`) directly in the toolbar (with lazy entity loading on interaction so initial mount adds zero network requests).
+- **Contrast (`ConversionLog.tsx`)**: switch `.mt-2` helper text to `var(--tc-text-muted)`.
+- **E2E (`overlay-contract.spec.ts`)**: add mobile `390x844` hit-testing regression for `FilterDialog` -> `DateRange` and desktop quick-filter bar visibility test.
