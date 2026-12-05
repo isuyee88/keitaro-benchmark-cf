@@ -135,10 +135,13 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
 
 export async function mockEntityApi(page: Page): Promise<void> {
   await mockNotificationsApi(page);
-  await page.addInitScript(() => {
-    for (const name of ["offers", "landings", "sources", "networks", "groups", "domains"])
-      localStorage.setItem(`${name}.ui`, "legacy");
-  });
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
   await mockCampaignClickApiMetadata(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
