@@ -91,7 +91,7 @@ for (const path of ["clicks", "conversions"] as const) {
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     // The original unfiltered query may still be fresh in React Query's cache.
     // Refresh verifies the applied request state without requiring an unnecessary fetch.
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect.poll(() => rules(requests[requests.length - 1])).toEqual([]);
   });
 }
