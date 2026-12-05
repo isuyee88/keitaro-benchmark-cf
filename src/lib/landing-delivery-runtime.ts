@@ -28,6 +28,8 @@ import type { DeferTask } from "./outbound-subid";
 import { createCt3 } from "./ct3";
 import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { loadFlowDeliveryVersionCached } from "./runtime-version-cache";
+import { TieredCache } from "./tiered-cache";
+import { readCampaignEpoch, readLiveConfigVersion } from "./live-config-cache";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
@@ -203,6 +205,53 @@ export async function loadDeliverySideEffectControls(
   // #622：真实空（查询完整但无 collecting flow）是合法结果，不是失败——调用方据此「无动作」而非回源误判。
   if (collectingFlowIds.length === 0) return { status: "empty", privacy, cookies };
   return { status: "ok", privacy, cookies, collectingFlowIds };
+}
+
+const sideEffectControlsCache = new TieredCache<string, DeliverySideEffectControls>({
+  ttlMs: 60_000,
+  maxEntries: 512,
+});
+
+/**
+ * #753 / #664：v2 点击热路径读侧分级缓存（L0 内存 + Singleflight + KV）。
+ * 以 `(campaignId, liveConfigVersion, campaignEpoch)` 精确分片：管理端保存设置或 Flow 即递增 version/epoch，
+ * 既免去每次点击 ~170ms 的 D1 主库往返，又保证零脏读；若 version/epoch 不可用（如单测双身），立即直落 D1。
+ */
+export async function loadDeliverySideEffectControlsCached(
+  env: Env,
+  campaignId: string,
+): Promise<DeliverySideEffectControls> {
+  const kv = env.DOMAIN_CONFIG_CACHE;
+  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
+    return loadDeliverySideEffectControls(env.DB, campaignId);
+  }
+  const [version, epoch] = await Promise.all([readLiveConfigVersion(env), readCampaignEpoch(env, campaignId)]);
+  if (!version || epoch.status === "unavailable") {
+    return loadDeliverySideEffectControls(env.DB, campaignId);
+  }
+  const cacheKey = `side-effects:v1:${campaignId}:${version}:${epoch.epoch}`;
+  const result = await sideEffectControlsCache.get(cacheKey, async () => {
+    try {
+      const raw = await kv.get(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DeliverySideEffectControls;
+        if (parsed && (parsed.status === "ok" || parsed.status === "empty")) return parsed;
+      }
+    } catch {
+      // KV 读失败回退 D1
+    }
+    const fresh = await loadDeliverySideEffectControls(env.DB, campaignId);
+    if (fresh.status !== "partial") {
+      try {
+        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
+      } catch {
+        // KV 写失败不阻断返回
+      }
+    }
+    return fresh;
+  });
+  if (result.status === "partial") sideEffectControlsCache.invalidate(cacheKey);
+  return result;
 }
 async function prepareDeliveryOfferResponse(
   flags: ReturnType<typeof controls>,
