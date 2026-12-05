@@ -16,6 +16,7 @@
 | D6 | 评审落盘 + 建 Issue | 本文 + §9 |
 | D7 | 报表时区改为**全球 IANA 时区下拉可选**（默认值是否改 `America/New_York` 另行确认） | 见 #942 |
 | D8 | 新建里程碑 **M7 业务闭环与自动化** | #926–#942 已移入 |
+| D9 | **问题导向优先**：以「生产力最高价值的问题」排序，优化与修复只作为解决路径 | 见 §10 与 #941 |
 
 ## 2. 证据边界
 
@@ -225,31 +226,62 @@
 
 ## 9. Issue 清单（本次创建）
 
-> 2026-12-06 已创建 **#941（epic）+ #926–#942（16 个子项）**，全部带 `source:review` 标签，并已移入新建里程碑 **M7 业务闭环与自动化**（milestone #6）。
+> 2026-12-06 创建 **#941（epic）+ #926–#942**，随后按「问题导向优先」拆分 **#947–#955**。全部带 `source:review` 标签，均在里程碑 **M7 业务闭环与自动化**（milestone #6）。
+>
+> **优先级标签在 2026-12-06 07:5x 按问题导向重排**（Q1/Q2 升 p0，Q7–Q9 降 p1/p2）——标签只反映「先做什么」，具体执行顺序见 #941 正文与 §10。
 
 | # | 标题 | 优先级 | 标签 |
 |---|---|---|---|
 | #941 | epic: Keitaro 基线 + 自动化/AI 差异化（2026-12-06 战略转向） | — | epic, source:review, p1 |
-| #926 | [p0] 联盟 Connector 产品化：UI + apply 直落 + 凭据加密 + 定时同步 + 首批真实适配器 | p0 | enhancement, area/objects |
-| #927 | [p0] MaxConv 迁移导入器：源 / campaign / offer / 域名 / postback 只读导入 | p0 | enhancement, area/objects |
-| #928 | [p0] 流量源成本自动同步：TrafficSourceConnector + PropellerAds / Trillion / ActiveRevenue | p0 | enhancement, area/objects, area/reports |
-| #929 | [p1] 指标告警与通知通道（飞书优先） | p1 | enhancement, area/settings |
-| #930 | [p1] 归因窗口可配置至 90 天（attribution v2 + DO TTL 参数化 + 容量评估） | p1 | enhancement, area/click-path |
-| #931 | [p1] 报表维度扩展：ISP / 城市 / 连接类型 / 语言 / 关键词 + subId6–10 + 历史段 sub_id | p1 | enhancement, area/reports |
-| #932 | [p1] 容量缓存触顶主动失效（offer epoch bump）+ 容量 TTL 与配置 TTL 解耦 | p1 | debt, area/click-path, known-issue |
-| #933 | [p1] 缓存命中率监控与口径 | p1 | enhancement, area/click-path |
-| #934 | [p1] 命令面板（Spotlight）+ 自然语言意图 → 报表参数 | p1 | enhancement, area/reports |
-| #935 | [p1] 报表"发现→动作"闭环：异常信号 + 行内动作 | p1 | enhancement, area/reports |
-| #942 | [p1] 报表时区改为全球 IANA 时区下拉可选（含 `calendar.ts` 硬编码 UTC+8 与 URL 兼容） | p1 | enhancement, area/reports, area/settings |
-| #936 | [p2] 成本模型补 CPV（Trillion `$CPV`）与多币种汇率（USD/CAD） | p2 | enhancement, area/reports |
-| #937 | [p2] CAPI 扩展 Google Enhanced Conversions + event_id 去重 | p2 | enhancement, area/settings |
+| #942 | [p0][Q1] 报表时区改为全球 IANA 时区下拉可选 | p0 | enhancement, area/reports, area/settings |
+| #947 | [p0] Q1.1 报表时区：服务端 IANA 校验 + Settings → Main 时区下拉 | p0 | enhancement, area/settings, area/reports |
+| #948 | [p0] Q1.2 自定义时间区间时区感知（`calendar.ts` 硬编码 UTC+8）+ 历史 URL 兼容 | p0 | enhancement, area/reports |
+| #928 | [p0][Q2] 流量源成本自动同步：TrafficSourceConnector + Trillion / ActiveRevenue | p0 | enhancement, area/objects, area/reports |
+| #949 | [p0] Q2.0 外部数据源只读探活（8 个平台的凭据 / 端点 / 字段事实表） | p0 | enhancement, area/objects |
+| #950 | [p0] Q2.1 成本只读适配器：Trillion | p0 | enhancement, area/objects, area/reports |
+| #951 | [p0] Q2.2 成本只读适配器：ActiveRevenue | p0 | enhancement, area/objects, area/reports |
+| #952 | [p1] Q2.3 成本口径落到点击维度 + 报表来源标注 + 误差验收 | p1 | enhancement, area/reports |
+| #929 | [p1][Q3] 指标告警与通知通道（飞书优先） | p1 | enhancement, area/settings |
+| #953 | [p1] Q3.1 告警规则表 + cron 评估（ROI<0 / 转化骤降 / cap 触顶） | p1 | enhancement, area/settings |
+| #954 | [p1] Q3.2 飞书通知通道 + 通知中心已读 / 跳转 / 静默 | p1 | enhancement, area/settings |
+| #932 | [p1][Q4] 容量缓存触顶主动失效 + 容量 TTL 与配置 TTL 解耦 | p1 | debt, area/click-path, known-issue |
+| #930 | [p1][Q5] 归因窗口可配置至 90 天 | p1 | enhancement, area/click-path |
+| #935 | [p1][Q6] 报表「发现→动作」闭环：异常信号 + 行内动作 | p1 | enhancement, area/reports |
+| #955 | [p1] Q6.0 最小切片：统一确认弹窗替换全仓 `window.confirm` / `window.alert` | p1 | enhancement, area/objects |
+| #926 | [p1][Q7] 联盟 Connector 产品化：UI + apply 直落 + 凭据加密 + 定时同步 | p1 | enhancement, area/objects |
+| #927 | [p1][Q8] MaxConv 迁移导入器：源 / campaign / offer / 域名 / postback | p1 | enhancement, area/objects |
+| #934 | [p2][Q9] 命令面板（Spotlight）+ 确定性意图 → 报表参数 | p2 | enhancement, area/reports |
+| #936 | [p2][Q10] 成本模型补 CPV 与多币种汇率（USD/CAD） | p2 | enhancement, area/reports |
 | #938 | [p2] 统一确认弹窗 + EntityEditor / MantineEntityList 拆分（承接 #874/#881） | p2 | debt, area/objects |
-| #939 | [p2] Privacy 文案修正（已接入却写"未接入"，语义错位） | p2 | bug, area/settings |
+| #931 | [p2] 报表维度扩展：ISP / 城市 / 连接类型 / 语言 / 关键词 + subId6–10 | p2 | enhancement, area/reports |
+| #933 | [p2] 缓存命中率监控与口径 | p2 | enhancement, area/click-path |
+| #937 | [p2] CAPI 扩展 Google Enhanced Conversions + event_id 去重 | p2 | enhancement, area/settings |
 | #940 | [p2] E2E 选择器契约（data-testid + page object） | p2 | debt, area/ci |
+| #939 | [p2] Privacy 文案修正 | — | ✅ 已合入 PR #945（commit `3b6844e9`） |
 
 **后续批次（暂不建票）**：F6 出站宏与 iframe/blank-referrer、F9 postback 未知状态 202、F10 proxies 指标与垃圾源建议、P5 Cron 隔离、P6 边缘注水、V1–V4 设计系统收敛、E2/E3/E4 工程与文档治理。
 
-## 10. 未决与风险
+## 10. 问题导向优先级（2026-12-06 用户定调）
+
+判断标准：**① 是否影响每天的决策正确性**（数字错 → 决策错）；**② 是否消除每天的重复劳动**；③ 每个问题先交付 1–3 天可独立验收的最小切片，验收用业务判据（"和平台后台对上"）而非技术指标；④ **优化与修复只是解决路径，不单独立项**。
+
+| 序 | 问题（业务语言） | 最小切片 | Issue |
+|---|---|---|---|
+| **Q1** | 按纽约时间决策，系统按 UTC+8 切天 → "今天/昨天"、cap 日界、环比全错 | ① 服务端校验 + 时区下拉 ② `calendar.ts` 时区感知 + URL 兼容 | #942 → #947、#948 |
+| **Q2** | 成本是静态的 → ROI 不可信，停/加预算都在赌 | ⓪ 外部源只读探活 ① Trillion ② ActiveRevenue ③ 落到点击维度 + 来源标注 | #928 → #949、#950、#951、#952 |
+| **Q3** | 异常靠人盯，亏钱时没人知道 | ① 规则表 + cron 评估 ② 飞书通道 + 通知中心处理 | #929 → #953、#954 |
+| **Q4** | Offer 打满后仍放行最长 60 分钟 → 联盟拒付/降质 | A+B：触顶 bump epoch + 容量 TTL 解耦 | #932 |
+| **Q5** | 超过 7 天的首次转化被丢 → 收入漏记 | 归因 v2 + DO TTL 参数化 | #930 |
+| **Q6** | 看到亏损到停掉它要跳 5 次 | ⓪ 统一确认弹窗 ① 报表行内动作 + 异常筛选 | #935、#955 |
+| **Q7** | 每天手工搬 offer、核转化 | Connector UI + `apply` 直落 + 一个真实适配器 | #926 |
+| **Q8** | 新 tracker 里没有家底（191 源 / 685 campaign 还在 MaxConv） | 种子导入（源 / offer / 联盟 / 模板 / postback） | #927 |
+| **Q9** | 找页面/对象靠点菜单 | 命令面板（确定性，不接 LLM） | #934 |
+| **Q10** | 多币种混算（USD/CAD） | CPV + 汇率 | #936 |
+| **Q11** | 对账与余额看不见 | 依赖 Q2 / Q7 | 后续 |
+
+**两周排期与「明确不做」清单见 #941 正文**（单一事实源，避免本文与 Issue 双写漂移）。
+
+## 11. 未决与风险
 
 1. **报表时区默认值**：下拉已定（#942）；默认值是否从 `Asia/Shanghai` 改为 `America/New_York` 待确认（业务时区为纽约）。
 2. **Google Ads 无 API 凭据** → 成本同步覆盖不到两个 GA_PM 账号，需用户提供 OAuth / MCC。
