@@ -365,7 +365,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.goto(`/reports/${kind}?${params}`);
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
     const first = requests.length;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.length).toBeGreaterThan(first);
     await page.getByTestId("filters").click();
     const dialog = page.getByRole("dialog", { name: "Filters", exact: true });
@@ -379,7 +379,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.goBack();
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
     const returned = requests.length;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.length).toBeGreaterThan(returned);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
     if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(INITIAL);
@@ -419,7 +419,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
     if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(INITIAL);
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
     const refreshedId = kind === "clicks" ? "new-click" : "new-conversion";
     const refreshedRecord = page
@@ -435,7 +435,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(REFRESHED);
 
     const count = requests.length;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.length).toBeGreaterThan(count);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(REFRESHED);
   });
@@ -461,7 +461,7 @@ for (const kind of ["clicks", "conversions"] as const) {
 
     await page.clock.setFixedTime(new Date(REFRESHED));
     const count = requests.length;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.length).toBeGreaterThan(count);
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe("2026-11-10T20:30:51.000Z");
     await page.reload();
@@ -478,7 +478,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect.poll(() => requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-09T16:00:00.000Z");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe("2026-11-10T15:59:59.999Z");
     await page.clock.setFixedTime(new Date("2026-11-10T16:00:00.001Z"));
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-10T16:00:00.000Z");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe("2026-11-10T16:00:00.001Z");
 
