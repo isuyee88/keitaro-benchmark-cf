@@ -72,13 +72,21 @@ export async function loadFlowRuntimeVersionCached(
 ): Promise<FlowVersion> {
   const cacheKey = key("flow", flowId, flowVersionId);
   const value = await flowRuntimeCache.get(cacheKey, async () => {
-    if (kv) {
-      const cached = parse<FlowVersion>(await kv.get(cacheKey));
-      if (cached) return cached;
+    if (kv && typeof kv.get === "function") {
+      try {
+        const cached = parse<FlowVersion>(await kv.get(cacheKey));
+        if (cached) return cached;
+      } catch {
+        // KV 读失败回退 D1
+      }
     }
     const row = await loadFlowRuntimeVersion(db, flowId, flowVersionId);
-    if (row && kv) {
-      await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds }).catch(() => {});
+    if (row && kv && typeof kv.put === "function") {
+      try {
+        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
+      } catch {
+        // KV 写失败不阻断返回
+      }
     }
     return row;
   });
@@ -97,13 +105,21 @@ export async function loadLandingRuntimeVersionCached(
 ): Promise<LandingVersion> {
   const cacheKey = key("landing", landingId, landingVersionId);
   const value = await landingRuntimeCache.get(cacheKey, async () => {
-    if (kv) {
-      const cached = parse<LandingVersion>(await kv.get(cacheKey));
-      if (cached) return cached;
+    if (kv && typeof kv.get === "function") {
+      try {
+        const cached = parse<LandingVersion>(await kv.get(cacheKey));
+        if (cached) return cached;
+      } catch {
+        // KV 读失败回退 D1
+      }
     }
     const row = await loadLandingRuntimeVersion(db, landingId, landingVersionId);
-    if (row && kv) {
-      await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds }).catch(() => {});
+    if (row && kv && typeof kv.put === "function") {
+      try {
+        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
+      } catch {
+        // KV 写失败不阻断返回
+      }
     }
     return row;
   });
@@ -121,13 +137,21 @@ export async function loadFlowDeliveryVersionCached(
 ): Promise<FlowDeliveryVersion> {
   const cacheKey = key("flow-delivery", flowId, flowVersionId);
   const value = await flowDeliveryCache.get(cacheKey, async () => {
-    if (kv) {
-      const cached = parse<FlowDeliveryVersion>(await kv.get(cacheKey));
-      if (cached) return cached;
+    if (kv && typeof kv.get === "function") {
+      try {
+        const cached = parse<FlowDeliveryVersion>(await kv.get(cacheKey));
+        if (cached) return cached;
+      } catch {
+        // KV 读失败回退 D1
+      }
     }
     const row = await loadFlowDeliveryVersion(db, flowId, flowVersionId);
-    if (row && kv) {
-      await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds }).catch(() => {});
+    if (row && kv && typeof kv.put === "function") {
+      try {
+        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
+      } catch {
+        // KV 写失败不阻断返回
+      }
     }
     return row;
   });
