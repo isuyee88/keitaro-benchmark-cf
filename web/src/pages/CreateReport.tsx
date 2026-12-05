@@ -977,7 +977,11 @@ export default function CreateReport() {
                     <EntityRefLink
                       entity={dimensionEntity(d)!}
                       id={r.values[i]}
-                      label={entityLabel(query.data?.labels?.[d]?.[r.values[i]], r.values[i])}
+                      label={
+                        query.data?.labels?.[d]?.[r.values[i]]
+                          ? entityLabel(query.data.labels[d][r.values[i]], r.values[i])
+                          : r.values[i] || "—"
+                      }
                     />
                   ) : dimensionKindForColumn(d as Dim) ? (
                     <DimensionValue

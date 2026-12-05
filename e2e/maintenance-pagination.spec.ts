@@ -30,6 +30,7 @@ async function fixture(page: Page) {
     const path = url.pathname;
     if (path === "/api/admin/auth/me")
       return route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } });
+    if (path === "/api/admin/logs/system") return route.fulfill({ json: { ok: true, logs: [], next_before: null } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
     const system = path === "/api/admin/rollup/status";
     const kind = path.endsWith("/clicks") ? "clicks" : "conversions";

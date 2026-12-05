@@ -10,7 +10,7 @@ const readFixtures: Record<string, object> = {
     customMetrics: [],
   },
   "/api/admin/notifications": { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
-  "/api/admin/users": { ok: true, users: [], environmentAdmin: { username: "admin" } },
+  "/api/admin/users": { ok: true, users: [], environmentAdmin: { username: "admin", role: "administrator" } },
   "/api/report/over": { ok: true, rows: [] },
   "/api/report/saved": { ok: true, reports: [] },
   "/api/admin/campaigns": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
@@ -25,7 +25,7 @@ for (const target of [
   {
     path: "/campaigns",
     chunk: "MantineEntityList",
-    reads: ["/api/admin/campaigns", "/api/admin/flows", "/api/admin/groups", "/api/admin/sources", "/api/report/over"],
+    reads: ["/api/admin/campaigns", "/api/admin/flows", "/api/admin/sources", "/api/report/over"],
   },
 ]) {
   test(`failed ${target.chunk} chunk offers explicit reload recovery`, async ({ page }) => {

@@ -108,7 +108,8 @@ export default function Users() {
               {
                 accessor: "role",
                 title: "Role",
-                render: (row) => ROLE_LABEL[row.kind === "environment-admin" ? row.admin.role : row.user.role],
+                render: (row) =>
+                  ROLE_LABEL[(row.kind === "environment-admin" ? row.admin.role : row.user.role) ?? "administrator"],
               },
               {
                 accessor: "language",
