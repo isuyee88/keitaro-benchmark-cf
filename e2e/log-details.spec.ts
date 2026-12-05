@@ -314,7 +314,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toBeDisabled();
     options.error = false;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await table(page, kind)
       .getByRole("button", { name: /View .* details/ })
       .click();

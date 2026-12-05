@@ -467,7 +467,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         size: pageSize,
         sort,
         order,
-        range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "",
+        range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "24h",
         since: ui.range ? custom.since : "",
         until: ui.range ? custom.until : "",
       },
