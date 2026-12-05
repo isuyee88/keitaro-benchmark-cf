@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
-import { mockCampaignClickApiMetadata, mockSettingsApi, pickRelation } from "./helpers";
+import { mockCampaignClickApiMetadata, mockNotificationsApi, mockSettingsApi, pickRelation } from "./helpers";
 
 // F7 #3/#15–#21：对象编辑器字段补齐的 UI 契约。
 // 数据为脱敏 fixture；SQL/校验语义由 src/routes/admin.test.ts 覆盖。
@@ -23,7 +23,11 @@ async function pickTemplate(page: Page, label: string, query: string, option: Re
 }
 
 async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
+  await mockNotificationsApi(page);
   await mockCampaignClickApiMetadata(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    json(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+  );
   const store: Record<string, Row[]> = {
     campaigns: [],
     offers: [],

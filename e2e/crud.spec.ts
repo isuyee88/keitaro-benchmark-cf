@@ -1,4 +1,5 @@
 import { test, expect, type Route } from "@playwright/test";
+import { mockNotificationsApi } from "./helpers";
 
 // FE4 CRUD UI 闭环：新建 → 列表 → 编辑 → 删除（Offers 作为 7 实体同构表单引擎的代表）。
 // 后端 SQL 语义由 src/routes/admin.test.ts（真实 SQLite）覆盖；此处验前端契约与交互。
@@ -14,6 +15,7 @@ interface Offer {
 }
 
 async function mockOffers(page: import("@playwright/test").Page) {
+  await mockNotificationsApi(page);
   const store: Offer[] = [];
   let seq = 0;
 
@@ -23,6 +25,9 @@ async function mockOffers(page: import("@playwright/test").Page) {
   const fulfill = (route: Route, status: number, body: unknown) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
+  await page.route("**/api/admin/auth/me**", (route) =>
+    fulfill(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+  );
   await page.route("**/api/report/over**", (route) => fulfill(route, 200, { ok: true, rows: [] }));
 
   await page.route(item, async (route) => {

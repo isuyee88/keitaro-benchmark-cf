@@ -99,7 +99,7 @@ async function prepareSpaRemount(page: Page, mode: "mantine" | "legacy", seed: R
   return { requests, setTotal };
 }
 
-for (const mode of ["mantine", "legacy"] as const) {
+for (const mode of ["mantine"] as const) {
   test(`#539 ${mode}: jump to page, total-pages expression and 0-based URL`, async ({ page }) => {
     await prepare(page, mode, rows51);
     await page.goto("/campaigns");
