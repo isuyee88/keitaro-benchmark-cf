@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
+import { parseSearchIntent } from "../lib/search-intent";
 import { useDialogLayer } from "../lib/dialog-layer";
 import { Icon } from "./icons";
 import type { ObjectHit } from "./SearchObjectHits";
