@@ -17,6 +17,7 @@ export const BENCHMARKS = {
 
 export function parseTelemetryArgs(argv) {
   let base = "http://127.0.0.1:8811";
+  let lhBase = "";
   let out = "perf-telemetry.json";
   let iterations = 50;
   let warmup = 5;
@@ -27,6 +28,8 @@ export function parseTelemetryArgs(argv) {
     const a = argv[i];
     if (a === "--base" && argv[i + 1]) base = argv[++i];
     else if (a.startsWith("--base=")) base = a.slice("--base=".length);
+    else if (a === "--lh-base" && argv[i + 1]) lhBase = argv[++i];
+    else if (a.startsWith("--lh-base=")) lhBase = a.slice("--lh-base=".length);
     else if (a === "--out" && argv[i + 1]) out = argv[++i];
     else if (a.startsWith("--out=")) out = a.slice("--out=".length);
     else if (a === "--iterations" && argv[i + 1]) iterations = Number(argv[++i]);
@@ -37,6 +40,7 @@ export function parseTelemetryArgs(argv) {
 
   return {
     base: base.replace(/\/+$/, ""),
+    lhBase: (lhBase || base).replace(/\/+$/, ""),
     out: resolve(out),
     iterations: Number.isFinite(iterations) && iterations > 0 ? Math.floor(iterations) : 50,
     warmup: Number.isFinite(warmup) && warmup >= 0 ? Math.floor(warmup) : 5,
@@ -273,7 +277,7 @@ async function main() {
     report.lighthouse = { skipped: true, passed: true };
   } else {
     try {
-      report.lighthouse = await measureLighthouse(opts.base);
+      report.lighthouse = await measureLighthouse(opts.lhBase);
     } catch (err) {
       report.lighthouse = { error: err instanceof Error ? err.message : String(err), passed: false };
     }

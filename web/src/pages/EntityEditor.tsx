@@ -2,6 +2,7 @@
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Modal as MantineModal } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -939,6 +940,7 @@ export default function EntityEditor(props: EntityEditorProps) {
 }
 
 function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorProps) {
+  const { t } = useTranslation();
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
@@ -2614,8 +2616,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 onClose={resetInlineFlow}
                 size={800}
                 padding={0}
+                centered={false}
                 yOffset="0.5rem"
                 xOffset="0.5rem"
+                transitionProps={{ duration: 0 }}
                 zIndex={inlineFlowLayer.zIndex}
                 lockScroll={false}
                 closeOnEscape={false}
@@ -2630,7 +2634,13 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   aria-modal="true"
                   aria-label="Create Flow"
                   onClick={(e) => e.stopPropagation()}
-                  className="flex max-h-[calc(100dvh-1rem)] w-[800px] max-w-full flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    maxHeight: "calc(100dvh - 1rem)",
+                    overflow: "hidden",
+                  }}
+                  className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
                 >
                   <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
                     <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
@@ -2914,8 +2924,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             onClose={close}
             size={800}
             padding={0}
+            centered={false}
             yOffset="0.5rem"
             xOffset="0.5rem"
+            transitionProps={{ duration: 0 }}
             zIndex={entityModalLayer.zIndex}
             lockScroll={false}
             closeOnEscape={false}
@@ -2929,7 +2941,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               role="dialog"
               aria-modal="true"
               aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-              className="flex max-h-[calc(100dvh-1rem)] w-[800px] max-w-full flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]"
+              style={{ display: "flex", flexDirection: "column", maxHeight: "calc(100dvh - 1rem)", overflow: "hidden" }}
+              className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
               onClick={(e) => e.stopPropagation()}
               data-testid="entity-modal"
             >
@@ -2965,7 +2978,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   <button
                     ref={entityModalCloseRef}
                     type="button"
-                    aria-label="Close"
+                    aria-label={t("_24")}
                     className="grid h-11 w-11 place-items-center rounded text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
                     onClick={close}
                   >
@@ -3009,7 +3022,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 <form
                   id={formId}
                   data-testid="entity-form"
-                  className="flex min-h-0 flex-col"
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
                   noValidate={name === "flows" && isNew}
                   onSubmit={(e) => {
                     e.preventDefault();

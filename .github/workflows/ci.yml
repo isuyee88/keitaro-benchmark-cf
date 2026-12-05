@@ -258,14 +258,18 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
-      - name: Measure 302 P95 & Lighthouse against isolated fixture
+      - name: Measure 302 P95 & Lighthouse against isolated fixture + production preview
         env:
           FLOW_LOCAL_FIXTURE: "1"
         run: |
+          npm run build
           npm run dev:local -- --host 127.0.0.1 --port 8811 --strictPort > /tmp/dev-local.log 2>&1 &
           SERVER_PID=$!
-          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
-          node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --out perf-telemetry.json
+          npx vite preview --host 127.0.0.1 --port 8812 --strictPort > /tmp/preview-lh.log 2>&1 &
+          LH_PID=$!
+          trap 'kill $SERVER_PID $LH_PID 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8812/login >/dev/null && break; sleep 1; done
+          node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --lh-base http://127.0.0.1:8812 --out perf-telemetry.json
       - name: Upload performance telemetry artifact
         if: always()
         uses: actions/upload-artifact@v4
