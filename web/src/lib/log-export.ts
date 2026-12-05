@@ -78,3 +78,25 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
     cursor = { before: page.nextBefore, beforeId: page.nextBeforeId ?? undefined };
   }
 }
+
+/** #494：调用服务端游标分页流式导出端点（GET /api/admin/clicks/export?format=csv|html），突破客户端 5k 行限制（最高 100k 行）。 */
+export async function downloadServerClicksExport(
+  format: "csv" | "html",
+  args: Pick<LogExportArgs, "sinceIso" | "untilIso" | "filters">,
+): Promise<void> {
+  const params = new URLSearchParams({ format, since_iso: args.sinceIso });
+  if (args.untilIso) params.set("until_iso", args.untilIso);
+  if (args.filters && args.filters.length > 0) params.set("filters", JSON.stringify(args.filters));
+  const token = getToken();
+  const res = await fetch(`/api/admin/clicks/export?${params}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error(`Server export failed (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `clicks-export.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
