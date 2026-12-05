@@ -142,8 +142,9 @@ test("C1 attach search filters the picker without touching the panel", async ({ 
   await page.getByTestId("campaign-flow-attach").click();
   await page.getByLabel("Search Flows").fill("Gamma");
   await page.getByRole("button", { name: "Search" }).click();
-  await expect(page.getByTestId("flow-attach-row-12")).toBeVisible();
-  await expect(page.getByTestId("flow-attach-row-11")).toHaveCount(0);
+  const picker = page.getByTestId("flow-attach-table");
+  await expect(picker.getByTestId("flow-attach-select-12")).toBeVisible();
+  await expect(picker.getByTestId("flow-attach-select-11")).toHaveCount(0);
   // 搜索只作用于选择器：右栏仍展示已关联的 Flow。
   await expect(page.getByTestId("campaign-flows").getByRole("row", { name: /Alpha Shared/ })).toBeVisible();
 });

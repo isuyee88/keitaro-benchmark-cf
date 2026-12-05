@@ -115,9 +115,7 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
 });
 
 test("服务端校验失败（409 唯一冲突）在表单上方显示", async ({ page }) => {
-  await page.route(/\/api\/admin\/groups(\?.*)?$/, (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
-  );
+  await mockOffers(page);
   await page.route(/\/api\/admin\/offers(\?.*)?$/, (route) =>
     route.request().method() === "POST"
       ? route.fulfill({
