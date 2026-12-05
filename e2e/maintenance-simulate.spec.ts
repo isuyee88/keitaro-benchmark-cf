@@ -31,7 +31,7 @@ async function openShell(page: Page): Promise<{ bodies: unknown[]; forbidden: ()
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   // 删除类/旧模拟端点：任何出现都计数并本地拒绝（不触远端）。

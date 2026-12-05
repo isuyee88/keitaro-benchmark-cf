@@ -25,6 +25,12 @@ async function fixtureApi(page: Page) {
   }));
   await mockSettingsApi(page);
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const url = new URL(route.request().url()),
       path = url.pathname;
     const json = (body: unknown, status = 200) =>
@@ -52,7 +58,8 @@ async function fixtureApi(page: Page) {
       );
     }
     if (path.includes("settings")) return route.fallback();
-    if (path === "/api/admin/auth/me") return json({ ok: true, sub: "admin", iat: 1, exp: 9999999999 });
+    if (path === "/api/admin/auth/me")
+      return json({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 });
     if (path.includes("monitoring-tasks")) return json({ ok: true, tasks: [] });
     if (path === "/api/admin/campaigns/1")
       return json({ ok: true, row: { id: "1", name: "Progression UI fixture", state: "inactive" } });

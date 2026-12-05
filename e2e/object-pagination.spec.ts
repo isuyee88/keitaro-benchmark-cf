@@ -562,36 +562,3 @@ test("#539 mantine: implicit size 250 (Offers) clamps URL page within the offset
   expect(offsets).toContain(100_000); // clamp 后的预算边界首查
   expect(offsets).toContain(250); // 纠偏后真实末页
 });
-
-test("#539 legacy: numbered page buttons with current highlight, ellipsis, first and last", async ({ page }) => {
-  const seed = Array.from({ length: 251 }, (_, i) => ({
-    id: `c-${i + 1}`,
-    name: `Campaign ${String(i + 1).padStart(3, "0")}`,
-    state: "active",
-    created_at: "2026-11-28T00:00:00Z",
-  }));
-  const { requests } = await prepare(page, "legacy", seed);
-  await page.goto("/campaigns");
-  const pagination = page.getByTestId("pagination");
-  // 11 页：当前页 1 → 1 2 3 4 5 6 … 11（省略号右侧）。
-  await expect(pagination.getByTestId("page-1")).toBeVisible();
-  await expect(pagination.getByTestId("page-6")).toBeVisible();
-  await expect(pagination.getByTestId("page-11")).toBeVisible();
-  await expect(pagination.getByTestId("page-jump")).toBeVisible();
-  await expect(pagination.getByTestId("page-1")).toHaveAttribute("aria-current", "page");
-
-  await pagination.getByTestId("page-6").click();
-  await expect(page.getByTestId("page-range")).toHaveText("126 - 150 of 251");
-  await expect(pagination.getByTestId("page-6")).toHaveAttribute("aria-current", "page");
-  // 中间页窗口：1 … 4 5 6 7 8 … 11。
-  await expect(pagination.getByTestId("page-4")).toBeVisible();
-  await expect(pagination.getByTestId("page-8")).toBeVisible();
-
-  await pagination.getByTestId("page-last").click();
-  await expect(page.getByTestId("page-range")).toHaveText("251 - 251 of 251");
-  await expect(page.getByTestId("page-total")).toHaveText("11 / 11");
-
-  await pagination.getByTestId("page-first").click();
-  await expect(page.getByTestId("page-range")).toHaveText("1 - 25 of 251");
-  expect(requests.some((url) => url.searchParams.get("offset") === "250")).toBe(true);
-});

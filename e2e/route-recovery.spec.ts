@@ -58,7 +58,7 @@ for (const target of [
       expect(fixtureReads).toContain(new URL(response.url()).pathname);
     }
     if (target.chunk === "Users") {
-      expect(await responses[0].json()).toMatchObject({ ok: true, sub: "admin" });
+      expect(await responses[0].json()).toMatchObject({ ok: true, sub: "admin", role: "administrator" });
       await expect(page.getByTestId("users-page")).toBeVisible();
       const table = page.getByTestId("users-table");
       await expect(table.getByRole("cell", { name: "admin", exact: true })).toBeVisible();

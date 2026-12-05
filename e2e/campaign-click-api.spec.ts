@@ -32,7 +32,7 @@ async function setup(page: Page, initial?: Partial<Status>) {
     held: null as Route | null,
   };
   await page.route("**/api/admin/auth/me**", (route) =>
-    route.fulfill({ json: { ok: true, sub: "admin", iat: 1, exp: 9999999999 } }),
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
   );
   await page.route("**/api/admin/campaigns/1", async (route) => {
     if (route.request().method() === "PUT") {

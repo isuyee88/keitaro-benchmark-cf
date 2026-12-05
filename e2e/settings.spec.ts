@@ -15,7 +15,7 @@ async function open(page: Page, path: string, overrides: Record<string, unknown>
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   const state = await mockSettingsApi(page, overrides);
@@ -659,7 +659,7 @@ test("#437 Settings：HTTP 200 malformed response shows error and Retry recovers
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   const state = await mockSettingsApi(page);
@@ -691,7 +691,7 @@ test("#437 Settings：transient server failure automatically recovers", async ({
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   const settingsFixture = await mockSettingsApi(page);
@@ -750,7 +750,7 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
 

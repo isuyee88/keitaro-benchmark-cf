@@ -40,6 +40,12 @@ async function mockDimensions(page: Page, rows = [CLICK]) {
   await mockEntityApi(page);
   const requests: URL[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const url = new URL(route.request().url());
     const path = url.pathname;
     let body: unknown;
@@ -47,7 +53,7 @@ async function mockDimensions(page: Page, rows = [CLICK]) {
       requests.push(url);
       body = { ok: true, rows, has_more: false, next_before: null, next_before_id: null };
     } else if (path === "/api/admin/auth/me") {
-      body = { ok: true, sub: "admin", iat: 1, exp: 9999999999 };
+      body = { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 };
     } else if (path === "/api/runtime/currency") {
       body = { currency: "USD" };
     } else if (path === "/api/runtime/custom-metrics") {
