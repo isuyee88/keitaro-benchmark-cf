@@ -239,6 +239,19 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
       body: JSON.stringify({ ok: false, status: 500, error: `unmocked admin API: ${path}` }),
     });
   });
+  await page.route("**/api/admin/bootstrap**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        me: { ok: true, sub: "admin", role: "administrator" },
+        currency: "USD",
+        timezone: "Asia/Shanghai",
+        customMetrics: [],
+      }),
+    }),
+  );
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
       status: 200,

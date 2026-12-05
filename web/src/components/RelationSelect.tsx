@@ -77,17 +77,6 @@ export default function RelationSelect({
     const timer = window.setTimeout(() => setSearch(query.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [query]);
-  useEffect(() => {
-    if (!open) return;
-    const closeOutside = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) {
-        setOpen(false);
-        setQuery("");
-      }
-    };
-    document.addEventListener("mousedown", closeOutside);
-    return () => document.removeEventListener("mousedown", closeOutside);
-  }, [open]);
 
   const pages = useInfiniteQuery({
     queryKey: ["entities", entity, "relation", { search, campaignId, state }],

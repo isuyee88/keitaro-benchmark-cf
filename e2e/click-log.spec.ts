@@ -398,6 +398,9 @@ test("optional columns are searchable, selectable and retained after reload", as
 
 test("optional captured columns display actual values and configured currency on direct entry", async ({ page }) => {
   await mockClicks(page);
+  await page.route("**/api/admin/bootstrap**", (route) =>
+    route.fulfill({ json: { ok: true, currency: "EUR", timezone: "Asia/Shanghai", customMetrics: [] } }),
+  );
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "EUR" } }));
   await page.route("**/api/admin/clicks**", (route) =>
     route.fulfill({
