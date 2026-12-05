@@ -325,4 +325,18 @@ export default tseslint.config(
       complexity: ["warn", 15],
     },
   },
+  {
+    // #881 Phase 4：禁止新增手写 `fixed inset-0` 遮罩浮层，新增弹窗统一使用 Mantine 9 Modal / Drawer / Modal.Stack。
+    files: ["web/src/**/*.{ts,tsx}"],
+    ignores: ["web/src/components/DateRange.tsx", "web/src/pages/EntityEditor.tsx", "web/src/components/AppShell.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='className'] Literal[value=/\\bfixed\\s+inset-0\\b/]",
+          message: "Use Mantine Modal/Drawer instead of hand-written `fixed inset-0` overlays (#881).",
+        },
+      ],
+    },
+  },
 );
