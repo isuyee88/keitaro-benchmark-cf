@@ -60,12 +60,22 @@ export function HeaderMenu({
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  // #611 C03：打开后聚焦首项（ArrowUp 则为末项）；无 menuitem 的静态面板（通知空态）不夺焦。
+  // #611 C03：打开后聚焦首项（ArrowUp 则为末项）；若子菜单为 lazy chunk，待 menuitem 挂载后补聚焦。
   useEffect(() => {
     if (!open) return;
-    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
-    if (items.length > 0) items[focusLastRef.current ? items.length - 1 : 0].focus();
-    focusLastRef.current = false;
+    const focusEdge = () => {
+      const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+      if (items.length === 0) return false;
+      items[focusLastRef.current ? items.length - 1 : 0].focus();
+      focusLastRef.current = false;
+      return true;
+    };
+    if (focusEdge() || !menuRef.current) return;
+    const observer = new MutationObserver(() => {
+      if (focusEdge()) observer.disconnect();
+    });
+    observer.observe(menuRef.current, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [open]);
 
   const menuitems = () => menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];

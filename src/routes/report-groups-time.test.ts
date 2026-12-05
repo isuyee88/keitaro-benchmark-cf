@@ -47,8 +47,8 @@ describe("#492 time grouping dimensions on /api/report/group", () => {
     expect(body.rows[0].values).toEqual(["2026", "camp-a"]);
     const sql = query.mock.calls[0][0].query as string;
     expect(sql).toContain("toYear(timestamp) AS d0");
-    expect(sql).toContain("blob2 AS d1");
-    expect(sql).toContain("GROUP BY d0, d1");
+    expect(sql).toContain("blob2,");
+    expect(sql).toContain("GROUP BY d0, blob2");
   });
 
   it("marks time-grouped reports conversion-capable with D1 and merges real D1 buckets", async () => {

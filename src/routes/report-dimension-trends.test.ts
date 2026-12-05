@@ -45,7 +45,8 @@ describe("#498 trend dimension query contracts (mirrors lib/report.ts + report-m
     };
     for (const dim of DIMS) {
       const { sql } = trendDimensionTopQuery(dim, SINCE, undefined, undefined, 10, CLICK_AE_DATASETS.production);
-      expect(sql).toContain(`${expected[dim]} AS dim_value`);
+      expect(sql).toContain(`SELECT\n  ${expected[dim]},`);
+      expect(sql).toContain(`GROUP BY ${expected[dim]}`);
       expect(sql).toContain("index1 NOT LIKE '%:blocked'");
     }
   });
@@ -223,16 +224,16 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
 
   function dimensionMock(): ReturnType<typeof mockAnalytics> {
     return mockAnalytics((sql) => {
-      if (sql.includes("GROUP BY dim_value, bucket")) {
+      if (sql.includes("bucket,")) {
         return [
-          { dim_value: "1", bucket: "2026-11-01 00:00:00", clicks: 10, uniques: 7, cost: 0.1 },
-          { dim_value: "2", bucket: "2026-11-01 00:00:00", clicks: 5, uniques: 4, cost: 0.05 },
-          { dim_value: "2", bucket: "2026-11-02 00:00:00", clicks: 3, uniques: 2, cost: 0.02 },
+          { index1: "1", bucket: "2026-11-01 00:00:00", clicks: 10, uniques: 7, cost: 0.1 },
+          { index1: "2", bucket: "2026-11-01 00:00:00", clicks: 5, uniques: 4, cost: 0.05 },
+          { index1: "2", bucket: "2026-11-02 00:00:00", clicks: 3, uniques: 2, cost: 0.02 },
         ];
       }
       return [
-        { dim_value: "1", clicks: 10 },
-        { dim_value: "2", clicks: 5 },
+        { index1: "1", clicks: 10 },
+        { index1: "2", clicks: 5 },
       ];
     });
   }

@@ -414,8 +414,12 @@ export function groupedDimensionQuery(
     where.push("timestamp < $until");
     params.until = untilISO;
   }
-  const select = dims.map((d, index) => `${groupingDimExpr(d)} AS d${index}`).join(",\n  ");
-  const groupBy = dims.map((_, index) => `d${index}`).join(", ");
+  // Cloudflare AE SQL rejects aliasing a physical column (index1/blobN) when GROUP BY / ORDER BY
+  // references that alias; keep physical column names bare while aliasing time-bucket expressions.
+  const select = dims
+    .map((d, index) => (d in TIME_DIM_EXPR ? `${TIME_DIM_EXPR[d as TimeDim]} AS d${index}` : DIM_COL[d as Dim]))
+    .join(",\n  ");
+  const groupBy = dims.map((d, index) => (d in TIME_DIM_EXPR ? `d${index}` : DIM_COL[d as Dim])).join(", ");
   const limit = opts?.limit ?? 500;
   const offset = opts?.offset ?? 0;
   const sql = `

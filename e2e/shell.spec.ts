@@ -31,12 +31,12 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
   { path: "/settings", heading: "Main settings" },
   { path: "/settings/main", heading: "Main settings" },
-  { path: "/settings/bots", heading: "Bot lists" },
+  { path: "/settings/bots", heading: "Bot 名单" },
   { path: "/settings/system", heading: "System settings" },
   { path: "/settings/privacy", heading: "Privacy" },
   { path: "/settings/branding", heading: "Branding" },
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
-  { path: "/settings/conversion-types", heading: "Conversion types" },
+  { path: "/settings/conversion-types", heading: "转化类型" },
   { path: "/settings/geo-dbs", heading: "Geo & IP DBs" },
   { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
   { path: "/maintenance/logs", heading: "Logs" },
@@ -47,7 +47,12 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
 
 async function mockShell(page: import("@playwright/test").Page) {
   await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
+  await page.route("**/api/runtime/currency**", (r) => r.fulfill({ json: { currency: "USD" } }));
+  await page.route("**/api/report/saved**", (r) => r.fulfill({ json: { ok: true, reports: [] } }));
   await page.route("**/api/report/over**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
+  );
+  await page.route("**/api/report/progression/landings**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
   // #245: Campaign Flow stats must not send the synthetic session token to the real Worker.

@@ -3,6 +3,17 @@ import { createContext, useContext, useLayoutEffect, useRef, type RefObject } fr
 export const DialogDepth = createContext(0);
 type Layer = { depth: number; element: RefObject<HTMLElement | null> };
 let layers: Layer[] = [];
+const layerListeners = new Set<() => void>();
+const notifyLayerListeners = () => {
+  for (const listener of layerListeners) listener();
+};
+export function hasActiveDialogLayer(): boolean {
+  return layers.length > 0;
+}
+export function subscribeDialogLayers(listener: () => void): () => void {
+  layerListeners.add(listener);
+  return () => layerListeners.delete(listener);
+}
 const focusableSelector = "button, [href], input, select, textarea, [tabindex]";
 
 function focusable(element: HTMLElement) {
@@ -32,6 +43,7 @@ export function useDialogLayer(
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const layer = { depth, element };
     layers = [...layers, layer].sort((a, b) => a.depth - b.depth);
+    notifyLayerListeners();
     const isTop = () => layers.at(-1) === layer;
     const focusFirst = () => {
       const dialog = element.current;
@@ -60,17 +72,18 @@ export function useDialogLayer(
     const onFocus = (event: FocusEvent) => {
       if (isTop() && element.current && !element.current.contains(event.target as Node)) focusFirst();
     };
-    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("focusin", onFocus);
     if (isTop()) focusFirst();
     return () => {
       const wasTop = isTop();
       layers = layers.filter((candidate) => candidate !== layer);
-      document.removeEventListener("keydown", onKey, true);
+      notifyLayerListeners();
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("focusin", onFocus);
       const parent = layers.at(-1)?.element.current;
       if (wasTop && trigger?.isConnected && (!parent || parent.contains(trigger))) trigger.focus();
     };
   }, [depth, element, initialFocus, active]);
-  return { depth, zIndex: 40 + depth * 10 };
+  return { depth, zIndex: 300 + depth * 10 };
 }

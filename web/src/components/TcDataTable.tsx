@@ -178,6 +178,7 @@ export default function TcDataTable<T>({
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}
         sortIcons={SORT_ICONS}
+        sortLabels={{ ascending: "", descending: "", unsorted: "" }}
         {...(sortProps as object)}
       />
     </div>

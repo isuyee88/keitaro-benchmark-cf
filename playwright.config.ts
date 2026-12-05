@@ -21,7 +21,7 @@ export default defineConfig({
     // Real workerd navigation has a dedicated config; avoid rerunning it in the UI suite.
     "**/landing-navigation-workerd.spec.ts",
     // Screenshot baselines are generated on Windows and are not portable to Ubuntu Preview runners.
-    ...(REMOTE ? ["**/parity/visual.spec.ts"] : []),
+    ...(REMOTE || process.env.CI ? ["**/parity/visual.spec.ts"] : []),
   ],
   timeout: 30_000,
   // preview 是单进程，11 个浏览器并行时 chunk/接口会被饿死（页面 5s 内渲染不出来）。
@@ -67,14 +67,17 @@ export default defineConfig({
       : {
           command: "npm run preview -- --port 8787",
           url: "http://localhost:8787/api/health",
-          reuseExistingServer: true,
+          reuseExistingServer: !process.env.CI,
           timeout: 90_000,
-          // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；显式给代理，
-          // 否则启动卡在 "Establishing remote connection..." 导致健康检查超时。
-          env: {
-            HTTPS_PROXY: "http://127.0.0.1:7897",
-            HTTP_PROXY: "http://127.0.0.1:7897",
-          },
+          // preview 会为 Analytics 绑定建立远端连接（本机大陆直连被拦）；仅在非 CI 显式传代理。
+          ...(process.env.CI
+            ? {}
+            : {
+                env: {
+                  HTTPS_PROXY: "http://127.0.0.1:7897",
+                  HTTP_PROXY: "http://127.0.0.1:7897",
+                },
+              }),
         },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

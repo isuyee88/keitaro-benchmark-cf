@@ -309,7 +309,7 @@ test("Users shows administrator access and limits member actions", async ({ page
   );
   await open(page, "/users");
   const table = page.getByTestId("users-table");
-  await expect(table.getByRole("row", { name: /admin Administrator All objects/ })).toBeVisible();
+  await expect(table.getByRole("row", { name: /admin Administrator .* All objects/ })).toBeVisible();
   await expect(page.getByTestId("user-create")).toHaveCount(0);
   await expect(table.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
 });
@@ -605,6 +605,7 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
   await expect(page.getByTestId("archive-row-o-1")).toBeVisible();
   await expect(page.getByTestId("archive-row-o-2")).toBeVisible();
   await page.getByTestId("archive-purge-o-1").click();
+  await page.getByTestId("confirm-accept").click();
   await expect(page.getByTestId("archive-row-o-1")).toHaveCount(0);
   await expect(page.getByTestId("archive-row-o-2")).toBeVisible();
 
@@ -617,6 +618,7 @@ test("Archive：归档列表 → 恢复 → 永久删除 → Delete all（F7 #7�
 
   await page.getByTestId("archive-tab-offers").click();
   await page.getByTestId("archive-delete-all").click();
+  await page.getByTestId("confirm-accept").click();
   await expect(page.getByTestId("archive-empty")).toBeVisible();
   await expect(page.getByTestId("archive-delete-all")).toBeDisabled();
 
@@ -838,13 +840,15 @@ test("Branding：上传即时预览、非法文件提示、清除后回退（F7 
   await expect(page.getByTestId("branding-favicon-error")).toContainText(".ico");
   await expect(page.getByTestId("branding-favicon-empty")).toHaveCount(0);
 
-  // 清除 favicon → <link> 移除、回空态。
+  // 清除 favicon → 二次确认后 <link> 移除、回空态。
   await page.getByTestId("branding-favicon-remove").click();
+  await page.getByTestId("confirm-accept").click();
   await expect(faviconLink).toHaveCount(0);
   await expect(page.getByTestId("branding-favicon-empty")).toBeVisible();
 
   // 清除 logo 后回到空态，壳层回退默认文本品牌。
   await page.getByTestId("branding-logo-remove").click();
+  await page.getByTestId("confirm-accept").click();
   await expect(page.getByTestId("branding-logo-empty")).toBeVisible();
   await expect(page.getByTestId("branding-logo-preview")).toHaveCount(0);
   await expect(page.getByTestId("brand-logo")).toHaveCount(0);

@@ -33,7 +33,6 @@ const StatusModal = lazy(() => import("./StatusModal"));
 const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
 const NotificationMenu = lazy(() => import("./NotificationMenu"));
-const TcMantineProvider = lazy(() => import("./TcMantineProvider"));
 
 type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
 
@@ -536,9 +535,7 @@ export default function AppShell() {
             </div>
           }
         >
-          <TcMantineProvider>
-            <Outlet />
-          </TcMantineProvider>
+          <Outlet />
         </Suspense>
       </main>
 

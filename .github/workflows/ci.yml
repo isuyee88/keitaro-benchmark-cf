@@ -173,12 +173,17 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
+      - name: Build client & server bundle
+        run: npm run build
       - name: Run hermetic E2E
         env:
           FLOW_LOCAL_FIXTURE: "1"
         run: npx playwright test
+      - name: Run full E2E UI matrix (mocked preview)
+        if: always()
+        run: npx playwright test
       - name: Upload Playwright report on failure
-        if: failure()
+        if: failure() || always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
