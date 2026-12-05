@@ -65,6 +65,12 @@ async function mock(
 ) {
   const requests: URL[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const url = new URL(route.request().url());
     if (url.pathname === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (url.pathname === "/api/admin/conversions/1/history")

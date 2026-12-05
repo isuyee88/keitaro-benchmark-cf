@@ -112,7 +112,7 @@ export default function MantinePager({
         size="xs"
         onChange={(value) => value && onPageSize(Number(value))}
       />
-      <Text size="xs" ml={4} data-testid={rangeTestId} style={{ color: "var(--tc-muted)" }}>
+      <Text size="xs" ml={4} data-testid={rangeTestId} style={{ color: "var(--tc-text-muted)" }}>
         {rangeText}
       </Text>
       {showExport && (
