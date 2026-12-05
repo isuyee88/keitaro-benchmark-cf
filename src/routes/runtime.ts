@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { requireAdmin } from "../lib/auth";
+import { adminClaimsOf, requireAdmin } from "../lib/auth";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { readGeoProfileOptions } from "../lib/geo-profiles";
 
@@ -29,4 +29,21 @@ runtime.get("/custom-metrics", requireAdmin, async (c) => {
   const settings = await loadRuntimeSettings(c.env);
   c.header("Cache-Control", "no-store");
   return c.json({ ok: true, items: settings.customMetrics });
+});
+
+/** #881 Phase 3：管理端单接口边缘首屏预取，合并 auth/me + currency + timezone + customMetrics，减少 SPA 初始化串行瀑布。 */
+export const adminBootstrap = new Hono<{ Bindings: Env }>();
+adminBootstrap.get("/", async (c) => {
+  const claims = adminClaimsOf(c);
+  const settings = await loadRuntimeSettings(c.env);
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ok: true,
+    me: claims
+      ? { ok: true, sub: claims.sub, role: claims.role ?? "administrator", permissions: claims.permissions }
+      : null,
+    currency: settings.main.currency,
+    timezone: settings.main.reportTimezone,
+    customMetrics: settings.customMetrics,
+  });
 });

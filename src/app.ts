@@ -28,7 +28,7 @@ import { simulate } from "./routes/simulate";
 import { systemStatus } from "./routes/system-status";
 import { adminNotifications } from "./routes/admin-notifications";
 import { adminBranding, branding } from "./routes/branding";
-import { runtime } from "./routes/runtime";
+import { adminBootstrap, runtime } from "./routes/runtime";
 import { archive } from "./routes/archive";
 import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
@@ -190,6 +190,7 @@ app.route("/api/runtime", runtime);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
+app.route("/api/admin/bootstrap", adminBootstrap);
 app.route("/api/admin/auth", auth);
 app.route("/api/admin/analytics/progression", analyticsProgression);
 app.route("/api/admin/analytics/progression/read-diagnostic", reportProgressionDiagnostic);
