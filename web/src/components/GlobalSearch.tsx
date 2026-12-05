@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useDialogLayer } from "../lib/dialog-layer";
 import { Icon } from "./icons";
+import Modal from "./Modal";
 import type { ObjectHit } from "./SearchObjectHits";
 
 const SearchObjectHits = lazy(() => import("./SearchObjectHits"));
@@ -210,37 +210,11 @@ function SearchForm({
 
 function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: CloseSearch }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const { zIndex } = useDialogLayer(dialog, onClose, input);
   return (
-    <div
-      className="fixed inset-0 overflow-y-auto bg-black/40 p-3 pt-4"
-      style={{ zIndex }}
-      onClick={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("shell.search.label")}
-        tabIndex={-1}
-        className="rounded-md bg-[var(--tc-surface)] p-3 text-[var(--tc-text)] shadow-xl"
-      >
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="font-medium">{t("shell.search.label")}</h2>
-          <button
-            type="button"
-            aria-label={t("shell.search.close")}
-            onClick={() => onClose()}
-            className="grid h-10 w-10 place-items-center rounded hover:bg-[var(--tc-active)]"
-          >
-            <Icon name="close" width={20} height={20} />
-          </button>
-        </div>
-        <SearchForm actions={actions} mobile onClose={onClose} inputRef={input} />
-      </div>
-    </div>
+    <Modal title={t("shell.search.label")} width={500} onClose={() => onClose()}>
+      <SearchForm actions={actions} mobile onClose={onClose} inputRef={input} />
+    </Modal>
   );
 }
 
