@@ -22,6 +22,7 @@ import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
+import { loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
 import { loadFlowDeliveryVersion } from "../lib/runtime-delivery-versions";
 import {
   prepareIndependentEntry,
@@ -1127,8 +1128,9 @@ export async function executeClick(
     );
     if (!rows.length) return { reached: false, reservationId: null };
     // 容量计数必须全局：不能用 colo 作用域的访客分片，否则每个 colo 各自计 K，上限被放大。
+    // #664 H3：显式 locationHint=wnam 与 D1 主库同区，减少跨洲 DO 创建与调度延迟。
     const stub = env.UNIQUE_DO
-      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
+      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId), { locationHint: "wnam" }) as unknown as UniqueStub)
       : null;
     if (!stub || typeof stub.reserveFlowClick !== "function") return { reached: false, reservationId: null };
     const caps = rows
@@ -1153,12 +1155,10 @@ export async function executeClick(
   const releaseFlowCap = async (campaignId: string, flowId: string, reservationId: string | null): Promise<void> => {
     if (options.dryRun) return;
     if (!reservationId || !flowId) return;
-    const stub =
-      campaignId === entryPayload.campaignId && uniqueStub
-        ? uniqueStub
-        : env.UNIQUE_DO
-          ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId)) as unknown as UniqueStub)
-          : null;
+    // 退还名额必须命中与 reserveFlowClick 相同的全局 campaign cap DO（不能误用 colo visitor shard）。
+    const stub = env.UNIQUE_DO
+      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId), { locationHint: "wnam" }) as unknown as UniqueStub)
+      : null;
     if (!stub || typeof stub.releaseFlowClick !== "function") return;
     try {
       await stub.releaseFlowClick({ flowId, reservationId });
@@ -1677,7 +1677,12 @@ export async function executeClick(
                   ),
                 )
               : await timed(timingOn, c, "flow-version", () =>
-                  loadFlowRuntimeVersion(env.DB, selectedFlow.flowId, selectedFlow.flowVersionId!),
+                  loadFlowRuntimeVersionCached(
+                    env.DB,
+                    env.DOMAIN_CONFIG_CACHE,
+                    selectedFlow.flowId,
+                    selectedFlow.flowVersionId!,
+                  ),
                 );
         } catch {
           await captureFailedDeliveryParents();
