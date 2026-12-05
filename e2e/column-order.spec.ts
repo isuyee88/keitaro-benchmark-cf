@@ -57,7 +57,7 @@ for (const [path, table] of [
   test(`${path}: whole header drag and picker keyboard order agree and persist`, async ({ page }) => {
     const requests = await mockApis(page);
     await page.goto(path);
-    const headers = page.getByTestId(table).locator("thead th");
+    const headers = page.getByTestId(table).locator("thead [data-col-key]");
     await expect(headers.first()).toBeVisible();
     const original = await headers.allTextContents();
     expect(original.length).toBeGreaterThan(2);
@@ -116,8 +116,8 @@ test("Escape outside the picker preserves the next intentional checkbox click", 
 test("object tables accept dragging the header label and share picker order", async ({ page }) => {
   await mockApis(page);
   await page.goto("/offers");
-  const table = page.locator("table.tc-table").first();
-  const headers = table.locator("thead th[data-col-key]");
+  const table = page.getByTestId("entity-table").first();
+  const headers = table.locator("thead [data-col-key]");
   await expect(headers.first()).toBeVisible();
   const original = await headers.allTextContents();
   await dragColumn(page, headers.nth(1), headers.nth(0));
@@ -175,7 +175,7 @@ for (const [path, table] of [
       await page.getByRole("button", { name: "Create", exact: true }).click();
     }
     const grid = page.getByTestId(table);
-    const headers = grid.locator("thead th");
+    const headers = grid.locator("thead [data-col-key]");
     await expect(grid.locator("tbody tr").first()).not.toContainText("No data");
     const before = await headers.allTextContents();
     // Move the date/grouping key too, ensuring CSV does not hard-code it in column one.

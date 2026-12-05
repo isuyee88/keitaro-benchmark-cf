@@ -27,6 +27,7 @@ test("Map T1-T10 fills sub id slots and persists on save", async ({ page }) => {
   await page.getByRole("button", { name: "Parameters", exact: true }).click();
 
   await page.getByTestId("sub-id-preset").click();
+  await page.getByTestId("confirm-accept").click();
 
   await expect(page.getByLabel("Query parameter names 1", { exact: true })).toHaveValue("t1");
   await expect(page.getByLabel("Query parameter names 10", { exact: true })).toHaveValue("t10");
@@ -61,6 +62,7 @@ test("preset keeps existing custom mappings", async ({ page }) => {
   await page.goto("/campaigns/c1");
   await page.getByRole("button", { name: "Parameters", exact: true }).click();
   await page.getByTestId("sub-id-preset").click();
+  await page.getByTestId("confirm-accept").click();
   await expect(page.getByLabel("Query parameter names 1", { exact: true })).toHaveValue("zone");
   await expect(page.getByLabel("Query parameter names 2", { exact: true })).toHaveValue("t2");
 });
