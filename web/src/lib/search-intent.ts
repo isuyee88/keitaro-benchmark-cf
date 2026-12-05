@@ -28,6 +28,41 @@ function detectStatus(q: string): "rejected" | "approved" | undefined {
   return undefined;
 }
 
+function detectTargets(q: string, hasStatus: boolean) {
+  const conversions = /\b(conv|conversion|conversions|转化|订单)\b/i.test(q) || hasStatus;
+  const trends = /\b(trend|trends|趋势)\b/i.test(q);
+  const clicks = /\b(click|clicks|点击)\b/i.test(q) || (!conversions && !trends);
+  return { clicks, conversions, trends };
+}
+
+function clicksIntent(
+  range: string | undefined,
+  rangeLabel: string | undefined,
+  country: string | undefined,
+): IntentSuggestion {
+  const rules = country ? [{ field: "country", operator: "EQUALS", values: [country] }] : [];
+  const tags = [rangeLabel, country].filter(Boolean).join(" · ");
+  return {
+    key: "intent-clicks",
+    label: `Intent: Clicks log (${tags})`,
+    path: buildIntentUrl("/reports/clicks", range, rules),
+  };
+}
+
+function conversionsIntent(
+  range: string | undefined,
+  rangeLabel: string | undefined,
+  status: "rejected" | "approved" | undefined,
+): IntentSuggestion {
+  const rules = status ? [{ field: "status", operator: "EQUALS", values: [status] }] : [];
+  const tags = [rangeLabel, status].filter(Boolean).join(" · ");
+  return {
+    key: "intent-conversions",
+    label: `Intent: Conversions log (${tags})`,
+    path: buildIntentUrl("/reports/conversions", range, rules),
+  };
+}
+
 export function parseSearchIntent(raw: string): IntentSuggestion[] {
   const q = raw.trim();
   if (q.length < 3) return [];
@@ -37,30 +72,11 @@ export function parseSearchIntent(raw: string): IntentSuggestion[] {
   const statusHit = detectStatus(q);
   if (!rangeHit && !countryHit && !statusHit) return [];
 
-  const wantsConversions = /\b(conv|conversion|conversions|转化|订单)\b/i.test(q) || Boolean(statusHit);
-  const wantsTrends = /\b(trend|trends|趋势)\b/i.test(q);
-  const wantsClicks = /\b(click|clicks|点击)\b/i.test(q) || (!wantsConversions && !wantsTrends);
-
+  const targets = detectTargets(q, Boolean(statusHit));
   const out: IntentSuggestion[] = [];
-  if (wantsClicks) {
-    const rules = countryHit ? [{ field: "country", operator: "EQUALS", values: [countryHit] }] : [];
-    const tags = [rangeHit?.label, countryHit].filter(Boolean).join(" · ");
-    out.push({
-      key: "intent-clicks",
-      label: `Intent: Clicks log (${tags})`,
-      path: buildIntentUrl("/reports/clicks", rangeHit?.range, rules),
-    });
-  }
-  if (wantsConversions) {
-    const rules = statusHit ? [{ field: "status", operator: "EQUALS", values: [statusHit] }] : [];
-    const tags = [rangeHit?.label, statusHit].filter(Boolean).join(" · ");
-    out.push({
-      key: "intent-conversions",
-      label: `Intent: Conversions log (${tags})`,
-      path: buildIntentUrl("/reports/conversions", rangeHit?.range, rules),
-    });
-  }
-  if (wantsTrends) {
+  if (targets.clicks) out.push(clicksIntent(rangeHit?.range, rangeHit?.label, countryHit));
+  if (targets.conversions) out.push(conversionsIntent(rangeHit?.range, rangeHit?.label, statusHit));
+  if (targets.trends) {
     const tags = [rangeHit?.label, countryHit, statusHit].filter(Boolean).join(" · ");
     out.push({
       key: "intent-trends",
