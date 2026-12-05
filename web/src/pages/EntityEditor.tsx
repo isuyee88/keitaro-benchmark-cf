@@ -2,6 +2,7 @@
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Modal as MantineModal } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
@@ -2608,12 +2609,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
           {flowOpen && (
             <DialogDepth value={inlineFlowLayer.depth}>
-              <div
-                style={{ zIndex: inlineFlowLayer.zIndex }}
-                className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-black/40 p-2 sm:items-start sm:p-4 sm:pt-12"
-                onClick={resetInlineFlow}
+              <MantineModal.Root
+                opened
+                onClose={resetInlineFlow}
+                size={800}
+                zIndex={inlineFlowLayer.zIndex}
+                lockScroll={false}
+                closeOnEscape={false}
+                trapFocus={false}
+                returnFocus={false}
               >
-                <div
+                <MantineModal.Overlay backgroundOpacity={0.4} onClick={resetInlineFlow} />
+                <MantineModal.Content
                   ref={inlineFlowDialogRef}
                   tabIndex={-1}
                   role="dialog"
@@ -2899,13 +2906,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       <section>
         <h1 className="sr-only">{config.singular} 编辑器</h1>
         <DialogDepth value={entityModalLayer.depth}>
-          <div
-            style={{ zIndex: entityModalLayer.zIndex }}
-            className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-black/40 p-2 sm:items-start sm:p-4 sm:pt-12"
-            onClick={close}
-            data-testid="entity-modal-backdrop"
+          <MantineModal.Root
+            opened
+            onClose={close}
+            size={800}
+            zIndex={entityModalLayer.zIndex}
+            lockScroll={false}
+            closeOnEscape={false}
+            trapFocus={false}
+            returnFocus={false}
           >
-            <div
+            <MantineModal.Overlay backgroundOpacity={0.4} onClick={close} data-testid="entity-modal-backdrop" />
+            <MantineModal.Content
               ref={entityModalDialogRef}
               tabIndex={-1}
               role="dialog"
@@ -3183,8 +3195,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   {footer(isNew ? ui.submitLabel : "Save")}
                 </form>
               )}
-            </div>
-          </div>
+            </MantineModal.Content>
+          </MantineModal.Root>
         </DialogDepth>
       </section>
     </>
