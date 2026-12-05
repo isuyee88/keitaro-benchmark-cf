@@ -27,6 +27,7 @@ import { buildLandingRedirectUrl, createLandingRedirectResponse } from "./click-
 import type { DeferTask } from "./outbound-subid";
 import { createCt3 } from "./ct3";
 import { resolveCapacityOfferCached } from "./offer-capacity-cache";
+import { loadFlowDeliveryVersionCached } from "./runtime-version-cache";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
@@ -524,7 +525,12 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     if (!Number.isFinite(nowMs)) return unavailable();
     const macros = macrosChecked(input.macros);
     const version = await storage(() =>
-      loadFlowDeliveryVersion(primary(env.DB), input.version.flowId, input.version.flowVersionId),
+      loadFlowDeliveryVersionCached(
+        primary(env.DB),
+        env.DOMAIN_CONFIG_CACHE,
+        input.version.flowId,
+        input.version.flowVersionId,
+      ),
     );
     if (
       !version ||
@@ -643,7 +649,9 @@ export async function prepareDeliveryContinuation(
     if (!Number.isFinite(nowMs)) return unavailable();
     const p = input.capability;
     const macros = macrosChecked(p.macros);
-    const version = await storage(() => loadFlowDeliveryVersion(primary(env.DB), p.flowId, p.flowVersionId));
+    const version = await storage(() =>
+      loadFlowDeliveryVersionCached(primary(env.DB), env.DOMAIN_CONFIG_CACHE, p.flowId, p.flowVersionId),
+    );
     if (!version || !capabilityMatches(p, version, input.audience, nowMs)) return unavailable();
     const current = await currentFlow(env.DB, version);
     const reference = referenceFor(version, p.landingId);
@@ -729,7 +737,9 @@ export async function prepareLandingBridge(env: Env, input: LandingBridgeInput):
       )
     )
       return unavailable();
-    const version = await storage(() => loadFlowDeliveryVersion(primary(env.DB), p.flowId, p.flowVersionId));
+    const version = await storage(() =>
+      loadFlowDeliveryVersionCached(primary(env.DB), env.DOMAIN_CONFIG_CACHE, p.flowId, p.flowVersionId),
+    );
     if (!version || !capabilityMatches(p, version, input.audience, nowMs) || !continuationOffers(version, p).length)
       return unavailable();
     if (!(await currentFlow(env.DB, version))) return unavailable();

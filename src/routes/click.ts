@@ -22,7 +22,7 @@ import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
-import { loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
+import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
 import { loadFlowDeliveryVersion } from "../lib/runtime-delivery-versions";
 import {
   prepareIndependentEntry,
@@ -1670,8 +1670,9 @@ export async function executeClick(
           version =
             selectedFlow.flowDeliveryVersion === 2
               ? await timed(timingOn, c, "flow-version", () =>
-                  loadFlowDeliveryVersion(
+                  loadFlowDeliveryVersionCached(
                     hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
+                    env.DOMAIN_CONFIG_CACHE,
                     selectedFlow.flowId,
                     selectedFlow.flowVersionId!,
                   ),
