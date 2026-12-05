@@ -88,7 +88,9 @@ describe("#104 authenticated capture control", () => {
     expect((await post("/capture/1/2/disable")).status).toBe(200);
     expect(await readTrustedCapture(env as never, { campaignId: "1", flowId: "2" })).toBeNull();
     expect(DB.raw.prepare("SELECT COUNT(*) AS n FROM progression_capture_epochs").get().n).toBe(1);
-    expect(env.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "progression-capture" });
+    expect(env.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledWith({
+      key: expect.stringMatching(/^progression-capture:.+/),
+    });
   });
   it("limits before D1 and never returns private errors", async () => {
     const { post, env, primary } = await fixture();

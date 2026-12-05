@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import { PROGRESSION_SCHEMA } from "../../shared/progression-constants";
-import { requireAdmin } from "../lib/auth";
+import { adminRateLimitKey, requireAdmin } from "../lib/auth";
 import {
   acquireRollup,
   failRollup,
@@ -58,9 +58,9 @@ function failureResponse(c: DiagnosticContext, code: RollupFailure) {
   return c.json({ ok: false, synthetic: true, captureState: "not_enabled", code, reason: code }, failureStatus(code));
 }
 
-async function limiter(env: Env): Promise<"allowed" | "rate_limited" | "limiter_unavailable"> {
+async function limiter(env: Env, key: string): Promise<"allowed" | "rate_limited" | "limiter_unavailable"> {
   try {
-    const result = await env.ADMIN_RATE_LIMITER.limit({ key: "progression-rollup-diagnostic" });
+    const result = await env.ADMIN_RATE_LIMITER.limit({ key });
     if (typeof result?.success !== "boolean") return "limiter_unavailable";
     return result.success ? "allowed" : "rate_limited";
   } catch {
@@ -122,7 +122,7 @@ progressionRollupDiagnostic.get("/", async (c) => {
   noStore(c);
   if (c.env.ENVIRONMENT !== "preview") return c.json({ ok: false, status: 404 }, 404);
   if (new URL(c.req.url).search !== "") return c.json({ ok: false, code: "invalid_request" }, 400);
-  const limited = await limiter(c.env);
+  const limited = await limiter(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
     return c.json(
@@ -160,7 +160,7 @@ progressionRollupDiagnostic.post("/", async (c) => {
   if (new URL(c.req.url).search !== "") return c.json({ ok: false, code: "invalid_request" }, 400);
   const attempt = await parseAttempt(c);
   if (attempt === null) return invalidRequest(c);
-  const limited = await limiter(c.env);
+  const limited = await limiter(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
     return c.json(
