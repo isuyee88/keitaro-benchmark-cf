@@ -150,7 +150,10 @@ export default function TcDataTable<T>({
   const sortedRows = useMemo(() => sortRows<T>(rows, sortStatus), [rows, sortStatus]);
 
   const sortableColumns = useMemo(
-    () => columns.map((col) => (col.sortable === false || col.accessor == null ? col : { ...col, sortable: true })),
+    () =>
+      columns.map((col) =>
+        col.sortable === false || col.accessor == null || !col.title ? col : { ...col, sortable: true },
+      ),
     [columns],
   );
 
@@ -178,7 +181,6 @@ export default function TcDataTable<T>({
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}
         sortIcons={SORT_ICONS}
-        sortLabels={{ ascending: "", descending: "", unsorted: "" }}
         {...(sortProps as object)}
       />
     </div>

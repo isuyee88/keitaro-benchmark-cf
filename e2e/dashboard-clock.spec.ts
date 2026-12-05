@@ -18,6 +18,11 @@ async function mockDashboardClock(page: Page) {
     if (path === "/api/runtime/custom-metrics") return route.fulfill({ json: { ok: true, items: [] } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path === "/api/branding") return route.fulfill({ json: { ok: true, branding: {} } });
+    if (path === "/api/admin/notifications") {
+      return route.fulfill({
+        json: { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
+      });
+    }
     if (path === "/api/stats/summary") {
       requests.push(url);
       return route.fulfill({
