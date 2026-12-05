@@ -1,3 +1,4 @@
+import { Button, Group, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import Modal from "./Modal";
@@ -30,25 +31,23 @@ export default function ConfirmDialog({
 
   return (
     <Modal title={title} width={500} onClose={onCancel}>
-      <p className="text-sm leading-relaxed text-[var(--tc-text)]">{message}</p>
-      <div className="mt-6 flex justify-end gap-2">
-        <button type="button" className="tc-btn" disabled={busy} onClick={onCancel} data-testid="confirm-cancel">
+      <Text size="sm" lh={1.6} style={{ color: "var(--tc-text)" }}>
+        {message}
+      </Text>
+      <Group justify="flex-end" gap="xs" mt="lg">
+        <Button variant="default" disabled={busy} onClick={onCancel} data-testid="confirm-cancel">
           {cancelLabel ?? t("_24")}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
+        </Button>
+        <Button
+          variant="filled"
+          color={tone === "danger" ? "red" : undefined}
+          loading={busy}
           onClick={onConfirm}
           data-testid="confirm-accept"
-          className={
-            tone === "danger"
-              ? "tc-btn border-[var(--tc-danger)] bg-[var(--tc-danger)] font-medium text-[var(--tc-text-invert)] hover:brightness-95"
-              : "tc-btn tc-btn-primary font-medium"
-          }
         >
           {confirmLabel ?? "Confirm"}
-        </button>
-      </div>
+        </Button>
+      </Group>
     </Modal>
   );
 }

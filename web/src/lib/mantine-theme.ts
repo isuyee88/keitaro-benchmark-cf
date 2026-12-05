@@ -2,7 +2,19 @@
 // 让全应用统一的交互默认值（链接下划线、Badge 圆角、Modal 居中、Pagination/Tooltip 尺寸延迟、
 // 供只读表格用的小型键值 Table 密度/描边）从这里下发，替代各页面各自 set border/hover/empty。
 // 消费方：components/TcMantineProvider.tsx（每个懒加载页共享的 Mantine root）。
-import { Anchor, Badge, Modal, Pagination, Table, Tooltip, createTheme } from "@mantine/core";
+import {
+  Anchor,
+  Badge,
+  Button,
+  Modal,
+  Pagination,
+  SegmentedControl,
+  Select,
+  Table,
+  TextInput,
+  Tooltip,
+  createTheme,
+} from "@mantine/core";
 
 export const MANTINE_THEME = createTheme({
   fontFamily: "inherit",
@@ -13,6 +25,10 @@ export const MANTINE_THEME = createTheme({
     Anchor: Anchor.extend({ defaultProps: { underline: "hover" } }),
     // 状态徽标统一圆角（StatusBadge 渲染器）。
     Badge: Badge.extend({ defaultProps: { radius: "sm" } }),
+    Button: Button.extend({ defaultProps: { size: "sm", radius: "sm" } }),
+    Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
+    TextInput: TextInput.extend({ defaultProps: { size: "sm", radius: "sm" } }),
+    SegmentedControl: SegmentedControl.extend({ defaultProps: { size: "xs", radius: "sm" } }),
     // 自研 Modal.tsx 迁移到 Mantine Modal 后统一居中 + 半透明遮罩（#676 删除自研 Modal 的接驳点）。
     Modal: Modal.extend({ defaultProps: { centered: true, overlayProps: { backgroundOpacity: 0.55 } } }),
     Pagination: Pagination.extend({ defaultProps: { size: "sm" } }),
