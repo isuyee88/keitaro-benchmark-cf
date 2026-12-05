@@ -13,10 +13,14 @@ const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts",
 
 describe("#610 实体弹窗短视口布局", () => {
   it("弹窗外层恒为 flex 布局（不再只对 landings），正文单一纵滚，无 55vh 上限", () => {
-    expect(editor).toContain(
-      "flex max-h-[calc(100dvh-1rem)] w-[800px] max-w-full flex-col overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl sm:max-h-[calc(100dvh-4rem)]",
-    );
-    expect(editor).toContain('className="flex min-h-0 flex-col"');
+    const dialogs = [...editor.matchAll(/<MantineModal\.Content\b([\s\S]*?)<\/MantineModal\.Content>/g)];
+    expect(dialogs).toHaveLength(2);
+    for (const [dialog] of dialogs) {
+      expect(dialog).toMatch(
+        /style=\{\{\s*display: "flex",\s*flexDirection: "column",\s*maxHeight: "calc\(100dvh - 1rem\)",\s*overflow: "hidden"/,
+      );
+    }
+    expect(editor).toMatch(/data-testid="entity-form"\s+className="flex min-h-0 flex-1 flex-col overflow-hidden"/);
     expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
     expect(editor).not.toContain("max-h-[55vh]");
   });
