@@ -80,7 +80,7 @@ test.describe("Trends 工具栏窄屏可用性 (#609/B02)", () => {
 
       // 右侧日期/筛选/刷新/列设置：可见、在视口内且真实可点击（trial 无副作用，不开弹层）
       const rightControls = [
-        page.getByRole("button", { name: /Date range|时间范围/ }),
+        page.getByRole("button", { name: /Date range|Time Range|时间范围/ }),
         page.getByRole("button", { name: /^Filters/ }),
         page.getByRole("button", { name: /Refresh|刷新/ }),
         page.getByTestId("column-picker"),

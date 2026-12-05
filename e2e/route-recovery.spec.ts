@@ -2,6 +2,13 @@ import { expect, test } from "@playwright/test";
 
 const readFixtures: Record<string, object> = {
   "/api/admin/auth/me": { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 },
+  "/api/admin/bootstrap": {
+    ok: true,
+    me: { ok: true, sub: "admin", role: "administrator" },
+    currency: "USD",
+    timezone: "Asia/Shanghai",
+    customMetrics: [],
+  },
   "/api/admin/notifications": { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
   "/api/admin/users": { ok: true, users: [], environmentAdmin: { username: "admin" } },
   "/api/report/over": { ok: true, rows: [] },

@@ -41,14 +41,14 @@ test("report refresh refetches applied filters even while draft grouping differs
     });
   });
   await page.goto("/reports/create");
-  const refresh = page.getByRole("button", { name: "刷新", exact: true });
+  const refresh = page.getByRole("button", { name: /Refresh|刷新/, exact: true });
   await expect(refresh).toBeDisabled();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("cell", { name: "audit-offer-0", exact: true })).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.getByRole("button", { name: /Next page|下一页/, exact: true }).click();
+  await page.getByRole("button", { name: /Next page|下一页/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("51 - 60 of 60");
   await refresh.click();
   await expect.poll(() => requests.length).toBe(2);

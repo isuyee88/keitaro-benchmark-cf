@@ -308,6 +308,14 @@ test("Users shows administrator access and limits member actions", async ({ page
     }),
   );
   await open(page, "/users");
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "member", role: "member", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await page.reload();
   const table = page.getByTestId("users-table");
   await expect(table.getByRole("row", { name: /admin Administrator .* All objects/ })).toBeVisible();
   await expect(page.getByTestId("user-create")).toHaveCount(0);
