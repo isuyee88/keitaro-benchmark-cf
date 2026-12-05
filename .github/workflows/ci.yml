@@ -150,10 +150,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    # 捕获但非阻塞（2026-12-03）：shared-flow-journey 在 workerd fixture 上，campaign 详情页的
-    # "Create Flow" 按钮 disabled={isNew} 一直未 enable（实体未加载成功），非超时、是本机 workerd
-    # 联调才能定位的 fixture-UI 阻塞。e2e 仍进 CI 报告，但不阻塞合并；另 4 个门禁 job 须全绿。
+    timeout-minutes: 10
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -179,14 +176,55 @@ jobs:
         env:
           FLOW_LOCAL_FIXTURE: "1"
         run: npx playwright test
-      - name: Run full E2E UI matrix (mocked preview)
-        if: always()
-        run: npx playwright test
       - name: Upload Playwright report on failure
-        if: failure() || always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-fixture
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  e2e-ui:
+    name: e2e-ui (playwright full matrix, shard ${{ matrix.shard }}/4)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Build client & server bundle
+        run: npm run build
+      - name: Run full E2E UI matrix (shard ${{ matrix.shard }}/4)
+        run: npx playwright test --shard=${{ matrix.shard }}/4
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-ui-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
@@ -252,7 +290,7 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, perf, codex]
+    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, e2e-ui, perf, codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -271,6 +309,7 @@ jobs:
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
           | `e2e` (Playwright workerd+fixture) | Non-blocking | `${{ needs.e2e.result }}` |
+          | `e2e-ui` (Playwright full matrix 4 shards) | Non-blocking | `${{ needs.e2e-ui.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
           EOF
