@@ -11,6 +11,7 @@
 import type { KVNamespace } from "@cloudflare/workers-types";
 import type { D1Database } from "@cloudflare/workers-types";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
+import { loadFlowDeliveryVersion } from "./runtime-delivery-versions";
 import { TieredCache } from "./tiered-cache";
 
 const DEFAULT_TTL_SECONDS = 300;
@@ -29,9 +30,14 @@ export interface RuntimeCacheKV {
 
 type FlowVersion = Awaited<ReturnType<typeof loadFlowRuntimeVersion>>;
 type LandingVersion = Awaited<ReturnType<typeof loadLandingRuntimeVersion>>;
+type FlowDeliveryVersion = Awaited<ReturnType<typeof loadFlowDeliveryVersion>>;
 
 const flowRuntimeCache = new TieredCache<string, FlowVersion>({ ttlMs: L0_TTL_MS, maxEntries: L0_MAX_ENTRIES });
 const landingRuntimeCache = new TieredCache<string, LandingVersion>({
+  ttlMs: L0_TTL_MS,
+  maxEntries: L0_MAX_ENTRIES,
+});
+const flowDeliveryCache = new TieredCache<string, FlowDeliveryVersion>({
   ttlMs: L0_TTL_MS,
   maxEntries: L0_MAX_ENTRIES,
 });
@@ -40,6 +46,7 @@ const landingRuntimeCache = new TieredCache<string, LandingVersion>({
 export function resetRuntimeVersionCache(): void {
   flowRuntimeCache.invalidateAll();
   landingRuntimeCache.invalidateAll();
+  flowDeliveryCache.invalidateAll();
 }
 
 function key(type: string, id: string, versionId: string): string {
@@ -101,6 +108,30 @@ export async function loadLandingRuntimeVersionCached(
     return row;
   });
   if (value === null) landingRuntimeCache.invalidate(cacheKey);
+  return value;
+}
+
+/** KV-first 读 v2 flow delivery 运行版本（内容寻址不可变，#753 子系统 A）；miss 回退 D1 并回填 KV。 */
+export async function loadFlowDeliveryVersionCached(
+  db: Parameters<typeof loadFlowDeliveryVersion>[0],
+  kv: RuntimeCacheKV | KVNamespace | undefined,
+  flowId: string,
+  flowVersionId: string,
+  ttlSeconds = DEFAULT_TTL_SECONDS,
+): Promise<FlowDeliveryVersion> {
+  const cacheKey = key("flow-delivery", flowId, flowVersionId);
+  const value = await flowDeliveryCache.get(cacheKey, async () => {
+    if (kv) {
+      const cached = parse<FlowDeliveryVersion>(await kv.get(cacheKey));
+      if (cached) return cached;
+    }
+    const row = await loadFlowDeliveryVersion(db, flowId, flowVersionId);
+    if (row && kv) {
+      await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds }).catch(() => {});
+    }
+    return row;
+  });
+  if (value === null) flowDeliveryCache.invalidate(cacheKey);
   return value;
 }
 
