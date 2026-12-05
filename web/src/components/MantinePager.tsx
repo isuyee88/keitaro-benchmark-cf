@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Group, Pagination, Select, Text } from "@mantine/core";
 
 import { Icon } from "./icons";
+import { createPrefetchHandlers } from "../lib/prefetch";
 import { L } from "../lib/ui-label";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +20,8 @@ export default function MantinePager({
   hasNext,
   onPrev,
   onNext,
+  onPrefetchPrev,
+  onPrefetchNext,
   onExport,
   exportDisabled,
   exportLabel = "Export",
@@ -43,6 +46,8 @@ export default function MantinePager({
   hasNext: boolean;
   onPrev: () => void;
   onNext: () => void;
+  onPrefetchPrev?: () => void;
+  onPrefetchNext?: () => void;
   onExport: () => void;
   exportDisabled?: boolean;
   exportLabel?: string;
@@ -78,10 +83,24 @@ export default function MantinePager({
     <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
       {cursor ? (
         <>
-          <ActionIcon variant="default" size="md" aria-label={previous} disabled={!hasPrev} onClick={onPrev}>
+          <ActionIcon
+            variant="default"
+            size="md"
+            aria-label={previous}
+            disabled={!hasPrev}
+            onClick={onPrev}
+            {...(hasPrev && onPrefetchPrev ? createPrefetchHandlers(onPrefetchPrev) : {})}
+          >
             <Icon name="chevron" width={14} height={14} className="rotate-180" />
           </ActionIcon>
-          <ActionIcon variant="default" size="md" aria-label={following} disabled={!hasNext} onClick={onNext}>
+          <ActionIcon
+            variant="default"
+            size="md"
+            aria-label={following}
+            disabled={!hasNext}
+            onClick={onNext}
+            {...(hasNext && onPrefetchNext ? createPrefetchHandlers(onPrefetchNext) : {})}
+          >
             <Icon name="chevron" width={14} height={14} />
           </ActionIcon>
         </>
@@ -98,8 +117,14 @@ export default function MantinePager({
               : control === "last"
                 ? { "aria-label": "Last page" }
                 : control === "previous"
-                  ? { "aria-label": previous }
-                  : { "aria-label": following }
+                  ? {
+                      "aria-label": previous,
+                      ...(hasPrev && onPrefetchPrev ? createPrefetchHandlers(onPrefetchPrev) : {}),
+                    }
+                  : {
+                      "aria-label": following,
+                      ...(hasNext && onPrefetchNext ? createPrefetchHandlers(onPrefetchNext) : {}),
+                    }
           }
         />
       )}

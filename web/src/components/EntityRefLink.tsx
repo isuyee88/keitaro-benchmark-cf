@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import type { EntityName } from "../lib/entities";
 import { entityHref } from "../lib/entity-link";
+import { createPrefetchHandlers, prefetchEntityDetail } from "../lib/prefetch";
 
 export interface EntityRefLinkProps {
   entity: EntityName;
@@ -27,12 +28,15 @@ export default function EntityRefLink({ entity, id, label, title, className, to 
   const href = to ?? entityHref(entity, id);
   const text = label != null && String(label).trim() !== "" ? String(label) : String(id ?? "—");
   if (!href) return <span className={className}>{text}</span>;
+  const sid = id == null ? "" : String(id);
+  const prefetch = createPrefetchHandlers(() => prefetchEntityDetail(entity, sid));
   return (
     <Link
       className={`tc-link tc-entity-ref${className ? ` ${className}` : ""}`}
       to={href}
       title={title ?? text}
       data-entity-ref={entity}
+      {...prefetch}
       onClick={(event) => event.stopPropagation()}
     >
       {text}

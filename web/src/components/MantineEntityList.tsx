@@ -43,6 +43,7 @@ import {
 } from "../lib/mantine-column-state";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, getEntity, type EntityName } from "../lib/entities";
+import { createPrefetchHandlers, shouldPrefetchData } from "../lib/prefetch";
 import {
   classifyReconciled,
   makeSelectionEpoch,
@@ -1957,6 +1958,34 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
 
+  const prefetchPage = (targetPage: number) => {
+    if (!shouldPrefetchData() || targetPage < 0 || targetPage >= pages) return;
+    const nextKey = [
+      listQueryKey[0],
+      listQueryKey[1],
+      listQueryKey[2],
+      { ...listQueryKey[3], page: targetPage },
+    ] as const;
+    void qc
+      .prefetchQuery({
+        queryKey: nextKey,
+        queryFn: ({ signal }) => {
+          assertOfferReadSession();
+          return listEntitiesPage(name, {
+            limit: pageSize,
+            offset: targetPage * pageSize,
+            ...listFilters,
+            includeCapacity: name === "offers" ? true : undefined,
+            includeFlowCounts: flowsColumnVisible ? true : undefined,
+            ...sortOptions,
+            signal,
+          });
+        },
+        staleTime: 25_000,
+      })
+      .catch(() => {});
+  };
+
   return (
     <Stack gap="sm" className="tc-mantine-page" data-testid={`object-list-${name}`}>
       <Group justify="space-between" align="flex-end">
@@ -2668,12 +2697,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           withControls
           getControlProps={(control) =>
             control === "first"
-              ? { "aria-label": "First page" }
+              ? { "aria-label": "First page", ...createPrefetchHandlers(() => prefetchPage(0)) }
               : control === "last"
-                ? { "aria-label": "Last page" }
+                ? { "aria-label": "Last page", ...createPrefetchHandlers(() => prefetchPage(Math.max(0, pages - 1))) }
                 : control === "previous"
-                  ? { "aria-label": "Previous page" }
-                  : { "aria-label": "Next page" }
+                  ? { "aria-label": "Previous page", ...createPrefetchHandlers(() => prefetchPage(page - 1)) }
+                  : { "aria-label": "Next page", ...createPrefetchHandlers(() => prefetchPage(page + 1)) }
           }
         />
         {total > 0 && (
