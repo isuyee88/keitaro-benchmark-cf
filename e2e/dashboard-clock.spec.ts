@@ -40,7 +40,7 @@ async function mockDashboardClock(page: Page) {
 }
 
 async function selectPreset(page: Page, label: string) {
-  await page.getByRole("button", { name: "时间范围", exact: true }).click();
+  await page.getByRole("button", { name: /^时间范围/ }).click();
   await page
     .getByRole("dialog", { name: "时间范围", exact: true })
     .getByRole("button", { name: label, exact: true })
@@ -98,12 +98,12 @@ test("Dashboard reselects Today and restores a preset from browser history with 
 
   const beforeSevenDays = api.requests.length;
   await selectPreset(page, "Last 7 days");
-  await expect(page.getByRole("button", { name: "时间范围", exact: true })).toContainText("Last 7 days");
+  await expect(page.getByRole("button", { name: /^时间范围/ })).toContainText("Last 7 days");
   await expectUnifiedBounds(api.requests, "2026-11-05T16:05:00.000Z", "2026-11-12T16:05:00.000Z", beforeSevenDays);
   await page.clock.setFixedTime(new Date("2026-11-12T16:12:00.000Z"));
   const beforeHistory = api.requests.length;
   await page.goBack();
-  await expect(page.getByRole("button", { name: "时间范围", exact: true })).toContainText("Today");
+  await expect(page.getByRole("button", { name: /^时间范围/ })).toContainText("Today");
   await expectUnifiedBounds(api.requests, "2026-11-12T16:00:00.000Z", "2026-11-12T16:10:00.000Z", beforeHistory);
   expect(api.unexpected).toEqual([]);
 });

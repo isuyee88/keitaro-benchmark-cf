@@ -38,7 +38,7 @@ test.describe("Trends 工具栏窄屏可用性 (#609/B02)", () => {
       expect(dims.scrollWidth).toBeLessThanOrEqual(dims.innerWidth + 1);
 
       // 4 个粒度按钮各自完全可见且两两不重叠
-      const group = page.getByRole("group", { name: /Time granularity|时间粒度/ });
+      const group = page.getByRole("group", { name: /Time granularity|时间粒度/i });
       await expect(group).toBeVisible();
       const buttons = group.getByRole("button");
       await expect(buttons).toHaveCount(4);
@@ -110,7 +110,7 @@ test.describe("Trends 工具栏窄屏可用性 (#609/B02)", () => {
     await expect(page.getByTestId("trends-table")).toBeVisible();
     expect(mock.unmocked, `unmocked admin APIs: ${mock.unmocked.join(", ")}`).toEqual([]);
 
-    const group = page.getByRole("group", { name: /Time granularity|时间粒度/ });
+    const group = page.getByRole("group", { name: /Time granularity|时间粒度/i });
     await expect(group).toBeVisible();
     const g = await group.boundingBox();
     const d = await page.getByRole("button", { name: "时间范围" }).boundingBox();

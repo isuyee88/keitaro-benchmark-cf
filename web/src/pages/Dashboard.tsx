@@ -361,30 +361,34 @@ export default function Dashboard() {
             ))}
           </select>
           {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 #47 e2e 锚点。 */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={t("dashboard.dateRange.label")}
-              className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen((v) => !v)}
-            >
-              <span className="truncate">
-                {dateValue.kind === "custom"
-                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                  : (RANGES.find((r) => r.key === range)?.label ?? "Today")}
-              </span>
-              <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
-            </button>
-            {dateOpen && (
-              <DateRange
-                ariaLabel={t("dashboard.dateRange.label")}
-                value={dateValue}
-                onChange={(value) => updateQuery({ dateValue: value })}
-                onClose={() => setDateOpen(false)}
-              />
-            )}
-          </div>
+          {(() => {
+            const dateText =
+              dateValue.kind === "custom"
+                ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                : (RANGES.find((r) => r.key === range)?.label ?? "Today");
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={`${t("dashboard.dateRange.label")}: ${dateText}`}
+                  className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+                  aria-expanded={dateOpen}
+                  onClick={() => setDateOpen((v) => !v)}
+                >
+                  <span className="truncate">{dateText}</span>
+                  <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+                </button>
+                {dateOpen && (
+                  <DateRange
+                    ariaLabel={t("dashboard.dateRange.label")}
+                    value={dateValue}
+                    onChange={(value) => updateQuery({ dateValue: value })}
+                    onClose={() => setDateOpen(false)}
+                  />
+                )}
+              </div>
+            );
+          })()}
           <select
             aria-label={t("dashboard.compareRange.label")}
             className="tc-select w-[170px]"
