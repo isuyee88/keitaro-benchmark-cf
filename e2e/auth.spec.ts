@@ -59,10 +59,7 @@ test("登录成功 → 写入 token 并回到 next 页", async ({ page }) => {
   await page.getByRole("button", { name: "登录" }).click();
 
   await expect(page).toHaveURL(/\/offers$/);
-  // #44：对象列表页无 h1（参考实现对齐），页面标识由 entity-table + help 链接承载。
-  await expect(page.getByTestId("entity-table")).toBeVisible();
-  // 帮助链接文案随语言切换（zh-CN 默认），断言走稳定 testid 而不是可见文案。
-  await expect(page.getByTestId("entity-help")).toBeVisible();
+  await expect(page.getByTestId("object-list-offers")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBe("e2e-jwt");
 });
 

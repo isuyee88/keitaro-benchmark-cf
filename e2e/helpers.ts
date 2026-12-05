@@ -22,6 +22,17 @@ export async function mockNotificationsApi(page: Page): Promise<void> {
 /** Mock Dashboard shell (stats, recent clicks/conversions, auth/me, health). */
 export async function mockDashboardApi(page: Page): Promise<void> {
   await mockNotificationsApi(page);
+  await page.route("**/api/admin/bootstrap**", (r) =>
+    r.fulfill({
+      json: {
+        ok: true,
+        me: { ok: true, sub: "admin", role: "administrator" },
+        currency: "USD",
+        timezone: "Asia/Shanghai",
+        customMetrics: [],
+      },
+    }),
+  );
   await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
