@@ -30,9 +30,10 @@ import {
   type IndependentRuntimeResult,
 } from "../lib/independent-runtime";
 import {
-  loadDeliverySideEffectControls,
+  loadDeliverySideEffectControlsCached,
   prepareDeliveryEntry,
   type DeliveryRuntimeResult,
+  type DeliverySideEffectControls,
 } from "../lib/landing-delivery-runtime";
 import { readTrustedCapture } from "../lib/progression-capture";
 import { independentVisitorBinding } from "../lib/independent-visitor-binding";
@@ -523,10 +524,10 @@ export async function executeClick(
   const entryWhitelist = Array.isArray(entryCampaignCfg?.whitelist) ? entryCampaignCfg.whitelist : [];
   const entryUsesIpClassList = [...entryBlacklist, ...entryWhitelist].some((r) => r?.type === "ip_class");
   const entryHasV2 = entryFlows.some((flow) => flow.flowDeliveryVersion === 2);
-  let entryDeliveryControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
+  let entryDeliveryControls: DeliverySideEffectControls | null = null;
   let deliveryControlsError = false;
   const entryDeliveryTask = entryHasV2
-    ? loadDeliverySideEffectControls(env.DB, entryPayload.campaignId).catch(() => {
+    ? loadDeliverySideEffectControlsCached(env, entryPayload.campaignId).catch(() => {
         deliveryControlsError = true;
         return null;
       })
@@ -946,11 +947,11 @@ export async function executeClick(
     entryCampaignCfg?.cookiesTtl && entryCampaignCfg.cookiesTtl > 0 ? entryCampaignCfg.cookiesTtl * 1000 : undefined;
   // side-effect 授权在同一请求内可能被多次需要（entry + 选中 flow + parent），按 campaignId memoize，
   // 避免同一次点击重复跨区读 D1（每次 ~170ms）。
-  const sideEffectControlsMemo = new Map<string, ReturnType<typeof loadDeliverySideEffectControls>>();
+  const sideEffectControlsMemo = new Map<string, Promise<DeliverySideEffectControls>>();
   const sideEffectControlsFor = (campaignId: string) => {
     let pending = sideEffectControlsMemo.get(campaignId);
     if (!pending) {
-      pending = timed(timingOn, c, "d1-side-effects", () => loadDeliverySideEffectControls(env.DB, campaignId));
+      pending = timed(timingOn, c, "d1-side-effects", () => loadDeliverySideEffectControlsCached(env, campaignId));
       sideEffectControlsMemo.set(campaignId, pending);
     }
     return pending;
@@ -1230,7 +1231,7 @@ export async function executeClick(
     //   random     = 等权随机（忽略 weight）；
     //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
     const rotation = campaignCfg?.flowRotation ?? "weighted";
-    let sideEffectControls: Awaited<ReturnType<typeof loadDeliverySideEffectControls>> | null = null;
+    let sideEffectControls: DeliverySideEffectControls | null = null;
     if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
       try {
         // Filter evaluation may await other services; renew authorization immediately before affinity writes.
