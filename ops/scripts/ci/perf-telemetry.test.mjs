@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computePercentiles, formatSummaryMarkdown, parseTelemetryArgs } from "./perf-telemetry.mjs";
+import {
+  BENCHMARKS,
+  cacheHitRecap,
+  computePercentiles,
+  formatSummaryMarkdown,
+  parseCacheCohorts,
+  parseTelemetryArgs,
+} from "./perf-telemetry.mjs";
 
 test("parseTelemetryArgs parses defaults and custom flags", () => {
   const def = parseTelemetryArgs([]);
@@ -52,4 +59,31 @@ test("formatSummaryMarkdown renders 302 P95 and Lighthouse benchmark table", () 
   assert.match(md, /PASS/);
   assert.match(md, /best-practices \| 88 \| >= 90 \| BELOW_TARGET/);
   assert.match(md, /Non-blocking telemetry/);
+});
+
+test("parseCacheCohorts extracts cfg-src/cap-src from Server-Timing", () => {
+  const cohorts = parseCacheCohorts("cfg-src:memo;dur=0, cap-src:cache;dur=1, cfg-src:memo;dur=0, cap-src:d1;dur=3");
+  assert.deepEqual(cohorts.cfg, ["memo", "memo"]);
+  assert.deepEqual(cohorts.cap, ["cache", "d1"]);
+  assert.deepEqual(parseCacheCohorts(""), { cfg: [], cap: [] });
+});
+
+test("cacheHitRecap computes cohort hit rates and d1 fallback ratio", () => {
+  const recap = cacheHitRecap({
+    cfg: ["memo", "cache", "kv", "d1"],
+    cap: ["memo", "cache", "kv"],
+  });
+  assert.equal(recap.cfg.hitRatePercent, 75);
+  assert.equal(recap.cap.hitRatePercent, 100);
+  assert.equal(recap.d1FallbackRatio, 0.1429);
+  assert.equal(recap.passed, false);
+  assert.equal(BENCHMARKS.cacheHitRateMinPercent, 99.5);
+});
+
+test("cacheHitRecap marks PASS at/above 99.5% and tolerates empty cohorts", () => {
+  const good = cacheHitRecap({ cfg: ["memo", "cache", "kv"], cap: ["memo", "cache", "kv"] });
+  assert.equal(good.passed, true);
+  const empty = cacheHitRecap({ cfg: [], cap: [] });
+  assert.equal(empty.passed, false);
+  assert.equal(empty.cfg.hitRatePercent, null);
 });

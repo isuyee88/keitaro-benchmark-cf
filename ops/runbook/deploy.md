@@ -303,29 +303,21 @@ curl -sS -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/cache/tie
 
 ## 10. CI 自动部署通道（CI-5 #78 / CI-7 #80）
 
-`.github/workflows/deploy.yml`：main push 触发后，checkout 该次运行的 `github.sha`；`verify-merge-gate` 必须找到以该 SHA 合并到本仓 main 的确切 PR，验证其 head 的 local/preflight 与最新 cloud verify/drift/preview-e2e 证据，并确认 merge commit 的 tree 与已验证 PR head 的 tree 一致，才进入部署链：
+`.github/workflows/deploy.yml`（2026-12-04 起为自动发布主通道，用户已授权）：`ci` 在 `main` 上成功后经 `workflow_run` 触发，或 `workflow_dispatch` 手动派发。流程不绕过仓库唯一发布入口——先锁定 `target` SHA，若已被更新的 main 提交取代则跳过（不产生新版本）；随后用 `setup-workspace`（.node-version 24）调用 `node ops/run.mjs deploy prod --yes --bypass`（GitHub Actions 环境无本机 `.git/local-release-evidence` 归档；`ci.yml` 已通过全部阻塞门禁，故按 AGENTS.md 2026-11-28 书面授权用 `--bypass`，strict 路径留给本机手动发布）。上线后校验 `https://p.isuyee.com/api/health` 的 `tag` 必须等于 `gh-<sha>`。
 
 ```
-checkout@v6 → verify-merge-gate（确切 merged PR + local/preflight + verify/drift/preview-e2e）
-→ setup-node → npm ci → active deployment snapshot（split traffic fail-closed）
-→ DO lifecycle prepare（实际 service migration_tag + active version + base/candidate SHA/tree）
-→ expand-only-guard → d1 migrate staging（远程，经 CLOUDFLARE_API_TOKEN secret）
-→ build + check:bundle → artifact hash + 留存 → capture revoke + acknowledged readback
-→ DO before-upload（再次核验 artifact / remote baseline）→ wrangler deploy --var ENVIRONMENT:prod --tag gh-<full-sha> --message commit/run-url
-→ DO after-upload（实际 migration_tag + exact version tag/message）
-→ parse Wrangler version event + verify active deployment version ID → prod-verify（8 项冒烟 + health version ID/tag match）
-→ capture register（fresh exact deployment/version/health；不启用 scope）
-→ upload/active-version/verify/register failure → DO recovery decision
-→ ordinary 同边界且 exact release ownership → before-rollback → capture revoke + readback → rollback <captured-prior-version-id> + assert restored deployment
-→ namespace bootstrap / 未知远端状态 → 留存证据，禁止 pre-v3 rollback，独立审查向前恢复
-→ deploy/reconcile/verify 失败 → 自动开 [ci-deploy] 部署失败 Issue（指纹查重）
+ci@main success 或 workflow_dispatch
+→ 锁定 target SHA → 若被更新 main 取代则跳过（不发布）
+→ 校验 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID → setup-workspace(.node-version 24)
+→ node ops/run.mjs deploy prod --yes --bypass（D1/DO/上传/健康核验）
+→ curl p.isuyee.com/api/health → tag 必须 gh-<sha>
 ```
 
-- **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
-- **部署互斥与边界**：concurrency `prod-deploy` 使自动和人工派发部署串行执行，`cancel-in-progress: false` 保留正在运行的部署。派发时要求请求 SHA 等于 workflow 的 main SHA；随后发布门禁核对该确切 PR/head/tree 证据。串行执行不保证该 SHA 在排队后仍是最新 main。
-- **直推补偿**：main push 仍会触发 workflow，但 `verify-merge-gate` 会在迁移前拒绝无确切 merged PR 或证据不齐的提交；`push-main-guard` 另行告警（cicd.md §3）。
+- **预授权语义**：merge 到 main = 用户已授权该次部署与远程迁移（CI-5 计划裁决 + AGENTS.md 2026-12-04）；任何**不经 PR** 的 main 直推由 push-main-guard 告警（cicd.md §3）。
+- **部署互斥与边界**：concurrency `deploy-prod` 使自动和人工派发部署串行执行，`cancel-in-progress: false` 保留正在运行的部署；workflow 内先做「最新 main」守卫，避免陈旧提交覆盖新版本。
+- **直推补偿**：main push 仍触发 workflow，但 `deploy.yml` 的 latest-guard 会在 `ops/run.mjs` 之前拒绝非最新 main；`push-main-guard` 另行告警（cicd.md §3）。
 - **KPI-3 计时**：deploy run 日志 issue step 打点「冒烟开始 → rollback 完成」；基线表见 cicd.md §6。
-- 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 仍 ask。
+- 本地红线不变：裸 `wrangler deploy` 仍被 hook 硬拦；`node ops/run.mjs deploy prod` 的 strict/`--bypass` 语义见 AGENTS.md 与 `ops/runbook/local-release.md`。
 
 ### 10.1 Durable Object namespace 生命周期边界
 

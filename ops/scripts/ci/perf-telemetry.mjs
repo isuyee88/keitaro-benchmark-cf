@@ -13,7 +13,43 @@ import { pathToFileURL } from "node:url";
 export const BENCHMARKS = {
   redirect302P95Ms: 200,
   lighthouseMinScore: 90,
+  // #720 缓存命中门禁：#753 最新权威口径为 L0+L1 命中率 >= 99.5%；本脚本以「D1 回源占比」反向
+  // 度量缓存命中（cfg-src/cap-src 中非 d1 即命中）。stricter 时该门禁一并生效。
+  cacheHitRateMinPercent: 99.5,
 };
+
+/** 从 302 响应的 Server-Timing 头解析缓存来源扎堆（cfg-src:<src> / cap-src:<src>）。 */
+export function parseCacheCohorts(serverTiming) {
+  const out = { cfg: [], cap: [] };
+  if (!serverTiming) return out;
+  const re = /(cfg-src|cap-src):([a-z0-9]+)/g;
+  let m;
+  while ((m = re.exec(serverTiming)) !== null) out[m[1] === "cfg-src" ? "cfg" : "cap"].push(m[2]);
+  return out;
+}
+
+export function cacheHitRecap(cohorts) {
+  const recap = {};
+  for (const key of ["cfg", "cap"]) {
+    const list = cohorts[key] || [];
+    const total = list.length;
+    const d1 = list.filter((s) => s === "d1").length;
+    recap[key] = {
+      samples: total,
+      bySrc: list.reduce((acc, s) => ((acc[s] = (acc[s] || 0) + 1), acc), {}),
+      hitRatePercent: total > 0 ? Number((((total - d1) / total) * 100).toFixed(2)) : null,
+    };
+  }
+  const totalCohortSamples = recap.cfg.samples + recap.cap.samples;
+  const d1Samples = (recap.cfg.bySrc.d1 || 0) + (recap.cap.bySrc.d1 || 0);
+  recap.d1FallbackRatio = totalCohortSamples > 0 ? Number(Number((d1Samples / totalCohortSamples).toFixed(4))) : null;
+  recap.passed =
+    recap.cfg.samples > 0 &&
+    recap.cap.samples > 0 &&
+    recap.cfg.hitRatePercent !== null &&
+    recap.cfg.hitRatePercent >= BENCHMARKS.cacheHitRateMinPercent;
+  return recap;
+}
 
 export function parseTelemetryArgs(argv) {
   let base = "http://127.0.0.1:8811";
@@ -118,6 +154,27 @@ export function formatSummaryMarkdown(report) {
     }
   }
 
+  lines.push("", "### 3. Cache Hit Rate (Benchmark: cfg/cap >= 99.5%, via Server-Timing cohorts)", "");
+  const cache = report.redirect302?.cache;
+  if (!cache) {
+    lines.push("- **Status**: N/A (no Server-Timing cache cohorts observed)");
+  } else {
+    const rows = ["| Cohort | Samples | Hit Rate | bySrc |", "|---|---:|---:|---|"];
+    for (const key of ["cfg", "cap"]) {
+      const c = cache[key];
+      const hitMark =
+        c.hitRatePercent === null
+          ? "-"
+          : c.hitRatePercent >= BENCHMARKS.cacheHitRateMinPercent
+            ? "PASS"
+            : "BELOW_TARGET";
+      rows.push(`| ${key} | ${c.samples} | ${c.hitRatePercent ?? "N/A"}% (${hitMark}) | ${JSON.stringify(c.bySrc)} |`);
+    }
+    lines.push(rows.join("\n"));
+    lines.push(`- **D1 fallback ratio**: ${cache.d1FallbackRatio ?? "N/A"} (target < 0.5%)`);
+    lines.push(`- **Status**: ${cache.passed ? "PASS" : "BELOW_TARGET"}`);
+  }
+
   lines.push("", "> Note: Non-blocking telemetry for AI Agent optimization tracking.");
   return lines.join("\n") + "\n";
 }
@@ -181,6 +238,7 @@ async function measure302Redirect(base, warmup, iterations) {
 
   const clickUrl = `${base}/c/${campaign.id}`;
   const samples = [];
+  const cohorts = { cfg: [], cap: [] };
   let status302Count = 0;
 
   for (let i = 0; i < warmup + iterations; i += 1) {
@@ -188,6 +246,10 @@ async function measure302Redirect(base, warmup, iterations) {
     const res = await fetch(clickUrl, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     await res.arrayBuffer().catch(() => {});
     const dt = performance.now() - t0;
+    // #720/#753 缓存命中：读取 302 的 Server-Timing 头中的 cfg-src/cap-src 扎堆（只读，不改热路径）。
+    const picked = parseCacheCohorts(res.headers.get("server-timing") || "");
+    cohorts.cfg.push(...picked.cfg);
+    cohorts.cap.push(...picked.cap);
     if (i >= warmup) {
       samples.push(dt);
       if (res.status === 302) status302Count += 1;
@@ -195,12 +257,14 @@ async function measure302Redirect(base, warmup, iterations) {
   }
 
   const metrics = computePercentiles(samples);
+  const cache = cacheHitRecap(cohorts);
   return {
     url: clickUrl,
     warmup,
     iterations,
     status302Count,
     metrics,
+    cache,
     benchmarkMs: BENCHMARKS.redirect302P95Ms,
     passed: status302Count > 0 && metrics.p95 !== null && metrics.p95 < BENCHMARKS.redirect302P95Ms,
   };
@@ -292,7 +356,10 @@ async function main() {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
   }
 
-  const allPassed = Boolean(report.redirect302?.passed) && Boolean(report.lighthouse?.passed);
+  const allPassed =
+    Boolean(report.redirect302?.passed) &&
+    Boolean(report.lighthouse?.passed) &&
+    Boolean(report.redirect302?.cache?.passed);
   if (opts.strict && !allPassed) {
     process.exit(1);
   }
