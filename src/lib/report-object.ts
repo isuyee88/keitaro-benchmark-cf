@@ -600,12 +600,12 @@ export function trendDimensionTopQuery(
   return {
     sql: `
 SELECT
-  ${col} AS dim_value,
+  ${col},
   COUNT()               AS clicks
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
-GROUP BY dim_value
-ORDER BY clicks DESC, dim_value ASC
+GROUP BY ${col}
+ORDER BY clicks DESC, ${col} ASC
 LIMIT ${limit}`,
     params,
   };
@@ -637,15 +637,15 @@ export function trendDimensionSeriesQuery(
   return {
     sql: `
 SELECT
-  ${col}               AS dim_value,
+  ${col},
   ${TREND_BUCKET_EXPR[bucket]} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
-GROUP BY dim_value, bucket
-ORDER BY dim_value ASC, bucket ASC`,
+GROUP BY ${col}, bucket
+ORDER BY ${col} ASC, bucket ASC`,
     params,
   };
 }
@@ -856,18 +856,19 @@ export async function queryTrendDimensionPage(
   types: MetricConversionType[] | undefined,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
 ): Promise<{ rows: TrendDimensionRow[]; values: string[] }> {
+  const col = TREND_DIM_COL[dim];
   const top = await queryReport<Record<string, unknown>>(
     ai,
     trendDimensionTopQuery(dim, since, until, filters, limit, dataset),
   );
-  const values = top.map((row) => String(row.dim_value ?? "")).filter((value) => value !== "");
+  const values = top.map((row) => String(row[col] ?? row.dim_value ?? "")).filter((value) => value !== "");
   if (values.length === 0) return { rows: [], values };
   const raw = await queryReport<Record<string, unknown>>(
     ai,
     trendDimensionSeriesQuery(dim, bucket, since, until, filters, values, dataset),
   );
   const clicks = raw.map((row) => ({
-    dimValue: String(row.dim_value ?? ""),
+    dimValue: String(row[col] ?? row.dim_value ?? ""),
     bucket: String(row.bucket ?? ""),
     clicks: +(row.clicks as number) || 0,
     uniques: +(row.uniques as number) || 0,

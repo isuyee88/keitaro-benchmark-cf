@@ -235,12 +235,12 @@ export default function Integrations() {
   return (
     <section data-testid="integrations-page">
       <header className="mb-5 flex items-center gap-4">
-        <h1 className="page-title mb-0">Integrations</h1>
+        <h1 className="page-title mb-0">{t("shell.nav.Integrations")}</h1>
         <a
           className="tc-link ml-auto inline-flex items-center gap-1"
           href="mailto:support@example.com?subject=Suggest%20integration"
         >
-          Suggest integration
+          {t("shell.integrations.suggest")}
         </a>
       </header>
 
@@ -260,7 +260,9 @@ export default function Integrations() {
               data-testid={`integration-${card.slug}`}
             >
               <CardIdentity card={card} />
-              <p className="mt-4 text-sm leading-5 text-[var(--tc-text)]">{card.description}</p>
+              <p className="mt-4 text-sm leading-5 text-[var(--tc-text)]">
+                {t(`shell.integrations.card.${card.slug}`, { defaultValue: card.description })}
+              </p>
             </Link>
           ) : (
             <CapiCardShell
@@ -281,9 +283,10 @@ export default function Integrations() {
       </div>
 
       <p className="mt-6 text-xs text-[var(--tc-text-muted)]">
+        {t("shell.integrations.note")}{" "}
         {enabledCount > 0
-          ? `Facebook Conversions API / TikTok Events API 已启用 ${enabledCount} 项；Google Ads 成本拉取与 Facebook 成本拉取仍未实现，其余卡片为参考目录静态说明。`
-          : "Facebook Conversions API 与 TikTok Events API 现可配置真实转化回传；Google Ads / Facebook 成本拉取仍未实现，其余卡片为参考目录静态说明。"}
+          ? `Facebook Conversions API / TikTok Events API 已启用 ${enabledCount} 项；Google Ads 成本拉取与 Facebook 成本拉取仍未实现。`
+          : "Facebook Conversions API 与 TikTok Events API 现可配置真实转化回传；Google Ads / Facebook 成本拉取仍未实现。"}
       </p>
     </section>
   );
@@ -350,7 +353,9 @@ function CapiCardShell({
           {config.enabled ? t("integrations.capi.enabledBadge") : t("integrations.capi.disabledBadge")}
         </span>
       </div>
-      <p className="text-sm leading-5 text-[var(--tc-text)]">{card.description}</p>
+      <p className="text-sm leading-5 text-[var(--tc-text)]">
+        {t(`shell.integrations.card.${card.slug}`, { defaultValue: card.description })}
+      </p>
 
       <label className="flex items-center gap-2 text-sm text-[var(--tc-text)]">
         <input

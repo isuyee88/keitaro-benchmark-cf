@@ -99,14 +99,15 @@ describe("report.ts SQL 模板（加权口径）", () => {
     });
     expect(paged.sql).toContain("LIMIT 2001");
     expect(paged.sql).toContain("OFFSET 2000");
-    // #492：分组查询统一以 d0..dN 别名输出（白名单列不受分页影响）。
-    expect(paged.sql).toContain("GROUP BY d0, d1");
-    expect(paged.sql).toContain("blob6 AS d0,\n  blob2 AS d1");
+    // 物理列保持原名（AE SQL 不支持物理列 AS d0 后在 GROUP BY 中引用别名）。
+    expect(paged.sql).toContain("GROUP BY blob6, blob2");
+    expect(paged.sql).toContain("blob6,\n  blob2");
   });
 
   it("#105 groupedDimensionQuery 含 bots 聚合（blob10=is_bot 加权 CASE SUM）；mapGroupRows 归一", () => {
     const q = groupedDimensionQuery(["flowId"], "2026-11-01T00:00:00Z");
-    expect(q.sql).toContain("blob3 AS d0");
+    expect(q.sql).toContain("blob3,");
+    expect(q.sql).not.toContain("AS d0");
     expect(q.sql).not.toContain("OFFSET");
     expect(q.sql).toContain("SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots");
     const rows = mapGroupRows(

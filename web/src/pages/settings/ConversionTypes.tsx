@@ -151,6 +151,7 @@ export default function ConversionTypes({
                 accessor: "nextStatuses",
                 title: t("settings.conversionTypes.colNextStatuses"),
                 width: 140,
+                sortable: false,
                 // #480：Next statuses 列——可查看已配置的有向后继流转。
                 render: (item) => (
                   <span className="text-[var(--tc-muted)]">{item.nextStatuses.length > 0 ? nextNames(item) : "—"}</span>

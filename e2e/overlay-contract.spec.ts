@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { mockNotificationsApi } from "./helpers";
 
 async function openLog(page: Page, log: "clicks" | "conversions") {
   const requests: URL[] = [];
+  await mockNotificationsApi(page);
   await page.clock.setFixedTime(new Date("2026-11-11T04:00:00Z"));
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
   await page.route("**/api/admin/exports", (route) => route.fulfill({ json: { ok: true, row: { id: "export" } } }));
@@ -37,7 +39,7 @@ async function openLog(page: Page, log: "clicks" | "conversions") {
         rows,
         has_more: start === 0,
         next_before: start === 0 ? "2026-11-10T12:00:00Z" : null,
-        next_before_id: start === 0 ? 25 : null,
+        next_before_id: start === 0 ? (log === "clicks" ? "25" : 25) : null,
       },
     });
   });

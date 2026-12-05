@@ -495,5 +495,29 @@ export async function mockSettingsApi(page: Page, overrides: Record<string, unkn
     }),
   );
 
+  await page.route("**/api/admin/logs/system*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, logs: [], next_before: null }),
+    }),
+  );
+
+  await page.route("**/api/admin/integrations/capi*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        tokens: { facebook: false, tiktok: false },
+        config: {
+          facebook: { enabled: false, pixelId: "", eventName: "Purchase" },
+          tiktok: { enabled: false, pixelId: "", eventName: "CompletePayment" },
+        },
+        logs: [],
+      }),
+    }),
+  );
+
   return state;
 }

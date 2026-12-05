@@ -36,6 +36,7 @@ export const i18nReady: Promise<unknown> = i18n
     // Locale files use flat keys that contain dots ("shell.nav.Reports"); never split them into paths.
     keySeparator: false,
     fallbackLng: "en-US",
+    partialBundledLanguages: true,
     interpolation: {
       escapeValue: false, // React already escapes
     },
@@ -57,15 +58,20 @@ export async function ensureLocaleForPrimaryLanguage(): Promise<void> {
     return; // 初始化失败走回退语言，不阻塞挂载。
   }
   const base = (i18n.language || i18n.resolvedLanguage || "").toLowerCase();
-  if (!base.startsWith("zh") || i18n.hasResourceBundle("zh-CN", "translation")) return;
-  zhLoading ??= import("../locales/zh-CN.json")
-    .then((mod) => {
-      i18n.addResourceBundle("zh-CN", "translation", mod.default, true, true);
-    })
-    .catch((error) => {
-      console.warn({ event: "zh_locale_load_failed", error: String(error) });
-    });
-  await zhLoading;
+  if (!base.startsWith("zh")) return;
+  if (!i18n.hasResourceBundle("zh-CN", "translation")) {
+    zhLoading ??= import("../locales/zh-CN.json")
+      .then((mod) => {
+        i18n.addResourceBundle("zh-CN", "translation", mod.default, true, true);
+      })
+      .catch((error) => {
+        console.warn({ event: "zh_locale_load_failed", error: String(error) });
+      });
+    await zhLoading;
+  }
+  if (i18n.resolvedLanguage !== "zh-CN") {
+    await i18n.changeLanguage("zh-CN");
+  }
 }
 
 export default i18n;

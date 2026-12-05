@@ -1,7 +1,36 @@
-// 通用弹层：收敛至 Mantine 9 Modal 原语（#676 / #719），保留既有 {title, footer, width, onClose} 契约以零破坏适配 16 个调用方。
-import { type ReactNode } from "react";
+// 通用弹层：收敛至 Mantine 9 Modal 原语（#676 / #719），保留既有 {title, footer, width, onClose} 契约与 DialogDepth 栈语义以零破坏适配 16 个调用方。
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Box, Modal as MantineModal } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
+
+function ModalLayer({ children, footer, onClose }: { children: ReactNode; footer?: ReactNode; onClose: () => void }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    dialogRef.current = anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  });
+  const { depth } = useDialogLayer(dialogRef, onClose);
+
+  return (
+    <DialogDepth value={depth}>
+      <span ref={anchorRef} className="hidden" aria-hidden="true" />
+      <Box px={{ base: "md", sm: "lg" }} py={{ base: "md", sm: "lg" }}>
+        {children}
+      </Box>
+      {footer ? (
+        <Box
+          component="footer"
+          px={{ base: "md", sm: "lg" }}
+          py="sm"
+          style={{ borderTop: "1px solid var(--tc-border)", background: "var(--tc-surface)" }}
+        >
+          {footer}
+        </Box>
+      ) : null}
+    </DialogDepth>
+  );
+}
 
 export default function Modal({
   title,
@@ -25,6 +54,9 @@ export default function Modal({
       title={title}
       size={width}
       centered
+      closeOnEscape={false}
+      trapFocus={false}
+      returnFocus={false}
       closeButtonProps={{ "aria-label": t("_24") }}
       styles={{
         header: { borderBottom: "1px solid var(--tc-border)", background: "var(--tc-surface)" },
@@ -33,19 +65,9 @@ export default function Modal({
         content: { border: "1px solid var(--tc-border)", background: "var(--tc-surface)" },
       }}
     >
-      <Box px={{ base: "md", sm: "lg" }} py={{ base: "md", sm: "lg" }}>
+      <ModalLayer footer={footer} onClose={onClose}>
         {children}
-      </Box>
-      {footer ? (
-        <Box
-          component="footer"
-          px={{ base: "md", sm: "lg" }}
-          py="sm"
-          style={{ borderTop: "1px solid var(--tc-border)", background: "var(--tc-surface)" }}
-        >
-          {footer}
-        </Box>
-      ) : null}
+      </ModalLayer>
     </MantineModal>
   );
 }
