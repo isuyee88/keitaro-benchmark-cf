@@ -286,6 +286,67 @@ function merge() {
 }
 
 /**
+ * 7) merge-when-ready —— 交付的「阻塞门禁绿→直接合并」兜底。
+ * GitHub 在「非 required 检查 red」时也会拒绝 arm auto-merge（enablePullRequestAutoMerge unstable）。
+ * 本命令轮询直到 4 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且不再运行，然后直接合并；
+ * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（与仓库「e2e 非阻塞」契约一致）。
+ * 用法：module-deliver.mjs merge-when-ready --pr <n> [--wait <秒，默认 1200>]
+ */
+function mergeWhenReady() {
+  const prNum = arg("pr");
+  const wait = Number(arg("wait", "1200"));
+  if (!prNum) throw new Error("merge-when-ready 需要 --pr");
+  const repo = "isuyee88/keitaro-benchmark-cf";
+  const deadline = Date.now() + wait * 1000;
+  for (;;) {
+    const r = run("gh", ["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
+      allowFail: true,
+      quiet: true,
+    });
+    let j;
+    try {
+      j = JSON.parse(r.out);
+    } catch {
+      console.error(`[merge-when-ready] 无法解析 PR 状态\n${r.out.slice(-800)}`);
+      process.exit(1);
+    }
+    const checks = (j.statusCheckRollup || []).map((c) => ({
+      name: c.name || c.context || "",
+      concl: c.conclusion || c.state || "",
+    }));
+    const running = checks.filter((c) => !c.concl || /IN_PROGRESS|QUEUED|PENDING/.test(c.concl));
+    const failed = checks.filter((c) => c.concl === "FAILURE");
+    const blockingFail = failed.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
+    const nonBlockingFail = failed.filter((c) => NONBLOCKING.some((b) => c.name.toLowerCase().includes(b)));
+    console.log(
+      `[merge-when-ready] #${prNum} state=${j.state} mergeable=${j.mergeable} running=${running.length} ` +
+        `blockingFail=${blockingFail.length} nonBlockingFail=${nonBlockingFail.length}`,
+    );
+    if (blockingFail.length) {
+      console.error(`[merge-when-ready] 阻塞门禁红：${blockingFail.map((c) => c.name).join(", ")}`);
+      process.exit(2);
+    }
+    if (!running.length) {
+      console.log(
+        `[merge-when-ready] ok 阻塞门禁全绿` +
+          (nonBlockingFail.length
+            ? `（非阻塞失败：${nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
+            : ""),
+      );
+      merge();
+      return;
+    }
+    if (Date.now() > deadline) {
+      console.error(
+        `[merge-when-ready] 未在 ${wait}s 内等到阻塞门禁全绿（仍在跑: ${running.map((c) => c.name).join(", ")}）`,
+      );
+      process.exit(3);
+    }
+    run("sleep", ["10"], REPO, { allowFail: true, quiet: true });
+  }
+}
+
+/**
  * autopilot —— 一条命令跑完「可选单测 → 本地校验 → 提交 → 推送 → 开 PR →（等待或 --no-wait 异步自动合并）→ 落收据」。
  *
  * 零等待模式（--no-wait，配合 --auto-merge）：
@@ -445,6 +506,12 @@ function autopilot() {
         { allowFail: true, quiet: true },
       );
       receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
+      if (am.code !== 0) {
+        console.log(
+          `[autopilot] ⚠ GitHub 拒绝 arm auto-merge（通常因非阻塞 e2e 红）。` +
+            `可在阻塞门禁全绿后后台运行：node ops/scripts/dev/module-deliver.mjs merge-when-ready --pr ${receipt.pr} --wait 1200`,
+        );
+      }
     }
     ok("dispatched-async");
     console.log(`[autopilot] (CI/Deploy 将经 Webhook 推送)`);
@@ -481,7 +548,7 @@ function writeReceipt(path, receipt) {
 }
 
 const cmd = process.argv[2];
-const table = { setup, verify, baseline, pr, ci, merge, autopilot };
+const table = { setup, verify, baseline, pr, ci, merge, "merge-when-ready": mergeWhenReady, autopilot };
 if (!table[cmd]) {
   console.error(`用法: node ops/scripts/dev/module-deliver.mjs <${Object.keys(table).join("|")}> [--flags]`);
   process.exit(1);
