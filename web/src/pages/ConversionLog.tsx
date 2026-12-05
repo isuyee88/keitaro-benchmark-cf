@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -193,6 +193,41 @@ function ConversionLogView({
     }
   };
 
+  const qc = useQueryClient();
+  const prefetchNext = () => {
+    const d = query.data;
+    if (!d?.nextBefore || !log.canAdvance || log.error || !log.ready) return;
+    const nextCursor = sort ? undefined : { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
+    void qc
+      .prefetchQuery({
+        queryKey: [
+          "conversions",
+          since,
+          until,
+          filters,
+          pageSize,
+          sort ? cursor : nextCursor,
+          page + 1,
+          sort,
+          contextSnapshotIso,
+          log.revision,
+        ],
+        queryFn: () =>
+          fetchConversions({
+            sinceIso: since,
+            untilIso: until,
+            ...(sort
+              ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir, offset: (page + 1) * pageSize }
+              : { cursor: nextCursor }),
+            filters,
+            limit: pageSize,
+            contextSnapshotIso,
+          }),
+        staleTime: 25_000,
+      })
+      .catch(() => {});
+  };
+
   const next = () => {
     const d = query.data;
     if (!d?.nextBefore) return;
@@ -326,6 +361,7 @@ function ConversionLogView({
         hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore)}
         onPrev={log.previous}
         onNext={next}
+        onPrefetchNext={prefetchNext}
         onExport={exportCsv}
         exportLabel={exporting ? "Exporting…" : "Export matching rows"}
         exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}

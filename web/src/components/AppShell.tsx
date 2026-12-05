@@ -21,6 +21,7 @@ import {
 } from "../lib/theme";
 import { Icon, type IconName } from "./icons";
 import { LanguageSwitcher } from "./LanguageSwitcher";
+import { createPrefetchHandlers, prefetchRouteData, preloadRouteChunk } from "../lib/prefetch";
 
 // 全局搜索、帮助菜单、内联 fallback Modal 从首屏 entry 下沉：仅在用户实际需要时加载，腾出入口包体预算。
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
@@ -432,6 +433,10 @@ export default function AppShell() {
                     to={node.to}
                     end={node.to === "/"}
                     onClick={closeMobileSidebar}
+                    {...createPrefetchHandlers(
+                      () => prefetchRouteData(node.to),
+                      () => preloadRouteChunk(node.to),
+                    )}
                     className={({ isActive }) =>
                       [
                         "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
@@ -476,6 +481,10 @@ export default function AppShell() {
                             <NavLink
                               to={child.to}
                               onClick={closeMobileSidebar}
+                              {...createPrefetchHandlers(
+                                () => prefetchRouteData(child.to),
+                                () => preloadRouteChunk(child.to),
+                              )}
                               className={({ isActive }) =>
                                 [
                                   "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",

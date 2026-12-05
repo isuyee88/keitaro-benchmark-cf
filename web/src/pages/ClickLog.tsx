@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Group } from "@mantine/core";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -201,6 +201,32 @@ function ClickLogView({
     }
   };
 
+  const qc = useQueryClient();
+  const prefetchNext = () => {
+    const d = query.data;
+    if (!d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
+    const nextCursor = sort
+      ? undefined
+      : d.nextBefore
+        ? { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined }
+        : undefined;
+    if (!sort && !nextCursor) return;
+    void qc
+      .prefetchQuery({
+        queryKey: ["clicks", since, until, filters, pageSize, sort ? cursor : nextCursor, page + 1, sort, log.revision],
+        queryFn: () =>
+          fetchClicks({
+            sinceIso: since,
+            untilIso: until,
+            ...(sort ? { sort: sort.key, order: sort.dir, offset: (page + 1) * pageSize } : { cursor: nextCursor }),
+            filters,
+            limit: pageSize,
+          }),
+        staleTime: 25_000,
+      })
+      .catch(() => {});
+  };
+
   const next = () => {
     const d = query.data;
     if (!d?.hasMore) return;
@@ -327,6 +353,7 @@ function ClickLogView({
         hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
         onPrev={log.previous}
         onNext={next}
+        onPrefetchNext={prefetchNext}
         onExport={exportCsv}
         exportLabel={exporting ? "Exporting…" : "Export matching rows"}
         exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
