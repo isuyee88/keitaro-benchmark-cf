@@ -90,6 +90,11 @@ export async function closeJourneyContext(context) {
 const browserReadQueries = new Map([
   ["/api/admin/flows", ["limit", "offset", "campaign_id", "q", "fresh", "sort", "order"]],
   ["/api/admin/offers", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/admin/campaigns", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/admin/sources", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/admin/domains", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/admin/groups", ["limit", "offset", "q", "state", "sort", "order"]],
+  ["/api/admin/templates", ["limit", "offset", "q"]],
   ["/api/report/group", ["dims", "since_iso", "limit", "filter_campaignId"]],
 ]);
 const viteEntryPaths = new Set([
@@ -126,7 +131,8 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
         pathname === "/api/admin/settings" ||
         /^\/api\/admin\/campaigns\/[1-9]\d*(?:\/click-api-token)?$/.test(pathname) ||
         /^\/api\/admin\/flows\/[1-9]\d*(?:\/monitoring-tasks)?$/.test(pathname) ||
-        /^\/api\/admin\/offers\/[1-9]\d*$/.test(pathname))
+        /^\/api\/admin\/offers\/[1-9]\d*$/.test(pathname) ||
+        /^\/api\/admin\/sources\/[1-9]\d*$/.test(pathname))
     );
   }
   if (type === "image") {
