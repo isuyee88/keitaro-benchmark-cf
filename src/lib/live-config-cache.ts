@@ -311,7 +311,7 @@ async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Pr
  *  unavailable 时调用方必须回源 D1 且不写缓存——不能用旧代次或空代次冒充。
  *  isolate 内先查 epochMemo（≤5s 一致性守卫），命中即零 KV；未命中读 KV（cacheTtl 30）并回填。
  *  该 5s 快照只决定「跨 isolate 多久看到一次编辑」，内容 memo 的 TTL 由 CLICK_CONFIG_CACHE_TTL 独立决定。 */
-async function readCampaignEpoch(
+export async function readCampaignEpoch(
   env: Env,
   campaignId: string,
 ): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
