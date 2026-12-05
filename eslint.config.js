@@ -328,7 +328,7 @@ export default tseslint.config(
   {
     // #881 Phase 4：禁止新增手写 `fixed inset-0` 遮罩浮层，新增弹窗统一使用 Mantine 9 Modal / Drawer / Modal.Stack。
     files: ["web/src/**/*.{ts,tsx}"],
-    ignores: ["web/src/components/DateRange.tsx", "web/src/pages/EntityEditor.tsx", "web/src/components/AppShell.tsx"],
+    ignores: ["web/src/components/DateRange.tsx", "web/src/components/AppShell.tsx"],
     rules: {
       "no-restricted-syntax": [
         "error",
