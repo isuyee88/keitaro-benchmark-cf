@@ -1,4 +1,5 @@
 import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Skeleton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 
@@ -85,6 +86,10 @@ export default function MantineLogTable<T>({
     window.addEventListener("pointerup", onUp);
   };
 
+  const skeletonActive = loading && rows.length === 0;
+  const skeletonRows = skeletonActive
+    ? Array.from({ length: 8 }, (_, idx) => ({ __skeletonId: `skel-${idx}` }) as unknown as T)
+    : rows;
   const firstKey = columns[0]?.key;
   const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => ({
     accessor: column.key,
@@ -152,6 +157,9 @@ export default function MantineLogTable<T>({
     resizable: false,
     pinned: pinFirst && !narrow && column.key === firstKey ? "left" : undefined,
     render: (row) => {
+      if (skeletonActive) {
+        return <Skeleton height={16} radius="sm" width={index === 0 ? "80%" : "65%"} />;
+      }
       const content = column.render(row);
       if (column.key !== firstKey || !firstColumnDetail) return content;
       return (
@@ -169,32 +177,27 @@ export default function MantineLogTable<T>({
     },
   }));
 
-  if (loading && rows.length === 0) {
-    return (
-      <div data-testid={tableId} className="grid min-h-[420px] place-items-center text-sm text-[var(--tc-text-muted)]">
-        {emptyText}
-      </div>
-    );
-  }
-
   return (
-    <div data-column-order-group data-testid={tableId}>
+    <div data-column-order-group data-testid={tableId} aria-busy={skeletonActive || undefined}>
+      {skeletonActive && <span className="sr-only">{emptyText}</span>}
       <DataTable<T>
         key={widthVersion}
         className="tc-log-table"
-        idAccessor={getKey}
-        records={rows}
+        idAccessor={skeletonActive ? ("__skeletonId" as unknown as (r: T) => string) : getKey}
+        records={skeletonRows}
         columns={dataColumns}
         withTableBorder={false}
-        highlightOnHover
+        highlightOnHover={!skeletonActive}
         minHeight={narrow ? 280 : 420}
         maxHeight={narrow ? undefined : "calc(100dvh - 220px)"}
-        fetching={loading}
+        fetching={loading && !skeletonActive}
         customLoader={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
         onRowClick={
-          onRowClick ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record) : undefined
+          !skeletonActive && onRowClick
+            ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record)
+            : undefined
         }
       />
     </div>
