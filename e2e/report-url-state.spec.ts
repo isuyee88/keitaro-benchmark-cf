@@ -182,7 +182,7 @@ test("Trends segment restored from shared link only", async ({ page }) => {
       },
     });
   });
-  await page.getByRole("button", { name: "刷新" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("filter_country")).toBe("US");
   await expect.poll(() => requests.at(-1)?.searchParams.get("bucket")).toBe("hour");
 });

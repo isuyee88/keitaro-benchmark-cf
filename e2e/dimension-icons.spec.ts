@@ -237,7 +237,7 @@ test("failed flag resource preserves text and another country recovers on the sa
       }),
     }),
   );
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(country).toHaveText("JP");
   const recoveredFlag = country.locator("img[data-dimension-icon='jp']");
   await expect(recoveredFlag).toBeVisible();
