@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
 import { Link } from "react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -152,6 +152,10 @@ export default function RelationSelect({
     onChange(next);
     close();
   };
+  const combobox = useCombobox({
+    opened: open && !disabled,
+    onDropdownClose: () => close(),
+  });
   const create = useMutation({
     mutationFn: () =>
       createEntity(
@@ -176,51 +180,137 @@ export default function RelationSelect({
 
   return (
     <div ref={root} className="relative min-w-0 flex-1">
-      <input
-        ref={input}
-        aria-label={label}
-        role="combobox"
-        aria-expanded={open}
-        aria-controls={`${id}-options`}
-        aria-activedescendant={open && active >= 0 && items[active] ? `${id}-option-${active}` : undefined}
-        aria-autocomplete="list"
-        aria-describedby={detail.isError ? `${id}-detail-error` : undefined}
-        className="tc-input w-full"
-        autoComplete="off"
-        data-testid={testId}
-        disabled={disabled}
-        placeholder={`Search ${ENTITY_CONFIGS[entity].title.toLowerCase()}…`}
-        value={open ? query : selectedLabel}
-        onFocus={() => {
-          if (restoringFocus.current) {
-            restoringFocus.current = false;
-            return;
-          }
-          setOpen(true);
-          setQuery("");
-          setActive(-1);
-        }}
-        onClick={() => setOpen(true)}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setActive(-1);
-          setOpen(true);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setOpen(true);
-            setActive((index) => Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1))));
-          } else if (event.key === "Enter" && open) {
-            event.preventDefault();
-            if (!searching && !pages.isFetching && items[active]) choose(items[active].value);
-          } else if (event.key === "Escape" && open) {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-          } else if (event.key === "Tab") close();
-        }}
-      />
+      <Combobox
+        store={combobox}
+        zIndex={360}
+        withinPortal
+        onOptionSubmit={(val) => choose(val === "__clear__" ? "" : val)}
+      >
+        <Combobox.Target>
+          <input
+            ref={input}
+            aria-label={label}
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={`${id}-options`}
+            aria-activedescendant={open && active >= 0 && items[active] ? `${id}-option-${active}` : undefined}
+            aria-autocomplete="list"
+            aria-describedby={detail.isError ? `${id}-detail-error` : undefined}
+            className="tc-input w-full"
+            autoComplete="off"
+            data-testid={testId}
+            disabled={disabled}
+            placeholder={`Search ${ENTITY_CONFIGS[entity].title.toLowerCase()}…`}
+            value={open ? query : selectedLabel}
+            onFocus={() => {
+              if (restoringFocus.current) {
+                restoringFocus.current = false;
+                return;
+              }
+              setOpen(true);
+              setQuery("");
+              setActive(-1);
+            }}
+            onClick={() => setOpen(true)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(-1);
+              setOpen(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                setOpen(true);
+                setActive((index) =>
+                  Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1))),
+                );
+              } else if (event.key === "Enter" && open) {
+                event.preventDefault();
+                if (!searching && !pages.isFetching && items[active]) choose(items[active].value);
+              } else if (event.key === "Escape" && open) {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+              } else if (event.key === "Tab") close();
+            }}
+          />
+        </Combobox.Target>
+        <Combobox.Dropdown p={0}>
+          <ScrollArea.Autosize mah={256} type="scroll">
+            <Combobox.Options id={`${id}-options`} aria-label={`${label} options`}>
+              {(searching || pages.isLoading) && (
+                <p role="status" className="px-3 py-2 text-sm">
+                  Loading {ENTITY_CONFIGS[entity].title.toLowerCase()}…
+                </p>
+              )}
+              {!searching &&
+                items.map((item, index) => (
+                  <Combobox.Option
+                    key={item.id}
+                    id={`${id}-option-${index}`}
+                    value={item.value || "__clear__"}
+                    active={item.value === value}
+                    selected={active === index}
+                    onMouseMove={() => setActive(index)}
+                  >
+                    <div className="flex w-full items-baseline justify-between gap-3 text-sm">
+                      <span>{item.label}</span>
+                      {item.value && valueKey === "id" && (
+                        <span className="text-xs text-[var(--tc-text-muted)]">#{item.value}</span>
+                      )}
+                    </div>
+                  </Combobox.Option>
+                ))}
+              {!searching && !pages.isLoading && !pages.isError && rows.length === 0 && (
+                <Combobox.Empty>No matching {singular.toLowerCase()}</Combobox.Empty>
+              )}
+            </Combobox.Options>
+          </ScrollArea.Autosize>
+          {pages.isError && (
+            <div className="px-3 py-2 text-sm">
+              <p role="alert" className="text-[var(--tc-neg)]">
+                {(pages.error as Error).message}
+              </p>
+              <button
+                type="button"
+                className="tc-link"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
+            <button
+              type="button"
+              className="tc-link w-full px-3 py-2 text-left text-sm"
+              disabled={pages.isFetchingNextPage}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void pages.fetchNextPage()}
+            >
+              {pages.isFetchingNextPage ? "Loading…" : "Load more"}
+            </button>
+          )}
+          {allowCreate && creatable.has(entity) && (
+            <button
+              type="button"
+              className="tc-link w-full border-t border-[var(--tc-border)] px-3 py-2 text-left text-sm"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setDraft(query.trim());
+                close();
+                create.reset();
+                setCreateOpen(true);
+              }}
+            >
+              Create {singular}
+            </button>
+          )}
+        </Combobox.Dropdown>
+      </Combobox>
       {allowEntityLinks && (value || !creatable.has(entity)) && (
         <div
           className="mt-1 flex flex-wrap items-center gap-3 text-xs"
@@ -263,126 +353,45 @@ export default function RelationSelect({
           </button>
         </p>
       )}
-      {open && !disabled && (
-        <div
-          id={`${id}-options`}
-          role="listbox"
-          aria-label={`${label} options`}
-          className="absolute z-30 mt-1 max-h-64 w-full min-w-48 overflow-y-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm shadow-lg"
-        >
-          {(searching || pages.isLoading) && (
-            <p role="status" className="px-3 py-2">
-              Loading {ENTITY_CONFIGS[entity].title.toLowerCase()}…
-            </p>
-          )}
-          {!searching &&
-            items.map((item, index) => (
-              <button
-                key={item.id}
-                id={`${id}-option-${index}`}
-                type="button"
-                role="option"
-                aria-selected={item.value === value}
-                className={`flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left ${active === index ? "bg-[var(--tc-active)]" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => {
-                  event.preventDefault();
-                  choose(item.value);
-                }}
-                onMouseMove={() => setActive(index)}
-              >
-                <span>{item.label}</span>
-                {item.value && valueKey === "id" && (
-                  <span className="text-xs text-[var(--tc-muted)]">#{item.value}</span>
-                )}
-              </button>
-            ))}
-          {!searching && !pages.isLoading && !pages.isError && rows.length === 0 && (
-            <p className="px-3 py-2 text-[var(--tc-muted)]">No matching {singular.toLowerCase()}</p>
-          )}
-          {pages.isError && (
-            <div className="px-3 py-2">
-              <p role="alert" className="text-[var(--tc-neg)]">
-                {(pages.error as Error).message}
-              </p>
-              <button
-                type="button"
-                className="tc-link"
-                onClick={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-          {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
-            <button
-              type="button"
-              className="tc-link w-full px-3 py-2 text-left"
-              disabled={pages.isFetchingNextPage}
-              onClick={() => void pages.fetchNextPage()}
-            >
-              {pages.isFetchingNextPage ? "Loading…" : "Load more"}
-            </button>
-          )}
-          {allowCreate && creatable.has(entity) && (
-            <button
-              type="button"
-              className="tc-link w-full border-t border-[var(--tc-border)] px-3 py-2 text-left"
-              onClick={(event) => {
+      {createOpen && (
+        <div onClick={(event) => event.stopPropagation()}>
+          <Modal title={`Create ${singular}`} width={500} onClose={dismissCreate}>
+            <form
+              onSubmit={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                setDraft(query.trim());
-                close();
-                create.reset();
-                setCreateOpen(true);
+                if (draft.trim() && !create.isPending) create.mutate();
               }}
             >
-              Create {singular}
-            </button>
-          )}
+              <label className="block space-y-2 text-sm">
+                <span>{entity === "domains" ? "Domain" : "Name"}</span>
+                <input
+                  autoFocus
+                  required
+                  aria-label={entity === "domains" ? "Domain" : "Name"}
+                  className="tc-input w-full"
+                  value={draft}
+                  disabled={create.isPending}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </label>
+              {create.isError && (
+                <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
+                  {(create.error as Error).message}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className="tc-btn" disabled={create.isPending} onClick={dismissCreate}>
+                  Cancel
+                </button>
+                <button type="submit" className="tc-btn-primary" disabled={!draft.trim() || create.isPending}>
+                  {create.isPending ? "Creating…" : "Create"}
+                </button>
+              </div>
+            </form>
+          </Modal>
         </div>
       )}
-      {createOpen &&
-        createPortal(
-          <div onClick={(event) => event.stopPropagation()}>
-            <Modal title={`Create ${singular}`} width={500} onClose={dismissCreate}>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (draft.trim() && !create.isPending) create.mutate();
-                }}
-              >
-                <label className="block space-y-2 text-sm">
-                  <span>{entity === "domains" ? "Domain" : "Name"}</span>
-                  <input
-                    autoFocus
-                    required
-                    aria-label={entity === "domains" ? "Domain" : "Name"}
-                    className="tc-input w-full"
-                    value={draft}
-                    disabled={create.isPending}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
-                </label>
-                {create.isError && (
-                  <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-                    {(create.error as Error).message}
-                  </p>
-                )}
-                <div className="mt-5 flex justify-end gap-2">
-                  <button type="button" className="tc-btn" disabled={create.isPending} onClick={dismissCreate}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="tc-btn-primary" disabled={!draft.trim() || create.isPending}>
-                    {create.isPending ? "Creating…" : "Create"}
-                  </button>
-                </div>
-              </form>
-            </Modal>
-          </div>,
-          document.body,
-        )}
     </div>
   );
 }
