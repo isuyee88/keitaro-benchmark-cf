@@ -2613,6 +2613,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 opened
                 onClose={resetInlineFlow}
                 size={800}
+                padding={0}
+                yOffset="0.5rem"
+                xOffset="0.5rem"
                 zIndex={inlineFlowLayer.zIndex}
                 lockScroll={false}
                 closeOnEscape={false}
@@ -2910,6 +2913,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             opened
             onClose={close}
             size={800}
+            padding={0}
+            yOffset="0.5rem"
+            xOffset="0.5rem"
             zIndex={entityModalLayer.zIndex}
             lockScroll={false}
             closeOnEscape={false}

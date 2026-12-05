@@ -10,6 +10,19 @@ export async function seedLocale(page: Page, lng = "en-US"): Promise<void> {
  *  不桩的话 preview 对 /api/admin/notifications 真实 500 → 浏览器 console error，
  *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。 */
 export async function mockNotificationsApi(page: Page): Promise<void> {
+  await page.route("**/api/admin/bootstrap*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        me: { ok: true, sub: "admin", role: "administrator" },
+        currency: "USD",
+        timezone: "Asia/Shanghai",
+        customMetrics: [],
+      }),
+    }),
+  );
   await page.route("**/api/admin/notifications*", (route) =>
     route.fulfill({
       status: 200,

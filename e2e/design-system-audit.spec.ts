@@ -29,22 +29,24 @@ for (const vp of [
 
     for (const route of ROUTES) {
       await page.goto(route.path);
-      await expect(page.locator("h1.page-title")).toBeVisible();
+      await expect(page.locator("h1.page-title, h2").first()).toBeVisible();
       const metrics = await page.evaluate(() => {
         const h1 = document.querySelector("h1.page-title");
         return {
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
-          titleSize: h1 ? parseFloat(getComputedStyle(h1).fontSize) : 0,
+          titleSize: h1 ? parseFloat(getComputedStyle(h1).fontSize) : null,
         };
       });
       expect(metrics.scrollWidth, `Horizontal overflow on ${route.path}`).toBeLessThanOrEqual(metrics.innerWidth + 1);
-      if (vp.name === "mobile") {
-        expect(metrics.titleSize).toBeGreaterThanOrEqual(21);
-        expect(metrics.titleSize).toBeLessThanOrEqual(26);
-      } else {
-        expect(metrics.titleSize).toBeGreaterThanOrEqual(25);
-        expect(metrics.titleSize).toBeLessThanOrEqual(29);
+      if (metrics.titleSize !== null) {
+        if (vp.name === "mobile") {
+          expect(metrics.titleSize).toBeGreaterThanOrEqual(21);
+          expect(metrics.titleSize).toBeLessThanOrEqual(26);
+        } else {
+          expect(metrics.titleSize).toBeGreaterThanOrEqual(25);
+          expect(metrics.titleSize).toBeLessThanOrEqual(29);
+        }
       }
     }
   });

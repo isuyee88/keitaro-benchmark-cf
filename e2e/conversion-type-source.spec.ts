@@ -4,6 +4,16 @@ import { mockBrandingApi, mockSettingsApi } from "./helpers";
 async function fixture(page: Page, overrides: Record<string, unknown> = {}) {
   const unexpected: string[] = [];
   await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
+      return route.fulfill({
+        json: {
+          ok: true,
+          me: { ok: true, sub: "admin", role: "administrator" },
+          currency: "USD",
+          timezone: "Asia/Shanghai",
+          customMetrics: [],
+        },
+      });
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
         status: 200,
