@@ -1,7 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { MantineProvider, type CSSVariablesResolver } from "@mantine/core";
+import { ModalsProvider } from "@mantine/modals";
+import { Notifications } from "@mantine/notifications";
 
 import "@mantine/core/styles.layer.css";
+import "@mantine/dates/styles.layer.css";
+import "@mantine/notifications/styles.layer.css";
+import "@mantine/spotlight/styles.layer.css";
 import "mantine-datatable/styles.layer.css";
 import { MANTINE_THEME } from "../lib/mantine-theme";
 
@@ -83,7 +88,10 @@ export default function TcMantineProvider({ children }: { children: ReactNode })
       // 必须同时生效：spread 基础主题，仅覆盖按 accent 变化的 primaryColor。
       theme={{ ...MANTINE_THEME, primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent] }}
     >
-      {children}
+      <ModalsProvider>
+        <Notifications position="top-right" zIndex={400} />
+        {children}
+      </ModalsProvider>
     </MantineProvider>
   );
 }
