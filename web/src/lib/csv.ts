@@ -1,8 +1,9 @@
 // csv.ts —— CSV 解析/转义（RFC 4180）+ 公式注入防护。
 // Excel/Sheets 会把 = + - @ 开头的单元格当公式执行；导出用户可控字段时必须加前导单引号。
+import { CSV_BOM, csvCell } from "../../../shared/export-format";
 import { EXPORT_MAX_CONTENT_BYTES } from "../../../shared/export-limits";
 
-export const CSV_BOM = "\uFEFF";
+export { CSV_BOM, csvCell };
 /** Stored content, including its UTF-8 BOM, must fit the history API limit (kept under the D1 row size, #667). */
 export const CSV_EXPORT_MAX_BYTES = EXPORT_MAX_CONTENT_BYTES;
 export const CSV_EXPORT_MAX_ROWS = 5000;
@@ -34,12 +35,6 @@ export function csvExportNote(rowCount: number, limited: boolean): string {
     return `Exported ${rowCount.toLocaleString()} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
   }
   return `Exported ${rowCount.toLocaleString()} matching row(s).`;
-}
-
-export function csvCell(v: string | number): string {
-  let s = String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 /** 解析 CSV 文本（去 BOM，支持引号内逗号/换行、"" 转义、CRLF）；丢弃全空行。 */

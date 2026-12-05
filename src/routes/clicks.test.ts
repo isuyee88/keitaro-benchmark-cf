@@ -403,3 +403,94 @@ describe("GET /api/admin/clicks", () => {
     }
   });
 });
+
+describe("GET /api/admin/clicks/export (#494 / #537 S2 服务端流式导出)", () => {
+  it("按游标分页流式导出 CSV，支持公式注入转义与 BOM", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: [
+          {
+            clickId: "c1",
+            ts: "2026-11-01T10:00:00Z",
+            campaignId: "1",
+            offerId: "2",
+            flowId: "3",
+            landingId: "",
+            sourceId: "4",
+            subId: "=CMD|calc",
+            country: "US",
+            device: "mobile",
+            os: "iOS",
+            browser: "Safari",
+            isBot: "0",
+            isUnique: 1,
+            cost: 0.5,
+            revenue: 2,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ data: [] });
+    const db = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({ results: [] }),
+        }),
+      }),
+    };
+    const r = await app.request(
+      "/api/admin/clicks/export?since_iso=2026-11-01T00:00:00Z&format=csv&max_rows=5000",
+      { headers: AUTH.headers },
+      env({ ANALYTICS_SQL: { query }, DB: db }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("content-disposition")).toMatch(/^attachment; filename="clicks-.*\.csv"$/);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const body = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(bytes);
+    expect(body.startsWith("\uFEFFclickId,ts,")).toBe(true);
+    expect(body).toContain("'=CMD|calc");
+  });
+
+  it("支持 HTML 转义导出与非法参数 400 校验", async () => {
+    const query = vi.fn().mockResolvedValueOnce({
+      data: [
+        {
+          clickId: "c2",
+          ts: "2026-11-01T11:00:00Z",
+          campaignId: "1",
+          offerId: "2",
+          subId: "<script>alert(1)</script>",
+          country: "DE",
+          device: "desktop",
+          os: "Linux",
+          browser: "Chrome",
+          isBot: "0",
+          isUnique: 1,
+          cost: 0,
+          revenue: 0,
+        },
+      ],
+    });
+    const db = { prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }) }) }) };
+    const r = await app.request(
+      "/api/admin/clicks/export?since_iso=2026-11-01T00:00:00Z&format=html",
+      { headers: AUTH.headers },
+      env({ ANALYTICS_SQL: { query }, DB: db }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const html = await r.text();
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+
+    const badFormat = await app.request(
+      "/api/admin/clicks/export?since_iso=2026-11-01T00:00:00Z&format=xlsx",
+      { headers: AUTH.headers },
+      env({ ANALYTICS_SQL: { query }, DB: db }),
+    );
+    expect(badFormat.status).toBe(400);
+  });
+});
