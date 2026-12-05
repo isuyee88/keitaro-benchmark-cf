@@ -115,7 +115,7 @@ export default function DateRange({
     return () => media.removeEventListener("change", update);
   }, []);
 
-  const triggerSelector = `button[aria-expanded][aria-label="${ariaLabel}"]`;
+  const triggerSelector = `button[aria-expanded][aria-label^="${ariaLabel}"]`;
 
   const updateDesktopPos = useCallback(() => {
     if (isMobile) return;

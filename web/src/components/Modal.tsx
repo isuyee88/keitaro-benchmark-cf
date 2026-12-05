@@ -1,5 +1,5 @@
 // 通用弹层：收敛至 Mantine 9 Modal 原语（#676 / #719），保留既有 {title, footer, width, onClose} 契约与 DialogDepth 栈语义以零破坏适配 16 个调用方。
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Box, Modal as MantineModal } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
@@ -46,6 +46,7 @@ export default function Modal({
   width?: 500 | 800;
 }) {
   const { t } = useTranslation();
+  const depth = useContext(DialogDepth) + 1;
 
   return (
     <MantineModal
@@ -54,6 +55,8 @@ export default function Modal({
       title={title}
       size={width}
       centered
+      zIndex={300 + depth * 10}
+      lockScroll={false}
       closeOnEscape={false}
       trapFocus={false}
       returnFocus={false}

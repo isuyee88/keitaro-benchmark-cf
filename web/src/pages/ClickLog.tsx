@@ -6,6 +6,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
+import LogQuickFilterBar from "../components/LogQuickFilterBar";
 import { clickDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
@@ -229,10 +230,11 @@ function ClickLogView({
       <h1 className="page-title">Clicks log</h1>
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]">Times are UTC. Open a record to view details.</p>
 
-      <div className="mt-[24px] flex items-center">
+      <div className="mt-[24px] flex flex-wrap items-center gap-2">
         <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
+        <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} />
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
