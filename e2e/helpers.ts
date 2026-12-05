@@ -122,7 +122,8 @@ export async function pickRelation(scope: Page | Locator, label: string, name: s
   await input.click();
   await input.fill(name);
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await scope
+  const root = "page" in scope ? scope.page() : scope;
+  await root
     .getByRole("listbox", { name: `${label} options`, exact: true })
     .getByRole("option", { name: new RegExp(`^${escaped}(?:\\s+#|$)`) })
     .click();

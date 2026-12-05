@@ -51,6 +51,7 @@ async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
     id: "1",
     name: "Country flow",
     campaign_id: "1",
+    campaign_count: 1,
     state: "inactive",
     schema_type: "redirect",
     direct_url: "https://target.example/",

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockBrandingApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockSettingsApi, seedLocale } from "./helpers";
 
 async function fixture(page: Page, overrides: Record<string, unknown> = {}) {
+  await seedLocale(page);
   const unexpected: string[] = [];
   await page.route("**/api/**", (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
