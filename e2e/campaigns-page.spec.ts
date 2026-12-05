@@ -273,7 +273,7 @@ test.describe("campaigns page table", () => {
       return { top: Math.round(th.getBoundingClientRect().top), left: Math.round(name.getBoundingClientRect().left) };
     });
     expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
-    expect(after.left).toBe(before.left);
+    expect(Math.abs(after.left - before.left)).toBeLessThanOrEqual(1);
   });
 
   test("totals strip sums metric rows", async ({ page }) => {

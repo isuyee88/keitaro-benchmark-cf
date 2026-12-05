@@ -41,7 +41,7 @@ const tcVariablesResolver: CSSVariablesResolver = () => ({
   variables: {
     "--mantine-color-body": "var(--tc-surface)",
     "--mantine-color-text": "var(--tc-text)",
-    "--mantine-color-dimmed": "var(--tc-muted)",
+    "--mantine-color-dimmed": "var(--tc-text-muted)",
     "--mantine-color-anchor": "var(--tc-link)",
     "--mantine-color-default-border": "var(--tc-border)",
     "--mantine-primary-color-filled": "var(--tc-accent)",

@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 const readFixtures: Record<string, object> = {
-  "/api/admin/auth/me": { ok: true, sub: "admin", iat: 1, exp: 9999999999 },
+  "/api/admin/auth/me": { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 },
+  "/api/admin/notifications": { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
   "/api/admin/users": { ok: true, users: [], environmentAdmin: { username: "admin" } },
   "/api/report/over": { ok: true, rows: [] },
+  "/api/report/saved": { ok: true, reports: [] },
   "/api/admin/campaigns": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
   "/api/admin/flows": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
   "/api/admin/groups": { ok: true, rows: [], total: 0, limit: 25, offset: 0 },
@@ -15,7 +17,7 @@ for (const target of [
   { path: "/trends", chunk: "Trends", reads: ["/api/report/over"] },
   {
     path: "/campaigns",
-    chunk: "CampaignsRoute",
+    chunk: "MantineEntityList",
     reads: ["/api/admin/campaigns", "/api/admin/flows", "/api/admin/groups", "/api/admin/sources", "/api/report/over"],
   },
 ]) {

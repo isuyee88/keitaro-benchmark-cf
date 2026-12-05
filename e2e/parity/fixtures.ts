@@ -259,6 +259,9 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await page.route("**/api/runtime/custom-metrics**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, items: [] }) }),
   );
+  await page.route("**/api/report/saved**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, reports: [] }) }),
+  );
   // 单一路由按 query 分派：bucket → 时间序列；dim → 维表（键名必须等于 dim）；
   // 其余 → 通用行。避免多条同前缀路由的匹配顺序歧义。
   await page.route(/\/api\/report\/over\?/, (r) => {
