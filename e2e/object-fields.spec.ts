@@ -174,6 +174,7 @@ test("#209 Flow reopens complete schema after a partial mutation response", asyn
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("70");
   await page.getByLabel("Row 1 weight").fill("30");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByTestId("entity-modal")).toHaveCount(0);
   await page.getByRole("link", { name: "Flow schema", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Row 1 weight")).toHaveValue("30");

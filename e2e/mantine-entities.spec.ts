@@ -440,6 +440,9 @@ for (const name of ["landings", "sources", "networks", "groups"] as const) {
         await expect.poll(() => stateBodies.length).toBe(2);
         expect(stateBodies[1]).toMatchObject({ ids: ["1"], state: "active" });
 
+        await expect(page.getByTestId(`${name}-bulk-bar`)).toHaveCount(0);
+        await page.getByTestId(`${name}-table`).locator("tbody input[type=checkbox]").first().check();
+        await expect(page.getByTestId(`${name}-bulk-clone`)).toBeEnabled();
         await page.getByTestId(`${name}-bulk-clone`).click();
         await expect.poll(() => cloneBodies.length).toBe(1);
         expect(cloneBodies[0]).toEqual({ ids: ["1"] });

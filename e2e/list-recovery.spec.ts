@@ -145,7 +145,7 @@ test("grouped report can recover without recreating its applied query", async ({
   const lastRequest = requests.at(-1);
   blocked = false;
   await alert.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByRole("cell", { name: "#recovered-offer", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "recovered-offer", exact: true })).toBeVisible();
   expect(page.url()).toBe(before);
   expect(requests.at(-1)).toBe(lastRequest);
 });
