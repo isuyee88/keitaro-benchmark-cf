@@ -2,7 +2,12 @@ import { isClickIdIdentity } from "./click-id";
 
 /** Server-side attribution facts resolved from a short click reference. Never contains IP/UA/fingerprint. */
 export const CLICK_ATTRIBUTION_VERSION = 1;
+/** 默认归因窗口（7 天）。#930：窗口可配置，上限见 MAX。 */
 export const CLICK_ATTRIBUTION_TTL_MS = 7 * 86400_000;
+/** #930：归因窗口上限 90 天（Settings → Main attributionWindowMinutes 最大 129600）。 */
+export const CLICK_ATTRIBUTION_MAX_WINDOW_MS = 90 * 86400_000;
+/** 归因窗口下限（避免 0/负窗口产生永不过期记录）。 */
+export const CLICK_ATTRIBUTION_MIN_WINDOW_MS = 60_000;
 /** Per-shard safety cap; the attribution namespace starts at 65,536 shards. */
 export const CLICK_ATTRIBUTION_MAX_PER_SHARD = 4096;
 /** A record only carries configuration ids; anything larger is malformed. */
@@ -64,7 +69,9 @@ export function validateClickAttribution(value: unknown): ClickAttributionV1 | n
   const captured = Date.parse(item.capturedAt);
   if (!Number.isFinite(captured)) return null;
   if (typeof item.expiresAt !== "number" || !Number.isFinite(item.expiresAt)) return null;
-  if (item.expiresAt !== captured + CLICK_ATTRIBUTION_TTL_MS) return null;
+  // #930：窗口可配置——放宽「必须恰为 7 天」为「在 1 分钟到 90 天上限之间」，保留 v1 读取与历史记录兼容。
+  const windowMs = item.expiresAt - captured;
+  if (windowMs < CLICK_ATTRIBUTION_MIN_WINDOW_MS || windowMs > CLICK_ATTRIBUTION_MAX_WINDOW_MS) return null;
   const record: ClickAttributionV1 = {
     v: CLICK_ATTRIBUTION_VERSION,
     clickId: item.clickId,
@@ -80,8 +87,13 @@ export function validateClickAttribution(value: unknown): ClickAttributionV1 | n
   return record;
 }
 
-export function buildClickAttribution(input: ClickAttributionInput): ClickAttributionV1 {
+export function buildClickAttribution(
+  input: ClickAttributionInput,
+  /** #930：归因窗口（毫秒）。默认 7 天；上限钳到 90 天、下限钳到 1 分钟。 */
+  windowMs: number = CLICK_ATTRIBUTION_TTL_MS,
+): ClickAttributionV1 {
   const capturedAt = input.capturedAt ?? new Date().toISOString();
+  const ttl = Math.min(CLICK_ATTRIBUTION_MAX_WINDOW_MS, Math.max(CLICK_ATTRIBUTION_MIN_WINDOW_MS, windowMs));
   const candidate: ClickAttributionV1 = {
     v: CLICK_ATTRIBUTION_VERSION,
     clickId: input.clickId,
@@ -91,7 +103,7 @@ export function buildClickAttribution(input: ClickAttributionInput): ClickAttrib
     landingId: input.landingId ?? "",
     sourceId: input.sourceId ?? "",
     capturedAt,
-    expiresAt: Date.parse(capturedAt) + CLICK_ATTRIBUTION_TTL_MS,
+    expiresAt: Date.parse(capturedAt) + ttl,
   };
   const record = validateClickAttribution(candidate);
   if (!record) throw new Error("invalid click attribution");

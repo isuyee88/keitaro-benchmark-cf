@@ -3,6 +3,7 @@ import { loadFlowRuntimeVersion, loadLandingRuntimeVersion, type FlowRuntimeVers
 import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from "./runtime-version-cache";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
+import { loadRuntimeSettings } from "./runtime-settings";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponseAsync } from "./click-response";
@@ -285,6 +286,7 @@ export async function prepareRuntimeOfferResponse(
     env.CLICK_TOKEN_SECRET,
   );
   // 出站 subid 只承载短点击引用并落归因；entryToken 仍用于 Click API info.token 与 reportDecision。
+  const rt = await loadRuntimeSettings(env);
   const outboundSubId = await emitOutboundSubId(
     env,
     {
@@ -298,6 +300,7 @@ export async function prepareRuntimeOfferResponse(
     entryToken,
     defer,
     context.dryRun ?? false,
+    rt.main.attributionWindowMinutes * 60_000,
   );
   const url = buildOfferRedirectUrl(
     actual.url,

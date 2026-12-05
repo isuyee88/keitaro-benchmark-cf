@@ -1932,6 +1932,7 @@ export async function executeClick(
         directToken,
         defer,
         options.dryRun,
+        runtime.main.attributionWindowMinutes * 60_000,
       );
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
       const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
@@ -2237,6 +2238,7 @@ export async function executeClick(
       clickToken,
       defer,
       options.dryRun,
+      runtime.main.attributionWindowMinutes * 60_000,
     );
     mark("post-token-sign");
     // Validate the actual post-capacity delivery before recording a successful target or ct cookie.

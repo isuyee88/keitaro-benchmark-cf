@@ -31,6 +31,8 @@ export async function emitOutboundSubId(
   legacyToken: string,
   defer: DeferTask,
   dryRun = false,
+  /** #930：归因窗口（毫秒）。调用方传 Settings→Main 的 attributionWindowMinutes；缺省回落到 7 天。 */
+  windowMs?: number,
 ): Promise<string> {
   if (env.OUTBOUND_SUBID_MODE === "ct3") return legacyToken;
   // #UnifiedClickId：同一串 = 内部 Click ID = 出站 SubID = 回传标识；不再编成另一套格式。
@@ -38,7 +40,7 @@ export async function emitOutboundSubId(
     env.CLICK_ID_FORMAT === "unified" ? attribution.clickId : encodeUuidToOutboundSubId(attribution.clickId);
   // #530：dry-run 不触 DO——跳过 attributionStub acquire（真实 get）与 putAttribution（真实写入）。
   if (dryRun) return subId;
-  const record = buildClickAttribution(attribution);
+  const record = buildClickAttribution(attribution, windowMs);
   // Only the fast shard lookup stays on the response path; the DO write itself is deferred so a
   // cold shard (hundreds of ms) can never delay the click.
   const stub = await acquireClickAttributionStub(env, record.clickId);
