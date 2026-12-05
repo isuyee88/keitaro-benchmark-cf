@@ -2843,8 +2843,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       {creation.isPending ? "Applying…" : "Apply"}
                     </button>
                   </footer>
-                </div>
-              </div>
+                </MantineModal.Content>
+              </MantineModal.Root>
             </DialogDepth>
           )}
           {attachOpen && (
