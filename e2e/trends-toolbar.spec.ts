@@ -80,9 +80,9 @@ test.describe("Trends 工具栏窄屏可用性 (#609/B02)", () => {
 
       // 右侧日期/筛选/刷新/列设置：可见、在视口内且真实可点击（trial 无副作用，不开弹层）
       const rightControls = [
-        page.getByRole("button", { name: "时间范围" }),
+        page.getByRole("button", { name: /Date range|时间范围/ }),
         page.getByRole("button", { name: /^Filters/ }),
-        page.getByRole("button", { name: "刷新" }),
+        page.getByRole("button", { name: /Refresh|刷新/ }),
         page.getByTestId("column-picker"),
       ];
       for (const control of rightControls) {
@@ -113,7 +113,7 @@ test.describe("Trends 工具栏窄屏可用性 (#609/B02)", () => {
     const group = page.getByRole("group", { name: /Time granularity|时间粒度/i });
     await expect(group).toBeVisible();
     const g = await group.boundingBox();
-    const d = await page.getByRole("button", { name: "时间范围" }).boundingBox();
+    const d = await page.getByRole("button", { name: /Date range|时间范围/ }).boundingBox();
     expect(g).not.toBeNull();
     expect(d).not.toBeNull();
     expect(Math.abs(g!.y - d!.y)).toBeLessThanOrEqual(2);
