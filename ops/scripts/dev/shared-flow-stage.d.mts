@@ -1,5 +1,6 @@
 export interface StageJournal {
   effect<T>(name: string, action: () => Promise<T>, subject?: Record<string, unknown>): Promise<T>;
+  recordFailure(error: unknown, started: number): void;
   close(): void;
 }
 export function openJournal(

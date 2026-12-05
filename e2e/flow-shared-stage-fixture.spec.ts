@@ -15,6 +15,7 @@ test("Shared Flow stage journey runs with its journal on the isolated fixture", 
   const runId = randomUUID();
   const root = mkdtempSync(join(tmpdir(), "shared-flow-journey-"));
   const journal = openJournal(root, { base: base.origin, runId });
+  const started = performance.now();
   try {
     const checks = await runSharedFlowJourney({
       base: base.origin,
@@ -36,6 +37,13 @@ test("Shared Flow stage journey runs with its journal on the isolated fixture", 
         .sort(),
     );
     expect(events.filter((name) => name.endsWith(".done.json"))).toHaveLength(25);
+  } catch (error) {
+    journal.recordFailure(error, started);
+    await info.attach("journey-failure", {
+      path: join(root, runId, "run.failure.json"),
+      contentType: "application/json",
+    });
+    throw error;
   } finally {
     journal.close();
     await info.attach("journal-location", { body: root, contentType: "text/plain" });
