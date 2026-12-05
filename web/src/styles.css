@@ -212,13 +212,13 @@ textarea {
   font: inherit;
 }
 
-/* 参考页标题：28px / 500 / line-height 30.8，页面统一用该类。 */
+/* 参考页标题：桌面 28px，窄屏等比缩放至 22px（#881 等比缩放体系）。 */
 .page-title {
   margin: 0 16px 8px 0;
   color: var(--tc-text);
-  font-size: 28px;
+  font-size: clamp(1.375rem, 1.15rem + 0.75vw, 1.75rem);
   font-weight: 500;
-  line-height: 30.8px;
+  line-height: 1.15;
 }
 
 :focus-visible {

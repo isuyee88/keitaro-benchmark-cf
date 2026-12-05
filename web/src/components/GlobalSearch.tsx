@@ -43,9 +43,17 @@ function SearchForm({
   const busy = hitState.query !== trimmed || hitState.busy;
   const hits = hitState.query === trimmed ? hitState.hits : [];
   const term = trimmed.toLowerCase();
-  const results = term
+  const matchedActions = term
     ? actions.filter(({ key, label }) => label.toLowerCase().includes(term) || key.toLowerCase().includes(term))
     : [];
+  const intentActions: SearchAction[] = term
+    ? parseSearchIntent(trimmed).map((intent) => ({
+        key: intent.key,
+        label: intent.label,
+        run: () => navigate(intent.path),
+      }))
+    : [];
+  const results = [...matchedActions, ...intentActions];
   const objectOptions = hits.flatMap((hit) => hit.rows.map((row) => ({ hit, row })));
   const totalOptions = results.length + objectOptions.length;
 

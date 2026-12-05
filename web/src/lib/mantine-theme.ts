@@ -20,6 +20,7 @@ export const MANTINE_THEME = createTheme({
   fontFamily: "inherit",
   primaryColor: "blue",
   defaultRadius: "sm",
+  scale: 1,
   components: {
     // EntityRefLink 与内联引用使用真实链接；hover 才给下划线（#677 的统一 Anchor 语义）。
     Anchor: Anchor.extend({ defaultProps: { underline: "hover" } }),
@@ -29,10 +30,22 @@ export const MANTINE_THEME = createTheme({
     Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
     TextInput: TextInput.extend({ defaultProps: { size: "sm", radius: "sm" } }),
     SegmentedControl: SegmentedControl.extend({ defaultProps: { size: "xs", radius: "sm" } }),
-    // 自研 Modal.tsx 迁移到 Mantine Modal 后统一居中 + 半透明遮罩（#676 删除自研 Modal 的接驳点）。
-    Modal: Modal.extend({ defaultProps: { centered: true, overlayProps: { backgroundOpacity: 0.55 } } }),
+    // #881 动效承载语义：统一 Operate 高频工作台短时长层级过渡（尊重 prefers-reduced-motion）。
+    Modal: Modal.extend({
+      defaultProps: {
+        centered: true,
+        overlayProps: { backgroundOpacity: 0.55 },
+        transitionProps: { transition: "fade-up", duration: 160, timingFunction: "ease-out" },
+      },
+    }),
     Pagination: Pagination.extend({ defaultProps: { size: "sm" } }),
-    Tooltip: Tooltip.extend({ defaultProps: { openDelay: 400, position: "top" } }),
+    Tooltip: Tooltip.extend({
+      defaultProps: {
+        openDelay: 400,
+        position: "top",
+        transitionProps: { transition: "fade", duration: 120 },
+      },
+    }),
     // 只读小型键值表（Settings/Maintenance/Integrations 等批量①）统一边框/描边/密度。
     Table: Table.extend({
       defaultProps: {
