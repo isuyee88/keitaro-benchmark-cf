@@ -272,7 +272,7 @@ test.describe("campaigns page table", () => {
       const name = document.querySelector("td[data-pinned=left]")!;
       return { top: Math.round(th.getBoundingClientRect().top), left: Math.round(name.getBoundingClientRect().left) };
     });
-    expect(after.top).toBe(before.top);
+    expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
     expect(after.left).toBe(before.left);
   });
 

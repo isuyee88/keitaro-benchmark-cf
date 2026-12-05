@@ -26,6 +26,9 @@ export async function mockDashboardApi(page: Page): Promise<void> {
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
+  await page.route("**/api/report/saved**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, reports: [] }) }),
+  );
   await page.route("**/api/report/group**", (r) =>
     r.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
   );
@@ -139,6 +142,9 @@ export async function mockEntityApi(page: Page): Promise<void> {
   await mockCampaignClickApiMetadata(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
+  );
+  await page.route("**/api/report/saved**", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, reports: [] }) }),
   );
   await page.route(ENTITY_ITEM_RE, async (route) => {
     const url = new URL(route.request().url());

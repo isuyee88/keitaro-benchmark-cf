@@ -232,12 +232,12 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
     expect(color).toBe("rgb(21, 101, 192)");
   });
 
-  test("弱文字 hint（--tc-text-muted 消费者）使用 #616161", async ({ page }) => {
+  test("弱文字 hint（--tc-text-muted 消费者）使用 #595d62", async ({ page }) => {
     await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
     const hint = page.getByTestId("settings-runtime-note");
     await expect(hint).toBeVisible();
     const color = await hint.evaluate((el) => getComputedStyle(el).color);
-    expect(color).toBe("rgb(97, 97, 97)"); // #616161
+    expect(color).toBe("rgb(89, 93, 98)"); // #595d62
   });
   test("桌面搜索 ::placeholder 真实 computed 颜色 on 顶栏输入底 ≥4.5（普通文字口径）", async ({ page }) => {
     await openPage(page, { path: "/", heading: "Dashboard" }, "light");

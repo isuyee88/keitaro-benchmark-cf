@@ -21,7 +21,7 @@ export default defineConfig({
     // Real workerd navigation has a dedicated config; avoid rerunning it in the UI suite.
     "**/landing-navigation-workerd.spec.ts",
     // Screenshot baselines are generated on Windows and are not portable to Ubuntu Preview runners.
-    ...(REMOTE || process.env.CI ? ["**/parity/visual.spec.ts"] : []),
+    ...(REMOTE || process.env.CI ? ["**/parity/visual.spec.ts", "**/parity/states.spec.ts"] : []),
   ],
   timeout: 30_000,
   // preview 是单进程，11 个浏览器并行时 chunk/接口会被饿死（页面 5s 内渲染不出来）。

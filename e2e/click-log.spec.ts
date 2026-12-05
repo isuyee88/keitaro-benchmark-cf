@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
+import { mockNotificationsApi } from "./helpers";
 
 // M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
 // 后端 SQL/游标语义由 src/routes/clicks.test.ts 覆盖；此处用路由拦截喂确定性 fixture。
@@ -78,6 +79,7 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
 /** 按 (before, before_id)/country 过滤、#35 sort/order/offset 服务端排序，并模拟 limit+1 截断，
  * 与端点两种分页语义一致。 */
 async function mockClicks(page: Page, opts: MockOpts = {}) {
+  await mockNotificationsApi(page);
   const pageSize = opts.pageSize ?? 50;
   const data = opts.rows ?? ROWS;
   await page.route("**/api/admin/clicks**", async (route) => {

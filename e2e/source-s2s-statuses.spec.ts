@@ -13,6 +13,8 @@ async function mockSourceApi(page: Page, initial?: Source, rejectFirstSave = fal
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/branding") return route.fulfill({ json: { ok: true, logo: null, favicon: null } });
+    if (path === "/api/admin/notifications")
+      return route.fulfill({ json: { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path.startsWith("/api/admin/settings")) return route.fallback();
     if (path === "/api/admin/auth/me")

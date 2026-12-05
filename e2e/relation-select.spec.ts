@@ -54,7 +54,7 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
   await mockCampaignClickApiMetadata(page);
   await mockSettingsApi(page);
   await page.route("**/api/admin/auth/me**", (route) =>
-    respond(route, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+    respond(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );
   await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
   await page.route("**/api/runtime/currency", (route) => respond(route, 200, { currency: "USD", rates: { USD: 1 } }));
