@@ -173,6 +173,7 @@ export default function RelationSelect({
         store={combobox}
         zIndex={360}
         withinPortal
+        keepMounted={false}
         onOptionSubmit={(val) => choose(val === "__clear__" ? "" : val)}
       >
         <Combobox.Target>

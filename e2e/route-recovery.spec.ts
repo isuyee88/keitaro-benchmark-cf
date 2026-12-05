@@ -25,7 +25,7 @@ for (const target of [
   {
     path: "/campaigns",
     chunk: "MantineEntityList",
-    reads: ["/api/admin/campaigns", "/api/admin/flows", "/api/admin/sources"],
+    reads: ["/api/admin/campaigns", "/api/admin/sources", "/api/report/over"],
   },
 ]) {
   test(`failed ${target.chunk} chunk offers explicit reload recovery`, async ({ page }) => {

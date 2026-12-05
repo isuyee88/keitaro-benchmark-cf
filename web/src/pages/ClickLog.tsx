@@ -133,7 +133,7 @@ function ClickLogView({
     placeholderData: keepPreviousData,
   });
 
-  const rows = log.error || query.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
   const details = useLogDetails(
     rows,
     JSON.stringify([since, until, filters, pageSize, page, cursor, sort, log.revision]),

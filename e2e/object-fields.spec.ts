@@ -41,7 +41,13 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
       Object.entries(seed).map(([k, v]) => [
         k,
         (v ?? []).map((r) => ({
-          ...(k === "offers" ? { status: "active" } : k === "landings" ? { state: "active" } : {}),
+          ...(k === "offers"
+            ? { status: "active" }
+            : k === "landings"
+              ? { state: "active" }
+              : k === "flows"
+                ? { campaign_count: 1 }
+                : {}),
           ...r,
         })),
       ]),
