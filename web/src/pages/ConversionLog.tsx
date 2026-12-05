@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -137,9 +137,10 @@ function ConversionLogView({
       }),
     retry: false,
     enabled: !log.error && log.ready,
+    placeholderData: keepPreviousData,
   });
 
-  const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const rows = log.error || query.error || !log.ready ? [] : (query.data?.rows ?? []);
   const details = useLogDetails(
     rows,
     JSON.stringify([since, until, filters, pageSize, page, cursor, log.revision]),
