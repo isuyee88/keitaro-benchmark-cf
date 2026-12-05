@@ -8,6 +8,13 @@ export interface RuntimeDisplay {
 
 let pending: Promise<RuntimeDisplay> | null = null;
 
+/** #881 Phase 3：由 /api/admin/bootstrap 预热展示配置，避免二次请求 /api/runtime/currency。 */
+export function seedRuntimeDisplay(value: RuntimeDisplay): void {
+  if (value.currency || value.timezone) {
+    pending = Promise.resolve(value);
+  }
+}
+
 /** 首次订阅时拉取一次；同一 SPA 会话内复用同一个 Promise，失败返回空对象。 */
 export function loadRuntimeDisplay(): Promise<RuntimeDisplay> {
   if (!pending) {
