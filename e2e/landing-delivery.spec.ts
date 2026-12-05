@@ -5,6 +5,12 @@ async function fixture(page: Page, seed?: Row) {
   const saved: Row[] = seed ? [seed] : [];
   const writes: Row[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const request = route.request();
     const path = new URL(request.url()).pathname;
     let body: unknown = { ok: true, rows: [], settings: {} };

@@ -23,7 +23,7 @@ async function openSystemWithEffective(
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   const state = await mockSettingsApi(page);
@@ -62,7 +62,7 @@ async function openSystem(page: Page): Promise<{ archiveRequests: () => number }
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   await mockSettingsApi(page);

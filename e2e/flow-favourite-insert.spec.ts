@@ -23,11 +23,18 @@ async function insertionApi(page: Page) {
   };
   await mockSettingsApi(page);
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const request = route.request();
     const url = new URL(request.url());
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
     if (url.pathname.includes("settings")) return route.fallback();
-    if (url.pathname === "/api/admin/auth/me") return json({ ok: true, sub: "admin", iat: 1, exp: 9999999999 });
+    if (url.pathname === "/api/admin/auth/me")
+      return json({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 });
     if (url.pathname === "/api/admin/flows/favourites/catalog") {
       control.queries.push(url);
       if (control.catalogueFail) return json({ ok: false, error: "Catalogue unavailable" }, 503);

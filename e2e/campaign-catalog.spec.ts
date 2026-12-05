@@ -6,6 +6,12 @@ async function mockCatalog(page: Page, options: { failFlows?: boolean; failOffer
   let failingOffers = options.failOffers ?? false;
   const flowScopes: string[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path === "/api/admin/campaigns/c1") {

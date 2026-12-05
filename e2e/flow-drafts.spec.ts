@@ -34,11 +34,18 @@ async function draftApi(page: Page, independent = false) {
   const control = { conflict: false };
   await mockSettingsApi(page);
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (status: number, body: unknown) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-    if (path === "/api/admin/auth/me") return json(200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 });
+    if (path === "/api/admin/auth/me")
+      return json(200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 });
     if (path.includes("monitoring-tasks")) return json(200, { ok: true, tasks: [] });
     const match =
       /^\/api\/admin\/(campaigns|flows|offers|landings|groups|sources|networks|domains)(?:\/([^/]+))?$/.exec(path);

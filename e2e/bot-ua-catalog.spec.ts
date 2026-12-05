@@ -4,7 +4,7 @@ import { mockSettingsApi } from "./helpers";
 
 test("imports and edits bot UA rules through the existing settings save", async ({ page }) => {
   await page.route("**/api/admin/auth/me**", (route) =>
-    route.fulfill({ json: { ok: true, sub: "admin", iat: 1, exp: 9999999999 } }),
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
   );
   const state = await mockSettingsApi(page);
   Object.assign(state.data.settings.bots as Record<string, unknown>, { extraSignatures: "node\nMyManualAutomation" });

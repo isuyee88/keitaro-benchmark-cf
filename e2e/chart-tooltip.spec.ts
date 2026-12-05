@@ -5,6 +5,12 @@ const WINDOW = "since=2026-11-11&until=2026-11-14";
 
 async function mockChartApi(page: Page, conversionsAvailable = true): Promise<void> {
   await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const url = new URL(route.request().url());
     if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) {
       const since = url.searchParams.get("since_iso")!;

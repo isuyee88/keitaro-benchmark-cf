@@ -41,7 +41,9 @@ async function mockEntity(page: Page, name: Entity, reverseInitialRows = false) 
   await page.route("**/api/health", (route) =>
     route.fulfill({ json: { ok: true, status: "ok", environment: "test", db: "ok", version: "test" } }),
   );
-  await page.route("**/api/admin/auth/me**", (route) => route.fulfill({ json: { ok: true, sub: "admin" } }));
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } }),
+  );
   await page.route("**/api/admin/groups?**", (route) =>
     route.fulfill({
       json: {

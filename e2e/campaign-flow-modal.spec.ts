@@ -43,6 +43,12 @@ async function campaignFlowApi(
     void (options.dismissImpact ? dialog.dismiss() : dialog.accept());
   });
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
@@ -50,7 +56,8 @@ async function campaignFlowApi(
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (url.pathname.includes("settings") || url.pathname.includes("branding") || url.pathname.includes("archive"))
       return route.fallback();
-    if (url.pathname === "/api/admin/auth/me") return json({ ok: true, sub: "admin", iat: 1, exp: 9999999999 });
+    if (url.pathname === "/api/admin/auth/me")
+      return json({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 });
     if (url.pathname.includes("monitoring-tasks")) return json({ ok: true, tasks: [] });
     if (url.pathname === "/api/report/group") return json({ ok: true, dims: ["flowId"], rows: [], has_more: false });
     if (url.pathname === "/api/admin/tracking-links")

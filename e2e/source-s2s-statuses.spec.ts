@@ -18,7 +18,7 @@ async function mockSourceApi(page: Page, initial?: Source, rejectFirstSave = fal
     if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path.startsWith("/api/admin/settings")) return route.fallback();
     if (path === "/api/admin/auth/me")
-      return route.fulfill({ json: { ok: true, sub: "admin", iat: 1, exp: 9999999999 } });
+      return route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } });
     if (path === "/api/admin/groups")
       return route.fulfill({ json: { ok: true, rows: [], total: 0, limit: 50, offset: 0 } });
     if (path.startsWith("/api/report/")) return route.fulfill({ json: { ok: true, rows: [] } });

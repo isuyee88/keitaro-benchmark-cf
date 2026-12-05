@@ -13,7 +13,7 @@ async function setup(page: Page, unavailable = false) {
   await mockEntityApi(page);
   await mockSettingsApi(page);
   await page.route("**/api/admin/auth/me**", (route) =>
-    route.fulfill({ json: { ok: true, sub: "admin", iat: 1, exp: 9999999999 } }),
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
   );
   let row: Record<string, unknown> = {
     id: "1",

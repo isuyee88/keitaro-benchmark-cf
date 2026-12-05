@@ -51,7 +51,7 @@ async function open(page: Page, path: string, stub: AuditStub): Promise<() => nu
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   // mockSettingsApi 的 **/api/admin/settings** 也匹配 /settings/audit：必须最后注册 audit 专用桩
@@ -151,7 +151,7 @@ async function openCold(page: Page, stub: AuditStub): Promise<{ fullSettings: ()
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
     }),
   );
   // 数据桩先注册；最后注册的完整 settings 拦截器 LIFO 先运行：audit 路径 fallback 到数据桩，其余拒绝。

@@ -48,7 +48,9 @@ async function mockEntities(page: Page, seed: Partial<Record<string, Row[]>>) {
     ),
   };
 
-  await page.route("**/api/admin/auth/me**", (r) => json(r, 200, { ok: true, sub: "admin", iat: 1, exp: 9999999999 }));
+  await page.route("**/api/admin/auth/me**", (r) =>
+    json(r, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+  );
 
   await page.route(ITEM_RE, async (route) => {
     const parts = new URL(route.request().url()).pathname.split("/");
