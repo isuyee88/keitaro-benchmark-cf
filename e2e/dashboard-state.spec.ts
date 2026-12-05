@@ -42,6 +42,16 @@ async function dashboardApi(page: Page, fail?: (url: URL) => boolean) {
     if (path === "/api/runtime/custom-metrics") return route.fulfill({ json: { ok: true, items: [] } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path === "/api/branding") return route.fulfill({ json: { ok: true, branding: {} } });
+    if (path === "/api/admin/bootstrap")
+      return route.fulfill({
+        json: {
+          ok: true,
+          me: { ok: true, sub: "admin", role: "administrator" },
+          currency: "USD",
+          timezone: "Asia/Shanghai",
+          customMetrics: [],
+        },
+      });
     if (path === "/api/admin/notifications") {
       return route.fulfill({
         json: { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },

@@ -109,7 +109,7 @@ async function downloadAndRead(page: Page, button: Locator, historyStatus: 201 |
 }
 
 async function expectHistoryFailure(page: Page) {
-  await expect(page.getByText(HISTORY_FAILURE, { exact: false })).toBeVisible({ timeout: 4000 });
+  await expect(page.getByTestId("export-note")).toContainText(HISTORY_FAILURE, { timeout: 4000 });
 }
 
 test("campaign list truncates only complete CSV rows and submits exactly the downloaded UTF-8 bytes", async ({

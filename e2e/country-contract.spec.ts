@@ -7,6 +7,16 @@ type Row = Record<string, unknown>;
 async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
   const unexpected: string[] = [];
   await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
+      return route.fulfill({
+        json: {
+          ok: true,
+          me: { ok: true, sub: "admin", role: "administrator" },
+          currency: "USD",
+          timezone: "Asia/Shanghai",
+          customMetrics: [],
+        },
+      });
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
         status: 200,

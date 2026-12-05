@@ -51,6 +51,16 @@ async function creationApi(page: Page) {
     create: null as null | ((route: Route, body: Row) => Promise<void>),
   };
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
+      return route.fulfill({
+        json: {
+          ok: true,
+          me: { ok: true, sub: "admin", role: "administrator" },
+          currency: "USD",
+          timezone: "Asia/Shanghai",
+          customMetrics: [],
+        },
+      });
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
         status: 200,
