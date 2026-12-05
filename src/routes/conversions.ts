@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { loadEntityLabelsCached } from "../lib/entity-labels";
+import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import {
   conversionLogQuery,
