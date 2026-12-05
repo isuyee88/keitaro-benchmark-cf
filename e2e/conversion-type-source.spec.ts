@@ -102,19 +102,20 @@ test("conversion type creation validates required fields and preserves independe
 
 test("conversion type deletion can be canceled and an empty catalog remains usable", async ({ page }) => {
   const { settings, unexpected } = await fixture(page);
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("button", { name: "删除 Sale", exact: true }).click();
+  const deleteSale = page.getByRole("button", { name: "Delete Sale", exact: true });
+  await deleteSale.click();
+  await page.getByTestId("confirm-cancel").click();
   await expect(page.getByRole("button", { name: "Sale", exact: true })).toBeVisible();
   expect(settings.saves).toHaveLength(0);
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "删除 Sale", exact: true }).click();
+  await deleteSale.click();
+  await page.getByTestId("confirm-accept").click();
   await expect(page.getByTestId("conversion-types-table")).toContainText("No data");
   await expect.poll(() => settings.saves.length).toBe(1);
   expect((settings.saves[0].value as any).items).toEqual([]);
   await page.getByTestId("conversion-type-add").click();
   const dialog = page.getByRole("dialog", { name: "Conversion type", exact: true });
   await expect(dialog).toContainText("No other conversion types yet.");
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(unexpected).toEqual([]);
 });
