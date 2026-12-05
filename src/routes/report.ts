@@ -6,7 +6,8 @@ import { deleteSavedReport, listSavedReports, saveSavedReport, savedReportInputS
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
-import { ENTITY_DIM_TABLES, loadEntityLabelsCached, type EntityLabelTable } from "../lib/entity-labels";
+import { ENTITY_DIM_TABLES, type EntityLabelTable } from "../lib/entity-labels";
+import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";

@@ -7,7 +7,7 @@
 import { Hono, type Context } from "hono";
 
 import type { Env } from "../types";
-import { loadEntityLabelsCached } from "../lib/entity-labels";
+import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey } from "../lib/clicks";
 import { CLICK_EXPORT_MAX_ROWS, createClicksExportStream, type ClickExportFormat } from "../lib/clicks-export";
 import { queryReport } from "../lib/report";
