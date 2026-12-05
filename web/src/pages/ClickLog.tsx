@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Button, Group } from "@mantine/core";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -22,7 +23,7 @@ import MantineLogTable, { type MantineLogColumn } from "../components/MantineLog
 import MantinePager from "../components/MantinePager";
 import { Icon } from "../components/icons";
 import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
-import { collectClicksForExport } from "../lib/log-export";
+import { collectClicksForExport, downloadServerClicksExport } from "../lib/log-export";
 import { useDisplayCurrency } from "../lib/display-currency";
 import {
   ALL_COLUMN_KEYS,
@@ -185,6 +186,19 @@ function ClickLogView({
       setExporting(false);
     }
   };
+  const exportServerStream = async (format: "csv" | "html") => {
+    const notify = beginCsvExport(setExportNote);
+    setExporting(true);
+    setExportNote(null);
+    try {
+      await downloadServerClicksExport(format, { sinceIso: since, untilIso: until, filters });
+      notify(`Server ${format.toUpperCase()} export downloaded.`);
+    } catch (e) {
+      notify(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const next = () => {
     const d = query.data;
@@ -316,6 +330,26 @@ function ClickLogView({
         exportLabel={exporting ? "Exporting…" : "Export matching rows"}
         exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
       />
+      <Group gap="xs" mt="xs">
+        <Button
+          variant="subtle"
+          size="xs"
+          data-testid="export-server-csv"
+          disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
+          onClick={() => void exportServerStream("csv")}
+        >
+          Server CSV (100k)
+        </Button>
+        <Button
+          variant="subtle"
+          size="xs"
+          data-testid="export-server-html"
+          disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
+          onClick={() => void exportServerStream("html")}
+        >
+          Server HTML
+        </Button>
+      </Group>
 
       {exportNote && (
         <p role="status" data-testid="export-note" className="mt-2 text-xs text-[var(--tc-text-muted)]">

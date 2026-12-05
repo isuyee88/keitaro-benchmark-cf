@@ -11,6 +11,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import FilterDialog from "../components/FilterDialog";
 import MantinePager from "../components/MantinePager";
 import ReportGrid from "../components/ReportGrid";
+import TrendsQuickFilters from "../components/TrendsQuickFilters";
 import DashboardChart from "../components/DashboardChart";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
@@ -514,6 +515,13 @@ export default function Trends() {
             </button>
           ))}
         </div>
+        <TrendsQuickFilters
+          filters={filters}
+          onChange={(next) => {
+            updateQuery({ filters: next });
+            changePage(0);
+          }}
+        />
       </div>
 
       {filtersOpen && (

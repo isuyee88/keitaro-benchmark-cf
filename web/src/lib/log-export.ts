@@ -2,6 +2,7 @@
 // 行数上限与导出内容字节上限同时生效：后者与服务端 /api/admin/exports 的 2 MB 硬上限一致，
 // 超出即截断并在 UI 如实标注（不再只按行数估算字节，宽列导出不会被服务端 413 打回）。
 import type { FilterRule } from "../../../shared/table-filters";
+import { getToken } from "./auth";
 import { fetchClicks, type ClickCursor, type ClickRow } from "./clicks";
 import { fetchConversions, type ConversionCursor, type ConversionRow } from "./conversions";
 import { CSV_EXPORT_MAX_ROWS } from "./csv";
