@@ -123,6 +123,11 @@ test("splits samples into hot and cold by config/capacity source", async (t) => 
   assert.equal(result.by_temperature.cold.n, 1);
   assert.equal(result.by_temperature.hot.n, 2);
   assert.equal(result.by_temperature.unknown, 0);
+  assert.equal(result.worker_by_temperature.cold.n, 1);
+  assert.equal(result.worker_by_temperature.cold.p95, 9);
+  assert.equal(result.worker_by_temperature.hot.n, 2);
+  assert.equal(result.worker_by_temperature.hot.p95, 2);
+  assert.deepEqual(result.cohort_evidence, { min_samples_per_cohort: 200, complete: false });
 });
 
 test("strict 302 uses a strict client P95 threshold, not Worker duration", async (t) => {
