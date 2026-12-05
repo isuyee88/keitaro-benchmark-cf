@@ -626,15 +626,21 @@ export async function revokeNetworkPostbackKey(id: string): Promise<void> {
   await apiFetch(`/api/admin/networks/${encodeURIComponent(id)}/postback-key`, { method: "DELETE" });
 }
 
-/** #23：批量分配 Group 的结果；failed 里是未命中/已归档的 ID。 */
+/** 被活跃投放引用而阻止关闭/删除的对象所占用并需要先改/停的 Flow/Campaign（后端 targetLifecycleConflict）。 */
+export interface BulkDeliveryReference {
+  campaignId: string;
+  flowId: string;
+}
+
+/** #23：批量分配 Group 的结果；failed 里是未命中/已归档/被引用拦截的 ID。 */
 export interface BulkGroupResult {
   updated: number;
-  failed: Array<{ id: string; reason: string }>;
+  failed: Array<{ id: string; reason: string; references?: BulkDeliveryReference[] }>;
 }
 
 /** #23：单次最多 500 个 ID；调用方按 200 分片以复用服务端行为。 */
 export async function bulkAssignGroup(name: EntityName, ids: string[], group: string | null): Promise<BulkGroupResult> {
-  const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
+  const data = await apiFetch<{ ok: true; updated?: number; failed?: BulkGroupResult["failed"] }>(
     `/api/admin/${name}/bulk-group`,
     {
       method: "PATCH",
