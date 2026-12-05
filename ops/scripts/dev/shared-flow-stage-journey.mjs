@@ -97,6 +97,9 @@ const viteEntryPaths = new Set([
   "/@react-refresh",
   "/node_modules/vite/dist/client/env.mjs",
   "/node_modules/@mantine/core/styles.layer.css",
+  "/node_modules/@mantine/dates/styles.layer.css",
+  "/node_modules/@mantine/notifications/styles.layer.css",
+  "/node_modules/@mantine/spotlight/styles.layer.css",
   "/node_modules/mantine-datatable/styles.layer.css",
 ]);
 
@@ -117,8 +120,10 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
       search === "" &&
       (pathname === "/api/branding" ||
         pathname === "/api/runtime/currency" ||
+        pathname === "/api/admin/bootstrap" ||
         pathname === "/api/admin/auth/me" ||
         pathname === "/api/admin/notifications" ||
+        pathname === "/api/admin/settings" ||
         /^\/api\/admin\/campaigns\/[1-9]\d*(?:\/click-api-token)?$/.test(pathname) ||
         /^\/api\/admin\/flows\/[1-9]\d*(?:\/monitoring-tasks)?$/.test(pathname) ||
         /^\/api\/admin\/offers\/[1-9]\d*$/.test(pathname))
