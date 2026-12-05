@@ -289,18 +289,8 @@ function EditorModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6"
-      role="dialog"
-      aria-modal="true"
-      data-testid="user-editor"
-      onClick={onClose}
-    >
-      <div
-        className="mt-8 w-full max-w-3xl rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="mb-3 text-lg font-semibold">{isNew ? "New user" : `Edit ${user?.username}`}</h2>
+    <Modal title={isNew ? "New user" : `Edit ${user?.username}`} width={800} onClose={onClose}>
+      <div data-testid="user-editor">
         {formError && <p className="mb-2 text-sm text-[var(--tc-neg)]">{formError}</p>}
 
         <fieldset className="mb-4 grid grid-cols-2 gap-3">
@@ -390,6 +380,6 @@ function EditorModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

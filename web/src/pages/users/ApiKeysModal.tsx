@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import Modal from "../../components/Modal";
 import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib/users";
 
 export default function ApiKeysModal({
@@ -26,20 +27,8 @@ export default function ApiKeysModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6"
-      role="dialog"
-      aria-modal="true"
-      data-testid="api-keys-modal"
-      onClick={onClose}
-    >
-      <div
-        className="mt-8 w-full max-w-2xl rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="mb-3 text-lg font-semibold">
-          {t("users.apiKeys.title", "API keys")} — {username}
-        </h2>
+    <Modal title={`${t("users.apiKeys.title", "API keys")} — ${username}`} width={800} onClose={onClose}>
+      <div data-testid="api-keys-modal">
         {error && <p className="mb-2 text-sm text-[var(--tc-neg)]">{error}</p>}
         <CreateKeyForm userId={userId} onError={setError} onCreated={refresh} />
         <KeyList
@@ -55,7 +44,7 @@ export default function ApiKeysModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
