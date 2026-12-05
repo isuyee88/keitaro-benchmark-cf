@@ -1,5 +1,6 @@
 // exports.ts —— 导出共享助手：前端把 CSV 落本地下载 + 记录到 D1（/api/admin/exports）。
 // BOM + CRLF 在此统一：Excel 打开中文不乱码、跨平台换行稳定；记录条目供 Exported reports 页重下载/删除。
+import { notifications } from "@mantine/notifications";
 import { apiFetch } from "./api";
 import { getToken } from "./auth";
 import { queryClient } from "./query";
@@ -64,7 +65,17 @@ export function beginCsvExport(onNotice: (message: string) => void): (message: s
   const request = {};
   currentExportNotices.set(onNotice, request);
   return (message: string) => {
-    if (currentExportNotices.get(onNotice) === request) onNotice(message);
+    if (currentExportNotices.get(onNotice) === request) {
+      onNotice(message);
+      if (typeof document !== "undefined" && message) {
+        const failed = /failed|could not|error/i.test(message);
+        notifications.show({
+          message,
+          color: failed ? "red" : "green",
+          autoClose: failed ? 6000 : 3500,
+        });
+      }
+    }
   };
 }
 
