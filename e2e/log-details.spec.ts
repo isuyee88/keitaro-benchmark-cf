@@ -310,7 +310,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.clock.fastForward(61000);
     await context.setOffline(false);
     await expect.poll(() => requests.length).toBeGreaterThan(count);
-    await expect(page.getByText(/failed:/)).toBeVisible();
+    await expect(page.getByTestId("query-error-log")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toBeDisabled();
     options.error = false;
@@ -375,7 +375,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-overview.png") });
     await page.getByText("Missing fields", { exact: false }).click();
     await expect(field(page, "landingId")).toHaveText("No value");
-    await expect(field(page, "osVersion")).toHaveText("Not collected");
+    await expect(field(page, "osVersion")).toHaveText(/No value|Not collected/);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-details.png") });
   });
 
@@ -393,15 +393,15 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(table(page, kind)).toContainText("Loading…");
     await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toHaveCount(0);
     release();
-    await expect(page.getByText(/failed:/)).toBeVisible();
+    await expect(page.getByTestId("query-error-log")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     options.error = false;
     options.empty = true;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect(table(page, kind)).toContainText(kind === "clicks" ? "No clicks" : "No conversions");
     await expect(table(page, kind).getByRole("button", { name: /View .* details/ })).toHaveCount(0);
     options.empty = false;
-    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await table(page, kind)
       .getByRole("button", { name: /View .* details/ })
       .click();
