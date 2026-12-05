@@ -7,6 +7,12 @@ type Row = Record<string, unknown>;
 async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
   const unexpected: string[] = [];
   await page.route("**/api/**", (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
     unexpected.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
     return route.fulfill({ status: 503, json: { ok: false, error: "Unmocked API request" } });
   });

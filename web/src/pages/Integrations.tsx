@@ -346,7 +346,7 @@ function CapiCardShell({
           className={`ml-auto rounded px-2 py-0.5 text-xs font-medium ${
             config.enabled
               ? "bg-[var(--tc-success-surface)] text-[var(--tc-success)]"
-              : "bg-[var(--tc-muted)] text-[var(--tc-muted-foreground)]"
+              : "bg-[var(--tc-active)] text-[var(--tc-text-muted)]"
           }`}
           data-testid={`capi-status-${card.platform}`}
         >
