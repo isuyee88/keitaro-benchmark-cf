@@ -1,26 +1,28 @@
 import { expect, test } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockEntityApi, seedLocale } from "./helpers";
 
 test("object list remount reads current URL and saved columns after SPA navigation", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/report/over**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
   await page.goto("/offers?q=first");
-  await expect(page.getByRole("textbox", { name: "搜索", exact: true })).toHaveValue("first");
+  await expect(page.getByRole("textbox", { name: /Search|搜索/, exact: true })).toHaveValue("first");
   await page.getByTestId("column-picker").click();
-  await page.getByTestId("col-toggle-clicks").uncheck();
+  await page.getByTestId("offers-column-option-clicks").uncheck();
   await page.getByTestId("app-sidebar").locator('a[href="/campaigns"]').click();
   await expect(page).toHaveURL(/\/campaigns(?:\?|$)/);
   await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
   await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await expect(page).toHaveURL(/\/offers(?:\?|$)/);
-  await expect.soft(page.getByRole("textbox", { name: "搜索", exact: true })).toHaveValue("");
+  await expect.soft(page.getByRole("textbox", { name: /Search|搜索/, exact: true })).toHaveValue("");
   await page.getByTestId("column-picker").click();
-  await expect(page.getByTestId("col-toggle-clicks")).not.toBeChecked();
+  await expect(page.getByTestId("offers-column-option-clicks")).not.toBeChecked();
 });
 
 test("report refresh refetches applied filters even while draft grouping differs", async ({ page }) => {
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
   const requests: URL[] = [];
@@ -120,15 +122,18 @@ for (const mode of ["later page failure", "limit exceeded"] as const) {
     const downloads: string[] = [];
     page.on("download", (download) => downloads.push(download.suggestedFilename()));
     await page.goto("/offers");
-    await expect(page.getByTestId("export")).toBeEnabled();
-    await page.getByTestId("export").click();
-    await expect(page.getByRole("alert")).toContainText(mode === "limit exceeded" ? "5000" : "catalog unavailable");
-    await expect(page.getByRole("alert")).toContainText("No file was downloaded");
+    await expect(page.getByTestId("offers-export")).toBeEnabled();
+    await page.getByTestId("offers-export").click();
+    await expect(page.getByTestId("offers-export-error")).toContainText(
+      mode === "limit exceeded" ? "5000" : "catalog unavailable",
+    );
+    await expect(page.getByTestId("offers-export-error")).toContainText("No file was downloaded");
     expect(downloads).toEqual([]);
   });
 }
 
 test("a capped grouped report labels partial totals and prevents export", async ({ page }) => {
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
   await page.route("**/api/report/group**", (route) => {
