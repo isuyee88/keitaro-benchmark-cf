@@ -138,9 +138,9 @@ test("#141/C01 Trends：日期变更回首页，后退恢复原查询首页，�
   await expect(pager).toContainText("26 - 50 of 60");
 
   // 日期改为 Last 7 days（新查询签名 → 回首页；请求窗口变 7 天 → 4 行）
-  await page.getByRole("button", { name: /Date range|时间范围/ }).click();
+  await page.getByRole("button", { name: /^(?:Date range|Time Range|时间范围)/ }).click();
   await page
-    .getByRole("dialog", { name: /Date range|时间范围/ })
+    .getByRole("dialog", { name: /^(?:Date range|Time Range|时间范围)/ })
     .getByRole("button", { name: "Last 7 days" })
     .click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");

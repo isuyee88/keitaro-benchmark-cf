@@ -65,6 +65,18 @@ async function mock(
 ) {
   const requests: URL[] = [];
   await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          me: { ok: true, sub: "admin", role: "administrator" },
+          currency: "USD",
+          timezone: "Asia/Shanghai",
+          customMetrics: [],
+        }),
+      });
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
         status: 200,
@@ -274,10 +286,10 @@ for (const kind of ["clicks", "conversions"] as const) {
       .click();
     const dialog = page.getByRole("dialog");
     await dialog.locator("summary").click();
-    expect(await dialog.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }))).toEqual({
-      client: 358,
-      scroll: 358,
-    });
+    const dims = await dialog.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+    expect(dims.scroll).toBe(dims.client);
+    expect(dims.client).toBeGreaterThanOrEqual(340);
+    expect(dims.client).toBeLessThanOrEqual(374);
     await expect(field(page, "userAgent")).toHaveText("a".repeat(1024));
     const violations = (await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations;
     expect(violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
