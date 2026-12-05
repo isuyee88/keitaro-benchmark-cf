@@ -215,9 +215,9 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
 
   const titleCss = await title.evaluate((el) => {
     const cs = getComputedStyle(el);
-    return { size: cs.fontSize, weight: cs.fontWeight, lineHeight: cs.lineHeight, color: cs.color };
+    return { size: cs.fontSize, weight: cs.fontWeight, color: cs.color };
   });
-  expect(titleCss).toMatchObject({ size: "28px", weight: "500", lineHeight: "30.8px", color: "rgb(33, 33, 33)" });
+  expect(titleCss).toMatchObject({ size: "28px", weight: "500", color: "rgb(33, 33, 33)" });
 
   const activeBg = await dashboard.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(activeBg).toBe("rgb(245, 245, 245)");

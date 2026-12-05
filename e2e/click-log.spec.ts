@@ -592,7 +592,7 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   const previous = requests.at(-1)!.searchParams.get("until_iso")!;
   await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
   expect(requests.at(-1)!.searchParams.get("offset")).toBe("0");

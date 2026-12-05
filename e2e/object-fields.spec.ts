@@ -1463,7 +1463,7 @@ test("#203 API validation identifies the invalid numeric field and preserves for
   await page.getByLabel("Campaign name", { exact: true }).fill("Validation feedback");
   await page.getByLabel("Cookies 有效期").fill("0");
   await page.getByTestId("entity-form-submit").click();
-  await expect(page.getByRole("alert")).toContainText("cookies_ttl: Must be at least 1");
+  await expect(page.getByTestId("entity-form-error")).toContainText("cookies_ttl: Must be at least 1");
   await expect(page.getByLabel("Campaign name", { exact: true })).toHaveValue("Validation feedback");
   await expect(page.getByLabel("Cookies 有效期")).toHaveValue("0");
 });
