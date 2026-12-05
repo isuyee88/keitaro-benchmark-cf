@@ -12,6 +12,7 @@ import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey }
 import { CLICK_EXPORT_MAX_ROWS, createClicksExportStream, type ClickExportFormat } from "../lib/clicks-export";
 import { queryReport } from "../lib/report";
 import { clickAeDataset } from "../lib/ae-dataset";
+import { edgeCache, readThroughEdgeJson } from "../infra/cache";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
@@ -125,6 +126,16 @@ clicks.get("/export", async (c) => {
   }
 });
 
+const CLOSED_HOUR_BUFFER_MS = 70 * 60_000;
+const CLOSED_CLICKS_CACHE_TTL = 3600;
+
+function isClosedClickPage(before?: string, until?: string): boolean {
+  const cutoff = Date.now() - CLOSED_HOUR_BUFFER_MS;
+  const b = before ? Date.parse(before) : NaN;
+  const u = until ? Date.parse(until) : NaN;
+  return (Number.isFinite(b) && b <= cutoff) || (Number.isFinite(u) && u <= cutoff);
+}
+
 clicks.get("/", async (c) => {
   const base = parseBaseClickFilters(c);
   if (!base.ok) return c.json({ ok: false, error: base.error }, 400);
@@ -154,28 +165,39 @@ clicks.get("/", async (c) => {
   const { idSearch, before, beforeId, until, since, campaignId, offerId, country, subId, filters } = base.data;
   try {
     const networkFilters = await resolveClickNetworkFilters(c.env.DB, filters);
-    const rows = await queryReport<Record<string, unknown>>(
-      c.env.ANALYTICS_SQL,
-      clickDetailQuery({
-        dataset: clickAeDataset(c.env.ENVIRONMENT),
-        sinceISO: since,
-        // sort 模式走 OFFSET 分页，before 游标只对固定 ts 排序有效，忽略之。
-        beforeISO: sortActive ? undefined : before,
-        beforeId: sortActive ? undefined : beforeId,
-        campaignId,
-        offerId,
-        country,
-        subId,
-        idSearch,
-        filters,
-        networkFilters,
-        limit,
-        sortCol,
-        sortDir,
-        offset: sortActive ? offset : undefined,
-        untilISO: until || undefined,
-      }),
-    );
+    const dataset = clickAeDataset(c.env.ENVIRONMENT);
+    const runAe = () =>
+      queryReport<Record<string, unknown>>(
+        c.env.ANALYTICS_SQL,
+        clickDetailQuery({
+          dataset,
+          sinceISO: since,
+          // sort 模式走 OFFSET 分页，before 游标只对固定 ts 排序有效，忽略之。
+          beforeISO: sortActive ? undefined : before,
+          beforeId: sortActive ? undefined : beforeId,
+          campaignId,
+          offerId,
+          country,
+          subId,
+          idSearch,
+          filters,
+          networkFilters,
+          limit,
+          sortCol,
+          sortDir,
+          offset: sortActive ? offset : undefined,
+          untilISO: until || undefined,
+        }),
+      );
+    const closed = isClosedClickPage(sortActive ? undefined : before, until);
+    const rows = closed
+      ? await readThroughEdgeJson(
+          edgeCache(),
+          `clicks-page:${dataset}:${c.req.url.split("?")[1] ?? ""}`,
+          CLOSED_CLICKS_CACHE_TTL,
+          runAe,
+        )
+      : await runAe();
     const hasMore = rows.length > limit;
     const page = mapClickRows(hasMore ? rows.slice(0, limit) : rows);
     const tail = page[page.length - 1];
