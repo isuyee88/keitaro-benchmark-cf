@@ -6,7 +6,7 @@ import { deleteSavedReport, listSavedReports, saveSavedReport, savedReportInputS
 // GET /api/report/over      ?dim=campaignId|offerId|... → 全局某维度聚合
 // 仅测试/运维入口；数值走 AE 采样加权口径（report.ts）。
 import { Hono } from "hono";
-import { ENTITY_DIM_TABLES, loadEntityLabels, type EntityLabelTable } from "../lib/entity-labels";
+import { ENTITY_DIM_TABLES, loadEntityLabelsCached, type EntityLabelTable } from "../lib/entity-labels";
 import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
@@ -159,6 +159,19 @@ function aeCoverage(sinceIso: string, nowMs = Date.now()) {
 // 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
 // 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
 // #36：泛型放宽为 T（group 端点缓存 { page, hasMore } 对象，其余调用方仍是行数组）。
+/**
+ * #899 Phase 3：1 小时前（留 10m AE 写入缓冲 = now - 70m）已封口历史区间的冻结缓存 TTL：
+ * - 纯点击指标（!metrics）不可变，Edge Cache API 冻结 3600s；
+ * - 含转化指标（metrics）可能存在晚到 S2S postback，给 300s 缓冲；
+ * - 当前未封口小时保持 CACHE_TTL.reportKv。
+ */
+function reportTtlForWindow(untilIso?: string, metrics = false): number {
+  if (!untilIso) return CACHE_TTL.reportKv;
+  const untilMs = Date.parse(untilIso);
+  if (!Number.isFinite(untilMs) || untilMs > Date.now() - 70 * 60_000) return CACHE_TTL.reportKv;
+  return metrics ? 300 : 3600;
+}
+
 async function cachedRows<T>(
   kv: EdgeJsonCache | undefined,
   key: string,
@@ -289,7 +302,7 @@ report.get("/over", async (c) => {
       let labels: Record<string, Record<string, string>> = {};
       const labelTable = ENTITY_DIM_TABLES[groupDim];
       if (labelTable && c.env.DB && values.length > 0) {
-        const entityLabels = await loadEntityLabels(c.env.DB, { [labelTable]: values });
+        const entityLabels = await loadEntityLabelsCached(c.env, { [labelTable]: values });
         labels = { [groupDim]: entityLabels[labelTable] ?? {} };
       }
       return c.json({
@@ -610,7 +623,7 @@ report.get("/group", async (c) => {
       page: GroupedRow[];
       hasMore: boolean;
       currencies: string[];
-    }>(reportCache(c), key, CACHE_TTL.reportKv, async () => {
+    }>(reportCache(c), key, reportTtlForWindow(until, metrics), async () => {
       const convTypes =
         metrics && c.env.DB && c.env.DOMAIN_CONFIG_CACHE
           ? (await loadRuntimeSettings(c.env)).conversionTypes
@@ -656,7 +669,7 @@ report.get("/group", async (c) => {
       if (!table) return;
       refs[table] = page.map((row) => row.values[index] ?? "").filter(Boolean);
     });
-    const entityLabels = await loadEntityLabels(c.env.DB, refs);
+    const entityLabels = await loadEntityLabelsCached(c.env, refs);
     const labels = Object.fromEntries(
       dims.filter((dim) => ENTITY_DIM_TABLES[dim]).map((dim) => [dim, entityLabels[ENTITY_DIM_TABLES[dim]] ?? {}]),
     );

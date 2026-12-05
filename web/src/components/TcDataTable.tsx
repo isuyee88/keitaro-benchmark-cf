@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Skeleton } from "@mantine/core";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
@@ -148,13 +149,18 @@ export default function TcDataTable<T>({
   );
 
   const sortedRows = useMemo(() => sortRows<T>(rows, sortStatus), [rows, sortStatus]);
+  const skeletonActive = Boolean(fetching && sortedRows.length === 0);
+  const displayRows = skeletonActive
+    ? Array.from({ length: 6 }, (_, idx) => ({ __skeletonId: `skel-${idx}` }) as unknown as T)
+    : sortedRows;
 
   const sortableColumns = useMemo(
     () =>
-      columns.map((col) =>
-        col.sortable === false || col.accessor == null || !col.title ? col : { ...col, sortable: true },
-      ),
-    [columns],
+      columns.map((col) => {
+        const base = col.sortable === false || col.accessor == null || !col.title ? col : { ...col, sortable: true };
+        return skeletonActive ? { ...base, render: () => <Skeleton height={16} radius="sm" width="70%" /> } : base;
+      }),
+    [columns, skeletonActive],
   );
 
   const handleSort = (next: DataTableSortStatus<T>) =>
@@ -164,17 +170,17 @@ export default function TcDataTable<T>({
     sortStatus !== null ? { sortStatus, onSortStatusChange: handleSort } : { onSortStatusChange: handleSort };
 
   return (
-    <div data-testid={testId} className="tc-datatable">
+    <div data-testid={testId} className="tc-datatable" aria-busy={skeletonActive || undefined}>
       <DataTable<T>
-        idAccessor={getKey}
-        records={sortedRows}
+        idAccessor={skeletonActive ? ("__skeletonId" as unknown as (r: T) => string) : getKey}
+        records={displayRows}
         columns={sortableColumns}
         withTableBorder
-        highlightOnHover
+        highlightOnHover={!skeletonActive}
         verticalSpacing="sm"
         horizontalSpacing="md"
         loaderType="dots"
-        fetching={fetching}
+        fetching={Boolean(fetching && !skeletonActive)}
         emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
         {...(maxHeight ? { maxHeight } : {})}
