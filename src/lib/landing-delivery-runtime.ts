@@ -229,7 +229,7 @@ export async function loadDeliverySideEffectControlsCached(
   if (!version || epoch.status === "unavailable") {
     return loadDeliverySideEffectControls(env.DB, campaignId);
   }
-  const cacheKey = `side-effects:v1:${campaignId}:${version}:${epoch.epoch}`;
+  const cacheKey = `side-effects:v1:${campaignId}:${version}:${epoch.token ?? "0"}`;
   const result = await sideEffectControlsCache.get(cacheKey, async () => {
     try {
       const raw = await kv.get(cacheKey);
