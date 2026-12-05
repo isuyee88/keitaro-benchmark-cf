@@ -76,7 +76,8 @@ jobs:
           remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha')
           if [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
             echo "is_latest=false" >> "$GITHUB_OUTPUT"
-            echo "跳过已过时提交 ${{ steps.target.outputs.sha }}（当前 main 为 $remote_main）"
+            echo "::error::部署未执行：提交 ${{ steps.target.outputs.sha }} 已被更新的 main 提交 $remote_main 取代（未向 Cloudflare 发布新版本）"
+            exit 1
           else
             echo "is_latest=true" >> "$GITHUB_OUTPUT"
           fi
@@ -120,8 +121,15 @@ jobs:
           echo "$body"
           echo "$body" | grep -q '"status":"ok"' || { echo "::error::health not ok"; exit 1; }
           tag=$(echo "$body" | sed -n 's/.*"tag":"\(gh-[0-9a-f]*\)".*/\1/p')
-          echo "deployed tag: $tag (expected gh-${{ steps.target.outputs.sha }})"
+          expected="gh-${{ steps.target.outputs.sha }}"
+          echo "deployed tag: $tag (expected $expected)"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Cloudflare 线上版本 ($tag) 与目标提交 ($expected) 不一致，部署未生效！"
+            exit 1
+          fi
 
       - name: Skipped (no credentials)
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready != 'true'
-        run: echo "自动部署已跳过：缺少 Cloudflare 凭据。"
+        run: |
+          echo "::error::自动部署已跳过：缺少 Cloudflare 凭据，未向 Cloudflare 发布新版本。"
+          exit 1

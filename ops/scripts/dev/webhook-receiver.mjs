@@ -86,6 +86,13 @@ function verifyLocalToken(header) {
 function summarize(event, delivery, payload) {
   const pr = payload?.pull_request;
   const run = payload?.workflow_run;
+  const isDeployCompleted = run?.name === "deploy" && payload?.action === "completed";
+  const durationSec =
+    run?.created_at && run?.updated_at
+      ? Math.max(0, Math.round((Date.parse(run.updated_at) - Date.parse(run.created_at)) / 1000))
+      : null;
+  const deployNotShipped =
+    isDeployCompleted && (run?.conclusion !== "success" || (durationSec !== null && durationSec < 25));
   return {
     receivedAt: new Date().toISOString(),
     event,
@@ -95,6 +102,15 @@ function summarize(event, delivery, payload) {
     sha: pr?.head?.sha ?? run?.head_sha ?? payload?.after ?? null,
     conclusion: run?.conclusion ?? null,
     workflow: run?.name ?? null,
+    ...(isDeployCompleted
+      ? {
+          deployStatus: deployNotShipped ? "NOT_DEPLOYED" : "DEPLOYED",
+          durationSec,
+          ...(deployNotShipped
+            ? { deployAlert: `deploy #${run?.run_number ?? "?"} 未部署上线 (${run?.conclusion}, ${durationSec}s)` }
+            : {}),
+        }
+      : {}),
     repo: payload?.repository?.full_name ?? null,
     url: pr?.html_url ?? run?.html_url ?? null,
   };
@@ -183,7 +199,9 @@ const server = createServer((req, res) => {
     console.log(
       isLocal
         ? `[webhook] local/${record.stage} ok=${record.ok} branch=${record.branch ?? "-"} -> queued`
-        : `[webhook] ${record.event}/${record.action ?? "-"} pr=${record.pr ?? "-"} -> queued`,
+        : record.deployAlert
+          ? `[webhook] ⚠ ${record.deployAlert} -> queued`
+          : `[webhook] ${record.event}/${record.action ?? "-"} pr=${record.pr ?? "-"} -> queued`,
     );
     res.writeHead(202, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
