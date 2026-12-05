@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { DataTableColumn } from "mantine-datatable";
 
 import TcDataTable from "../components/TcDataTable";
+import Modal from "../components/Modal";
 import { fetchMe } from "../lib/session";
 import {
   AUTH_OBJECTS,
