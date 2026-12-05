@@ -385,6 +385,22 @@ function autopilot() {
     process.exit(code);
   };
 
+  // 成功也本地回推：让主会话 / job-ledger 无需轮询也能立刻感知“哪个分支 / PR / 结果”。
+  const ok = (outcome) => {
+    receipt.outcome = outcome;
+    writeReceipt(receiptPath, receipt);
+    notifyLocalWebhook({
+      stage: outcome,
+      branch,
+      title,
+      ok: true,
+      summary: `PR #${receipt.pr} ${outcome}`,
+      error: undefined,
+    });
+    console.log(`[autopilot] ✓ ${outcome} PR #${receipt.pr}`);
+    console.log(`[autopilot] receipt -> ${receiptPath}`);
+  };
+
   // 1) 基线：worktree 落后 origin 会产生「假删除」diff
   const b = self(["baseline", "--dir", dir]);
   receipt.steps.baseline = b.code === 0 ? "ok" : "fail";
@@ -430,10 +446,8 @@ function autopilot() {
       );
       receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
     }
-    receipt.outcome = "dispatched-async";
-    writeReceipt(receiptPath, receipt);
-    console.log(`[autopilot] ✓ dispatched-async PR #${receipt.pr} (CI/Deploy 将经 Webhook 推送)`);
-    console.log(`[autopilot] receipt -> ${receiptPath}`);
+    ok("dispatched-async");
+    console.log(`[autopilot] (CI/Deploy 将经 Webhook 推送)`);
     return;
   }
 
@@ -454,10 +468,7 @@ function autopilot() {
     if (g.code !== 0) fail("merge", "合并失败", 1);
   }
 
-  receipt.outcome = wantMerge ? "merged" : "pr-ready";
-  writeReceipt(receiptPath, receipt);
-  console.log(`[autopilot] ✓ ${receipt.outcome} PR #${receipt.pr}`);
-  console.log(`[autopilot] receipt -> ${receiptPath}`);
+  ok(wantMerge ? "merged" : "pr-ready");
 }
 
 /** 追加一行 JSONL 收据：供下一轮或外部 watcher 以「拉」方式获知结果，无需公网 webhook。 */
