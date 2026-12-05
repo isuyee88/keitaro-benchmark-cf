@@ -691,35 +691,39 @@ export default function CreateReport() {
           ),
         )}
         {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。 */}
-        <div className="relative">
-          <button
-            type="button"
-            aria-label={t("report.create.calendar")}
-            className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
-            aria-expanded={dateOpen}
-            onClick={() => {
-              setOpenChip(null);
-              setDateOpen((v) => !v);
-            }}
-          >
-            <span className="truncate">
-              {dateRange.kind === "custom"
-                ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
-                : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today")}
-            </span>
-            <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
-          </button>
-          {dateOpen && (
-            <DateRange
-              ariaLabel={t("report.create.calendar")}
-              value={dateRange}
-              onChange={(v) => {
-                setDateRange(v);
-              }}
-              onClose={() => setDateOpen(false)}
-            />
-          )}
-        </div>
+        {(() => {
+          const dateText =
+            dateRange.kind === "custom"
+              ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
+              : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today");
+          return (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={`${t("report.create.calendar")}: ${dateText}`}
+                className="tc-select flex h-[36px] w-[170px] items-center justify-between px-3 text-left"
+                aria-expanded={dateOpen}
+                onClick={() => {
+                  setOpenChip(null);
+                  setDateOpen((v) => !v);
+                }}
+              >
+                <span className="truncate">{dateText}</span>
+                <Icon name="chevron" width={14} height={14} className="text-[var(--tc-muted)]" />
+              </button>
+              {dateOpen && (
+                <DateRange
+                  ariaLabel={t("report.create.calendar")}
+                  value={dateRange}
+                  onChange={(v) => {
+                    setDateRange(v);
+                  }}
+                  onClose={() => setDateOpen(false)}
+                />
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-5">

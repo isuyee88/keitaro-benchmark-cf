@@ -2645,7 +2645,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           }}
           emptyState={
             <div data-testid="entity-empty">
-              <Text data-testid={`${name}-mantine-empty`}>{L("No data")}</Text>
+              <Text data-testid={`${name}-mantine-empty`} style={{ color: "var(--tc-text)" }}>
+                {L("No data")}
+              </Text>
             </div>
           }
           noRecordsText={L("No data")}
@@ -2675,13 +2677,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           }
         />
         {total > 0 && (
-          <Text size="xs" data-testid="page-total" style={{ color: "var(--tc-muted)" }}>
+          <Text size="xs" data-testid="page-total" style={{ color: "var(--tc-text-muted)" }}>
             {Math.min(page + 1, pages)} / {pages}
           </Text>
         )}
         {total > 0 && pages > 1 && (
           <Group gap="xs" wrap="nowrap" data-testid="page-jump">
-            <Text size="xs" style={{ color: "var(--tc-muted)" }}>
+            <Text size="xs" style={{ color: "var(--tc-text-muted)" }}>
               {L("Go to page")}
             </Text>
             <NumberInput

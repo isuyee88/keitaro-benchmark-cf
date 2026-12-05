@@ -403,29 +403,33 @@ export default function Trends() {
           ))}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={t("_3")}
-              className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen((open) => !open)}
-            >
-              <span className="truncate">
-                {dateValue.kind === "custom"
-                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                  : RANGES.find((range) => range.key === dateValue.key)?.label}
-              </span>
-              <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-muted)]" />
-            </button>
-            {dateOpen && (
-              <DateRange
-                value={dateValue}
-                onChange={(value) => updateQuery({ dateValue: value })}
-                onClose={() => setDateOpen(false)}
-              />
-            )}
-          </div>
+          {(() => {
+            const dateText =
+              dateValue.kind === "custom"
+                ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                : (RANGES.find((range) => range.key === dateValue.key)?.label ?? "");
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={dateText ? `${t("_3")}: ${dateText}` : t("_3")}
+                  className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
+                  aria-expanded={dateOpen}
+                  onClick={() => setDateOpen((open) => !open)}
+                >
+                  <span className="truncate">{dateText}</span>
+                  <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-muted)]" />
+                </button>
+                {dateOpen && (
+                  <DateRange
+                    value={dateValue}
+                    onChange={(value) => updateQuery({ dateValue: value })}
+                    onClose={() => setDateOpen(false)}
+                  />
+                )}
+              </div>
+            );
+          })()}
           <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
             Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
           </button>
