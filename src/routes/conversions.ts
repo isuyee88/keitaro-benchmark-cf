@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { loadEntityLabelsCached } from "../lib/entity-labels";
 import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import {
   conversionLogQuery,
@@ -287,7 +288,7 @@ conversions.get("/", async (c) => {
     const hasMore = all.length > limit;
     const rows = hasMore ? all.slice(0, limit) : all;
     const tail = rows[rows.length - 1];
-    const labels = await loadEntityLabels(c.env.DB, {
+    const labels = await loadEntityLabelsCached(c.env, {
       campaigns: rows.map((row) => row.campaignId ?? ""),
       offers: rows.map((row) => row.offerId ?? ""),
       flows: rows.map((row) => row.flowId ?? ""),

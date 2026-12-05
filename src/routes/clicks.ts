@@ -7,6 +7,7 @@
 import { Hono, type Context } from "hono";
 
 import type { Env } from "../types";
+import { loadEntityLabelsCached } from "../lib/entity-labels";
 import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey } from "../lib/clicks";
 import { CLICK_EXPORT_MAX_ROWS, createClicksExportStream, type ClickExportFormat } from "../lib/clicks-export";
 import { queryReport } from "../lib/report";
@@ -178,7 +179,7 @@ clicks.get("/", async (c) => {
     const hasMore = rows.length > limit;
     const page = mapClickRows(hasMore ? rows.slice(0, limit) : rows);
     const tail = page[page.length - 1];
-    const labels = await loadEntityLabels(c.env.DB, {
+    const labels = await loadEntityLabelsCached(c.env, {
       campaigns: page.map((row) => row.campaignId),
       offers: page.map((row) => row.offerId),
       flows: page.map((row) => row.flowId ?? ""),
