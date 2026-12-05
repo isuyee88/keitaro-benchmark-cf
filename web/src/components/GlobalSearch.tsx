@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
+import { parseSearchIntent } from "../lib/search-intent";
 import { Icon } from "./icons";
 import Modal from "./Modal";
 import type { ObjectHit } from "./SearchObjectHits";
