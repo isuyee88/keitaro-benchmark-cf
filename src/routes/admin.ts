@@ -479,13 +479,16 @@ async function applyBulkState(
   name: EntityName,
   ids: string[],
   state: string,
-): Promise<{ updated: number; failed: Array<{ id: string; reason: string }> }> {
+): Promise<{
+  updated: number;
+  failed: Array<{ id: string; reason: string; references?: { campaignId: string; flowId: string }[] }>;
+}> {
   const def = ENTITIES[name];
   const column = name === "offers" || name === "sources" ? "status" : "state";
   const isPaused = state !== "active";
   const now = new Date().toISOString();
   let updated = 0;
-  const failed: { id: string; reason: string }[] = [];
+  const failed: { id: string; reason: string; references?: { campaignId: string; flowId: string }[] }[] = [];
   const invalidatedIds: string[] = [];
   for (let i = 0; i < ids.length; i += BULK_BATCH_SIZE) {
     const chunk = ids.slice(i, i + BULK_BATCH_SIZE);
@@ -527,8 +530,15 @@ async function applyBulkState(
         if (name === "offers" || name === "landings") {
           const conflict = await targetLifecycleConflict(c, name as "offers" | "landings", id);
           if (conflict) {
-            const body = (await conflict.json()) as { error?: string };
-            failed.push({ id, reason: body.error ?? "referenced by active delivery" });
+            const body = (await conflict.json()) as {
+              error?: string;
+              references?: { campaignId: string; flowId: string }[];
+            };
+            failed.push({
+              id,
+              reason: body.error ?? "referenced by active delivery",
+              ...(body.references?.length ? { references: body.references } : {}),
+            });
             continue;
           }
         }
@@ -1187,13 +1197,20 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const { ids, error } = validateBulkIds(body);
     if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
     let updated = 0;
-    const failed: { id: string; reason: string }[] = [];
+    const failed: { id: string; reason: string; references?: { campaignId: string; flowId: string }[] }[] = [];
     for (const id of ids) {
       try {
         const response = await archiveEntityObject(c, name, id);
         if (response.status >= 400) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string };
-          failed.push({ id, reason: payload.error ?? `archive failed (${response.status})` });
+          const payload = (await response.json().catch(() => ({}))) as {
+            error?: string;
+            references?: { campaignId: string; flowId: string }[];
+          };
+          failed.push({
+            id,
+            reason: payload.error ?? `archive failed (${response.status})`,
+            ...(payload.references?.length ? { references: payload.references } : {}),
+          });
         } else {
           updated += 1;
         }

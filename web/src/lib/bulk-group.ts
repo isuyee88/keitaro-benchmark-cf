@@ -30,8 +30,8 @@ export function makeSelectionEpoch(): SelectionEpoch {
 export interface BulkAssignmentOutcome {
   /** 已确认成功落库的对象数（success/failure 分片累加，不含未知分片）。 */
   updated: number;
-  /** 服务端已确认失败的 ID 与原因 —— 可只重试这些对象，成功对象不重复提交。 */
-  confirmedFailed: Array<{ id: string; reason: string }>;
+  /** 服务端已确认失败的 ID、原因与（若被活跃投放引用）占用的 Flow/Campaign —— 可只重试这些对象。 */
+  confirmedFailed: Array<BulkGroupResult["failed"][number]>;
   /** 请求中断分片内、结果未知的对象 —— 先只读对账（实际归属回读），禁止自动重发。 */
   unknown: string[];
   /** 中断之后尚未尝试的对象。 */
@@ -63,7 +63,7 @@ export interface RunBulkGroupParams {
  */
 export async function runBulkGroupAssignment(params: RunBulkGroupParams): Promise<BulkAssignmentOutcome> {
   const pageSize = params.pageSize ?? BULK_PAGE_SIZE;
-  const confirmedFailed: Array<{ id: string; reason: string }> = [];
+  const confirmedFailed: Array<BulkGroupResult["failed"][number]> = [];
   const confirmedSuccess: string[] = [];
   let updated = 0;
   let processed = 0;

@@ -42,7 +42,7 @@ import {
   type MantineColumnState,
 } from "../lib/mantine-column-state";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
-import { entityConfig, getEntity, type EntityName } from "../lib/entities";
+import { entityConfig, getEntity, type EntityName, type BulkDeliveryReference } from "../lib/entities";
 import { createPrefetchHandlers, shouldPrefetchData } from "../lib/prefetch";
 import {
   classifyReconciled,
@@ -383,7 +383,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setPendingConfirm(request);
   const [bulkResult, setBulkResult] = useState<{
     updated: number;
-    failed: Array<{ id: string; reason: string }>;
+    failed: Array<{ id: string; reason: string; references?: BulkDeliveryReference[] }>;
     error?: string;
     /** #538：本次批量动作类型（决定结果文案与确认语义）。 */
     action?: "assign" | "state" | "clone" | "delete";
@@ -961,7 +961,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       } catch {
         /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
       }
-      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      const failed = outcome.confirmedFailed.map((f) => ({
+        id: f.id,
+        reason: maskBulkReason(f.reason),
+        ...(f.references?.length ? { references: f.references } : {}),
+      }));
+      // #538 C06：成功写入但进程被中断的情况先由对账回读；这里已在 in-flight 前校验过代次。
       // #538 C06：未知写入账本必须独立于选择 epoch——PATCH 在飞时清空/改选不得抹掉“已尝试但未知”的事实；
       // 会话未变才登记（禁止把旧账号状态写到新账号 UI），原目标与已确认失败一并保留供只读对账。
       if (sessionIntact && outcome.unknown.length > 0)
@@ -1167,14 +1172,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         isCurrent: selectionEpoch.isCurrent,
         assign: async (chunk) => {
           assertListSession();
-          const data = await apiFetch<{ ok: true; updated?: number; failed?: Array<{ id: string; reason: string }> }>(
-            endpoint,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(payload(chunk)),
-            },
-          );
+          const data = await apiFetch<{
+            ok: true;
+            updated?: number;
+            failed?: Array<{ id: string; reason: string; references?: BulkDeliveryReference[] }>;
+          }>(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload(chunk)),
+          });
           assertListSession();
           return { updated: Number(data.updated ?? 0), failed: data.failed ?? [] };
         },
@@ -1190,7 +1196,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       } catch {
         /* 缓存刷新尽力而为：列表本身会在下次挂载/失效时重读。 */
       }
-      const failed = outcome.confirmedFailed.map((f) => ({ id: f.id, reason: maskBulkReason(f.reason) }));
+      const failed = outcome.confirmedFailed.map((f) => ({
+        id: f.id,
+        reason: maskBulkReason(f.reason),
+        ...(f.references?.length ? { references: f.references } : {}),
+      }));
       // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
       if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
       setBulkResult({
@@ -2534,7 +2544,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                     })}
           {bulkResult.failed.length > 0 && (
             <div data-testid={`${name}-bulk-failed-details`}>
-              {L("Failed")}: {bulkResult.failed.map((failure) => `${failure.id} (${failure.reason})`).join(", ")}
+              {L("Failed")}:{" "}
+              {bulkResult.failed
+                .map(
+                  (failure) =>
+                    `${failure.id} (${failure.reason}${
+                      failure.references?.length
+                        ? ` — used by ${failure.references
+                            .map((r) => `Flow #${r.flowId} in Campaign #${r.campaignId}`)
+                            .join("; ")}`
+                        : ""
+                    })`,
+                )
+                .join(", ")}
             </div>
           )}
           {(bulkResult?.unknown?.length ?? 0) > 0 && (

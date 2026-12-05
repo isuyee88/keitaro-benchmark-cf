@@ -52,6 +52,28 @@ describe("#538 runBulkGroupAssignment 分片与中断分类", () => {
     expect(outcome.confirmedSuccess).toEqual(["a", "c", "d"]);
   });
 
+  it("服务端确认部分失败：保留失败 ID、原因与引用（被活跃投放引用的 Flow/Campaign）", async () => {
+    const assign = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ok(0, [
+          { id: "o1", reason: "Offer 1 is used by active delivery", references: [{ campaignId: "c1", flowId: "f1" }] },
+        ]),
+      )
+      .mockResolvedValueOnce(ok(2));
+    const outcome = await runBulkGroupAssignment({
+      ids: ["o1", "a", "b", "c"],
+      epoch: 0,
+      isCurrent: () => true,
+      assign,
+      pageSize: 2,
+    });
+    expect(outcome.confirmedFailed).toEqual([
+      { id: "o1", reason: "Offer 1 is used by active delivery", references: [{ campaignId: "c1", flowId: "f1" }] },
+    ]);
+    expect(outcome.confirmedSuccess).toEqual(["a", "b", "c"]);
+  });
+
   it("分片传输中断：本分片 unknown、其后 untried，已确认成功仍返回", async () => {
     const assign = vi
       .fn()

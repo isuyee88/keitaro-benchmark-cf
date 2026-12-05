@@ -2325,6 +2325,24 @@ describe("#538 批量动作（bulk-state / bulk-clone / bulk-delete）", () => {
     expect(offerEnabled.updated).toBe(1);
     const offerAfterEnable = (await (await call("GET", `/api/admin/offers/${stateOffer.id}`)).json()) as any;
     expect(offerAfterEnable.row.status).toBe("active");
+    // #753：停用被活跃投放引用的 Offer → 该行 failed 必须带回引用（哪个 Flow/Campaign）。
+    const usedStateOffer = (
+      (await (await call("POST", "/api/admin/offers", { name: "Used State", url: "https://su.test/" })).json()) as any
+    ).row;
+    await call("POST", "/api/admin/campaigns", {
+      name: "State Ref",
+      state: "active",
+      default_offer_id: usedStateOffer.id,
+    });
+    const stateBlocked = (await (
+      await call("POST", "/api/admin/offers/bulk-state", { ids: [usedStateOffer.id], state: "inactive" })
+    ).json()) as any;
+    expect(stateBlocked.ok).toBe(true);
+    expect(stateBlocked.failed.length).toBe(1);
+    expect(stateBlocked.failed[0].id).toBe(String(usedStateOffer.id));
+    expect(stateBlocked.failed[0].references?.length).toBeGreaterThan(0);
+    expect(stateBlocked.failed[0].references[0].campaignId).toBeDefined();
+    expect(stateBlocked.failed[0].references[0].flowId).toBeDefined();
     // 不支持的 state 与空 ids 仍拒绝；不支持 bulk-state 的 domains/networks 仍拒绝。
     expect((await call("POST", "/api/admin/campaigns/bulk-state", { ids: [ready.id], state: "bogus" })).status).toBe(
       400,
@@ -2395,6 +2413,11 @@ describe("#538 批量动作（bulk-state / bulk-clone / bulk-delete）", () => {
     expect(bulk.failed.length).toBe(2);
     expect(bulk.failed.find((f: any) => f.id === "missing-id")?.reason).toBe("not found");
     expect(bulk.failed.find((f: any) => f.id === offerUsed.id)?.reason).toContain("Offer");
+    // #753：被活跃投放引用的失败行必须带回引用（Flow/Campaign），前端才能告诉用户停哪个。
+    const usedFailure = bulk.failed.find((f: any) => f.id === offerUsed.id);
+    expect(usedFailure?.references?.length).toBeGreaterThan(0);
+    expect(usedFailure?.references?.[0]?.campaignId).toBeDefined();
+    expect(usedFailure?.references?.[0]?.flowId).toBeDefined();
     const remaining = (await (await call("GET", "/api/admin/offers?q=Free")).json()) as any;
     expect(remaining.total).toBe(0); // 已归档不再出现在列表
     expect((await call("POST", "/api/admin/flows/bulk-delete", { ids: [activeCampaign.id] })).status).toBe(400);
