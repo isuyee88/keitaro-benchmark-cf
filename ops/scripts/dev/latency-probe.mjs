@@ -1,7 +1,7 @@
 // latency-probe.mjs —— #379 点击热路径首跳响应头测速。
 // node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination]
 // Sequential GET, no redirect following. With expectedDestination, all attempts must
-// return 302 to the given origin/path and client P95 must be <300 ms.
+// return 302 to the given origin/path and client P95 must be <200 ms.
 // Exit: 0 diagnostic or acceptance pass, 1 failed, 2 invalid arguments.
 
 import {
@@ -108,6 +108,7 @@ const statusCounts = {};
 const failures = { http_status: 0, timeout: 0, network_error: 0 };
 const bySource = { memo: [], cache: [], kv: [], d1: [], unknown: [] };
 const byTemperature = { hot: [], cold: [], unknown: [] };
+const workerByTemperature = { hot: [], cold: [], unknown: [] };
 let wrongDestination = 0;
 for (let i = 0; i < n; i++) {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -130,9 +131,13 @@ for (let i = 0; i < n; i++) {
     ttfbSamples.push(ttfb);
     const timing = headers.get("server-timing");
     if (expected) bySource[configSource(timing)].push(ttfb);
-    byTemperature[sampleTemperature(timing)].push(ttfb);
+    const temperature = sampleTemperature(timing);
+    byTemperature[temperature].push(ttfb);
     const duration = workerDuration(timing);
-    if (duration !== null) workerSamples.push(duration);
+    if (duration !== null) {
+      workerSamples.push(duration);
+      workerByTemperature[temperature].push(duration);
+    }
   } else {
     if (expected && status === 302) wrongDestination++;
     else failures.http_status++;
@@ -174,6 +179,18 @@ console.log(
         hot: { n: byTemperature.hot.length, ...summarize(byTemperature.hot) },
         cold: { n: byTemperature.cold.length, ...summarize(byTemperature.cold) },
         unknown: byTemperature.unknown.length,
+      },
+      worker_by_temperature: Object.fromEntries(
+        Object.entries(workerByTemperature).map(([temperature, samples]) => [
+          temperature,
+          { n: samples.length, missing: byTemperature[temperature].length - samples.length, ...summarize(samples) },
+        ]),
+      ),
+      cohort_evidence: {
+        min_samples_per_cohort: MIN_ACCEPTANCE_SAMPLES,
+        complete: [workerByTemperature.hot, workerByTemperature.cold].every(
+          (samples) => samples.length >= MIN_ACCEPTANCE_SAMPLES,
+        ),
       },
       worker_ms: {
         n: workerSamples.length,
