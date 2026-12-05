@@ -172,7 +172,7 @@ describe("#250 single Flow reader boundary", () => {
       });
       for (const metric of Object.values((body as { summary: { metrics: Record<string, unknown> } }).summary.metrics))
         expect(metric).toEqual({ value: null, state: "not_enabled", reason: "capture_not_enabled" });
-      expect(e.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "report-progression" });
+      expect(e.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledWith({ key: expect.stringMatching(/^report-progression:.+/) });
       // Campaign first: the membership rule joins campaigns on the request Campaign, then matches
       // the Flow — the mirror column is no longer part of the predicate.
       expect(e.bind).toHaveBeenCalledWith("1", "2");

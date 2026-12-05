@@ -19,6 +19,13 @@ export function adminClaimsOf(c: Context): AdminClaims | null {
   return (value as AdminClaims | undefined) ?? null;
 }
 
+/** #665 P4：诊断端点按管理员身份（sub + 回退 IP）分 key 限流，避免单一全局 key 互相挤占。 */
+export function adminRateLimitKey(c: Context, scope: string): string {
+  const sub = adminClaimsOf(c)?.sub?.trim();
+  const actor = sub || c.req.header("cf-connecting-ip")?.trim() || "anon";
+  return `${scope}:${actor.slice(0, 64)}`;
+}
+
 /**
  * #486：Campaigns 列表随行返回 Flows 计数前，复用既有权限原语复核「Flows 读取」授权。
  * 未授权必须**不触发**计数 DB 读取、不得得到数值；administrator 与旧 token（无 role）全放行。

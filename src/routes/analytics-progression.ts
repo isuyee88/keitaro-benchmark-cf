@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { PROGRESSION_PROBE_PREFIX, PROGRESSION_SCHEMA, progressionProbeId } from "../../shared/progression-contract";
-import { requireAdmin } from "../lib/auth";
+import { adminRateLimitKey, requireAdmin } from "../lib/auth";
 import { writeProgressionEvent } from "../lib/progression-ae";
 import { emptyProgressionProbeBody } from "../lib/progression-probe-body";
 import { inspectProgression, progressionDataset } from "../lib/progression-query";
@@ -11,10 +11,10 @@ export const analyticsProgression = new Hono<{ Bindings: Env }>();
 analyticsProgression.use("*", requireAdmin);
 analyticsProgression.route("/rollup-diagnostic", progressionRollupDiagnostic);
 
-async function limited(env: Env): Promise<"allowed" | "limited" | "unavailable"> {
+async function limited(env: Env, key: string): Promise<"allowed" | "limited" | "unavailable"> {
   try {
-    // Dedicated key shares the existing 10/minute binding, never the login bucket.
-    const outcome = await env.ADMIN_RATE_LIMITER.limit({ key: "analytics-progression" });
+    // Dedicated per-admin key shares the existing 10/minute binding, never the login bucket.
+    const outcome = await env.ADMIN_RATE_LIMITER.limit({ key });
     return outcome.success === true ? "allowed" : "limited";
   } catch {
     return "unavailable";
@@ -36,7 +36,7 @@ analyticsProgression.get("/status", async (c) => {
   ) {
     return c.json({ ok: false, reason: "invalid_query", captureState: "not_enabled" }, 400);
   }
-  const limit = await limited(c.env);
+  const limit = await limited(c.env, adminRateLimitKey(c, "analytics-progression"));
   if (limit !== "allowed") {
     if (limit === "limited") c.header("Retry-After", "60");
     return c.json(
@@ -60,7 +60,7 @@ analyticsProgression.post("/probe", async (c) => {
     return c.json({ ok: false, status: 404 }, 404);
   if (new URL(c.req.url).search !== "" || !(await emptyProgressionProbeBody(c.req.raw)))
     return c.json({ ok: false, reason: "invalid_probe_request" }, 400);
-  const limit = await limited(c.env);
+  const limit = await limited(c.env, adminRateLimitKey(c, "analytics-progression"));
   if (limit !== "allowed") {
     if (limit === "limited") c.header("Retry-After", "60");
     return c.json(

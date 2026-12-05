@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { progressionScopeSchema } from "../../shared/progression-report-contract";
-import { requireAdmin } from "../lib/auth";
+import { adminRateLimitKey, requireAdmin } from "../lib/auth";
 import { disableProgressionCapture, enableProgressionCapture } from "../lib/progression-capture";
 import { emptyProgressionProbeBody } from "../lib/progression-probe-body";
 import type { Env } from "../types";
@@ -22,7 +22,7 @@ progressionCapture.post("/:campaignId/:flowId/:action", async (c) => {
   )
     return c.json({ ok: false, code: "invalid_request" }, 400);
   try {
-    const limit = await c.env.ADMIN_RATE_LIMITER.limit({ key: "progression-capture" });
+    const limit = await c.env.ADMIN_RATE_LIMITER.limit({ key: adminRateLimitKey(c, "progression-capture") });
     if (typeof limit?.success !== "boolean") return c.json({ ok: false, code: "limiter_unavailable" }, 503);
     if (!limit.success) {
       c.header("Retry-After", "60");

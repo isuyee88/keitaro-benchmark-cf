@@ -9,7 +9,7 @@ import {
   type ProgressionReportRequest,
 } from "../../shared/progression-report-contract";
 import type { ProgressionUnavailableReason } from "../../shared/progression-report-metadata";
-import { requireAdmin } from "../lib/auth";
+import { adminRateLimitKey, requireAdmin } from "../lib/auth";
 import { flowVisibleForCampaignExprSql } from "../lib/flow-visibility";
 import { progressionDataset } from "../lib/progression-query";
 import { readProgressionAggregate } from "../lib/progression-report";
@@ -79,7 +79,7 @@ reportProgression.get("/", async (c) => {
   if (!progressionDataset(c.env.ENVIRONMENT)) return c.json(unavailable("environment_unknown"), 503);
   if (typeof c.env.ANALYTICS_SQL?.query !== "function" || typeof c.env.DB?.prepare !== "function")
     return c.json(unavailable("binding_missing"), 503);
-  const limit = await limited(c.env, "report-progression");
+  const limit = await limited(c.env, adminRateLimitKey(c, "report-progression"));
   if (limit !== "allowed") {
     if (limit === "rate_limited") c.header("Retry-After", "60");
     return c.json(unavailable(limit), limit === "rate_limited" ? 429 : 503);
@@ -132,7 +132,7 @@ reportProgression.get("/landings", async (c) => {
   const role = progressionDataset(c.env.ENVIRONMENT);
   if (role === null) return c.json({ ok: false, code: "environment_unknown" }, 503);
   if (typeof c.env.ANALYTICS_SQL?.query !== "function") return c.json({ ok: false, code: "binding_missing" }, 503);
-  const limit = await limited(c.env, "report-progression-landings");
+  const limit = await limited(c.env, adminRateLimitKey(c, "report-progression-landings"));
   if (limit !== "allowed") {
     if (limit === "rate_limited") c.header("Retry-After", "60");
     return c.json({ ok: false, code: limit }, limit === "rate_limited" ? 429 : 503);
@@ -177,7 +177,7 @@ reportProgressionDiagnostic.get("/", async (c) => {
     until <= ACCEPTED_PROBE_TIME
   )
     return c.json({ ok: false, code: "invalid_query" }, 400);
-  const limit = await limited(c.env, "report-progression-diagnostic");
+  const limit = await limited(c.env, adminRateLimitKey(c, "report-progression-diagnostic"));
   if (limit !== "allowed") {
     if (limit === "rate_limited") c.header("Retry-After", "60");
     return c.json(

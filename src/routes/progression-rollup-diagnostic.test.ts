@@ -184,7 +184,9 @@ describe("#255 fixed Preview rollup diagnostic boundary", () => {
       env.ADMIN_RATE_LIMITER.limit.mockResolvedValue(result as never);
       const res = await request(env);
       expect(res.status).toBe("success" in result ? 429 : 503);
-      expect(env.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledExactlyOnceWith({ key: "progression-rollup-diagnostic" });
+      expect(env.ADMIN_RATE_LIMITER.limit).toHaveBeenCalledExactlyOnceWith({
+        key: expect.stringMatching(/^progression-rollup-diagnostic:.+/),
+      });
       expect(env.DB.prepare).not.toHaveBeenCalled();
       expect(env.ANALYTICS_SQL.query).not.toHaveBeenCalled();
     }
