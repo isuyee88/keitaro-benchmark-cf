@@ -220,6 +220,10 @@ function SearchForm({
 function MobileSearch({ actions, onClose }: { actions: SearchAction[]; onClose: CloseSearch }) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const id = window.setTimeout(() => input.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, []);
   return (
     <Modal title={t("shell.search.label")} width={500} onClose={() => onClose()}>
       <SearchForm actions={actions} mobile onClose={onClose} inputRef={input} />

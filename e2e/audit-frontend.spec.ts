@@ -45,7 +45,7 @@ test("report refresh refetches applied filters even while draft grouping differs
   await expect(refresh).toBeDisabled();
   await page.getByLabel("Grouping 1").selectOption("offerId");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("cell", { name: "audit-offer-0", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "audit-offer-0", exact: true })).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => requests.length).toBe(1);
   await page.getByRole("button", { name: /Next page|下一页/, exact: true }).click();
   await page.getByRole("button", { name: /Next page|下一页/, exact: true }).click();

@@ -253,23 +253,23 @@ export default function RelationSelect({
               {!searching && !pages.isLoading && !pages.isError && rows.length === 0 && (
                 <Combobox.Empty>No matching {singular.toLowerCase()}</Combobox.Empty>
               )}
+              {pages.isError && (
+                <div className="px-3 py-2 text-sm">
+                  <p role="alert" className="text-[var(--tc-neg)]">
+                    {(pages.error as Error).message}
+                  </p>
+                  <button
+                    type="button"
+                    className="tc-link"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
             </Combobox.Options>
           </ScrollArea.Autosize>
-          {pages.isError && (
-            <div className="px-3 py-2 text-sm">
-              <p role="alert" className="text-[var(--tc-neg)]">
-                {(pages.error as Error).message}
-              </p>
-              <button
-                type="button"
-                className="tc-link"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
-              >
-                Retry
-              </button>
-            </div>
-          )}
           {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
             <button
               type="button"

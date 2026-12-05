@@ -93,7 +93,7 @@ test("D1 Edit opens the Flow editor in place and closing returns to the Campaign
   await expect(page.getByRole("dialog", { name: "Flow #10" })).toBeVisible();
 
   // 关闭后回到 Campaign 本身（查询参数被丢掉）。
-  await page.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: /Close|关闭/ }).click();
   await expect(page).toHaveURL(/\/campaigns\/1$/);
   await expect(page.getByTestId("campaign-editor")).toBeVisible();
 });

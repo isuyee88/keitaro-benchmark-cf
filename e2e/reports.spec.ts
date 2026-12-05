@@ -1023,6 +1023,22 @@ test("Create report: custom metric columns are evaluated per row (#14)", async (
   const errors = collectErrors(page);
   await mockReport(page);
   await seedLocale(page);
+  await page.route("**/api/admin/bootstrap**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        currency: "USD",
+        timezone: "Asia/Shanghai",
+        customMetrics: [
+          { id: "m-epc", name: "Rev per click", formula: "revenue / clicks", format: "money", decimals: 3 },
+          { id: "m-share", name: "Profit share", formula: "profit / revenue", format: "percent", decimals: 1 },
+          { id: "m-bad", name: "Broken", formula: "clicks; DROP TABLE offers", format: "number", decimals: 2 },
+        ],
+      }),
+    }),
+  );
   await page.route("**/api/runtime/currency**", (route) =>
     route.fulfill({
       status: 200,
