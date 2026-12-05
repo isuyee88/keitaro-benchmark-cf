@@ -138,8 +138,7 @@ test("campaign list truncates only complete CSV rows and submits exactly the dow
 });
 
 for (const { ui, control, filename, status } of [
-  { ui: "legacy", control: "export", filename: "campaigns-24h.csv", status: 413 },
-  { ui: "legacy", control: "row-export-1", filename: "campaigns-1.csv", status: 503 },
+  { ui: "mantine", control: "campaigns-export", filename: "campaigns-24h.csv", status: 413 },
   { ui: "mantine", control: "row-export-1", filename: "campaigns-1.csv", status: 503 },
 ] as const) {
   test(`${ui} ${control} keeps the CSV download and explains HTTP ${status} history failure`, async ({ page }) => {
