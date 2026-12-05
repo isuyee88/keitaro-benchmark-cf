@@ -2,6 +2,7 @@
 // 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
 // Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
 import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
@@ -1378,7 +1379,23 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       markCleanSnapshot(submittedFormSnapshot.current);
       if (name === "flows") flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
+      if (typeof document !== "undefined") {
+        notifications.show({
+          message: `${config.singular} ${isNew ? "created" : "saved"}`,
+          color: "green",
+          autoClose: 3000,
+        });
+      }
       if (isNew || ui.editor === "modal") navigate(leaveTo);
+    },
+    onError: (err) => {
+      if (typeof document !== "undefined") {
+        notifications.show({
+          message: err instanceof Error ? err.message : `Failed to save ${config.singular}`,
+          color: "red",
+          autoClose: 5000,
+        });
+      }
     },
   });
 
@@ -1393,6 +1410,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       if (name === "offers" && offersIdentity !== sessionIdentity()) return;
       markCleanSnapshot(submittedFormSnapshot.current);
       void refreshEntityCache(qc, name, [id!]);
+      if (typeof document !== "undefined") {
+        notifications.show({ message: `${config.singular} archived`, color: "blue", autoClose: 3000 });
+      }
       navigate(leaveTo);
     },
   });
