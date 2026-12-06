@@ -777,7 +777,7 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
 });
 
 describe("#666 A2 每 Network 回传密钥", () => {
-  const NET_KEY = "npk_" + "a".repeat(64);
+  const NET_KEY = "Npk1aB2cD3eF4"; // 新式 10-24 纯字母数字密钥（用户 2026-12-06 可用性要求）
   const digest = async (value: string) =>
     Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) =>
       b.toString(16).padStart(2, "0"),
