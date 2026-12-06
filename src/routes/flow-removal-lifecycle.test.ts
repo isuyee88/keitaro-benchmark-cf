@@ -162,6 +162,8 @@ describe("active Campaign route preservation", () => {
     const body = (await response.json()) as { error: string };
     expect(body.error).toContain("Campaign default Offer 2");
     expect(body.error).toContain("inactive or archived");
+    // 附可执行修复提示，用户无需查库即可解（2026-12-06 反馈）。
+    expect(body.error).toContain("set this Campaign's default Offer to an active Offer");
     // flow 未被归档（守卫拦截）
     expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
   });

@@ -163,12 +163,17 @@ export async function prepareCampaignActivation(
         ref.id,
       ]))
     ) {
-      // 报错点名引用来源：campaign 默认 Offer（fallback）vs flow 的 offer，避免用户猜「哪一环」。
+      // 报错点名引用来源：campaign 默认 Offer（fallback）vs flow 的 offer，避免用户猜「哪一环」；
+      // 再附一句可执行修复提示，让用户在界面上即可解，无需查库（2026-12-06 flow 归档可用性反馈）。
       const origin =
         ref.type === "offer" && String(ref.id) === String(fallback)
           ? `Campaign default Offer ${ref.id}`
           : `${ref.type} ${ref.id}`;
-      return { error: `${origin} target is missing, inactive or archived` };
+      const hint =
+        ref.type === "offer" && String(ref.id) === String(fallback)
+          ? " — set this Campaign's default Offer to an active Offer, or publish a Flow whose active Offer covers all traffic."
+          : " — set this item to active (and not archived), or remove it from the Campaign/Flow.";
+      return { error: `${origin} target is missing, inactive or archived${hint}` };
     }
   }
   const dependencyGuard = `NOT EXISTS (SELECT 1 FROM json_each(?) ref WHERE
