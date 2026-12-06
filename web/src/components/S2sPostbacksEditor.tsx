@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
+import S2sCallbackUrl from "./S2sCallbackUrl";
 
 /** #72：Keitaro Statuses 枚举（#348 起八项含 rebill）——与 Settings → Conversion types 的
  * 6 默认类型（无 new）口径不同：Statuses 是回传过滤状态，含 new（未确认）；落库归一由服务端
@@ -94,6 +95,7 @@ export default function S2sPostbacksEditor({
   };
   return (
     <div className="space-y-3" data-testid="rows-s2s-postback">
+      <S2sCallbackUrl />
       {rows.map((row, idx) => {
         const isOpen = expanded.includes(idx);
         return (
