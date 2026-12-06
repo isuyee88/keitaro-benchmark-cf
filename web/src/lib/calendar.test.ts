@@ -219,3 +219,34 @@ describe("#948 时区感知原语", () => {
     expect(isoToDayKeyTz("nope", "America/New_York")).toBe("");
   });
 });
+
+describe("#948 custom 区间时区感知（缺省=UTC+8 legacy 不变）", () => {
+  it("缺省 zone == 既有 UTC+8 行为（字节不变）", () => {
+    const r = customRangeFromDayKeys("2026-11-02", "2026-11-05")!;
+    expect(r.sinceIso).toBe("2026-11-01T16:00:00.000Z"); // 2026-11-02 00:00 UTC+8
+    expect(r.untilIso).toBe("2026-11-05T16:00:00.000Z"); // end+1 天
+    expect(customRangeToQueryValues(r)).toEqual({ since: "2026-11-02", until: "2026-11-05" });
+    expect(customRangeFromQueryValues("2026-11-02", "2026-11-05")).toEqual(r);
+  });
+
+  it("纽约 zone：日键按该时区本地 00:00 解码（12月 -5h）", () => {
+    const r = customRangeFromDayKeys("2026-12-06", "2026-12-08", "America/New_York")!;
+    expect(r.sinceIso).toBe("2026-12-06T05:00:00.000Z");
+    expect(r.untilIso).toBe("2026-12-09T05:00:00.000Z"); // end+1 天本地 00:00
+  });
+
+  it("纽约 DST 跨 11 月切换日：区间长度含 25h 自然日仍 1 天且 roundtrip 稳定", () => {
+    const r = customRangeFromDayKeys("2026-10-31", "2026-11-02", "America/New_York")!;
+    expect(r.sinceIso).toBe("2026-10-31T04:00:00.000Z"); // EDT -4
+    expect(r.untilIso).toBe("2026-11-03T05:00:00.000Z"); // EST -5
+    // 编码回日键 → roundtrip 稳定
+    const enc = customRangeToQueryValues(r, "America/New_York");
+    expect(enc).toEqual({ since: "2026-10-31", until: "2026-11-02" });
+    expect(customRangeFromDayKeys(enc.since, enc.until, "America/New_York")).toEqual(r);
+  });
+
+  it("自定义小时级区间（非整天）在 zone 下仍编码为 ISO 不压缩为日键", () => {
+    const r = { sinceIso: "2026-12-06T05:30:00.000Z", untilIso: "2026-12-06T09:00:00.000Z" };
+    expect(customRangeToQueryValues(r, "America/New_York").since).toContain("T");
+  });
+});
