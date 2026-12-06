@@ -21,6 +21,9 @@ describe("queryCacheHitRatePersisted", () => {
     expect(call.query).toContain('FROM events.analyticsEngine."keitaro_cache_events"');
     expect(call.query).toContain("index1 = '__cache'");
     expect(call.query).toContain("blob1 IN ('hit','miss')");
+    expect(call.query).toContain("blob2 = 'd1'");
+    expect(call.query).toContain("blob2 = 'cache'");
+    expect(call.query).toContain("blob2 = 'kv'");
     expect(call.query).toContain("timestamp >= $since AND timestamp < $until");
   });
 
@@ -34,16 +37,20 @@ describe("queryCacheHitRatePersisted", () => {
   it("解析命中/未命中并算 hitRate（90/(90+10)=0.9）", async () => {
     const env = {
       ...baseEnv,
-      ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [{ hits: 90, misses: 10 }] }) },
+      ANALYTICS_SQL: {
+        query: vi.fn().mockResolvedValue({ data: [{ hits: 900, misses: 100, missD1: 60, missCache: 25, missKv: 10 }] }),
+      },
     };
     const r = await queryCacheHitRatePersisted(env, 24 * 3600_000);
-    expect(r).toMatchObject({ hits: 90, misses: 10, hitRate: 0.9 });
+    expect(r).toMatchObject({ hits: 900, misses: 100, hitRate: 0.9 });
+    expect(r?.missBySource).toEqual({ d1: 60, cache: 25, kv: 10, other: 5 });
   });
 
   it("无 hit+miss → hitRate=null（冷启动豁免，不当作 0）", async () => {
     const env = { ...baseEnv, ANALYTICS_SQL: { query: vi.fn().mockResolvedValue({ data: [] }) } };
     const r = await queryCacheHitRatePersisted(env, 24 * 3600_000);
     expect(r).toMatchObject({ hits: 0, misses: 0, hitRate: null });
+    expect(r?.missBySource).toEqual({ d1: 0, cache: 0, kv: 0, other: 0 });
   });
 
   it("查询抛错/超时 → 返回 null（降级）", async () => {
