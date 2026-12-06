@@ -100,6 +100,21 @@ function runGitWithFallback(subcmd, rawArgs) {
   const fallback = runCmd("git", [subcmd, ...rewrittenArgs], { env: sshEnv });
   if (fallback.ok) {
     console.log(`[gh-git] 兜底通道 SSH-443 成功 (${fallback.elapsedMs}ms)`);
+    // 2026-12-06 实测：用 URL（而非 remote 名）fetch 只会写 FETCH_HEAD，**不会**更新
+    // refs/remotes/origin/<branch>；而 module-deliver 的 baseline 用 `HEAD..origin/main` 判落后，
+    // 于是「实际落后」被误判为「最新」，PR 基于旧 main 提交、merge-when-ready 也可能卡住。
+    // 这里把 FETCH_HEAD 同步到远端跟踪引用，保证后续判定基于真实远端。
+    if (subcmd === "fetch") {
+      const branch = cleanArgs.find((a) => !a.startsWith("-"));
+      if (branch) {
+        const synced = runCmd("git", ["update-ref", `refs/remotes/origin/${branch}`, "FETCH_HEAD"], { capture: true });
+        console.log(
+          synced.ok
+            ? `[gh-git] 已同步 refs/remotes/origin/${branch} <- FETCH_HEAD`
+            : `[gh-git] 同步 refs/remotes/origin/${branch} 失败（忽略）：${synced.stderr.trim().slice(-200)}`,
+        );
+      }
+    }
     return 0;
   }
   console.error(`[gh-git] 兜底通道 SSH-443 同样失败 (exit=${fallback.status})`);
