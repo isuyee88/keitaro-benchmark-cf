@@ -95,6 +95,11 @@
       "binding": "PROGRESSION_AE",
       "dataset": "keitaro_progression_events",
     },
+    {
+      // #933 命中率持久化：独立数据集，避免与点击 AE 查询/测试互相污染。
+      "binding": "CACHE_AE",
+      "dataset": "keitaro_cache_events",
+    },
   ],
   "analytics": {
     "binding": "ANALYTICS_SQL",
@@ -199,6 +204,10 @@
       {
         "binding": "PROGRESSION_AE",
         "dataset": "keitaro_progression_events_preview",
+      },
+      {
+        "binding": "CACHE_AE",
+        "dataset": "keitaro_cache_events_preview",
       },
     ],
     "analytics": {

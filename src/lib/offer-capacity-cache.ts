@@ -95,7 +95,8 @@ const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unkn
 /** 记录缓存判定到内存快照，并 #933 非阻塞写一条 AE 点（供按时段聚合命中率曲线）。 */
 function recordCap(env: Env, outcome: CacheOutcome, cohort: string): void {
   recordCacheOutcome("offer-capacity", outcome, cohort);
-  writeCacheOutcomePoint(env.CLICK_AE, { layer: "offer-capacity", outcome, cohort, at: Date.now() });
+  // #933：写独立 CACHE_AE 数据集（测试 env 无 CACHE_AE 时静默跳过，不污染 CLICK_AE 断言）。
+  writeCacheOutcomePoint(env.CACHE_AE, { layer: "offer-capacity", outcome, cohort, at: Date.now() });
 }
 
 /** 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次（防击穿，削 900ms 尖峰）。 */
