@@ -67,6 +67,11 @@ describe("规则校验", () => {
     expect(ruleError(rule("ua", "   "))).toContain("required");
     expect(ruleError(rule("ua", "x".repeat(257)))).toContain("256");
     expect(ruleError(rule("country", "USA"))).toContain("alpha-2");
+    // #980 A3：真实 ISO-3166 校验——占位/伪码拒绝，合法码（含 XK）放行
+    expect(ruleError(rule("country", "ZZ"))).toContain("alpha-2");
+    expect(ruleError(rule("country", "XX"))).toContain("alpha-2");
+    expect(ruleError(rule("country", "XK"))).toBeNull();
+    expect(ruleError(rule("country", "BL"))).toBeNull();
     expect(ruleError(rule("ip", "not-an-ip"))).toContain("IPv4");
   });
 });

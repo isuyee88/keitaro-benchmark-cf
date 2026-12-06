@@ -2,6 +2,8 @@
 // 规则最终以 JSON 字符串提交到 campaigns.blacklist / whitelist；后端仍是唯一真源校验。
 // 本文件只做同口径的前端预校验，让错误在保存前可见。
 
+import { COUNTRY_CODES } from "../../../shared/countries";
+
 export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
 
 export interface ListRule {
@@ -52,7 +54,8 @@ export function ruleError(rule: ListRule): string | null {
   if (!v) return "Value is required";
   if (v.length > 256) return "Value max 256 characters";
   if (rule.type === "ip" && !isValidIpPattern(v)) return "Use IPv4 or IPv4 CIDR (a.b.c.d/0-32)";
-  if (rule.type === "country" && !/^[A-Za-z]{2}$/.test(v)) return "Use a 2-letter country code";
+  if (rule.type === "country" && !COUNTRY_CODES.includes(v.toUpperCase()))
+    return "Use a valid 2-letter ISO-3166 country code";
   if (rule.type === "ip_class" && !(LIST_IP_CLASS_VALUES as readonly string[]).includes(v))
     return `Use one of ${LIST_IP_CLASS_VALUES.join(", ")}`;
   return null;
