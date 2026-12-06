@@ -13,10 +13,12 @@ describe("progression dataset physical isolation", () => {
     expect(config.analytics_engine_datasets).toEqual([
       { binding: "CLICK_AE", dataset: "keitaro_click_events" },
       { binding: "PROGRESSION_AE", dataset: PROGRESSION_DATASETS.production },
+      { binding: "CACHE_AE", dataset: "keitaro_cache_events" },
     ]);
     expect(config.previews.analytics_engine_datasets).toEqual([
       { binding: "CLICK_AE", dataset: "keitaro_click_events_preview" },
       { binding: "PROGRESSION_AE", dataset: PROGRESSION_DATASETS.preview },
+      { binding: "CACHE_AE", dataset: "keitaro_cache_events_preview" },
     ]);
     expect(PROGRESSION_DATASETS.preview).not.toBe(PROGRESSION_DATASETS.production);
     expect(config.analytics).toEqual({ binding: "ANALYTICS_SQL" });

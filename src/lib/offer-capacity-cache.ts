@@ -45,7 +45,8 @@ import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-sto
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
 import type { OfferLandingMetadata } from "./offer-landing-metadata";
-import { recordCacheOutcome } from "./cache-telemetry";
+import { recordCacheOutcome, type CacheOutcome } from "./cache-telemetry";
+import { writeCacheOutcomePoint } from "./cache-telemetry-ae";
 import type { Env } from "../types";
 
 /** resolveCapacityOffer 的返回形状（null = 无可服务 Offer）。 */
@@ -90,6 +91,13 @@ export function resetCapacityMemo(): void {
 }
 
 const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unknown as CacheLike | undefined) ?? null;
+
+/** 记录缓存判定到内存快照，并 #933 非阻塞写一条 AE 点（供按时段聚合命中率曲线）。 */
+function recordCap(env: Env, outcome: CacheOutcome, cohort: string): void {
+  recordCacheOutcome("offer-capacity", outcome, cohort);
+  // #933：写独立 CACHE_AE 数据集（测试 env 无 CACHE_AE 时静默跳过，不污染 CLICK_AE 断言）。
+  writeCacheOutcomePoint(env.CACHE_AE, { layer: "offer-capacity", outcome, cohort, at: Date.now() });
+}
 
 /** 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次（防击穿，削 900ms 尖峰）。 */
 const inFlight = new Map<string, Promise<CapacityOffer>>();
@@ -269,7 +277,7 @@ export async function resolveCapacityOfferCached(
   }
   if (!offerId || !capacityCacheEnabled(env)) {
     onSource?.("d1");
-    recordCacheOutcome("offer-capacity", "bypass", "d1");
+    recordCap(env, "bypass", "d1");
     return fromD1(db, offerId, nowMs);
   }
 
@@ -277,7 +285,7 @@ export async function resolveCapacityOfferCached(
   if (version === null) {
     // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
     onSource?.("d1");
-    recordCacheOutcome("offer-capacity", "bypass", "d1");
+    recordCap(env, "bypass", "d1");
     return fromD1(db, offerId, nowMs);
   }
 
@@ -286,7 +294,7 @@ export async function resolveCapacityOfferCached(
   const hitMemo = memo.get(keys.memoKey);
   if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
     onSource?.("memo");
-    recordCacheOutcome("offer-capacity", "hit", "memo");
+    recordCap(env, "hit", "memo");
     return hitMemo.value;
   }
 
@@ -296,7 +304,7 @@ export async function resolveCapacityOfferCached(
   if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
     memo.set(keys.memoKey, fromApi);
     onSource?.("cache");
-    recordCacheOutcome("offer-capacity", "hit", "cache");
+    recordCap(env, "hit", "cache");
     return fromApi.value;
   }
 
@@ -307,7 +315,7 @@ export async function resolveCapacityOfferCached(
       if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
         memo.set(keys.memoKey, parsed.entry);
         onSource?.("kv");
-        recordCacheOutcome("offer-capacity", "hit", "kv");
+        recordCap(env, "hit", "kv");
         return parsed.entry.value;
       }
     } catch {
@@ -329,6 +337,6 @@ export async function resolveCapacityOfferCached(
   }
   const value = await fillPromise;
   onSource?.("d1");
-  recordCacheOutcome("offer-capacity", "miss", "d1");
+  recordCap(env, "miss", "d1");
   return value;
 }

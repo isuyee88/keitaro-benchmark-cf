@@ -40,6 +40,7 @@ export interface Env {
   IP_DB_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
   PROGRESSION_AE: AnalyticsEngineDataset; // #246: isolated foundation, no production producer
+  CACHE_AE: AnalyticsEngineDataset; // #933 命中率持久化：独立数据集（keitaro_cache_events）
   ANALYTICS_SQL: AnalyticsSQLBinding;
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
