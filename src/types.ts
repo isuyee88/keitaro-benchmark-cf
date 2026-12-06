@@ -35,6 +35,8 @@ export interface Env {
   /** 静态资产 binding：run_worker_first=true 后由 Worker 显式服务 SPA 与 assets（#147 Host 策略必需）。 */
   ASSETS?: Fetcher;
   DOMAIN_CONFIG_CACHE: KVNamespace;
+  /** #953 指标告警：飞书 webhook（可变 var/secret；未设置则告警 cron 为 no-op）。 */
+  FEISHU_WEBHOOK_URL?: string;
   LANDING_PAGE_CACHE: KVNamespace;
   /** Geo & IP DBs：最新原始文件（ipdb:raw:<id>）与运行锁（ipdb:lock）。 */
   IP_DB_CACHE: KVNamespace;
