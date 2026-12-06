@@ -42,7 +42,7 @@ permissions:
   contents: read
   statuses: write
   pull-requests: read
-  actions: read
+  actions: write   # 允许 superseded 时自愈：dispatch 一个部署最新 main 的 run
 
 jobs:
   deploy:
@@ -95,7 +95,9 @@ jobs:
           fi
           echo "所有失败均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
 
-      - name: Skip if superseded by newer main commit
+      # 自愈：被更新的 main 取代时，不再静默跳过——dispatch 一个部署「最新 main」的 run，避免
+      # 快速 --early 合并让自动部署永久顶住（用户 2026-12-06 事故）。本 run 标记 is_latest=false，下游不重复部署。
+      - name: Catch up when superseded (dispatch deploy of latest main)
         id: latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -103,8 +105,10 @@ jobs:
           remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha')
           if [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
             echo "is_latest=false" >> "$GITHUB_OUTPUT"
-            echo "::error::部署未执行：提交 ${{ steps.target.outputs.sha }} 已被更新的 main 提交 $remote_main 取代（未向 Cloudflare 发布新版本）"
-            exit 1
+            echo "superseded: ${{ steps.target.outputs.sha }} -> $remote_main; dispatching a deploy of latest main"
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/deploy.yml/dispatches" \
+              -f ref=main
+            exit 0
           else
             echo "is_latest=true" >> "$GITHUB_OUTPUT"
           fi
