@@ -91,7 +91,21 @@ export const mainSettingsSchema = z.object({
   phpLandings: bool.default(true),
   ignorePrefetch: bool.default(true),
   // #对标：报表「今天」日界时区（IANA）；默认 Asia/Shanghai 与历史一致。
-  reportTimezone: z.string().trim().min(1).max(64).default("Asia/Shanghai"),
+  // Q1.1/#947/#942：服务端 IANA 校验，非法时区在写入即拒绝（读取端 utcOffsetMs 已回退 UTC+8，不破坏存量）。
+  reportTimezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .default("Asia/Shanghai")
+    .refine((v) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: v }).format(0);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "reportTimezone must be an IANA zone name (e.g. Asia/Shanghai)"),
   aliases: aliasSchema,
 });
 

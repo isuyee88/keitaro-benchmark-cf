@@ -17,3 +17,20 @@ describe("aliases contract (7 shared + sub_id_1..10)", () => {
     expect(Object.keys(parsed.aliases)).not.toContain("sub_id_30");
   });
 });
+
+// Q1.1/#947/#942：报表时区服务端 IANA 校验。
+describe("reportTimezone server-side IANA validation", () => {
+  it("accepts a valid IANA zone", () => {
+    const parsed = mainSettingsSchema.parse({ reportTimezone: "America/New_York", aliases: {} });
+    expect(parsed.reportTimezone).toBe("America/New_York");
+  });
+
+  it("rejects an invalid IANA zone at write", () => {
+    expect(() => mainSettingsSchema.parse({ reportTimezone: "Mars/Olympus", aliases: {} })).toThrow();
+  });
+
+  it("defaults to Asia/Shanghai when absent", () => {
+    const parsed = mainSettingsSchema.parse({ aliases: {} });
+    expect(parsed.reportTimezone).toBe("Asia/Shanghai");
+  });
+});
