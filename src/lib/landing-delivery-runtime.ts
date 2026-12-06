@@ -253,6 +253,54 @@ export async function loadDeliverySideEffectControlsCached(
   if (result.status === "partial") sideEffectControlsCache.invalidate(cacheKey);
   return result;
 }
+
+const currentFlowCache = new TieredCache<string, CurrentFlow | null>({
+  ttlMs: 60_000,
+  maxEntries: 512,
+});
+
+/**
+ * #976 / #664 H2：点击热路径读侧分级缓存 `currentFlow`（campaign 路由参数 + collect_clicks + 关联活动态）。
+ * 与 `loadDeliverySideEffectControlsCached` 同一失效契约：以
+ * `(campaignId, flowId, mode, liveConfigVersion, campaignEpoch)` 分片——管理端保存 Settings/Flow/Campaign
+ * 即递增 version/epoch，保证零脏读；version/epoch 或 KV 不可用时立即直落 D1。
+ * 仅缓存「可投放」非空结果（`null`=不可投，属合法冷态，避免掩盖刚重激活的 Flow），TTL=60s 兜底。
+ */
+export async function loadCurrentFlowCached(env: Env, version: FlowDeliveryVersion): Promise<CurrentFlow | null> {
+  const kv = env.DOMAIN_CONFIG_CACHE;
+  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
+    return currentFlow(env.DB, version);
+  }
+  const [cfgVersion, epoch] = await Promise.all([
+    readLiveConfigVersion(env),
+    readCampaignEpoch(env, version.campaignId),
+  ]);
+  if (!cfgVersion || epoch.status === "unavailable") {
+    return currentFlow(env.DB, version);
+  }
+  const cacheKey = `current-flow:v1:${version.campaignId}:${version.flowId}:${version.mode}:${cfgVersion}:${epoch.token ?? "0"}`;
+  const result = await currentFlowCache.get(cacheKey, async () => {
+    try {
+      const raw = await kv.get(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CurrentFlow;
+        if (parsed && typeof parsed.collect_clicks === "number") return parsed;
+      }
+    } catch {
+      // KV 读失败回退 D1
+    }
+    const fresh = await currentFlow(env.DB, version);
+    if (fresh !== null) {
+      try {
+        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
+      } catch {
+        // KV 写失败不阻断返回
+      }
+    }
+    return fresh;
+  });
+  return result;
+}
 async function prepareDeliveryOfferResponse(
   flags: ReturnType<typeof controls>,
   ...input: Parameters<typeof prepareRuntimeOfferResponse>
@@ -587,7 +635,7 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
       (input.root.flowId && version.flowId !== input.root.flowId)
     )
       return unavailable();
-    const current = await currentFlow(env.DB, version);
+    const current = await loadCurrentFlowCached(env, version);
     if (!current) return unavailable();
     const flags = controls(current, input);
     const allocation = await allocateEntry(env.DB, version, input.root.clickId);
@@ -702,7 +750,7 @@ export async function prepareDeliveryContinuation(
       loadFlowDeliveryVersionCached(primary(env.DB), env.DOMAIN_CONFIG_CACHE, p.flowId, p.flowVersionId),
     );
     if (!version || !capabilityMatches(p, version, input.audience, nowMs)) return unavailable();
-    const current = await currentFlow(env.DB, version);
+    const current = await loadCurrentFlowCached(env, version);
     const reference = referenceFor(version, p.landingId);
     if (!current || !reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
     const landing = await landingFor(env.DB, reference);
@@ -791,7 +839,7 @@ export async function prepareLandingBridge(env: Env, input: LandingBridgeInput):
     );
     if (!version || !capabilityMatches(p, version, input.audience, nowMs) || !continuationOffers(version, p).length)
       return unavailable();
-    if (!(await currentFlow(env.DB, version))) return unavailable();
+    if (!(await loadCurrentFlowCached(env, version))) return unavailable();
     const reference = referenceFor(version, p.landingId);
     if (!reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
     const landing = await landingFor(env.DB, reference);
