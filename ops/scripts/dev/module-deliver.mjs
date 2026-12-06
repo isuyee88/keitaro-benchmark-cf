@@ -141,10 +141,14 @@ function baseline() {
     console.error(`[FAIL] fetch origin/main 失败\n${fetched.out.slice(-800)}`);
     process.exit(2);
   }
-  const behind = run("git", ["rev-list", "--count", "HEAD..origin/main"], dir, { allowFail: true });
+  // 以 FETCH_HEAD 为准：gh-git 走 SSH-443 兜底时可能不更新 refs/remotes/origin/main，
+  // 只看 origin/main 会把「实际落后」误判成「最新」（2026-12-06 实测，PR #1047 因此基于旧 main）。
+  const fetchedHead = run("git", ["rev-parse", "--verify", "FETCH_HEAD"], dir, { allowFail: true }).out.trim();
+  const remoteRef = /^[a-f0-9]{40}$/.test(fetchedHead) ? fetchedHead : "origin/main";
+  const behind = run("git", ["rev-list", "--count", `HEAD..${remoteRef}`], dir, { allowFail: true });
   const n = Number(behind.out.trim() || "0");
   if (n === 0) {
-    console.log("[ok] 基线为最新 origin/main");
+    console.log(`[ok] 基线为最新 origin/main（${remoteRef === "origin/main" ? "origin/main" : "FETCH_HEAD"}）`);
     return;
   }
   if (!wantRebase) {
@@ -157,7 +161,7 @@ function baseline() {
     process.exit(2);
   }
   console.log(`[..] 落后 origin/main ${n} 个提交，自动 rebase...`);
-  const rebased = run("git", ["rebase", "origin/main"], dir, { allowFail: true });
+  const rebased = run("git", ["rebase", remoteRef], dir, { allowFail: true });
   if (rebased.code !== 0) {
     const conflicts = run("git", ["diff", "--name-only", "--diff-filter=U"], dir, { allowFail: true }).out.trim();
     console.error(`[FAIL] rebase 冲突，已停止（未自动解决）\n${conflicts || rebased.out.slice(-800)}`);
