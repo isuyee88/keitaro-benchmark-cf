@@ -136,6 +136,15 @@ export default function MainSettings({
           <p className="text-xs text-[var(--tc-muted)]" data-testid="settings-report-timezone-note">
             {`当前时区偏移：${utcOffsetLabel(draft.reportTimezone) ?? "未知"}`}
           </p>
+          {!IANA_LIST.includes(draft.reportTimezone) && (
+            <p className="text-xs text-[var(--tc-danger)]" data-testid="settings-report-timezone-invalid">
+              当前值为非 IANA 时区（历史旧值），请重新选择。
+            </p>
+          )}
+          <p className="text-xs text-[var(--tc-muted)]" data-testid="settings-report-timezone-caveat">
+            自定义时间区间（报表页自选起止）目前仍按 UTC+8
+            计算，待下一子项修复；本项时区仅作用于「今天/昨天」等相对日界。
+          </p>
         </div>
       </SettingsRow>
 
