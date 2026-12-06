@@ -55,6 +55,24 @@
 - **938** EntityEditor/MantineEntityList 拆分 | **940** e2e 选择器契约
 - **978** DO 单写（删除需授权） | **979** 边缘注水 | **981/982** 下拉化 P1/P2 | **988** Campaign 闭环
 
+
+## 进度回填（R2–R6 · lead 已交付，全部阻塞门禁绿后合并）
+| 轮 | PR | 交付 |
+|---|---|---|
+| R2 | #1025 | #973 S0 成本/延迟基线重测（evidence v2，D1 行读 2,634/击） |
+| R2 | #1026+#1027 | #976 currentFlow 热路径读通缓存（epoch/version 失效 + 异常兜底回落 D1） |
+| R3 | #1028 | #980 共享选项注册表骨架（币种 ISO-4217 / 时区 / 国家 / 回调状态） |
+| R4 | #1029 | #981 Settings→Main 币种下拉接注册表 |
+| R5 | #1030 | #980 A3 名单 country 接共享 ISO-3166 校验、禁 ZZ/XX |
+| R6 | #1031 | #980/#931 维度值域（device/os/browser/ip_class）进注册表 |
+
+## 关键发现（决策与阻塞）
+- **#976**：`currentFlow` 已缓存；`landingFor`/`eligible` 依赖 landing/offer 级 active-state，campaign epoch 覆盖不到 → **需 landing 级失效设计，暂缓**。
+- **#932**：容量缓存触顶失效已由 `capacity-cache-writeback`（转化后 write-through 覆写 exhausted+新鲜 at）覆盖；TTL 解耦被 #719 用户决策取代。**残留缺口**：跨零点后旧日 `exhausted=true` 缓存窗口内继续误拦（`offer-capacity-cache.ts:27`）→ 需读侧当天比对回源（时区需从 click 穿入热路径，作后续项）。
+- **流程铁律（自 #1026 事故起）**：main 未设 branch protection，auto-merge 会绕过门禁。**代码 PR 一律禁用 auto-merge，阻塞门禁全绿后显式合并**。
+- 同步基线：`gh-git fetch origin refs/heads/main:refs/remotes/origin/main` 才能刷新 origin/main ref（SSH-443 兜底最稳）。
+- e2e/hermetic 与 e2e-ui 为仓库既有 infra 级 flaky（各类改动均失败），非阻塞，勿据此判红。
+
 ## E. Epic / 跟踪
 - **941** epic：Keitaro 基线 + 自动化/AI 差异化（唯一事实源，承载 D 全部）— 保持 open 至子项收口
 
