@@ -2,6 +2,7 @@
 // 字段键与后端一致（snake_case），值形态：文本/数字/0-1。
 import { CAMPAIGN_FLOW_ROTATION_LABELS, OFFER_REDIRECT_TYPE_LABELS } from "../../../shared/entity-display-labels";
 import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
+import { CURRENCY_CODES } from "../../../shared/option-registry";
 import { schemaActionLabel } from "../../../shared/flow-display-labels";
 
 import { isFreshReadWindow } from "./admin-fresh-read";
@@ -43,6 +44,8 @@ export interface EntityConfig {
 }
 
 const STATUS_OPTIONS = ["active", "paused", "archived"].map((v) => ({ value: v, label: v }));
+/** #982：币种下拉用共享 ISO-4217 全量注册表（替代自由文本，杜绝伪币种）。 */
+const CURRENCY_OPTIONS = CURRENCY_CODES.map((code) => ({ value: code, label: code }));
 
 export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
   offers: {
@@ -54,7 +57,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Offer name", type: "text", required: true },
       { key: "url", label: "URL", type: "text", required: true, placeholder: "https://…" },
-      { key: "currency", label: "Currency", type: "text", defaultValue: "USD" },
+      { key: "currency", label: "Currency", type: "select", options: CURRENCY_OPTIONS, defaultValue: "USD" },
       { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
