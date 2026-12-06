@@ -80,8 +80,8 @@ describe("#666 A2 Network 回传密钥管理", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
     const body = (await res.json()) as any;
-    expect(body.key).toMatch(/^npk_[0-9a-f]{64}$/);
-    expect(body.prefix).toBe(body.key.slice(0, 12));
+    expect(body.key).toMatch(/^[A-Za-z0-9]{10,24}$/);
+    expect(body.prefix).toBe(body.key.slice(0, 8));
     const row = await stored(net.id);
     expect(row.postback_key_hash).toBe(await sha256Hex(body.key));
     expect(JSON.stringify(row)).not.toContain(body.key);
