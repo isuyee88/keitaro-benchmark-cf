@@ -150,4 +150,19 @@ describe("active Campaign route preservation", () => {
       archived_at: null,
     });
   });
+
+  it("names the dead Campaign default Offer when removing its Flow (even with another route intent)", async () => {
+    // 复现线上困惑：active Campaign 的 default_offer_id 指向已死 offer，删除该 flow 时守卫
+    // 必须点明「Campaign 默认 offer」而非笼统 offer，用户才能一键定位。
+    DB.raw.exec(
+      "UPDATE campaigns SET default_offer_id='2' WHERE id=1; INSERT INTO offers(id,name,url,status) VALUES(2,'Dead','https://dead.test','paused')",
+    );
+    const response = await call();
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain("Campaign default Offer 2");
+    expect(body.error).toContain("inactive or archived");
+    // flow 未被归档（守卫拦截）
+    expect(DB.raw.prepare("SELECT archived_at FROM flows WHERE id=1").get()).toEqual({ archived_at: null });
+  });
 });
