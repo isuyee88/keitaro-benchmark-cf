@@ -4,6 +4,8 @@
 // （blacklist=黑名单优先，whitelist=白名单优先）。空/损坏配置一律不过滤（fail-open）。
 // IP 规则支持 IPv4 单址与 CIDR；不做 IPv6（显式拒绝，避免静默放行）。
 
+import { COUNTRY_CODES } from "../../shared/countries";
+
 export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
 
 export interface ListRule {
@@ -75,7 +77,9 @@ export function ruleError(rule: ListRule): string | null {
   if (!v) return "value is required";
   if (v.length > 256) return "value max 256 characters";
   if (rule.type === "ip" && !isValidIpPattern(v)) return "IP must be IPv4 or IPv4 CIDR";
-  if (rule.type === "country" && !/^[A-Za-z]{2}$/.test(v)) return "country must be ISO-3166 alpha-2";
+  // #980 A3：必须为真实 ISO-3166 alpha-2 国家码（ZZ/XX 等占位不产生于 cf.country，属静默死规则，写入即拒绝）。
+  if (rule.type === "country" && !COUNTRY_CODES.includes(v.toUpperCase()))
+    return "country must be a valid ISO-3166 alpha-2 code";
   if (rule.type === "ip_class" && !(LIST_IP_CLASS_VALUES as readonly string[]).includes(v))
     return `IP class must be one of ${LIST_IP_CLASS_VALUES.join(", ")}`;
   return null;

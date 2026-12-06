@@ -65,6 +65,8 @@ describe("规则校验", () => {
     expect(ruleError({ type: "ip", value: "1.2.3.0/24" })).toBeNull();
     expect(ruleError({ type: "country", value: "us" })).toBeNull();
     expect(ruleError({ type: "country", value: "USA" })).toContain("2-letter");
+    expect(ruleError({ type: "country", value: "ZZ" })).toContain("2-letter");
+    expect(ruleError({ type: "country", value: "XK" })).toBeNull();
     expect(ruleError({ type: "ua", value: "" })).toContain("required");
     expect(ruleError({ type: "ua", value: "x".repeat(257) })).toContain("256");
     expect(ruleError({ type: "ip", value: "nope" })).toContain("IPv4");
