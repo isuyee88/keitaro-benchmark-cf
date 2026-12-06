@@ -105,8 +105,11 @@ function runGitWithFallback(subcmd, rawArgs) {
     // 于是「实际落后」被误判为「最新」，PR 基于旧 main 提交、merge-when-ready 也可能卡住。
     // 这里把 FETCH_HEAD 同步到远端跟踪引用，保证后续判定基于真实远端。
     if (subcmd === "fetch") {
-      const branch = cleanArgs.find((a) => !a.startsWith("-"));
-      if (branch) {
+      // 参数形如 `fetch origin main`：必须取**最后一个**位置参数作为分支名，
+      // 否则会把 remote 名（origin）当成分支，写出 refs/remotes/origin/origin 这种脏引用（2026-12-06 实测）。
+      const positional = cleanArgs.filter((a) => !a.startsWith("-"));
+      const branch = positional.length > 1 ? positional[positional.length - 1] : positional[0];
+      if (branch && /^[A-Za-z0-9._/-]+$/.test(branch)) {
         const synced = runCmd("git", ["update-ref", `refs/remotes/origin/${branch}`, "FETCH_HEAD"], { capture: true });
         console.log(
           synced.ok
