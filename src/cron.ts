@@ -15,6 +15,9 @@ import { drainConversionContexts } from "./lib/conversion-context";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
+import { createAlarmRuntime } from "./lib/alarm-runtime";
+import { runAlarmEvaluation } from "./lib/alarm-cron";
+import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -207,6 +210,32 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
 
   if (new Date(nowMs).getUTCMinutes() !== 7) return;
   // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
+  // #953/#954 指标告警：读启用规则 + 指标 → 评估（含冷却）→ 飞书卡片。未配置 FEISHU_WEBHOOK_URL 或无启用规则不做事。
+  try {
+    if (
+      env.FEISHU_WEBHOOK_URL &&
+      (await queueHasLiveWork(env.DB, "SELECT 1 FROM alarm_rules WHERE enabled = 1 LIMIT 1"))
+    ) {
+      const runtime = createAlarmRuntime({
+        db: env.DB,
+        kv: env.DOMAIN_CONFIG_CACHE,
+        listRules: () => listEnabledAlarmRules(env.DB),
+        feishuWebhook: env.FEISHU_WEBHOOK_URL,
+        cost: () => Promise.resolve(null), // AE 成本取数后续接线；暂无则 ROI 规则不触发
+      });
+      const fired = await runAlarmEvaluation(runtime, nowMs);
+      if (fired.length)
+        console.log(JSON.stringify({ event: "alarm", cron: controller.cron, fired: fired.map((f) => f.ruleId) }));
+    }
+  } catch (e) {
+    console.log(
+      JSON.stringify({
+        event: "alarm",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
   try {
     const ledger = await runFlowClickLedger(env, { nowMs });
     console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
