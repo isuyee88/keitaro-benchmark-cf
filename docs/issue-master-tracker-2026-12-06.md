@@ -37,7 +37,7 @@
 
 ## D. 待实施新能力 → 按波次分批【约 30】
 ### D0 P0（先做/最高价值）
-- **973** S0 重测成本与延迟基线（前置所有 5x 门禁）— 复用 `cf-usage-baseline.mjs`
+- **973** ✅ S0 已重测（证据 `docs/evidence/2026-12-06-cf-baseline-v2.md`）：D1 行读 2,634/击、KV 73/击、DO 45/击 → 5x 目标已定。交付 PR #1028
 - **950/951** Trillion / ActiveRevenue 成本只读适配器（W2）
 - **949** 外部数据源只读探活（Q2.0）
 - **928** 成本自动同步 TrafficSourceConnector（W2）
