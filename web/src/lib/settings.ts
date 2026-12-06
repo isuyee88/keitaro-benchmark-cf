@@ -11,6 +11,8 @@ export interface MainSettings {
   s2sTimeoutSeconds: number;
   /** #444 归因窗口（分钟）；超窗回传 422。 */
   attributionWindowMinutes: number;
+  /** #947/#942：报表「今天」日界时区（IANA，服务端 #1002 校验）。 */
+  reportTimezone: string;
   autosave: boolean;
   adminByIp: boolean;
   trackingCookies: boolean;
