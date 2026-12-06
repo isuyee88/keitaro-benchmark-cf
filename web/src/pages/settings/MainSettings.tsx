@@ -6,6 +6,28 @@ import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "CNY", "JPY", "AUD", "CAD", "BRL", "INR"];
+const FALLBACK_ZONES = [
+  "Asia/Shanghai",
+  "Asia/Seoul",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+  "Europe/Berlin",
+  "Europe/London",
+  "Europe/Moscow",
+  "America/New_York",
+  "America/Chicago",
+  "America/Los_Angeles",
+  "UTC",
+];
+/** Q1.1/#947/#942：全球 IANA 时区下拉（Intl.supportedValuesOf 运行时取全表；不支持时回退常用表）。 */
+const IANA_LIST = (() => {
+  try {
+    const list = (Intl as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+    return list.length ? list : FALLBACK_ZONES;
+  } catch {
+    return FALLBACK_ZONES;
+  }
+})();
 
 export default function MainSettings({
   initial,
@@ -92,6 +114,23 @@ export default function MainSettings({
             />
           )}
         </div>
+      </SettingsRow>
+
+      {/* Q1.1/#947/#942：报表时区（服务端 IANA 校验 #1002 已就绪）。 */}
+      <SettingsRow label="Report timezone" htmlFor="settings-report-timezone">
+        <select
+          id="settings-report-timezone"
+          className="tc-select w-[220px]"
+          value={draft.reportTimezone}
+          onChange={(e) => set("reportTimezone", e.target.value)}
+          data-testid="settings-report-timezone"
+        >
+          {IANA_LIST.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+        </select>
       </SettingsRow>
 
       <SettingsRow label="S2S postback timeout" htmlFor="settings-s2s-timeout">
