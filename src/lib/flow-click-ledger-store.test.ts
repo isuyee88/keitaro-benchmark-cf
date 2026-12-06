@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { readFlowClickHistory, rollupFlowClickHour } from "./flow-click-ledger";
 import { decodeFlowClickSource } from "./flow-click-ledger-query";
-// @ts-expect-error Node built-ins are used only by the SQLite integration harness.
 const { readFileSync } = await import("node:fs");
 
 const scope = { resourceRole: "production", campaignId: "17" } as const;

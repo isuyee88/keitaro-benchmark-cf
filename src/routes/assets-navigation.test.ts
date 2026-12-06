@@ -8,11 +8,8 @@ const wranglerPackage: string = "wrangler";
 const { Miniflare } = await import(miniflarePackage);
 const { build } = await import(esbuildPackage);
 const { experimental_readRawConfig } = await import(wranglerPackage);
-// @ts-expect-error Node-only runtime test fixture.
 const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
-// @ts-expect-error Node-only runtime test fixture.
 const { tmpdir } = await import("node:os");
-// @ts-expect-error Node-only runtime test fixture.
 const { basename, dirname, join, resolve } = await import("node:path");
 
 const SECRET = "assets-navigation-local-test-secret-00000000";

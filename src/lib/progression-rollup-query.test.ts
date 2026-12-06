@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-// @ts-expect-error node:sqlite is only used in the local Node test runtime.
 const { DatabaseSync } = await import("node:sqlite");
 import {
   MAX_ROLLUP_GROUPS,
@@ -155,7 +154,9 @@ describe("#255 complete parameterized hourly grouping", () => {
         add(changes);
       const built = buildRollupQuery(identity);
       const sql = built.query.replace(/FROM events\.analyticsEngine\."[^"]+"/, "FROM progression_events");
-      const rows = db.prepare(sql).all(built.params);
+      const rows = db
+        .prepare(sql)
+        .all((built.params ?? {}) as unknown as Record<string, import("node:sqlite").SQLInputValue>);
       const decoded = decodeRollupGroups(envelope(rows));
       expect(decoded.ok).toBe(true);
       if (!decoded.ok) return;

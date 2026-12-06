@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-// @ts-expect-error The Worker typecheck excludes Node globals; this import runs only in Node unit tests.
 const { DatabaseSync } = await import("node:sqlite");
 import {
   buildProgressionAggregateQuery,
@@ -71,7 +70,9 @@ describe("#250 actual single aggregate reader", () => {
       const execute = (generation: string, policy: "business" | "probe_include" | "probe_exclude" = "business") => {
         const built = buildProgressionAggregateQuery("preview", scope, range, generation, policy);
         const sql = built.query.replace(/FROM events\.analyticsEngine\."[^"]+"/, "FROM progression_events");
-        return db.prepare(sql).get(built.params);
+        return db
+          .prepare(sql)
+          .get((built.params ?? {}) as unknown as Record<string, import("node:sqlite").SQLInputValue>);
       };
       expect(execute("trusted-generation")).toMatchObject({ events: 4, lpViews: 1, lpClicks: 2, offerVisits: 3 });
       for (const generation of probeGenerations) {
