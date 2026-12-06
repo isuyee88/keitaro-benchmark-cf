@@ -3,6 +3,7 @@ import { isFreshReadWindow } from "./admin-fresh-read";
 import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency } from "./display-currency";
 // #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
+import { isoToDayKeyTz, dayKeyStartUtcTz, tzOffsetMs } from "./calendar";
 import { yearKeyRange } from "./report-range";
 import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
@@ -630,6 +631,68 @@ function monthStartShift(todayStart: number, shiftBack: number): number {
   const month = d.getUTCMonth();
   const sinceLocal = Date.UTC(year, month - shiftBack, 1);
   return sinceLocal - REPORT_TZ_OFFSET_MS;
+}
+
+// ---------------------------------------------------------------------------
+// #948：日界预设的时区感知纯函数（DST 感知；缺省口径对齐既有 UTC+8）。供接线层消费。
+// ---------------------------------------------------------------------------
+
+/** 某 UTC 时刻在该 IANA 时区「本地 00:00」对应的 UTC 时刻，再按 5 分钟取整（缓存可命中）。 */
+export function startOfLocalDayTz(zone: string, now = Date.now()): number {
+  const dayKey = isoToDayKeyTz(new Date(now).toISOString(), zone);
+  const start = dayKey ? dayKeyStartUtcTz(dayKey, zone) : undefined;
+  if (start == null) return startOfLocalDay(now);
+  return Math.floor(start / SINCE_BUCKET_MS) * SINCE_BUCKET_MS;
+}
+
+/** 前一自然日的本地 00:00（跨 DST 切日按本地日历减一天）。 */
+function priorLocalDayStartTz(localMidnightMs: number, zone: string): number {
+  const off = tzOffsetMs(zone, localMidnightMs);
+  const local = new Date(localMidnightMs + off);
+  const base = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - 1);
+  return base - tzOffsetMs(zone, base + 12 * 3600_000);
+}
+
+/** 该时区本地「月 1 日 00:00」：shiftBack=0 本月，1 上月。 */
+function monthStartShiftTz(todayStartMs: number, shiftBack: number, zone: string): number {
+  const off = tzOffsetMs(zone, todayStartMs);
+  const local = new Date(todayStartMs + off);
+  const sinceLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - shiftBack, 1);
+  return sinceLocal - tzOffsetMs(zone, sinceLocal + 12 * 3600_000);
+}
+
+/** #948：日界预设的时区感知版本（today/yesterday/this_week/this_month/last_month/年/all），DST 感知。 */
+export function dayKeyRangeTz(key: string, zone: string, now = Date.now()): { sinceIso: string; untilIso: string } {
+  const todayStart = startOfLocalDayTz(zone, now);
+  const bucketIso = (ms: number) => new Date(Math.floor(ms / SINCE_BUCKET_MS) * SINCE_BUCKET_MS).toISOString();
+  const currentBucket = Math.floor(now / SINCE_BUCKET_MS) * SINCE_BUCKET_MS;
+  const nonEmptyUntil = (since: number) => new Date(Math.max(currentBucket, since + 1)).toISOString();
+  if (key === "today") {
+    return { sinceIso: new Date(todayStart).toISOString(), untilIso: nonEmptyUntil(todayStart) };
+  }
+  if (key === "this_week") {
+    const off = tzOffsetMs(zone, todayStart);
+    const dow = new Date(todayStart + off).getUTCDay();
+    let daysSinceMonday = (dow + 6) % 7;
+    let since = todayStart;
+    while (daysSinceMonday-- > 0) since = priorLocalDayStartTz(since, zone);
+    return { sinceIso: new Date(since).toISOString(), untilIso: nonEmptyUntil(since) };
+  }
+  if (key === "this_month") {
+    const since = monthStartShiftTz(todayStart, 0, zone);
+    return { sinceIso: new Date(since).toISOString(), untilIso: nonEmptyUntil(since) };
+  }
+  if (key === "last_month") {
+    return {
+      sinceIso: bucketIso(monthStartShiftTz(todayStart, 1, zone)),
+      untilIso: bucketIso(monthStartShiftTz(todayStart, 0, zone)),
+    };
+  }
+  if (key === "this_year" || key === "last_year" || key === "all") {
+    return yearKeyRange(key, now);
+  }
+  const yesterday = priorLocalDayStartTz(todayStart, zone);
+  return { sinceIso: new Date(yesterday).toISOString(), untilIso: bucketIso(todayStart) };
 }
 
 export function isDim(v: string | null | undefined): v is Dim {
