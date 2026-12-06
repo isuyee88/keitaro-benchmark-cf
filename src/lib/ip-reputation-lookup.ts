@@ -64,6 +64,13 @@ export function resetAsnMemo(): void {
   carrierMemo.clear();
 }
 
+/** v4/v6 索引桶 isolate 内 memo（每击避免 Cache API match + KV + parse；key 含 gen 自动随代际隔离）。 */
+const BUCKET_MEMO_MAX = 32;
+const bucketMemo = new Map<string, IpIndexEntry[] | null>();
+export function resetBucketMemo(): void {
+  bucketMemo.clear();
+}
+
 async function readMobileCarrierMap(
   env: Pick<Env, "IP_DB_CACHE">,
   gen: string,
@@ -124,7 +131,7 @@ function edgeCache(): Promise<LiveConfigApiCache> | null {
   return liveConfigApiCache();
 }
 
-async function readBucket(
+async function doReadBucket(
   env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
   cacheBase: string,
   gen: string,
@@ -175,6 +182,27 @@ async function readBucket(
     }
   }
   return parseBucket(raw);
+}
+
+/** 有界代际桶 memo 包装：命中即零 Cache API/KV/parse 往返（热路径每击省一次 IP 桶取数，砍掉 ~454ms 冷/反复取数）。 */
+async function readBucket(
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  cacheBase: string,
+  gen: string,
+  baseKey: string,
+): Promise<IpIndexEntry[] | null> {
+  const memoK = `${gen}:${baseKey}`;
+  if (bucketMemo.has(memoK)) {
+    recordCacheOutcome("ipdb", "hit", "cache");
+    return bucketMemo.get(memoK)!;
+  }
+  const result = await doReadBucket(env, cacheBase, gen, baseKey);
+  if (bucketMemo.size >= BUCKET_MEMO_MAX) {
+    const oldest = bucketMemo.keys().next().value;
+    if (oldest !== undefined) bucketMemo.delete(oldest);
+  }
+  bucketMemo.set(memoK, result);
+  return result;
 }
 
 async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hosting" | "vpn"): Promise<number[] | null> {
