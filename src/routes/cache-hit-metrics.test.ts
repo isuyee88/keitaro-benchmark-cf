@@ -14,6 +14,8 @@ describe("GET /api/admin/metrics/cache-hit", () => {
     expect(body.collectedAt).toBeTypeOf("string");
     expect(body.overallHitRate).toBeNull();
     expect(body.layers["offer-capacity"].hitRate).toBeNull();
+    // 无 ANALYTICS_SQL → AE 持久化未查询 → persisted=null（不阻断读）
+    expect(body.persisted).toBeNull();
   });
 
   it("记录若干命中/未命中后按源码聚合", async () => {
