@@ -1,87 +1,77 @@
-# 开放 Issue 全量主台账（2026-12-06 基线 origin/main @ afae2584）
+# 开放 Issue 主台账（自动生成）
 
-> 本台账为 **唯一** issue 分类事实源，替代/收敛此前分散的 tracker。基线 = `origin/main`（afae2584 = PR #1023 合入点，与远端一致，本地已同步）。
-> 分类方法论：通读仓库 + 行情证据（源码/迁移/PR/测试）+ 与本项目/联盟营销行业共识对齐。每项给 [状态]、[建议动作]、[证据]。
-> 质量铁律：清理不改功能、不降 UX（AGENTS.md 清理硬约束）。关闭须带证据；删除须授权。
-**执行通道（已验证）**：Git/GitHub 走 pwsh 宿主（keyring, gh=isuyee88）+ gh-git.mjs（socks5h://127.0.0.1:7897 HTTPS，SSH443 兜底）；真实 node = DSH runtime；交付 = module-deliver.mjs autopilot(PB/auto-merge) → ci.yml 门禁 → deploy.yml 自动部署。
+<!-- generated:issue-tracker-sync -->
 
----
+> 本文件由 `node ops/scripts/dev/issue-tracker-sync.mjs` 生成，**请勿手工编辑**；要改分类就改 issue 标签或脚本规则。
+> 仓库：`isuyee88/keitaro-benchmark-cf`；生成时间：2026-12-06T15:23:57.363Z；开放 issue：**44**。
 
-## A. 已在 main 交付 → 关闭（带证据）【4】
-| # | 主题 | 证据 |
-|---|---|---|
-| **942** [p0] | 报表时区改全球 IANA 下拉 | r104/r105/r107/r110/r112/r113 六个 tz PR 合入；`web/src/components/TimezoneSelect.tsx`、MainSettings.tsx 绑定 `reportTimezone`+IANA_LIST 校验、calendar.ts 时区感知 |
-| **947** [p0] | Q1.1 服务端 IANA+主下拉 | TimezoneSelect + IANA_LIST 校验（MainSettings.tsx:124-133） |
-| **948** [p0] | Q1.2 custom 区间时区感知 + URL 兼容 | `web/src/lib/calendar.ts:56` #948 时区感知 + `web/src/lib/display-timezone.ts` store；URL 兼容已随 r110 落地 |
-| **930** [p1] | 归因窗口可配置至 90 天 | `src/lib/settings.ts:87` max=129600；`shared/click-attribution.ts` V2 windowMs clamp；`src/lib/click-attribution-window.test.ts` 存在 |
+## 阅读约定
 
-## B. 部分交付 / 需补验收 → 下一批补齐【6】
-| # | 主题 | 状态与缺口 |
-|---|---|---|
-| **933** [p2] | 缓存命中率监控 | `cache-hit-metrics.ts`+`cache-telemetry-ae.ts`+r31-hour-curve 已落地；缺口=阈值告警（依赖 #929）|
-| **929** [p1] | 指标告警+通道 | alarm_rules 表(0068)+cron 评估+飞书已落（e358ec4b,r80-r88）；缺口=管理端 CRUD+通知中心已读/跳转/静默(#954) |
-| **974** [p0] | 消灭全表 COUNT | r30-s1-indexes 已落地索引；缺口=计数预计算/分页 |
-| **976** [p1] | 热路径零同步 I/O | #990/#1016 部分；承接 #664 H2 剩余热路径 D1 读 |
-| **664** [p1] | 302 冷击 & Flow cap | H1(容量cap writeback) 已做；H2/H3 由 #976 承接 |
-| **954** [p1] | 飞书通知中心已读/跳转/静默 | 并行推进，与 #929 通知中心同写集 |
+- 优先级以标签 `p0/p1/p2` 为准；无优先级标签的归入「权威基线 / 长期跟踪」。
+- 关闭/合并必须带证据链接；`status/needs-verification`、`known-issue` 表示尚未验收。
+- 每项的验收口径写在 issue 正文；本台账只做索引，不复制正文。
 
-## C. 权威/架构/流程基线 → 继续驱动【6】
-| # | 主题 | 现状 |
-|---|---|---|
-| **753** | 架构评审 V2 | 三硬指标已落地；代码瘦身未达(#881 收紧) |
-| **720** | 性能验收门禁 | 门禁已合；缺线上证据 → 前置 #973(S0) |
-| **719** | 架构与规范门禁 | infra 单一入口已落地；前端 Mantine 门禁未完 |
-| **881** | 十大交互审查 | Token 分层/Mantine 资产收敛推进中 |
-| **874** | Mantine 官方化迁移 | zIndex/lockScroll 部分修复；F1 确认弹窗(#955)/F3 .tc-* 收敛剩 |
-| **670** | 发布工具链精简 | 保留主链，评估 verify-issue.mjs 淘汰（补三问证据） |
+## P0（当前最高优先，WIP ≤3）（8）
 
-## D. 待实施新能力 → 按波次分批【约 30】
-### D0 P0（先做/最高价值）
-- **973** ✅ S0 已重测（证据 `docs/evidence/2026-12-06-cf-baseline-v2.md`）：D1 行读 2,634/击、KV 73/击、DO 45/击 → 5x 目标已定。交付 PR #1028
-- **950/951** Trillion / ActiveRevenue 成本只读适配器（W2）
-- **949** 外部数据源只读探活（Q2.0）
-- **928** 成本自动同步 TrafficSourceConnector（W2）
-- **980** 交互下拉化 P0：选项注册表骨架+报表时区/flow 值域
-- **935** 报表发现→动作闭环
-### D1 P1
-- **926/927** 联盟 Connector 产品化 / MaxConv 导入器（W5/W6）
-- **952** 成本口径落点击维度+来源标注
-- **955** 统一确认弹窗（ConfirmDialog 替换 window.confirm）
-- **975** Cron 降频 5x 多触发器
-- **983/984** bot ASN 接索引 / sync_jobs 注册表
-- **985/986/987/989** 提案表+审批 / zone×conv 物化 / 优化引擎 / AR 外部执行器（自动化系列）
-### D2 P2
-- **931** 报表维度扩展 | **934** 命令面板 | **936** 成本模型 | **937** CAPI ECT
-- **938** EntityEditor/MantineEntityList 拆分 | **940** e2e 选择器契约
-- **978** DO 单写（删除需授权） | **979** 边缘注水 | **981/982** 下拉化 P1/P2 | **988** Campaign 闭环
+| # | 标题 | 标签 | 更新 |
+|---|---|---|---|
+| 1037 | [p0] main 分支保护与 required checks（auto-merge 安全） | p0, ops, area/ci, source:review | 2026-12-06 |
+| 1033 | [p0] 点击状态分档与零 I/O 契约（edge / tracked / exact） | p0, debt, area/click-path, source:review | 2026-12-06 |
+| 980 | 交互下拉化 P0: 选项注册表骨架 + 报表时区/Flow filter values | p0, source:review | 2026-12-06 |
+| 974 | [p0][S1] 管理端读放大：消灭全表 COUNT（D1 行读 -5x / 管理端 p95 -5x） | enhancement, p0, area/reports, area/objects, source:review | 2026-12-06 |
+| 951 | [p0] Q2.2 成本只读适配器：ActiveRevenue（XmlClickReports + token 生命周期） | enhancement, p0, area/reports, area/objects, source:review | 2026-12-05 |
+| 950 | [p0] Q2.1 成本只读适配器：Trillion（campaign / traffic-source 维度日花费） | enhancement, p0, area/reports, area/objects, source:review | 2026-12-05 |
+| 949 | [p0] Q2.0 外部数据源只读探活：Trillion / ActiveRevenue / Impact / MyLead / PartnerBoost / MaxConv / Zeropark / Google Ads | enhancement, p0, area/objects, source:review | 2026-12-05 |
+| 928 | [p0][Q2] 流量源成本自动同步：TrafficSourceConnector + Trillion / ActiveRevenue | enhancement, p0, area/reports, area/objects, source:review | 2026-12-06 |
 
+## P1（24）
 
-## 进度回填（R2–R6 · lead 已交付，全部阻塞门禁绿后合并）
-| 轮 | PR | 交付 |
-|---|---|---|
-| R2 | #1025 | #973 S0 成本/延迟基线重测（evidence v2，D1 行读 2,634/击） |
-| R2 | #1026+#1027 | #976 currentFlow 热路径读通缓存（epoch/version 失效 + 异常兜底回落 D1） |
-| R3 | #1028 | #980 共享选项注册表骨架（币种 ISO-4217 / 时区 / 国家 / 回调状态） |
-| R4 | #1029 | #981 Settings→Main 币种下拉接注册表 |
-| R5 | #1030 | #980 A3 名单 country 接共享 ISO-3166 校验、禁 ZZ/XX |
-| R6 | #1031 | #980/#931 维度值域（device/os/browser/ip_class）进注册表 |
+| # | 标题 | 标签 | 更新 |
+|---|---|---|---|
+| 1036 | [p1] 运营效率任务预算与本地埋点（点击 / 滚动 / 耗时） | enhancement, p1, area/objects, source:review | 2026-12-06 |
+| 1035 | [p1] 成本/性能驾驶舱：每 Campaign 状态成本、命中率、302 P95、预算告警 | enhancement, p1, area/reports, source:review | 2026-12-06 |
+| 1034 | [p1] Rollup 新鲜度 SLO：水位线、>3h 回填、页面新鲜度 | p1, ops, area/reports, source:review | 2026-12-06 |
+| 989 | AR 外部执行器（ActiveRevenue 不进 Worker） | p1, source:review | 2026-12-06 |
+| 987 | 优化引擎 P0（只提案不执行：止损/扩量建议） | p1, source:review | 2026-12-06 |
+| 986 | zone×conv 归因物化（优化引擎硬前置，需批准立项） | p1, source:review | 2026-12-06 |
+| 985 | 提案表 + 飞书交互审批通道 | p1, source:review | 2026-12-06 |
+| 984 | sync_jobs 注册表 + 登记现有 ASN 源（同步/定时整合骨架） | p1, source:review | 2026-12-06 |
+| 983 | bot-evidence 接 ASN 索引（去硬编码数据中心 ASN） | p1, source:review | 2026-12-06 |
+| 981 | 交互下拉化 P1: source.s2s_status_mapping UI + campaign 名单 country | p1, source:review | 2026-12-06 |
+| 978 | [p1][S7] DO 双写改单写（行写 -2x）+ alarm 合并 + 陈旧 DO namespace 盘点（删除需授权） | p1, debt, ops, source:review, known-issue | 2026-12-06 |
+| 977 | [p1][S4] 报表查询 5x：rollup 优先 + 缓存键稳定化 + SWR（AE SQL -5x） | enhancement, p1, area/reports, source:review | 2026-12-06 |
+| 976 | [p1][S3] 点击热路径零同步 KV/D1 I/O（承接 #664 H1/H2，KV 读 -5x） | enhancement, p1, area/click-path, source:review | 2026-12-06 |
+| 975 | [p1][S2] Cron 降频 5x：多触发器 + 逐任务 SLA（Worker 请求 1440→288/天） | enhancement, p1, ops, source:review | 2026-12-06 |
+| 955 | [p1] Q6.0 最小切片：统一确认弹窗（ConfirmDialog / ModalsProvider）替换全仓 window.confirm / window.alert | enhancement, p1, area/objects, source:review | 2026-12-06 |
+| 954 | [p1] Q3.2 飞书通知通道 + 通知中心已读 / 跳转 / 静默 | enhancement, p1, area/settings, source:review | 2026-12-06 |
+| 952 | [p1] Q2.3 成本口径落到点击维度 + 报表来源标注 + 与平台后台误差验收 | enhancement, p1, area/reports, source:review | 2026-12-05 |
+| 941 | epic: Keitaro 基线 + 自动化/AI 差异化（2026-12-06 战略转向） | p1, source:review, epic | 2026-12-06 |
+| 935 | [p1][Q6] 报表「发现→动作」闭环：异常信号 + 行内动作 | enhancement, p1, area/reports, source:review | 2026-12-06 |
+| 929 | [p1][Q3] 指标告警与通知通道（飞书优先）：规则表 + cron 评估 + 通道抽象 | enhancement, p1, area/settings, source:review | 2026-12-06 |
+| 927 | [p1][Q8] MaxConv 迁移导入器：源 / campaign / offer / 域名 / postback 只读导入 | enhancement, p1, area/objects, source:review | 2026-12-05 |
+| 926 | [p1][Q7] 联盟 Connector 产品化：UI + apply 直落 + 凭据加密 + 定时同步 + 首批真实适配器 | enhancement, p1, area/objects, source:review | 2026-12-06 |
+| 720 | 性能验收门禁: 302 P95<200ms / 缓存命中率>95% / Lighthouse 各项>90（补全 #684/#718/#719 缺口） | p1, debt, area/click-path | 2026-12-06 |
+| 670 | 流程: 发布与验证工具链精简（恢复 strict 路径/门禁最小集/#453 机制退役，需批准） | p1, debt, ops, source:review | 2026-12-06 |
 
-## 关键发现（决策与阻塞）
-- **#976**：`currentFlow` 已缓存；`landingFor`/`eligible` 依赖 landing/offer 级 active-state，campaign epoch 覆盖不到 → **需 landing 级失效设计，暂缓**。
-- **#932** ✅ 已关闭（R8，带证据）：write-through 达成触顶失效；TTL 解耦被 #719 取代；跨零点残留受 TTL 有界（默认300s）。
-- **流程铁律（自 #1026 事故起）**：main 未设 branch protection，auto-merge 会绕过门禁。**代码 PR 一律禁用 auto-merge，阻塞门禁全绿后显式合并**。
-- 同步基线：`gh-git fetch origin refs/heads/main:refs/remotes/origin/main` 才能刷新 origin/main ref（SSH-443 兜底最稳）。
-- e2e/hermetic 与 e2e-ui 为仓库既有 infra 级 flaky（各类改动均失败），非阻塞，勿据此判红。
+## P2（9）
 
-## E. Epic / 跟踪
-- **941** epic：Keitaro 基线 + 自动化/AI 差异化（唯一事实源，承载 D 全部）— 保持 open 至子项收口
+| # | 标题 | 标签 | 更新 |
+|---|---|---|---|
+| 988 | Campaign 创建最小闭环（暂停态+读回+人工放行） | p2, source:review | 2026-12-06 |
+| 982 | 交互下拉化 P2: offer currency / conversion_timezone Combobox | p2, source:review | 2026-12-06 |
+| 979 | [p2][S5] 管理端首屏：边缘注水消除串行瀑布（4→1 请求） | enhancement, p2, area/objects, source:review | 2026-12-06 |
+| 940 | [p2] E2E 选择器契约（data-testid + page object）降低 UI 演进摩擦 | p2, debt, area/ci, source:review | 2026-12-06 |
+| 937 | [p2] CAPI 扩展 Google Enhanced Conversions + event_id 去重 | enhancement, p2, area/settings, source:review | 2026-12-05 |
+| 936 | [p2][Q10] 成本模型补 CPV（Trillion $CPV）与多币种汇率（USD/CAD） | enhancement, p2, area/reports, source:review | 2026-12-05 |
+| 934 | [p2][Q9] 命令面板（Spotlight）+ 自然语言意图 → 报表参数（确定性，不接 LLM） | enhancement, p2, area/reports, source:review | 2026-12-06 |
+| 931 | [p2] 报表维度扩展：ISP / 城市 / 连接类型 / 语言 / 关键词 + subId6-10 + 历史段 sub_id | enhancement, p2, area/reports, source:review | 2026-12-05 |
+| 719 | 架构与规范规划: 前端统一 Mantine 9 + 后端 Hono/Cloudflare 最佳实践 + 模块化单一入口与代码规范门禁 | p2, debt, source:review | 2026-12-06 |
 
----
+## 权威基线 / 长期跟踪（无优先级标签）（3）
 
-## 下一轮派发（写集不相交可并行）
-1. **关闭 A 组 4 项**（#942/#947/#948/#930，已带证据）。
-2. **B1 组**（#973 S0 重测 + #933 阈值告警补 #929 缺口）。
-3. **B2 组**（#976/#664 H2 热路径 + #974 计数预计算）。
-4. **W2 成本链路**（#949→#950/#951→#928→#952）。
-5. **前端收敛**（#955 确认弹窗 → #938 拆分 → #934/#935）。
-6. 权威基线（#753/#720/#719/#881/#874）作为总线持续驱动。
+| # | 标题 | 标签 | 更新 |
+|---|---|---|---|
+| 881 | design(ui+arch): 十大交互与布局设计理念全仓审查及改进实施计划（Token分层/Mantine资产收敛/AI意图/边缘首屏） | — | 2026-12-05 |
+| 874 | ui(mantine): 全站组件 Mantine 9 官方化迁移、工具栏空间优化与堆叠弹层统一规范 | — | 2026-12-05 |
+| 753 | 架构评审与极限优化方案（V2）：代码瘦身 40%+、缓存命中 99.5%+、提速 50%+ 与 Cloudflare 额度极限压降 | — | 2026-12-06 |
+

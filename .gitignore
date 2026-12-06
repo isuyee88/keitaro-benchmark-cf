@@ -45,3 +45,6 @@ tmp-pr-*.md
 
 # webhook 事件队列（运行时产物）
 .webhook-events.jsonl
+
+# Agent 反馈收件箱（运行时产物）
+.agent-inbox/

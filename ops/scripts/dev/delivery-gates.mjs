@@ -1,0 +1,82 @@
+/**
+ * delivery-gates.mjs —— 把 GitHub check 名称映射到仓库的阻塞门禁。
+ *
+ * 为什么单独成模块：`module-deliver` 之前用「名字包含 quality/unit/…」做子串匹配，
+ * 但 CI 的 job 显示名是 `lint + typecheck`、`unit (qa receiver)`、`ops release-gate self-tests`，
+ * 会出现两种误判：
+ *   - `quality` 红匹配不到 → 被当作非阻塞；
+ *   - `unit (qa receiver)` 同时命中 `unit` 与 `qa` → 归类混乱。
+ *
+ * 本模块只做纯函数，便于单测；不依赖网络/子进程。
+ */
+
+/** 阻塞门禁的 canonical key（与 CI job 一一对应）。 */
+export const REQUIRED_GATES = ["quality", "ops", "qa", "unit", "cloudflare"];
+
+/** 非阻塞（已知 flake/慢）：e2e/perf/codex。 */
+export const NON_BLOCKING = ["e2e", "perf", "codex"];
+
+/**
+ * check 显示名 → canonical gate。
+ * 顺序重要：`unit (qa receiver)` 必须先在 qa 命中，否则会被 unit 抢走。
+ */
+const PATTERNS = [
+  ["qa", [/unit\s*\(qa receiver\)/i, /\bqa receiver\b/i, /^qa$/i]],
+  ["unit", [/unit\s*\(vitest\)/i, /^unit$/i]],
+  ["quality", [/lint\s*\+\s*typecheck/i, /^quality$/i]],
+  ["ops", [/ops release-gate/i, /ops-gate/i, /^ops$/i]],
+  ["cloudflare", [/cloudflare-ops/i, /^cloudflare$/i]],
+  ["e2e", [/\be2e\b/i]],
+  ["perf", [/\bperf\b/i]],
+  ["codex", [/\bcodex\b/i]],
+];
+
+export function gateFor(name) {
+  const text = String(name ?? "");
+  for (const [gate, patterns] of PATTERNS) {
+    if (patterns.some((pattern) => pattern.test(text))) return gate;
+  }
+  return null;
+}
+
+function conclusionOf(check) {
+  return String(check?.conclusion ?? check?.state ?? "").toUpperCase();
+}
+
+const FAILED = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
+const RUNNING = new Set(["", "IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"]);
+
+/**
+ * 归类 check 列表。
+ * @param {Array<{name?: string, context?: string, conclusion?: string, state?: string}>} checks
+ */
+export function classifyChecks(checks) {
+  const rows = (checks ?? []).map((check) => {
+    const name = check?.name || check?.context || "";
+    const conclusion = conclusionOf(check);
+    return { name, conclusion, gate: gateFor(name) };
+  });
+  const required = rows.filter((row) => REQUIRED_GATES.includes(row.gate));
+  const failed = rows.filter((row) => FAILED.has(row.conclusion));
+  const running = rows.filter((row) => RUNNING.has(row.conclusion));
+  const blockingFail = failed.filter((row) => REQUIRED_GATES.includes(row.gate));
+  const blockingRunning = running.filter((row) => REQUIRED_GATES.includes(row.gate));
+  const nonBlockingFail = failed.filter((row) => NON_BLOCKING.includes(row.gate));
+  const seen = new Set(required.map((row) => row.gate));
+  const success = new Set(required.filter((row) => row.conclusion === "SUCCESS").map((row) => row.gate));
+  return {
+    rows,
+    required,
+    blockingFail,
+    blockingRunning,
+    nonBlockingFail,
+    requiredSeen: REQUIRED_GATES.every((gate) => seen.has(gate)),
+    requiredSuccess: REQUIRED_GATES.every((gate) => success.has(gate)),
+  };
+}
+
+/** 所有 required 均 SUCCESS 且无 required running。 */
+export function requiredReady(checks) {
+  const state = classifyChecks(checks);
+  return state.requiredSuccess && state.blockingRunning.length === 0 && state.blockingFail.length === 0;
+}

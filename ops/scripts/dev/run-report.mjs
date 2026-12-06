@@ -25,12 +25,20 @@ let project = "";
 let label = "";
 let cwd = process.cwd();
 let cmd = "";
+let pr = "";
+let branch = "";
+let sha = "";
+let timeoutMs = 0;
 
 const ARGV = process.argv.slice(2);
 for (let i = 0; i < ARGV.length; i++) {
   if (ARGV[i] === "--project") project = ARGV[++i] ?? "";
   else if (ARGV[i] === "--label") label = ARGV[++i] ?? "";
   else if (ARGV[i] === "--cwd") cwd = resolve(ARGV[++i] ?? cwd);
+  else if (ARGV[i] === "--pr") pr = ARGV[++i] ?? "";
+  else if (ARGV[i] === "--branch") branch = ARGV[++i] ?? "";
+  else if (ARGV[i] === "--sha") sha = ARGV[++i] ?? "";
+  else if (ARGV[i] === "--timeout") timeoutMs = Number(ARGV[++i] ?? "0") || 0;
   else if (ARGV[i] === "--cmd") cmd = ARGV.slice(i + 1).join(" ");
 }
 
@@ -58,11 +66,24 @@ const repoRoot = (() => {
 const child = spawn(shell, shellArgs, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
 let outBuf = "";
 let errBuf = "";
-child.stdout.on("data", (d) => (outBuf += d));
-child.stderr.on("data", (d) => (errBuf += d));
+const MAX_BUFFER = 2_000_000;
+const keepTail = (current, chunk) => {
+  const next = current + chunk;
+  return next.length > MAX_BUFFER ? next.slice(-MAX_BUFFER) : next;
+};
+child.stdout.on("data", (d) => (outBuf = keepTail(outBuf, d)));
+child.stderr.on("data", (d) => (errBuf = keepTail(errBuf, d)));
 child.on("error", (e) => {
   errBuf += (e && e.message) || String(e);
 });
+const timer =
+  timeoutMs > 0
+    ? setTimeout(() => {
+        errBuf = keepTail(errBuf, `\n[run-report] timeout after ${timeoutMs}ms\n`);
+        child.kill();
+      }, timeoutMs)
+    : null;
+timer?.unref?.();
 
 /** 推送结果到本地反馈队列（成败都推）。 */
 function report(ok, ms, errorDetails, summary) {
@@ -82,11 +103,16 @@ function report(ok, ms, errorDetails, summary) {
     (summary || "").slice(0, 400),
   ];
   if (errorDetails) args.push("--error", errorDetails.slice(0, 2000));
+  if (pr) args.push("--pr", pr);
+  if (branch) args.push("--branch", branch);
+  if (sha) args.push("--sha", sha);
+  if (ms) args.push("--duration-ms", String(ms));
   const spawnNotify = spawn(process.execPath, args, { stdio: "ignore" });
   spawnNotify.unref();
 }
 
 child.on("close", (code) => {
+  if (timer) clearTimeout(timer);
   const ms = Date.now() - start;
   const tailOut = outBuf.slice(-1500);
   const tailErr = errBuf.slice(-2000);

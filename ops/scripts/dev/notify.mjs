@@ -21,6 +21,8 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
+import { appendEvent } from "./agent-inbox.mjs";
+
 function arg(name, fallback = "") {
   const i = process.argv.indexOf("--" + name);
   return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
@@ -31,6 +33,31 @@ const stage = arg("stage", "local");
 const project = arg("project", "track");
 const summary = arg("summary", "");
 const error = (arg("error", "") || "").slice(0, 2000);
+const branch = arg("branch", "");
+const pr = arg("pr", "");
+const sha = arg("sha", "");
+const durationMs = Number(arg("duration-ms", "0")) || null;
+
+const payload = {
+  stage,
+  project,
+  kind: arg("kind", stage),
+  ok: ok === 1,
+  at: new Date().toISOString(),
+  ...(branch ? { branch } : {}),
+  ...(pr ? { pr: Number(pr) } : {}),
+  ...(sha ? { sha } : {}),
+  ...(durationMs ? { durationMs } : {}),
+  ...(summary ? { summary } : {}),
+  ...(error ? { error } : {}),
+};
+
+// 先写耐久收件箱：receiver 不在时也不丢事件。
+try {
+  appendEvent({ source: "local", ...payload });
+} catch (e) {
+  console.warn(`[notify] inbox append 失败：${e instanceof Error ? e.message : String(e)}`);
+}
 
 const url = process.env.LOCAL_WEBHOOK_URL || "http://127.0.0.1:8788/local";
 let secret = process.env.GITHUB_WEBHOOK_SECRET || "";
@@ -38,12 +65,14 @@ if (!secret) {
   try {
     secret = readFileSync(resolve(homedir(), ".dsh", "github-webhook-secret.txt"), "utf8").trim();
   } catch {
-    process.exit(0);
+    secret = "";
   }
 }
-if (!secret) process.exit(0);
+if (!secret) {
+  console.log(`[notify] queued ${ok === 1 ? "ok" : "FAIL"} stage=${stage} project=${project} (no secret)`);
+  process.exit(0);
+}
 
-const payload = { stage, project, ok: ok === 1, at: new Date().toISOString(), summary, error: error || undefined };
 spawnSync(
   process.execPath,
   [

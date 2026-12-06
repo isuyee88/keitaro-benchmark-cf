@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { classifyChecks, gateFor, requiredReady } from "./delivery-gates.mjs";
+
+const check = (name, conclusion) => ({ name, conclusion });
+
+test("gateFor：CI 显示名映射到 canonical gate", () => {
+  assert.equal(gateFor("lint + typecheck"), "quality");
+  assert.equal(gateFor("ops release-gate self-tests"), "ops");
+  assert.equal(gateFor("unit (vitest)"), "unit");
+  assert.equal(gateFor("unit (qa receiver)"), "qa");
+  assert.equal(gateFor("cloudflare-ops + bundle"), "cloudflare");
+  assert.equal(gateFor("e2e (playwright, hermetic workerd+fixture)"), "e2e");
+  assert.equal(gateFor("e2e-ui (playwright full matrix, shard 1/6)"), "e2e");
+  assert.equal(gateFor("perf telemetry (302 P95 & Lighthouse, non-blocking)"), "perf");
+  assert.equal(gateFor("unknown"), null);
+});
+
+test("classifyChecks：quality 红必须被识别为阻塞", () => {
+  const state = classifyChecks([
+    check("lint + typecheck", "FAILURE"),
+    check("unit (vitest)", "SUCCESS"),
+    check("unit (qa receiver)", "SUCCESS"),
+    check("ops release-gate self-tests", "SUCCESS"),
+    check("cloudflare-ops + bundle", "SUCCESS"),
+  ]);
+  assert.equal(state.blockingFail.length, 1);
+  assert.equal(state.blockingFail[0].gate, "quality");
+});
+
+test("classifyChecks：qa 红不误伤 unit；e2e 红非阻塞", () => {
+  const state = classifyChecks([
+    check("lint + typecheck", "SUCCESS"),
+    check("unit (vitest)", "SUCCESS"),
+    check("unit (qa receiver)", "FAILURE"),
+    check("ops release-gate self-tests", "SUCCESS"),
+    check("cloudflare-ops + bundle", "SUCCESS"),
+    check("e2e (playwright, hermetic workerd+fixture)", "FAILURE"),
+  ]);
+  assert.deepEqual(
+    state.blockingFail.map((row) => row.gate),
+    ["qa"],
+  );
+  assert.deepEqual(
+    state.nonBlockingFail.map((row) => row.gate),
+    ["e2e"],
+  );
+});
+
+test("requiredReady：缺 ops/qa 或仍在跑都不算 ready", () => {
+  const base = [
+    check("lint + typecheck", "SUCCESS"),
+    check("unit (vitest)", "SUCCESS"),
+    check("unit (qa receiver)", "SUCCESS"),
+    check("ops release-gate self-tests", "SUCCESS"),
+    check("cloudflare-ops + bundle", "SUCCESS"),
+  ];
+  assert.equal(requiredReady(base), true);
+  assert.equal(requiredReady(base.filter((row) => !row.name.startsWith("ops"))), false);
+  assert.equal(requiredReady([...base, check("unit (vitest)", "IN_PROGRESS")]), false);
+  assert.equal(requiredReady([...base, check("quality", "FAILURE")]), false);
+});
