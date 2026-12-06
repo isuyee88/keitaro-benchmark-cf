@@ -27,6 +27,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+
+import { buildGhEnv } from "./net-env.mjs";
 
 const MAX_EVENT_BYTES = 32 * 1024;
 const ACK_KEEP = 2000;
@@ -85,7 +88,11 @@ export function appendEvent(event, root = repoRoot()) {
   ensure(paths);
   const record = normalize(event);
   const stamp = String(Date.parse(record.at) || Date.now()).padStart(13, "0");
-  const file = join(paths.queue, `${stamp}-${record.id}.json`);
+  // id 可能含 `:`（如 reconcile:run:123:success）——Windows 文件名不允许，必须净化；id 本身保留在 JSON 里。
+  const safeId = String(record.id)
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .slice(0, 120);
+  const file = join(paths.queue, `${stamp}-${safeId}.json`);
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(record) + "\n", "utf8");
   renameSync(tmp, file);
@@ -165,6 +172,108 @@ export function prune(root = repoRoot(), days = 30) {
   return { removed };
 }
 
+/**
+ * 由 GitHub 状态推导「应当存在」的事件（纯函数，便于单测）。
+ *
+ * 用途：cloudflared / webhook-receiver 挂掉时事件会丢；reconcile 用 GitHub API 补齐缺口。
+ * id 用稳定串（`reconcile:run:<id>:<conclusion>` / `reconcile:pr:<number>`），重复执行不产生重复事件。
+ */
+export function planReconcileEvents({ runs = [], prs = [], sinceMs = 0, existingIds = new Set() }) {
+  const planned = [];
+  for (const run of runs) {
+    if (run?.status !== "completed") continue;
+    const updated = Date.parse(run.updatedAt ?? "");
+    if (!Number.isFinite(updated) || updated < sinceMs) continue;
+    const id = `reconcile:run:${run.databaseId}:${run.conclusion}`;
+    if (existingIds.has(id)) continue;
+    planned.push({
+      id,
+      source: "reconcile",
+      kind: run.name === "deploy" ? "deploy" : "ci",
+      project: "track",
+      workflow: run.name ?? null,
+      runId: run.databaseId ?? null,
+      sha: run.headSha ?? null,
+      branch: run.headBranch ?? null,
+      ok: run.conclusion === "success",
+      summary: `${run.name ?? "workflow"} ${run.conclusion}`,
+      url: run.url ?? null,
+      at: run.updatedAt,
+    });
+  }
+  for (const pr of prs) {
+    const merged = Date.parse(pr?.mergedAt ?? "");
+    if (!Number.isFinite(merged) || merged < sinceMs) continue;
+    const id = `reconcile:pr:${pr.number}`;
+    if (existingIds.has(id)) continue;
+    planned.push({
+      id,
+      source: "reconcile",
+      kind: "merge",
+      project: "track",
+      pr: pr.number ?? null,
+      branch: pr.headRefName ?? null,
+      sha: pr.mergeCommit?.oid ?? null,
+      ok: true,
+      summary: `PR #${pr.number} merged`,
+      url: pr.url ?? null,
+      at: pr.mergedAt,
+    });
+  }
+  return planned;
+}
+
+function ghJson(args) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const r = spawnSync("gh", args, {
+      encoding: "utf8",
+      env: buildGhEnv(process.env),
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    if (r.status === 0) {
+      try {
+        return JSON.parse(r.stdout);
+      } catch {
+        return [];
+      }
+    }
+    if (attempt < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500 * 2 ** attempt);
+  }
+  throw new Error(`gh ${args.join(" ")} 失败（3 次重试后）`);
+}
+
+/** 用 GitHub API 补齐丢失的 CI / 合并 / 部署事件；返回新增条数。 */
+export function reconcile({ root = repoRoot(), repo = "isuyee88/keitaro-benchmark-cf", sinceMinutes = 60 } = {}) {
+  const sinceMs = Date.now() - Math.max(1, sinceMinutes) * 60_000;
+  const runs = ghJson([
+    "run",
+    "list",
+    "--repo",
+    repo,
+    "--limit",
+    "40",
+    "--json",
+    "databaseId,name,status,conclusion,headSha,headBranch,createdAt,updatedAt,url",
+  ]);
+  const prs = ghJson([
+    "pr",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "merged",
+    "--limit",
+    "20",
+    "--json",
+    "number,mergedAt,headRefName,mergeCommit,url",
+  ]);
+  const existingIds = new Set(listEvents(root).map((event) => event.id));
+  const planned = planReconcileEvents({ runs, prs, sinceMs, existingIds });
+  for (const event of planned) appendEvent(event, root);
+  return planned.length;
+}
+
 function readJsonArg() {
   const index = process.argv.indexOf("--json");
   if (index >= 0 && process.argv[index + 1]) return JSON.parse(process.argv[index + 1]);
@@ -209,7 +318,14 @@ async function main() {
   }
   if (command === "ack") {
     const id = arg("id");
-    if (!id) throw new Error("ack 需要 --id");
+    const all = process.argv.includes("--all");
+    if (!id && !all) throw new Error("ack 需要 --id 或 --all");
+    if (all) {
+      const pending = unackedEvents(root).map((event) => event.id);
+      for (const pendingId of pending) ackEvent(pendingId, root);
+      console.log(JSON.stringify({ ok: true, acked: pending.length }));
+      return;
+    }
     const count = ackEvent(id, root);
     console.log(JSON.stringify({ ok: true, acked: count }));
     return;
@@ -217,6 +333,13 @@ async function main() {
   if (command === "prune") {
     const days = Number(arg("days", "30"));
     console.log(JSON.stringify({ ok: true, ...prune(root, Number.isFinite(days) ? days : 30) }));
+    return;
+  }
+  if (command === "reconcile") {
+    const sinceMinutes = Number(arg("since", "60"));
+    const repo = arg("repo", "isuyee88/keitaro-benchmark-cf");
+    const appended = reconcile({ root, repo, sinceMinutes: Number.isFinite(sinceMinutes) ? sinceMinutes : 60 });
+    console.log(JSON.stringify({ ok: true, appended }));
     return;
   }
   if (command === "status") {
@@ -232,7 +355,7 @@ async function main() {
     return;
   }
   console.error(
-    "用法: node ops/scripts/dev/agent-inbox.mjs <append|tail|wait|ack|prune|status> [--json ...] [--timeout 900] [--id ...] [--days 30]",
+    "用法: node ops/scripts/dev/agent-inbox.mjs <append|tail|wait|ack|prune|status|reconcile> [--json ...] [--timeout 900] [--id ... | --all] [--days 30] [--since 60]",
   );
   process.exit(2);
 }

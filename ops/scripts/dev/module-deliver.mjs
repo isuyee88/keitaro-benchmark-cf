@@ -584,6 +584,8 @@ function autopilot() {
   const m = /https:\/\/github\.com\/[^\s]+\/pull\/(\d+)/.exec(p.out);
   if (!m) fail("pr", "未解析出 PR 编号：" + p.out.slice(-300), 1);
   receipt.pr = Number(m[1]);
+  // 事件里的 sha 必须是**已推送的 head**（提交发生在 autopilot 启动之后），否则回传的是旧 commit。
+  receipt.sha = run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || receipt.sha;
   console.log(`[autopilot] PR #${receipt.pr}`);
 
   // 5) 零等待异步模式：能安全 arm auto-merge 就 arm，否则后台等 required 全绿再合并

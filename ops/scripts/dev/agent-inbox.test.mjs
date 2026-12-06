@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ackEvent, appendEvent, inboxPaths, listEvents, prune, unackedEvents, waitForEvent } from "./agent-inbox.mjs";
+import {
+  ackEvent,
+  appendEvent,
+  inboxPaths,
+  listEvents,
+  planReconcileEvents,
+  prune,
+  unackedEvents,
+  waitForEvent,
+} from "./agent-inbox.mjs";
 
 function tempRoot() {
   return mkdtempSync(join(tmpdir(), "agent-inbox-"));
@@ -45,6 +54,16 @@ test("并发 append：20 条事件不互相覆盖", () => {
   assert.equal(listEvents(root).length, 20);
 });
 
+test("append：id 含冒号等非法文件名字符时仍可落盘且 id 不变", () => {
+  const root = tempRoot();
+  const id = "reconcile:run:47669498371:success";
+  assert.equal(appendEvent({ id, kind: "ci", ok: true }, root), id);
+  const events = listEvents(root);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].id, id);
+  assert.equal(unackedEvents(root)[0].id, id);
+});
+
 test("损坏文件被跳过，不影响其他事件", () => {
   const root = tempRoot();
   const paths = inboxPaths(root);
@@ -62,4 +81,56 @@ test("prune：删除超过保留期的队列文件", () => {
   assert.equal(result.removed, 1);
   assert.equal(existsSync(join(paths.queue, "0000000000001-old.json")), false);
   assert.equal(readdirSync(paths.queue).length, 1);
+});
+
+test("planReconcileEvents：只补窗口内已完成事件，id 稳定可去重", () => {
+  const now = Date.parse("2026-12-06T16:00:00Z");
+  const runs = [
+    {
+      databaseId: 1,
+      name: "ci",
+      status: "completed",
+      conclusion: "success",
+      headSha: "aaa",
+      headBranch: "main",
+      updatedAt: "2026-12-06T15:50:00Z",
+      url: "u1",
+    },
+    {
+      databaseId: 2,
+      name: "deploy",
+      status: "completed",
+      conclusion: "failure",
+      headSha: "bbb",
+      headBranch: "main",
+      updatedAt: "2026-12-06T15:55:00Z",
+      url: "u2",
+    },
+    { databaseId: 3, name: "ci", status: "in_progress", conclusion: null, updatedAt: "2026-12-06T15:59:00Z" },
+    {
+      databaseId: 4,
+      name: "ci",
+      status: "completed",
+      conclusion: "success",
+      headSha: "ccc",
+      updatedAt: "2026-12-06T10:00:00Z",
+    },
+  ];
+  const prs = [{ number: 42, mergedAt: "2026-12-06T15:40:00Z", headRefName: "feat/x", mergeCommit: { oid: "ddd" } }];
+  const planned = planReconcileEvents({ runs, prs, sinceMs: now - 3_600_000, existingIds: new Set() });
+  assert.deepEqual(
+    planned.map((event) => event.id),
+    ["reconcile:run:1:success", "reconcile:run:2:failure", "reconcile:pr:42"],
+  );
+  assert.equal(planned[1].kind, "deploy");
+  assert.equal(planned[1].ok, false);
+  assert.equal(planned[2].kind, "merge");
+
+  const again = planReconcileEvents({
+    runs,
+    prs,
+    sinceMs: now - 3_600_000,
+    existingIds: new Set(planned.map((event) => event.id)),
+  });
+  assert.deepEqual(again, []);
 });
