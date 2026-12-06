@@ -285,7 +285,17 @@ export async function resolveCapacityOfferCached(
     return fromD1(db, offerId, nowMs);
   }
 
-  const [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
+  let version: string | null;
+  let offerEpoch: string | null;
+  try {
+    [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
+  } catch {
+    // #720/#753 韧性（承 #968 事故）：版本/代次读取故障（瞬态 KV、活体配置、服务降级）→
+    // 退化为逐击 D1 回源，而非把异常抛到 click 宽 catch 变成 503 打翻整次点击。
+    onSource?.("d1");
+    recordCap(env, "bypass", "d1");
+    return fromD1(db, offerId, nowMs);
+  }
   if (version === null) {
     // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
     onSource?.("d1");
@@ -304,7 +314,12 @@ export async function resolveCapacityOfferCached(
 
   // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
   // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
-  const fromApi = await readApi(keys.apiUrl);
+  let fromApi;
+  try {
+    fromApi = await readApi(keys.apiUrl);
+  } catch {
+    fromApi = undefined; // Cache API 读故障→跳过该层，继续 KV/D1 回源，不抛。
+  }
   if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
     memo.set(keys.memoKey, fromApi);
     onSource?.("cache");

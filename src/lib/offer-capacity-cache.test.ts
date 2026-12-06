@@ -314,4 +314,27 @@ describe("#perf 容量判定边缘缓存", () => {
       resetLiveConfigCacheMemos();
     }
   });
+
+  it("#720 韧性：配置版本读取故障→退化回源 D1，不抛出（不外溢成 503）", async () => {
+    // 继 #968 事故：热路径任何一层读故障都不得把整次点击打成 503。
+    resetLiveConfigCacheMemos();
+    const env = {
+      DB,
+      DOMAIN_CONFIG_CACHE: {
+        async get() {
+          throw new Error("kv down");
+        },
+        async put() {},
+        async delete() {
+          return true;
+        },
+      },
+      CLICK_CONFIG_CACHE_TTL: undefined,
+    } as any;
+    const src: string[] = [];
+    await expect(
+      resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s)),
+    ).resolves.toMatchObject({ offerId: "1", url: "https://o1.example/" });
+    expect(src).toEqual(["d1"]); // 退化来源记为 d1（本击实付回源）
+  });
 });
