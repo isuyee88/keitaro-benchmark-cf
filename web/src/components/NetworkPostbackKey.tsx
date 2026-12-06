@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { generateNetworkPostbackKey, revokeNetworkPostbackKey } from "../lib/entities";
+import { fetchSettings, type PostbackAliases } from "../lib/settings";
+import { settingsRetryOptions } from "../lib/settings-retry";
 import ConfirmDialog from "./ConfirmDialog";
 
-const CONFIRM_COPY = {
+const CONFIRM = {
   generate: {
     title: "Rotate postback key",
     message: "Rotate this key? The current key stops working as soon as the new one is issued.",
@@ -17,45 +20,227 @@ const CONFIRM_COPY = {
   },
 };
 
-function PlainKeyBanner({ plain, copied, onCopy }: { plain: string; copied: boolean; onCopy: () => void }) {
-  return (
-    <div className="space-y-1" role="status">
-      <code className="block break-all rounded border p-2 text-xs" data-testid="network-postback-key-plain">
-        {plain}
-      </code>
-      <p className="text-xs text-[var(--tc-muted)]">
-        Copy it now and send it in the x-postback-key header. It cannot be shown again.
-      </p>
-      <button type="button" className="tc-btn" onClick={onCopy}>
-        {copied ? "Copied" : "Copy key"}
-      </button>
-    </div>
-  );
-}
-
-interface NetworkPostbackKeyProps {
+interface Props {
   networkId: string;
   prefix: string | null;
   onChanged: () => void;
 }
 
-// #666 A2：Network 回传密钥面板。库内只存摘要，明文仅在生成/轮换后显示一次。
-export default function NetworkPostbackKey({ networkId, prefix, onChanged }: NetworkPostbackKeyProps) {
+const MACROS: Array<{ param: string; token: string; label: string }> = [
+  { param: "click_id", token: "{click_id}", label: "Click ID" },
+  { param: "transaction_id", token: "{transaction_id}", label: "Transaction ID" },
+  { param: "status", token: "{status}", label: "Conversion status" },
+  { param: "payout", token: "{payout}", label: "Payout" },
+  { param: "revenue", token: "{revenue}", label: "Revenue" },
+  { param: "conversion_id", token: "{conversion_id}", label: "Conversion ID" },
+  { param: "offer", token: "{offer}", label: "Offer" },
+  { param: "campaign", token: "{campaign}", label: "Campaign" },
+  { param: "srcid", token: "{srcid}", label: "Source ID" },
+  { param: "country", token: "{country}", label: "Country" },
+  { param: "device", token: "{device}", label: "Device" },
+  { param: "os", token: "{os}", label: "OS" },
+  { param: "keyword", token: "{keyword}", label: "Keyword" },
+  { param: "sub1", token: "{sub1}", label: "Sub 1" },
+  { param: "sub2", token: "{sub2}", label: "Sub 2" },
+  { param: "sub3", token: "{sub3}", label: "Sub 3" },
+  { param: "sub4", token: "{sub4}", label: "Sub 4" },
+  { param: "sub5", token: "{sub5}", label: "Sub 5" },
+  { param: "datetime", token: "{datetime}", label: "Datetime" },
+];
+
+function q(n: string[] | undefined, fb: string): string {
+  return encodeURIComponent(n?.[0] ?? fb);
+}
+
+function buildUrl(origin: string, key: string, aliases: PostbackAliases | undefined, extra: string[]): string {
+  const core = [
+    key ? `key=${encodeURIComponent(key)}` : "",
+    `${q(aliases?.subid, "subid")}={click_id}`,
+    `${q(aliases?.tid, "transaction_id")}={transaction_id}`,
+    `${q(aliases?.status, "status")}={status}`,
+    `${q(aliases?.payout, "payout")}={payout}`,
+    `${q(aliases?.date, "date")}={date}`,
+  ].filter(Boolean);
+  return `${origin}/api/postback?${core.join("&")}` + (extra.length ? "&" + extra.join("&") : "");
+}
+
+function UrlInfo({ url, copied, onCopy }: { url: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <>
+      <span className="block text-sm text-[var(--tc-text)]">Give this to the affiliate Network (S2S callback)</span>
+      <code
+        className="block break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-2 font-mono text-xs"
+        data-testid="network-s2s-url"
+      >
+        {url}
+      </code>
+      <button
+        type="button"
+        className="tc-btn tc-btn-primary"
+        disabled={!url.includes("{click_id}")}
+        onClick={onCopy}
+        data-testid="network-s2s-url-copy"
+      >
+        {copied ? "Copied" : "Copy S2S URL"}
+      </button>
+      <p className="text-xs text-[var(--tc-muted)]">
+        Paste into the network&apos;s S2S postback settings. <code>{`{click_id}`}</code>{" "}
+        <code>{`{transaction_id}`}</code> <code>{`{status}`}</code> <code>{`{payout}`}</code> are filled by the network.
+        Use the macro palette below to add more, then copy.
+      </p>
+    </>
+  );
+}
+
+function MacroPicker({
+  extra,
+  onToggle,
+  onReset,
+}: {
+  extra: string[];
+  onToggle: (a: string, b: string) => void;
+  onReset: () => void;
+}) {
+  return (
+    <div className="rounded-md border border-[var(--tc-border)] p-2">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs text-[var(--tc-text-muted)]">常用宏参数（点击追加/移除）</span>
+        {extra.length > 0 && (
+          <button type="button" className="text-xs underline" onClick={onReset}>
+            复位默认
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {MACROS.map((m) => {
+          const active = extra.some((x) => x.startsWith(`${m.param}=`));
+          return (
+            <button
+              key={m.param}
+              type="button"
+              aria-pressed={active}
+              className={`rounded px-2 py-0.5 text-xs ${active ? "bg-[var(--tc-active)]" : "bg-[var(--tc-surface-muted)] text-[var(--tc-text)]"}`}
+              onClick={() => onToggle(m.param, m.token)}
+              data-testid={`s2s-macro-${m.label.toLowerCase().replace(/\s+/g, "-")}`}
+              title={m.token}
+            >
+              {m.token}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function KeyActions({
+  busy,
+  hasKey,
+  onGenerate,
+  onRevoke,
+}: {
+  busy: boolean;
+  hasKey: boolean;
+  onGenerate: () => void;
+  onRevoke: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="tc-btn" disabled={busy} onClick={onGenerate}>
+        {hasKey ? "Regenerate key" : "Generate key"}
+      </button>
+      {hasKey && (
+        <button type="button" className="tc-btn" disabled={busy} onClick={onRevoke}>
+          Revoke key
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Extras({
+  prefix,
+  plain,
+  copiedKey,
+  error,
+  pending,
+  busy,
+  onCopyKey,
+  onCancel,
+  onConfirm,
+}: {
+  prefix: string | null;
+  plain: string | null;
+  copiedKey: boolean;
+  error: string | null;
+  pending: "generate" | "revoke" | null;
+  busy: boolean;
+  onCopyKey: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const confirm = pending ? CONFIRM[pending] : CONFIRM.generate;
+  return (
+    <>
+      <p className="text-xs text-[var(--tc-muted)]">
+        {prefix
+          ? "Active key auto-filled into the URL on regenerate."
+          : "No Network key issued — URL uses the shared global key."}
+      </p>
+      {plain && (
+        <div className="space-y-1" role="status">
+          <code className="block break-all rounded border p-2 text-xs" data-testid="network-postback-key-plain">
+            {plain}
+          </code>
+          <button type="button" className="tc-btn" onClick={onCopyKey} data-testid="network-postback-key-copy">
+            {copiedKey ? "Copied" : "Copy key"}
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-[var(--tc-danger)]">
+          {error}
+        </p>
+      )}
+      <ConfirmDialog open={pending !== null} {...confirm} busy={busy} onCancel={onCancel} onConfirm={onConfirm} />
+    </>
+  );
+}
+
+// #666 A2 + 用户 2026-12-06：给联盟一条自动拼好的 GET S2S 链接；「生成/重新生成」回填密钥；宏面板点选追加。
+export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [plain, setPlain] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<"generate" | "revoke" | null>(null);
+  const [extra, setExtra] = useState<string[]>([]);
+  const [pending, setPending] = useState<"generate" | "revoke" | null>(null);
+
+  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
+  const aliases = settingsQ.data?.settings.postback.aliases;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const effectiveKey = plain ?? (prefix ? "<网络密钥>" : settingsQ.data?.postback.key || "<POSTBACK_KEY>");
+  const url = useMemo(() => buildUrl(origin, effectiveKey, aliases, extra), [origin, effectiveKey, aliases, extra]);
+
+  const toggle = (param: string, token: string) =>
+    setExtra((cur) =>
+      cur.some((x) => x.startsWith(`${param}=`))
+        ? cur.filter((x) => !x.startsWith(`${param}=`))
+        : [...cur, `${param}=${token}`],
+    );
+
+  const flash = (setter: (v: boolean) => void) => {
+    setter(true);
+    window.setTimeout(() => setter(false), 1500);
+  };
 
   const execute = async (action: "generate" | "revoke") => {
     setBusy(true);
     setError(null);
-    setCopied(false);
     try {
-      if (action === "generate") {
-        const issued = await generateNetworkPostbackKey(networkId);
-        setPlain(issued.key);
-      } else {
+      if (action === "generate") setPlain((await generateNetworkPostbackKey(networkId)).key);
+      else {
         await revokeNetworkPostbackKey(networkId);
         setPlain(null);
       }
@@ -67,56 +252,44 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Net
     }
   };
 
-  const requestAction = (action: "generate" | "revoke") => {
-    if (action === "generate" && !prefix) {
-      void execute("generate");
-      return;
+  const request = (action: "generate" | "revoke") =>
+    action === "generate" && !prefix ? void execute("generate") : setPending(action);
+
+  const copy = async (text: string, isKey: boolean) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash(isKey ? setCopiedKey : setCopiedUrl);
+    } catch {
+      setError("Clipboard unavailable; select and copy manually.");
     }
-    setPendingAction(action);
   };
 
-  const confirmCopy = pendingAction ? CONFIRM_COPY[pendingAction] : CONFIRM_COPY.generate;
+  const confirmNow = () => {
+    const a = pending;
+    setPending(null);
+    if (a) void execute(a);
+  };
 
   return (
     <div className="space-y-2" data-testid="network-postback-key">
-      <span className="block text-sm text-[var(--tc-text)]">Postback key</span>
-      <p className="text-xs text-[var(--tc-muted)]">
-        {prefix
-          ? `Active key ${prefix}… (the full key is shown only once when issued).`
-          : "No Network key issued. Postbacks from this Network currently rely on the shared global key."}
-      </p>
-      {plain && (
-        <PlainKeyBanner
-          plain={plain}
-          copied={copied}
-          onCopy={() => void navigator.clipboard.writeText(plain).then(() => setCopied(true))}
-        />
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-[var(--tc-danger)]">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="tc-btn" disabled={busy} onClick={() => requestAction("generate")}>
-          {prefix ? "Rotate key" : "Generate key"}
-        </button>
-        {prefix && (
-          <button type="button" className="tc-btn" disabled={busy} onClick={() => requestAction("revoke")}>
-            Revoke key
-          </button>
-        )}
-      </div>
-      <ConfirmDialog
-        open={pendingAction !== null}
-        {...confirmCopy}
+      <UrlInfo url={url} copied={copiedUrl} onCopy={() => void copy(url, false)} />
+      <MacroPicker extra={extra} onToggle={toggle} onReset={() => setExtra([])} />
+      <KeyActions
         busy={busy}
-        onCancel={() => setPendingAction(null)}
-        onConfirm={() => {
-          const act = pendingAction;
-          setPendingAction(null);
-          if (act) void execute(act);
-        }}
+        hasKey={!!prefix}
+        onGenerate={() => request("generate")}
+        onRevoke={() => request("revoke")}
+      />
+      <Extras
+        prefix={prefix}
+        plain={plain}
+        copiedKey={copiedKey}
+        error={error}
+        pending={pending}
+        busy={busy}
+        onCopyKey={() => void copy(plain ?? "", true)}
+        onCancel={() => setPending(null)}
+        onConfirm={confirmNow}
       />
     </div>
   );
