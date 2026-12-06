@@ -8,6 +8,8 @@ export interface PersistedHitRate {
   hits: number;
   misses: number;
   hitRate: number | null;
+  /** miss 来源拆解（cohort）：总 miss 中来自 d1/cache/kv 各多少，其余归 other（如 bypass）。 */
+  missBySource: { d1: number; cache: number; kv: number; other: number };
   /** 查询窗口（毫秒）。 */
   windowMs: number;
   dataset: string;
@@ -34,7 +36,10 @@ export async function queryCacheHitRatePersisted(
   const query = `SELECT
         COUNT() AS total,
         SUM(CASE WHEN blob1 = 'hit' THEN 1 ELSE 0 END) AS hits,
-        SUM(CASE WHEN blob1 = 'miss' THEN 1 ELSE 0 END) AS misses
+        SUM(CASE WHEN blob1 = 'miss' THEN 1 ELSE 0 END) AS misses,
+        SUM(CASE WHEN blob1 = 'miss' AND blob2 = 'd1' THEN 1 ELSE 0 END) AS missD1,
+        SUM(CASE WHEN blob1 = 'miss' AND blob2 = 'cache' THEN 1 ELSE 0 END) AS missCache,
+        SUM(CASE WHEN blob1 = 'miss' AND blob2 = 'kv' THEN 1 ELSE 0 END) AS missKv
       FROM events.analyticsEngine."${dataset}"
       WHERE index1 = '__cache' AND blob1 IN ('hit','miss')
         AND timestamp >= $since AND timestamp < $until
@@ -50,13 +55,22 @@ export async function queryCacheHitRatePersisted(
     ]);
     const rows = Array.isArray(raw) ? raw : ((raw as { data?: unknown[] } | undefined)?.data ?? []);
     const row = (Array.isArray(rows) ? rows[0] : undefined) as Record<string, unknown> | undefined;
-    if (!row) return { hits: 0, misses: 0, hitRate: null, windowMs, dataset };
-    const hits = Number(row.hits ?? 0);
-    const misses = Number(row.misses ?? 0);
+    const num = (k: string): number => Number(row?.[k] ?? 0);
+    const hits = num("hits");
+    const misses = num("misses");
+    const missD1 = num("missD1");
+    const missCache = num("missCache");
+    const missKv = num("missKv");
     return {
       hits,
       misses,
       hitRate: hits + misses > 0 ? Number((hits / (hits + misses)).toFixed(4)) : null,
+      missBySource: {
+        d1: missD1,
+        cache: missCache,
+        kv: missKv,
+        other: Math.max(0, misses - missD1 - missCache - missKv),
+      },
       windowMs,
       dataset,
     };
