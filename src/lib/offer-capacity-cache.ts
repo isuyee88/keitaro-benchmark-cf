@@ -92,11 +92,15 @@ export function resetCapacityMemo(): void {
 
 const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unknown as CacheLike | undefined) ?? null;
 
-/** 记录缓存判定到内存快照，并 #933 非阻塞写一条 AE 点（供按时段聚合命中率曲线）。 */
+/** 记录缓存判定到内存快照，并 #933 非阻塞写一条 AE 点（供按时段聚合命中率曲线）。
+ *  遥测绝不得破坏热路径：任何异常（含 AE 写失败）都被吞掉。 */
 function recordCap(env: Env, outcome: CacheOutcome, cohort: string): void {
-  recordCacheOutcome("offer-capacity", outcome, cohort);
-  // #933：写独立 CACHE_AE 数据集（测试 env 无 CACHE_AE 时静默跳过，不污染 CLICK_AE 断言）。
-  writeCacheOutcomePoint(env.CACHE_AE, { layer: "offer-capacity", outcome, cohort, at: Date.now() });
+  try {
+    recordCacheOutcome("offer-capacity", outcome, cohort);
+    writeCacheOutcomePoint(env.CACHE_AE, { layer: "offer-capacity", outcome, cohort, at: Date.now() });
+  } catch {
+    /* 遥测失败不抛：绝不因命中率统计打翻一次点击。 */
+  }
 }
 
 /** 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次（防击穿，削 900ms 尖峰）。 */

@@ -27,10 +27,15 @@ export function encodeCacheOutcomePoint(record: CacheOutcomeRecord) {
   };
 }
 
-/** 非阻塞写一条缓存判定点到 AE；dataset 缺失/无 writeDataPoint 时静默跳过（不拖累热路径）。 */
+/** 非阻塞写一条缓存判定点到 AE；dataset 缺失/无 writeDataPoint 时静默跳过（不拖累热路径）。
+ *  **绝不抛出**：写失败/编码异常都被吞掉（telemetry 是 best-effort，永远不得破坏点击热路径）。 */
 export function writeCacheOutcomePoint(ae: AnalyticsEngineDataset | undefined, record: CacheOutcomeRecord): void {
   if (!ae || typeof ae.writeDataPoint !== "function") return;
-  ae.writeDataPoint(encodeCacheOutcomePoint(record));
+  try {
+    ae.writeDataPoint(encodeCacheOutcomePoint(record));
+  } catch {
+    /* 遥测写入失败/数据集未供应：静默丢弃，绝不向上抛出导致 503。 */
+  }
 }
 
 /** 兼容只读快照之外的记录累计：命中率分母（hit+miss）与 d1 回源，供管理员快速判断。 */
