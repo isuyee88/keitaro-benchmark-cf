@@ -5,6 +5,7 @@ import type { Env } from "../types";
 import {
   resetIpReputationGenerationMemo,
   resetAsnMemo,
+  resetBucketMemo,
   classifyClickIp,
   lookupMobileCarrier,
 } from "./ip-reputation-lookup";
@@ -49,6 +50,7 @@ const countAsnReads = (kv: { get: ReturnType<typeof vi.fn> }) =>
 beforeEach(() => {
   resetIpReputationGenerationMemo();
   resetAsnMemo();
+  resetBucketMemo();
 });
 
 describe("ipdb ASN 读取的 KV 往返", () => {
@@ -279,5 +281,42 @@ describe("ipdb ASN 读取的 KV 往返", () => {
     expect(await lookupMobileCarrier(env, "AS9808")).toBe("China Mobile");
     expect(await lookupMobileCarrier(env, 12345)).toBeNull();
     expect(kv.get.mock.calls.filter(([k]) => k === `ipdb:idx:${GEN}:asn:mobile-carrier`)).toHaveLength(1);
+  });
+});
+
+describe("ipdb v4/v6 索引桶 isolate 内 memo（消热路径每击桶取数）", () => {
+  it("首次点击读桶，后续点击全部命中桶 memo（不再读 v4 KV）", async () => {
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv } as unknown as Pick<Env, "IP_DB_CACHE">;
+    const countV4 = () => kv.get.mock.calls.filter((c) => String(c[0]).includes(":v4:")).length;
+    expect((await hit(env, "45.142.26.2", 9009)).proxy).toBe(true);
+    const afterFirst = countV4();
+    expect(afterFirst).toBeGreaterThan(0);
+    for (let i = 0; i < 9; i++) await hit(env, "45.142.26.2", 9009);
+    expect(countV4()).toBe(afterFirst);
+  });
+
+  it("代际切换自动隔离桶 memo（新 gen 重新读桶）", async () => {
+    const kv = kvWithIndex();
+    const originalGet = kv.get;
+    const nextGen = "g-bucket-next";
+    let activeGen = GEN;
+    const get = vi.fn(async (key: string) => {
+      if (key === "ipdb:idx:gen") return activeGen;
+      if (key === `ipdb:idx:${nextGen}:meta`)
+        return JSON.stringify({ version: 2, generation: nextGen, complete: true });
+      if (key === `ipdb:idx:${nextGen}:v4:45`) return originalGet(`ipdb:idx:${GEN}:v4:45`);
+      return originalGet(key);
+    });
+    const env = { IP_DB_CACHE: { ...kv, get } } as unknown as Pick<Env, "IP_DB_CACHE">;
+    const countV4 = (gen: string) => get.mock.calls.filter((c) => String(c[0]).includes(`:${gen}:v4:`)).length;
+    await hit(env, "45.142.26.2", 9009);
+    await hit(env, "45.142.26.2", 9009); // memo 命中
+    const oldGenReads = countV4(GEN);
+    activeGen = nextGen; // 切换代际 → 桶 memo 因 key 前缀不同而隔离，需重新读新 gen 桶
+    resetIpReputationGenerationMemo(); // 代际指针 60s memo 需失效，readGeneration 才会读到新 gen
+    await hit(env, "45.142.26.2", 9009);
+    expect(get.mock.calls.filter((c) => String(c[0]).includes(`:${nextGen}:v4:`)).length).toBeGreaterThan(0);
+    expect(countV4(GEN)).toBe(oldGenReads);
   });
 });
