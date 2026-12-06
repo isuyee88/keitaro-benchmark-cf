@@ -8,7 +8,6 @@ import {
   type FlowRuntimeVersionInput,
 } from "./runtime-versions";
 
-// @ts-expect-error Node-only migration fixture; production code never imports fs.
 const { readFileSync } = await import("node:fs");
 
 const html = '<!doctype html><h1>原始 &amp; HTML</h1><a href="{offer}" class="cta">Go</a>';

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-// @ts-expect-error The Worker typecheck excludes Node globals; this import runs only in Node unit tests.
 const { DatabaseSync } = await import("node:sqlite");
 import {
   buildProgressionLandingQuery,

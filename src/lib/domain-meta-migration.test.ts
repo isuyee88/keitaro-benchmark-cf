@@ -5,7 +5,6 @@ import { describe, it, expect } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
 
-// @ts-expect-error Node-only migration fixture.
 const { readFileSync } = await import("node:fs");
 
 const FILE = "migrations/0059_domain_metadata.sql";
