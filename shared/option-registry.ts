@@ -96,3 +96,29 @@ export function isValidIanaTimeZone(zone: unknown): zone is string {
 }
 
 export { COUNTRY_CODES as COUNTRY_CODE_OPTIONS, COUNTRIES as COUNTRY_OPTIONS };
+
+// ---------- 维度值域（粗粒度、稳定，与 src/lib/dimensions.ts AE 槽位对齐） ----------
+/** 设备类型：与 click AE blob 对齐。 */
+export const DEVICE_TYPES: readonly string[] = Object.freeze(["desktop", "mobile", "tablet", "bot", "other"]);
+/** 操作系统（粗粒度）。 */
+export const OS_TYPES: readonly string[] = Object.freeze(["windows", "android", "ios", "macos", "linux", "other"]);
+/** 浏览器（粗粒度，UA 解析回退 other）。 */
+export const BROWSER_TYPES: readonly string[] = Object.freeze([
+  "edge",
+  "chrome",
+  "firefox",
+  "safari",
+  "opera",
+  "other",
+]);
+/** 可配 IP 分类（与 Campaign 名单 list-rules 的 LIST_IP_CLASS_VALUES 同值域；unclassified 不可配）。 */
+export const IP_CLASS_OPTIONS: readonly string[] = Object.freeze(["clean", "hosting", "abuse", "vpn", "tor"]);
+
+/** 维度枚举成员校验（大小写敏感，值与底层解析口径一致）。 */
+export function isDimensionValue(set: readonly string[], value: unknown): value is string {
+  return typeof value === "string" && set.includes(value);
+}
+export const isDevice = (v: unknown): v is string => isDimensionValue(DEVICE_TYPES, v);
+export const isOs = (v: unknown): v is string => isDimensionValue(OS_TYPES, v);
+export const isBrowser = (v: unknown): v is string => isDimensionValue(BROWSER_TYPES, v);
+export const isIpClassValue = (v: unknown): v is string => isDimensionValue(IP_CLASS_OPTIONS, v);

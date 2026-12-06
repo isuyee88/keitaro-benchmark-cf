@@ -9,6 +9,14 @@ import {
   CURRENCY_PATTERN,
   COUNTRY_CODES,
   POSTBACK_STATUSES,
+  DEVICE_TYPES,
+  OS_TYPES,
+  BROWSER_TYPES,
+  IP_CLASS_OPTIONS,
+  isDevice,
+  isOs,
+  isBrowser,
+  isIpClassValue,
 } from "./option-registry";
 
 describe("option-registry (#980)", () => {
@@ -58,5 +66,28 @@ describe("option-registry (#980)", () => {
     expect(COUNTRY_CODES).not.toContain("ZZ");
     expect(Array.isArray(POSTBACK_STATUSES)).toBe(true);
     expect(POSTBACK_STATUSES.length).toBeGreaterThan(0);
+  });
+});
+
+describe("option-registry 维度值域 (#931/#981/#982)", () => {
+  it("设备/OS/浏览器/ip_class 值域非空且含 'other' 兜底", () => {
+    expect(DEVICE_TYPES).toContain("other");
+    expect(OS_TYPES).toContain("other");
+    expect(BROWSER_TYPES).toContain("other");
+    expect(IP_CLASS_OPTIONS).toContain("tor");
+    expect(new Set(IP_CLASS_OPTIONS).size).toBe(IP_CLASS_OPTIONS.length);
+  });
+
+  it("维度校验助手：合法成员 true、未知/非串 false", () => {
+    expect(isDevice("mobile")).toBe(true);
+    expect(isDevice("xr")).toBe(false);
+    expect(isOs("ios")).toBe(true);
+    expect(isOs("linux")).toBe(true);
+    expect(isBrowser("chrome")).toBe(true);
+    expect(isBrowser("ie")).toBe(false);
+    expect(isIpClassValue("vpn")).toBe(true);
+    expect(isIpClassValue("unclassified")).toBe(false);
+    expect(isDevice(1)).toBe(false);
+    expect(isOs(null)).toBe(false);
   });
 });
