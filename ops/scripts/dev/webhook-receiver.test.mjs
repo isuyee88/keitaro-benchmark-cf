@@ -40,7 +40,7 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wh-"));
   const out = join(dir, "events.jsonl");
   const child = spawn(process.execPath, [RECEIVER, "--port", String(PORT), "--out", out], {
-    env: { ...process.env, GITHUB_WEBHOOK_SECRET: SECRET },
+    env: { ...process.env, GITHUB_WEBHOOK_SECRET: SECRET, AGENT_INBOX_ROOT: dir },
     stdio: ["ignore", "pipe", "pipe"],
   });
 

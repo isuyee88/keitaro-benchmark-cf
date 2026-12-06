@@ -20,33 +20,68 @@
  *
  * 退出码：0 成功；1 失败；2 前置不满足（如阻塞门禁红）。
  */
-import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-const BLOCKING = ["quality", "unit", "ops", "qa", "cloudflare"];
-const NONBLOCKING = ["e2e", "perf", "codex"];
+import { appendEvent } from "./agent-inbox.mjs";
+import { REQUIRED_GATES, classifyChecks, requiredReady } from "./delivery-gates.mjs";
+import { buildGhEnv } from "./net-env.mjs";
 
-function run(cmd, args, cwd, { allowFail = false, quiet = false } = {}) {
+/** 跨平台同步等待：Windows 没有可靠的 `sleep`，用 Atomics.wait。 */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function run(cmd, args, cwd, { allowFail = false, quiet = false, env = process.env, retries = 0, timeout = 0 } = {}) {
   // 绝不用 shell:true —— Windows 下它把参数直接拼进命令行且不做转义，
   // 含空格的 -m/-title 会被拆成多个路径参数（dogfooding 实测：
   // `git commit -m "含 空格 的标题"` → "pathspec '空格' did not match any file(s)"）。
   // 需要 node 生态的 .cmd 时显式补后缀。
   const isWin = process.platform === "win32";
   const realCmd = isWin && (cmd === "npm" || cmd === "npx") ? `${cmd}.cmd` : cmd;
-  const r = spawnSync(realCmd, args, {
-    cwd,
-    encoding: "utf8",
-    shell: false,
-    stdio: quiet ? "pipe" : ["ignore", "pipe", "pipe"],
-  });
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  if (r.status !== 0 && !allowFail) {
-    console.error(`\n[FAIL] ${cmd} ${args.join(" ")}\n${out.slice(-3000)}`);
+  let last = { code: 1, out: "" };
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const r = spawnSync(realCmd, args, {
+      cwd,
+      encoding: "utf8",
+      shell: false,
+      env,
+      timeout: timeout > 0 ? timeout : undefined,
+      stdio: quiet ? "pipe" : ["ignore", "pipe", "pipe"],
+    });
+    last = { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+    if (last.code === 0 || attempt === retries) break;
+    sleepSync(500 * 2 ** attempt);
+  }
+  if (last.code !== 0 && !allowFail) {
+    console.error(`\n[FAIL] ${cmd} ${args.join(" ")}\n${last.out.slice(-3000)}`);
     process.exit(1);
   }
-  return { code: r.status ?? 1, out };
+  return last;
+}
+
+/** 所有 GitHub CLI 调用统一走代理 + 3 次退避；避免 TLS timeout 被误判成“命令失败”。 */
+function runGh(args, cwd = REPO, options = {}) {
+  return run("gh", args, cwd, {
+    ...options,
+    env: buildGhEnv(process.env),
+    retries: options.retries ?? 3,
+    timeout: options.timeout ?? 30_000,
+  });
+}
+
+/** 解析当前仓库的 tsc 入口：TS7 native / TS6 typescript6 / TS5 lib/tsc.js 三种布局。 */
+function resolveTsc(dir) {
+  const candidates = [
+    resolve(dir, "node_modules/@typescript/native/bin/tsc"),
+    resolve(dir, "node_modules/typescript/bin/tsc6"),
+    resolve(dir, "node_modules/typescript/lib/tsc.js"),
+  ];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) throw new Error("未找到 tsc 入口（@typescript/native / typescript6 / typescript）");
+  return found;
 }
 
 function arg(name, fallback = "") {
@@ -97,17 +132,38 @@ function setup() {
   }
 }
 
-/** 3) 基线检查：worktree 是否落后 origin（防「假删除」diff）。 */
+/** 3) 基线检查：worktree 是否落后 origin（防「假删除」diff）；--rebase 时在干净树自动 rebase。 */
 function baseline() {
   const dir = arg("dir", REPO);
-  gitNet("fetch", ["origin", "main"], dir);
+  const wantRebase = process.argv.includes("--rebase") || process.env.AUTOPILOT_REBASE === "1";
+  const fetched = gitNet("fetch", ["origin", "main"], dir);
+  if (fetched.code !== 0) {
+    console.error(`[FAIL] fetch origin/main 失败\n${fetched.out.slice(-800)}`);
+    process.exit(2);
+  }
   const behind = run("git", ["rev-list", "--count", "HEAD..origin/main"], dir, { allowFail: true });
   const n = Number(behind.out.trim() || "0");
-  if (n > 0) {
+  if (n === 0) {
+    console.log("[ok] 基线为最新 origin/main");
+    return;
+  }
+  if (!wantRebase) {
     console.log(`[warn] 落后 origin/main ${n} 个提交 —— diff 会出现无关文件「假删除」，请先 rebase`);
     process.exit(2);
   }
-  console.log("[ok] 基线为最新 origin/main");
+  const dirty = run("git", ["status", "--porcelain"], dir, { allowFail: true }).out.trim();
+  if (dirty) {
+    console.error(`[FAIL] 工作树不干净，拒绝自动 rebase：\n${dirty.slice(0, 1200)}`);
+    process.exit(2);
+  }
+  console.log(`[..] 落后 origin/main ${n} 个提交，自动 rebase...`);
+  const rebased = run("git", ["rebase", "origin/main"], dir, { allowFail: true });
+  if (rebased.code !== 0) {
+    const conflicts = run("git", ["diff", "--name-only", "--diff-filter=U"], dir, { allowFail: true }).out.trim();
+    console.error(`[FAIL] rebase 冲突，已停止（未自动解决）\n${conflicts || rebased.out.slice(-800)}`);
+    process.exit(2);
+  }
+  console.log("[ok] 已 rebase 到 origin/main");
 }
 
 /** 2) 全量校验（双 tsc + 全仓 eslint + prettier），杜绝「只跑单文件」漏检。 */
@@ -117,13 +173,10 @@ function verify() {
   //   - Windows 下 npx 是 .cmd，spawnSync 在 shell:false 时无法直接执行；
   //   - 而 shell:true 会把含空格的参数拆开（曾导致路径参数报错）。
   // 三者都是纯 JS 入口，跨 Windows / WSL / Linux 行为一致。
+  const tsc = resolveTsc(dir);
   const steps = [
-    ["tsc root", process.execPath, [resolve(dir, "node_modules/typescript/lib/tsc.js"), "--noEmit"]],
-    [
-      "tsc web",
-      process.execPath,
-      [resolve(dir, "node_modules/typescript/lib/tsc.js"), "-p", "tsconfig.web.json", "--noEmit"],
-    ],
+    ["tsc root", process.execPath, [tsc, "--noEmit"]],
+    ["tsc web", process.execPath, [tsc, "-p", "tsconfig.web.json", "--noEmit"]],
     ["eslint", process.execPath, [resolve(dir, "node_modules/eslint/bin/eslint.js"), "."]],
     ["prettier", process.execPath, [resolve(dir, "node_modules/prettier/bin/prettier.cjs"), "--check", "."]],
   ];
@@ -192,7 +245,7 @@ function pr() {
 
   const ghArgs = ["pr", "create", "--base", "main", "--head", branch, "--title", title];
   if (body) ghArgs.push("--body-file", body);
-  const r = run("gh", ghArgs, dir, { allowFail: true });
+  const r = runGh(ghArgs, dir, { allowFail: true });
   const url = (/(https:\/\/github\.com\/\S+\/pull\/\d+)/.exec(r.out) || [])[1];
   if (!url) {
     console.error("[FAIL] PR 创建失败\n" + r.out.slice(-800));
@@ -209,7 +262,7 @@ function ci() {
   const repo = "isuyee88/keitaro-benchmark-cf";
   const deadline = Date.now() + wait * 1000;
   for (;;) {
-    const r = run("gh", ["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
+    const r = runGh(["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
       allowFail: true,
       quiet: true,
     });
@@ -220,34 +273,31 @@ function ci() {
       console.error(`[FAIL] 无法解析 PR 状态\n${r.out.slice(-800)}`);
       process.exit(1);
     }
-    const checks = (j.statusCheckRollup || []).map((c) => ({
-      name: c.name || c.context || "",
-      concl: c.conclusion || c.state || "",
-    }));
-    const running = checks.filter((c) => !c.concl || c.concl === "IN_PROGRESS" || c.concl === "QUEUED");
-    const failed = checks.filter((c) => c.concl === "FAILURE");
-    const blockingFail = failed.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
-    const nonBlockingFail = failed.filter((c) => NONBLOCKING.some((b) => c.name.toLowerCase().includes(b)));
+    const state = classifyChecks(j.statusCheckRollup || []);
+    const running = state.rows.filter((c) => !c.conclusion || /IN_PROGRESS|QUEUED|PENDING|WAITING/.test(c.conclusion));
+    const ready = requiredReady(j.statusCheckRollup || []);
+    const missing = REQUIRED_GATES.filter((gate) => !state.rows.some((row) => row.gate === gate));
     console.log(
-      `[ci] ${j.state} mergeable=${j.mergeable} checks=${checks.length} running=${running.length} ` +
-        `blockingFail=${blockingFail.length} nonBlockingFail=${nonBlockingFail.length}`,
+      `[ci] ${j.state} mergeable=${j.mergeable} checks=${state.rows.length} running=${running.length} ` +
+        `requiredReady=${ready} blockingFail=${state.blockingFail.length} nonBlockingFail=${state.nonBlockingFail.length}` +
+        (missing.length ? ` missingRequired=${missing.join(",")}` : ""),
     );
-    if (blockingFail.length) {
-      console.error(`[FAIL] 阻塞门禁红：${blockingFail.map((c) => c.name).join(", ")}`);
+    if (state.blockingFail.length) {
+      console.error(`[FAIL] 阻塞门禁红：${state.blockingFail.map((c) => c.name).join(", ")}`);
       process.exit(2);
     }
-    if (!running.length) {
+    if (ready && !running.length) {
       console.log(
-        "[ok] 无阻塞门禁失败" +
-          (nonBlockingFail.length ? `（非阻塞：${nonBlockingFail.map((c) => c.name).join(", ")}）` : ""),
+        "[ok] 阻塞门禁全绿" +
+          (state.nonBlockingFail.length ? `（非阻塞：${state.nonBlockingFail.map((c) => c.name).join(", ")}）` : ""),
       );
       return;
     }
     if (Date.now() > deadline) {
-      console.log(`[i] 仍在运行（${running.map((c) => c.name).join(", ")}），未超阻塞判定`);
+      console.log(`[i] 仍在运行（${running.map((c) => c.name).join(", ") || "required 未全部出现"}），未超阻塞判定`);
       process.exit(2);
     }
-    spawnSync("sleep", ["10"], { shell: true });
+    sleepSync(10_000);
   }
 }
 
@@ -255,8 +305,7 @@ function ci() {
 function merge() {
   const prNum = arg("pr");
   if (!prNum) throw new Error("merge 需要 --pr");
-  const stateOut = run(
-    "gh",
+  const stateOut = runGh(
     [
       "pr",
       "view",
@@ -273,15 +322,11 @@ function merge() {
   );
   if (stateOut.code === 0 && stateOut.out.trim() === "BEHIND") {
     console.log(`[merge] PR #${prNum} behind main, updating branch before merge...`);
-    run("gh", ["pr", "update-branch", prNum, "--repo", "isuyee88/keitaro-benchmark-cf"], REPO, {
+    runGh(["pr", "update-branch", prNum, "--repo", "isuyee88/keitaro-benchmark-cf"], REPO, {
       allowFail: true,
     });
   }
-  run(
-    "gh",
-    ["pr", "merge", prNum, "--repo", "isuyee88/keitaro-benchmark-cf", "--merge", "--delete-branch=false"],
-    REPO,
-  );
+  runGh(["pr", "merge", prNum, "--repo", "isuyee88/keitaro-benchmark-cf", "--merge", "--delete-branch=false"], REPO);
   console.log(`[ok] PR #${prNum} merged`);
 }
 
@@ -301,7 +346,7 @@ function mergeWhenReady() {
   const repo = "isuyee88/keitaro-benchmark-cf";
   const deadline = Date.now() + wait * 1000;
   for (;;) {
-    const r = run("gh", ["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
+    const r = runGh(["pr", "view", prNum, "--repo", repo, "--json", "state,mergeable,statusCheckRollup"], REPO, {
       allowFail: true,
       quiet: true,
     });
@@ -312,50 +357,48 @@ function mergeWhenReady() {
       console.error(`[merge-when-ready] 无法解析 PR 状态\n${r.out.slice(-800)}`);
       process.exit(1);
     }
-    const checks = (j.statusCheckRollup || []).map((c) => ({
-      name: c.name || c.context || "",
-      concl: c.conclusion || c.state || "",
-    }));
-    const running = checks.filter((c) => !c.concl || /IN_PROGRESS|QUEUED|PENDING/.test(c.concl));
-    const failed = checks.filter((c) => c.concl === "FAILURE");
-    const blockingFail = failed.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
-    const nonBlockingFail = failed.filter((c) => NONBLOCKING.some((b) => c.name.toLowerCase().includes(b)));
-    const blockingRunning = running.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
-    // --early：阻塞门禁（lint/unit/cloudflare）全绿且无阻塞 running 即合并，不等慢速非阻塞 e2e 结束。
-    const earlyReady =
-      early &&
-      blockingFail.length === 0 &&
-      blockingRunning.length === 0 &&
-      ["lint", "unit", "cloudflare"].every((needle) =>
-        checks.some((c) => c.name.toLowerCase().includes(needle) && c.concl === "SUCCESS"),
-      );
+    const state = classifyChecks(j.statusCheckRollup || []);
+    const running = state.rows.filter((c) => !c.conclusion || /IN_PROGRESS|QUEUED|PENDING|WAITING/.test(c.conclusion));
+    const ready = requiredReady(j.statusCheckRollup || []);
+    const earlyReady = early && ready;
+    const missing = REQUIRED_GATES.filter((gate) => !state.rows.some((row) => row.gate === gate));
     console.log(
       `[merge-when-ready] #${prNum} state=${j.state} mergeable=${j.mergeable} running=${running.length} ` +
-        `blockingFail=${blockingFail.length} nonBlockingFail=${nonBlockingFail.length}` +
-        (early ? ` earlyReady=${earlyReady}` : ""),
+        `requiredReady=${ready} blockingFail=${state.blockingFail.length} nonBlockingFail=${state.nonBlockingFail.length}` +
+        (early ? ` earlyReady=${earlyReady}` : "") +
+        (missing.length ? ` missingRequired=${missing.join(",")}` : ""),
     );
-    if (blockingFail.length) {
-      console.error(`[merge-when-ready] 阻塞门禁红：${blockingFail.map((c) => c.name).join(", ")}`);
+    if (state.blockingFail.length) {
+      const message = `阻塞门禁红：${state.blockingFail.map((c) => c.name).join(", ")}`;
+      console.error(`[merge-when-ready] ${message}`);
+      notifyLocalWebhook({ stage: "merge-when-ready", pr: Number(prNum), ok: false, error: message });
       process.exit(2);
     }
-    if (earlyReady || !running.length) {
+    // --early：required 全绿即合并，不等非阻塞 e2e；默认要求所有 check 都结束。
+    if (earlyReady || (ready && !running.length)) {
       console.log(
         `[merge-when-ready] ok 阻塞门禁全绿` +
           (early && earlyReady ? "（--early 提前合并，不等非阻塞 e2e）" : "") +
-          (nonBlockingFail.length
-            ? `（非阻塞失败：${nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
+          (state.nonBlockingFail.length
+            ? `（非阻塞失败：${state.nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
             : ""),
       );
       merge();
+      notifyLocalWebhook({
+        stage: "merge-when-ready",
+        pr: Number(prNum),
+        ok: true,
+        summary: "required gates green, merged",
+      });
       return;
     }
     if (Date.now() > deadline) {
-      console.error(
-        `[merge-when-ready] 未在 ${wait}s 内等到阻塞门禁全绿（仍在跑: ${running.map((c) => c.name).join(", ")}）`,
-      );
+      const message = `未在 ${wait}s 内等到 required 门禁全绿（仍在跑: ${running.map((c) => c.name).join(", ") || "required 未全部出现"}）`;
+      console.error(`[merge-when-ready] ${message}`);
+      notifyLocalWebhook({ stage: "merge-when-ready", pr: Number(prNum), ok: false, error: message });
       process.exit(3);
     }
-    run("sleep", ["10"], REPO, { allowFail: true, quiet: true });
+    sleepSync(10_000);
   }
 }
 
@@ -373,6 +416,21 @@ function mergeWhenReady() {
  *        [--dir <path>] [--tests a.test.ts,b.test.ts] [--no-wait] [--auto-merge] [--merge] [--wait 900]
  */
 function notifyLocalWebhook(payload) {
+  // 先写耐久收件箱：receiver 不在时也不丢事件；HTTP 只是“唤醒”通道。
+  try {
+    appendEvent(
+      {
+        source: "local",
+        project: "track",
+        kind: payload.stage ?? "local",
+        ...payload,
+        at: new Date().toISOString(),
+      },
+      REPO,
+    );
+  } catch (error) {
+    console.warn(`[autopilot] inbox append 失败：${error instanceof Error ? error.message : String(error)}`);
+  }
   const url = process.env.LOCAL_WEBHOOK_URL || "http://127.0.0.1:8788/local";
   let secret = process.env.GITHUB_WEBHOOK_SECRET || "";
   if (!secret) {
@@ -442,6 +500,7 @@ function autopilot() {
     dir,
     branch,
     title,
+    sha: run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || null,
     steps: {},
     pr: null,
     ciBlockingFail: null,
@@ -453,7 +512,15 @@ function autopilot() {
     receipt.outcome = "failed-at:" + stepName;
     receipt.reason = msg;
     writeReceipt(receiptPath, receipt);
-    notifyLocalWebhook({ stage: stepName, branch, title, ok: false, error: msg.slice(-400) });
+    notifyLocalWebhook({
+      stage: stepName,
+      branch,
+      title,
+      pr: receipt.pr,
+      sha: receipt.sha,
+      ok: false,
+      error: msg.slice(-400),
+    });
     console.error(`[autopilot] ✗ ${stepName}: ${msg}`);
     console.error(`[autopilot] receipt -> ${receiptPath}`);
     process.exit(code);
@@ -467,6 +534,8 @@ function autopilot() {
       stage: outcome,
       branch,
       title,
+      pr: receipt.pr,
+      sha: receipt.sha,
       ok: true,
       summary: `PR #${receipt.pr} ${outcome}`,
       error: undefined,
@@ -475,10 +544,10 @@ function autopilot() {
     console.log(`[autopilot] receipt -> ${receiptPath}`);
   };
 
-  // 1) 基线：worktree 落后 origin 会产生「假删除」diff
-  const b = self(["baseline", "--dir", dir]);
+  // 1) 基线：worktree 落后 origin 会产生「假删除」diff；干净树自动 rebase。
+  const b = self(["baseline", "--dir", dir, "--rebase"]);
   receipt.steps.baseline = b.code === 0 ? "ok" : "fail";
-  if (b.code !== 0) fail("baseline", "落后 origin/main，请先 rebase", 2);
+  if (b.code !== 0) fail("baseline", "落后 origin/main 或 rebase 冲突，请先处理", 2);
 
   // 2) 可选本地单测/模块测试
   if (testsArg) {
@@ -503,8 +572,7 @@ function autopilot() {
   // 5) 零等待异步模式：启用 GitHub auto-merge 后立即返回，后续结果由 Webhook 通知
   if (noWait) {
     if (autoMerge || wantMerge) {
-      const am = run(
-        "gh",
+      const am = runGh(
         [
           "pr",
           "merge",
@@ -516,14 +584,28 @@ function autopilot() {
           "--delete-branch=false",
         ],
         REPO,
-        { allowFail: true, quiet: true },
+        { allowFail: true, quiet: true, retries: 1 },
       );
       receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
       if (am.code !== 0) {
-        console.log(
-          `[autopilot] ⚠ GitHub 拒绝 arm auto-merge（通常因非阻塞 e2e 红）。` +
-            `可在阻塞门禁全绿后后台运行：node ops/scripts/dev/module-deliver.mjs merge-when-ready --pr ${receipt.pr} --wait 1200`,
+        // GitHub 会因非阻塞 e2e 红拒绝 arm；不要让 PR 永远挂着。
+        // 后台起一个 merge-when-ready --early，它会在 required 全绿后合并并回推事件。
+        const child = spawn(
+          process.execPath,
+          [
+            resolve(REPO, "ops/scripts/dev/module-deliver.mjs"),
+            "merge-when-ready",
+            "--pr",
+            String(receipt.pr),
+            "--wait",
+            "1200",
+            "--early",
+          ],
+          { cwd: dir, detached: true, stdio: "ignore", env: process.env, windowsHide: true },
         );
+        child.unref();
+        receipt.steps.autoMergeFallback = "spawned";
+        console.log(`[autopilot] ⚠ auto-merge 被拒；已在后台启动 merge-when-ready --early（PR #${receipt.pr}）。`);
       }
     }
     ok("dispatched-async");

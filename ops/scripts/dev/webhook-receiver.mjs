@@ -25,6 +25,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 
+import { appendEvent, repoRoot } from "./agent-inbox.mjs";
+
 function arg(name, fallback = "") {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
@@ -33,6 +35,7 @@ function arg(name, fallback = "") {
 const PORT = Number(arg("port", "8788"));
 const OUT = resolve(arg("out", ".webhook-events.jsonl"));
 const SECRET = process.env.GITHUB_WEBHOOK_SECRET ?? "";
+const INBOX_ROOT = process.env.AGENT_INBOX_ROOT || repoRoot(process.cwd());
 const MAX_BODY = 1024 * 1024;
 /** 每 IP 每分钟允许的事件数（GitHub 单次推送量很小，20 足够）。 */
 const RATE_LIMIT = 20;
@@ -102,6 +105,10 @@ function summarize(event, delivery, payload) {
     sha: pr?.head?.sha ?? run?.head_sha ?? payload?.after ?? null,
     conclusion: run?.conclusion ?? null,
     workflow: run?.name ?? null,
+    runId: run?.id ?? null,
+    runNumber: run?.run_number ?? null,
+    headBranch: run?.head_branch ?? pr?.head?.ref ?? null,
+    attempt: run?.run_attempt ?? null,
     ...(isDeployCompleted
       ? {
           deployStatus: deployNotShipped ? "NOT_DEPLOYED" : "DEPLOYED",
@@ -164,7 +171,7 @@ const server = createServer((req, res) => {
       return;
     }
 
-    let payload = {};
+    let payload;
     try {
       payload = JSON.parse(rawBody.toString("utf8"));
     } catch {
@@ -176,10 +183,16 @@ const server = createServer((req, res) => {
           receivedAt: new Date().toISOString(),
           event: "local_check",
           source: "local",
+          kind: payload?.kind ?? payload?.stage ?? "unknown",
+          project: payload?.project ?? "track",
           stage: payload?.stage ?? "unknown",
+          title: payload?.title ?? null,
           branch: payload?.branch ?? null,
           pr: payload?.pr ?? null,
+          sha: payload?.sha ?? null,
           ok: Boolean(payload?.ok),
+          summary: payload?.summary ?? null,
+          durationMs: payload?.durationMs ?? null,
           error: payload?.error ?? null,
         }
       : summarize(
@@ -194,6 +207,20 @@ const server = createServer((req, res) => {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end("queue write failed");
       return;
+    }
+    // 耐久收件箱：Agent 用 `agent-inbox wait` 消费；与 JSONL 双写，兼容旧读法。
+    try {
+      appendEvent(
+        {
+          source: isLocal ? "local" : "github",
+          kind: record.kind ?? record.event ?? "event",
+          ...record,
+          at: record.receivedAt,
+        },
+        INBOX_ROOT,
+      );
+    } catch (e) {
+      console.error("[webhook] inbox 写入失败：" + (e instanceof Error ? e.message : String(e)));
     }
 
     console.log(
