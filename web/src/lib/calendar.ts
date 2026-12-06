@@ -52,10 +52,12 @@ export function formatCustomRange(sinceIso: string, untilIso: string): string {
   return `${isoToDateTimeLocal(sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(untilIso).replace("T", " ")} (UTC+8; end exclusive)`;
 }
 
-/** URL since/until 参数还原 custom 区间；格式非法或 until < since 返回 null（回退默认，对齐 #47 语义）。 */
+/** URL since/until 参数还原 custom 区间；格式非法或 until < since 返回 null（回退默认，对齐 #47 语义）。
+ *  #948：传 zone 时按该 IANA 时区的本地 00:00 取日界（DST 感知）；缺省 = 既有 UTC+8 legacy（字节不变）。 */
 export function customRangeFromDayKeys(
   since: string | null,
   until: string | null,
+  zone?: string,
 ): { sinceIso: string; untilIso: string } | null {
   if (!since || !until || !DAY_RE.test(since) || !DAY_RE.test(until)) return null;
   const isRealDay = (day: string) => {
@@ -64,11 +66,12 @@ export function customRangeFromDayKeys(
   };
   if (!isRealDay(since) || !isRealDay(until)) return null;
   if (until < since) return null;
-  const sinceMs = Date.parse(since) - TZ_OFFSET_MS; // 该日 00:00 UTC+8（DateRange applyPick 的 dayMs 同构）
-  const untilMs = Date.parse(until) - TZ_OFFSET_MS;
+  const sinceMs = zone ? dayKeyStartUtcTz(since, zone) : Date.parse(since) - TZ_OFFSET_MS; // 该日 00:00
+  const untilMs = zone ? dayKeyStartUtcTz(until, zone) : Date.parse(until) - TZ_OFFSET_MS;
+  if (!Number.isFinite(sinceMs || 0) || !Number.isFinite(untilMs || 0)) return null;
   return {
-    sinceIso: new Date(sinceMs).toISOString(),
-    untilIso: new Date(untilMs + 86400_000).toISOString(), // 左闭右开：until = end+1 天 00:00
+    sinceIso: new Date(sinceMs!).toISOString(),
+    untilIso: new Date(untilMs! + 86400_000).toISOString(), // 左闭右开：until = end+1 天 00:00
   };
 }
 
@@ -76,35 +79,63 @@ export function customRangeFromDayKeys(
 export function customRangeFromQueryValues(
   since: string | null,
   until: string | null,
+  zone?: string,
 ): { sinceIso: string; untilIso: string } | null {
   if (!since || !until) return null;
-  if (DAY_RE.test(since) && DAY_RE.test(until)) return customRangeFromDayKeys(since, until);
+  if (DAY_RE.test(since) && DAY_RE.test(until)) return customRangeFromDayKeys(since, until, zone);
   const sinceMs = Date.parse(since);
   const untilMs = Date.parse(until);
   if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs) || sinceMs >= untilMs) return null;
   return { sinceIso: new Date(sinceMs).toISOString(), untilIso: new Date(untilMs).toISOString() };
 }
 
-/** Preserve compact day keys for whole-day ranges; exact custom times remain ISO instants. */
-export function customRangeToQueryValues(r: { sinceIso: string; untilIso: string }): {
+/** 时区感知：某 UTC 时刻用该时区「该日正午」偏移归入的日键（与 isoToDayKeyTz 同口径）。 */
+function dayKeyAtTz(ms: number, zone: string): string {
+  return isoToDayKeyTz(new Date(ms).toISOString(), zone);
+}
+
+/** Preserve compact day keys for whole-day ranges; exact custom times remain ISO instants.
+ *  #948：传 zone 时“整天”按该时区本地 00:00 判定并编码（DST 感知）。 */
+export function customRangeToQueryValues(
+  r: { sinceIso: string; untilIso: string },
+  zone?: string,
+): {
   since: string;
   until: string;
 } {
   const sinceMs = Date.parse(r.sinceIso);
   const untilMs = Date.parse(r.untilIso);
-  if (
-    Number.isFinite(sinceMs) &&
-    Number.isFinite(untilMs) &&
-    (sinceMs + TZ_OFFSET_MS) % 86400_000 === 0 &&
-    (untilMs + TZ_OFFSET_MS) % 86400_000 === 0
-  ) {
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs)) {
+    return { since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() };
+  }
+  if (zone) {
+    const sinceKey = dayKeyAtTz(sinceMs, zone);
+    // 整天：since 恰为该时区本地 00:00，且 untilIso 是 end+1 天本地 00:00。
+    const wholeDay =
+      sinceKey !== "" && dayKeyStartUtcTz(sinceKey, zone) === sinceMs && dayKeyAtTz(untilMs, zone) !== "";
+    if (!wholeDay) {
+      return { since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() };
+    }
+    const untilEndIso = new Date(untilMs - 1).toISOString(); // 已是 end+1 天 00:00，end 日 = 前一瞬
+    return { since: sinceKey, until: dayKeyAtTz(Date.parse(untilEndIso), zone) || sinceKey };
+  }
+  if ((sinceMs + TZ_OFFSET_MS) % 86400_000 === 0 && (untilMs + TZ_OFFSET_MS) % 86400_000 === 0) {
     return customRangeToDayKeys(r);
   }
   return { since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() };
 }
 
-/** custom 区间编码为 URL 参数（DateRange 的 untilIso = end+1 天，编码时减回 end 日）。 */
-export function customRangeToDayKeys(r: { sinceIso: string; untilIso: string }): { since: string; until: string } {
+/** custom 区间编码为 URL 参数（DateRange 的 untilIso = end+1 天，编码时减回 end 日）。
+ *  #948：传 zone 时按该时区日键编码（DST 感知）。 */
+export function customRangeToDayKeys(
+  r: { sinceIso: string; untilIso: string },
+  zone?: string,
+): { since: string; until: string } {
+  if (zone) {
+    const sinceKey = dayKeyAtTz(Date.parse(r.sinceIso), zone);
+    const untilEndIso = new Date(Date.parse(r.untilIso) - 1).toISOString();
+    return { since: sinceKey, until: dayKeyAtTz(Date.parse(untilEndIso), zone) || sinceKey };
+  }
   return {
     since: new Date(Date.parse(r.sinceIso) + TZ_OFFSET_MS).toISOString().slice(0, 10),
     until: new Date(Date.parse(r.untilIso) + TZ_OFFSET_MS - 86400_000).toISOString().slice(0, 10),
@@ -173,7 +204,7 @@ export function dayKeyStartUtcTz(day: string, zone: string): number | null {
   if (!Number.isFinite(base)) return null;
   // 先用该日正午的主导偏移猜本地凌晨；切换日 00:00 可能在切换前一侧，故再用该时刻取一次偏移收敛。
   let off = tzOffsetMs(zone, base + 12 * 3600_000);
-  let start = base - off;
+  const start = base - off;
   off = tzOffsetMs(zone, start);
   return base - off;
 }
