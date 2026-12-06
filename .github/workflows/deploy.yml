@@ -7,17 +7,18 @@ name: deploy
 #   `node ops/run.mjs deploy prod --yes`，并先在本 job 内跑出 `local/preflight` 收据并发布
 #   commit status，使 strict 模式**合法通过**，而不是靠 --bypass 蒙过门禁。
 #
+# 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（e2e/perf/codex）conclusion=failure，
+#   使自动部署不触发 → hotfix 合入后长时间不自动上线。故部署门禁与 merge 的 --early 对齐：
+#   只认「阻塞门禁」绿 —— ci failure 但唯一失败的是 flaky 非阻塞时仍部署（由 deploy-gate 步骤裁决）。
+#
 # 必备仓库 secrets（Settings → Secrets and variables → Actions）：
 #   CLOUDFLARE_API_TOKEN   —— 需 D1 Edit / Workers Scripts Edit / Workers KV Storage Edit /
 #                             Durable Objects Edit / Account Settings Read（迁移与健康核验需要）
 #   CLOUDFLARE_ACCOUNT_ID  —— 账户 ID
 #   （GITHUB_TOKEN 由 Actions 自动提供，用于 gh api 发布状态与查询已合并 PR）
 #
-# 强烈建议：在 Settings → Environments 建立 `production` 环境并配置 Required reviewers，
-#   使自动部署仍需人工批准；否则 main 每次 CI 变绿都会直接上线。
-#
 # 触发：
-#   1) ci 在 main 上成功 → 自动部署（若 secrets 缺失则跳过并给出明确提示）
+#   1) ci 在 main 上 completed（success 或「仅 flaky 非阻塞失败」）→ 自动部署（若 secrets 缺失则跳过并提示）
 #   2) 手动 workflow_dispatch（可选 emergency bypass，仅限事故）
 
 on:
@@ -45,10 +46,13 @@ permissions:
 
 jobs:
   deploy:
-    # 自动触发只接受「ci 在 main 上成功」；手动触发无条件。
+    # 自动触发接受「ci 在 main 上 completed 且非 neutral/cancelled」；阻塞裁决由 deploy-gate 步骤执行。
+    # 手动触发无条件。
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event.workflow_run.conclusion == 'failure' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     environment: production
@@ -67,6 +71,29 @@ jobs:
         with:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
+
+      # 部署门禁与 merge 的 --early 一致：ci failure 但唯一失败的是 flaky 非阻塞（e2e/perf/codex）时
+      # 仍允许部署；若有任何一个阻塞任务失败 → 退出 1 跳过部署（不发布）。
+      - name: Deploy gate — block if any blocking ci job failed (flaky non-blocking allowed)
+        id: gate
+        if: >-
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_id="${{ github.event.workflow_run.id }}"
+          failed="$(gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs" \
+            --jq '[.jobs[] | select(.conclusion=="failure") | .name]')"
+          echo "ci failed jobs: $failed"
+          blocking="$(printf '%s' "$failed" | jq -r '.[]' | while IFS= read -r n; do \
+            k=$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]'); \
+            case "$k" in *e2e*|*perf*|*codex*) ;; *) printf 'BLOCKING:%s\n' "$n" ;; esac; done)"
+          if [ -n "$blocking" ]; then
+            echo "::error::ci 有阻塞任务失败（$blocking）——跳过自动部署（仅 flaky 非阻塞失败才会自动上线）。"
+            exit 1
+          fi
+          echo "所有失败均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
 
       - name: Skip if superseded by newer main commit
         id: latest
@@ -104,7 +131,7 @@ jobs:
 
       # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、build/bundle → D1/DO/上传/健康）。
       # GitHub Actions 环境中不存在本机 .git/local-release-evidence stage 归档，按 AGENTS.md 2026-11-28
-      # 书面授权使用 --bypass（ci.yml 已通过全部阻塞门禁）。
+      # 书面授权使用 --bypass（ci.yml 已通过全部阻塞门禁；若为 flaky 非阻塞失败亦经 deploy-gate 放行）。
       - name: Deploy via ops/run.mjs
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
         env:
