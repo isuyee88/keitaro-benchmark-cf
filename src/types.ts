@@ -60,6 +60,11 @@ export interface Env {
   CLICK_CONFIG_CACHE_TTL?: string;
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */
   CLICK_CAP_CACHE?: string;
+  /**
+   * #974 S1 D1 用量归因开关（secret）：未设置 → 归因完全关闭；
+   * 设置后仅当请求头 `x-d1-usage` 与本值完全相同才包装 DB 绑定并回 `x-d1-usage` 响应头。
+   */
+  D1_USAGE_TOKEN?: string;
   /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
   BOT_ENFORCEMENT?: string;
   /** #445：配置缓存失效策略。默认 targeted（只清受影响 Campaign）；设为 global 回退全局版本 bump。 */

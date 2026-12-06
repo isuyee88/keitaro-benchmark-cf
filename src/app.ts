@@ -44,6 +44,7 @@ import { flowFavourites } from "./routes/flow-favourites";
 import { cost } from "./routes/cost";
 import { ipDbs } from "./routes/ip-dbs";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
+import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
 // M1 只挂 /api/health；M2 挂 点击(/c/) + 回传(/api/postback)；M3.3 挂报表(/api/report)；M3.4 挂归因(/api/attribution)。
@@ -151,6 +152,24 @@ app.use("*", createHostPolicyMiddleware());
 app.use("/api/*", async (c, next) => {
   await next();
   noStoreIfAbsent(c);
+});
+// #974 S1：D1 用量归因（**默认关闭**）。仅当请求带 `x-d1-usage` 且与 `D1_USAGE_TOKEN` 完全相同时，
+// 才把本次请求的 DB 绑定换成计量包装，并在响应回 `x-d1-usage` + `Server-Timing: db;desc="q=.. r=.. w=.."`。
+// 未配置 token / 未带头 / 值不等 → 不包装，行为与今天完全一致（零开销）。
+// 注意：`first()` 不返回 meta，`rowsRead` 是下限；报表/列表等 `all()`/`batch()` 才是读放大大头。
+app.use("/api/*", async (c, next) => {
+  const token = (c.env as { D1_USAGE_TOKEN?: string }).D1_USAGE_TOKEN;
+  const provided = c.req.header("x-d1-usage");
+  if (!token || !provided || provided !== token || !c.env.DB) {
+    await next();
+    return;
+  }
+  const usage = createDbUsage();
+  c.env = { ...c.env, DB: wrapDbWithUsage(c.env.DB, usage) };
+  await next();
+  const summary = formatDbUsage(usage);
+  c.res.headers.set("x-d1-usage", summary);
+  c.res.headers.append("Server-Timing", `db;desc="${summary}"`);
 });
 app.use("/c/*", async (c, next) => {
   await next();
