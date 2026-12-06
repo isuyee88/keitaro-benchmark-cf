@@ -1,0 +1,48 @@
+// feishu-alarm.ts —— #954/#953：把 AlarmFire 列表格式化为一封飞书「互动卡片」JSON（纯函数，可测、可复用）。
+// 告警评估见 src/lib/alarm-rules.ts（#1004），规则持久化见 alarm-rules-store.ts（#1005）。
+// 由后续 cron 切片调用本 builder 生成卡片，再 POST 到飞书自定义机器人 webhook。
+import type { AlarmFire } from "./alarm-rules";
+
+export interface FeishuAlarmCard {
+  msg_type: "interactive";
+  card: {
+    config: { wide_screen_mode: boolean };
+    header: { title: { tag: "plain_text"; content: string }; template: "red" | "orange" };
+    elements: Array<{ tag: "div"; text: { tag: "lark_md"; content: string } }>;
+  };
+}
+
+/** 单条告警 → markdown 行。 */
+function fireLine(fire: AlarmFire): string {
+  const metric = {
+    roi: "ROI",
+    conversionDrop: "转化骤降",
+    capHit: "容量触顶",
+  }[fire.metric];
+  return `**${metric}** · ${fire.message}`;
+}
+
+/**
+ * 构建飞书互动卡片。fired 为空时返回 null（无告警不推送）。
+ * 卡片 header 含时间戳（Asia/Shanghai），element 每条告警一行 lark_md。
+ */
+export function buildFeishuAlarmCard(fires: AlarmFire[], nowMs = Date.now()): FeishuAlarmCard | null {
+  if (fires.length === 0) return null;
+  const st = new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+  return {
+    msg_type: "interactive",
+    card: {
+      config: { wide_screen_mode: true },
+      header: {
+        title: { tag: "plain_text", content: `追踪指标告警 ${fires.length} 条（${st} 北京时间）` },
+        template: fires.some((f) => f.metric === "capHit") ? "red" : "orange",
+      },
+      elements: fires.map((fire) => ({ tag: "div", text: { tag: "lark_md", content: fireLine(fire) } })),
+    },
+  };
+}
+
+/** 飞书「发送文本消息」接口的 URL（自定义机器人，POST JSON 到 webhook）。 */
+export function feishuSendUrl(webhook: string): string {
+  return webhook;
+}
