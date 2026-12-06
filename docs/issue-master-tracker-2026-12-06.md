@@ -3,7 +3,7 @@
 <!-- generated:issue-tracker-sync -->
 
 > 本文件由 `node ops/scripts/dev/issue-tracker-sync.mjs` 生成，**请勿手工编辑**；要改分类就改 issue 标签或脚本规则。
-> 仓库：`isuyee88/keitaro-benchmark-cf`；生成时间：2026-12-06T16:29:03.233Z；开放 issue：**45**。
+> 仓库：`isuyee88/keitaro-benchmark-cf`；生成时间：2026-12-06T22:52:22.505Z；开放 issue：**45**。
 
 ## 阅读约定
 
