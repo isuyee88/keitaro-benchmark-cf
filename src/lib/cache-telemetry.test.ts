@@ -21,6 +21,7 @@ describe("cache-telemetry", () => {
     expect(snapshot.overallHitRate).toBeNull();
     expect(snapshot.targetHitRate).toBe(0.95);
     expect(TARGET_CACHE_HIT_RATE).toBe(0.95);
+    expect(snapshot.recentHours).toEqual([]);
 
     for (const layer of CACHE_LAYERS) {
       expect(snapshot.layers[layer]).toEqual({
@@ -160,5 +161,24 @@ describe("cache-telemetry", () => {
         sources: {},
       });
     }
+  });
+
+  it("tracks a per-hour (UTC) hit/miss curve in recentHours", () => {
+    recordCacheOutcome("offer-capacity", "hit", "memo");
+    recordCacheOutcome("offer-capacity", "hit", "memo");
+    recordCacheOutcome("offer-capacity", "miss", "d1");
+
+    const snap = getCacheTelemetrySnapshot();
+    expect(snap.recentHours.length).toBeGreaterThan(0);
+    const latest = snap.recentHours[snap.recentHours.length - 1];
+    expect(latest.hits).toBe(2);
+    expect(latest.misses).toBe(1);
+    expect(latest.hitRate).toBeCloseTo(2 / 3);
+    expect(latest.hour).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/);
+
+    // bypass 不计入 hitRate 分母，也不产生小时桶
+    resetCacheTelemetry();
+    recordCacheOutcome("report", "bypass", "d1");
+    expect(getCacheTelemetrySnapshot().recentHours).toEqual([]);
   });
 });
