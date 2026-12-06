@@ -5,9 +5,9 @@ import { Icon } from "../../components/icons";
 import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
 import { utcOffsetLabel } from "../../lib/display-timezone";
 import TimezoneSelect from "../../components/TimezoneSelect";
+import { CURRENCY_CODES as CURRENCIES } from "../../../../shared/option-registry";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
-const CURRENCIES = ["USD", "EUR", "GBP", "CNY", "JPY", "AUD", "CAD", "BRL", "INR"];
 const FALLBACK_ZONES = [
   "Asia/Shanghai",
   "Asia/Seoul",
