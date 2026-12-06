@@ -38,6 +38,17 @@ describe("cache-telemetry-ae", () => {
     ).not.toThrow();
   });
 
+  it("writeDataPoint 抛错时静默吞掉，绝不向热路径抛出（防 503）", () => {
+    const throwing = {
+      writeDataPoint: () => {
+        throw new Error("dataset not provisioned");
+      },
+    };
+    expect(() =>
+      writeCacheOutcomePoint(throwing as any, { layer: "offer-capacity", outcome: "hit", cohort: "memo", at: 0 }),
+    ).not.toThrow();
+  });
+
   it("cacheOutcomeBrief 供日志快速阅读", () => {
     expect(cacheOutcomeBrief({ layer: "offer-capacity", outcome: "hit", cohort: "memo", at: 0 })).toBe(
       "offer-capacity:hit:memo",
