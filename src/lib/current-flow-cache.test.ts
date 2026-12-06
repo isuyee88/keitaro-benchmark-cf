@@ -2,8 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowDeliveryVersion } from "./runtime-delivery-versions";
 
-const mockCfg = vi.fn<() => Promise<string | null>>();
-const mockEpoch = vi.fn<() => Promise<{ status: "ok" | "unavailable"; token?: string }>>();
+const mockCfg = vi.fn<(env: unknown) => Promise<string | null>>();
+const mockEpoch =
+  vi.fn<(env: unknown, campaignId: string) => Promise<{ status: "ok" | "unavailable"; token?: string }>>();
 vi.mock("./live-config-cache", () => ({
   readLiveConfigVersion: (env: unknown) => mockCfg(env),
   readCampaignEpoch: (env: unknown, campaignId: string) => mockEpoch(env, campaignId),
@@ -23,8 +24,8 @@ function makeDb(result: () => Row) {
   return { prepare };
 }
 function makeKv() {
-  const get = vi.fn(async () => null);
-  const put = vi.fn(async () => undefined);
+  const get = vi.fn<(_key: string) => Promise<string | null>>(async () => null);
+  const put = vi.fn<(_key: string, _value: string) => Promise<void>>(async () => undefined);
   return { get, put };
 }
 function version(over: Record<string, unknown> = {}) {
