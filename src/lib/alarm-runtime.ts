@@ -14,8 +14,8 @@ export interface AlarmRuntimeDeps {
   kv: KvLike | undefined | null;
   /** 读取待评估的启用规则（来自 alarm-rules-store）。 */
   listRules(): Promise<AlarmRule[]>;
-  /** 飞书 webhook URL（空则不发送）。 */
-  feishuWebhook: string;
+  /** 飞书 webhook URL（空/null 则不发送，仅用于通知中心 admin_logs 落痕）。 */
+  feishuWebhook: string | null | undefined;
   /** 近窗口点击成本（AE）；不可用返回 null。 */
   cost(): Promise<number | null>;
   /** 供测试注入 fetch。 */
@@ -41,7 +41,7 @@ export function createAlarmRuntime(deps: AlarmRuntimeDeps): AlarmRuntime {
     readCooldown: cooldown.read,
     saveCooldown: cooldown.save,
     async send(card) {
-      await sendFeishuAlarmCard(deps.feishuWebhook, card, deps.fetchImpl);
+      if (deps.feishuWebhook) await sendFeishuAlarmCard(deps.feishuWebhook, card, deps.fetchImpl);
     },
   };
 }
