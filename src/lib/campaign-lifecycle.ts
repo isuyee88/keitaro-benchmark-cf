@@ -162,8 +162,14 @@ export async function prepareCampaignActivation(
       !(await queryOne(db, `SELECT id FROM ${table} WHERE id=? AND ${state}='active' AND archived_at IS NULL`, [
         ref.id,
       ]))
-    )
-      return { error: `${ref.type} ${ref.id} target is missing, inactive or archived` };
+    ) {
+      // 报错点名引用来源：campaign 默认 Offer（fallback）vs flow 的 offer，避免用户猜「哪一环」。
+      const origin =
+        ref.type === "offer" && String(ref.id) === String(fallback)
+          ? `Campaign default Offer ${ref.id}`
+          : `${ref.type} ${ref.id}`;
+      return { error: `${origin} target is missing, inactive or archived` };
+    }
   }
   const dependencyGuard = `NOT EXISTS (SELECT 1 FROM json_each(?) ref WHERE
     (json_extract(ref.value,'$.type')='offer' AND NOT EXISTS (SELECT 1 FROM offers WHERE id=json_extract(ref.value,'$.id') AND status='active' AND archived_at IS NULL)) OR
