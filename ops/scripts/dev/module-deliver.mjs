@@ -290,11 +290,13 @@ function merge() {
  * GitHub 在「非 required 检查 red」时也会拒绝 arm auto-merge（enablePullRequestAutoMerge unstable）。
  * 本命令轮询直到 4 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且不再运行，然后直接合并；
  * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（与仓库「e2e 非阻塞」契约一致）。
- * 用法：module-deliver.mjs merge-when-ready --pr <n> [--wait <秒，默认 1200>]
+ * 用法：module-deliver.mjs merge-when-ready --pr <n> [--wait <秒，默认 1200>] [--early]
+ *   --early：lint/unit/cloudflare 阻塞门禁全绿且无阻塞 running 即合并，不等慢速非阻塞 e2e 结束（治 flaky e2e 卡合并）。
  */
 function mergeWhenReady() {
   const prNum = arg("pr");
   const wait = Number(arg("wait", "1200"));
+  const early = process.argv.includes("--early");
   if (!prNum) throw new Error("merge-when-ready 需要 --pr");
   const repo = "isuyee88/keitaro-benchmark-cf";
   const deadline = Date.now() + wait * 1000;
@@ -318,17 +320,28 @@ function mergeWhenReady() {
     const failed = checks.filter((c) => c.concl === "FAILURE");
     const blockingFail = failed.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
     const nonBlockingFail = failed.filter((c) => NONBLOCKING.some((b) => c.name.toLowerCase().includes(b)));
+    const blockingRunning = running.filter((c) => BLOCKING.some((b) => c.name.toLowerCase().includes(b)));
+    // --early：阻塞门禁（lint/unit/cloudflare）全绿且无阻塞 running 即合并，不等慢速非阻塞 e2e 结束。
+    const earlyReady =
+      early &&
+      blockingFail.length === 0 &&
+      blockingRunning.length === 0 &&
+      ["lint", "unit", "cloudflare"].every((needle) =>
+        checks.some((c) => c.name.toLowerCase().includes(needle) && c.concl === "SUCCESS"),
+      );
     console.log(
       `[merge-when-ready] #${prNum} state=${j.state} mergeable=${j.mergeable} running=${running.length} ` +
-        `blockingFail=${blockingFail.length} nonBlockingFail=${nonBlockingFail.length}`,
+        `blockingFail=${blockingFail.length} nonBlockingFail=${nonBlockingFail.length}` +
+        (early ? ` earlyReady=${earlyReady}` : ""),
     );
     if (blockingFail.length) {
       console.error(`[merge-when-ready] 阻塞门禁红：${blockingFail.map((c) => c.name).join(", ")}`);
       process.exit(2);
     }
-    if (!running.length) {
+    if (earlyReady || !running.length) {
       console.log(
         `[merge-when-ready] ok 阻塞门禁全绿` +
+          (early && earlyReady ? "（--early 提前合并，不等非阻塞 e2e）" : "") +
           (nonBlockingFail.length
             ? `（非阻塞失败：${nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
             : ""),
