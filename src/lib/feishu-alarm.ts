@@ -46,3 +46,32 @@ export function buildFeishuAlarmCard(fires: AlarmFire[], nowMs = Date.now()): Fe
 export function feishuSendUrl(webhook: string): string {
   return webhook;
 }
+
+/**
+ * 把卡片 POST 到飞书自定义机器人 webhook（POST JSON）。成功（2xx）返回 true。
+ * 空 webhook / 超时 / 网络失败统一吞掉返回 false（告警推送不应抛错）。
+ * `fetchImpl` 可注入以便单测。
+ */
+export async function sendFeishuAlarmCard(
+  webhook: string,
+  card: FeishuAlarmCard,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<boolean> {
+  if (!webhook) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(webhook, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(card),
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
