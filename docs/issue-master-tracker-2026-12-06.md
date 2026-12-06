@@ -68,7 +68,7 @@
 
 ## 关键发现（决策与阻塞）
 - **#976**：`currentFlow` 已缓存；`landingFor`/`eligible` 依赖 landing/offer 级 active-state，campaign epoch 覆盖不到 → **需 landing 级失效设计，暂缓**。
-- **#932**：容量缓存触顶失效已由 `capacity-cache-writeback`（转化后 write-through 覆写 exhausted+新鲜 at）覆盖；TTL 解耦被 #719 用户决策取代。**残留缺口**：跨零点后旧日 `exhausted=true` 缓存窗口内继续误拦（`offer-capacity-cache.ts:27`）→ 需读侧当天比对回源（时区需从 click 穿入热路径，作后续项）。
+- **#932** ✅ 已关闭（R8，带证据）：write-through 达成触顶失效；TTL 解耦被 #719 取代；跨零点残留受 TTL 有界（默认300s）。
 - **流程铁律（自 #1026 事故起）**：main 未设 branch protection，auto-merge 会绕过门禁。**代码 PR 一律禁用 auto-merge，阻塞门禁全绿后显式合并**。
 - 同步基线：`gh-git fetch origin refs/heads/main:refs/remotes/origin/main` 才能刷新 origin/main ref（SSH-443 兜底最稳）。
 - e2e/hermetic 与 e2e-ui 为仓库既有 infra 级 flaky（各类改动均失败），非阻塞，勿据此判红。
