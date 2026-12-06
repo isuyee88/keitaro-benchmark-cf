@@ -80,3 +80,19 @@ export function requiredReady(checks) {
   const state = classifyChecks(checks);
   return state.requiredSuccess && state.blockingRunning.length === 0 && state.blockingFail.length === 0;
 }
+
+/**
+ * auto-merge 策略。
+ *
+ * 2026-12-06 实测：仓库 main **没有分支保护**（`GET /branches/main/protection` → 404），
+ * 此时 GitHub auto-merge 会在 CI 还没跑完时就合并 —— PR #1040 在 `detect changes` 红、
+ * 全部阻塞门禁 SKIPPED 的情况下仍被合并。
+ *
+ * 因此：未受保护时**不允许** arm auto-merge，改由 `merge-when-ready --early` 等 required 全绿后再合。
+ * @param {{protected: boolean, autoMergeRequested: boolean}} input
+ * @returns {"arm-auto-merge" | "wait-required-gates"}
+ */
+export function autoMergeStrategy({ protected: isProtected, autoMergeRequested }) {
+  if (!autoMergeRequested) return "wait-required-gates";
+  return isProtected ? "arm-auto-merge" : "wait-required-gates";
+}

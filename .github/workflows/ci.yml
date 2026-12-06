@@ -39,8 +39,16 @@ jobs:
             exit 0
           fi
           BASE_REF="${{ github.base_ref }}"
-          git fetch origin "$BASE_REF" --depth=1
-          CHANGED=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          # 2026-12-06 事故：`git fetch origin "$BASE_REF" --depth=1` 会把 origin/main 截成浅引用，
+          # main 前进后 `origin/main...HEAD` 报 `fatal: no merge base` → detect changes 红 →
+          # 所有 needs:changes 的阻塞门禁 SKIPPED。checkout 已是 fetch-depth: 0，这里不再做浅拉取。
+          git fetch --no-tags origin "$BASE_REF" || echo "::warning::fetch origin/$BASE_REF 失败，沿用 checkout 自带引用"
+          if ! CHANGED=$(git diff --name-only "origin/$BASE_REF...HEAD" 2>&1); then
+            # 判定不出变更范围时必须跑全量，绝不能因此让门禁被跳过。
+            echo "::warning::无法计算变更范围（$CHANGED）——按全量矩阵处理"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "Changed files:"
           echo "$CHANGED"
           if [ -z "$CHANGED" ]; then
