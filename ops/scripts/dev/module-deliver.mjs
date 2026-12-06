@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 import { appendEvent } from "./agent-inbox.mjs";
-import { REQUIRED_GATES, classifyChecks, requiredReady } from "./delivery-gates.mjs";
+import { REQUIRED_GATES, autoMergeStrategy, classifyChecks, requiredReady } from "./delivery-gates.mjs";
 import { buildGhEnv } from "./net-env.mjs";
 
 /** 跨平台同步等待：Windows 没有可靠的 `sleep`，用 Atomics.wait。 */
@@ -451,6 +451,23 @@ function notifyLocalWebhook(payload) {
   );
 }
 
+/**
+ * main 是否受分支保护。
+ *
+ * 2026-12-06 实测：未受保护时 GitHub auto-merge 会在 CI 还没跑完就合并
+ * （PR #1040 在 detect changes 红、阻塞门禁全部 SKIPPED 时仍被合并）。
+ */
+function branchProtected() {
+  const r = runGh(
+    ["api", "repos/isuyee88/keitaro-benchmark-cf/branches/main/protection", "--jq", ".required_status_checks"],
+    REPO,
+    { allowFail: true, quiet: true, retries: 1 },
+  );
+  if (r.code !== 0) return false;
+  const text = r.out.trim();
+  return text.length > 0 && text !== "null";
+}
+
 function runLocalTests(dir, rawTests) {
   const files = rawTests
     .split(",")
@@ -569,44 +586,54 @@ function autopilot() {
   receipt.pr = Number(m[1]);
   console.log(`[autopilot] PR #${receipt.pr}`);
 
-  // 5) 零等待异步模式：启用 GitHub auto-merge 后立即返回，后续结果由 Webhook 通知
+  // 5) 零等待异步模式：能安全 arm auto-merge 就 arm，否则后台等 required 全绿再合并
   if (noWait) {
     if (autoMerge || wantMerge) {
-      const am = runGh(
-        [
-          "pr",
-          "merge",
-          String(receipt.pr),
-          "--repo",
-          "isuyee88/keitaro-benchmark-cf",
-          "--auto",
-          "--merge",
-          "--delete-branch=false",
-        ],
-        REPO,
-        { allowFail: true, quiet: true, retries: 1 },
-      );
-      receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
-      if (am.code !== 0) {
-        // GitHub 会因非阻塞 e2e 红拒绝 arm；不要让 PR 永远挂着。
-        // 后台起一个 merge-when-ready --early，它会在 required 全绿后合并并回推事件。
-        const child = spawn(
-          process.execPath,
+      const strategy = autoMergeStrategy({ protected: branchProtected(), autoMergeRequested: true });
+      if (strategy === "arm-auto-merge") {
+        const am = runGh(
           [
-            resolve(REPO, "ops/scripts/dev/module-deliver.mjs"),
-            "merge-when-ready",
-            "--pr",
+            "pr",
+            "merge",
             String(receipt.pr),
-            "--wait",
-            "1200",
-            "--early",
+            "--repo",
+            "isuyee88/keitaro-benchmark-cf",
+            "--auto",
+            "--merge",
+            "--delete-branch=false",
           ],
-          { cwd: dir, detached: true, stdio: "ignore", env: process.env, windowsHide: true },
+          REPO,
+          { allowFail: true, quiet: true, retries: 1 },
         );
-        child.unref();
-        receipt.steps.autoMergeFallback = "spawned";
-        console.log(`[autopilot] ⚠ auto-merge 被拒；已在后台启动 merge-when-ready --early（PR #${receipt.pr}）。`);
+        receipt.steps.autoMerge = am.code === 0 ? "enabled" : "skipped";
+        if (am.code === 0) {
+          ok("dispatched-async");
+          console.log(`[autopilot] (CI/Deploy 将经 Webhook 推送)`);
+          return;
+        }
+        console.log(`[autopilot] ⚠ auto-merge 被 GitHub 拒绝，改用 merge-when-ready --early。`);
+      } else {
+        receipt.steps.autoMerge = "skipped-unprotected";
+        console.log(
+          `[autopilot] ⚠ main 无分支保护：不 arm auto-merge（否则会在 CI 完成前合并），改用 merge-when-ready --early。`,
+        );
       }
+      // 后台等 required 全绿再合并，并把结果回推到 agent-inbox。
+      const child = spawn(
+        process.execPath,
+        [
+          resolve(REPO, "ops/scripts/dev/module-deliver.mjs"),
+          "merge-when-ready",
+          "--pr",
+          String(receipt.pr),
+          "--wait",
+          "1200",
+          "--early",
+        ],
+        { cwd: dir, detached: true, stdio: "ignore", env: process.env, windowsHide: true },
+      );
+      child.unref();
+      receipt.steps.autoMergeFallback = "spawned";
     }
     ok("dispatched-async");
     console.log(`[autopilot] (CI/Deploy 将经 Webhook 推送)`);

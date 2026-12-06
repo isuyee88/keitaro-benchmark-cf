@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyChecks, gateFor, requiredReady } from "./delivery-gates.mjs";
+import { autoMergeStrategy, classifyChecks, gateFor, requiredReady } from "./delivery-gates.mjs";
 
 const check = (name, conclusion) => ({ name, conclusion });
 
@@ -60,4 +60,11 @@ test("requiredReady：缺 ops/qa 或仍在跑都不算 ready", () => {
   assert.equal(requiredReady(base.filter((row) => !row.name.startsWith("ops"))), false);
   assert.equal(requiredReady([...base, check("unit (vitest)", "IN_PROGRESS")]), false);
   assert.equal(requiredReady([...base, check("quality", "FAILURE")]), false);
+});
+
+test("autoMergeStrategy：未受保护的 main 不允许 arm auto-merge", () => {
+  assert.equal(autoMergeStrategy({ protected: true, autoMergeRequested: true }), "arm-auto-merge");
+  assert.equal(autoMergeStrategy({ protected: false, autoMergeRequested: true }), "wait-required-gates");
+  assert.equal(autoMergeStrategy({ protected: true, autoMergeRequested: false }), "wait-required-gates");
+  assert.equal(autoMergeStrategy({ protected: false, autoMergeRequested: false }), "wait-required-gates");
 });
