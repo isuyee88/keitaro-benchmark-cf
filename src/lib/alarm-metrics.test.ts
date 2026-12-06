@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import type { DbLike } from "../infra/db";
-import { loadConversionDropMetric, loadRoiMetric } from "./alarm-metrics";
+import { loadClickCost, loadConversionDropMetric, loadRoiMetric } from "./alarm-metrics";
+import { CLICK_AE_DATASETS } from "./ae-dataset";
+const DATASET = CLICK_AE_DATASETS.production;
+
+/** 最小 AnalyticsSQLBinding mock（queryReport 只调 ai.query → { data }）。 */
+function mockAi(rows: Array<{ cost?: number | string }>, captureSql?: (sql: string, params: unknown) => void) {
+  return {
+    query: async ({ query, params }: { query: string; params: unknown }) => {
+      captureSql?.(query, params);
+      return { data: rows };
+    },
+  } as unknown as AnalyticsSQLBinding;
+}
 
 const NOW = Date.parse("2026-12-06T08:00:00.000Z"); // current window [12-05T08, 12-06T08)
 const WINDOW = 24 * 3_600_000;
@@ -68,5 +80,28 @@ describe("loadRoiMetric（#953 ROI 指标）", () => {
     await seedRevenue(db, 100, "approved");
     await seedRevenue(db, 999, "rejected");
     expect(await loadRoiMetric(db, 100, NOW, WINDOW)).toEqual({ roi: 0 }); // revenue=100, cost=100
+  });
+});
+
+describe("loadClickCost（#953 AE 点击成本，复用 summaryClicksQuery）", () => {
+  it("AE 返回 cost → 数值；SQL 用 SUM(double2) + since/until", async () => {
+    let sql = "";
+    let params: unknown;
+    const ai = mockAi([{ cost: 120.5 }], (s, p) => {
+      sql = s;
+      params = p;
+    });
+    expect(await loadClickCost(ai, DATASET, "2026-12-05T08:00:00.000Z", "2026-12-06T08:00:00.000Z")).toBe(120.5);
+    expect(sql).toContain("SUM(double2)          AS cost");
+    expect((params as Record<string, string>).since).toBe("2026-12-05T08:00:00.000Z");
+    expect((params as Record<string, string>).until).toBe("2026-12-06T08:00:00.000Z");
+  });
+
+  it("AE 无数据 → null", async () => {
+    expect(await loadClickCost(mockAi([]), DATASET, "2026-12-05T08:00:00.000Z", "2026-12-06T08:00:00.000Z")).toBeNull();
+  });
+
+  it("非法 cost → null", async () => {
+    expect(await loadClickCost(mockAi([{ cost: "NaN" }]), DATASET, "a", "b")).toBeNull();
   });
 });

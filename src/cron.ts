@@ -18,6 +18,8 @@ import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { createAlarmRuntime } from "./lib/alarm-runtime";
 import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
+import { loadClickCost } from "./lib/alarm-metrics";
+import { clickAeDataset } from "./lib/ae-dataset";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -221,7 +223,13 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
         kv: env.DOMAIN_CONFIG_CACHE,
         listRules: () => listEnabledAlarmRules(env.DB),
         feishuWebhook: env.FEISHU_WEBHOOK_URL,
-        cost: () => Promise.resolve(null), // AE 成本取数后续接线；暂无则 ROI 规则不触发
+        cost: () =>
+          loadClickCost(
+            env.ANALYTICS_SQL,
+            clickAeDataset(env.ENVIRONMENT),
+            new Date(nowMs - 86_400_000).toISOString(),
+            new Date(nowMs).toISOString(),
+          ),
       });
       const fired = await runAlarmEvaluation(runtime, nowMs);
       if (fired.length)
