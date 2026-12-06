@@ -45,6 +45,11 @@ function conclusionOf(check) {
 
 const FAILED = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 const RUNNING = new Set(["", "IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"]);
+/**
+ * GitHub 对 required check 的口径：`SKIPPED` / `NEUTRAL` 视为通过（docs-only PR 会让
+ * ops/unit/qa/cloudflare 全部 SKIPPED，若不认就会永远等不到「全绿」而无法合并）。
+ */
+const PASSED = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
 /**
  * 归类 check 列表。
@@ -63,7 +68,7 @@ export function classifyChecks(checks) {
   const blockingRunning = running.filter((row) => REQUIRED_GATES.includes(row.gate));
   const nonBlockingFail = failed.filter((row) => NON_BLOCKING.includes(row.gate));
   const seen = new Set(required.map((row) => row.gate));
-  const success = new Set(required.filter((row) => row.conclusion === "SUCCESS").map((row) => row.gate));
+  const success = new Set(required.filter((row) => PASSED.has(row.conclusion)).map((row) => row.gate));
   return {
     rows,
     required,
@@ -75,7 +80,7 @@ export function classifyChecks(checks) {
   };
 }
 
-/** 所有 required 均 SUCCESS 且无 required running。 */
+/** 所有 required 均通过（SUCCESS / SKIPPED / NEUTRAL）且无 required running、无 required 失败。 */
 export function requiredReady(checks) {
   const state = classifyChecks(checks);
   return state.requiredSuccess && state.blockingRunning.length === 0 && state.blockingFail.length === 0;
