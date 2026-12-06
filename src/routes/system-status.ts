@@ -64,43 +64,50 @@ async function readClicksRolled(env: Env): Promise<Record<string, number | strin
 /** 加载全表 COUNT/SUM 聚合快照：先读 Cache API（60s TTL），miss 才执行 D1 聚合并回填。
  *  无 Cache API（离线单测）或缓存读写失败 → 直接回源计算，绝不让缓存挡住路由。 */
 async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
-  return readThroughEdgeJson(edgeCache(), statusAggKey(env), STATUS_AGG_CACHE_TTL, async () => ({
-    clicks: await readClicksRolled(env),
-    conv: await scalar<Record<string, number | string>>(
-      env.DB,
-      `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
-              SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
-              MAX(created_at) AS latest
-         FROM conversions`,
-    ),
-    rollup: await scalar<Record<string, number | string>>(
-      env.DB,
-      `SELECT COUNT(*) AS runs,
-              SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_runs,
-              MAX(hour_utc) AS last_hour,
-              MAX(updated_at) AS last_update
-         FROM rollup_runs`,
-    ),
-    entities: await scalar<Record<string, number | string>>(
-      env.DB,
-      `SELECT
-         (SELECT COUNT(*) FROM campaigns WHERE archived_at IS NULL) AS campaigns,
-         (SELECT COUNT(*) FROM offers    WHERE archived_at IS NULL) AS offers,
-         (SELECT COUNT(*) FROM flows     WHERE archived_at IS NULL) AS flows,
-         (SELECT COUNT(*) FROM landings  WHERE archived_at IS NULL) AS landings,
-         (SELECT COUNT(*) FROM sources   WHERE archived_at IS NULL) AS sources,
-         (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
-         (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`,
-    ),
-    lastError:
-      (
-        await scalar<{ error: string | null }>(
-          env.DB,
-          "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
-        )
-      )?.error ?? null,
-  }));
+  return readThroughEdgeJson(edgeCache(), statusAggKey(env), STATUS_AGG_CACHE_TTL, async () => {
+    // #974(S1) 管理端 P95：5 路 D1 读取并行（各自一次往返），串行总和→并行最大值。
+    const [clicks, conv, rollup, entities, lastErrorRow] = await Promise.all([
+      readClicksRolled(env),
+      scalar<Record<string, number | string>>(
+        env.DB,
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+                SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+                MAX(created_at) AS latest
+           FROM conversions`,
+      ),
+      scalar<Record<string, number | string>>(
+        env.DB,
+        `SELECT COUNT(*) AS runs,
+                SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_runs,
+                MAX(hour_utc) AS last_hour,
+                MAX(updated_at) AS last_update
+           FROM rollup_runs`,
+      ),
+      scalar<Record<string, number | string>>(
+        env.DB,
+        `SELECT
+           (SELECT COUNT(*) FROM campaigns WHERE archived_at IS NULL) AS campaigns,
+           (SELECT COUNT(*) FROM offers    WHERE archived_at IS NULL) AS offers,
+           (SELECT COUNT(*) FROM flows     WHERE archived_at IS NULL) AS flows,
+           (SELECT COUNT(*) FROM landings  WHERE archived_at IS NULL) AS landings,
+           (SELECT COUNT(*) FROM sources   WHERE archived_at IS NULL) AS sources,
+           (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
+           (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`,
+      ),
+      scalar<{ error: string | null }>(
+        env.DB,
+        "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
+      ),
+    ]);
+    return {
+      clicks,
+      conv,
+      rollup,
+      entities,
+      lastError: lastErrorRow?.error ?? null,
+    };
+  });
 }
 
 systemStatus.get("/", async (c) => {
