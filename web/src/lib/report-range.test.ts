@@ -4,7 +4,7 @@
 import { describe, it, expect } from "vitest";
 
 import { EXTRA_REPORT_RANGES, yearKeyRange } from "./report-range";
-import { RANGES, dayKeyRange, presetRange, sinceFromHours } from "./report";
+import { RANGES, dayKeyRange, presetRange, sinceFromHours, dayKeyRangeTz, startOfLocalDayTz } from "./report";
 
 const MS = (iso: string) => Date.parse(iso);
 
@@ -112,5 +112,36 @@ describe("时区/DST 契约口径", () => {
     // 本地 2026-06-15 08:00 = UTC 2026-06-15T00:00:00Z
     const r = yearKeyRange("this_year", Date.parse("2026-06-15T00:00:00Z"));
     expect(MS(r.sinceIso)).toBe(MS("2025-12-31T16:00:00Z"));
+  });
+});
+
+describe("#948 dayKeyRangeTz（日界预设时区感知）", () => {
+  it("上海 = 既有 UTC+8 口径（字节一致）", () => {
+    for (const key of ["today", "yesterday", "this_week", "this_month", "last_month"] as const) {
+      expect(dayKeyRangeTz(key, "Asia/Shanghai", NOW)).toEqual(dayKeyRange(key, NOW));
+    }
+    expect(startOfLocalDayTz("Asia/Shanghai", NOW)).toBe(MS("2026-11-05T16:00:00Z"));
+  });
+
+  it("纽约 yesterday 按本地 00:00（12月 -5h，05:00Z）", () => {
+    const r = dayKeyRangeTz("yesterday", "America/New_York", Date.parse("2026-12-06T12:00:00Z"));
+    expect(MS(r.sinceIso)).toBe(MS("2026-12-05T05:00:00Z"));
+    expect(MS(r.untilIso)).toBe(MS("2026-12-06T05:00:00Z"));
+  });
+
+  it("纽约 this_month 按本地月 1 日 00:00（6月 EDT -4，04:00Z）", () => {
+    const r = dayKeyRangeTz("this_month", "America/New_York", Date.parse("2026-06-15T12:00:00Z"));
+    expect(MS(r.sinceIso)).toBe(MS("2026-06-01T04:00:00Z"));
+  });
+
+  it("纽约 this_week 以周一本地 00:00 起（11 月初跨越秋令切换日仍对齐真实周一）", () => {
+    // 2026-11-03 周二的本地凌晨起算：周一 = 11-02 本地00:00 = 05:00Z（EST）。
+    const r = dayKeyRangeTz("this_week", "America/New_York", Date.parse("2026-11-03T12:00:00Z"));
+    expect(MS(r.sinceIso)).toBe(MS("2026-11-02T05:00:00Z"));
+  });
+
+  it("today 本地 00:00 = 该时区日界起点（与 startOfLocalDayTz 一致）", () => {
+    const r = dayKeyRangeTz("today", "America/New_York", Date.parse("2026-06-15T12:00:00Z"));
+    expect(MS(r.sinceIso)).toBe(MS("2026-06-15T04:00:00Z"));
   });
 });
