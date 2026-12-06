@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "../../components/icons";
 import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
 import { utcOffsetLabel } from "../../lib/display-timezone";
+import TimezoneSelect from "../../components/TimezoneSelect";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "CNY", "JPY", "AUD", "CAD", "BRL", "INR"];
@@ -117,22 +118,15 @@ export default function MainSettings({
         </div>
       </SettingsRow>
 
-      {/* Q1.1/#947/#942：报表时区（服务端 IANA 校验 #1002 已就绪）。 */}
+      {/* Q1.1/#947/#942：报表时区（服务端 IANA 校验 #1002 已就绪；可搜索 Combobox）。 */}
       <SettingsRow label="Report timezone" htmlFor="settings-report-timezone">
         <div className="flex flex-col gap-2">
-          <select
-            id="settings-report-timezone"
-            className="tc-select w-[220px]"
+          <TimezoneSelect
             value={draft.reportTimezone}
-            onChange={(e) => set("reportTimezone", e.target.value)}
-            data-testid="settings-report-timezone"
-          >
-            {IANA_LIST.map((z) => (
-              <option key={z} value={z}>
-                {z}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => set("reportTimezone", v)}
+            zones={IANA_LIST}
+            testId="settings-report-timezone"
+          />
           <p className="text-xs text-[var(--tc-muted)]" data-testid="settings-report-timezone-note">
             {`当前时区偏移：${utcOffsetLabel(draft.reportTimezone) ?? "未知"}`}
           </p>
