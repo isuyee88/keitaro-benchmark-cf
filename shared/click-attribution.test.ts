@@ -45,7 +45,30 @@ describe("click attribution record", () => {
   it("validates existing records without recomputing the time window", () => {
     const record = buildClickAttribution({ clickId, campaignId: "12", capturedAt: "2026-11-25T00:00:00.000Z" });
     expect(validateClickAttribution(record)).toEqual(record);
-    expect(validateClickAttribution({ ...record, expiresAt: record.expiresAt + 1 })).toBeNull();
+    // #930：窗口可配置——只要窗口落在 [1 分钟, 90 天]，不同窗口（如 +1ms、30 天）都是合法记录。
+    expect(validateClickAttribution({ ...record, expiresAt: record.expiresAt + 1 })).toEqual({
+      ...record,
+      expiresAt: record.expiresAt + 1,
+    });
+    expect(
+      validateClickAttribution({
+        ...record,
+        expiresAt: Date.parse(record.capturedAt) + 30 * 86400_000,
+      }),
+    ).toEqual({ ...record, expiresAt: Date.parse(record.capturedAt) + 30 * 86400_000 });
+    // 超过 90 天 / 不足 1 分钟 → 非法。
+    expect(
+      validateClickAttribution({
+        ...record,
+        expiresAt: Date.parse(record.capturedAt) + 100 * 86400_000,
+      }),
+    ).toBeNull();
+    expect(
+      validateClickAttribution({
+        ...record,
+        expiresAt: Date.parse(record.capturedAt),
+      }),
+    ).toBeNull();
     expect(validateClickAttribution({ ...record, clickId: "not-a-uuid" })).toBeNull();
     expect(validateClickAttribution({ ...record, campaignId: "x".repeat(129) })).toBeNull();
   });

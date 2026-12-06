@@ -93,7 +93,10 @@ export function buildClickAttribution(
   windowMs: number = CLICK_ATTRIBUTION_TTL_MS,
 ): ClickAttributionV1 {
   const capturedAt = input.capturedAt ?? new Date().toISOString();
-  const ttl = Math.min(CLICK_ATTRIBUTION_MAX_WINDOW_MS, Math.max(CLICK_ATTRIBUTION_MIN_WINDOW_MS, windowMs));
+  // #930：非有限 windowMs（配置缺失/NaN）回落到默认 7 天，绝不让 expiresAt 变 NaN 击穿校验。
+  const ttl = Number.isFinite(windowMs)
+    ? Math.min(CLICK_ATTRIBUTION_MAX_WINDOW_MS, Math.max(CLICK_ATTRIBUTION_MIN_WINDOW_MS, windowMs))
+    : CLICK_ATTRIBUTION_TTL_MS;
   const candidate: ClickAttributionV1 = {
     v: CLICK_ATTRIBUTION_VERSION,
     clickId: input.clickId,
