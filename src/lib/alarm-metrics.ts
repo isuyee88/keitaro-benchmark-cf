@@ -2,6 +2,8 @@
 // 先实现最不歧义、最可测的：转化骤降（当前窗口 vs 前一窗口的 conversion 计数，D1）、ROI（D1 收入 +
 // 注入的 AE 成本）。cap（需目标 offer）为后续切片。窗口默认 24h。
 import { queryOne, type DbLike } from "../infra/db";
+import { queryReport, summaryClicksQuery } from "./report";
+import { type ClickAeDataset } from "./ae-dataset";
 
 export interface ConversionDropMetric {
   current: number;
@@ -59,4 +61,21 @@ export async function loadRoiMetric(
   if (cost == null) return { roi: null };
   const roi = (revenue - cost) / (cost > 0 ? cost : 1);
   return { roi: Number.isFinite(roi) ? roi : null };
+}
+
+/**
+ * 加载近窗口点击成本（AE，复用 summaryClicksQuery 的 proven `SUM(double2)` 口径）。
+ * AE 不可用/无数据 → null。
+ */
+export async function loadClickCost(
+  ai: AnalyticsSQLBinding,
+  dataset: ClickAeDataset,
+  sinceISO: string,
+  untilISO: string,
+): Promise<number | null> {
+  const q = summaryClicksQuery(sinceISO, untilISO, undefined, dataset);
+  const rows = await queryReport<{ cost?: number | string }>(ai, q);
+  if (!rows.length) return null;
+  const cost = Number(rows[0]?.cost ?? 0);
+  return Number.isFinite(cost) ? cost : null;
 }
