@@ -3,7 +3,7 @@
 <!-- generated:issue-tracker-sync -->
 
 > 本文件由 `node ops/scripts/dev/issue-tracker-sync.mjs` 生成，**请勿手工编辑**；要改分类就改 issue 标签或脚本规则。
-> 仓库：`isuyee88/keitaro-benchmark-cf`；生成时间：2026-12-06T15:23:57.363Z；开放 issue：**44**。
+> 仓库：`isuyee88/keitaro-benchmark-cf`；生成时间：2026-12-06T16:29:03.233Z；开放 issue：**45**。
 
 ## 阅读约定
 
@@ -53,10 +53,11 @@
 | 720 | 性能验收门禁: 302 P95<200ms / 缓存命中率>95% / Lighthouse 各项>90（补全 #684/#718/#719 缺口） | p1, debt, area/click-path | 2026-12-06 |
 | 670 | 流程: 发布与验证工具链精简（恢复 strict 路径/门禁最小集/#453 机制退役，需批准） | p1, debt, ops, source:review | 2026-12-06 |
 
-## P2（9）
+## P2（10）
 
 | # | 标题 | 标签 | 更新 |
 |---|---|---|---|
+| 1046 | [p2] deploy.yml superseded 自愈会为已上线 sha 再起 run，导致 version 不匹配假失败 | p2, ops, area/ci, source:review | 2026-12-06 |
 | 988 | Campaign 创建最小闭环（暂停态+读回+人工放行） | p2, source:review | 2026-12-06 |
 | 982 | 交互下拉化 P2: offer currency / conversion_timezone Combobox | p2, source:review | 2026-12-06 |
 | 979 | [p2][S5] 管理端首屏：边缘注水消除串行瀑布（4→1 请求） | enhancement, p2, area/objects, source:review | 2026-12-06 |
