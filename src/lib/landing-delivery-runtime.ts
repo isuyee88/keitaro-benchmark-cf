@@ -271,35 +271,40 @@ export async function loadCurrentFlowCached(env: Env, version: FlowDeliveryVersi
   if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
     return currentFlow(env.DB, version);
   }
-  const [cfgVersion, epoch] = await Promise.all([
-    readLiveConfigVersion(env),
-    readCampaignEpoch(env, version.campaignId),
-  ]);
-  if (!cfgVersion || epoch.status === "unavailable") {
+  try {
+    const [cfgVersion, epoch] = await Promise.all([
+      readLiveConfigVersion(env),
+      readCampaignEpoch(env, version.campaignId),
+    ]);
+    if (!cfgVersion || epoch.status === "unavailable") {
+      return currentFlow(env.DB, version);
+    }
+    const cacheKey = `current-flow:v1:${version.campaignId}:${version.flowId}:${version.mode}:${cfgVersion}:${epoch.token ?? "0"}`;
+    const result = await currentFlowCache.get(cacheKey, async () => {
+      try {
+        const raw = await kv.get(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as CurrentFlow;
+          if (parsed && typeof parsed.collect_clicks === "number") return parsed;
+        }
+      } catch {
+        // KV 读失败回退 D1
+      }
+      const fresh = await currentFlow(env.DB, version);
+      if (fresh !== null) {
+        try {
+          await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
+        } catch {
+          // KV 写失败不阻断返回
+        }
+      }
+      return fresh;
+    });
+    return result;
+  } catch {
+    // 任何缓存机制异常（cfg/epoch 解析、KV、内存缓存）都回落既有 D1 读，绝不带回 bug 到热路径。
     return currentFlow(env.DB, version);
   }
-  const cacheKey = `current-flow:v1:${version.campaignId}:${version.flowId}:${version.mode}:${cfgVersion}:${epoch.token ?? "0"}`;
-  const result = await currentFlowCache.get(cacheKey, async () => {
-    try {
-      const raw = await kv.get(cacheKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as CurrentFlow;
-        if (parsed && typeof parsed.collect_clicks === "number") return parsed;
-      }
-    } catch {
-      // KV 读失败回退 D1
-    }
-    const fresh = await currentFlow(env.DB, version);
-    if (fresh !== null) {
-      try {
-        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
-      } catch {
-        // KV 写失败不阻断返回
-      }
-    }
-    return fresh;
-  });
-  return result;
 }
 async function prepareDeliveryOfferResponse(
   flags: ReturnType<typeof controls>,
