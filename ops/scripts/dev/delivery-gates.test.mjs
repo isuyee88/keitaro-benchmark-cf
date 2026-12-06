@@ -62,6 +62,22 @@ test("requiredReady：缺 ops/qa 或仍在跑都不算 ready", () => {
   assert.equal(requiredReady([...base, check("quality", "FAILURE")]), false);
 });
 
+test("requiredReady：docs-only PR 的 SKIPPED / NEUTRAL 视为通过", () => {
+  const docsOnly = [
+    check("lint + typecheck", "SUCCESS"),
+    check("unit (vitest)", "SKIPPED"),
+    check("unit (qa receiver)", "SKIPPED"),
+    check("ops release-gate self-tests", "SKIPPED"),
+    check("cloudflare-ops + bundle", "SKIPPED"),
+  ];
+  assert.equal(requiredReady(docsOnly), true);
+  assert.equal(requiredReady([...docsOnly, check("unit (vitest)", "FAILURE")]), false);
+  assert.equal(
+    requiredReady(docsOnly.map((row) => (row.name === "unit (vitest)" ? check(row.name, "NEUTRAL") : row))),
+    true,
+  );
+});
+
 test("autoMergeStrategy：未受保护的 main 不允许 arm auto-merge", () => {
   assert.equal(autoMergeStrategy({ protected: true, autoMergeRequested: true }), "arm-auto-merge");
   assert.equal(autoMergeStrategy({ protected: false, autoMergeRequested: true }), "wait-required-gates");
