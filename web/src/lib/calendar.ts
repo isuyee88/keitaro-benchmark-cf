@@ -1,5 +1,6 @@
 // calendar.ts —— #117 从 DateRange.tsx 抽出的日历纯函数（便于单测，不依赖 React/DOM）。
 // 口径：报表时区 UTC+8（src/lib/time.ts REPORT_TZ_OFFSET_MS 镜像），周一起的 6x7 网格。
+// #948/#942：新增时区感知原语（tzOffsetMs + dayKey 编码/解码 + 日序），供报表时区切换后自定义区间对齐；既有 UTC+8 函数不动。
 
 export const TZ_OFFSET_MS = 8 * 3600_000; // 报表口径 UTC+8
 
@@ -137,4 +138,54 @@ export function monthGrid(monthAnchor: number): DayCell[] {
     });
   }
   return cells;
+}
+
+// ---------------------------------------------------------------------------
+// #948：报表时区感知原语（纯函数；DST 感知）。既有 UTC+8 函数保持不动，供后续接线。
+// ---------------------------------------------------------------------------
+
+/** IANA 时区在某 UTC 时刻的偏移（毫秒，DST 感知）；非法区名回退 UTC+8（只读展示不抛错）。 */
+export function tzOffsetMs(zone: string, atMs: number = Date.now()): number {
+  try {
+    const formatter = new Intl.DateTimeFormat("en", {
+      timeZone: zone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const parts = formatter.formatToParts(new Date(atMs));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+    return Math.round(asUtc - Math.floor(atMs / 1000) * 1000);
+  } catch {
+    return TZ_OFFSET_MS;
+  }
+}
+
+/** 时区感知：某日键(YYYY-MM-DD)该时区「本地 00:00」对应的 UTC 时刻；DST 切换日收敛到真实本地凌晨。非法日键 → null。 */
+export function dayKeyStartUtcTz(day: string, zone: string): number | null {
+  if (!DAY_RE.test(day)) return null;
+  const base = Date.parse(`${day}T00:00:00.000Z`);
+  if (!Number.isFinite(base)) return null;
+  // 先用该日正午的主导偏移猜本地凌晨；切换日 00:00 可能在切换前一侧，故再用该时刻取一次偏移收敛。
+  let off = tzOffsetMs(zone, base + 12 * 3600_000);
+  let start = base - off;
+  off = tzOffsetMs(zone, start);
+  return base - off;
+}
+
+/** 时区感知：ISO 时刻 → 该时区的日键(YYYY-MM-DD)（用该标的正午偏移，稳定跨 DST 切日）。非法 → ""。 */
+export function isoToDayKeyTz(iso: string, zone: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms + tzOffsetMs(zone, ms + 6 * 3600_000)).toISOString().slice(0, 10);
+}
+
+/** 时区感知：day 序数（该时区本地 00:00 起算）。 */
+export function dayOrdinalTz(dayMs: number, zone: string, nowMs: number = Date.now()): number {
+  return Math.floor((dayMs + tzOffsetMs(zone, nowMs)) / 86400_000);
 }

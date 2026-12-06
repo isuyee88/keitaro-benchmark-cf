@@ -13,6 +13,10 @@ import {
   monthAnchorUtc,
   monthGrid,
   nextMonth,
+  tzOffsetMs,
+  dayKeyStartUtcTz,
+  isoToDayKeyTz,
+  dayOrdinalTz,
 } from "./calendar";
 
 /** UTC+8 轴某年月日 00:00 的 UTC 时刻。 */
@@ -157,5 +161,61 @@ describe("custom date-time ranges", () => {
   it("rejects invalid ordering and malformed query values", () => {
     expect(customRangeFromQueryValues("2026-11-09T04:45:00.000Z", "2026-11-09T01:30:00.000Z")).toBeNull();
     expect(customRangeFromQueryValues("invalid", "2026-11-09T04:45:00.000Z")).toBeNull();
+  });
+});
+
+describe("#948 时区感知原语", () => {
+  it("tzOffsetMs：上海 +8h、纽约 12月 -5h、6月 -4h(DST)、非法回退 UTC+8", () => {
+    expect(tzOffsetMs("Asia/Shanghai", Date.parse("2026-06-15T12:00:00Z"))).toBe(8 * 3600_000);
+    expect(tzOffsetMs("America/New_York", Date.parse("2026-12-06T12:00:00Z"))).toBe(-5 * 3600_000);
+    expect(tzOffsetMs("America/New_York", Date.parse("2026-06-15T12:00:00Z"))).toBe(-4 * 3600_000);
+    expect(tzOffsetMs("Mars/Olympus", Date.parse("2026-06-15T12:00:00Z"))).toBe(TZ_OFFSET_MS);
+  });
+
+  it("纽约 3 月春令切换日 23 小时、11 月秋令切换日 25 小时，均仍为 1 个自然日（稳定日键）", () => {
+    const spring1 = dayKeyStartUtcTz("2026-03-08", "America/New_York")!;
+    const spring2 = dayKeyStartUtcTz("2026-03-09", "America/New_York")!;
+    expect(spring2 - spring1).toBe(23 * 3600_000);
+    const fall1 = dayKeyStartUtcTz("2026-11-01", "America/New_York")!;
+    const fall2 = dayKeyStartUtcTz("2026-11-02", "America/New_York")!;
+    expect(fall2 - fall1).toBe(25 * 3600_000);
+    // 切换日正午仍归当日键（roundtrip 稳定）
+    expect(isoToDayKeyTz(new Date(fall1 + 12 * 3600_000).toISOString(), "America/New_York")).toBe("2026-11-01");
+  });
+
+  it("纽约本地 00:00 边界：12月 -5h(05:00Z)，6月 -4h(04:00Z)", () => {
+    expect(new Date(dayKeyStartUtcTz("2026-12-06", "America/New_York")!).toISOString()).toBe(
+      "2026-12-06T05:00:00.000Z",
+    );
+    expect(new Date(dayKeyStartUtcTz("2026-06-15", "America/New_York")!).toISOString()).toBe(
+      "2026-06-15T04:00:00.000Z",
+    );
+  });
+
+  it("日键编码/解码 roundtrip：ISO→日键→00:00 直 -> 同日键", () => {
+    const iso = "2026-06-15T10:00:00.000Z"; // 纽约同日 06:00 EDT
+    const day = isoToDayKeyTz(iso, "America/New_York");
+    expect(day).toBe("2026-06-15");
+    expect(isoToDayKeyTz(new Date(dayKeyStartUtcTz(day, "America/New_York")!).toISOString(), "America/New_York")).toBe(
+      day,
+    );
+    // 正常日相邻两日差 24h；dayOrdinal 在同一日内（当地时间 00:00 之后）不变
+    expect(
+      dayKeyStartUtcTz("2026-06-16", "America/New_York")! - dayKeyStartUtcTz("2026-06-15", "America/New_York")!,
+    ).toBe(24 * 3600_000);
+    expect(
+      dayOrdinalTz(
+        dayKeyStartUtcTz(day, "America/New_York")! + 3600_000,
+        "America/New_York",
+        Date.parse("2026-06-15T12:00:00Z"),
+      ),
+    ).toBe(
+      dayOrdinalTz(dayKeyStartUtcTz(day, "America/New_York")!, "America/New_York", Date.parse("2026-06-15T12:00:00Z")),
+    );
+  });
+
+  it("非法日键 → null / ISO 非法 → 空串", () => {
+    expect(dayKeyStartUtcTz("2026-13-99", "America/New_York")).toBeNull();
+    expect(isoToDayKeyTz("nope", "America/New_York")).toBe("");
   });
 });
