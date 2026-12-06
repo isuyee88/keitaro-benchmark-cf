@@ -95,9 +95,14 @@ GitHub Actions 恢复为日常主 CI（2026-12-03 用户修订：仓库已公开
 2. **GitHub Actions 自动测试与自动部署**：
    - `ci.yml` 执行阻塞门禁（`quality`、`ops-gate`、`unit`、`qa`、`cloudflare`）；`e2e` / `perf` / `codex` 非阻塞。阻塞门禁全绿后 GitHub 自动合并 PR。
    - `.github/workflows/deploy.yml` 监听 `main` 上 `ci` 成功 → 使用 `./.github/actions/setup-workspace`（`.node-version` = 24）生成并发布 `local/preflight` 精确 HEAD 状态 → 调用仓库唯一发布入口 `node ops/run.mjs deploy prod --yes`（strict 门禁合法通过，禁止裸 `wrangler deploy`）→ 完成后校验 `/api/health`。
-3. **实时 Webhook 事件通知（拉取队列而非轮询 API）**：
+3. **实时事件回推到 Agent（`agent-inbox`，2026-12-06 起）**：
    - Cloudflare Tunnel `dsh-webhooks`（`https://hooks.isuyee.com`）将 GitHub `workflow_run` / `pull_request` Webhook 实时转发至本机 `ops/scripts/dev/webhook-receiver.mjs`（仅绑 `127.0.0.1:8788`，强制 `HMAC-SHA256` / `x-local-token` 常量时间校验）。
-   - 所有本地失败与远端 CI / Merge / Deploy 终态均落盘至 `.webhook-events.jsonl`，每轮只需 1 秒读取队列尾部即可感知异常或上线完成。
+   - 所有事件（本地脚本、CI、合并、部署）统一写入 `.agent-inbox/queue/<ts>-<id>.json`（一个事件一个文件、原子 rename、`.gitignore`）；`notify.mjs` / `run-report.mjs` / `module-deliver.mjs` / `webhook-receiver.mjs` 都是「先写收件箱、再走 HTTP」，receiver 挂掉不丢本地事件。
+   - **Agent 用法**：把 `node ops/scripts/dev/agent-inbox.mjs wait --timeout 900` 作为后台 job 启动 → 有新事件时进程退出并输出 JSON（DSH job 完成通知带回会话）→ 处理完 `ack --id <id>`（或 `ack --all`）→ 需要时再重启 watcher。`wait` 退出码 3 = idle。
+   - 兜底：`node ops/scripts/dev/agent-inbox.mjs reconcile --since 120` 用 `gh run list` / `gh pr list --state merged` 补齐 receiver 漏掉的事件（id 稳定 `reconcile:run:<id>:<conclusion>` / `reconcile:pr:<n>`，重复执行不产生重复事件）；`prune --days 30` 清理。
+   - 事件 schema v1：`source/kind/project/branch/pr/sha/runId/stage/ok/summary/error/durationMs/artifact`；错误截断 4KB，**不得**写入 secret/token/完整请求体。
+   - **合并安全**：main 尚未启用分支保护时，`autopilot --auto-merge` **不会** arm GitHub auto-merge（否则会在 CI 完成前合并），改为后台 `merge-when-ready --early`；required 门禁 = `quality`（`lint + typecheck`）、`ops`（`ops release-gate self-tests`）、`unit`（`unit (vitest)`）、`qa`（`unit (qa receiver)`）、`cloudflare`（`cloudflare-ops + bundle`），映射见 `ops/scripts/dev/delivery-gates.mjs`。
+   - **D1 用量归因（opt-in）**：请求头 `x-d1-usage` 与 secret `D1_USAGE_TOKEN` 完全一致时，服务端包装本次请求的 DB 绑定并回 `x-d1-usage: q=.. r=.. w=..`（`first()` 无 meta，`rows_read` 为下限）；探针 `ops/scripts/dev/io-attribution.mjs`。未配置 secret 即完全关闭。
 4. **基础设施单一入口约束（#719 / #753）**：
    - 新增或重构后端 D1 访问一律使用 `src/infra/db/`（`queryAll` / `queryOne` / `executeSql` / `executeBatch` / `prepareStmt` / `chunkedInQuery` / `dbSession`），禁止在路由与业务模块中新增裸 `.prepare(...)`。
    - 新增或重构缓存与 KV 访问一律使用 `src/infra/cache/`（`readThroughKvJson` / `writeThroughKvJson` / `invalidateKvKey` / `readThroughEdgeJson` / `TieredCache` / `CACHE_TTL`）。
