@@ -61,6 +61,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
 
   // #84：查询返回载入别名——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   // seenQData 初值 null=未捕获：PostbackModal 从已加载 settings 缓存的页面打开时，
@@ -105,6 +106,17 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const copyKey = async () => {
+    if (!key) return;
+    try {
+      await navigator.clipboard.writeText(key);
+      setCopiedKey(true);
+      window.setTimeout(() => setCopiedKey(false), 1500);
+    } catch {
+      setError("Clipboard unavailable; select and copy manually.");
+    }
+  };
+
   return (
     <Modal title="Postback URL" onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
@@ -125,17 +137,25 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             </button>
           </div>
 
-          <div className="mb-4 text-sm">
-            Postback key{" "}
-            <button
-              type="button"
-              className="ml-1 rounded bg-[var(--tc-active)] px-2 py-0.5 font-mono text-xs text-[var(--tc-muted)]"
-              onClick={() => copy(key)}
-              title="复制 key"
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+            <span>Postback key</span>
+            <code
+              className="break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 font-mono text-xs"
+              data-testid="postback-key-plain"
             >
               {key || "not configured"}
+            </code>
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary px-2 py-1 text-xs"
+              aria-label="复制 postback key"
+              title="复制 key 到剪贴板"
+              onClick={copyKey}
+              disabled={!key}
+              data-testid="postback-key-copy"
+            >
+              {copiedKey ? "已复制" : "复制"}
             </button>
-            {copied && <span className="ml-2 text-xs text-[var(--tc-success)]">Copied</span>}
           </div>
 
           <h3 className="mb-3 text-lg font-medium">Parameters</h3>
