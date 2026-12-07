@@ -49,6 +49,7 @@ import {
   attachDomain,
   createCloudflareClient,
   detachDomain,
+  listCloudflareAccountDomains,
   type CloudflareClient,
   createCloudflareSecurityReader,
 } from "../lib/domain-orchestration";
@@ -1226,6 +1227,29 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     }
     return c.json({ ok: true, updated, failed });
   });
+
+  if (name === "domains") {
+    // 列出 Cloudflare 账户下全部 Zone 与 Worker Custom Domains（供 Domains 页一键发现与导入）。
+    // 必须注册在 GET /:id 之前，避免把 "cloudflare-inventory" 误匹配为 :id。
+    r.get("/cloudflare-inventory", async (c) => {
+      c.header("Cache-Control", "no-store");
+      const inv = await listCloudflareAccountDomains(c.env);
+      if (!inv.ok) return c.json({ ok: false, status: 502, error: inv.error }, 502);
+      const existing = await queryAll<{ id: number | string; hostname: string }>(
+        c.env.DB,
+        "SELECT id, hostname FROM domains WHERE archived_at IS NULL",
+      );
+      const existingMap = new Map(existing.map((row) => [String(row.hostname).trim().toLowerCase(), String(row.id)]));
+      return c.json({
+        ok: true,
+        zones: inv.zones.map((z) => ({ ...z, registeredDomainId: existingMap.get(z.name) ?? null })),
+        workerDomains: inv.workerDomains.map((d) => ({
+          ...d,
+          registeredDomainId: existingMap.get(d.hostname) ?? null,
+        })),
+      });
+    });
+  }
 
   r.get("/:id", async (c) => {
     const requestBookmark = parseD1Bookmark(c.req.header("x-d1-bookmark"));

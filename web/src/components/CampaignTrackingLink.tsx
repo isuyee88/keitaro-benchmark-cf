@@ -14,16 +14,18 @@ export default function CampaignTrackingLink({
   campaignId,
   active,
   sourceId,
+  domainId = "",
   inboundParameters,
 }: {
   campaignId: string | null;
   active: boolean;
   sourceId: string;
+  domainId?: string;
   inboundParameters?: unknown;
 }) {
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
   const base = useQuery({
-    queryKey: ["campaign", campaignId, "tracking-link-base", sourceId],
+    queryKey: ["campaign", campaignId, "tracking-link-base", sourceId, domainId],
     queryFn: () => createTrackingLink(campaignId!),
     enabled: Boolean(campaignId) && active,
     retry: false,
@@ -36,9 +38,27 @@ export default function CampaignTrackingLink({
     retry: false,
     staleTime: 0,
   });
+  const domain = useQuery({
+    queryKey: ["entity", "domains", domainId],
+    queryFn: ({ signal }) => getEntity("domains", domainId, signal),
+    enabled: Boolean(domainId),
+    retry: false,
+    staleTime: 0,
+  });
 
   const rows = sourceParamRows(source.data?.api_config);
-  const link = base.data?.url ? appendSourceParams(base.data.url, rows) : "";
+  let resolvedBaseUrl = base.data?.url ?? "";
+  const selectedHost = typeof domain.data?.hostname === "string" ? domain.data.hostname.trim().toLowerCase() : "";
+  if (resolvedBaseUrl && selectedHost && /^[a-z0-9.-]+$/.test(selectedHost)) {
+    try {
+      const parsedUrl = new URL(resolvedBaseUrl);
+      parsedUrl.host = selectedHost;
+      resolvedBaseUrl = parsedUrl.toString();
+    } catch {
+      /* 保持原 URL */
+    }
+  }
+  const link = resolvedBaseUrl ? appendSourceParams(resolvedBaseUrl, rows) : "";
   const mapping = sourceParamMapping(rows, inboundParameters);
 
   let status: string | null = null;
