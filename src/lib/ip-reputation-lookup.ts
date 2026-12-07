@@ -12,10 +12,9 @@ import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import { recordCacheOutcome } from "./cache-telemetry";
+import { ipdbAsnMissingTtlMs, ipdbGenerationTtlMs } from "./env-tuning";
 
 const GENERATION_KEY = "ipdb:idx:gen";
-const GENERATION_TTL_MS = 60_000;
-const ASN_MISSING_TTL_MS = 15_000;
 const ASN_ERROR_RETRY_MS = 5_000;
 /** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */
 const ASN_MEMO_MAX_ENTRIES = 16;
@@ -48,19 +47,19 @@ async function fetchGenerationFromKv(kv: KVNamespace): Promise<string | null> {
 }
 
 async function readGeneration(
-  kv: KVNamespace,
+  env: Pick<Env, "IP_DB_CACHE" | "IPDB_GENERATION_TTL_MS">,
   now: number,
   defer?: (task: Promise<unknown>) => void,
 ): Promise<string | null> {
-  if (generationMemo && now - generationMemo.at < GENERATION_TTL_MS) return generationMemo.value;
+  if (generationMemo && now - generationMemo.at < ipdbGenerationTtlMs(env)) return generationMemo.value;
   // SWR：热 isolate 已有有效代际指针且处于点击热路径时，0ms 返回旧代际，后台 waitUntil 静默刷新，
   // 消除每 60s 一次的 2 跳串行 KV（gen + meta）阻塞。
   if (generationMemo?.value && defer) {
     generationMemo = { value: generationMemo.value, at: now };
-    defer(fetchGenerationFromKv(kv).catch(() => null));
+    defer(fetchGenerationFromKv(env.IP_DB_CACHE).catch(() => null));
     return generationMemo.value;
   }
-  return fetchGenerationFromKv(kv);
+  return fetchGenerationFromKv(env.IP_DB_CACHE);
 }
 
 /** 测试/管理端可主动失效 isolate 内代际缓存。 */
@@ -87,7 +86,7 @@ export function resetBucketMemo(): void {
 }
 
 async function readMobileCarrierMap(
-  env: Pick<Env, "IP_DB_CACHE">,
+  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   gen: string,
 ): Promise<Record<string, string> | null> {
   const cached = carrierMemo.get(gen);
@@ -112,7 +111,7 @@ async function readMobileCarrierMap(
     carrierMemo.set(gen, { value, expiresAt: null });
   } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
     if (missing) {
-      carrierMemo.set(gen, { value: null, expiresAt: Date.now() + ASN_MISSING_TTL_MS });
+      carrierMemo.set(gen, { value: null, expiresAt: Date.now() + ipdbAsnMissingTtlMs(env) });
     } else {
       carrierMemo.set(gen, {
         value: null,
@@ -129,14 +128,14 @@ async function readMobileCarrierMap(
 }
 
 export async function lookupMobileCarrier(
-  env: Pick<Env, "IP_DB_CACHE">,
+  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   asn: number | string | null | undefined,
   prefetched?: IpReputationPrefetch | null,
 ): Promise<string | null> {
   if (!env.IP_DB_CACHE || asn == null) return null;
   const text = String(asn).trim().replace(/^AS/i, "");
   if (!/^\d{1,10}$/.test(text)) return null;
-  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env.IP_DB_CACHE, Date.now());
+  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env, Date.now());
   if (!gen) return null;
   const map = await readMobileCarrierMap(env, gen);
   return map?.[text] ?? null;
@@ -165,7 +164,7 @@ function writeBucketEdgeCache(
 }
 
 async function doReadBucket(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   cacheBase: string,
   gen: string,
   baseKey: string,
@@ -204,7 +203,7 @@ async function doReadBucket(
 
 /** 有界代际桶 memo 包装：命中即零 Cache API/KV/parse 往返（热路径每击省一次 IP 桶取数，砍掉 ~454ms 冷/反复取数）。 */
 async function readBucket(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   cacheBase: string,
   gen: string,
   baseKey: string,
@@ -224,7 +223,11 @@ async function readBucket(
   return result;
 }
 
-async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hosting" | "vpn"): Promise<number[] | null> {
+async function readAsn(
+  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  gen: string,
+  kind: "hosting" | "vpn",
+): Promise<number[] | null> {
   // 代际内 ASN 列表是不变量：命中 memo 即零 KV 往返（点击热路径每击省 2 次 KV）。
   const memoKey = `${gen}:${kind}`;
   const cached = asnMemo.get(memoKey);
@@ -249,7 +252,7 @@ async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hostin
   } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
     if (missing) {
       // KV may still be propagating this key across locations.
-      asnMemo.set(memoKey, { value: null, expiresAt: Date.now() + ASN_MISSING_TTL_MS });
+      asnMemo.set(memoKey, { value: null, expiresAt: Date.now() + ipdbAsnMissingTtlMs(env) });
     } else {
       // Allow an immediate retry once, then bound reads during a sustained failure.
       asnMemo.set(memoKey, {
@@ -267,7 +270,7 @@ async function readAsn(env: Pick<Env, "IP_DB_CACHE">, gen: string, kind: "hostin
 }
 
 function createReader(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   cacheBase: string,
   gen: string,
 ): IpIndexReader {
@@ -290,7 +293,7 @@ export interface IpReputationPrefetch {
  * （generation + 当前 IP 桶 + hosting/vpn ASN 列表），把 config 与 ipdb 从串行改为并行。
  */
 export function prefetchIpReputation(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   ip: string,
   cacheBase: string,
   now = Date.now(),
@@ -298,7 +301,7 @@ export function prefetchIpReputation(
 ): IpReputationPrefetch | null {
   if (!env.IP_DB_CACHE) return null;
   const normalized = normalizeIp(ip);
-  const genPromise = readGeneration(env.IP_DB_CACHE, now, defer).catch(() => null);
+  const genPromise = readGeneration(env, now, defer).catch(() => null);
   const bucketPromise = genPromise
     .then((gen) => {
       if (!gen || !normalized) return null;
@@ -324,13 +327,11 @@ export interface ClassifyClickIpOptions {
 }
 
 export async function classifyClickIp(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
   options: ClassifyClickIpOptions,
 ): Promise<IpReputation> {
   const prefetched = options.prefetched;
-  const gen = prefetched
-    ? await prefetched.genPromise
-    : await readGeneration(env.IP_DB_CACHE, options.now ?? Date.now());
+  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env, options.now ?? Date.now());
   if (!gen) {
     return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
   }

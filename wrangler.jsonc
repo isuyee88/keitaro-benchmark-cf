@@ -64,6 +64,9 @@
     "CAPACITY_HIGH_WATERMARK_TTL_SEC": "15",
     "FLOW_CAP_EXHAUSTED_MEMO_MS": "5000",
     "CLICK_RAW_CONTEXT_MODE": "on",
+    "FLOW_CLICK_COUNT_TTL_MS": "5000",
+    "IPDB_GENERATION_TTL_MS": "60000",
+    "IPDB_ASN_MISSING_TTL_MS": "15000",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。

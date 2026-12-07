@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { flowClickCountTtlMs } from "./env-tuning";
 import { edgeCache } from "./edge-cache";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
 import { readFlowLifetimeCounts, validLifetimeFlows, type FlowClickLifetimeFlow } from "./flow-click-ledger-lifetime";
@@ -12,7 +13,6 @@ export interface FlowClickCounts {
 export type FlowClickCountMap = ReadonlyMap<string, FlowClickCounts>;
 export const ZERO_FLOW_CLICKS: FlowClickCounts = Object.freeze({ per_hour: 0, rolling_24h: 0, all_time: null });
 const MAX_ROWS = 1000;
-const CACHE_AGE_MS = 5000;
 
 function parseRows(
   value: unknown,
@@ -53,7 +53,7 @@ export interface FlowClickCountOptions {
 
 /** Short-window AE estimates plus receipt-backed permanent history; unknown lifetime stays null. */
 export async function fetchFlowClickCounts(
-  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "DB">>,
+  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT" | "FLOW_CLICK_COUNT_TTL_MS"> & Partial<Pick<Env, "DB">>,
   campaignId: string,
   options: FlowClickCountOptions = {},
 ): Promise<FlowClickCountMap | null> {
@@ -93,7 +93,7 @@ export async function fetchFlowClickCounts(
         const raw = await statsCache.get(cacheKey);
         if (raw && raw.length <= 1024 * 1024) {
           const cached = JSON.parse(raw);
-          if (Number.isFinite(cached.at) && cached.at <= now && now - cached.at < CACHE_AGE_MS) {
+          if (Number.isFinite(cached.at) && cached.at <= now && now - cached.at < flowClickCountTtlMs(env)) {
             const parsed = parseRows(cached.data, true, false);
             if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
               return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
