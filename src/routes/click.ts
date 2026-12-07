@@ -19,7 +19,7 @@ import { createOfferResponseAsync } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
-import { resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
+import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -574,15 +574,16 @@ export async function executeClick(
   const entryHasTransferFlow = entryFlows.some(
     (flow) => flow.state === "active" && flow.actionType === "send_to_campaign",
   );
-  // B1：无 uniqueness 消费者（无 filter / 无 bindVisitors / 无同步 onDecision / 非 dryRun / 无转走链）→
-  // 本地 UNIQUE_DO 判定可整体打包进 waitUntil 后台执行，302 主路径用乐观 unique=true（新访客）
-  // 直接返回，不再 await 判重 RPC。语义红线：任何需要真实唯一性才能路由的场景都必须 await（排除在此）。
-  const canDeferLocalUnique =
+  // 按需执行（用户拍板）：默认走边缘签名 Cookie 判重（0 DO 子请求、0 DO 写入）；
+  // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / 同步 onDecision）
+  // 时，才调用 UNIQUE_DO 与 GLOBAL_UNIQUE_DO。
+  const canSkipUniquenessDo =
     !options.dryRun &&
     !options.onDecision &&
     !entryUsesUniquenessFilter &&
     !entryUsesVisitorBinding &&
     !entryHasTransferFlow;
+  const canDeferLocalUnique = canSkipUniquenessDo;
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
@@ -624,6 +625,7 @@ export async function executeClick(
     !entryUsesIpClassList &&
     (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
     !preShortCircuitedByCookie &&
+    !canSkipUniquenessDo &&
     env.UNIQUE_DO
   ) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(entryColo ?? ""), env.UNIQUE_SCOPE);
@@ -1000,36 +1002,33 @@ export async function executeClick(
       }
     }
     if (!shortCircuitedByCookie) {
-      // #455 两层判定（用户 2026-11-24）：本地层已确定「重复」→ 简单路径，不再发起全球层调用；
-      // 只有本地判「新」（跨 colo 是否见过不确定）才走复杂流程核对全球层。
-      // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
-      const checkGlobalUnique = (): Promise<boolean | null> =>
-        env.GLOBAL_UNIQUE_DO
-          ? (
-              env.GLOBAL_UNIQUE_DO.get(
-                env.GLOBAL_UNIQUE_DO.idFromName(
-                  globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
-                ),
-              ) as unknown as GlobalUniqueShardStub
-            )
-              .isUnique(ip, ua, { ttlMs })
-              .then((result) => result.isUnique)
-              .catch(() => null)
-          : Promise.resolve(null);
-      if (parallelUniqueTask) {
-        mark("pre-uniqueness");
-        if (canDeferLocalUnique) {
-          // #753 B1：#736 已把 GLOBAL_UNIQUE 异步化；此处把本地 UNIQUE_DO 判重也整体移出主路径。
-          // parallelUniqueTask 在 config 读取后即已启动（与 ipdb/delivery 并行），改由 waitUntil 后台完成；
-          // 主路径以乐观 unique=true（新访客）直返 302，d1/d5 对该类无 filter 点击按乐观位落 AE。
-          unique = true;
-          defer(
-            parallelUniqueTask.then(
-              () => undefined,
-              () => undefined,
-            ),
-          );
-        } else {
+      if (canSkipUniquenessDo) {
+        // 纯 Cookie 判重模式（0 DO 子请求）：Cookie 未命中即为新访客（unique=true），响应头会签发 uc Cookie。
+        // 不再向 UNIQUE_DO / GLOBAL_UNIQUE_DO 发起任何 RPC，彻底省掉每击 2 次 DO 子请求与行写。
+        // 注意：未调用 GLOBAL_UNIQUE_DO 时 globalUnique 保持 null（AE d6=0，不伪造全球层判定）。
+        unique = true;
+        globalUnique = null;
+        globalUniqueResolved = true;
+        collectClickSpan(c, "unique-src:cookie-only", 0);
+      } else {
+        // #455 两层判定（用户 2026-11-24）：本地层已确定「重复」→ 简单路径，不再发起全球层调用；
+        // 只有本地判「新」（跨 colo 是否见过不确定）才走复杂流程核对全球层。
+        // binding 缺失或 RPC 异常 → globalUnique=null（不可用），不冒充「不唯一」。
+        const checkGlobalUnique = (): Promise<boolean | null> =>
+          env.GLOBAL_UNIQUE_DO
+            ? (
+                env.GLOBAL_UNIQUE_DO.get(
+                  env.GLOBAL_UNIQUE_DO.idFromName(
+                    globalShardName(ip, ua, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE),
+                  ),
+                ) as unknown as GlobalUniqueShardStub
+              )
+                .isUnique(ip, ua, { ttlMs })
+                .then((result) => result.isUnique)
+                .catch(() => null)
+            : Promise.resolve(null);
+        if (parallelUniqueTask) {
+          mark("pre-uniqueness");
           const resolved = await parallelUniqueTask;
           if (resolved?.batch) {
             unique = resolved.batch.isUnique;
@@ -1037,28 +1036,8 @@ export async function executeClick(
           } else if (resolved?.single) {
             unique = resolved.single.isUnique;
           }
-        }
-      } else if (typeof stub.isUniqueBatch === "function") {
-        // #347 stream 层：单 RPC 批判定（campaign 键 + entry campaign 的 active 候选 flow 键）。
-        // 延迟预算依据：设计文档 §3 方案 A「campaign+stream 合并为 1 RPC/点击（不变）」——
-        // 本次调用替换原 isUnique 调用，热路径 0 新增跳；DO 内为 O(flows) 次键查询（LRU 命中近零）。
-        // 注意：不能把方法解构出来调用（DO shard 实现依赖 this），用非空断言保留接收者。
-        mark("pre-uniqueness");
-        if (canDeferLocalUnique) {
-          unique = true;
-          defer(
-            stub.isUniqueBatch!(ip, ua, {
-              ttlMs,
-              bindVisitors,
-              landingId: bindVisitors ? entryPayload.landingId : undefined,
-              offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-              flows: activeFlowIds,
-            }).then(
-              () => undefined,
-              () => undefined,
-            ),
-          );
-        } else {
+        } else if (typeof stub.isUniqueBatch === "function") {
+          mark("pre-uniqueness");
           const batch = await timed(timingOn, c, "unique-batch", () =>
             stub.isUniqueBatch!(ip, ua, {
               ttlMs,
@@ -1070,23 +1049,6 @@ export async function executeClick(
           );
           unique = batch.isUnique;
           streamPerFlow = batch.perFlow;
-        }
-      } else {
-        if (canDeferLocalUnique) {
-          unique = true;
-          defer(
-            stub
-              .isUnique(ip, ua, {
-                ttlMs,
-                bindVisitors,
-                landingId: bindVisitors ? entryPayload.landingId : undefined,
-                offerId: bindVisitors === "slo" ? entryPayload.offerId : undefined,
-              })
-              .then(
-                () => undefined,
-                () => undefined,
-              ),
-          );
         } else {
           unique = (
             await timed(timingOn, c, "unique-single", () =>
@@ -1099,11 +1061,8 @@ export async function executeClick(
             )
           ).isUnique;
         }
+        globalUniquePromise = unique ? timed(timingOn, c, "global-unique", checkGlobalUnique) : Promise.resolve(false);
       }
-      // 本地已判重复 → 全球层必然也非新访客，直接定为 false，省掉一次跨分片 RPC。
-      // #perf：不在此处 await global-unique（~27ms），让它与 selectFlow / transfers / capacity-offer 并发；
-      // 若无同步消费者（!options.onDecision），改走 waitUntil 异步写入 GLOBAL_UNIQUE_DO，0 热路径延迟。
-      globalUniquePromise = unique ? timed(timingOn, c, "global-unique", checkGlobalUnique) : Promise.resolve(false);
     }
   }
   mark("post-uniqueness");
@@ -2139,26 +2098,38 @@ export async function executeClick(
       "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
     > | null;
     if (env.DB) {
-      try {
-        mark("pre-capacity-offer");
-        // #perf 第二杠杆：容量判定走版本化边缘缓存（Cache API → KV → D1 回源），
-        // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
-        const actual = await resolveCapacityOfferCached(
-          env,
-          selectedOfferId,
-          env.DB,
-          cacheBase,
-          (source) => {
-            capState.src = source;
-          },
-          undefined,
-          defer,
-        );
-        mark("post-capacity-offer");
-        offer = actual;
-        offerId = actual?.offerId ?? "";
-      } catch {
-        return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
+      const uncapped =
+        capacityCacheEnabled(env) && selectedOfferId
+          ? liveConfigsByCampaign.get(payload.campaignId)?.uncappedOffers?.[selectedOfferId]
+          : undefined;
+      if (uncapped) {
+        // 按需执行：未开启容量限制（conversion_cap_enabled=0）的 Offer 直接使用 LiveConfig 内联快照，
+        // 0 KV / 0 Cache API / 0 D1 子请求；Offer 编辑或开启 Cap 时会触发 campaign epoch 失效，自动切换回容量路径。
+        capState.src = "memo";
+        offer = uncapped;
+        offerId = uncapped.offerId;
+      } else {
+        try {
+          mark("pre-capacity-offer");
+          // #perf 第二杠杆：开启 Cap 的 Offer 走版本化边缘缓存（Cache API → KV → D1 回源），
+          // 稳态点击不再付单次 ≈160ms 的跨区 D1 往返。开关 CLICK_CAP_CACHE=off 立即回退逐击 D1。
+          const actual = await resolveCapacityOfferCached(
+            env,
+            selectedOfferId,
+            env.DB,
+            cacheBase,
+            (source) => {
+              capState.src = source;
+            },
+            undefined,
+            defer,
+          );
+          mark("post-capacity-offer");
+          offer = actual;
+          offerId = actual?.offerId ?? "";
+        } catch {
+          return c.json({ ok: false, status: 503, error: "Live offer storage unavailable" }, 503);
+        }
       }
     } else {
       offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);

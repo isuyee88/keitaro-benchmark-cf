@@ -286,11 +286,11 @@ describe("GET /c/:token 点击热路径", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
-  it("#753 B1: 无 uniqueness 消费者 → 本地判重异步化，AE d1 乐观置新访客", async () => {
+  it("#753 B1: 无 uniqueness 消费者 → 纯 Cookie 判重（0 DO 调用），AE d1 乐观置新访客", async () => {
     const payload = makePayload();
     const token = await ct3.sign(payload, SECRET);
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON);
-    // DO 后台将判为老访客，但 entry campaign 无 uniqueness filter / bindVisitors / onDecision → 不阻塞 302。
+    // 无 uniqueness filter / bindVisitors / onDecision → 纯 Cookie 判重，不打 UNIQUE_DO。
     uniqueStub.isUnique.mockResolvedValueOnce({ isUnique: false, dupe: "ip_ua" });
     const res = await app.request(
       `/c/${token}`,
@@ -298,10 +298,9 @@ describe("GET /c/:token 点击热路径", () => {
       env,
     );
     expect(res.status).toBe(302);
-    // 判重 RPC 已启动（后台 waitUntil 完成），但返回不再 await 其结论。
-    expect(uniqueStub.isUnique).toHaveBeenCalledTimes(1);
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
     const dp = writeDataPoint.mock.calls[0][0];
-    expect(dp.doubles[0]).toBe(1); // d1 乐观 isUnique=1（无 filter 点击不 await 判重）
+    expect(dp.doubles[0]).toBe(1); // d1 乐观 isUnique=1（纯 Cookie 首次访问）
   });
 
   it("需判重（flow 消费 uniqueness）→ repeat 仍 await 判重，AE d1=0", async () => {
@@ -1781,9 +1780,23 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
   const campaignCfg = (over: Record<string, unknown>): string =>
     JSON.stringify({ campaignId: "camp-1", state: "active", ...over });
   const tokenFor = async () => ct3.sign(makePayload(), SECRET);
+  // 需启用 uniqueness 消费者才进入 DO 判重路径（无消费者时走纯 Cookie 零 DO 模式）。
+  const uniqueFlow = JSON.stringify([
+    {
+      flowId: "f-u",
+      campaignId: "camp-1",
+      offerId: "offer-1",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: '{"uniqueness":["true"]}',
+      weight: 100,
+      position: 0,
+    },
+  ]);
 
   it("campaign.cookies_ttl=7776000 → isUnique 收到 ttlMs=7776000000", async () => {
-    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ cookiesTtl: 7776000 }));
+    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ cookiesTtl: 7776000 }), uniqueFlow);
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(uniqueStub.isUnique).toHaveBeenCalledWith("0.0.0.0", "M", {
@@ -1795,7 +1808,7 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
   });
 
   it("旧快照无 cookiesTtl → ttlMs undefined（DO 回退默认窗口；#347 P0 起为 24h）", async () => {
-    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({}));
+    const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({}), uniqueFlow);
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(uniqueStub.isUnique.mock.calls[0][2]).toEqual({
@@ -1827,7 +1840,7 @@ describe("#135 uniqueness 群：cookiesTtl/bindVisitors 进判重调用", () => 
 
   it("bindVisitors=s / null / 界外值 → 不进绑定键（仅 ip_ua）", async () => {
     for (const bind of ["s", null, "x"]) {
-      const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ bindVisitors: bind }));
+      const { env, uniqueStub } = makeEnv({}, OFFER_JSON, campaignCfg({ bindVisitors: bind }), uniqueFlow);
       await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
       expect(uniqueStub.isUnique.mock.calls[0][2]).toEqual({
         ttlMs: undefined,
@@ -1891,7 +1904,7 @@ describe("#347 stream 层：isUniqueBatch 批判定 + AE d5", () => {
   });
 
   it("旧 stub 只有 isUnique（回滚/既有测试替身）→ 回退单判，d5=0 不崩", async () => {
-    const flows = JSON.stringify([flowJson()]);
+    const flows = JSON.stringify([flowJson({ filters: '{"uniqueness":["true"]}' })]);
     const { env, writeDataPoint, uniqueStub } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
     const res = await app.request(`/c/${await tokenFor()}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
