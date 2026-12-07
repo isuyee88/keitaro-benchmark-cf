@@ -17,6 +17,7 @@ import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
+import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
 import CountryJsonField from "../components/CountryJsonField";
 import OfferSettingsEditor from "../components/OfferSettingsEditor";
 import OfferValuesEditor from "../components/OfferValuesEditor";
@@ -1783,12 +1784,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         if (name === "networks" && key === "postback_key") {
           if (isNew || !id) return null;
           return (
-            <NetworkPostbackKey
-              key={key}
-              networkId={id}
-              prefix={typeof q.data?.postback_key_prefix === "string" ? q.data.postback_key_prefix : null}
-              onChanged={() => void qc.invalidateQueries({ queryKey: ["entity", "networks", id] })}
-            />
+            <div key={key} className="space-y-4">
+              <NetworkPostbackKey
+                networkId={id}
+                prefix={typeof q.data?.postback_key_prefix === "string" ? q.data.postback_key_prefix : null}
+                onChanged={() => void qc.invalidateQueries({ queryKey: ["entity", "networks", id] })}
+              />
+              <NetworkConnectorPanel networkId={id} />
+            </div>
           );
         }
         if (!f) return null;
