@@ -10,9 +10,12 @@
 import type { Context, Hono } from "hono";
 
 import type { Env } from "../../../types";
-import { queryAll } from "../../../infra/db";
+import { executeSql, queryAll } from "../../../infra/db";
 import { writeConversion } from "../../../lib/conversions";
+import { invalidateConfigForEntity } from "../../../lib/live-config-cache";
+import { syncOfferConfig } from "../../../lib/offer-config";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
+import { validOfferUrl } from "../../../lib/offer-url";
 import {
   CONNECTOR_MAX_ROWS,
   isConnectorKind,
@@ -63,19 +66,91 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
   }
 }
 
-async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOffer[]> {
-  const rows = await queryAll<OfferRow>(
+interface ExistingOfferWithId extends ExistingOffer {
+  id: string;
+}
+
+async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOfferWithId[]> {
+  const rows = await queryAll<OfferRow & { id: number | string }>(
     db,
-    "SELECT name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
+    "SELECT id, name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
     [networkId],
   );
   return rows.map((r) => ({
+    id: String(r.id),
     name: r.name,
     url: r.url,
     status: r.status,
     payout: r.payout ?? null,
     currency: r.currency ?? null,
   }));
+}
+
+async function upsertSyncedOffer(
+  db: D1Database,
+  networkId: string,
+  offer: { name: string; url: string; status: string; payout?: number; currency?: string },
+  match: ExistingOfferWithId | undefined,
+): Promise<{ op: "created" | "updated"; id: string }> {
+  const payout = offer.payout ?? null;
+  const currency = offer.currency ?? null;
+  if (match) {
+    await executeSql(
+      db,
+      `UPDATE offers
+          SET url = ?, status = ?, payout = COALESCE(?, payout), currency = COALESCE(?, currency),
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE id = ? AND archived_at IS NULL`,
+      [offer.url, offer.status, payout, currency, match.id],
+    );
+    return { op: "updated", id: match.id };
+  }
+  const res = await executeSql(
+    db,
+    `INSERT INTO offers (name, url, status, payout, currency, network_id) VALUES (?, ?, ?, ?, ?, ?)`,
+    [offer.name, offer.url, offer.status, payout, currency, networkId],
+  );
+  return { op: "created", id: res.lastRowId != null ? String(res.lastRowId) : "" };
+}
+
+/** #926：apply=true 时按 name+network_id 幂等直落 offers 表，并同步 KV 配置与失效缓存。 */
+async function applyOfferPlan(
+  env: Env,
+  networkId: string,
+  plan: ReturnType<typeof planOfferSync>,
+  existing: ExistingOfferWithId[],
+): Promise<{ created: number; updated: number; failed: { name: string; reason: string }[] }> {
+  const existingByName = new Map(existing.map((e) => [e.name.toLowerCase(), e]));
+  let created = 0;
+  let updated = 0;
+  const failed: { name: string; reason: string }[] = [];
+  const touchedIds: string[] = [];
+
+  for (const offer of [...plan.create, ...plan.update]) {
+    if (!validOfferUrl(offer.url)) {
+      failed.push({ name: offer.name, reason: "invalid offer url" });
+      continue;
+    }
+    try {
+      const done = await upsertSyncedOffer(env.DB, networkId, offer, existingByName.get(offer.name.toLowerCase()));
+      if (done.op === "created") created += 1;
+      else updated += 1;
+      if (done.id) touchedIds.push(done.id);
+    } catch (e) {
+      failed.push({ name: offer.name, reason: e instanceof Error ? e.message : "write failed" });
+      if (failed.length >= 50) break;
+    }
+  }
+
+  for (const id of touchedIds.slice(0, 50)) {
+    try {
+      await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, { id }, env.DB);
+      await invalidateConfigForEntity(env, "offers", id);
+    } catch {
+      /* 缓存刷新尽力而为，不阻断同步回执 */
+    }
+  }
+  return { created, updated, failed };
 }
 
 /** 把 ConnectorConversion 落库；幂等由 writeConversion 保证（conversion_id）。 */
@@ -134,6 +209,7 @@ async function syncOffers(c: ConnectorCtx) {
   if (!networkId) return c.json({ ok: false, status: 400, error: "network id required" }, 400);
   const cfg = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId);
   if (!cfg?.offersUrl) return c.json({ ok: false, status: 400, error: "connector not configured" }, 400);
+  const body = await readJson(c);
   const connector = resolveConnector(cfg.kind);
   let incoming;
   try {
@@ -143,7 +219,20 @@ async function syncOffers(c: ConnectorCtx) {
   }
   const existing = await loadExistingOffers(c.env.DB, networkId);
   const plan = planOfferSync(incoming, existing);
-  // 落库交给既有 /api/admin/offers/import（单源 upsert + 配置同步/缓存失效），这里只回计划与可提交行。
+  if (body.apply === true) {
+    const applied = await applyOfferPlan(c.env, networkId, plan, existing);
+    return c.json({
+      ok: true,
+      dryRun: false,
+      fetched: incoming.length,
+      create: plan.create.length,
+      update: plan.update.length,
+      unchanged: plan.unchanged.length,
+      staleLocalOnly: plan.staleLocalOnly,
+      ...applied,
+    });
+  }
+  // dry-run 默认只回计划与可提交行（兼容既有契约 + 前端预览 diff）。
   const rows = [...plan.create, ...plan.update].map((o) => ({
     name: o.name,
     url: o.url,
@@ -154,13 +243,14 @@ async function syncOffers(c: ConnectorCtx) {
   }));
   return c.json({
     ok: true,
+    dryRun: true,
     fetched: incoming.length,
     create: plan.create.length,
     update: plan.update.length,
     unchanged: plan.unchanged.length,
     staleLocalOnly: plan.staleLocalOnly,
     importRows: rows,
-    applyHint: "POST /api/admin/offers/import with { rows } to apply (single idempotent upsert path)",
+    applyHint: "POST /api/admin/networks/:id/sync-offers with { apply: true } or POST /api/admin/offers/import",
   });
 }
 
