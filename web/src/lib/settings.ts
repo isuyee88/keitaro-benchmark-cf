@@ -8,6 +8,8 @@ import type { IpReputationSettings } from "../../../shared/ip-reputation";
 export interface MainSettings {
   landingPath: string;
   currency: string;
+  /** 成本/收入金额显示小数位（0..6，默认 2；低单价如 0.0004 可设 4 或 6）。 */
+  moneyDecimals?: number;
   s2sTimeoutSeconds: number;
   /** #444 归因窗口（分钟）；超窗回传 422。 */
   attributionWindowMinutes: number;

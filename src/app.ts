@@ -259,6 +259,7 @@ async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): P
     const safeJson = JSON.stringify({
       currency: settings.main.currency,
       timezone: settings.main.reportTimezone,
+      moneyDecimals: settings.main.moneyDecimals,
     }).replace(/</g, "\\u003c");
     const hydrated = html.replace(
       "</head>",

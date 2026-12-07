@@ -79,6 +79,8 @@ export const mainSettingsSchema = z.object({
     .trim()
     .regex(/^[A-Z]{3}$/, "currency must be ISO-4217")
     .default("USD"),
+  /** 成本/收入金额展示小数位数（默认 2 位；低单价 CPA/CPV 联盟可配 4–6 位以完整显示如 $0.0004）。 */
+  moneyDecimals: z.number().int().min(0).max(6).default(2),
   s2sTimeoutSeconds: z.number().int().min(1).max(600).default(5),
   // #444 归因窗口（分钟）：转化回传距点击超过该窗口即不予归因（422）。
   // 默认 10080 = 7 天，与既有 ct3 TOKEN_TTL_MS 一致，升级不改变现网行为。

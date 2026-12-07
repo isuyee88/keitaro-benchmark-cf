@@ -17,7 +17,7 @@ export const DASHBOARD_KPIS: KpiDef[] = [
   { key: "clicks", label: "Clicks", value: (s) => fmtInt(s.clicks) },
   { key: "uniques", label: "UC (campaign)", value: (s) => fmtInt(s.uniques) },
   { key: "conversions", label: "Conv.", value: (s) => fmtInt(s.conversions) },
-  { key: "cost", label: "Cost", value: (s) => fmtMoney(s.cost, 4) },
+  { key: "cost", label: "Cost", value: (s) => fmtMoney(s.cost) },
   { key: "revenue", label: "Revenue (confirmed)", value: (s) => fmtMoney(s.revenue) },
   {
     key: "profit",

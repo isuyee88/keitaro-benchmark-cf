@@ -5,7 +5,7 @@ import { Link, Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
-import { setDisplayCurrency } from "../../lib/display-currency";
+import { setDisplayCurrency, setDisplayMoneyDecimals } from "../../lib/display-currency";
 import { setDisplayTimezone } from "../../lib/display-timezone";
 import { formatSettingsError, settingsRetryOptions } from "../../lib/settings-retry";
 import AppearanceSettings from "./AppearanceSettings";
@@ -61,8 +61,9 @@ export default function SettingsPage() {
     try {
       await saveSettings(key, value);
       if (key === "main") {
-        const main = value as { currency?: string; reportTimezone?: string };
+        const main = value as { currency?: string; reportTimezone?: string; moneyDecimals?: number };
         setDisplayCurrency(main.currency);
+        setDisplayMoneyDecimals(main.moneyDecimals);
         setDisplayTimezone(main.reportTimezone);
       }
       await qc.invalidateQueries({ queryKey: ["settings"] });

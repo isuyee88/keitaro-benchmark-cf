@@ -4,6 +4,7 @@
 export interface RuntimeDisplay {
   currency?: string;
   timezone?: string;
+  moneyDecimals?: number;
 }
 
 let pending: Promise<RuntimeDisplay> | null = null;
