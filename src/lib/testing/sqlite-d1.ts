@@ -91,6 +91,7 @@ const MIGRATIONS = [
   // 已有 indexes.test.ts 守卫，故测试库仅加载 0068 建表迁移）。
   "0068_alarm_rules.sql",
   "0070_sync_jobs_and_proposals.sql",
+  "0071_zone_conv_rollup.sql",
 ];
 
 interface SqliteStatement {
