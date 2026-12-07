@@ -73,7 +73,7 @@ import {
   type VisitorBundleStub,
 } from "../lib/visitor-binding";
 import type { FlowCapBatchRequest, FlowCapReleaseRequest, FlowCapResult } from "../durable/UniqueShard";
-import { isBlocked, matchBlockingRule, safeBlockRedirect } from "../lib/list-rules";
+import { matchBlockingRule, safeBlockRedirect } from "../lib/list-rules";
 import { INBOUND_PARAMETER_KEYS, parseFlowFilters } from "../../shared/flow-filters";
 import { newUnifiedClickId } from "../../shared/click-id";
 import { stableNetworkSignals } from "../lib/click-id-signals";
@@ -584,7 +584,6 @@ export async function executeClick(
     !entryUsesUniquenessFilter &&
     !entryUsesVisitorBinding &&
     !entryHasTransferFlow;
-  const canDeferLocalUnique = canSkipUniquenessDo;
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
