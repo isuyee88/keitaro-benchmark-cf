@@ -9,12 +9,14 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { getCacheTelemetrySnapshot } from "../lib/cache-telemetry";
 import { queryCacheHitRatePersisted } from "../lib/cache-hitrate-query";
+import { queryD7ZeroPersisted } from "../lib/cache-hitrate-query";
 
 export const cacheHitMetrics = new Hono<{ Bindings: Env }>();
 
 cacheHitMetrics.get("/", async (c) => {
   const snapshot = getCacheTelemetrySnapshot();
   const persisted = await queryCacheHitRatePersisted((c.env ?? {}) as Env, 24 * 3600_000);
+  const d7Zero = await queryD7ZeroPersisted((c.env ?? {}) as Env, 24 * 3600_000);
   return c.json({
     collectedAt: new Date().toISOString(),
     // 本 isolate 生命周期内统计；isolate 冷启动重置，勿与生产多 colo 累加直接比较。
@@ -22,5 +24,7 @@ cacheHitMetrics.get("/", async (c) => {
     ...snapshot,
     // 生产级：读 CACHE_AE 的 24h 持久化聚合（跨 isolate/colo）；null=暂无数据或 AE 不可用。
     persisted,
+    // #1091-AE：d7 判别信号（bridgeTimeMs 缺失 vs 0、memo 占比），跨 isolate/colo 24h；null=暂无数据。
+    d7Zero,
   });
 });

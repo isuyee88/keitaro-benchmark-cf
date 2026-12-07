@@ -465,6 +465,24 @@ export async function executeClick(
     if (options.dryRun) return;
     const d7Signal = d7ZeroSignal(row, { hasExecutionCtx, ipReputationSettled });
     if (d7Signal) console.warn(d7Signal);
+    // #1091-AE：把 d7 判别信号同时写进 CACHE_AE（新命名空间 __d7zero），
+    // 供管理端 /api/admin/cache-hit-metrics 免日志凭据读回（区分 bridgeTimeMs 缺失 vs 0、memo 占比）。
+    if (d7Signal) {
+      try {
+        env.CACHE_AE?.writeDataPoint?.({
+          indexes: ["__d7zero"],
+          doubles: [
+            d7Signal.bridgeTimeMs === undefined ? 1 : 0,
+            d7Signal.cfgSrc === "memo" ? 1 : 0,
+            d7Signal.capSrc === "memo" ? 1 : 0,
+            Number(d7Signal.httpStatus) || 0,
+          ],
+          blobs: [String(d7Signal.clickId ?? ""), String(d7Signal.campaignId ?? "")],
+        });
+      } catch {
+        /* AE 写失败不阻断点击 */
+      }
+    }
     if (
       hasExecutionCtx &&
       ipReputationEnabledForClick &&

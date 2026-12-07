@@ -80,3 +80,61 @@ export async function queryCacheHitRatePersisted(
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+
+/** #1091-AE：__d7zero 命名空间的 d7 判别聚合（跨 isolate/colo，读 CACHE_AE）。
+ * datapoint 布局契约（与 click.ts writeClick 写端一致）：
+ *   indexes=[\"__d7zero\"]、doubles=[absentFlag,cfgMemo,capMemo,httpStatus]、blobs=[clickId,campaignId]
+ *   → AE SQL：index1、double1..double4、blob1..blob2。只读，失败降级返回 null。 */
+export interface D7ZeroPersisted {
+  total: number;
+  absent: number; // absentFlag=1（bridgeTimeMs undefined，未设置）
+  valueZero: number; // absentFlag=0（bridgeTimeMs 为 0）
+  cfgMemo: number;
+  capMemo: number;
+  windowMs: number;
+  dataset: string;
+}
+
+export async function queryD7ZeroPersisted(
+  env: Env,
+  windowMs = 24 * 3600_000,
+  now = Date.now(),
+): Promise<D7ZeroPersisted | null> {
+  if (typeof env.ANALYTICS_SQL?.query !== "function") return null;
+  const dataset = CACHE_DATASET_FOR(env);
+  const until = new Date(now).toISOString();
+  const since = new Date(now - windowMs).toISOString();
+  const sql = `SELECT
+        COUNT() AS total,
+        SUM(CASE WHEN double1 = 1 THEN 1 ELSE 0 END) AS absent,
+        SUM(CASE WHEN double2 = 1 THEN 1 ELSE 0 END) AS cfgMemo,
+        SUM(CASE WHEN double3 = 1 THEN 1 ELSE 0 END) AS capMemo
+      FROM events.analyticsEngine."${dataset}"
+      WHERE index1 = '__d7zero'
+        AND timestamp >= $since AND timestamp < $until
+      LIMIT 1`;
+  try {
+    const raw: unknown = await Promise.race([
+      env.ANALYTICS_SQL.query({ query: sql, params: { since, until } }),
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => reject(new Error("d7zero query timeout")), AE_QUERY_TIMEOUT_MS);
+      }),
+    ]);
+    const rows = Array.isArray(raw) ? raw : ((raw as { data?: unknown[] } | undefined)?.data ?? []);
+    const row = (Array.isArray(rows) ? rows[0] : undefined) as Record<string, unknown> | undefined;
+    const num = (k: string): number => Number(row?.[k] ?? 0);
+    const total = num("total");
+    const absent = num("absent");
+    return {
+      total,
+      absent,
+      valueZero: total - absent,
+      cfgMemo: num("cfgMemo"),
+      capMemo: num("capMemo"),
+      windowMs,
+      dataset,
+    };
+  } catch {
+    return null;
+  }
+}
