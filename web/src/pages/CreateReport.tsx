@@ -16,6 +16,7 @@ import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import MantinePager from "../components/MantinePager";
 import ReportGrid from "../components/ReportGrid";
+import { ReportRowPauseButton, actionableEntityForDim } from "../components/ReportRowActions";
 import SavedReportsPopover from "../components/SavedReportsPopover";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
@@ -963,6 +964,7 @@ export default function CreateReport() {
                     ...shown.map((m) =>
                       displayReportMetric(m.key, conversionsAvailable, () => totalCell(m.key, rows), m.ast),
                     ),
+                    ...(actionableEntityForDim(activeApplied.dims?.[0]) ? [""] : []),
                   ],
                 }
               : undefined
@@ -1000,6 +1002,25 @@ export default function CreateReport() {
               align: "right" as const,
               render: m.render,
             })),
+            ...(actionableEntityForDim(activeApplied?.dims?.[0])
+              ? [
+                  {
+                    key: "__actions",
+                    label: "Action",
+                    align: "right" as const,
+                    render: (r: GroupedRow) => {
+                      const primaryDim = activeApplied!.dims[0];
+                      const entity = actionableEntityForDim(primaryDim);
+                      const id = r.values[0];
+                      if (!entity || !id || id === "(empty)" || id === "—") return null;
+                      const label = query.data?.labels?.[primaryDim]?.[id]
+                        ? entityLabel(query.data.labels[primaryDim][id], id)
+                        : id;
+                      return <ReportRowPauseButton target={{ entity, id, label }} />;
+                    },
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
