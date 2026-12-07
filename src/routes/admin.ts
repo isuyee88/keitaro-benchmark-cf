@@ -847,15 +847,20 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return c.json({ ok: false, status: 502, error: workbenchReadError(error) }, 502);
       }
     } else {
-      const q = listEntityPaged(def, limit, offset, filter, sort, rawOrder);
-      const cq = countEntityFiltered(def, filter);
-      // List and COUNT share one D1 batch for database column sorts.
-      const [listResult, countResult] = await executeBatch(db, [
-        prepareStmt(db, q.sql, q.params),
-        prepareStmt(db, cq.sql, cq.params),
-      ]);
-      listRows = (listResult.results ?? []) as Record<string, unknown>[];
-      total = Number((countResult.results?.[0] as { n?: number } | undefined)?.n ?? 0);
+      // #974(S1) 消除列表首页全表 COUNT(*) 读放大：
+      // 多查 1 行（limit + 1）——若 offset === 0 且未满页（returned <= limit），总行数即精确等于 returned，
+      // 直接省掉一次全表 COUNT(*)；否则按原契约执行精确 COUNT(*)（不改变任何分页/筛选/响应契约）。
+      const q = listEntityPaged(def, limit + 1, offset, filter, sort, rawOrder);
+      const fetched = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
+      const hasMore = fetched.length > limit;
+      listRows = hasMore ? fetched.slice(0, limit) : fetched;
+      if (!hasMore && (offset === 0 || listRows.length > 0)) {
+        total = offset + listRows.length;
+      } else {
+        const cq = countEntityFiltered(def, filter);
+        const countRow = await queryOne<{ n?: number }>(db, cq.sql, cq.params);
+        total = Number(countRow?.n ?? 0);
+      }
     }
     const rows = serializeEntityRows(listRows).map((row) => (name === "flows" ? withFlowMembership(row) : row));
     let capacities: Awaited<ReturnType<typeof readOfferCapacities>> | undefined;

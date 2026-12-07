@@ -13,6 +13,7 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
+import { CACHE_TTL, edgeCache, readThroughEdgeJson } from "../infra/cache";
 import { redactOutboundPostbackUrl } from "../lib/outbound-url";
 
 export const adminNotifications = new Hono<{ Bindings: Env }>();
@@ -129,18 +130,26 @@ async function readDomainFailures(db: D1Database, limit: number): Promise<AdminN
   });
 }
 
+const NOTIFICATIONS_CACHE_TTL_SECONDS = Math.min(30, CACHE_TTL.statsKv);
+
 adminNotifications.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const limit = parseLimit(new URL(c.req.url).searchParams.get("limit"));
   const perKind = Math.min(limit, PER_KIND_LIMIT);
-  const [rollup, postback, domain] = await Promise.all([
-    readRollupFailures(c.env.DB, perKind),
-    readPostbackFailures(c.env.DB, perKind),
-    readDomainFailures(c.env.DB, perKind),
-  ]);
-  // ISO UTC 字典序即时间序；同 at 时按 id 保持稳定顺序。
-  const items = [...rollup, ...postback, ...domain]
-    .sort((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))
-    .slice(0, limit);
-  return c.json({ ok: true, generatedAt: new Date().toISOString(), limit, items } satisfies NotificationsResponse);
+  const cacheKey = `notifications:v1:${c.env.ENVIRONMENT || "production"}:${limit}`;
+  // #974(S1) 通知轮询边际降读：同一管理端 30s 内重复轮询复用本 colo Cache API 聚合快照，
+  // 不反复扫 rollup_runs / admin_logs / domains；HTTP 响应仍保持 no-store 且要求 requireAdmin 鉴权。
+  const payload = await readThroughEdgeJson(edgeCache(), cacheKey, NOTIFICATIONS_CACHE_TTL_SECONDS, async () => {
+    const [rollup, postback, domain] = await Promise.all([
+      readRollupFailures(c.env.DB, perKind),
+      readPostbackFailures(c.env.DB, perKind),
+      readDomainFailures(c.env.DB, perKind),
+    ]);
+    // ISO UTC 字典序即时间序；同 at 时按 id 保持稳定顺序。
+    const items = [...rollup, ...postback, ...domain]
+      .sort((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))
+      .slice(0, limit);
+    return { ok: true, generatedAt: new Date().toISOString(), limit, items } satisfies NotificationsResponse;
+  });
+  return c.json(payload);
 });
