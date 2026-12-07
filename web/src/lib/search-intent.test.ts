@@ -22,4 +22,23 @@ describe("parseSearchIntent (#881)", () => {
     expect(res[0].path).toContain("range=7d");
     expect(res[0].path).toContain("rejected");
   });
+
+  it("#934 将维度+指标排序+时间+国家意图解析为 CreateReport 报表路由（确定性，不接 LLM）", () => {
+    const res = parseSearchIntent("yesterday US lowest roi offer");
+    expect(res[0].key).toBe("intent-report");
+    expect(res[0].path).toContain("/reports/create?");
+    expect(res[0].path).toContain("dims=offerId");
+    expect(res[0].path).toContain("range=yesterday");
+    expect(res[0].path).toContain("filter_country=eq%3AUS");
+    expect(res[0].path).toContain("sort=roi");
+    expect(res[0].path).toContain("order=asc");
+  });
+
+  it("#934 支持中文自然语言报表意图", () => {
+    const res = parseSearchIntent("昨天 亏损 offer");
+    expect(res[0].key).toBe("intent-report");
+    expect(res[0].path).toContain("dims=offerId");
+    expect(res[0].path).toContain("range=yesterday");
+    expect(res[0].path).toContain("sort=roi");
+  });
 });
