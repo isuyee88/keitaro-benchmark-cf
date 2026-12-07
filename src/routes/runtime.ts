@@ -21,7 +21,12 @@ runtime.get("/geo-profiles", requireAdmin, async (c) => {
 runtime.get("/currency", async (c) => {
   const settings = await loadRuntimeSettings(c.env);
   c.header("Cache-Control", "no-store");
-  return c.json({ ok: true, currency: settings.main.currency, timezone: settings.main.reportTimezone });
+  return c.json({
+    ok: true,
+    currency: settings.main.currency,
+    timezone: settings.main.reportTimezone,
+    moneyDecimals: settings.main.moneyDecimals,
+  });
 });
 
 // #14：自定义指标公式的只读投影（名称/公式/格式/小数位，无其他设置内容）。
@@ -44,6 +49,7 @@ adminBootstrap.get("/", async (c) => {
       : null,
     currency: settings.main.currency,
     timezone: settings.main.reportTimezone,
+    moneyDecimals: settings.main.moneyDecimals,
     customMetrics: settings.customMetrics,
   });
 });

@@ -21,20 +21,20 @@ describe("GET /api/runtime/currency", () => {
   it("无快照 → USD，且不保留可能过期的 HTTP 投影", async () => {
     const res = await app.request("/api/runtime/currency", {}, envWith(null));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai" });
+    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai", moneyDecimals: 2 });
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("KV 快照 → 返回设置币种", async () => {
     const cached = JSON.stringify({ version: 1, main: { currency: "EUR" } });
     const res = await app.request("/api/runtime/currency", {}, envWith(cached));
-    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai" });
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai", moneyDecimals: 2 });
   });
 
   it("坏 JSON → 默认 USD（不 5xx）", async () => {
     const res = await app.request("/api/runtime/currency", {}, envWith("{bad"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai" });
+    expect(await res.json()).toEqual({ ok: true, currency: "USD", timezone: "Asia/Shanghai", moneyDecimals: 2 });
   });
 
   it("PUT /api/admin/settings/main → 写穿 KV → 公开投影立即更新", async () => {
@@ -59,20 +59,20 @@ describe("GET /api/runtime/currency", () => {
       {
         method: "PUT",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ currency: "EUR" }),
+        body: JSON.stringify({ currency: "EUR", moneyDecimals: 4 }),
       },
       env,
     );
     expect(put.status).toBe(200);
 
     const res = await app.request("/api/runtime/currency", {}, env);
-    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai" });
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "Asia/Shanghai", moneyDecimals: 4 });
   });
 
   it("报表时区与币种同一次读取返回（#463：图表轴按报表时区渲染）", async () => {
     const cached = JSON.stringify({ version: 1, main: { currency: "EUR", reportTimezone: "America/Los_Angeles" } });
     const res = await app.request("/api/runtime/currency", {}, envWith(cached));
-    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "America/Los_Angeles" });
+    expect(await res.json()).toEqual({ ok: true, currency: "EUR", timezone: "America/Los_Angeles", moneyDecimals: 2 });
   });
 });
 

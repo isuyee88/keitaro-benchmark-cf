@@ -1,7 +1,7 @@
 import { apiFetch } from "./api";
 import { isFreshReadWindow } from "./admin-fresh-read";
 import { logTimestampUtc } from "./log-timestamp";
-import { getDisplayCurrency } from "./display-currency";
+import { getDisplayCurrency, getDisplayMoneyDecimals } from "./display-currency";
 // #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
 import { isoToDayKeyTz, dayKeyStartUtcTz, tzOffsetMs } from "./calendar";
 import { yearKeyRange } from "./report-range";
@@ -752,8 +752,8 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: "A$",
 };
 
-/** 金额格式：符号由 ISO-4217 币种决定；未知币种显示代码前缀，不默认成 $。 */
-export function fmtMoney(v: number, digits = 2, currency = getDisplayCurrency()): string {
+/** 金额格式：符号由 ISO-4217 币种决定；默认小数位来自 Settings → Main（moneyDecimals，支持 0–6 位以展示如 $0.0004）。 */
+export function fmtMoney(v: number, digits = getDisplayMoneyDecimals(), currency = getDisplayCurrency()): string {
   const code = (currency || "USD").toUpperCase();
   const symbol = CURRENCY_SYMBOLS[code];
   const amount = (v || 0).toFixed(digits);

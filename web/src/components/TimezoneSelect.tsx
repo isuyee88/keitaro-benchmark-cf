@@ -1,14 +1,21 @@
 // TimezoneSelect.tsx —— #947/#942：报表时区可搜索下拉（Combobox 原生，镜像 RelationSelect 模式）。
 // 用 Combobox 而非原生 <select>，是因为 IANA 时区 400+ 项、原生 select 无法输入过滤。
+// 每个选项同时展示标准 UTC 偏移（如 "(UTC+8) Asia/Shanghai"），并支持直接按 "+8" / "UTC-5" / 城市名搜索。
 import { useMemo, useState } from "react";
 import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { utcOffsetLabel } from "../lib/display-timezone";
+
+export function formatTimezoneOption(zone: string): string {
+  const offset = utcOffsetLabel(zone);
+  return offset ? `(${offset}) ${zone}` : zone;
+}
 
 export default function TimezoneSelect({
   value,
   onChange,
   zones,
   testId,
-  placeholder = "Search timezone…",
+  placeholder = "Search timezone or UTC offset (e.g. +8, Tokyo)…",
 }: {
   value: string;
   onChange: (zone: string) => void;
@@ -25,8 +32,12 @@ export default function TimezoneSelect({
       setQuery("");
     },
   });
+  const labeled = useMemo(() => zones.map((z) => ({ zone: z, label: formatTimezoneOption(z) })), [zones]);
   const q = query.trim().toLowerCase();
-  const matches = useMemo(() => (q ? zones.filter((z) => z.toLowerCase().includes(q)) : zones), [zones, q]);
+  const matches = useMemo(
+    () => (q ? labeled.filter((item) => item.label.toLowerCase().includes(q)) : labeled),
+    [labeled, q],
+  );
   const choose = (next: string) => {
     onChange(next);
     combobox.closeDropdown();
@@ -35,14 +46,14 @@ export default function TimezoneSelect({
     <Combobox store={combobox} withinPortal keepMounted={false} onOptionSubmit={(v) => choose(v)}>
       <Combobox.Target>
         <input
-          className="tc-input w-[220px]"
+          className="tc-input w-[280px]"
           autoComplete="off"
           role="combobox"
           aria-expanded={open}
           aria-autocomplete="list"
           data-testid={testId}
           placeholder={placeholder}
-          value={open ? query : value}
+          value={open ? query : formatTimezoneOption(value)}
           onFocus={() => {
             setOpen(true);
             setQuery("");
@@ -57,9 +68,9 @@ export default function TimezoneSelect({
       <Combobox.Dropdown p={0}>
         <ScrollArea.Autosize mah={256} type="scroll">
           <Combobox.Options aria-label="Timezone options">
-            {matches.map((z) => (
-              <Combobox.Option key={z} value={z} active={z === value}>
-                {z}
+            {matches.map((item) => (
+              <Combobox.Option key={item.zone} value={item.zone} active={item.zone === value}>
+                {item.label}
               </Combobox.Option>
             ))}
             {matches.length === 0 && <Combobox.Empty>No matching timezone</Combobox.Empty>}
