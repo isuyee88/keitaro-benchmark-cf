@@ -194,7 +194,8 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
     const requestContext = parseClickRequestContext(r.requestContext);
     const httpStatus = Number(r.httpStatus) || undefined;
     const rawWorkerMs = r.workerMs != null ? Number(r.workerMs) : NaN;
-    const workerMs = Number.isFinite(rawWorkerMs) && rawWorkerMs > 0 ? Math.round(rawWorkerMs) : undefined;
+    // #1091 缓解：double7 存在即展示（0 表示 <1ms 超快路径），不再空白；仅缺失(null/NaN)→undefined→“—”
+    const workerMs = Number.isFinite(rawWorkerMs) ? Math.round(rawWorkerMs) : undefined;
     const botScore =
       r.botScore != null && Number.isFinite(Number(r.botScore)) && Number(r.botScore) > 0
         ? Number(r.botScore)

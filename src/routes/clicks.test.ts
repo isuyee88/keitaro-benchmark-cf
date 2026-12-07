@@ -494,3 +494,16 @@ describe("GET /api/admin/clicks/export (#494 / #537 S2 服务端流式导出)", 
     expect(badFormat.status).toBe(400);
   });
 });
+
+describe("mapClickRows workerMs (#1091 缓解)", () => {
+  it("keeps an explicit 0 (sub-ms fast path) and blanks only absent values", () => {
+    const [withNull] = mapClickRows([{ workerMs: null }]);
+    expect(withNull.workerMs).toBeUndefined();
+    const [withUndefined] = mapClickRows([{}]);
+    expect(withUndefined.workerMs).toBeUndefined();
+    const [withZero] = mapClickRows([{ workerMs: 0 }]);
+    expect(withZero.workerMs).toBe(0);
+    const [positive] = mapClickRows([{ workerMs: 23 }]);
+    expect(positive.workerMs).toBe(23);
+  });
+});
