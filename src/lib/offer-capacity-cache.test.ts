@@ -337,4 +337,33 @@ describe("#perf 容量判定边缘缓存", () => {
     ).resolves.toMatchObject({ offerId: "1", url: "https://o1.example/" });
     expect(src).toEqual(["d1"]); // 退化来源记为 d1（本击实付回源）
   });
+
+  it("高水位动态缩窗：容量用量 ≥90% 时自动把 3600s 缓存收窄到 15s，低水位仍保持长缓存", async () => {
+    await DB.prepare(
+      "UPDATE offers SET conversion_cap_enabled = 1, total_cap = 10, daily_cap = NULL WHERE id = 1",
+    ).run();
+    await DB.prepare(
+      "INSERT OR REPLACE INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at) VALUES ('1', 9, '2026-12-07', 0, '2026-12-07T00:00:00.000Z')",
+    ).run();
+    let nowMs = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    try {
+      const { env } = makeEnv(DB, {
+        kv: new Map([["livecfg:v1:version", "v1"]]),
+        ttlSeconds: "3600",
+      });
+      const src: string[] = [];
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+      // 10s 内仍命中 memo（≤ 15s 高水位窗）
+      nowMs += 10_000;
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+      // 超过 15s（即使远小于 3600s）自动触发回源 D1 核对最新余额
+      nowMs += 10_000;
+      await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+      expect(src).toEqual(["d1", "memo", "d1"]);
+    } finally {
+      nowSpy.mockRestore();
+      resetLiveConfigCacheMemos();
+    }
+  });
 });

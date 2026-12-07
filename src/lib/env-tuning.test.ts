@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  capacityHighWatermarkTtlMs,
+  clickRawContextMode,
   configSelectorMemoMs,
   cronTaskTimeoutMs,
+  flowCapExhaustedMemoMs,
   notificationsCacheTtlSeconds,
   rangeHistoricalCacheTtlSeconds,
   rangeLiveCacheTtlSeconds,
@@ -9,6 +12,7 @@ import {
   reportCacheTtlSeconds,
   rollupFreshnessSloHours,
   rollupLookbackHours,
+  shouldCaptureRawClickContext,
   statsCacheTtlSeconds,
 } from "./env-tuning";
 
@@ -26,9 +30,13 @@ describe("env-tuning Worker runtime variable overrides", () => {
     expect(rollupFreshnessSloHours({})).toBe(3);
     expect(rollupLookbackHours({})).toBe(3);
     expect(cronTaskTimeoutMs({})).toBe(20_000);
+    expect(capacityHighWatermarkTtlMs({})).toBe(15_000);
+    expect(flowCapExhaustedMemoMs({})).toBe(5_000);
+    expect(clickRawContextMode({})).toBe("on");
+    expect(shouldCaptureRawClickContext({}, "click-1")).toBe(true);
   });
 
-  it("honors valid Worker env overrides", () => {
+  it("honors valid Worker env overrides including CLICK_RAW_CONTEXT_MODE", () => {
     const env = {
       CONFIG_SELECTOR_MEMO_MS: "8000",
       REPORT_CACHE_TTL: "180",
@@ -40,6 +48,9 @@ describe("env-tuning Worker runtime variable overrides", () => {
       ROLLUP_FRESHNESS_SLO_HOURS: "6",
       ROLLUP_LOOKBACK_HOURS: "5",
       CRON_TASK_TIMEOUT_MS: "25000",
+      CAPACITY_HIGH_WATERMARK_TTL_SEC: "10",
+      FLOW_CAP_EXHAUSTED_MEMO_MS: "0",
+      CLICK_RAW_CONTEXT_MODE: "off",
     };
     expect(configSelectorMemoMs(env)).toBe(8_000);
     expect(reportCacheTtlSeconds(env)).toBe(180);
@@ -51,5 +62,16 @@ describe("env-tuning Worker runtime variable overrides", () => {
     expect(rollupFreshnessSloHours(env)).toBe(6);
     expect(rollupLookbackHours(env)).toBe(5);
     expect(cronTaskTimeoutMs(env)).toBe(25_000);
+    expect(capacityHighWatermarkTtlMs(env)).toBe(10_000);
+    expect(flowCapExhaustedMemoMs(env)).toBe(0);
+    expect(clickRawContextMode(env)).toBe("off");
+    expect(shouldCaptureRawClickContext(env, "click-1")).toBe(false);
+
+    // sample mode deterministically captures ~10% of click IDs
+    const sampled = Array.from({ length: 100 }, (_, i) =>
+      shouldCaptureRawClickContext({ CLICK_RAW_CONTEXT_MODE: "sample" }, `click-sample-${i}`),
+    ).filter(Boolean).length;
+    expect(sampled).toBeGreaterThan(0);
+    expect(sampled).toBeLessThan(30);
   });
 });

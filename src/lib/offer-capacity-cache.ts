@@ -41,6 +41,7 @@ import {
   capacityCacheKey,
   liveConfigCacheTtlSeconds,
 } from "./live-config-cache";
+import { capacityHighWatermarkTtlMs } from "./env-tuning";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
@@ -193,8 +194,26 @@ function isSameCapacityDay(entry: Entry, businessNowMs: number): boolean {
   }
 }
 
-const fresh = (entry: Entry, wallNow: number, ttlMs: number, businessNowMs: number): boolean =>
-  wallNow - entry.at >= 0 && wallNow - entry.at <= ttlMs && isSameCapacityDay(entry, businessNowMs);
+/** 高水位判据：开启 Cap 且尚未耗尽时，日上限或总上限任一用量 ≥90% 即自动收窄新鲜度窗口（默认 15s），
+ *  兼顾平时 3600s 零 D1 读与临近打满时的精准止停。 */
+export function isHighWatermarkCapacity(entry: Entry): boolean {
+  const cap = entry.value?.capacity;
+  if (!cap || !cap.enabled || cap.exhausted) return false;
+  const dayHigh = cap.day.limit !== null && cap.day.limit > 0 && cap.day.used / cap.day.limit >= 0.9;
+  const totalHigh = cap.total.limit !== null && cap.total.limit > 0 && cap.total.used / cap.total.limit >= 0.9;
+  return dayHigh || totalHigh;
+}
+
+const fresh = (
+  entry: Entry,
+  wallNow: number,
+  ttlMs: number,
+  businessNowMs: number,
+  highWatermarkTtlMs: number,
+): boolean => {
+  const effectiveTtl = isHighWatermarkCapacity(entry) ? Math.min(ttlMs, highWatermarkTtlMs) : ttlMs;
+  return wallNow - entry.at >= 0 && wallNow - entry.at <= effectiveTtl && isSameCapacityDay(entry, businessNowMs);
+};
 
 /**
  * 回源 D1。**必须保持调用方原本的参数个数**：调用方没给 nowMs 时不传第三参，
@@ -312,7 +331,7 @@ export async function resolveCapacityOfferCached(
   let version: string | null;
   let offerEpoch: string | null;
   try {
-    [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
+    [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env, defer), readOfferEpoch(env, offerId, defer)]);
   } catch {
     // #720/#753 韧性（承 #968 事故）：版本/代次读取故障（瞬态 KV、活体配置、服务降级）→
     // 退化为逐击 D1 回源，而非把异常抛到 click 宽 catch 变成 503 打翻整次点击。
@@ -329,9 +348,10 @@ export async function resolveCapacityOfferCached(
 
   const keys = scopedCapacityKeys(version, offerEpoch, offerId, cacheBase);
   const ttlMs = capacityCacheTtlMs(env);
+  const highWatermarkMs = capacityHighWatermarkTtlMs(env);
   const businessNow = nowMs ?? Date.now();
   const hitMemo = memo.get(keys.memoKey);
-  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow)) {
+  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
     onSource?.("memo");
     recordCap(env, "hit", "memo");
     return hitMemo.value;
@@ -345,7 +365,7 @@ export async function resolveCapacityOfferCached(
   } catch {
     fromApi = undefined; // Cache API 读故障→跳过该层，继续 KV/D1 回源，不抛。
   }
-  if (fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow)) {
+  if (fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
     memo.set(keys.memoKey, fromApi);
     onSource?.("cache");
     recordCap(env, "hit", "cache");
@@ -356,7 +376,7 @@ export async function resolveCapacityOfferCached(
   if (kv && typeof kv.get === "function") {
     try {
       const parsed = parse(await kv.get(keys.kvKey));
-      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow)) {
+      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
         memo.set(keys.memoKey, parsed.entry);
         onSource?.("kv");
         recordCap(env, "hit", "kv");

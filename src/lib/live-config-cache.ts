@@ -544,27 +544,37 @@ async function readEntityEpoch(
   memoMap: Map<string, { token: string | null; at: number }>,
   keyFn: (id: string) => string,
   id: string,
+  defer?: DeferTask,
 ): Promise<string | null> {
   const now = Date.now();
   const cached = memoMap.get(id);
   if (cached && now - cached.at <= configSelectorMemoMs(env)) return cached.token;
-  const cache = kv(env);
-  if (!cache || typeof cache.get !== "function") {
-    memoMap.set(id, { token: null, at: now });
-    return null;
+  const refresh = async (): Promise<string | null> => {
+    const cache = kv(env);
+    if (!cache || typeof cache.get !== "function") {
+      memoMap.set(id, { token: null, at: Date.now() });
+      return null;
+    }
+    try {
+      const raw = await cache.get(keyFn(id));
+      const token = raw && raw.trim() ? raw.trim() : null;
+      memoMap.set(id, { token, at: Date.now() });
+      return token;
+    } catch {
+      return null;
+    }
+  };
+  // SWR：热 isolate 已有旧 offer/landing epoch 且具备 defer 时 0ms 返回，后台异步刷新 KV。
+  if (cached && defer) {
+    memoMap.set(id, { token: cached.token, at: now });
+    defer(refresh());
+    return cached.token;
   }
-  try {
-    const raw = await cache.get(keyFn(id));
-    const token = raw && raw.trim() ? raw.trim() : null;
-    memoMap.set(id, { token, at: now });
-    return token;
-  } catch {
-    return null;
-  }
+  return refresh();
 }
 
-export function readOfferEpoch(env: Env, offerId: string): Promise<string | null> {
-  return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId);
+export function readOfferEpoch(env: Env, offerId: string, defer?: DeferTask): Promise<string | null> {
+  return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId, defer);
 }
 
 /** #932：容量触顶/恢复跃迁时由 writeCapacityCache 直接写入指定 epoch token（先写新键再切换 epoch，避免回源 D1 惊群）。 */
