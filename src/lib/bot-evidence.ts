@@ -91,6 +91,10 @@ export interface BotEvidenceSource {
    * 下列协议一致性规则不适用，避免把客户服务器判成 Bot。
    */
   forwarded?: boolean;
+  /** #983：来自 IP 信誉库动态托管 ASN 索引（ipdb:idx:<gen>:asn:hosting），与 BUILTIN_DATACENTER_ASNS 合并匹配。 */
+  indexedHostingAsns?: readonly number[] | ReadonlySet<number>;
+  /** #983：IP 信誉库已将本次请求的 IP/ASN 分类为 hosting/datacenter（直接复用 ipReputation 判定，无需重复读 KV）。 */
+  ipReputationHosting?: boolean;
 }
 
 // 托管/云厂商组织名关键词（与 datacenter_asn 同源，二者只计一次）。
@@ -178,6 +182,11 @@ function sortReasons(reasons: readonly string[]): string[] {
   });
 }
 
+function inIndexedHostingAsns(asn: number, indexed?: readonly number[] | ReadonlySet<number>): boolean {
+  if (!indexed) return false;
+  return indexed instanceof Set ? indexed.has(asn) : (indexed as readonly number[]).includes(asn);
+}
+
 /**
  * 计算影子 Bot 证据。纯函数、不抛错。
  * verified_bot 决定性 → 只保留该理由并 score=100；否则收集原生 cf 与名单证据。
@@ -211,7 +220,10 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     if (
       settings.enableDatacenterAsnList &&
       asn !== null &&
-      (builtinDc.has(asn) || asnInList(asn, settings.customAsnList))
+      (source.ipReputationHosting === true ||
+        inIndexedHostingAsns(asn, source.indexedHostingAsns) ||
+        builtinDc.has(asn) ||
+        asnInList(asn, settings.customAsnList))
     )
       byName.add(`datacenter_asn:${asn}`);
     // 同源证据只计一次：已按 ASN 命中数据中心时不再按组织名加分。
