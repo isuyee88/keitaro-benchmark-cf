@@ -78,6 +78,7 @@ import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWi
 import { validateOfferImportRow, OFFER_IMPORT_MAX_ROWS } from "../lib/offer-import";
 import { registerLandingZipRoutes } from "../modules/landings/routes";
 import { registerNetworkRoutes } from "../modules/networks/routes";
+import { registerSourceConnectorRoutes } from "../modules/sources/connector/routes";
 import { isUniqueError } from "../modules/shared/db-util";
 
 const DEFAULT_LIMIT = 100;
@@ -1601,6 +1602,7 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   }
 
   if (name === "networks") registerNetworkRoutes(r);
+  if (name === "sources") registerSourceConnectorRoutes(r);
 
   r.post("/", async (c) => {
     const body = await readObject(c);
