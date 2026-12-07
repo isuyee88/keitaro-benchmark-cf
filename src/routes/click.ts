@@ -575,11 +575,12 @@ export async function executeClick(
     (flow) => flow.state === "active" && flow.actionType === "send_to_campaign",
   );
   // 按需执行（用户拍板）：默认走边缘签名 Cookie 判重（0 DO 子请求、0 DO 写入）；
-  // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / 同步 onDecision）
+  // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / v2 交付 / 同步 onDecision）
   // 时，才调用 UNIQUE_DO 与 GLOBAL_UNIQUE_DO。
   const canSkipUniquenessDo =
     !options.dryRun &&
     !options.onDecision &&
+    !entryHasV2 &&
     !entryUsesUniquenessFilter &&
     !entryUsesVisitorBinding &&
     !entryHasTransferFlow;
@@ -2098,8 +2099,10 @@ export async function executeClick(
       "url" | "status" | "redirectType" | "networkOfferParameters" | "offerName" | "offerValues"
     > | null;
     if (env.DB) {
+      // 仅当 LiveConfig 明确来自边缘缓存（memo/cache/kv）且 Offer 未开 Cap 时才走内联直出，
+      // 既让稳态热点击达到 0 KV / 0 Cache / 0 D1，又保留冷击/无版本回源时 resolveCapacityOffer 的完整契约。
       const uncapped =
-        capacityCacheEnabled(env) && selectedOfferId
+        capacityCacheEnabled(env) && cfgSrc !== "d1" && selectedOfferId
           ? liveConfigsByCampaign.get(payload.campaignId)?.uncappedOffers?.[selectedOfferId]
           : undefined;
       if (uncapped) {
