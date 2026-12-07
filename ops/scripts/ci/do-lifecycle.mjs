@@ -131,12 +131,14 @@ export function planDeliveryProtocol(previous, candidate) {
   return { previous: { ...previous }, candidate: { ...candidate }, rollbackAllowed: true };
 }
 
-export function verifyDeliveryProtocolHealth(body, versionId, versionTag, expected) {
+export function verifyDeliveryProtocolHealth(body, versionId, versionTag, expected, opts) {
   // 版本 tag 的「空串」与「缺失」必须等价：wrangler secret put 产生的 secret-successor 版本
   // 在 health 里 tag 为 ""，而 inspectRemoteState 归一化为 null（2026-11-16 生产实测）。
   requireValue(
     healthyRelease(body) &&
-      body.cloudflareVersion?.id === versionId &&
+      (opts?.allowedVersionIds
+        ? opts.allowedVersionIds.includes(body.cloudflareVersion?.id)
+        : body.cloudflareVersion?.id === versionId) &&
       (body.cloudflareVersion?.tag || null) === (versionTag ?? null) &&
       validDeliveryProtocol(expected) &&
       equal(body.landingDeliveryProtocol, expected),
