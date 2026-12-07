@@ -28,8 +28,7 @@ function generationKey(gen: string, base: string): string {
   return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
 }
 
-async function readGeneration(kv: KVNamespace, now: number): Promise<string | null> {
-  if (generationMemo && now - generationMemo.at < GENERATION_TTL_MS) return generationMemo.value;
+async function fetchGenerationFromKv(kv: KVNamespace): Promise<string | null> {
   let value: string | null = null;
   try {
     const gen = await kv.get(GENERATION_KEY);
@@ -44,8 +43,24 @@ async function readGeneration(kv: KVNamespace, now: number): Promise<string | nu
   } catch {
     value = null;
   }
-  generationMemo = { value, at: now };
+  generationMemo = { value, at: Date.now() };
   return value;
+}
+
+async function readGeneration(
+  kv: KVNamespace,
+  now: number,
+  defer?: (task: Promise<unknown>) => void,
+): Promise<string | null> {
+  if (generationMemo && now - generationMemo.at < GENERATION_TTL_MS) return generationMemo.value;
+  // SWR：热 isolate 已有有效代际指针且处于点击热路径时，0ms 返回旧代际，后台 waitUntil 静默刷新，
+  // 消除每 60s 一次的 2 跳串行 KV（gen + meta）阻塞。
+  if (generationMemo?.value && defer) {
+    generationMemo = { value: generationMemo.value, at: now };
+    defer(fetchGenerationFromKv(kv).catch(() => null));
+    return generationMemo.value;
+  }
+  return fetchGenerationFromKv(kv);
 }
 
 /** 测试/管理端可主动失效 isolate 内代际缓存。 */
@@ -64,8 +79,8 @@ export function resetAsnMemo(): void {
   carrierMemo.clear();
 }
 
-/** v4/v6 索引桶 isolate 内 memo（每击避免 Cache API match + KV + parse；key 含 gen 自动随代际隔离）。 */
-const BUCKET_MEMO_MAX = 32;
+/** v4/v6 索引桶 isolate 内 memo（每击避免 Cache API match + KV + parse；512 桶约占 <200KB，覆盖移动运营商多 /16 段）。 */
+const BUCKET_MEMO_MAX = 512;
 const bucketMemo = new Map<string, IpIndexEntry[] | null>();
 export function resetBucketMemo(): void {
   bucketMemo.clear();
@@ -131,11 +146,30 @@ function edgeCache(): Promise<LiveConfigApiCache> | null {
   return liveConfigApiCache();
 }
 
+function writeBucketEdgeCache(
+  cache: Promise<LiveConfigApiCache> | null,
+  url: string,
+  body: string,
+  ttlSeconds: number,
+  defer?: (task: Promise<unknown>) => void,
+): Promise<void> {
+  if (!cache) return Promise.resolve();
+  const task = cache
+    .then((c) => c.put(url, new Response(body, { headers: { "cache-control": `max-age=${ttlSeconds}` } })))
+    .catch(() => undefined);
+  if (defer) {
+    defer(task);
+    return Promise.resolve();
+  }
+  return task;
+}
+
 async function doReadBucket(
   env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL">,
   cacheBase: string,
   gen: string,
   baseKey: string,
+  defer?: (task: Promise<unknown>) => void,
 ): Promise<IpIndexEntry[] | null> {
   const bucketCacheSeconds = liveConfigCacheTtlSeconds(env);
   const key = generationKey(gen, baseKey);
@@ -160,27 +194,11 @@ async function doReadBucket(
   }
   recordCacheOutcome("ipdb", "miss", "kv");
   if (raw === null) {
-    // 代际已完整（meta 校验过）→ 该桶为空 = clean；缓存空结果，避免住宅 IP 每击回源 KV。
-    if (cache) {
-      try {
-        await (
-          await cache
-        ).put(url, new Response("[]", { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
-      } catch {
-        // 忽略缓存写失败。
-      }
-    }
+    // 代际已完整（meta 校验过）→ 该桶为空 = clean；后台缓存空结果，避免住宅 IP 每击回源 KV。
+    await writeBucketEdgeCache(cache, url, "[]", bucketCacheSeconds, defer);
     return [];
   }
-  if (cache) {
-    try {
-      await (
-        await cache
-      ).put(url, new Response(raw, { headers: { "cache-control": `max-age=${bucketCacheSeconds}` } }));
-    } catch {
-      // 写缓存失败不影响本次结果。
-    }
-  }
+  await writeBucketEdgeCache(cache, url, raw, bucketCacheSeconds, defer);
   return parseBucket(raw);
 }
 
@@ -190,13 +208,14 @@ async function readBucket(
   cacheBase: string,
   gen: string,
   baseKey: string,
+  defer?: (task: Promise<unknown>) => void,
 ): Promise<IpIndexEntry[] | null> {
   const memoK = `${gen}:${baseKey}`;
   if (bucketMemo.has(memoK)) {
     recordCacheOutcome("ipdb", "hit", "cache");
     return bucketMemo.get(memoK)!;
   }
-  const result = await doReadBucket(env, cacheBase, gen, baseKey);
+  const result = await doReadBucket(env, cacheBase, gen, baseKey, defer);
   if (bucketMemo.size >= BUCKET_MEMO_MAX) {
     const oldest = bucketMemo.keys().next().value;
     if (oldest !== undefined) bucketMemo.delete(oldest);
@@ -275,16 +294,17 @@ export function prefetchIpReputation(
   ip: string,
   cacheBase: string,
   now = Date.now(),
+  defer?: (task: Promise<unknown>) => void,
 ): IpReputationPrefetch | null {
   if (!env.IP_DB_CACHE) return null;
   const normalized = normalizeIp(ip);
-  const genPromise = readGeneration(env.IP_DB_CACHE, now).catch(() => null);
+  const genPromise = readGeneration(env.IP_DB_CACHE, now, defer).catch(() => null);
   const bucketPromise = genPromise
     .then((gen) => {
       if (!gen || !normalized) return null;
       return normalized.v6
-        ? readBucket(env, cacheBase, gen, bucketKeyV6(normalized.bucket))
-        : readBucket(env, cacheBase, gen, bucketKeyV4(normalized.bucket));
+        ? readBucket(env, cacheBase, gen, bucketKeyV6(normalized.bucket), defer)
+        : readBucket(env, cacheBase, gen, bucketKeyV4(normalized.bucket), defer);
     })
     .catch(() => null);
   const asnHostingPromise = genPromise.then((gen) => (gen ? readAsn(env, gen, "hosting") : null)).catch(() => null);

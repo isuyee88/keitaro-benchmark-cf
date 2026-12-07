@@ -90,7 +90,12 @@ import {
 } from "../lib/click-legacy-snapshots";
 import { loadSourceInboundAliases } from "../lib/source-config";
 import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
-import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSettings } from "../lib/bot-evidence";
+import {
+  enforceBotDecision,
+  evaluateBotEvidence,
+  type BotEvidenceSettings,
+  type BotEvidenceSource,
+} from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
 import { classifyClickIp, lookupMobileCarrier, prefetchIpReputation } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
@@ -320,6 +325,45 @@ click.get("/:token", async (c) => {
  * 容量计数（flow_cap）是 Campaign 级语义，必须全局，仍用裸 campaignId（见 flowCapReached）。
  * UNIQUE_SCOPE=global 时退回旧命名，作为跨 colo 重复率异常时的回滚开关。 */
 
+/**
+ * 单 isolate 记住最近一次观测到的 ipReputation.enabled 状态：
+ * - true/null（未知）时在 t0 拿到 IP/ASN 后立刻并发预取 IP 桶与 ASN（与 live-config 完全并行）；
+ * - false 时跳过 t0 预取，保持关闭态 0 KV 子请求；若配置重新打开，live-config 后仍会兜底启动。
+ */
+let lastKnownIpReputationEnabled: boolean | null = null;
+
+/** 异步富化点击 AE 行：把 waitUntil 中完成的 IP 信誉分类、运营商与 hosting Bot 证据合入最终 AE 行。 */
+function enrichClickRowWithIpReputation(
+  row: ClickAnalyticsRow,
+  rep: IpReputation | null,
+  carrier: string | null,
+  botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting">,
+  botSettings: BotSettings,
+): ClickAnalyticsRow {
+  if (!rep && !carrier) return row;
+  const nextReqCtx: ClickRequestContext = {
+    ...(row.requestContext ?? {}),
+    ...(rep ? ipReputationContext(rep) : {}),
+    ...(carrier && !row.requestContext?.mobileOperator ? { mobileOperator: carrier } : {}),
+  };
+  let nextBotScore = row.botScore;
+  if (rep?.ipClass === "hosting") {
+    const ev = evaluateBotEvidence(
+      { ...botSourceBase, ipReputationHosting: true },
+      botEvidenceSettingsFrom(botSettings),
+    );
+    if (ev.reasons.length) nextReqCtx.bot_reason = ev.reasons;
+    nextReqCtx.bot_score = ev.score;
+    nextBotScore = ev.score;
+  }
+  return {
+    ...row,
+    ipScore: rep?.score ?? row.ipScore,
+    ...(nextBotScore !== undefined ? { botScore: nextBotScore } : {}),
+    requestContext: nextReqCtx,
+  };
+}
+
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(
   c: Context<{ Bindings: Env }>,
@@ -335,6 +379,12 @@ export async function executeClick(
       cf: (c.req.raw as Request & { cf?: Record<string, unknown> }).cf,
     } satisfies ClickExecutionRequest);
   const header = (name: string) => input.headers.get(name) ?? "";
+  let hasExecutionCtx = false;
+  try {
+    hasExecutionCtx = Boolean(c.executionCtx && typeof c.executionCtx.waitUntil === "function");
+  } catch {
+    hasExecutionCtx = false;
+  }
   // Attribution persistence must never sit on the 302 path: a cold `click-attr:v1` shard can take
   // hundreds of ms. Keep the write alive after the response instead of awaiting it.
   const defer: DeferTask = (task) => {
@@ -355,10 +405,60 @@ export async function executeClick(
     collectClickMark(c, label, t);
     if (timingOn) console.log({ event: "click-phase", label, t });
   };
+  // 异步 IP 信誉富化句柄：非路由消费者（如 observeOnly 或未配 ip_class/proxy 规则）不阻塞 302，
+  // 若写 AE 时 IP/ASN 仍在冷桶拉取中，则由 waitUntil 等完成后写入完整 AE 行（0ms 阻塞 302 + 日志零空白）。
+  let ipReputationEnabledForClick = false;
+  let needsSyncIpReputationForClick = false;
+  let ipReputationSettled = true;
+  let settledIpReputation: IpReputation | null = null;
+  let settledMobileCarrier: string | null = null;
+  let pendingRawIpdbTask: Promise<IpReputation | null> = Promise.resolve(null);
+  let pendingRawMobileCarrierTask: Promise<string | null> = Promise.resolve(null);
+  let botSourceBaseForAsync: Omit<BotEvidenceSource, "ipReputationHosting"> | null = null;
+  let runtimeBotsForAsync: BotSettings | null = null;
   // dryRun（Simulate traffic）不写任何 AE 行；正常点击保持原写入路径。
   const writeClick = (row: ClickAnalyticsRow) => {
     if (options.dryRun) return;
-    writeClickDataPoint(env.CLICK_AE, row);
+    if (
+      hasExecutionCtx &&
+      ipReputationEnabledForClick &&
+      !needsSyncIpReputationForClick &&
+      !ipReputationSettled &&
+      botSourceBaseForAsync &&
+      runtimeBotsForAsync
+    ) {
+      const ipTask = pendingRawIpdbTask;
+      const carrierTask = pendingRawMobileCarrierTask;
+      const botBase = botSourceBaseForAsync;
+      const botsCfg = runtimeBotsForAsync;
+      defer(
+        Promise.race([
+          Promise.all([ipTask, carrierTask]),
+          new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 3_000)),
+        ])
+          .then(([rep, carrier]) => {
+            writeClickDataPoint(env.CLICK_AE, enrichClickRowWithIpReputation(row, rep, carrier, botBase, botsCfg));
+          })
+          .catch(() => {
+            writeClickDataPoint(env.CLICK_AE, row);
+          }),
+      );
+      return;
+    }
+    const finalRow =
+      (settledIpReputation || settledMobileCarrier) &&
+      botSourceBaseForAsync &&
+      runtimeBotsForAsync &&
+      !row.requestContext?.ip_class
+        ? enrichClickRowWithIpReputation(
+            row,
+            settledIpReputation,
+            settledMobileCarrier,
+            botSourceBaseForAsync,
+            runtimeBotsForAsync,
+          )
+        : row;
+    writeClickDataPoint(env.CLICK_AE, finalRow);
   };
   // 404 / do_nothing / 名单拦截等未进主跳转的异常行为异步写入 admin_logs，在 System log 可见；
   // 仅当存在真实 D1（含 prepare）且非 dryRun 时落库，失败静默不阻断点击响应。
@@ -419,6 +519,12 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
+  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 桶 + ASN 查找，与 live-config 完全并行，
+  // 绝不串行等待；已知 ipReputation 关闭时跳过以保持 0 KV。
+  const t0IpPrefetch =
+    env.IP_DB_CACHE && lastKnownIpReputationEnabled !== false
+      ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer)
+      : null;
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
@@ -469,12 +575,14 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
-  // 按需执行（#976 302 零同步 KV）：
-  // - 若存在真实路由消费者（!observeOnly 且名单/Flow 使用了 ip_class/proxy）或诊断回调（dryRun/onReputation）→ 同步等待完整 ipdb；
-  // - 若无路由消费者（或 observeOnly 影子模式）且热路径命中边缘缓存（cfgSrc !== "d1"）→ 仅给 15ms 预算（命中内存/Cache API
-  //   0–2ms 瞬间返回；若冷桶跨洋 KV 慢则立刻超时放行 302，同时后台 waitUntil 继续把该桶预热进 Cache API，下一击即 0ms 命中），
-  //   绝不让 302 干等 100–600ms！
+  // Step 3 同步/异步分流（t0 并发 + 0ms 302 + 日志零空白）：
+  // - 同步路由消费者（!observeOnly 且名单/Flow 使用了 ip_class/proxy，或 Bot enforce，或 dryRun/onReputation，或无 executionCtx）
+  //   → 直接 await 已在 t0 并发启动的 rawIpdbTask，100% 精准决定 Offer / Landing / Block；
+  // - 非路由消费者（observeOnly 或未配 ip_class/proxy）→ 0ms 不阻塞 302 跳转！
+  //   若热桶在决策期间已就绪，直接同步合入；若冷桶仍在 KV 飞行中，则由 writeClick + captureContext 在 waitUntil 等完成后写入完整 AE/DO，绝不留空白。
   const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
+  lastKnownIpReputationEnabled = ipReputationSettings.enabled;
+  ipReputationEnabledForClick = ipReputationSettings.enabled;
   const entryBlacklistRaw = Array.isArray(entryCampaignCfg?.blacklist) ? entryCampaignCfg.blacklist : [];
   const entryWhitelistRaw = Array.isArray(entryCampaignCfg?.whitelist) ? entryCampaignCfg.whitelist : [];
   const entryHasIpClassConsumer =
@@ -484,7 +592,9 @@ export async function executeClick(
         flow.state === "active" &&
         Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
     );
-  const ipPrefetch = ipReputationSettings.enabled ? prefetchIpReputation(env, ip, cacheBase) : null;
+  const ipPrefetch = ipReputationSettings.enabled
+    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer))
+    : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
@@ -497,35 +607,42 @@ export async function executeClick(
         }),
       ).catch(() => null)
     : Promise.resolve(null);
+  ipReputationSettled = !ipReputationSettings.enabled;
+  pendingRawIpdbTask = rawIpdbTask;
+  if (ipReputationSettings.enabled) {
+    void rawIpdbTask.then((rep) => {
+      settledIpReputation = rep;
+      ipReputationSettled = true;
+    });
+  }
   const needsSyncIpReputation =
-    Boolean(options.dryRun || options.onReputation) || (!ipReputationSettings.observeOnly && entryHasIpClassConsumer);
+    !hasExecutionCtx ||
+    Boolean(options.dryRun || options.onReputation) ||
+    (!ipReputationSettings.observeOnly && entryHasIpClassConsumer) ||
+    (runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off");
+  needsSyncIpReputationForClick = needsSyncIpReputation;
   const ipdbTask: Promise<IpReputation | null> =
-    !ipReputationSettings.enabled || needsSyncIpReputation || cfgSrc === "d1"
-      ? rawIpdbTask
-      : (() => {
-          defer(rawIpdbTask.catch(() => null));
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          return Promise.race([
-            rawIpdbTask.finally(() => {
-              if (timer !== undefined) clearTimeout(timer);
-            }),
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), 15);
-            }),
-          ]);
-        })();
-  // 只有 Flow 实际配置了 operator 过滤器（或必须同步等 IP 信誉）才在主路径查移动运营商表。
+    !ipReputationSettings.enabled || needsSyncIpReputation ? rawIpdbTask : Promise.resolve(settledIpReputation);
+  // 只有 Flow 实际配置了 operator 过滤器（或测试无 executionCtx）才阻塞等移动运营商；否则后台随 waitUntil 富化日志。
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
   );
-  const mobileCarrierTask: Promise<string | null> =
-    entryUsesOperatorFilter || (ipReputationSettings.enabled && (needsSyncIpReputation || cfgSrc === "d1"))
+  const rawMobileCarrierTask: Promise<string | null> =
+    entryUsesOperatorFilter || ipReputationSettings.enabled
       ? lookupMobileCarrier(
           env,
           (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
           ipPrefetch,
         ).catch(() => null)
       : Promise.resolve(null);
+  pendingRawMobileCarrierTask = rawMobileCarrierTask;
+  if (entryUsesOperatorFilter || ipReputationSettings.enabled) {
+    void rawMobileCarrierTask.then((carrier) => {
+      settledMobileCarrier = carrier;
+    });
+  }
+  const mobileCarrierTask: Promise<string | null> =
+    entryUsesOperatorFilter || !hasExecutionCtx ? rawMobileCarrierTask : Promise.resolve(settledMobileCarrier);
   const visitorCodeTask = computeVisitorCode(ip, ua);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
@@ -803,24 +920,29 @@ export async function executeClick(
     ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
     ...(ipReputation ? ipReputationContext(ipReputation) : {}),
   };
+  const botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting"> = {
+    ua,
+    ip,
+    asn: requestContext.asn as string | number | undefined,
+    verifiedBotCategory: requestContext.verifiedBotCategory as string | undefined,
+    botScore: requestContext.score as number | undefined, // botManagement.score 投影
+    botVerified: requestContext.verifiedBot as boolean | undefined,
+    clientTrustScore: requestContext.clientTrustScore as number | undefined,
+    tlsVersion: requestContext.tlsVersion as string | undefined,
+    clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
+    clientQuicRtt: requestContext.clientQuicRtt as number | undefined,
+    httpProtocol: requestContext.httpProtocol as string | undefined,
+    clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
+    acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
+    asOrganization: requestContext.asOrganization as string | undefined,
+    secChUa: requestContext.secChUa as string | undefined,
+    forwarded: Boolean(input.ip),
+  };
+  botSourceBaseForAsync = botSourceBase;
+  runtimeBotsForAsync = runtime.bots;
   const shadowEvidence = evaluateBotEvidence(
     {
-      ua,
-      ip,
-      asn: requestContext.asn as string | number | undefined,
-      verifiedBotCategory: requestContext.verifiedBotCategory as string | undefined,
-      botScore: requestContext.score as number | undefined, // botManagement.score 投影
-      botVerified: requestContext.verifiedBot as boolean | undefined,
-      clientTrustScore: requestContext.clientTrustScore as number | undefined,
-      tlsVersion: requestContext.tlsVersion as string | undefined,
-      clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
-      clientQuicRtt: requestContext.clientQuicRtt as number | undefined,
-      httpProtocol: requestContext.httpProtocol as string | undefined,
-      clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
-      acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
-      asOrganization: requestContext.asOrganization as string | undefined,
-      secChUa: requestContext.secChUa as string | undefined,
-      forwarded: Boolean(input.ip),
+      ...botSourceBase,
       ipReputationHosting: ipReputation?.ipClass === "hosting",
     },
     botEvidenceSettingsFrom(runtime.bots),
@@ -1516,6 +1638,15 @@ export async function executeClick(
       if (campaignIds.length) {
         let status = "unavailable";
         try {
+          if (ipReputationSettings.enabled && !ipReputationSettled && hasExecutionCtx) {
+            const [rep, carrier] = await Promise.race([
+              Promise.all([rawIpdbTask, rawMobileCarrierTask]),
+              new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 3_000)),
+            ]);
+            if (rep) Object.assign(collection.requestContext, ipReputationContext(rep));
+            if (carrier && !collection.requestContext.mobileOperator)
+              collection.requestContext.mobileOperator = carrier;
+          }
           const observation = await buildClickContext({
             clickId,
             campaignIds,
