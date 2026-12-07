@@ -312,7 +312,7 @@ export const campaignSchema = z.object({
   alias: z.string().trim().max(128).nullable().default(null),
   group_name: z.string().trim().max(200).nullable().default(null),
   flow_rotation: z.enum(["weighted", "sequential", "random"]).default("weighted"),
-  cost_model: z.enum(["cpc", "cpm", "cpa", "fixed"]).default("cpc"),
+  cost_model: z.enum(["cpc", "cpm", "cpv", "cpa", "fixed"]).default("cpc"),
   cost: z.number().min(0).max(1_000_000_000).default(0),
   parameters: jsonRows(),
   inbound_parameters: inboundParameters,

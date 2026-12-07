@@ -6,19 +6,19 @@
 // 不建第二套。**不得**新增默认别名；不得把成本恒零。
 import type { RuntimeSettings } from "./runtime-settings";
 
-/** 已实现的成本类型（CostModel = cost_model 枚举）。 */
-export type CostModel = "cpc" | "cpm" | "cpa" | "fixed";
+/** 已实现的成本类型（CostModel = cost_model 枚举）。#936 新增 cpv（Trillion $CPV 每访问成本）。 */
+export type CostModel = "cpc" | "cpm" | "cpv" | "cpa" | "fixed";
 
 /**
  * 成本类型 × 币种模型（报告成本矩阵，见提交报告 §1）：
- * - cpc/fixed/cpa：静态值即 per-click 成本（原值）。
+ * - cpc/cpv/fixed/cpa：静态值即 per-click/per-visit 成本（原值）。
  * - cpm：静态值为「千次展示价」，per-click 折算 = 原值 /1000（行业惯例，Keitaro 未明示
  *   [unverified]；src/routes/click.ts:264 已标注妥协，保留既有行为）。
  * - 币种：Campaign 无独立 cost_currency（schema-alignment-plan §1.1），成本按全局默认报表
  *   币种（runtime.main.currency，缺省 USD）记录；不做静默换汇。
  * 剩余差异（未实现，不臆定新语义）见报告成本矩阵与 [design-decision-needed]。
  */
-export const COST_MODELS: readonly CostModel[] = ["cpc", "cpm", "cpa", "fixed"];
+export const COST_MODELS: readonly CostModel[] = ["cpc", "cpm", "cpv", "cpa", "fixed"];
 
 export function isCostModel(v: unknown): v is CostModel {
   return typeof v === "string" && (COST_MODELS as readonly string[]).includes(v);

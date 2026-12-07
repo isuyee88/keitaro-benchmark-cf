@@ -95,8 +95,8 @@ jobs:
           fi
           echo "所有失败均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
 
-      # 自愈：被更新的 main 取代时，不再静默跳过——dispatch 一个部署「最新 main」的 run，避免
-      # 快速 --early 合并让自动部署永久顶住（用户 2026-12-06 事故）。本 run 标记 is_latest=false，下游不重复部署。
+      # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
+      # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
       - name: Catch up when superseded (dispatch deploy of latest main)
         id: latest
         env:
@@ -105,6 +105,12 @@ jobs:
           remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha')
           if [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
             echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            existing=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&per_page=10" \
+              --jq "[.workflow_runs[] | select(.head_sha == \"$remote_main\" and (.status == \"in_progress\" or .status == \"queued\" or .conclusion == \"success\"))] | length")
+            if [ "${existing:-0}" -gt 0 ]; then
+              echo "superseded: ${{ steps.target.outputs.sha }} -> $remote_main already deployed or in-flight ($existing); skip duplicate dispatch"
+              exit 0
+            fi
             echo "superseded: ${{ steps.target.outputs.sha }} -> $remote_main; dispatching a deploy of latest main"
             gh api -X POST "repos/${{ github.repository }}/actions/workflows/deploy.yml/dispatches" \
               -f ref=main
