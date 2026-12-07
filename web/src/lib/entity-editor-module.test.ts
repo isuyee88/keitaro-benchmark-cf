@@ -34,7 +34,7 @@ describe("#612 未保存草稿离开保护", () => {
   it("整棵编辑树唯一 blocker（SingleLeaveBlocker），按 nextLocation 组合判定，内嵌实例不注册", () => {
     expect(editor).toContain("function SingleLeaveBlocker()");
     expect(editor).toContain("shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search })");
-    expect(editor).toContain('window.confirm("放弃未保存的更改？")');
+    expect(editor).toContain('message="放弃未保存的更改？"');
     expect(editor).toContain("blocker.proceed()");
     expect(editor).toContain("blocker.reset()");
     expect(editor).toContain("{!embedded && <SingleLeaveBlocker />}");
