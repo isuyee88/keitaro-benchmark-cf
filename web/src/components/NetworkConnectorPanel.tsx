@@ -1,14 +1,21 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { StoredCredentialBadge, SyncPolicySelectors, type ConnectorCredentialMeta } from "./ConnectorSyncPolicyFields";
 
 interface ConnectorConfig {
   kind: "generic_csv" | "generic_json";
+  baseUrl?: string;
   offersUrl?: string;
   conversionsUrl?: string;
   balanceUrl?: string;
   itemsPath?: string;
   headerRow?: boolean;
+  syncMode?: "manual" | "scheduled";
+  syncIntervalMinutes?: number;
+  updatePolicy?: "upsert" | "create_only" | "preview_only";
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
 }
 
 interface SyncOfferResult {
@@ -33,38 +40,106 @@ interface BalanceResult {
 
 interface FormState {
   kind: "generic_csv" | "generic_json";
+  baseUrl: string;
+  apiToken: string;
   offersUrl: string;
   conversionsUrl: string;
   balanceUrl: string;
   itemsPath: string;
+  syncMode: "manual" | "scheduled";
+  syncIntervalMinutes: number;
+  updatePolicy: "upsert" | "create_only" | "preview_only";
 }
 
 const EMPTY_FORM: FormState = {
   kind: "generic_json",
+  baseUrl: "",
+  apiToken: "",
   offersUrl: "",
   conversionsUrl: "",
   balanceUrl: "",
   itemsPath: "",
+  syncMode: "manual",
+  syncIntervalMinutes: 60,
+  updatePolicy: "upsert",
 };
 
 function fromConfig(cfg: ConnectorConfig | null | undefined): FormState {
-  if (!cfg) return EMPTY_FORM;
+  return cfg ? { ...EMPTY_FORM, ...cfg, apiToken: "" } : EMPTY_FORM;
+}
+
+function buildSavePayload(form: FormState, clearCredential = false): Record<string, unknown> {
+  const opt = (["baseUrl", "offersUrl", "conversionsUrl", "balanceUrl", "itemsPath"] as const).reduce(
+    (acc, k) => (form[k].trim() ? { ...acc, [k]: form[k].trim() } : acc),
+    {} as Record<string, unknown>,
+  );
   return {
-    kind: cfg.kind,
-    offersUrl: cfg.offersUrl ?? "",
-    conversionsUrl: cfg.conversionsUrl ?? "",
-    balanceUrl: cfg.balanceUrl ?? "",
-    itemsPath: cfg.itemsPath ?? "",
+    kind: form.kind,
+    syncMode: form.syncMode,
+    syncIntervalMinutes: form.syncIntervalMinutes,
+    updatePolicy: form.updatePolicy,
+    ...opt,
+    ...(clearCredential ? { clearCredential: true } : form.apiToken.trim() ? { apiToken: form.apiToken.trim() } : {}),
   };
 }
 
-function buildSavePayload(form: FormState): Record<string, unknown> {
-  const payload: Record<string, unknown> = { kind: form.kind };
-  if (form.offersUrl.trim()) payload.offersUrl = form.offersUrl.trim();
-  if (form.conversionsUrl.trim()) payload.conversionsUrl = form.conversionsUrl.trim();
-  if (form.balanceUrl.trim()) payload.balanceUrl = form.balanceUrl.trim();
-  if (form.itemsPath.trim()) payload.itemsPath = form.itemsPath.trim();
-  return payload;
+const NETWORK_POLICY_OPTIONS = [
+  { value: "upsert" as const, label: "Upsert (Create + Update)" },
+  { value: "create_only" as const, label: "Create only (Keep existing edits)" },
+  { value: "preview_only" as const, label: "Preview only" },
+];
+
+function NetworkAuthAndPolicy({
+  form,
+  cred,
+  onChange,
+  onClear,
+  busy,
+}: {
+  form: FormState;
+  cred?: ConnectorCredentialMeta;
+  onChange: (patch: Partial<FormState>) => void;
+  onClear: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <label className="block text-xs text-[var(--tc-text-muted)]">
+        API Base URL (optional)
+        <input
+          type="url"
+          className="tc-input mt-1 w-full font-mono text-xs"
+          placeholder="https://api.network.example"
+          value={form.baseUrl}
+          onChange={(e) => onChange({ baseUrl: e.target.value })}
+        />
+      </label>
+      <label className="block text-xs text-[var(--tc-text-muted)]">
+        <span className="flex items-center justify-between">
+          <span>API Token (Encrypted in D1)</span>
+          <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
+        </span>
+        <input
+          type="password"
+          className="tc-input mt-1 w-full font-mono text-xs"
+          placeholder={cred?.hasStoredCredential ? `Keep stored (${cred.hint})` : "Bearer API Token"}
+          value={form.apiToken}
+          onChange={(e) => onChange({ apiToken: e.target.value })}
+          data-testid="connector-api-token"
+        />
+      </label>
+      <SyncPolicySelectors
+        syncMode={form.syncMode}
+        syncIntervalMinutes={form.syncIntervalMinutes}
+        updatePolicy={form.updatePolicy}
+        policyLabel="Offer Update Policy"
+        policyOptions={NETWORK_POLICY_OPTIONS}
+        onChangeMode={(syncMode) => onChange({ syncMode })}
+        onChangeInterval={(syncIntervalMinutes) => onChange({ syncIntervalMinutes })}
+        onChangePolicy={(updatePolicy) => onChange({ updatePolicy })}
+      />
+    </div>
+  );
 }
 
 function ConnectorFields({ form, onChange }: { form: FormState; onChange: (patch: Partial<FormState>) => void }) {
@@ -151,16 +226,18 @@ function useConnectorActions(
   onFeedback: (notice: string | null, error: string | null) => void,
   onSync: (res: SyncOfferResult) => void,
   onBalance: (res: BalanceResult) => void,
+  onSaved: () => void,
 ) {
   const qc = useQueryClient();
-  const save = useMutation({
-    mutationFn: () =>
+  const save = useMutation<unknown, Error, boolean | undefined>({
+    mutationFn: (clearCredential = false) =>
       apiFetch<{ ok: true }>(`/api/admin/networks/${networkId}/connector`, {
         method: "PUT",
-        body: JSON.stringify(buildSavePayload(form)),
+        body: JSON.stringify(buildSavePayload(form, clearCredential)),
       }),
     onSuccess: () => {
-      onFeedback("Connector configuration saved.", null);
+      onSaved();
+      onFeedback("Connector configuration & encrypted credentials saved.", null);
       void qc.invalidateQueries({ queryKey: ["network-connector", networkId] });
     },
     onError: (e: Error) => onFeedback(null, e.message),
@@ -209,7 +286,9 @@ function ConnectorToolbar({
   onApply: () => void;
   onBalance: () => void;
 }) {
-  const hasAnyUrl = Boolean(form.offersUrl.trim() || form.conversionsUrl.trim() || form.balanceUrl.trim());
+  const hasAnyUrl = Boolean(
+    form.baseUrl.trim() || form.offersUrl.trim() || form.conversionsUrl.trim() || form.balanceUrl.trim(),
+  );
   const hasOffers = Boolean(form.offersUrl.trim());
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -265,7 +344,9 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
   const cfgQuery = useQuery({
     queryKey: ["network-connector", networkId],
     queryFn: () =>
-      apiFetch<{ ok: true; connector: ConnectorConfig | null }>(`/api/admin/networks/${networkId}/connector`),
+      apiFetch<{ ok: true; connector: ConnectorConfig | null; credential?: ConnectorCredentialMeta }>(
+        `/api/admin/networks/${networkId}/connector`,
+      ),
     enabled: Boolean(networkId),
   });
 
@@ -279,6 +360,7 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
     },
     setSyncResult,
     setBalanceResult,
+    () => setDraft(null),
   );
 
   return (
@@ -294,16 +376,28 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
           </span>
         )}
       </div>
+      <NetworkAuthAndPolicy
+        form={form}
+        cred={cfgQuery.data?.credential}
+        onChange={(patch) => setDraft({ ...form, ...patch })}
+        onClear={() => save.mutate(true)}
+        busy={busy}
+      />
       <ConnectorFields form={form} onChange={(patch) => setDraft({ ...form, ...patch })} />
       <ConnectorToolbar
         form={form}
         busy={busy}
         saving={save.isPending}
-        onSave={() => save.mutate()}
+        onSave={() => save.mutate(false)}
         onPreview={() => sync.mutate(false)}
         onApply={() => sync.mutate(true)}
         onBalance={() => balance.mutate()}
       />
+      {cfgQuery.data?.connector?.lastSyncedAt && (
+        <p className="text-xs text-[var(--tc-text-muted)]">
+          Last sync: {cfgQuery.data.connector.lastSyncedAt} · {cfgQuery.data.connector.lastSyncSummary ?? "ok"}
+        </p>
+      )}
       {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
       {error && (
         <p role="alert" className="text-xs text-[var(--tc-neg)]">

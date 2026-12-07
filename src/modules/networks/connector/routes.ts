@@ -17,6 +17,14 @@ import { syncOfferConfig } from "../../../lib/offer-config";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
 import { validOfferUrl } from "../../../lib/offer-url";
 import {
+  deleteConnectorCredential,
+  readConnectorCredentialMeta,
+  readConnectorCredentialSecret,
+  saveConnectorCredential,
+  type StoredCredentialPayload,
+} from "../../../lib/credential-vault";
+import type { ConnectorConfig, ConnectorKind } from "./types";
+import {
   CONNECTOR_MAX_ROWS,
   isConnectorKind,
   readConnectorConfig,
@@ -39,13 +47,21 @@ interface OfferRow {
   currency?: string | null;
 }
 
-/** 统一 fetch：带超时，避免联盟侧挂起拖死 Worker（额度/可用性红线）。 */
-function timedFetch(): (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }> {
+/** 统一 fetch：带超时 + 自动注入 D1 解密后的 Bearer / Basic 认证头（绝不落日志）。 */
+function timedFetch(
+  cred?: StoredCredentialPayload | null,
+): (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }> {
   return async (url) => {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { signal: ac.signal });
+      const headers: Record<string, string> = {};
+      if (cred?.apiToken?.trim()) {
+        headers.authorization = `Bearer ${cred.apiToken.trim()}`;
+      } else if (cred?.username?.trim() && cred?.password?.trim()) {
+        headers.authorization = `Basic ${btoa(`${cred.username.trim()}:${cred.password.trim()}`)}`;
+      }
+      const res = await fetch(url, { signal: ac.signal, headers });
       return { ok: res.ok, status: res.status, text: () => res.text() };
     } finally {
       clearTimeout(timer);
@@ -211,16 +227,28 @@ async function syncOffers(c: ConnectorCtx) {
   if (!cfg?.offersUrl) return c.json({ ok: false, status: 400, error: "connector not configured" }, 400);
   const body = await readJson(c);
   const connector = resolveConnector(cfg.kind);
+  const cred = c.env.DB ? await readConnectorCredentialSecret(c.env.DB, c.env, "network", networkId) : null;
   let incoming;
   try {
-    incoming = await connector.listOffers(cfg, { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS });
+    incoming = await connector.listOffers(cfg, { fetch: timedFetch(cred), maxRows: CONNECTOR_MAX_ROWS });
   } catch (e) {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "fetch failed" }, 502);
   }
   const existing = await loadExistingOffers(c.env.DB, networkId);
-  const plan = planOfferSync(incoming, existing);
-  if (body.apply === true) {
+  const rawPlan = planOfferSync(incoming, existing);
+  // 遵循 updatePolicy：create_only 时不覆盖已有 Offer；preview_only 时强制只预览。
+  const plan =
+    cfg.updatePolicy === "create_only"
+      ? { ...rawPlan, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
+      : rawPlan;
+  if (body.apply === true && cfg.updatePolicy !== "preview_only") {
     const applied = await applyOfferPlan(c.env, networkId, plan, existing);
+    await writeConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, networkId, {
+      ...cfg,
+      lastSyncedAt: new Date().toISOString(),
+      lastSyncStatus: "ok",
+      lastSyncSummary: `+${applied.created} / ~${applied.updated} offers`,
+    });
     return c.json({
       ok: true,
       dryRun: false,
@@ -319,7 +347,8 @@ async function readBalance(c: Context<{ Bindings: Env }>) {
     return c.json({ ok: false, status: 400, error: "connector kind does not support balance" }, 400);
   }
   try {
-    const balance = await connector.getBalance(cfg, { fetch: timedFetch(), maxRows: CONNECTOR_MAX_ROWS });
+    const cred = c.env.DB ? await readConnectorCredentialSecret(c.env.DB, c.env, "network", networkId) : null;
+    const balance = await connector.getBalance(cfg, { fetch: timedFetch(cred), maxRows: CONNECTOR_MAX_ROWS });
     if (!balance) return c.json({ ok: false, status: 502, error: "invalid balance payload" }, 502);
     return c.json({ ok: true, ...balance });
   } catch (e) {
@@ -327,37 +356,87 @@ async function readBalance(c: Context<{ Bindings: Env }>) {
   }
 }
 
-export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
-  const kv = (env: Env) => env.DOMAIN_CONFIG_CACHE;
+const EMPTY_CRED_META = { hasStoredCredential: false, hint: "", updatedAt: null };
 
-  r.get("/:id/connector", async (c) => {
-    const cfg = await readConnectorConfig(kv(c.env), c.req.param("id"));
-    return c.json({ ok: true, connector: cfg });
-  });
-
-  r.put("/:id/connector", async (c) => {
-    const body = await readJson(c);
-    const kind = body.kind;
-    if (!isConnectorKind(kind)) {
-      return c.json({ ok: false, status: 400, error: "unsupported connector kind" }, 400);
-    }
-    const offersUrl = str(body.offersUrl);
-    const conversionsUrl = str(body.conversionsUrl);
-    const balanceUrl = str(body.balanceUrl);
-    const itemsPath = str(body.itemsPath, 128);
-    if (!offersUrl && !conversionsUrl && !balanceUrl) {
-      return c.json({ ok: false, status: 400, error: "offersUrl, conversionsUrl or balanceUrl required" }, 400);
-    }
-    await writeConnectorConfig(kv(c.env), c.req.param("id"), {
-      kind,
-      ...(offersUrl ? { offersUrl } : {}),
-      ...(conversionsUrl ? { conversionsUrl } : {}),
-      ...(balanceUrl ? { balanceUrl } : {}),
-      ...(itemsPath ? { itemsPath } : {}),
-      headerRow: body.headerRow !== false,
+async function applyNetworkCredentialUpdate(
+  c: Context<{ Bindings: Env }>,
+  id: string,
+  kind: ConnectorKind,
+  body: Record<string, unknown>,
+) {
+  if (!c.env.DB) return EMPTY_CRED_META;
+  if (body.clearCredential === true) {
+    await deleteConnectorCredential(c.env.DB, "network", id);
+    return EMPTY_CRED_META;
+  }
+  const apiToken = typeof body.apiToken === "string" ? body.apiToken.trim() : "";
+  const username = typeof body.username === "string" ? body.username.trim() : "";
+  const password = typeof body.password === "string" ? body.password.trim() : "";
+  if (apiToken || username || password) {
+    return saveConnectorCredential(c.env.DB, c.env, "network", id, kind, {
+      ...(apiToken ? { apiToken } : {}),
+      ...(username ? { username } : {}),
+      ...(password ? { password } : {}),
     });
-    return c.json({ ok: true });
+  }
+  return readConnectorCredentialMeta(c.env.DB, "network", id);
+}
+
+function parseNetworkSyncPolicy(body: Record<string, unknown>) {
+  const syncMode = body.syncMode === "scheduled" ? ("scheduled" as const) : ("manual" as const);
+  const rawInt = Number(body.syncIntervalMinutes);
+  const syncIntervalMinutes = [15, 30, 60, 360, 1440].includes(rawInt) ? rawInt : 60;
+  const updatePolicy: "upsert" | "create_only" | "preview_only" =
+    body.updatePolicy === "create_only"
+      ? "create_only"
+      : body.updatePolicy === "preview_only"
+        ? "preview_only"
+        : "upsert";
+  return { syncMode, syncIntervalMinutes, updatePolicy };
+}
+
+async function putNetworkConnector(c: Context<{ Bindings: Env }>) {
+  const id = c.req.param("id") ?? "";
+  const body = await readJson(c);
+  if (!isConnectorKind(body.kind)) {
+    return c.json({ ok: false, status: 400, error: "unsupported connector kind" }, 400);
+  }
+  const urls = {
+    baseUrl: str(body.baseUrl, 512),
+    offersUrl: str(body.offersUrl),
+    conversionsUrl: str(body.conversionsUrl),
+    balanceUrl: str(body.balanceUrl),
+    itemsPath: str(body.itemsPath, 128),
+  };
+  if (!urls.offersUrl && !urls.conversionsUrl && !urls.balanceUrl && !urls.baseUrl) {
+    return c.json({ ok: false, status: 400, error: "baseUrl, offersUrl, conversionsUrl or balanceUrl required" }, 400);
+  }
+  const prev = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+  const credMeta = await applyNetworkCredentialUpdate(c, id, body.kind, body);
+  const nextCfg: ConnectorConfig = {
+    kind: body.kind,
+    headerRow: body.headerRow !== false,
+    ...parseNetworkSyncPolicy(body),
+    ...Object.fromEntries(Object.entries(urls).filter(([, v]) => Boolean(v))),
+    ...(prev?.lastSyncedAt ? { lastSyncedAt: prev.lastSyncedAt } : {}),
+    ...(prev?.lastSyncStatus ? { lastSyncStatus: prev.lastSyncStatus } : {}),
+    ...(prev?.lastSyncSummary ? { lastSyncSummary: prev.lastSyncSummary } : {}),
+  };
+  await writeConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, id, nextCfg);
+  return c.json({ ok: true, connector: nextCfg, credential: credMeta });
+}
+
+export function registerConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
+  r.get("/:id/connector", async (c) => {
+    const id = c.req.param("id");
+    const [cfg, credMeta] = await Promise.all([
+      readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, id),
+      c.env.DB ? readConnectorCredentialMeta(c.env.DB, "network", id) : Promise.resolve(EMPTY_CRED_META),
+    ]);
+    return c.json({ ok: true, connector: cfg, credential: credMeta });
   });
+
+  r.put("/:id/connector", (c) => putNetworkConnector(c));
 
   r.get("/:id/connector/balance", (c) => readBalance(c));
   r.post("/:id/sync-offers", (c) => syncOffers(c));

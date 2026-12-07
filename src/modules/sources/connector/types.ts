@@ -13,12 +13,15 @@ export type TrafficSourceConnectorKind = (typeof TRAFFIC_SOURCE_CONNECTOR_KINDS)
 
 export type TrafficSourceCapability = "cost" | "balance";
 
-/** 存在 KV 的只读连接器配置（只存 secret 引用名与端点配置，不含明文凭据）。 */
+export type ConnectorSyncMode = "manual" | "scheduled";
+export type ConnectorUpdatePolicy = "upsert" | "preview_only";
+
+/** 存在 KV 的只读连接器配置（API 令牌密文另存 D1 connector_credentials，不含明文凭据）。 */
 export interface TrafficSourceConnectorConfig {
   kind: TrafficSourceConnectorKind;
   /** 可选自定义 API Base URL（测试/代理覆盖用，默认各平台官方端点）。 */
   baseUrl?: string;
-  /** 对应的 Worker Secret / 环境变量名（例如 "TRILLION_API_KEY"、"SSP_API_TOKEN"）。 */
+  /** 对应的 Worker Secret / 环境变量名（例如 "TRILLION_API_KEY"、"SSP_API_TOKEN"），作兜底兼容。 */
   secretRef?: string;
   /** ActiveRevenue 等用户名+密码式平台的用户名 secret 引用名。 */
   usernameRef?: string;
@@ -26,6 +29,16 @@ export interface TrafficSourceConnectorConfig {
   passwordRef?: string;
   /** 平台侧币种（缺省 USD）。 */
   currency?: string;
+  /** 同步触发模式：manual（仅手动）| scheduled（Cron 定时自动同步）。 */
+  syncMode?: ConnectorSyncMode;
+  /** 定时同步间隔（分钟）：15 / 30 / 60 / 360 / 1440。 */
+  syncIntervalMinutes?: number;
+  /** 更新策略：upsert（自动写入账本）| preview_only（仅预览不落账本）。 */
+  updatePolicy?: ConnectorUpdatePolicy;
+  /** 最近一次同步时间 / 状态 / 摘要（供 UI 与 Cron 调度判断）。 */
+  lastSyncedAt?: string;
+  lastSyncStatus?: "ok" | "error";
+  lastSyncSummary?: string;
   /** 外部 Campaign ID → 本系统 Campaign ID 映射（可选）。 */
   campaignMap?: Record<string, string>;
 }
