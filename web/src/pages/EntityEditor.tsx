@@ -774,7 +774,9 @@ function FlowSchemaFields({
         </>
       )}
       <details className="text-sm">
-        <summary className="cursor-pointer">Advanced legacy delivery</summary>
+        <summary className="cursor-pointer" data-testid="advanced-legacy-delivery-toggle">
+          Advanced legacy delivery
+        </summary>
         <p className="my-2 text-xs text-[var(--tc-muted)]">
           Historical delivery metadata is preserved separately from the Schema mode.
         </p>

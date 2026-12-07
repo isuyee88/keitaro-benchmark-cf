@@ -437,7 +437,7 @@ test("#17 Flow Schema/Monitoring/Notes 保存后读回", async ({ page }) => {
   await page.getByLabel("Collect clicks").uncheck();
   await page.getByLabel("Position").fill("7");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
-  await page.getByText("Advanced legacy delivery", { exact: true }).click();
+  await page.getByTestId("advanced-legacy-delivery-toggle").click();
   await page.getByLabel("Legacy delivery").selectOption("preload");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByRole("checkbox", { name: "Monitoring", exact: true }).check();

@@ -106,7 +106,11 @@ export default function LogRecordDetails({
         {children}
         {missing.length > 0 && (
           <details className="mt-4">
-            <summary tabIndex={0} className="cursor-pointer text-sm text-[var(--tc-text)]">
+            <summary
+              tabIndex={0}
+              className="cursor-pointer text-sm text-[var(--tc-text)]"
+              data-testid="log-missing-fields-toggle"
+            >
               Missing fields ({missing.length})
             </summary>
             <p className="mt-2 text-xs text-[var(--tc-text)]">
