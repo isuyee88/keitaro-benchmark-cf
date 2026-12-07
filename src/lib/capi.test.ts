@@ -366,4 +366,37 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
     const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 25);
     expect(events.map((event) => event.conversionId).sort()).toEqual(["conv-lead", "conv-sale"]);
   });
+
+  it("#937 Google Enhanced Conversions / GA4 MP：event_id=transaction_id 去重与 api_secret 发送", async () => {
+    const cfg = capiConfigSchema.parse({
+      schemaVersion: 1,
+      facebook: { enabled: false, sourceId: "", eventName: "Purchase" },
+      tiktok: { enabled: false, sourceId: "", eventName: "Purchase" },
+      google: { enabled: true, sourceId: "G-TEST12345", eventName: "purchase" },
+    });
+    const payload = buildPlatformPayload("google", [conversion()], "purchase", "USD");
+    const raw = payload.raw as { client_id: string; events: Array<{ name: string; params: Record<string, unknown> }> };
+    expect(raw.client_id).toBe("click-1");
+    expect(raw.events[0].name).toBe("purchase");
+    expect(raw.events[0].params.transaction_id).toBe("conv-1");
+    expect(raw.events[0].params.event_id).toBe("conv-1");
+    expect(raw.events[0].params.value).toBe(12.5);
+
+    let calledUrl = "";
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      calledUrl = String(url);
+      return new Response(null, { status: 204 });
+    });
+    const res = await sendTestEvent(
+      { GOOGLE_CAPI_API_SECRET: "g-secret-xyz" },
+      "google",
+      cfg,
+      "USD",
+      () => 1_700_000_000_000,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    expect(calledUrl).toContain("measurement_id=G-TEST12345");
+    expect(calledUrl).toContain("api_secret=g-secret-xyz");
+  });
 });

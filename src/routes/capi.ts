@@ -60,6 +60,7 @@ capi.get("/", async (c) => {
       tokens: {
         facebook: capiTokenConfigured(c.env, "facebook"),
         tiktok: capiTokenConfigured(c.env, "tiktok"),
+        google: capiTokenConfigured(c.env, "google"),
       },
       logs,
     });
@@ -78,7 +79,7 @@ capi.put("/", async (c) => {
   }
   const platform = (body as { platform?: unknown })?.platform;
   if (!isPlatform(platform))
-    return c.json({ ok: false, status: 400, error: "platform must be facebook or tiktok" }, 400);
+    return c.json({ ok: false, status: 400, error: "platform must be facebook, tiktok or google" }, 400);
   const dangerous = /(?:token|secret|password|apikey|api_key)/i;
   for (const [key, value] of Object.entries((body as Record<string, unknown>) ?? {})) {
     if (key === "platform") continue;
@@ -131,7 +132,7 @@ capi.post("/test", async (c) => {
   }
   const platform = (body as { platform?: unknown })?.platform;
   if (!isPlatform(platform))
-    return c.json({ ok: false, status: 400, error: "platform must be facebook or tiktok" }, 400);
+    return c.json({ ok: false, status: 400, error: "platform must be facebook, tiktok or google" }, 400);
   try {
     const config = await readCapiConfig(c.env.DB);
     const currency = await readCurrency(c.env.DB);
