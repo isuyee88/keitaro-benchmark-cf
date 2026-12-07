@@ -88,6 +88,18 @@ export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_M
   return "on";
 }
 
+/** #D-C 首批：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
+export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">>): number {
+  return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
+}
+/** #D-C 首批：IP 声誉代际指针 memo 重读间隔（ms，默认 60000）。 */
+export function ipdbGenerationTtlMs(env?: Partial<Pick<Env, "IPDB_GENERATION_TTL_MS">>): number {
+  return parseEnvInt(env?.IPDB_GENERATION_TTL_MS, 60_000, 5_000, 3_600_000);
+}
+/** #D-C 首批：IP 声誉 ASN/运营商缺失重查间隔（ms，默认 15000）。 */
+export function ipdbAsnMissingTtlMs(env?: Partial<Pick<Env, "IPDB_ASN_MISSING_TTL_MS">>): number {
+  return parseEnvInt(env?.IPDB_ASN_MISSING_TTL_MS, 15_000, 1_000, 300_000);
+}
 export function shouldCaptureRawClickContext(
   env: Partial<Pick<Env, "CLICK_RAW_CONTEXT_MODE">> | undefined,
   clickId: string,

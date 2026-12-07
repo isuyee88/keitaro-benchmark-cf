@@ -5,6 +5,9 @@ import {
   configSelectorMemoMs,
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
+  flowClickCountTtlMs,
+  ipdbAsnMissingTtlMs,
+  ipdbGenerationTtlMs,
   notificationsCacheTtlSeconds,
   rangeHistoricalCacheTtlSeconds,
   rangeLiveCacheTtlSeconds,
@@ -73,5 +76,26 @@ describe("env-tuning Worker runtime variable overrides", () => {
     ).filter(Boolean).length;
     expect(sampled).toBeGreaterThan(0);
     expect(sampled).toBeLessThan(30);
+  });
+});
+describe("D-C first-batch cache TTL env vars", () => {
+  it("flowClickCountTtlMs defaults 5000 and clamps", () => {
+    expect(flowClickCountTtlMs()).toBe(5_000);
+    expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "7000" })).toBe(7_000);
+    expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "1" })).toBe(5_000); // 越界回落默认
+    expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "999999" })).toBe(5_000);
+    expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "nope" })).toBe(5_000);
+  });
+  it("ipdbGenerationTtlMs defaults 60000 and clamps", () => {
+    expect(ipdbGenerationTtlMs()).toBe(60_000);
+    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "120000" })).toBe(120_000);
+    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "100" })).toBe(60_000);
+    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "nope" })).toBe(60_000);
+  });
+  it("ipdbAsnMissingTtlMs defaults 15000 and clamps", () => {
+    expect(ipdbAsnMissingTtlMs()).toBe(15_000);
+    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "25000" })).toBe(25_000);
+    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "10" })).toBe(15_000);
+    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "bad" })).toBe(15_000);
   });
 });

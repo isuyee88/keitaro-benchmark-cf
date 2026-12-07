@@ -66,6 +66,12 @@ export interface Env {
   RANGE_HISTORICAL_CACHE_TTL?: string; // 纯历史范围报表长缓存秒数（默认 3600）
   REPORT_CACHE_BUCKET_SEC?: string; // 报表缓存键时间分桶秒数（默认 60）
   NOTIFICATIONS_CACHE_TTL?: string; // 通知中心边缘缓存秒数（默认 30）
+  /** #D-C 首批环境变量化：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
+  FLOW_CLICK_COUNT_TTL_MS?: string;
+  /** #D-C：IP 声誉代际指针 memo 重读间隔（ms，默认 60000）。 */
+  IPDB_GENERATION_TTL_MS?: string;
+  /** #D-C：IP 声誉 ASN/运营商缺失重查间隔（ms，默认 15000）。 */
+  IPDB_ASN_MISSING_TTL_MS?: string;
   ROLLUP_FRESHNESS_SLO_HOURS?: string; // Rollup 新鲜度 SLO 阈值小时数（默认 3）
   ROLLUP_LOOKBACK_HOURS?: string; // Cron Rollup 每次回看重算小时数（默认 3）
   CRON_TASK_TIMEOUT_MS?: string; // Cron 单子任务超时隔离毫秒数（默认 20000）
