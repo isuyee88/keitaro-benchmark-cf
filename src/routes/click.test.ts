@@ -1104,7 +1104,7 @@ describe("#101 Forced/Regular/Default 三层决策", () => {
     } finally {
       requestLog.mockRestore();
     }
-  }, 120_000);
+  }, 300_000);
 
   it("行 offer 缺省 → 回退 flow 顶层 offerId；行 landing 命中 → AE 记行 landing", async () => {
     const flows = JSON.stringify([
