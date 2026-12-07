@@ -6,6 +6,7 @@ import type { DataTableColumn } from "mantine-datatable";
 
 import { Icon } from "./icons";
 import TcDataTable from "./TcDataTable";
+import { COUNTRIES } from "../../../shared/countries";
 import {
   LIST_IP_CLASS_VALUES,
   LIST_TYPES,
@@ -131,6 +132,23 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                           {LIST_IP_CLASS_VALUES.map((value) => (
                             <option key={value} value={value}>
                               {value}
+                            </option>
+                          ))}
+                        </select>
+                      ) : rule.type === "country" ? (
+                        <select
+                          aria-label={`${label} rule ${i + 1} value`}
+                          className="tc-select w-full"
+                          value={rule.value.toUpperCase()}
+                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                        >
+                          <option value="">Choose a country…</option>
+                          {rule.value && !COUNTRIES.some((c) => c.code === rule.value.toUpperCase()) && (
+                            <option value={rule.value.toUpperCase()}>{rule.value}</option>
+                          )}
+                          {COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.name} ({c.code})
                             </option>
                           ))}
                         </select>
