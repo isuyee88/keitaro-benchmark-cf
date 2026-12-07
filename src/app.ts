@@ -32,6 +32,7 @@ import { alarmRules } from "./routes/alarm-rules";
 import { proposals } from "./routes/proposals";
 import { adminBranding, branding } from "./routes/branding";
 import { adminBootstrap, runtime } from "./routes/runtime";
+import { loadRuntimeSettings } from "./lib/runtime-settings";
 import { archive } from "./routes/archive";
 import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
@@ -241,23 +242,47 @@ app.route("/api/admin/cost", cost);
 app.route("/api/admin/ip-dbs", ipDbs);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
+async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): Promise<Response> {
+  if (
+    response.status !== 200 ||
+    !(headers.get("content-type") ?? "").includes("text/html") ||
+    !env.DOMAIN_CONFIG_CACHE
+  ) {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+  try {
+    const html = await response.text();
+    if (!html.includes('<div id="root">')) {
+      return new Response(html, { status: response.status, statusText: response.statusText, headers });
+    }
+    const settings = await loadRuntimeSettings(env);
+    const safeJson = JSON.stringify({
+      currency: settings.main.currency,
+      timezone: settings.main.reportTimezone,
+    }).replace(/</g, "\\u003c");
+    const hydrated = html.replace(
+      "</head>",
+      `<script type="application/json" id="__TC_BOOTSTRAP__">${safeJson}</script></head>`,
+    );
+    headers.delete("content-length");
+    return new Response(hydrated, { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+}
+
 // 兜底：service/API 路径保持 JSON 404；其余交给静态资产 binding（含 not_found_handling=SPA 深链）。
 // Host 策略设置的 X-Robots-Tag 不会自动继承到 ASSETS 响应，这里显式复制（#147 安全语义）。
 app.notFound(async (c) => {
   const path = new URL(c.req.url).pathname;
   if (isServicePath(path) || path === "/api") return c.json({ ok: false, status: 404 }, 404);
   const policy = c.get("hostPolicy");
-  // 纵深防御：服务态且管理入口关闭的域，不得经 ASSETS SPA fallback 吐出管理外壳
-  // （中间件已拦截入口与未知路径；这里兜住未来新增路径/中间件顺序变化）。
-  // 静态资产（/assets/* 与显式白名单）不属于管理外壳，必须放行——否则跟踪域上脚本/图标全 404。
   if (policy?.matched && policy.served && !policy.adminDashboardAllowed && !isAssetPath(path))
     return c.json({ ok: false, status: 404 }, 404);
   const assets = c.env.ASSETS;
   if (!assets) return c.json({ ok: false, status: 404 }, 404);
   const response = await assets.fetch(c.req.raw);
-  // 必须重建 Response：ASSETS 响应头是 immutable，后续中间件（timing/requestLogger）
-  // 写入 Server-Timing 会抛 "Can't modify immutable headers" → 500（2026-11-16 生产实测）。
   const headers = new Headers(response.headers);
   if (policy?.noindex) headers.set("X-Robots-Tag", "noindex");
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  return hydrateSpaHtml(response, headers, c.env);
 });

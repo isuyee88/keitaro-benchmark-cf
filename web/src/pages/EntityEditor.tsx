@@ -16,6 +16,7 @@ import CampaignFlowsTable from "../components/CampaignFlowsTable";
 import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
+import SourceStatusMappingEditor from "../components/SourceStatusMappingEditor";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
 import SourceCostConnectorPanel from "../components/SourceCostConnectorPanel";
@@ -1931,6 +1932,17 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               value={String(form[key] ?? "")}
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
             />
+          );
+        }
+        if (name === "sources" && key === "s2s_status_mapping") {
+          return (
+            <div key={key} className="space-y-1">
+              <span className="block text-sm text-[var(--tc-text)]">{f.label}</span>
+              <SourceStatusMappingEditor
+                value={String(form[key] ?? "")}
+                onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+              />
+            </div>
           );
         }
         if (name === "campaigns" && key === "s2s_postbacks") {

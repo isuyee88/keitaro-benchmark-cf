@@ -14,7 +14,25 @@ export interface BootstrapPayload {
 
 let warmedToken: string | null = null;
 
+/** #979(S5)：同步消费 Worker 边缘内联的公开展示配置（currency/timezone），首帧即生效、零额外网络请求。 */
+export function hydrateEdgeBootstrap(): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.getElementById("__TC_BOOTSTRAP__");
+  if (!el?.textContent) return false;
+  try {
+    const parsed = JSON.parse(el.textContent) as { currency?: string; timezone?: string };
+    if (parsed && (parsed.currency || parsed.timezone)) {
+      seedRuntimeDisplay({ currency: parsed.currency, timezone: parsed.timezone });
+      return true;
+    }
+  } catch {
+    /* 忽略异常 JSON */
+  }
+  return false;
+}
+
 export async function warmAdminBootstrap(): Promise<void> {
+  hydrateEdgeBootstrap();
   const token = getToken();
   if (!token || warmedToken === token) return;
   warmedToken = token;
