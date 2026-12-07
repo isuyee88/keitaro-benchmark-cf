@@ -41,6 +41,9 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
     client.invalidateQueries({ queryKey: ["archive"] }),
     ...optionCatalogs.map((queryKey) => client.invalidateQueries({ queryKey })),
     ...(affectsAll || name === "campaigns" ? [client.invalidateQueries({ queryKey: ["dash", "campaigns"] })] : []),
+    ...(affectsAll || name === "campaigns" || name === "sources" || name === "domains"
+      ? [client.invalidateQueries({ queryKey: ["campaign"] })]
+      : []),
     ...(flowCountProjection ? [client.invalidateQueries({ queryKey: ["entities", "campaigns"] })] : []),
   ]);
 }

@@ -23,17 +23,18 @@ export default function CampaignTrackingLink({
 }) {
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
   const base = useQuery({
-    queryKey: ["campaign", campaignId, "tracking-link-base"],
+    queryKey: ["campaign", campaignId, "tracking-link-base", sourceId],
     queryFn: () => createTrackingLink(campaignId!),
     enabled: Boolean(campaignId) && active,
     retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
+    staleTime: 0,
   });
   const source = useQuery({
     queryKey: ["entity", "sources", sourceId],
     queryFn: ({ signal }) => getEntity("sources", sourceId, signal),
     enabled: Boolean(sourceId),
     retry: false,
+    staleTime: 0,
   });
 
   const rows = sourceParamRows(source.data?.api_config);

@@ -47,6 +47,7 @@ import {
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
+import { buildAutoCampaignName } from "../lib/campaign-auto-name";
 import { campaignListsInvalid } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
@@ -1369,6 +1370,23 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       if (schemaLoadError) throw new Error(schemaLoadError);
       return { ...out, ...flowSchemaPayload(form, flowRowsToJson(schemaRows), schemaMode, poolDraft) };
     }
+    // Campaign 自动命名：若用户未手写名称，根据已选流量源、默认 Offer、Flow 或分组自动生成。
+    if (name === "campaigns" && !String(out.name ?? "").trim()) {
+      const srcId = String(form.default_source_id ?? "").trim();
+      const offId = String(form.default_offer_id ?? "").trim();
+      const srcRow = srcId ? qc.getQueryData<Record<string, unknown>>(["entity", "sources", srcId]) : undefined;
+      const offRow = offId ? qc.getQueryData<Record<string, unknown>>(["entity", "offers", offId]) : undefined;
+      const autoName = buildAutoCampaignName({
+        sourceName: typeof srcRow?.name === "string" ? srcRow.name : undefined,
+        offerName: typeof offRow?.name === "string" ? offRow.name : undefined,
+        groupName: typeof form.group_name === "string" ? form.group_name : undefined,
+        flowNames: campaignFlows.map((fl) => (typeof fl.name === "string" ? fl.name : "")),
+      });
+      if (autoName) {
+        out.name = autoName;
+        setForm((s) => (String(s.name ?? "").trim() ? s : { ...s, name: autoName }));
+      }
+    }
     return name === "landings" ? landingVariantPayload(form, out) : out;
   };
 
@@ -1386,6 +1404,15 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       markCleanSnapshot(submittedFormSnapshot.current);
       if (name === "flows") flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
+      if (name === "campaigns" && !isNew && id) {
+        // 保存 Campaign（尤其是切换流量源/同步别名/换域名/启停）后，立即重拉顶部与 Tracking Tab 的跟踪链接，
+        // 避免展示旧版 URL。
+        void qc.invalidateQueries({ queryKey: ["campaign", id, "tracking-link-base"] });
+        if (form.default_source_id) {
+          void qc.invalidateQueries({ queryKey: ["entity", "sources", String(form.default_source_id)] });
+        }
+        if (tracking.data) tracking.mutate();
+      }
       if (typeof document !== "undefined") {
         notifications.show({
           message: `${config.singular} ${isNew ? "created" : "saved"}`,
@@ -2281,10 +2308,36 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             <input
               aria-label="Campaign name"
               className="tc-input w-[320px] max-w-full"
-              placeholder="Campaign name"
+              placeholder="Campaign name (auto-named if left blank)"
               value={String(form.name ?? "")}
               onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
             />
+            {!String(form.name ?? "").trim() && (
+              <button
+                type="button"
+                className="tc-btn text-xs"
+                data-testid="campaign-auto-name"
+                onClick={() => {
+                  const srcId = String(form.default_source_id ?? "").trim();
+                  const offId = String(form.default_offer_id ?? "").trim();
+                  const srcRow = srcId
+                    ? qc.getQueryData<Record<string, unknown>>(["entity", "sources", srcId])
+                    : undefined;
+                  const offRow = offId
+                    ? qc.getQueryData<Record<string, unknown>>(["entity", "offers", offId])
+                    : undefined;
+                  const suggested = buildAutoCampaignName({
+                    sourceName: typeof srcRow?.name === "string" ? srcRow.name : undefined,
+                    offerName: typeof offRow?.name === "string" ? offRow.name : undefined,
+                    groupName: typeof form.group_name === "string" ? form.group_name : undefined,
+                    flowNames: campaignFlows.map((fl) => (typeof fl.name === "string" ? fl.name : "")),
+                  });
+                  if (suggested) setForm((s) => ({ ...s, name: suggested }));
+                }}
+              >
+                Auto name
+              </button>
+            )}
             <CampaignTrackingLink
               campaignId={isNew ? null : (id ?? null)}
               active={String(q.data?.state ?? "") === "active"}
