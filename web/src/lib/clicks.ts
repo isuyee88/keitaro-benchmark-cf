@@ -42,6 +42,7 @@ export interface ClickRow {
   schemaVersion?: number;
   httpStatus?: number;
   botScore?: number;
+  workerMs?: number;
   outboundAction?: string;
 }
 
@@ -140,6 +141,7 @@ export type ClickColumnKey =
   | "ipClass"
   | "ipScore"
   | "botScore"
+  | "workerMs"
   | "isEuCountry"
   | "workerVersion"
   | "browserLogo"
@@ -293,6 +295,11 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       ["ipSource", "IP source"],
     ] as const
   ).map(([key, label]) => ({ key, label, value: (r: ClickRow) => network(r, key) })),
+  {
+    key: "workerMs",
+    label: "Worker ms",
+    value: (r: ClickRow) => (r.workerMs != null ? `${r.workerMs} ms` : DASH),
+  },
   // 出站行为字段：复用原 secFetch* 槽位（向后兼容旧记录/测试），展示采取的措施、Offer 网址与最终去向网址。
   {
     key: "secFetchMode",
@@ -358,6 +365,7 @@ export const CLICK_SORTABLE_KEYS: readonly ClickColumnKey[] = [
   "subId4",
   "subId5",
   "referrer",
+  "workerMs",
 ];
 
 export const COLUMNS_STORAGE_KEY = "clicklog.columns.v3";

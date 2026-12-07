@@ -118,7 +118,7 @@ const DETAIL_GROUPS = [
   {
     key: "metrics",
     label: "Metrics",
-    keys: ["isBot", "botScore", "ipClass", "ipScore", "isUnique", "unique", "attributed"],
+    keys: ["isBot", "botScore", "ipClass", "ipScore", "isUnique", "unique", "attributed", "workerMs"],
   },
 ] as const;
 

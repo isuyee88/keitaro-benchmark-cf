@@ -46,6 +46,7 @@ export interface ClickDetailRow {
   isUnique: boolean;
   httpStatus?: number;
   botScore?: number;
+  workerMs?: number;
   outboundAction?: string;
 }
 
@@ -76,6 +77,7 @@ export const CLICK_SORT_COLUMNS = {
   browser: "blob9",
   referrer: "blob11",
   cost: "double2",
+  workerMs: "double7",
   isBot: "blob10",
   isUnique: "double1",
 } as const;
@@ -174,6 +176,7 @@ SELECT
   ${Object.entries(CLICK_FIELDS)
     .map(([key, value]) => `blob${value.slot} AS ${key}`)
     .join(",\n  ")},
+  double7  AS workerMs,
   double8  AS schemaVersion,
   double11 AS httpStatus,
   double12 AS botScore,
@@ -190,6 +193,8 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
     const context = parseContext(r.context);
     const requestContext = parseClickRequestContext(r.requestContext);
     const httpStatus = Number(r.httpStatus) || undefined;
+    const rawWorkerMs = r.workerMs != null ? Number(r.workerMs) : NaN;
+    const workerMs = Number.isFinite(rawWorkerMs) && rawWorkerMs > 0 ? Math.round(rawWorkerMs) : undefined;
     const botScore =
       r.botScore != null && Number.isFinite(Number(r.botScore)) && Number(r.botScore) > 0
         ? Number(r.botScore)
@@ -230,6 +235,7 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
       isUnique: Number(r.isUnique) === 1,
       ...(httpStatus !== undefined ? { httpStatus } : {}),
       ...(botScore !== undefined ? { botScore } : {}),
+      ...(workerMs !== undefined ? { workerMs } : {}),
       ...(outboundAction !== undefined ? { outboundAction } : {}),
     };
   });
