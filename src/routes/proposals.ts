@@ -1,0 +1,78 @@
+/**
+ * routes/proposals.ts —— #985/#987 优化提案审阅与生成 API + #984 sync_jobs 注册表查询。
+ * 挂在 /api/admin/proposals 下（受 requireAdmin 保护）。
+ */
+import { Hono } from "hono";
+import { z } from "zod";
+import type { Env } from "../types";
+import { adminClaimsOf } from "../lib/auth";
+import {
+  generateOptimizationProposals,
+  listProposals,
+  reviewProposal,
+  saveProposal,
+  type StoredProposal,
+} from "../lib/optimizer-engine";
+import { BUILTIN_SYNC_JOBS, listSyncJobs, upsertSyncJob } from "../lib/sync-jobs";
+
+const evaluateSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        campaignId: z.string().min(1).max(64),
+        targetType: z.enum(["zone", "flow", "offer", "campaign"]),
+        targetId: z.string().min(1).max(128),
+        clicks: z.number().min(0),
+        conversions: z.number().min(0),
+        spend: z.number().min(0),
+        revenue: z.number().min(0),
+        payout: z.number().min(0).optional(),
+      }),
+    )
+    .max(500),
+  persist: z.boolean().default(false),
+});
+
+export const proposals = new Hono<{ Bindings: Env }>();
+
+proposals.get("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const rawStatus = c.req.query("status");
+  const validStatuses = new Set(["pending", "approved", "rejected", "executed", "expired"]);
+  const status = rawStatus && validStatuses.has(rawStatus) ? (rawStatus as StoredProposal["status"]) : undefined;
+  const items = await listProposals(c.env.DB, status);
+  return c.json({ ok: true, items });
+});
+
+proposals.post("/evaluate", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = evaluateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ ok: false, status: 400, error: "invalid evaluate payload" }, 400);
+  const drafts = generateOptimizationProposals(parsed.data.rows);
+  if (!parsed.data.persist) return c.json({ ok: true, dryRun: true, proposals: drafts });
+  const savedIds: string[] = [];
+  for (const draft of drafts) savedIds.push(await saveProposal(c.env.DB, draft));
+  return c.json({ ok: true, dryRun: false, created: savedIds.length, ids: savedIds, proposals: drafts });
+});
+
+proposals.post("/:id/review", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const body = (await c.req.json().catch(() => ({}))) as { decision?: unknown };
+  if (body.decision !== "approved" && body.decision !== "rejected") {
+    return c.json({ ok: false, status: 400, error: "decision must be approved or rejected" }, 400);
+  }
+  const reviewer = adminClaimsOf(c)?.sub ?? "admin";
+  const updated = await reviewProposal(c.env.DB, c.req.param("id"), body.decision, reviewer);
+  if (!updated) return c.json({ ok: false, status: 404, error: "pending proposal not found" }, 404);
+  return c.json({ ok: true, id: c.req.param("id"), decision: body.decision, reviewedBy: reviewer });
+});
+
+proposals.get("/sync-jobs", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const existing = await listSyncJobs(c.env.DB);
+  if (existing.length === 0) {
+    for (const job of BUILTIN_SYNC_JOBS) await upsertSyncJob(c.env.DB, job);
+    return c.json({ ok: true, jobs: await listSyncJobs(c.env.DB) });
+  }
+  return c.json({ ok: true, jobs: existing });
+});
