@@ -1179,6 +1179,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             failed?: Array<{ id: string; reason: string; references?: BulkDeliveryReference[] }>;
           }>(endpoint, {
             method: "POST",
+            timeoutMs: 45_000,
             headers: { "content-type": "application/json" },
             body: JSON.stringify(payload(chunk)),
           });

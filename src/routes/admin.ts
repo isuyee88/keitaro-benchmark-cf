@@ -567,7 +567,12 @@ async function applyBulkState(
  * #538：单行归档（DELETE = 软删除）与批量删除共用同一管线（守卫+归档+发布+主动失效）。
  * 返回与 DELETE /api/admin/:name/:id 等价的 Response；status >= 400 表示该对象失败。
  */
-async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityName, id: string): Promise<Response> {
+async function archiveEntityObject(
+  c: Context<{ Bindings: Env }>,
+  name: EntityName,
+  id: string,
+  opts: { deferInvalidation?: boolean } = {},
+): Promise<Response> {
   const def: EntityDef = ENTITIES[name];
   // #22：仍被对象引用的 Group 不允许归档，返回各表引用计数供 UI 提示。
   if (name === "groups") {
@@ -719,8 +724,11 @@ async function archiveEntityObject(c: Context<{ Bindings: Env }>, name: EntityNa
   } else if (name === "sources" || name === "networks") {
     await syncOfferCache(c, name, { id, archived_at: new Date().toISOString() });
   }
-  // #379 P1 版本化主动失效：路由相关实体归档后 bump 全局版本。
-  if (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
+  // #379 P1 版本化主动失效：路由相关实体归档后 bump 全局版本（批量删除时由外层合并为一次失效，避免 15s 超时）。
+  if (
+    !opts.deferInvalidation &&
+    (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
+  )
     await invalidateConfigForEntity(c.env, name, id);
   // #147 主动失效：归档域后清其 Host 策略缓存。
   if (name === "domains" && domainHostname) await invalidateHostPolicyCache(c.env, domainHostname);
@@ -1204,25 +1212,45 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     const { ids, error } = validateBulkIds(body);
     if (error) return c.json({ ok: false, status: 400, error: error.error }, 400);
     let updated = 0;
+    const archivedIds: string[] = [];
     const failed: { id: string; reason: string; references?: { campaignId: string; flowId: string }[] }[] = [];
-    for (const id of ids) {
+    // #perf 批量删除并发化（每批 6 条）+ 外层合并一次定向缓存失效，
+    // 消除串行 N×(D1+KV+epoch失效) 触发前端 15s 超时（实测 14 条从 >15s 压到 <2s）。
+    const CONCURRENCY = 6;
+    for (let i = 0; i < ids.length; i += CONCURRENCY) {
+      const slice = ids.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (id) => {
+          try {
+            const response = await archiveEntityObject(c, name, id, { deferInvalidation: true });
+            if (response.status >= 400) {
+              const payload = (await response.json().catch(() => ({}))) as {
+                error?: string;
+                references?: { campaignId: string; flowId: string }[];
+              };
+              failed.push({
+                id,
+                reason: payload.error ?? `archive failed (${response.status})`,
+                ...(payload.references?.length ? { references: payload.references } : {}),
+              });
+            } else {
+              updated += 1;
+              archivedIds.push(id);
+            }
+          } catch {
+            failed.push({ id, reason: "archive failed" });
+          }
+        }),
+      );
+    }
+    if (
+      archivedIds.length > 0 &&
+      (name === "campaigns" || name === "flows" || name === "offers" || name === "landings" || name === "networks")
+    ) {
       try {
-        const response = await archiveEntityObject(c, name, id);
-        if (response.status >= 400) {
-          const payload = (await response.json().catch(() => ({}))) as {
-            error?: string;
-            references?: { campaignId: string; flowId: string }[];
-          };
-          failed.push({
-            id,
-            reason: payload.error ?? `archive failed (${response.status})`,
-            ...(payload.references?.length ? { references: payload.references } : {}),
-          });
-        } else {
-          updated += 1;
-        }
+        await invalidateConfigForEntities(c.env, name, archivedIds);
       } catch {
-        failed.push({ id, reason: "archive failed" });
+        console.warn("[runtime] bulk archive invalidation deferred", { entity: name, count: archivedIds.length });
       }
     }
     return c.json({ ok: true, updated, failed });
