@@ -27,6 +27,19 @@ interface StatusPayload {
   components: Array<{ name: string; detail: string; status: string }>;
 }
 
+interface RollupFreshnessPayload {
+  ok: true;
+  watermarkHour: string | null;
+  lagHours: number | null;
+  sloHours: number;
+  status: "fresh" | "stale";
+}
+
+interface CockpitPayload {
+  ok: true;
+  tierSummary: { edge: number; tracked: number; exact: number };
+}
+
 function Line({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="grid grid-cols-[210px_1fr] py-[3px] text-sm">
@@ -36,10 +49,96 @@ function Line({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+function StatusSummary({
+  data,
+  freshness,
+  cockpit,
+}: {
+  data: StatusPayload;
+  freshness?: RollupFreshnessPayload;
+  cockpit?: CockpitPayload;
+}) {
+  return (
+    <div data-testid="status-panel">
+      <Line label="Tracker version" value={data.runtime.version} />
+      <Line label="Environment" value={data.runtime.environment} />
+      <Line label="DB schema" value={data.runtime.schema} />
+      <Line label="Server time" value={data.runtime.now} />
+      <Line label="Clicks (rolled)" value={data.counters.clicksRolled.toLocaleString()} />
+      <Line label="Unique clicks (rolled)" value={data.counters.uniquesRolled.toLocaleString()} />
+      <Line
+        label="Clicks (AE, 24h)"
+        value={data.counters.aeClicks24h == null ? "unreachable" : data.counters.aeClicks24h.toLocaleString()}
+      />
+      <Line label="Conversions" value={data.counters.conversions.toLocaleString()} />
+      <Line label="Approved / Rejected" value={`${data.counters.approved} / ${data.counters.rejected}`} />
+      <Line label="Latest conversion" value={data.counters.latestConversionAt ?? "—"} />
+      <Line label="Rollup runs" value={`${data.counters.rollupOkRuns} OK / ${data.counters.rollupRuns} total`} />
+      <Line label="Last rollup hour" value={data.counters.lastRollupHour ?? "—"} />
+      <Line label="Last rollup update" value={data.counters.lastRollupUpdate ?? "—"} />
+      <Line label="Last rollup error" value={data.counters.lastRollupError ?? "none"} />
+      {freshness && (
+        <Line
+          label="Rollup freshness SLO"
+          value={`${freshness.status.toUpperCase()} (${freshness.lagHours ?? "—"}h lag · SLO ≤${freshness.sloHours}h)`}
+        />
+      )}
+      {cockpit && (
+        <Line
+          label="Click state tiers"
+          value={`edge ${cockpit.tierSummary.edge} · tracked ${cockpit.tierSummary.tracked} · exact ${cockpit.tierSummary.exact}`}
+        />
+      )}
+      <Line
+        label="Entities"
+        value={Object.entries(data.entities)
+          .map(([k, v]) => `${k} ${v}`)
+          .join(" · ")}
+      />
+      <h3 className="mb-2 mt-5 text-lg font-medium">Components</h3>
+      <TcDataTable
+        rows={data.components}
+        getKey={(c) => c.name}
+        emptyText="No components"
+        columns={[
+          { accessor: "name", title: "Name" },
+          { accessor: "detail", title: "Detail" },
+          {
+            accessor: "status",
+            title: "Status",
+            width: 180,
+            render: (c) => (
+              <span
+                className={
+                  c.status.startsWith("OK") || c.status === "BOUND"
+                    ? "text-[var(--tc-success)]"
+                    : "text-[var(--tc-danger-accent)]"
+                }
+              >
+                {c.status}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
 export default function StatusModal({ onClose }: { onClose: () => void }) {
   const q = useQuery({
     queryKey: ["system-status"],
     queryFn: () => apiFetch<StatusPayload>("/api/admin/system/status"),
+    retry: false,
+  });
+  const freshness = useQuery({
+    queryKey: ["rollup-freshness"],
+    queryFn: () => apiFetch<RollupFreshnessPayload>("/api/admin/rollup/freshness"),
+    retry: false,
+  });
+  const cockpit = useQuery({
+    queryKey: ["system-cockpit"],
+    queryFn: () => apiFetch<CockpitPayload>("/api/admin/system/status/cockpit"),
     retry: false,
   });
 
@@ -51,63 +150,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
           Load failed: {(q.error as Error).message}
         </p>
       )}
-      {q.data && (
-        <div data-testid="status-panel">
-          <Line label="Tracker version" value={q.data.runtime.version} />
-          <Line label="Environment" value={q.data.runtime.environment} />
-          <Line label="DB schema" value={q.data.runtime.schema} />
-          <Line label="Server time" value={q.data.runtime.now} />
-          <Line label="Clicks (rolled)" value={q.data.counters.clicksRolled.toLocaleString()} />
-          <Line label="Unique clicks (rolled)" value={q.data.counters.uniquesRolled.toLocaleString()} />
-          <Line
-            label="Clicks (AE, 24h)"
-            value={q.data.counters.aeClicks24h == null ? "unreachable" : q.data.counters.aeClicks24h.toLocaleString()}
-          />
-          <Line label="Conversions" value={q.data.counters.conversions.toLocaleString()} />
-          <Line label="Approved / Rejected" value={`${q.data.counters.approved} / ${q.data.counters.rejected}`} />
-          <Line label="Latest conversion" value={q.data.counters.latestConversionAt ?? "—"} />
-          <Line
-            label="Rollup runs"
-            value={`${q.data.counters.rollupOkRuns} OK / ${q.data.counters.rollupRuns} total`}
-          />
-          <Line label="Last rollup hour" value={q.data.counters.lastRollupHour ?? "—"} />
-          <Line label="Last rollup update" value={q.data.counters.lastRollupUpdate ?? "—"} />
-          <Line label="Last rollup error" value={q.data.counters.lastRollupError ?? "none"} />
-          <Line
-            label="Entities"
-            value={Object.entries(q.data.entities)
-              .map(([k, v]) => `${k} ${v}`)
-              .join(" · ")}
-          />
-
-          <h3 className="mb-2 mt-5 text-lg font-medium">Components</h3>
-          <TcDataTable
-            rows={q.data.components}
-            getKey={(c) => c.name}
-            emptyText="No components"
-            columns={[
-              { accessor: "name", title: "Name" },
-              { accessor: "detail", title: "Detail" },
-              {
-                accessor: "status",
-                title: "Status",
-                width: 180,
-                render: (c) => (
-                  <span
-                    className={
-                      c.status.startsWith("OK") || c.status === "BOUND"
-                        ? "text-[var(--tc-success)]"
-                        : "text-[var(--tc-danger-accent)]"
-                    }
-                  >
-                    {c.status}
-                  </span>
-                ),
-              },
-            ]}
-          />
-        </div>
-      )}
+      {q.data && <StatusSummary data={q.data} freshness={freshness.data} cockpit={cockpit.data} />}
     </Modal>
   );
 }

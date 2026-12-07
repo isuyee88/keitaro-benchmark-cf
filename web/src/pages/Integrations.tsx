@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import { apiFetch } from "../lib/api";
 
-type CapiPlatform = "facebook" | "tiktok";
+type CapiPlatform = "facebook" | "tiktok" | "google";
 
 interface CapiPlatformView {
   enabled: boolean;
@@ -58,12 +58,13 @@ type Card = StaticCard | CapiCard;
 
 const CARDS: Card[] = [
   {
-    kind: "static",
+    kind: "capi",
+    platform: "google",
     slug: "google-ads",
-    name: "Google Ads",
+    name: "Google Ads / GA4",
     tiles: ["G"],
     tone: "text-[#4285F4]",
-    description: "Receiving costs and sending conversions to Google Ads",
+    description: "Sending conversions to Google Enhanced Conversions / GA4 Measurement Protocol",
   },
   {
     kind: "capi",
@@ -117,6 +118,7 @@ function emptyDraft(): Record<CapiPlatform, CapiPlatformView> {
   return {
     facebook: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
     tiktok: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
+    google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
   };
 }
 
@@ -129,6 +131,7 @@ export default function Integrations() {
   const [notice, setNotice] = useState<Record<CapiPlatform, { text: string; error?: boolean } | null>>({
     facebook: null,
     tiktok: null,
+    google: null,
   });
 
   const loadStatus = useCallback(async () => {
@@ -138,6 +141,9 @@ export default function Integrations() {
       setConfig({
         facebook: { ...data.config.facebook },
         tiktok: { ...data.config.tiktok },
+        google: data.config.google
+          ? { ...data.config.google }
+          : { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
       });
       setLoadError(null);
     } catch {
@@ -191,6 +197,9 @@ export default function Integrations() {
       setConfig({
         facebook: { ...response.config.facebook },
         tiktok: { ...response.config.tiktok },
+        google: response.config.google
+          ? { ...response.config.google }
+          : { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
       });
       return { text: t("integrations.capi.saveOk") };
     });

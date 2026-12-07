@@ -15,6 +15,8 @@ import {
 } from "../lib/optimizer-engine";
 import { BUILTIN_SYNC_JOBS, listSyncJobs, upsertSyncJob } from "../lib/sync-jobs";
 import { readZoneOptimizerInputs } from "../lib/zone-conv-rollup";
+import { buildFeishuProposalCard } from "../lib/feishu-proposal";
+import { sendFeishuAlarmCard } from "../lib/feishu-alarm";
 
 const evaluateSchema = z.object({
   rows: z
@@ -53,7 +55,17 @@ proposals.post("/evaluate", async (c) => {
   if (!parsed.data.persist) return c.json({ ok: true, dryRun: true, proposals: drafts });
   const savedIds: string[] = [];
   for (const draft of drafts) savedIds.push(await saveProposal(c.env.DB, draft));
-  return c.json({ ok: true, dryRun: false, created: savedIds.length, ids: savedIds, proposals: drafts });
+  const card = buildFeishuProposalCard(drafts);
+  const webhook = c.env.FEISHU_WEBHOOK_URL;
+  const feishuNotified = card && webhook ? await sendFeishuAlarmCard(webhook, card as never) : false;
+  return c.json({
+    ok: true,
+    dryRun: false,
+    created: savedIds.length,
+    ids: savedIds,
+    feishuNotified,
+    proposals: drafts,
+  });
 });
 
 proposals.post("/:id/review", async (c) => {
@@ -88,6 +100,9 @@ proposals.post("/evaluate-zones", async (c) => {
     return c.json({ ok: true, dryRun: true, sinceHourUtc, scannedZones: rows.length, proposals: drafts });
   const ids: string[] = [];
   for (const draft of drafts) ids.push(await saveProposal(c.env.DB, draft));
+  const card = buildFeishuProposalCard(drafts);
+  const webhook = c.env.FEISHU_WEBHOOK_URL;
+  const feishuNotified = card && webhook ? await sendFeishuAlarmCard(webhook, card as never) : false;
   return c.json({
     ok: true,
     dryRun: false,
@@ -95,6 +110,7 @@ proposals.post("/evaluate-zones", async (c) => {
     scannedZones: rows.length,
     created: ids.length,
     ids,
+    feishuNotified,
     proposals: drafts,
   });
 });

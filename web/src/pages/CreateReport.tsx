@@ -7,6 +7,7 @@ import QueryErrorNotice from "../components/QueryErrorNotice";
 
 import ColumnPicker from "../components/ColumnPicker";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
+import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import DimensionValue from "../components/DimensionValue";
 import EntityRefLink from "../components/EntityRefLink";
@@ -973,33 +974,36 @@ export default function CreateReport() {
             ...(activeApplied?.dims ?? []).map((d, i) => ({
               key: `dim-${d}`,
               label: dimLabel(d, t),
-              render: (r: GroupedRow) => (
-                <span className="block max-w-[260px] truncate">
-                  {ENTITY_DIMENSION_KEYS.has(d as Dim) ? (
-                    <EntityRefLink
-                      entity={dimensionEntity(d)!}
-                      id={r.values[i]}
-                      label={
-                        query.data?.labels?.[d]?.[r.values[i]]
-                          ? entityLabel(query.data.labels[d][r.values[i]], r.values[i])
-                          : r.values[i] || "—"
-                      }
-                    />
-                  ) : dimensionKindForColumn(d as Dim) ? (
-                    <DimensionValue
-                      kind={dimensionKindForColumn(d as Dim)!}
-                      value={r.values[i] || t("report.unknownDimension")}
-                    />
-                  ) : (
-                    groupingValueText(d, r.values[i] ?? "", t) || "—"
-                  )}
-                </span>
+              width: estimateAutoColumnWidth(d, dimLabel(d, t), pageRows, (r) =>
+                query.data?.labels?.[d]?.[r.values[i]]
+                  ? entityLabel(query.data.labels[d][r.values[i]], r.values[i])
+                  : groupingValueText(d, r.values[i] ?? "", t) || "—",
               ),
+              render: (r: GroupedRow) => {
+                const fullText = query.data?.labels?.[d]?.[r.values[i]]
+                  ? entityLabel(query.data.labels[d][r.values[i]], r.values[i])
+                  : groupingValueText(d, r.values[i] ?? "", t) || "—";
+                return (
+                  <span className="block max-w-[280px] truncate" title={fullText.length > 20 ? fullText : undefined}>
+                    {ENTITY_DIMENSION_KEYS.has(d as Dim) ? (
+                      <EntityRefLink entity={dimensionEntity(d)!} id={r.values[i]} label={fullText} />
+                    ) : dimensionKindForColumn(d as Dim) ? (
+                      <DimensionValue
+                        kind={dimensionKindForColumn(d as Dim)!}
+                        value={r.values[i] || t("report.unknownDimension")}
+                      />
+                    ) : (
+                      fullText
+                    )}
+                  </span>
+                );
+              },
             })),
             ...shown.map((m) => ({
               key: m.key,
               label: m.label,
               align: "right" as const,
+              width: estimateAutoColumnWidth(m.key, m.label, pageRows, (r) => m.text(r)),
               render: m.render,
             })),
             ...(actionableEntityForDim(activeApplied?.dims?.[0])
@@ -1008,6 +1012,7 @@ export default function CreateReport() {
                     key: "__actions",
                     label: "Action",
                     align: "right" as const,
+                    width: 82,
                     render: (r: GroupedRow) => {
                       const primaryDim = activeApplied!.dims[0];
                       const entity = actionableEntityForDim(primaryDim);
