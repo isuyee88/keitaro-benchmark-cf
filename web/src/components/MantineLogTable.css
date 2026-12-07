@@ -15,6 +15,13 @@
   white-space: nowrap;
 }
 
+.tc-log-table tbody td {
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tc-log-col {
   display: flex;
   align-items: center;

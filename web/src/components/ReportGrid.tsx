@@ -17,6 +17,7 @@ export interface GridColumn<T> {
   key: string;
   label: string;
   align?: "left" | "right";
+  width?: number;
   render: (row: T) => ReactNode;
 }
 
@@ -76,8 +77,8 @@ export default function ReportGrid<T>({
     onColumnOrderChange?.(next);
   });
   const [widths, setWidths] = useState<Record<string, number>>({});
-  const hasWidths = Object.keys(widths).length > 0;
-  const colWidth = (key: string) => widths[key] ?? DEFAULT_COL_WIDTH;
+  const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
+  const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? DEFAULT_COL_WIDTH;
 
   const applyWidths = (next: Record<string, number>) => {
     setWidths(next);
@@ -113,11 +114,11 @@ export default function ReportGrid<T>({
 
   return (
     <div className="tc-report-scroll overflow-x-auto" data-testid={testId}>
-      <Table className={`tc-table tc-report-table ${hasWidths ? "tc-table-fixed" : ""}`}>
-        {hasWidths && (
+      <Table className={`tc-table tc-report-table ${hasExplicitWidths ? "tc-table-fixed" : ""}`}>
+        {hasExplicitWidths && (
           <colgroup>
             {shownColumns.map((c) => (
-              <col key={c.key} style={{ width: colWidth(c.key) }} />
+              <col key={c.key} style={{ width: colWidth(c) }} />
             ))}
           </colgroup>
         )}
@@ -167,6 +168,14 @@ export default function ReportGrid<T>({
                     className="tc-col-resize"
                     data-testid={`col-resize-${c.key}`}
                     onPointerDown={(e) => startResize(c.key, e)}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const next = { ...widths };
+                      delete next[c.key];
+                      applyWidths(next);
+                    }}
+                    title="Drag to resize · Double-click to auto-fit"
                     onKeyDown={(e) => {
                       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
                       e.preventDefault();

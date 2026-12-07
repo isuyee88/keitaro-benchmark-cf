@@ -133,6 +133,15 @@ export default function MantineLogTable<T>({
             className="tc-col-resize"
             data-testid={`col-resize-${column.key}`}
             onPointerDown={(event) => startResize(column.key, event)}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const next = { ...widths };
+              delete next[column.key];
+              onWidthsChange(next);
+              setWidthVersion((current) => current + 1);
+            }}
+            title="Drag to resize · Double-click to auto-fit"
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();

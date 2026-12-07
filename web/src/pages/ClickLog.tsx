@@ -17,6 +17,7 @@ import { logEntityForColumn } from "../lib/entity-link";
 import { useLogQuery } from "../lib/use-log-query";
 import { parseClickCursor, resetLogObservation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
+import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
 import MantineLogTable, { type MantineLogColumn } from "../components/MantineLogTable";
@@ -240,25 +241,38 @@ function ClickLogView({
     log.next(nextCursor);
   };
 
-  const logWidths: Record<string, number> = { ts: 168, clickId: 110, ip: 320, userAgent: 220, referrer: 180 };
   const logColumns: MantineLogColumn<(typeof rows)[number]>[] = visibleColumns.map((column) => ({
     key: column.key,
     label: column.label,
-    width: logWidths[column.key] ?? 140,
+    width: estimateAutoColumnWidth(column.key, column.label, rows, (row) => String(column.value(row))),
+    align: ["cost", "workerMs", "botScore", "ipScore", "httpStatus", "clientTcpRtt", "clientQuicRtt"].includes(
+      column.key,
+    )
+      ? "right"
+      : "left",
     sortable: CLICK_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
     render: (row) => {
+      const text = String(column.value(row));
       const entity = logEntityForColumn(column.key);
       if (!column.missing && entity) {
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
-        return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
+        return (
+          <span className="block max-w-[280px] truncate" title={text}>
+            <EntityRefLink entity={entity} id={id} label={text} />
+          </span>
+        );
       }
       return column.missing ? (
         <span title="Not collected for this click">—</span>
       ) : dimensionKindForColumn(column.key) ? (
-        <DimensionValue kind={dimensionKindForColumn(column.key)!} value={column.value(row)} />
+        <span className="block max-w-[280px] truncate" title={text}>
+          <DimensionValue kind={dimensionKindForColumn(column.key)!} value={text} />
+        </span>
       ) : (
-        String(column.value(row))
+        <span className="block max-w-[280px] truncate" title={text.length > 24 ? text : undefined}>
+          {text}
+        </span>
       );
     },
   }));

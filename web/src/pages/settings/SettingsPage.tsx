@@ -19,6 +19,7 @@ import PrivacySettings from "./PrivacySettings";
 import SettingsAudit from "./SettingsAudit";
 import SystemSettings from "./SystemSettings";
 import AlarmRulesSection from "./AlarmRulesSection";
+import OptimizationProposalsSection from "./OptimizationProposalsSection";
 
 const VALID = [
   "main",
@@ -112,6 +113,7 @@ export default function SettingsPage() {
             {...common}
           />
           <AlarmRulesSection />
+          <OptimizationProposalsSection />
           <div className="mb-6 text-sm">
             <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
               View recent settings changes
