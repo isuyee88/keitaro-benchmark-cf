@@ -339,4 +339,18 @@ export default tseslint.config(
       ],
     },
   },
+
+  {
+    // #940：交互激活优先 data-testid/getByRole；文本点击易碎，仅 warn 防回潮。
+    files: ["e2e/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "warn",
+        {
+          selector: "CallExpression[callee.property.name='click'][callee.object.callee.property.name='getByText']",
+          message: "#940: avoid click via getByText; prefer getByTestId/getByRole",
+        },
+      ],
+    },
+  },
 );

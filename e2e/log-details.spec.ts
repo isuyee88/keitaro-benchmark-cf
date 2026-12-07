@@ -373,7 +373,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(page.getByRole("dialog")).not.toContainText("never-render-secret");
     await expect(page.getByRole("dialog").locator("img[src=x]")).toHaveCount(0);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-overview.png") });
-    await page.getByText("Missing fields", { exact: false }).click();
+    await page.getByTestId("log-missing-fields-toggle").click();
     await expect(field(page, "landingId")).toHaveText("No value");
     await expect(field(page, "osVersion")).toHaveText(/No value|Not collected/);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-details.png") });
@@ -418,7 +418,7 @@ for (const state of ["pending", "not_linked", "expired", "unavailable", "legacy_
     await expect(field(page, "campaignId")).toHaveText("#campaign-a");
     await expect(page.getByRole("dialog")).not.toContainText("203.0.113.10");
     await expect(page.getByRole("dialog").getByRole("button", { name: /Copy (IP|User agent)/ })).toHaveCount(0);
-    await page.getByText("Missing fields", { exact: false }).click();
+    await page.getByTestId("log-missing-fields-toggle").click();
     await expect(field(page, "ip")).toHaveText("Unavailable");
     await expect(field(page, "contextState")).not.toHaveText("Linked to original click");
   });
