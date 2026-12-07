@@ -149,19 +149,39 @@ async function deploy(specs, dry) {
   await verifyHealth(evidence);
 }
 async function verifyHealth(evidence) {
+  // 渐进式部署期间，线上可能短暂由父版本/旧版本服务（版本 skew），健康版本的允许集必须用
+  // 有界重试等到命中（与 #1099 部署校验同款），超时才判定为真失败；完整保留健康与回滚语义。
   const allowed = Object.values(evidence || {})
     .filter(Boolean)
     .map((e) => e.versionId);
-  const h = await fetch("https://p.isuyee.com/api/health", { signal: AbortSignal.timeout(20000) })
-    .then((r) => r.json())
-    .catch(() => null);
-  if (!h || h.status !== "ok") throw new Error("health not ok after deploy: " + JSON.stringify(h).slice(0, 300));
-  if (allowed.length && !allowed.includes(h.cloudflareVersion?.id)) {
-    throw new Error(
-      "serving version " + h.cloudflareVersion?.id + " not in allowed set (progress rollout or rollback)",
-    );
+  const deadline = Date.now() + 60_000;
+  const INTERVAL_MS = 5_000;
+  let last = null;
+  for (;;) {
+    const h = await fetch("https://p.isuyee.com/api/health", { signal: AbortSignal.timeout(20000) })
+      .then((r) => r.json())
+      .catch((e) => ({ fetchError: String((e && e.message) || e) }));
+    if (
+      h &&
+      !h.fetchError &&
+      h.status === "ok" &&
+      (!allowed.length || allowed.includes(h.cloudflareVersion && h.cloudflareVersion.id))
+    ) {
+      console.log(
+        "[versions] health ok; version=" + (h.cloudflareVersion && (h.cloudflareVersion.tag || h.cloudflareVersion.id)),
+      );
+      return;
+    }
+    if (Date.now() >= deadline) break;
+    last = h && h.cloudflareVersion ? { id: h.cloudflareVersion.id, tag: h.cloudflareVersion.tag, st: h.status } : h;
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, INTERVAL_MS));
   }
-  console.log("[versions] health ok; version=" + (h.cloudflareVersion?.tag || h.cloudflareVersion?.id));
+  throw new Error(
+    "health not ok / version not in allowed set within 60s: " +
+      JSON.stringify(last).slice(0, 300) +
+      " allowed=" +
+      allowed.join(","),
+  );
 }
 
 const [cmd, a, b] = process.argv.slice(2);
