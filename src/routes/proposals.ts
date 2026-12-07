@@ -14,6 +14,7 @@ import {
   type StoredProposal,
 } from "../lib/optimizer-engine";
 import { BUILTIN_SYNC_JOBS, listSyncJobs, upsertSyncJob } from "../lib/sync-jobs";
+import { readZoneOptimizerInputs } from "../lib/zone-conv-rollup";
 
 const evaluateSchema = z.object({
   rows: z
@@ -65,6 +66,37 @@ proposals.post("/:id/review", async (c) => {
   const updated = await reviewProposal(c.env.DB, c.req.param("id"), body.decision, reviewer);
   if (!updated) return c.json({ ok: false, status: 404, error: "pending proposal not found" }, 404);
   return c.json({ ok: true, id: c.req.param("id"), decision: body.decision, reviewedBy: reviewer });
+});
+
+proposals.post("/evaluate-zones", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const body = (await c.req.json().catch(() => ({}))) as {
+    hours?: unknown;
+    campaignId?: unknown;
+    defaultPayout?: unknown;
+    persist?: unknown;
+  };
+  const hours = typeof body.hours === "number" && body.hours >= 1 && body.hours <= 720 ? Math.round(body.hours) : 24;
+  const sinceHourUtc = new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 13) + ":00:00.000Z";
+  const rows = await readZoneOptimizerInputs(c.env.DB, {
+    sinceHourUtc,
+    campaignId: typeof body.campaignId === "string" && body.campaignId.trim() ? body.campaignId.trim() : undefined,
+    defaultPayout: typeof body.defaultPayout === "number" && body.defaultPayout > 0 ? body.defaultPayout : undefined,
+  });
+  const drafts = generateOptimizationProposals(rows);
+  if (body.persist !== true)
+    return c.json({ ok: true, dryRun: true, sinceHourUtc, scannedZones: rows.length, proposals: drafts });
+  const ids: string[] = [];
+  for (const draft of drafts) ids.push(await saveProposal(c.env.DB, draft));
+  return c.json({
+    ok: true,
+    dryRun: false,
+    sinceHourUtc,
+    scannedZones: rows.length,
+    created: ids.length,
+    ids,
+    proposals: drafts,
+  });
 });
 
 proposals.get("/sync-jobs", async (c) => {
