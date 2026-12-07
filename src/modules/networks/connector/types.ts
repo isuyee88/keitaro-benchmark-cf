@@ -15,9 +15,14 @@ export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
 export type ConnectorCapability = "offers" | "conversions" | "balance";
 
-/** 每个 network 的 connector 配置（存 KV，按 networkId 隔离）。 */
+export type NetworkSyncMode = "manual" | "scheduled";
+export type NetworkUpdatePolicy = "upsert" | "create_only" | "preview_only";
+
+/** 每个 network 的 connector 配置（存 KV，按 networkId 隔离；API 令牌密文另存 D1 connector_credentials）。 */
 export interface ConnectorConfig {
   kind: ConnectorKind;
+  /** 可选平台基础 URL（如 https://api.partnerboost.com），未填 offersUrl 时可作为前缀提示。 */
+  baseUrl?: string;
   /** offer 列表接口/CSV 的 URL。 */
   offersUrl?: string;
   /** 转化接口/CSV 的 URL；支持 {from}/{to}（ISO 日期）占位，由 time range 填充。 */
@@ -28,6 +33,16 @@ export interface ConnectorConfig {
   itemsPath?: string;
   /** 首行是否为表头（默认 true，CSV 适用）。 */
   headerRow?: boolean;
+  /** 同步触发模式：manual（手动）| scheduled（定时自动同步）。 */
+  syncMode?: NetworkSyncMode;
+  /** 定时同步间隔（分钟）：15 / 30 / 60 / 360 / 1440。 */
+  syncIntervalMinutes?: number;
+  /** Offer 更新策略：upsert（新增+更新）| create_only（仅新增不改已有）| preview_only（只预览）。 */
+  updatePolicy?: NetworkUpdatePolicy;
+  /** 上次同步时间与摘要。 */
+  lastSyncedAt?: string;
+  lastSyncStatus?: "ok" | "error";
+  lastSyncSummary?: string;
 }
 
 /** 联盟侧账户余额归一化结果。 */

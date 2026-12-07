@@ -1,16 +1,28 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import {
+  StoredCredentialBadge,
+  SyncPolicySelectors,
+  type ConnectorCredentialMeta as CredentialMeta,
+} from "./ConnectorSyncPolicyFields";
 
 type SourceConnectorKind = "trillion" | "activerevenue" | "propellerads";
+type SyncMode = "manual" | "scheduled";
+type UpdatePolicy = "upsert" | "preview_only";
 
 interface SourceConnectorConfig {
   kind: SourceConnectorKind;
+  baseUrl?: string;
   secretRef?: string;
   usernameRef?: string;
   passwordRef?: string;
   currency?: string;
-  baseUrl?: string;
+  syncMode?: SyncMode;
+  syncIntervalMinutes?: number;
+  updatePolicy?: UpdatePolicy;
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
 }
 
 interface CostSyncResult {
@@ -35,40 +47,169 @@ interface BalanceResult {
 
 interface FormState {
   kind: SourceConnectorKind;
+  baseUrl: string;
+  apiToken: string;
+  username: string;
+  password: string;
   secretRef: string;
   usernameRef: string;
   passwordRef: string;
   currency: string;
+  syncMode: SyncMode;
+  syncIntervalMinutes: number;
+  updatePolicy: UpdatePolicy;
 }
 
 const DEFAULT_REFS: Record<SourceConnectorKind, Partial<FormState>> = {
-  trillion: { secretRef: "TRILLION_API_KEY", usernameRef: "", passwordRef: "" },
-  propellerads: { secretRef: "SSP_API_TOKEN", usernameRef: "", passwordRef: "" },
-  activerevenue: { secretRef: "", usernameRef: "activerevenue_USER", passwordRef: "activerevenue_password" },
+  trillion: {
+    secretRef: "TRILLION_API_KEY",
+    baseUrl: "https://trillion.com/api.html",
+    usernameRef: "",
+    passwordRef: "",
+  },
+  propellerads: {
+    secretRef: "SSP_API_TOKEN",
+    baseUrl: "https://ssp-api.propellerads.com/v5",
+    usernameRef: "",
+    passwordRef: "",
+  },
+  activerevenue: {
+    secretRef: "",
+    baseUrl: "https://api.activerevenue.com",
+    usernameRef: "activerevenue_USER",
+    passwordRef: "activerevenue_password",
+  },
+};
+
+const BASE_FORM: Omit<FormState, "kind"> = {
+  baseUrl: "",
+  apiToken: "",
+  username: "",
+  password: "",
+  secretRef: "",
+  usernameRef: "",
+  passwordRef: "",
+  currency: "USD",
+  syncMode: "manual",
+  syncIntervalMinutes: 60,
+  updatePolicy: "upsert",
 };
 
 function fromConfig(cfg: SourceConnectorConfig | null | undefined): FormState {
   const kind = cfg?.kind ?? "trillion";
-  const def = DEFAULT_REFS[kind];
-  return {
-    kind,
-    secretRef: cfg?.secretRef ?? def.secretRef ?? "",
-    usernameRef: cfg?.usernameRef ?? def.usernameRef ?? "",
-    passwordRef: cfg?.passwordRef ?? def.passwordRef ?? "",
-    currency: cfg?.currency ?? "USD",
-  };
+  const merged = { ...BASE_FORM, ...DEFAULT_REFS[kind], ...cfg, kind };
+  return { ...merged, apiToken: "", username: "", password: "" };
 }
 
-function buildPayload(form: FormState): Record<string, unknown> {
-  const out: Record<string, unknown> = { kind: form.kind, currency: form.currency.trim().toUpperCase() || "USD" };
+function buildPayload(form: FormState, clearCredential = false): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    kind: form.kind,
+    currency: form.currency.trim().toUpperCase() || "USD",
+    syncMode: form.syncMode,
+    syncIntervalMinutes: form.syncIntervalMinutes,
+    updatePolicy: form.updatePolicy,
+  };
+  if (form.baseUrl.trim()) out.baseUrl = form.baseUrl.trim();
   if (form.secretRef.trim()) out.secretRef = form.secretRef.trim();
   if (form.usernameRef.trim()) out.usernameRef = form.usernameRef.trim();
   if (form.passwordRef.trim()) out.passwordRef = form.passwordRef.trim();
+  if (clearCredential) out.clearCredential = true;
+  else {
+    if (form.apiToken.trim()) out.apiToken = form.apiToken.trim();
+    if (form.username.trim()) out.username = form.username.trim();
+    if (form.password.trim()) out.password = form.password.trim();
+  }
   return out;
 }
 
-function ConnectorInputs({ form, onChange }: { form: FormState; onChange: (patch: Partial<FormState>) => void }) {
+function CredentialFields({
+  form,
+  cred,
+  onChange,
+  onClear,
+  busy,
+}: {
+  form: FormState;
+  cred?: CredentialMeta;
+  onChange: (patch: Partial<FormState>) => void;
+  onClear: () => void;
+  busy: boolean;
+}) {
   const isPassword = form.kind === "activerevenue";
+  return (
+    <div className="space-y-2 sm:col-span-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-[var(--tc-text)]">API Credentials (AES-256-GCM Encrypted in D1)</span>
+        <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
+      </div>
+      {isPassword ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input
+            type="text"
+            className="tc-input w-full text-xs"
+            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored username" : "API Username"}
+            value={form.username}
+            onChange={(e) => onChange({ username: e.target.value })}
+          />
+          <input
+            type="password"
+            className="tc-input w-full text-xs"
+            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored password" : "API Password"}
+            value={form.password}
+            onChange={(e) => onChange({ password: e.target.value })}
+          />
+        </div>
+      ) : (
+        <input
+          type="password"
+          className="tc-input w-full font-mono text-xs"
+          placeholder={
+            cred?.hasStoredCredential
+              ? `Leave blank to keep stored token (${cred.hint})`
+              : "Paste API Token (encrypted at rest in D1; falls back to Worker Secret if empty)"
+          }
+          value={form.apiToken}
+          onChange={(e) => onChange({ apiToken: e.target.value })}
+          data-testid="source-connector-api-token"
+        />
+      )}
+    </div>
+  );
+}
+
+const SOURCE_POLICY_OPTIONS = [
+  { value: "upsert" as const, label: "Upsert (Auto-apply to ledger)" },
+  { value: "preview_only" as const, label: "Preview only (No ledger write)" },
+];
+
+function SyncPolicyFields({ form, onChange }: { form: FormState; onChange: (patch: Partial<FormState>) => void }) {
+  return (
+    <SyncPolicySelectors
+      syncMode={form.syncMode}
+      syncIntervalMinutes={form.syncIntervalMinutes}
+      updatePolicy={form.updatePolicy}
+      policyLabel="Update Policy"
+      policyOptions={SOURCE_POLICY_OPTIONS}
+      onChangeMode={(syncMode) => onChange({ syncMode })}
+      onChangeInterval={(syncIntervalMinutes) => onChange({ syncIntervalMinutes })}
+      onChangePolicy={(updatePolicy) => onChange({ updatePolicy })}
+    />
+  );
+}
+
+function ConnectorInputs({
+  form,
+  cred,
+  onChange,
+  onClear,
+  busy,
+}: {
+  form: FormState;
+  cred?: CredentialMeta;
+  onChange: (patch: Partial<FormState>) => void;
+  onClear: () => void;
+  busy: boolean;
+}) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label className="block text-xs text-[var(--tc-text-muted)]">
@@ -97,39 +238,18 @@ function ConnectorInputs({ form, onChange }: { form: FormState; onChange: (patch
           onChange={(e) => onChange({ currency: e.target.value })}
         />
       </label>
-      {isPassword ? (
-        <>
-          <label className="block text-xs text-[var(--tc-text-muted)]">
-            Username Secret Ref
-            <input
-              type="text"
-              className="tc-input mt-1 w-full font-mono text-xs"
-              value={form.usernameRef}
-              onChange={(e) => onChange({ usernameRef: e.target.value })}
-            />
-          </label>
-          <label className="block text-xs text-[var(--tc-text-muted)]">
-            Password Secret Ref
-            <input
-              type="text"
-              className="tc-input mt-1 w-full font-mono text-xs"
-              value={form.passwordRef}
-              onChange={(e) => onChange({ passwordRef: e.target.value })}
-            />
-          </label>
-        </>
-      ) : (
-        <label className="block text-xs text-[var(--tc-text-muted)] sm:col-span-2">
-          API Token Secret Ref (Worker Secret name only, never raw token)
-          <input
-            type="text"
-            className="tc-input mt-1 w-full font-mono text-xs"
-            value={form.secretRef}
-            onChange={(e) => onChange({ secretRef: e.target.value })}
-            data-testid="source-connector-secret-ref"
-          />
-        </label>
-      )}
+      <label className="block text-xs text-[var(--tc-text-muted)] sm:col-span-2">
+        API Base URL (optional override)
+        <input
+          type="url"
+          className="tc-input mt-1 w-full font-mono text-xs"
+          placeholder={DEFAULT_REFS[form.kind].baseUrl}
+          value={form.baseUrl}
+          onChange={(e) => onChange({ baseUrl: e.target.value })}
+        />
+      </label>
+      <CredentialFields form={form} cred={cred} onChange={onChange} onClear={onClear} busy={busy} />
+      <SyncPolicyFields form={form} onChange={onChange} />
     </div>
   );
 }
@@ -140,16 +260,18 @@ function useSourceConnectorMutations(
   onFeedback: (notice: string | null, error: string | null) => void,
   onSync: (res: CostSyncResult) => void,
   onBalance: (res: BalanceResult) => void,
+  onSaved: () => void,
 ) {
   const qc = useQueryClient();
-  const save = useMutation<unknown, Error, void>({
-    mutationFn: () =>
+  const save = useMutation<unknown, Error, boolean | undefined>({
+    mutationFn: (clearCredential = false) =>
       apiFetch(`/api/admin/sources/${sourceId}/cost-connector`, {
         method: "PUT",
-        body: JSON.stringify(buildPayload(form)),
+        body: JSON.stringify(buildPayload(form, clearCredential)),
       }),
     onSuccess: () => {
-      onFeedback("Cost sync connector saved.", null);
+      onSaved();
+      onFeedback("Cost sync connector & encrypted credentials saved.", null);
       void qc.invalidateQueries({ queryKey: ["source-cost-connector", sourceId] });
     },
     onError: (e) => onFeedback(null, e.message),
@@ -167,6 +289,7 @@ function useSourceConnectorMutations(
         `${res.dryRun ? "Preview" : "Synced"}: ${s.rows} rows, ${s.totalClicks} clicks, $${s.totalSpend} ${s.currency}`,
         null,
       );
+      void qc.invalidateQueries({ queryKey: ["source-cost-connector", sourceId] });
     },
     onError: (e) => onFeedback(null, e.message),
   });
@@ -181,6 +304,44 @@ function useSourceConnectorMutations(
   return { save, sync, balance, busy: save.isPending || sync.isPending || balance.isPending };
 }
 
+function SourceConnectorStatus({
+  connector,
+  notice,
+  error,
+  syncResult,
+}: {
+  connector?: SourceConnectorConfig | null;
+  notice: string | null;
+  error: string | null;
+  syncResult: CostSyncResult | null;
+}) {
+  return (
+    <>
+      {connector?.lastSyncedAt && (
+        <p className="text-xs text-[var(--tc-text-muted)]">
+          Last sync: {connector.lastSyncedAt} · {connector.lastSyncSummary ?? "ok"}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-xs text-[var(--tc-pos)]">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-[var(--tc-neg)]">
+          {error}
+        </p>
+      )}
+      {syncResult && (
+        <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text-muted)]">
+          Range {syncResult.range.from} → {syncResult.range.to} · {syncResult.summary.campaigns} campaigns ·{" "}
+          {syncResult.summary.zones} zones
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function SourceCostConnectorPanel({ sourceId }: { sourceId: string }) {
   const [draft, setDraft] = useState<FormState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -191,7 +352,9 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
   const cfgQuery = useQuery({
     queryKey: ["source-cost-connector", sourceId],
     queryFn: () =>
-      apiFetch<{ ok: true; connector: SourceConnectorConfig | null }>(`/api/admin/sources/${sourceId}/cost-connector`),
+      apiFetch<{ ok: true; connector: SourceConnectorConfig | null; credential?: CredentialMeta }>(
+        `/api/admin/sources/${sourceId}/cost-connector`,
+      ),
     enabled: Boolean(sourceId),
   });
 
@@ -205,6 +368,7 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
     },
     setSyncResult,
     setBalanceResult,
+    () => setDraft(null),
   );
 
   return (
@@ -213,16 +377,22 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
       data-testid="source-cost-connector-panel"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[var(--tc-text-strong)]">Cost Auto-Sync Connector (Read-Only)</h3>
+        <h3 className="text-sm font-semibold text-[var(--tc-text-strong)]">Cost Auto-Sync Connector</h3>
         {balanceResult && (
           <span className="rounded bg-[var(--tc-prof-bg)] px-2 py-0.5 text-xs font-medium text-[var(--tc-pos)]">
             Balance: {balanceResult.balance.toFixed(2)} {balanceResult.currency}
           </span>
         )}
       </div>
-      <ConnectorInputs form={form} onChange={(patch) => setDraft({ ...form, ...patch })} />
+      <ConnectorInputs
+        form={form}
+        cred={cfgQuery.data?.credential}
+        onChange={(patch) => setDraft({ ...form, ...patch })}
+        onClear={() => save.mutate(true)}
+        busy={busy}
+      />
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="button" className="tc-btn tc-btn-primary" disabled={busy} onClick={() => save.mutate()}>
+        <button type="button" className="tc-btn tc-btn-primary" disabled={busy} onClick={() => save.mutate(false)}>
           {save.isPending ? "Saving…" : "Save Connector"}
         </button>
         <button type="button" className="tc-btn" disabled={busy} onClick={() => sync.mutate(false)}>
@@ -237,21 +407,12 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
           </button>
         )}
       </div>
-      {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-[var(--tc-neg)]">
-          {error}
-        </p>
-      )}
-      {syncResult && (
-        <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs">
-          Range {syncResult.range.from} → {syncResult.range.to} · Campaigns:{" "}
-          <strong>{syncResult.summary.campaigns}</strong> · Zones: <strong>{syncResult.summary.zones}</strong> · Spend:{" "}
-          <strong>
-            ${syncResult.summary.totalSpend} {syncResult.summary.currency}
-          </strong>
-        </div>
-      )}
+      <SourceConnectorStatus
+        connector={cfgQuery.data?.connector}
+        notice={notice}
+        error={error}
+        syncResult={syncResult}
+      />
     </section>
   );
 }
