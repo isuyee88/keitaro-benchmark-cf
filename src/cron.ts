@@ -24,6 +24,27 @@ import { clickAeDataset } from "./lib/ae-dataset";
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
 
+/** #975 单子任务超时隔离上限（ms），防止任一慢任务拖垮整条 Cron 链路。 */
+export const CRON_TASK_TIMEOUT_MS = 20_000;
+
+export async function runWithTimeout<T>(
+  task: Promise<T>,
+  timeoutMs = CRON_TASK_TIMEOUT_MS,
+  label = "cron-task",
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /** 轻量索引探测（#753-C3）：表中是否存在命中 WHERE 的行（LIMIT 1，命中即停，不读全表）。
  *  空表 / 无匹配 → false。DB 缺失或探测失败 → 返回 true（fail-open，仍执行主任务，保持既有语义）。
  *  仅供 cron 低频/队列任务做「空队列直接跳过」的前置门控，避免空队列时的全表遍历。 */
@@ -255,7 +276,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
   }
   try {
-    const ledger = await runFlowClickLedger(env, { nowMs });
+    const ledger = await runWithTimeout(runFlowClickLedger(env, { nowMs }), CRON_TASK_TIMEOUT_MS, "flow-click-ledger");
     console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
   } catch (e) {
     console.error(
@@ -276,7 +297,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
     const failedHours = hasFailedHours ? await failedRollupHours(env.DB, { limit: 6, sinceISO }).catch(() => []) : [];
     const hours = mergeRollupHours(recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS), failedHours);
-    const results = await runRollup(env, hours);
+    const results = await runWithTimeout(runRollup(env, hours), CRON_TASK_TIMEOUT_MS, "rollup");
     const failed = results.filter((r) => !r.ok);
     // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
     console.log(
@@ -303,7 +324,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   // #50 Domains 健康探测：同一落点串行执行（免费档 cron 唯一落点原则，不加第二条 crons）。
   // 探测失败不抛——域名不可达是待运营处置的数据，不是流水线故障；结果结构化落日志。
   try {
-    const checks = await runDomainChecks(env);
+    const checks = await runWithTimeout(runDomainChecks(env), CRON_TASK_TIMEOUT_MS, "domain-check");
     console.log(
       JSON.stringify({
         event: "domain-check",

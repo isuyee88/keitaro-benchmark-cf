@@ -4,13 +4,39 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { queryAll } from "../infra/db";
+import { queryAll, queryOne } from "../infra/db";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
 import { parseLogSearch } from "../lib/log-search";
 
 export const adminRollup = new Hono<{ Bindings: Env }>();
 
 const MAX_HOURS = 24;
+/** #1034 Rollup 新鲜度 SLO 阈值（小时）：最新成功汇总距当前完整小时超过 3h 判定为 stale。 */
+export const ROLLUP_FRESHNESS_SLO_HOURS = 3;
+
+adminRollup.get("/freshness", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const nowMs = Date.now();
+  const latest = await queryOne<{ hour_utc: string; updated_at: string }>(
+    c.env.DB,
+    "SELECT hour_utc, updated_at FROM rollup_runs WHERE ok = 1 ORDER BY hour_utc DESC LIMIT 1",
+  );
+  const expectedCompleteHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000 - 3_600_000;
+  const watermarkMs = latest ? Date.parse(latest.hour_utc) : NaN;
+  const lagHours = Number.isFinite(watermarkMs)
+    ? Math.max(0, Math.round(((expectedCompleteHourMs - watermarkMs) / 3_600_000) * 10) / 10)
+    : null;
+  const stale = lagHours === null || lagHours > ROLLUP_FRESHNESS_SLO_HOURS;
+  return c.json({
+    ok: true,
+    watermarkHour: latest?.hour_utc ?? null,
+    updatedAt: latest?.updated_at ?? null,
+    expectedHour: new Date(expectedCompleteHourMs).toISOString(),
+    lagHours,
+    sloHours: ROLLUP_FRESHNESS_SLO_HOURS,
+    status: stale ? "stale" : "fresh",
+  });
+});
 
 adminRollup.post("/", async (c) => {
   const hoursRaw = c.req.query("hours");
