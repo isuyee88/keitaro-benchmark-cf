@@ -52,6 +52,9 @@
     // 已知风险（用户明确接受）：容量判定缓存没有主动失效路径，Offer 打满后最长本值时长内
     // 仍可能继续放行流量，不像路由配置有管理端写路径的 bumpLiveConfigVersion 兜底。
     "CLICK_CONFIG_CACHE_TTL": "3600",
+    // #976 用户可自主调节：L1 Cache API max-age（默认 60，小=更频回校验/更新鲜）与 SWR stale 上限（默认 600，大=读更稳）。
+    "CLICK_CACHE_MAX_AGE": "60",
+    "CLICK_SWR_TTL": "600",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。

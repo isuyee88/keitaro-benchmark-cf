@@ -58,6 +58,10 @@ export interface Env {
    * #719 配置单一化：容量判定缓存（offer-capacity-cache.ts）与路由配置/Landing HTML 缓存
    * （live-config-cache.ts）共用同一个值，不再各自维护独立的 TTL 开关。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** #976 Cache API(L1) config/landing 的 max-age 秒数；默认 60。更小=更频频回校验/更快新鲜。 */
+  CLICK_CACHE_MAX_AGE?: string;
+  /** #976 SWR stale 上限秒数；默认 600。超过该值的「最近配置」不再 serve-stale，改走阻塞回源保新鲜。 */
+  CLICK_SWR_TTL?: string;
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */
   CLICK_CAP_CACHE?: string;
   /**

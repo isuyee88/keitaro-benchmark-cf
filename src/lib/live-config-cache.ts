@@ -108,6 +108,10 @@ const EPOCH_MEMO_TTL_MS = 5_000;
  */
 const liveConfigMemo = new Map<string, { savedAt: number; config: LiveConfig }>();
 
+/** SWR（#976）：单 isolate 保存的「该 campaign 最近一份配置」（不按 epoch 分键）。新代次 miss 时
+ *  先回这份旧值（stale-while-revalidate，读不阻塞），后台异步回填当前代次。仅当全层级都无值时才是真冷读。 */
+const lastConfigMemo = new Map<string, { at: number; config: LiveConfig }>();
+
 /** 全局版本 memo：null = 无条目；value 可为 null（版本不可用/缺失）。 */
 let versionMemo: { at: number; value: string | null } | null = null;
 
@@ -137,6 +141,7 @@ let epochRevision = 0;
 /** 测试/运维用：清空全部进程内 memo（隔离单测，不改变写入语义）。 */
 export function resetLiveConfigCacheMemos(): void {
   liveConfigMemo.clear();
+  lastConfigMemo.clear();
   landingMemo.clear();
   versionMemo = null;
   epochMemo.clear();
@@ -216,6 +221,22 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
   return DEFAULT_TTL_SECONDS;
 }
 
+/** Cache API(L1) 的 max-age 秒数：可经 CLICK_CACHE_MAX_AGE 覆盖，默认 60。L1 条目到期后下一次读会回
+ *  KV/D1 重校验（编辑经 L1 更快传播）。用户可自主调：更小=更积极回校验/更快新鲜（更多 L1→KV 读），更大=L1 命中率高。 */
+export function configCacheApiMaxAgeSeconds(env: Pick<Env, "CLICK_CACHE_MAX_AGE">): number {
+  const raw = Number(env.CLICK_CACHE_MAX_AGE);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_SECONDS);
+  return 60;
+}
+
+/** SWR stale 上限（ms）：可经 CLICK_SWR_TTL 覆盖，默认 600s。超过该值的「最近配置」不再 serve-stale，
+ *  改走阻塞回源以保证不把过旧的值喂给点击。 */
+export function configSwrTtlMs(env: Pick<Env, "CLICK_SWR_TTL">): number {
+  const raw = Number(env.CLICK_SWR_TTL);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_SECONDS) * 1000;
+  return 600_000;
+}
+
 /** 全局配置版本：isolate memo(≥5s) → KV。不可用（缺失/抛错/无 KV）→ null。绝不随点击读 KV。 */
 export async function readLiveConfigVersion(env: Env): Promise<string | null> {
   if (versionMemo && Date.now() - versionMemo.at <= VERSION_MEMO_TTL_MS) return versionMemo.value;
@@ -223,7 +244,9 @@ export async function readLiveConfigVersion(env: Env): Promise<string | null> {
   let value: string | null = null;
   if (cache && typeof cache.get === "function") {
     try {
-      const raw = await cache.get(liveConfigVersionKey);
+      // #976 revision-probe：版本 token 用 KV 边缘缓存（cacheTtl=30），把每几秒一次的选择器重读变成
+      // 边缘快读（~ms）而非跨区慢读，消除「周期性 200-700ms 慢点」；编辑传播被 cacheTtl 上界到 ~30s。
+      const raw = await cache.get(liveConfigVersionKey, { cacheTtl: 30 });
       value = raw && raw.trim() ? raw.trim() : null;
     } catch {
       value = null;
@@ -326,8 +349,10 @@ export async function readCampaignEpoch(
     return { status: "known", token: null };
   }
   try {
-    // 不传 cacheTtl：避免 KV 边缘层额外锁定 30s 旧值，确保 DB 更新后 ≤2s 传播。
-    const raw = await cache.get(liveConfigEpochKey(campaignId));
+    // #976 revision-probe：campaign 代次 token 用 KV 边缘缓存（cacheTtl=30），替换旧「不传 cacheTtl」——
+    // 那样每次选择器重读都是跨区慢读 → 周期性慢点；cacheTtl 把读变快，编辑传播上界 ~30s（定向失效由
+    // bump + rekey 负责，本层只决定跨 isolate 发现新代次的上界）。
+    const raw = await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: 30 });
     const token = raw && raw.trim() ? raw.trim() : null;
     epochMemo.set(campaignId, { token, at: now });
     return { status: "known", token };
@@ -373,11 +398,12 @@ function fillConfigCache(
   // #630-B1：保存已在本 isolate 完成（代次修订前进）→ 迟到旧填不得写任何当前可见层。
   if (epochRevision !== revisionAtFill) return;
   memoSet(memoKey, config);
+  lastConfigMemo.set(campaignId, { at: Date.now(), config });
   const cache = kv(env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(env);
   // #719 P1：写回缓存必须绑 waitUntil，否则响应返回后 fire-and-forget 写可能被取消 → 缓存落不下（命中率掉）。
-  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, config, ttlSeconds).catch(() => {})];
+  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, config, configCacheApiMaxAgeSeconds(env)).catch(() => {})];
   if (cache && typeof cache.put === "function") {
     tasks.push(
       cache.put(key, JSON.stringify(config), { expirationTtl: ttlSeconds }).catch(() => {
@@ -402,7 +428,7 @@ function fillLandingCache(
   const cache = kv(env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(env);
-  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, value, ttlSeconds).catch(() => {})];
+  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, value, configCacheApiMaxAgeSeconds(env)).catch(() => {})];
   if (cache && typeof cache.put === "function") {
     tasks.push(
       cache.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds }).catch(() => {
@@ -478,6 +504,7 @@ export async function readLiveClickConfigCached(
   const api = await readApiJson(apiUrl, isLiveConfig);
   if (api) {
     memoSet(memoKey, api);
+    lastConfigMemo.set(campaignId, { at: Date.now(), config: api });
     onSource?.("cache");
     recordCacheOutcome("live-config", "hit", "cache");
     return api;
@@ -488,6 +515,11 @@ export async function readLiveClickConfigCached(
       const hit = parseConfig(await cache.get(kvKey));
       if (hit) {
         memoSet(memoKey, hit);
+        lastConfigMemo.set(campaignId, { at: Date.now(), config: hit });
+        // #753：KV(L2) 命中 → 异步回填 L1 Cache API，避免同 PoP 其他 isolate 反复读 KV（cfg-src:kv 长尾）。
+        const warmApi = () => writeApiJson(apiUrl, hit, configCacheApiMaxAgeSeconds(env)).catch(() => {});
+        if (defer) defer(warmApi());
+        else void warmApi();
         onSource?.("kv");
         recordCacheOutcome("live-config", "hit", "kv");
         return hit;
@@ -497,18 +529,33 @@ export async function readLiveClickConfigCached(
     }
   }
 
-  // 冷回源 singleflight：同 isolate 并发穿透同 campaign 时只回源一次（防击穿，削 900ms 尖峰）。
-  let fillPromise = inFlight.get(memoKey) as Promise<LiveConfig> | undefined;
-  if (!fillPromise) {
-    const p = loader(env.DB, campaignId, readMode).then((config) => {
-      if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, kvKey, config, revisionAtFill, defer);
-      return config;
-    });
-    inFlight.set(memoKey, p);
-    p.finally(() => inFlight.delete(memoKey));
-    fillPromise = p;
+  // 回源 singleflight：同 isolate 并发穿透同 campaign 时只回源一次（防击穿，削 900ms 尖峰）。
+  const refill = (): Promise<LiveConfig> => {
+    let p = inFlight.get(memoKey) as Promise<LiveConfig> | undefined;
+    if (!p) {
+      p = loader(env.DB, campaignId, readMode).then((config) => {
+        if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, kvKey, config, revisionAtFill, defer);
+        return config;
+      });
+      inFlight.set(memoKey, p);
+      p.finally(() => inFlight.delete(memoKey));
+    }
+    return p;
+  };
+
+  // SWR（#753/#976）：当前代次 config 在 memo/Cache/KV 全 miss、且本 isolate 已缓存过该 campaign 的最近一份
+  // 配置时，立即返回旧值（stale-while-revalidate）并异步后台回填当前代次（读不阻塞在回源上）。
+  // 仅当有 waitUntil 上下文（defer，即真实点击热路径）才启用 SWR；无 defer 的调用方（单测/非热路径）
+  // 走原阻塞回源，保证「编辑后立即读到新值」的既有语义。仅当全层级都无值（真冷读）才在临界路径回源。
+  const stale = lastConfigMemo.get(campaignId);
+  if (stale && defer && Date.now() - stale.at <= configSwrTtlMs(env)) {
+    defer(refill());
+    onSource?.("memo"); // 内存命中（旧值）；cfgSrc!=="d1" 保持「非冷读」语义。
+    recordCacheOutcome("live-config", "hit", "memo");
+    return stale.config;
   }
-  const config = await fillPromise;
+
+  const config = await refill();
   onSource?.("d1");
   recordCacheOutcome("live-config", "miss", "d1");
   return config;
@@ -529,7 +576,7 @@ async function readEntityEpoch(
     return null;
   }
   try {
-    const raw = await cache.get(keyFn(id));
+    const raw = await cache.get(keyFn(id), { cacheTtl: 30 });
     const token = raw && raw.trim() ? raw.trim() : null;
     memoMap.set(id, { token, at: now });
     return token;

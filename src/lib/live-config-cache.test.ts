@@ -16,6 +16,8 @@ import {
   liveConfigEpochKey,
   landingHtmlCacheKey,
   liveConfigVersionKey,
+  configCacheApiMaxAgeSeconds,
+  configSwrTtlMs,
   type LiveConfig,
   type LiveConfigCacheSource,
   type LandingHtmlValue,
@@ -392,10 +394,10 @@ describe("Cache API L1", () => {
     expect(result).toEqual(cfg());
     expect(loader).not.toHaveBeenCalled();
     expect(t.sources).toContain("cache");
-    // 版本 KV 1 次 + 代次 KV 1 次（#630 代次化；无代次时仍用旧键，未读 config KV）。
+    // 版本 KV 1 次 + 代次 KV 1 次（#630 代次化；无代次时仍用旧键，未读 config KV）。#976 revision-probe 走边缘缓存。
     expect(kv.getMock).toHaveBeenCalledTimes(2);
-    expect(kv.getMock).toHaveBeenNthCalledWith(1, liveConfigVersionKey);
-    expect(kv.getMock).toHaveBeenNthCalledWith(2, liveConfigEpochKey("C2"));
+    expect(kv.getMock).toHaveBeenNthCalledWith(1, liveConfigVersionKey, { cacheTtl: 30 });
+    expect(kv.getMock).toHaveBeenNthCalledWith(2, liveConfigEpochKey("C2"), { cacheTtl: 30 });
   });
 
   it("Cache API 解析失败 → 删除条目并回源", async () => {
@@ -443,6 +445,16 @@ describe("版本管理", () => {
     kv.getMock.mockClear();
     expect(await readLiveConfigVersion(env)).toBe("vA");
     expect(kv.getMock).not.toHaveBeenCalled();
+  });
+
+  it("#976 revision-probe 可配参数：L1 max-age 默认 60、SWR 默认 600s，均可覆盖且非法回落默认", () => {
+    expect(configCacheApiMaxAgeSeconds({} as any)).toBe(60);
+    expect(configCacheApiMaxAgeSeconds({ CLICK_CACHE_MAX_AGE: "120" } as any)).toBe(120);
+    expect(configCacheApiMaxAgeSeconds({ CLICK_CACHE_MAX_AGE: "-1" } as any)).toBe(60);
+    expect(configCacheApiMaxAgeSeconds({ CLICK_CACHE_MAX_AGE: "999999999" } as any)).toBe(86_400);
+    expect(configSwrTtlMs({} as any)).toBe(600_000);
+    expect(configSwrTtlMs({ CLICK_SWR_TTL: "300" } as any)).toBe(300_000);
+    expect(configSwrTtlMs({ CLICK_SWR_TTL: "bad" } as any)).toBe(600_000);
   });
 
   it("版本 KV 缺失 → 版本 null（不冒充常量）", async () => {
@@ -1311,9 +1323,10 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     const loader = async () => snap("A", "11");
     try {
       expect(await readAs(env, "A", loader as never)).toEqual({ source: "d1", defaultOfferId: "11" });
-      // 验证读 epoch 未传 cacheTtl: 30（避免 KV 边缘锁定 30s 旧值）
+      // #976 revision-probe：读代次走 KV 边缘缓存（cacheTtl=30），编辑传播上界 ~30s（由 bump 换键负责精确失效）。
       const epochCall = kv.getMock.mock.calls.find(([k]) => String(k) === liveConfigEpochKey("A"));
-      expect(epochCall).toHaveLength(1);
+      expect(epochCall).toHaveLength(2);
+      expect(epochCall?.[1]).toEqual({ cacheTtl: 30 });
       // 模拟另一 isolate 保存：直接写入新 epoch token 到 KV（不更新本 isolate 内存）
       await kv.cache.put(liveConfigEpochKey("A"), "ep-remote-2");
       // 5s selector 过期后应立即切换新代次并回源读新值（≤10s 生效窗口）

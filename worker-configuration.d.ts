@@ -20,6 +20,8 @@ interface __BaseEnv_Env {
 	CLICK_CACHE_ENGINE: "memo-api";
 	CLICK_ID_FORMAT: "unified";
 	CLICK_CONFIG_CACHE_TTL: "3600";
+	CLICK_CACHE_MAX_AGE: "60";
+	CLICK_SWR_TTL: "600";
 	CLICK_TOKEN_SECRET: string;
 	CLICK_TOKEN_SECRET_PREVIOUS: string;
 	POSTBACK_KEY: string;
