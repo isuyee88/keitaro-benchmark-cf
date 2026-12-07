@@ -344,6 +344,7 @@ export interface GroupedRow {
   cr: number;
   epc: number;
   roi: number;
+  ttbAvg?: number;
 }
 
 export type ReportFilters = Partial<Record<Dim, string>>;
@@ -465,6 +466,7 @@ export async function fetchGroupedReport(
     cr: num(r.cr),
     epc: num(r.epc),
     roi: num(r.roi),
+    ...(r.ttbAvg != null ? { ttbAvg: Math.round(num(r.ttbAvg)) } : {}),
   }));
   return {
     rows,

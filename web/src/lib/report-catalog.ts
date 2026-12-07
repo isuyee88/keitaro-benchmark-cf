@@ -392,6 +392,14 @@ export const REPORT_METRICS: readonly ReportMetric[] = [
       (r) => r.sales,
     ),
   },
+  {
+    key: "ttbAvg",
+    label: "Worker avg (ms)",
+    scope: "clicks",
+    kind: "count",
+    total: "none",
+    compute: (r) => zero(r.ttbAvg ?? 0),
+  },
 ];
 
 export const REPORT_METRIC_KEYS: readonly string[] = REPORT_METRICS.map((metric) => metric.key);

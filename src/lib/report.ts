@@ -428,7 +428,8 @@ SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost,
-  SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots
+  SUM(CASE WHEN blob10 = '1' THEN 1 ELSE 0 END) AS bots,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}
@@ -470,6 +471,8 @@ export interface GroupedRow {
   cr?: number;
   epc?: number;
   roi?: number;
+  /** Worker 平均运行时间（ms，double7>0 采样）。 */
+  ttbAvg?: number;
 }
 
 export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: GroupingDim[]): GroupedRow[] {
@@ -493,6 +496,7 @@ export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Groupin
       ...(r.cr == null ? {} : { cr: +r.cr || 0 }),
       ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
       ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
+      ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
     };
   });
 }

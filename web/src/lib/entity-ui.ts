@@ -220,7 +220,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "epc", label: "EPC (confirmed)", metric: "epc", align: "right" },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right" },
       { key: "uniques", label: "UC (campaign)", metric: "uniques", align: "right", defaultVisible: false },
-      { key: "ttbAvg", label: "TTB (avg, ms)", metric: "ttbAvg", align: "right", defaultVisible: false },
+      { key: "ttbAvg", label: "Worker avg (ms)", metric: "ttbAvg", align: "right", defaultVisible: false },
       { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
       // #491 Sources 补充运营列（CF 原生 Bot 可见性 / 三层 UC / per-status 收入），默认收起防横溢。
       { key: "bots", label: "Bots", metric: "bots", align: "right", defaultVisible: false },
