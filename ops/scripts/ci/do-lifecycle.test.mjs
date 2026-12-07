@@ -989,3 +989,35 @@ describe("append-only Durable Object migrations", () => {
     assert.throws(() => implementation.planLifecycle(value), /bootstrap|migration/i);
   });
 });
+
+it("verifyDeliveryProtocolHealth accepts any of allowedVersionIds (progressive A/B)", () => {
+  const { verifyDeliveryProtocolHealth } = implementation;
+  const protocol = { reader: 2, publisher: 1 };
+  const baseBody = {
+    status: "ok",
+    environment: "prod",
+    db: "1.4",
+    cloudflareVersion: { id: "11111111-1111-4111-8111-111111111111", tag: "gh-abc", timestamp: "2026-12-08T00:00:00Z" },
+    landingDeliveryProtocol: protocol,
+  };
+  const allowed = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+  assert.doesNotThrow(() => verifyDeliveryProtocolHealth(baseBody, allowed[0], "gh-abc", protocol));
+  assert.doesNotThrow(() =>
+    verifyDeliveryProtocolHealth(
+      { ...baseBody, cloudflareVersion: { ...baseBody.cloudflareVersion, id: allowed[1] } },
+      allowed[0],
+      "gh-abc",
+      protocol,
+      { allowedVersionIds: allowed },
+    ),
+  );
+  assert.throws(() =>
+    verifyDeliveryProtocolHealth(
+      { ...baseBody, cloudflareVersion: { ...baseBody.cloudflareVersion, id: "33333333-3333-4333-8333-333333333333" } },
+      allowed[0],
+      "gh-abc",
+      protocol,
+      { allowedVersionIds: allowed },
+    ),
+  );
+});
