@@ -18,6 +18,8 @@ import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
+import TimezoneSelect from "../components/TimezoneSelect";
+import { CURRENCIES, ianaTimeZoneIds } from "../../../shared/option-registry";
 import CountryJsonField from "../components/CountryJsonField";
 import OfferSettingsEditor from "../components/OfferSettingsEditor";
 import OfferValuesEditor from "../components/OfferValuesEditor";
@@ -1752,6 +1754,41 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           data-testid={testId}
           checked={Number(form[f.key]) === 1}
           onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.checked ? 1 : 0 }))}
+        />
+      );
+    }
+    if (name === "offers" && f.key === "currency") {
+      const current = String(form.currency ?? "")
+        .trim()
+        .toUpperCase();
+      const disabled = Number(form.payout_auto) === 1;
+      return (
+        <select
+          {...common}
+          className="tc-select w-full"
+          disabled={disabled}
+          value={current}
+          onChange={(e) => setForm((s) => ({ ...s, currency: e.target.value }))}
+        >
+          <option value="">Default (global currency)</option>
+          {current && !CURRENCIES.some((c) => c.code === current) && <option value={current}>{current}</option>}
+          {CURRENCIES.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.code} — {c.name}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    if (name === "offers" && f.key === "conversion_timezone") {
+      const current = String(form.conversion_timezone ?? "");
+      return (
+        <TimezoneSelect
+          value={current}
+          onChange={(zone) => setForm((s) => ({ ...s, conversion_timezone: zone }))}
+          zones={ianaTimeZoneIds()}
+          testId={testId}
+          placeholder="UTC (search IANA timezone…)"
         />
       );
     }
