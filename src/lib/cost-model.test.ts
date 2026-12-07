@@ -12,8 +12,9 @@ const CPM: ClickCostBasis = { model: "cpm", staticCost: 2000, costAuto: false };
 const ctx = (over: ClickCostContext = {}): ClickCostContext => over;
 
 describe("#135 resolveClickCost 单一算法：保 CPC/CPM/CPA/fixed 现有行为", () => {
-  it("cpc/cpa/fixed = 静态原值；cpm = 原值 /1000", () => {
+  it("cpc/cpv/cpa/fixed = 静态原值；cpm = 原值 /1000", () => {
     expect(resolveClickCost({ model: "cpc", staticCost: 2, costAuto: false }, ctx())).toBe(2);
+    expect(resolveClickCost({ model: "cpv", staticCost: 0.015, costAuto: false }, ctx())).toBe(0.015);
     expect(resolveClickCost({ model: "cpa", staticCost: 5, costAuto: false }, ctx())).toBe(5);
     expect(resolveClickCost({ model: "fixed", staticCost: 12.5, costAuto: false }, ctx())).toBe(12.5);
     expect(resolveClickCost(CPM, ctx())).toBe(2);

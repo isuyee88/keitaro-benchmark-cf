@@ -150,10 +150,10 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         key: "cost_model",
         label: "Cost model",
         type: "select",
-        options: ["cpc", "cpm", "cpa", "fixed"].map((v) => ({ value: v, label: v })),
+        options: ["cpc", "cpm", "cpv", "cpa", "fixed"].map((v) => ({ value: v, label: v })),
         defaultValue: "cpc",
         helpText:
-          "Cost is recorded per click in the global report currency. cpm treats the Cost value as a per-1000-impression price (divided by 1000); cpc/cpa/fixed use it as the per-click value. The global bots.skipBotCost setting excludes clicks judged as bots from cost.",
+          "Cost is recorded per click in the global report currency. cpm treats the Cost value as a per-1000-impression price (divided by 1000); cpc/cpv/cpa/fixed use it as the per-click/per-visit value. The global bots.skipBotCost setting excludes clicks judged as bots from cost.",
       },
       { key: "cost", label: "Cost", type: "number", defaultValue: 0 },
       {
