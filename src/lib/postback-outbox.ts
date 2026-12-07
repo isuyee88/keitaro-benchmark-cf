@@ -1,6 +1,14 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { executeSql, queryOne } from "../infra/db";
-import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from "./postback-outbound";
+import {
+  sendPostbackRequests,
+  hasDeferredPostbackMacro,
+  resolvePostbackDeferredMacros,
+  findUnknownPostbackMacros,
+  type PostbackMacroContext,
+  type PostbackRequest,
+  type PostbackResult,
+} from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 
 interface OutboxRow {
@@ -40,6 +48,94 @@ export const MAX_DRAIN_ITEMS = 25;
 /** 批量受限范围的上限 = 导入片 size（服务端硬限 200 行）。 */
 export const MAX_SCOPE_IDS = 200;
 const MAX_ATTEMPTS = 8;
+/** 延迟宏未就绪时的重试间隔（上下文物化为异步 job，通常数秒内补齐）。 */
+const MACRO_DEFER_MS = 60_000;
+
+function safeJsonObject(value: string | null | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function safeSubIds(value: string | null | undefined): string[] | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) && parsed.length === 10 && parsed.every((v) => typeof v === "string")
+      ? (parsed as string[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 投递时从 conversion_click_context 读取点击上下文（externalId 在 client_json，subIds 在 sub_ids_json）。
+ * 无上下文行返回 null（调用方对含延迟宏的任务应延后，等待上下文 job 物化）。 */
+async function conversionMacroContext(db: D1Database, conversionId: string): Promise<PostbackMacroContext | null> {
+  const row = await queryOne<{ clientJson: string | null; subIdsJson: string | null }>(
+    db,
+    "SELECT x.client_json AS clientJson, x.sub_ids_json AS subIdsJson" +
+      " FROM conversions c" +
+      " LEFT JOIN conversion_click_context x ON x.campaign_id = c.campaign_id AND x.click_id = c.click_id" +
+      " WHERE c.conversion_id = ?",
+    [conversionId],
+  );
+  if (!row || (row.clientJson == null && row.subIdsJson == null)) return null;
+  const client = safeJsonObject(row.clientJson);
+  const subIds = safeSubIds(row.subIdsJson);
+  const ctx: PostbackMacroContext = {};
+  if (typeof client.externalId === "string" && client.externalId.length > 0) ctx.externalId = client.externalId;
+  if (subIds && subIds.some((v) => v.length > 0)) ctx.subIds = subIds;
+  return ctx;
+}
+
+/** 延迟宏无法立即解析：尝试次数内延后（等上下文），超过则终态失败并留审计原因。 */
+async function deferMacroUnresolved(
+  db: D1Database,
+  row: OutboxRow,
+  reason: string,
+  nowAtMs: number,
+  useJsClock: boolean,
+): Promise<PostbackResult> {
+  const terminal = row.attempts >= MAX_ATTEMPTS;
+  const availableAt = new Date(nowAtMs + MACRO_DEFER_MS).toISOString();
+  const update = await executeSql(
+    db,
+    "UPDATE postback_outbox" +
+      " SET state = " +
+      (terminal ? "'failed'" : "'pending'") +
+      ", lease_token = NULL, lease_expires_at = NULL, attempts = attempts - 1, last_error = ?," +
+      " available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now','+60 seconds'))," +
+      " updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))" +
+      " WHERE id = ? AND state = 'in_flight' AND lease_token = ?",
+    [
+      reason,
+      useJsClock ? availableAt : null,
+      useJsClock ? new Date(nowAtMs).toISOString() : null,
+      row.id,
+      row.lease_token,
+    ],
+  );
+  console.warn({
+    event: terminal ? "postback_macro_unresolved_terminal" : "postback_macro_unresolved",
+    reason,
+    conversion_id: row.conversion_id,
+  });
+  return {
+    url: row.url,
+    method: row.method,
+    latency: 0,
+    attempts: row.attempts,
+    entityType: row.entity_type ?? undefined,
+    entityId: row.entity_id ?? undefined,
+    error: reason,
+    queueState: update.changes === 1 ? (terminal ? "failed" : "deferred") : "lease_lost",
+  };
+}
 const DEFAULT_TIMEOUT_MS = 5000;
 
 function retryDelayMs(attempts: number): number {
@@ -261,8 +357,31 @@ export async function drainPostbackOutbox(
           queueState: update.changes === 1 ? "failed" : "lease_lost",
         };
       }
+      // 延迟宏：投递前用点击上下文（conversion_click_context）解析 {external_id}/{sub_id_1..10}。
+      // 上下文未就绪/值缺失 → 延后重试，绝不把字面量宏（400 铁证）发往对端。
+      const macroCtx = await conversionMacroContext(db, row.conversion_id);
+      let sendUrl = row.url;
+      if (hasDeferredPostbackMacro(row.url)) {
+        if (macroCtx === null) {
+          return deferMacroUnresolved(db, row, "conversion_context_unavailable", guardAtMs, options.now !== undefined);
+        }
+        const resolved = resolvePostbackDeferredMacros(row.url, macroCtx);
+        if (resolved.unresolved.length > 0) {
+          return deferMacroUnresolved(db, row, "postback_macro_unresolved", guardAtMs, options.now !== undefined);
+        }
+        sendUrl = resolved.url;
+      } else if (macroCtx !== null) {
+        const unknown = findUnknownPostbackMacros(row.url);
+        if (unknown.length > 0)
+          console.warn({
+            event: "postback_unknown_macro",
+            macros: unknown,
+            conversion_id: row.conversion_id,
+            url: row.url,
+          });
+      }
       const request: PostbackRequest = {
-        url: row.url,
+        url: sendUrl,
         method: row.method,
         body: row.body ?? undefined,
         idempotencyKey: `${row.conversion_id}:${row.target_index}`,

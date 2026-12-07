@@ -1,7 +1,13 @@
 // postback-outbound.test.ts —— 出站引擎单测（#137 PR-1）
 // 测试范围：占位符替换/优先级决策/statuses 匹配/offer_parameters 消费
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { buildPostbackRequests, sendPostbackRequests } from "./postback-outbound";
+import {
+  buildPostbackRequests,
+  sendPostbackRequests,
+  hasDeferredPostbackMacro,
+  resolvePostbackDeferredMacros,
+  findUnknownPostbackMacros,
+} from "./postback-outbound";
 import { campaignSchema } from "./entities";
 import type { ConversionRecord } from "./conversions";
 import type { CampaignEntity, SourceEntity, NetworkEntity } from "./postback-outbound";
@@ -558,5 +564,38 @@ describe("postback-outbound", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(results[0]).toMatchObject({ status: 200, attempts: 2 });
     });
+  });
+});
+describe("postback deferred macros (external_id / sub_id_N)", () => {
+  it("hasDeferredPostbackMacro detects both macro families", () => {
+    expect(hasDeferredPostbackMacro("https://a.example?vid={external_id}")).toBe(true);
+    expect(hasDeferredPostbackMacro("https://a.example?sid={sub_id_10}")).toBe(true);
+    expect(hasDeferredPostbackMacro("https://a.example?t={conversion_id}")).toBe(false);
+    expect(hasDeferredPostbackMacro("https://a.example?plain=1")).toBe(false);
+  });
+
+  it("resolves external_id and sub_id_N from click context with URL encoding", () => {
+    const url =
+      "https://ad.propellerads.com/conversion.php?aid=1&visitor_id={external_id}&sub={sub_id_1}&s9={sub_id_9}";
+    const ctx = { externalId: "$1153683374880331661", subIds: ["zone-1", "", "x", "", "", "", "", "", "y z", ""] };
+    const r = resolvePostbackDeferredMacros(url, ctx);
+    expect(r.unresolved).toEqual([]);
+    expect(r.url).toBe(
+      "https://ad.propellerads.com/conversion.php?aid=1&visitor_id=%241153683374880331661&sub=zone-1&s9=y%20z",
+    );
+  });
+
+  it("leaves missing/empty values unresolved instead of substituting blanks", () => {
+    const url = "https://a.example?vid={external_id}&sub={sub_id_2}";
+    const r = resolvePostbackDeferredMacros(url, { externalId: "$1", subIds: ["a", ""] });
+    expect(r.unresolved).toEqual(["{sub_id_2}"]);
+    expect(r.url).toBe("https://a.example?vid=%241&sub={sub_id_2}");
+    expect(resolvePostbackDeferredMacros("{external_id}", {}).unresolved).toEqual(["{external_id}"]);
+  });
+
+  it("findUnknownPostbackMacros ignores base and deferred macros, flags the rest", () => {
+    const url = "https://a.example?c={click_id}&e={external_id}&t={tid}&r={revenue:USD,2}";
+    expect(findUnknownPostbackMacros(url)).toEqual(["{tid}"]);
+    expect(findUnknownPostbackMacros("https://a.example?c={conversion_id}")).toEqual([]);
   });
 });

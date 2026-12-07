@@ -84,6 +84,68 @@ export interface PostbackResult {
  */
 const MACRO_PATTERN =
   /\{(click_id|conversion_id|revenue|payout|cost|status|offer_id|campaign_id|unix_timestamp|conversion_time)(?::([^{}]*))?\}/gi;
+/** 延迟宏（drain 时从点击上下文解析，见 postback-outbox 投递）：{external_id} / {sub_id_1..10}。
+ * 写入时 rec 无可解析值 → 模板保持字面量入 outbox；投递前用 conversion_click_context 补齐，
+ * 上下文或值缺失则延后而非发出注定 4xx 的占位符（2026-12-07 PropellerAds 400 实证）。 */
+const DEFERRED_MACRO_NAMES = new Set<string>([
+  "external_id",
+  ...Array.from({ length: 10 }, (_, i) => `sub_id_${i + 1}`),
+]);
+const DEFERRED_MACRO_RE = /\{(external_id|sub_id_[1-9]|sub_id_10)\}/gi;
+/** 与 MACRO_PATTERN 同源的基础/扩展宏名（rec 可解析），用于识别「未知宏」告警。 */
+const BASE_MACRO_NAMES = new Set<string>([
+  "click_id",
+  "conversion_id",
+  "revenue",
+  "payout",
+  "cost",
+  "status",
+  "offer_id",
+  "campaign_id",
+  "unix_timestamp",
+  "conversion_time",
+]);
+
+export interface PostbackMacroContext {
+  externalId?: string;
+  subIds?: readonly string[];
+}
+
+export function hasDeferredPostbackMacro(url: string): boolean {
+  DEFERRED_MACRO_RE.lastIndex = 0;
+  return DEFERRED_MACRO_RE.test(url);
+}
+
+/** 用点击上下文解析延迟宏；值缺失/为空 → 原样保留并计入 unresolved（调用方应延后而非发送）。 */
+export function resolvePostbackDeferredMacros(
+  url: string,
+  ctx: PostbackMacroContext,
+): { url: string; unresolved: string[] } {
+  const unresolved: string[] = [];
+  const next = url.replace(DEFERRED_MACRO_RE, (whole, nameRaw: string) => {
+    const name = nameRaw.toLowerCase();
+    const value = name === "external_id" ? ctx.externalId : ctx.subIds?.[Number(name.slice("sub_id_".length)) - 1];
+    if (typeof value !== "string" || value.length === 0) {
+      unresolved.push(whole);
+      return whole;
+    }
+    return encodeURIComponent(value);
+  });
+  return { url: next, unresolved };
+}
+
+const UNKNOWN_MACRO_RE = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?::[^{}]*)?\}/g;
+/** 剩余既不在基础集也不在延迟集的宏（如 {tid}）→ 用于告警，防止再次静默失效。 */
+export function findUnknownPostbackMacros(url: string): string[] {
+  const found: string[] = [];
+  DEFERRED_MACRO_RE.lastIndex = 0;
+  UNKNOWN_MACRO_RE.lastIndex = 0;
+  for (const m of url.matchAll(UNKNOWN_MACRO_RE)) {
+    const name = m[1].toLowerCase();
+    if (!BASE_MACRO_NAMES.has(name) && !DEFERRED_MACRO_NAMES.has(name)) found.push(m[0]);
+  }
+  return found;
+}
 
 function mappedValueOk(value: string): boolean {
   return /^[A-Za-z0-9_.:-]{1,64}$/.test(value);

@@ -573,3 +573,104 @@ describe("#640 bounded outbox scope (import batch)", () => {
     }
   });
 });
+describe("drain resolves deferred postback macros from click context", () => {
+  const contextRow = (client: string, subIds: string) => [
+    "1",
+    "click-outbox-1",
+    1,
+    "2026-12-07T00:00:00.000Z",
+    1730000000000,
+    "hash-opaque",
+    JSON.stringify({ asn: "1" }),
+    client,
+    JSON.stringify({}),
+    subIds,
+    "captured",
+  ];
+  const insertContext = (db: any, client: string, subIds: string) =>
+    db
+      .prepare(
+        "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind(...contextRow(client, subIds))
+      .run();
+
+  it("resolves {external_id}/{sub_id_1} from conversion_click_context before sending", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://ad.propellerads.com/conversion.php?aid=1&visitor_id={external_id}&sub={sub_id_1}&tid=PAY-1",
+          method: "GET",
+          entityType: "source_id",
+          entityId: "1",
+        },
+      ]);
+      await insertContext(
+        db,
+        JSON.stringify({ externalId: "$1153683374880331661" }),
+        JSON.stringify(["zone-42", "", "", "", "", "", "", "", "", ""]),
+      );
+      const res = await drainPostbackOutbox(db, { conversionId: "tid-outbox-1" });
+      expect(res.attempted).toBe(1);
+      expect(res.delivered).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const called = fetchMock.mock.calls[0][0] as string;
+      expect(called).toBe(
+        "https://ad.propellerads.com/conversion.php?aid=1&visitor_id=%241153683374880331661&sub=zone-42&tid=PAY-1",
+      );
+      const row = await db.prepare("SELECT state,last_error FROM postback_outbox").first();
+      expect(row).toMatchObject({ state: "delivered" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("defers (does not send) a deferred-macro task when click context is not yet materialized", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://ad.propellerads.com/conversion.php?visitor_id={external_id}&tid=PAY-1",
+          method: "GET",
+          entityType: "source_id",
+          entityId: "1",
+        },
+      ]);
+      const res = await drainPostbackOutbox(db, { conversionId: "tid-outbox-1" });
+      expect(res.attempted).toBe(1);
+      expect(res.delivered).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const row = await db.prepare("SELECT state,last_error,attempts FROM postback_outbox").first();
+      expect(row).toMatchObject({ state: "pending", last_error: "conversion_context_unavailable" });
+      expect(Number(row.attempts)).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not touch tasks without deferred macros when context is absent", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://partner.example/pb?tid=PAY-1",
+          method: "GET",
+          entityType: "campaign_id",
+          entityId: "1",
+        },
+      ]);
+      const res = await drainPostbackOutbox(db, { conversionId: "tid-outbox-1" });
+      expect(res.delivered).toBe(1);
+      expect(fetchMock.mock.calls[0][0] as string).toBe("https://partner.example/pb?tid=PAY-1");
+    } finally {
+      db.close();
+    }
+  });
+});
