@@ -18,6 +18,7 @@ import MainSettings from "./MainSettings";
 import PrivacySettings from "./PrivacySettings";
 import SettingsAudit from "./SettingsAudit";
 import SystemSettings from "./SystemSettings";
+import AlarmRulesSection from "./AlarmRulesSection";
 
 const VALID = [
   "main",
@@ -110,6 +111,7 @@ export default function SettingsPage() {
             effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
             {...common}
           />
+          <AlarmRulesSection />
           <div className="mb-6 text-sm">
             <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
               View recent settings changes

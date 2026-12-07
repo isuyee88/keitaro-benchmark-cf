@@ -87,6 +87,9 @@ const MIGRATIONS = [
   "0065_users_token_version.sql",
   // #666 A2：每 Network 回传密钥摘要列（expand-only ADD COLUMN + 唯一索引）。
   "0066_network_postback_key.sql",
+  "0067_archived_indexes.sql",
+  "0068_alarm_rules.sql",
+  "0069_read_amplification_indexes.sql",
 ];
 
 interface SqliteStatement {
