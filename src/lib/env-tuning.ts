@@ -65,3 +65,37 @@ export function rollupLookbackHours(env?: Partial<Pick<Env, "ROLLUP_LOOKBACK_HOU
 export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS">>): number {
   return parseEnvInt(env?.CRON_TASK_TIMEOUT_MS, 20_000, 3_000, 60_000);
 }
+
+/** 11. Offer 容量高水位（用量 ≥90%）动态收窄缓存 TTL（ms），默认 15000ms（15s），允许 3..300s。 */
+export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIGH_WATERMARK_TTL_SEC">>): number {
+  return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, 15, 3, 300) * 1000;
+}
+
+/** 12. Flow limit_clicks 已满熔断 isolate memo 时长（ms），默认 5000ms，允许 0..60000ms（0=关闭）。 */
+export function flowCapExhaustedMemoMs(env?: Partial<Pick<Env, "FLOW_CAP_EXHAUSTED_MEMO_MS">>): number {
+  return parseEnvInt(env?.FLOW_CAP_EXHAUSTED_MEMO_MS, 5_000, 0, 60_000);
+}
+
+export type ClickRawContextMode = "on" | "sample" | "off";
+
+/** 13. 7 天点击原始上下文（ClickContextShard.putContext）采集模式：on（默认）| sample（10%）| off（仅保留 90 天归因）。 */
+export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_MODE">>): ClickRawContextMode {
+  const raw = String(env?.CLICK_RAW_CONTEXT_MODE ?? "on")
+    .trim()
+    .toLowerCase();
+  if (raw === "off" || raw === "false" || raw === "0") return "off";
+  if (raw === "sample") return "sample";
+  return "on";
+}
+
+export function shouldCaptureRawClickContext(
+  env: Partial<Pick<Env, "CLICK_RAW_CONTEXT_MODE">> | undefined,
+  clickId: string,
+): boolean {
+  const mode = clickRawContextMode(env);
+  if (mode === "on") return true;
+  if (mode === "off") return false;
+  let hash = 0;
+  for (let i = 0; i < clickId.length; i++) hash = (hash * 31 + clickId.charCodeAt(i)) | 0;
+  return Math.abs(hash) % 10 === 0;
+}

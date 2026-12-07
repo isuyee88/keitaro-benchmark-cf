@@ -74,9 +74,11 @@ export class ClickContextShard extends DurableObject<{ CLICK_CONTEXT_CLEANUP_ENA
       if (previous) return { status: previous.payloadHash === value.payloadHash ? "captured" : "conflict" };
       const count = (await txn.get<number>("meta:count")) ?? 0;
       if (count >= CLICK_CONTEXT_MAX_RECORDS_PER_SHARD) return { status: "capacity" };
-      await txn.put(key, value);
-      await txn.put(expiryKey(value), value.clickId);
-      await txn.put("meta:count", count + 1);
+      await Promise.all([
+        txn.put(key, value),
+        txn.put(expiryKey(value), value.clickId),
+        txn.put("meta:count", count + 1),
+      ]);
       // The approved policy reclaims only this namespace's original records after seven days.
       if (this.env.CLICK_CONTEXT_CLEANUP_ENABLED === "true") {
         const alarm = await txn.getAlarm();
@@ -113,9 +115,11 @@ export class ClickContextShard extends DurableObject<{ CLICK_CONTEXT_CLEANUP_ENA
       }
       const count = (await txn.get<number>("meta:count")) ?? 0;
       if (count >= CLICK_ATTRIBUTION_MAX_PER_SHARD) return "capacity";
-      await txn.put(key, value);
-      await txn.put(attrExpiryKey(value), value.clickId);
-      await txn.put("meta:count", count + 1);
+      await Promise.all([
+        txn.put(key, value),
+        txn.put(attrExpiryKey(value), value.clickId),
+        txn.put("meta:count", count + 1),
+      ]);
       if (this.env.CLICK_CONTEXT_CLEANUP_ENABLED === "true") {
         const alarm = await txn.getAlarm();
         if (alarm === null || alarm > value.expiresAt) await txn.setAlarm(value.expiresAt);

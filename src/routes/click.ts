@@ -20,6 +20,7 @@ import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outboun
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
+import { flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -331,6 +332,21 @@ click.get("/:token", async (c) => {
  * - false 时跳过 t0 预取，保持关闭态 0 KV 子请求；若配置重新打开，live-config 后仍会兜底启动。
  */
 let lastKnownIpReputationEnabled: boolean | null = null;
+
+/** Flow limit_clicks 已满 isolate 熔断缓存：已满 Flow 在 5s 内 0ms 跳过跨洲 wnam DO 占坑 RPC；退还名额时立刻清除。 */
+const FLOW_CAP_EXHAUSTED_MEMO_MAX = 512;
+const flowCapExhaustedMemo = new Map<string, number>();
+
+function clearFlowCapExhaustedFor(campaignId: string, flowId: string): void {
+  const prefix = `${campaignId}:${flowId}:`;
+  for (const k of flowCapExhaustedMemo.keys()) {
+    if (k.startsWith(prefix)) flowCapExhaustedMemo.delete(k);
+  }
+}
+
+export function resetFlowCapExhaustedMemo(): void {
+  flowCapExhaustedMemo.clear();
+}
 
 /** 异步富化点击 AE 行：把 waitUntil 中完成的 IP 信誉分类、运营商与 hosting Bot 证据合入最终 AE 行。 */
 function enrichClickRowWithIpReputation(
@@ -1256,10 +1272,25 @@ export async function executeClick(
       .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
       .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
     if (!caps.length) return { reached: false, reservationId: null };
+    const capMemoTtl = hasExecutionCtx ? flowCapExhaustedMemoMs(env) : 0;
+    const capMemoKey = `${campaignId}:${flow.flowId}:${caps.map((cap) => `${cap.window}=${cap.limit}`).join(",")}`;
+    if (capMemoTtl > 0) {
+      const exhaustedAt = flowCapExhaustedMemo.get(capMemoKey);
+      if (exhaustedAt !== undefined && Date.now() - exhaustedAt <= capMemoTtl) {
+        return { reached: true, reservationId: null };
+      }
+    }
     try {
       // One all-or-nothing RPC for every cap row: no per-row round-trips, no slot leak when a later row is full.
       // admitted 时把 reservationId（可退还凭据）一路带出 selectFlow，供「转走/下游失败」路径退还。
       const reservation = await stub.reserveFlowClick({ flowId: flow.flowId, caps });
+      if (!reservation.admitted && capMemoTtl > 0) {
+        if (flowCapExhaustedMemo.size >= FLOW_CAP_EXHAUSTED_MEMO_MAX) {
+          const oldest = flowCapExhaustedMemo.keys().next().value;
+          if (oldest !== undefined) flowCapExhaustedMemo.delete(oldest);
+        }
+        flowCapExhaustedMemo.set(capMemoKey, Date.now());
+      }
       return {
         reached: !reservation.admitted,
         reservationId: reservation.admitted ? (reservation.reservationId ?? null) : null,
@@ -1274,6 +1305,7 @@ export async function executeClick(
   const releaseFlowCap = async (campaignId: string, flowId: string, reservationId: string | null): Promise<void> => {
     if (options.dryRun) return;
     if (!reservationId || !flowId) return;
+    clearFlowCapExhaustedFor(campaignId, flowId);
     // 退还名额必须命中与 reserveFlowClick 相同的全局 campaign cap DO（不能误用 colo visitor shard）。
     const stub = env.UNIQUE_DO
       ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId), { locationHint: "wnam" }) as unknown as UniqueStub)
@@ -1629,6 +1661,8 @@ export async function executeClick(
         .map((parent) => parent.payload.campaignId),
     ) => {
       if (!env.CLICK_CONTEXT_DO || !privacyAllowed || !runtime.privacySnapshotConfirmed || !uniqueStub) return;
+      // #978 按需降额开关：CLICK_RAW_CONTEXT_MODE=off/sample 可跳过 7 天原始上下文 DO 写入（不影响 90 天归因 putAttribution）。
+      if (!shouldCaptureRawClickContext(env, clickId)) return;
       const target = resolveFlowTarget(selectedFlow ?? {}, requestUrl.toString());
       const capturesTerminal =
         terminalAllowed &&
