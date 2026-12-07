@@ -265,10 +265,23 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, [closeMobile]);
+  const desktopInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!desktop) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        desktopInputRef.current?.focus();
+        desktopInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktop]);
   if (desktop)
     return (
       <div className="absolute w-[384px]" style={{ left: "calc(50% - 176.5px)" }}>
-        <SearchForm actions={actions} />
+        <SearchForm actions={actions} inputRef={desktopInputRef} />
       </div>
     );
   return (
