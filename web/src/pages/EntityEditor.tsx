@@ -17,6 +17,7 @@ import TemplateCombobox from "../components/TemplateCombobox";
 import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import SourceStatusMappingEditor from "../components/SourceStatusMappingEditor";
+import ConfirmDialog from "../components/ConfirmDialog";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
 import SourceCostConnectorPanel from "../components/SourceCostConnectorPanel";
@@ -902,13 +903,21 @@ function SingleLeaveBlocker() {
   const blocker = useBlocker(({ nextLocation }) =>
     shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search }),
   );
-  useEffect(() => {
-    if (blocker.state === "blocked") {
-      if (window.confirm("放弃未保存的更改？")) blocker.proceed();
-      else blocker.reset();
-    }
-  }, [blocker]);
-  return null;
+  return (
+    <ConfirmDialog
+      open={blocker.state === "blocked"}
+      title="未保存的更改"
+      message="放弃未保存的更改？"
+      confirmLabel="放弃更改"
+      tone="danger"
+      onConfirm={() => {
+        if (blocker.state === "blocked") blocker.proceed();
+      }}
+      onCancel={() => {
+        if (blocker.state === "blocked") blocker.reset();
+      }}
+    />
+  );
 }
 
 /**
@@ -1018,6 +1027,13 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
   const [attachOpen, setAttachOpen] = useState(false);
   const [associationBusy, setAssociationBusy] = useState<string | null>(null);
+  const [editorConfirm, setEditorConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: "default" | "danger";
+    onConfirm: () => void;
+  } | null>(null);
   const [associationReset, setAssociationReset] = useState(0);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);
@@ -2264,9 +2280,15 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           className="tc-btn tc-btn-danger mr-auto"
           disabled={remove.isPending || offersBlocked}
           title={offersBlocked ? "Offers are read-only for this account" : undefined}
-          onClick={() => {
-            if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
-          }}
+          onClick={() =>
+            setEditorConfirm({
+              title: `Delete ${config.singular}`,
+              message: `Delete this ${config.singular}?`,
+              confirmLabel: "Delete",
+              tone: "danger",
+              onConfirm: () => remove.mutate(),
+            })
+          }
         >
           Delete
         </button>
@@ -2574,9 +2596,15 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                         type="button"
                         className="tc-btn tc-btn-danger ml-auto"
                         disabled={remove.isPending || offersBlocked}
-                        onClick={() => {
-                          if (window.confirm(`Delete this ${config.singular}?`)) remove.mutate();
-                        }}
+                        onClick={() =>
+                          setEditorConfirm({
+                            title: `Delete ${config.singular}`,
+                            message: `Delete this ${config.singular}?`,
+                            confirmLabel: "Delete",
+                            tone: "danger",
+                            onConfirm: () => remove.mutate(),
+                          })
+                        }
                       >
                         Delete
                       </button>
@@ -2695,17 +2723,27 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }}
                   onOpenEdit={(flowId) => openFlowEditor(flowId)}
                   onClone={(flow) => cloneFlow.mutate(flow)}
-                  onDetach={(flowId, flowName) => {
-                    if (window.confirm(`Detach flow "${flowName}" from this Campaign?`)) {
-                      setAssociationBusy(flowId);
-                      detachMutation.mutate(flowId);
-                    }
-                  }}
-                  onArchive={(flowId, flowName) => {
-                    if (window.confirm(`Archive flow "${flowName}"?`)) {
-                      archiveFlow.mutate(flowId);
-                    }
-                  }}
+                  onDetach={(flowId, flowName) =>
+                    setEditorConfirm({
+                      title: "Detach flow",
+                      message: `Detach flow "${flowName}" from this Campaign?`,
+                      confirmLabel: "Detach",
+                      tone: "danger",
+                      onConfirm: () => {
+                        setAssociationBusy(flowId);
+                        detachMutation.mutate(flowId);
+                      },
+                    })
+                  }
+                  onArchive={(flowId, flowName) =>
+                    setEditorConfirm({
+                      title: "Archive flow",
+                      message: `Archive flow "${flowName}"?`,
+                      confirmLabel: "Archive",
+                      tone: "danger",
+                      onConfirm: () => archiveFlow.mutate(flowId),
+                    })
+                  }
                 />
               )}
               {progressionFlow && (
@@ -2993,6 +3031,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               embedded
             />
           )}
+          {editorConfirm && (
+            <ConfirmDialog
+              open
+              title={editorConfirm.title}
+              message={editorConfirm.message}
+              confirmLabel={editorConfirm.confirmLabel}
+              tone={editorConfirm.tone}
+              onConfirm={() => {
+                const action = editorConfirm.onConfirm;
+                setEditorConfirm(null);
+                action();
+              }}
+              onCancel={() => setEditorConfirm(null)}
+            />
+          )}
         </section>
       </>
     );
@@ -3019,7 +3072,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           : flowImpactCount > 1
             ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
             : null;
-      if (prompt === null || window.confirm(prompt)) save.mutate();
+      if (prompt === null) save.mutate();
+      else
+        setEditorConfirm({
+          title: "Update shared Flow",
+          message: prompt,
+          confirmLabel: "Save",
+          onConfirm: () => save.mutate(),
+        });
     } else save.mutate();
   };
   return (
@@ -3326,6 +3386,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             </MantineModal.Content>
           </MantineModal.Root>
         </DialogDepth>
+        {editorConfirm && (
+          <ConfirmDialog
+            open
+            title={editorConfirm.title}
+            message={editorConfirm.message}
+            confirmLabel={editorConfirm.confirmLabel}
+            tone={editorConfirm.tone}
+            onConfirm={() => {
+              const action = editorConfirm.onConfirm;
+              setEditorConfirm(null);
+              action();
+            }}
+            onCancel={() => setEditorConfirm(null)}
+          />
+        )}
       </section>
     </>
   );

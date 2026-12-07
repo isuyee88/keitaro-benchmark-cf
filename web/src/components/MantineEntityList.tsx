@@ -917,23 +917,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  const runBulkAssign = async () => {
-    if (!bulkGroup || selected.length === 0) return;
-    if (!scopeActionable) return;
-    if (unknownUnresolved) return; // #538 C06：unknown 未对账前阻断重新派发
-    // 确认前展示实际对象数与目标组（本地化）；取消 = 零次 PATCH。
-    if (
-      !window.confirm(
-        i18n.t("bulk.assignConfirm", {
-          defaultValue: `Assign {{count}} selected ${name} to group "{{group}}"?`,
-          count: selected.length,
-          name,
-          group: bulkGroup,
-        }),
-      )
-    )
-      return;
-    const targetGroup = bulkGroup;
+  const executeBulkAssign = async (targetGroup: string) => {
     const epoch = selectionEpoch.current();
     setBulkBusy(true);
     setBulkResult(null);
@@ -942,7 +926,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         ids: selected,
         epoch,
         isCurrent: selectionEpoch.isCurrent,
-        // 逐分片派发前与回执后校验原会话（换号即中止旧任务），代次由运行器在分片前校验。
         assign: async (chunk) => {
           assertListSession();
           const result = await bulkAssignGroup(name, chunk, targetGroup);
@@ -950,11 +933,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           return result;
         },
       });
-      // #538：代次/会话快照——unknown 账本独立于选择代次；界面回填两重校验。
       const sessionIntact =
         (name !== "offers" || offersIdentity === sessionIdentity()) &&
         (name !== "campaigns" || campaignsIdentity === sessionIdentity());
-      // 写入完成仍可按确认成功的 ID 刷新受影响缓存（即使范围已变/离开页面）。
       try {
         if (sessionIntact && outcome.confirmedSuccess.length) {
           await refreshEntityCache(qc, name, outcome.confirmedSuccess);
@@ -967,12 +948,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         reason: maskBulkReason(f.reason),
         ...(f.references?.length ? { references: f.references } : {}),
       }));
-      // #538 C06：成功写入但进程被中断的情况先由对账回读；这里已在 in-flight 前校验过代次。
-      // #538 C06：未知写入账本必须独立于选择 epoch——PATCH 在飞时清空/改选不得抹掉“已尝试但未知”的事实；
-      // 会话未变才登记（禁止把旧账号状态写到新账号 UI），原目标与已确认失败一并保留供只读对账。
       if (sessionIntact && outcome.unknown.length > 0)
         setUnresolved({ unknown: outcome.unknown, target: targetGroup, failed });
-      // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
       if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
       setBulkResult({
         updated: outcome.updated,
@@ -983,12 +960,30 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         targetGroup,
         action: "assign",
       });
-      // 只保留已确认失败的 ID（可只重试这些）；unknown 独立入 ledger 并阻断自动重发（按钮禁用）。
       setSelected(failed.map((f) => f.id));
       if (failed.length === 0 && outcome.unknown.length === 0) setBulkGroup("");
     } finally {
       setBulkBusy(false);
     }
+  };
+
+  const runBulkAssign = () => {
+    if (!bulkGroup || selected.length === 0) return;
+    if (!scopeActionable) return;
+    if (unknownUnresolved) return;
+    const targetGroup = bulkGroup;
+    openConfirm({
+      title: L("Assign group"),
+      message: i18n.t("bulk.assignConfirm", {
+        defaultValue: `Assign {{count}} selected ${name} to group "{{group}}"?`,
+        count: selected.length,
+        name,
+        group: targetGroup,
+      }),
+      tone: "default",
+      confirmLabel: L("Assign"),
+      onConfirm: () => void executeBulkAssign(targetGroup),
+    });
   };
 
   /** #538 C06：未知项只读对账——按确认时原目标组比较；回填前重验代次/会话；404 落 missing 且不并入重试。 */
@@ -1112,36 +1107,51 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         }
         confirmApplied += 1;
       }
-      const confirmed = window.confirm(
-        `Replace domain in ${confirmApplied} of ${selected.length} selected offers with "${host}"? ` +
+      const applyReplace = async () => {
+        setBulkBusy(true);
+        const appliedIds: string[] = [];
+        try {
+          let applied = 0;
+          const putFailed: Array<{ id: string; reason: string }> = [];
+          for (const id of selected) {
+            if (skipped.some((entry) => entry.id === id)) continue;
+            const row = selectedRows.get(id);
+            const url = typeof row?.url === "string" ? row.url : "";
+            const next = replaceHost(url, host);
+            if (!next) {
+              putFailed.push({ id, reason: "invalid URL" });
+              continue;
+            }
+            try {
+              assertOfferWriteSession();
+              await updateEntity("offers", id, { url: next });
+              appliedIds.push(id);
+              applied += 1;
+            } catch (error) {
+              putFailed.push({ id, reason: (error as Error).message });
+            }
+          }
+          setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
+          setSelected([...new Set([...skipped, ...putFailed].map((entry) => entry.id))]);
+          if (putFailed.length === 0) setReplaceDomain("");
+        } catch (error) {
+          setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
+        } finally {
+          setBulkBusy(false);
+          if (appliedIds.length && offersIdentity === sessionIdentity()) void refreshEntityCache(qc, name, appliedIds);
+        }
+      };
+      openConfirm({
+        title: L("Replace domain"),
+        message:
+          `Replace domain in ${confirmApplied} of ${selected.length} selected offers with "${host}"? ` +
           `${skipped.length > 0 ? `${skipped.length} skipped (invalid/missing/unchanged). ` : ""}` +
           "Path and query are preserved. Applied rows are saved immediately (no rollback).",
-      );
-      if (!confirmed) return;
-
-      let applied = 0;
-      const putFailed: Array<{ id: string; reason: string }> = [];
-      for (const id of selected) {
-        if (skipped.some((entry) => entry.id === id)) continue;
-        const row = selectedRows.get(id);
-        const url = typeof row?.url === "string" ? row.url : "";
-        const next = replaceHost(url, host);
-        if (!next) {
-          putFailed.push({ id, reason: "invalid URL" });
-          continue;
-        }
-        try {
-          assertOfferWriteSession();
-          await updateEntity("offers", id, { url: next });
-          succeeded.push(id);
-          applied += 1;
-        } catch (error) {
-          putFailed.push({ id, reason: (error as Error).message });
-        }
-      }
-      setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
-      setSelected([...new Set([...skipped, ...putFailed].map((entry) => entry.id))]);
-      if (putFailed.length === 0) setReplaceDomain("");
+        tone: "danger",
+        confirmLabel: L("Replace"),
+        onConfirm: () => void applyReplace(),
+      });
+      return;
     } catch (error) {
       setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
     } finally {
@@ -1272,25 +1282,27 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     if (!dim) return;
     const encoded = `in:${selected.join(",")}`;
     if (encoded.length > 120) {
-      window.alert(
-        i18n.t("bulk.reportTooMany", {
+      setBulkResult({
+        updated: 0,
+        failed: [],
+        error: i18n.t("bulk.reportTooMany", {
           defaultValue:
             "Selection is too large for a shared report URL (limit 120 characters). Narrow the selection and retry.",
         }),
-      );
+      });
       return;
     }
-    if (
-      !window.confirm(
-        i18n.t("bulk.reportConfirm", {
-          defaultValue: `Open a report for {{count}} selected ${name}?`,
-          count: selected.length,
-          name,
-        }),
-      )
-    )
-      return;
-    navigate(`/reports/create?dims=${dim}&filter_${dim}=${encodeURIComponent(encoded)}`);
+    openConfirm({
+      title: L("Report"),
+      message: i18n.t("bulk.reportConfirm", {
+        defaultValue: `Open a report for {{count}} selected ${name}?`,
+        count: selected.length,
+        name,
+      }),
+      tone: "default",
+      confirmLabel: L("Open"),
+      onConfirm: () => navigate(`/reports/create?dims=${dim}&filter_${dim}=${encodeURIComponent(encoded)}`),
+    });
   };
 
   // #544：极简 CSV 解析（支持双引号转义 + 首行表头映射列名；未知列忽略）。
