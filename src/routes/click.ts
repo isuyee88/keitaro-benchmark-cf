@@ -783,6 +783,7 @@ export async function executeClick(
       asOrganization: requestContext.asOrganization as string | undefined,
       secChUa: requestContext.secChUa as string | undefined,
       forwarded: Boolean(input.ip),
+      ipReputationHosting: ipReputation?.ipClass === "hosting",
     },
     botEvidenceSettingsFrom(runtime.bots),
   );

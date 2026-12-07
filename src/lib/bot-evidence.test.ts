@@ -91,6 +91,13 @@ describe("evaluateBotEvidence: 可解释 bot_reason[]", () => {
     expect(e.reasons).not.toContain("datacenter_asn:8123");
   });
 
+  it("#983 datacenter_asn：命中动态 ASN 索引或 IP 信誉库 hosting 分类时记入 datacenter_asn", () => {
+    const e1 = ev({ asn: 64512, indexedHostingAsns: [64512, 64513] }, { ...NO_LIST, enableDatacenterAsnList: true });
+    expect(e1.reasons).toContain("datacenter_asn:64512");
+    const e2 = ev({ asn: 64514, ipReputationHosting: true }, { ...NO_LIST, enableDatacenterAsnList: true });
+    expect(e2.reasons).toContain("datacenter_asn:64514");
+  });
+
   it("tls_anomaly：TLSv1 / TLSv1.1 (<1.2) → tls_version:lt12", () => {
     expect(ev({ tlsVersion: "TLSv1.1" }).reasons).toContain("tls_version:lt12");
     expect(ev({ tlsVersion: "TLSv1.2" }).reasons).not.toContain("tls_version:lt12");
