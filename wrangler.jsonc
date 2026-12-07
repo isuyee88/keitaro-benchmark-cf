@@ -49,9 +49,18 @@
     // #719 配置单一化（2026-12-03 用户决策）：点击热路径边缘缓存的唯一 TTL 开关（秒）。
     // 路由配置/Landing HTML（live-config-cache.ts）与 Offer 容量判定（offer-capacity-cache.ts）
     // 共用这一个值——不再各自维护独立变量/单位。3600s=60 分钟。
-    // 已知风险（用户明确接受）：容量判定缓存没有主动失效路径，Offer 打满后最长本值时长内
-    // 仍可能继续放行流量，不像路由配置有管理端写路径的 bumpLiveConfigVersion 兜底。
     "CLICK_CONFIG_CACHE_TTL": "3600",
+    // 可调运行时缓存与 Cron 阈值（均可在 Cloudflare Workers 控制台「设置 → 变量和机密」直接覆盖）：
+    "CONFIG_SELECTOR_MEMO_MS": "5000",
+    "REPORT_CACHE_TTL": "120",
+    "STATS_CACHE_TTL": "60",
+    "RANGE_LIVE_CACHE_TTL": "300",
+    "RANGE_HISTORICAL_CACHE_TTL": "3600",
+    "REPORT_CACHE_BUCKET_SEC": "60",
+    "NOTIFICATIONS_CACHE_TTL": "30",
+    "ROLLUP_FRESHNESS_SLO_HOURS": "3",
+    "ROLLUP_LOOKBACK_HOURS": "3",
+    "CRON_TASK_TIMEOUT_MS": "20000",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。

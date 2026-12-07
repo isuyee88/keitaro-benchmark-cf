@@ -13,7 +13,8 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
-import { CACHE_TTL, edgeCache, readThroughEdgeJson } from "../infra/cache";
+import { edgeCache, readThroughEdgeJson } from "../infra/cache";
+import { notificationsCacheTtlSeconds } from "../lib/env-tuning";
 import { redactOutboundPostbackUrl } from "../lib/outbound-url";
 
 export const adminNotifications = new Hono<{ Bindings: Env }>();
@@ -167,16 +168,14 @@ async function readAlarmNotifications(db: D1Database, limit: number): Promise<Ad
   });
 }
 
-const NOTIFICATIONS_CACHE_TTL_SECONDS = Math.min(30, CACHE_TTL.statsKv);
-
 adminNotifications.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const limit = parseLimit(new URL(c.req.url).searchParams.get("limit"));
   const perKind = Math.min(limit, PER_KIND_LIMIT);
   const cacheKey = `notifications:v1:${c.env.ENVIRONMENT || "production"}:${limit}`;
-  // #974(S1) 通知轮询边际降读：同一管理端 30s 内重复轮询复用本 colo Cache API 聚合快照，
-  // 不反复扫 rollup_runs / admin_logs / domains；HTTP 响应仍保持 no-store 且要求 requireAdmin 鉴权。
-  const payload = await readThroughEdgeJson(edgeCache(), cacheKey, NOTIFICATIONS_CACHE_TTL_SECONDS, async () => {
+  // #974(S1) 通知轮询边际降读：默认 30s，可通过 Worker 环境变量 NOTIFICATIONS_CACHE_TTL 调整。
+  const ttlSeconds = notificationsCacheTtlSeconds(c.env);
+  const payload = await readThroughEdgeJson(edgeCache(), cacheKey, ttlSeconds, async () => {
     const [rollup, postback, domain, alarm] = await Promise.all([
       readRollupFailures(c.env.DB, perKind),
       readPostbackFailures(c.env.DB, perKind),

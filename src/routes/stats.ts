@@ -8,7 +8,7 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
-import { CACHE_TTL } from "../lib/cache";
+import { statsCacheTtlSeconds } from "../lib/env-tuning";
 import { requireAdmin } from "../lib/auth";
 import { sinceFromQuery } from "../lib/time";
 import { SUMMARY_CONVERSIONS_SQL, conversionsSummarySql, queryReport, summaryClicksQuery } from "../lib/report";
@@ -140,7 +140,7 @@ stats.get("/summary", async (c) => {
     };
     if (kv) {
       try {
-        await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: CACHE_TTL.statsKv });
+        await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: statsCacheTtlSeconds(c.env) });
       } catch {
         /* 缓存写失败不阻汇总返回 */
       }

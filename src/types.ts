@@ -58,6 +58,17 @@ export interface Env {
    * #719 配置单一化：容量判定缓存（offer-capacity-cache.ts）与路由配置/Landing HTML 缓存
    * （live-config-cache.ts）共用同一个值，不再各自维护独立的 TTL 开关。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** 可调运行时参数（可在 Cloudflare Workers 控制台直接修改，非法/缺失回落默认值）： */
+  CONFIG_SELECTOR_MEMO_MS?: string; // 版本/代次选择器 memo 重读间隔 ms（默认 5000）
+  REPORT_CACHE_TTL?: string; // 报表即时缓存秒数（默认 120）
+  STATS_CACHE_TTL?: string; // 统计概览缓存秒数（默认 60）
+  RANGE_LIVE_CACHE_TTL?: string; // 含今天实时段范围报表缓存秒数（默认 300）
+  RANGE_HISTORICAL_CACHE_TTL?: string; // 纯历史范围报表长缓存秒数（默认 3600）
+  REPORT_CACHE_BUCKET_SEC?: string; // 报表缓存键时间分桶秒数（默认 60）
+  NOTIFICATIONS_CACHE_TTL?: string; // 通知中心边缘缓存秒数（默认 30）
+  ROLLUP_FRESHNESS_SLO_HOURS?: string; // Rollup 新鲜度 SLO 阈值小时数（默认 3）
+  ROLLUP_LOOKBACK_HOURS?: string; // Cron Rollup 每次回看重算小时数（默认 3）
+  CRON_TASK_TIMEOUT_MS?: string; // Cron 单子任务超时隔离毫秒数（默认 20000）
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */
   CLICK_CAP_CACHE?: string;
   /**

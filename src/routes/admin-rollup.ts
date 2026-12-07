@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
 import { parseLogSearch } from "../lib/log-search";
+import { rollupFreshnessSloHours } from "../lib/env-tuning";
 
 export const adminRollup = new Hono<{ Bindings: Env }>();
 
@@ -26,14 +27,15 @@ adminRollup.get("/freshness", async (c) => {
   const lagHours = Number.isFinite(watermarkMs)
     ? Math.max(0, Math.round(((expectedCompleteHourMs - watermarkMs) / 3_600_000) * 10) / 10)
     : null;
-  const stale = lagHours === null || lagHours > ROLLUP_FRESHNESS_SLO_HOURS;
+  const sloHours = rollupFreshnessSloHours(c.env);
+  const stale = lagHours === null || lagHours > sloHours;
   return c.json({
     ok: true,
     watermarkHour: latest?.hour_utc ?? null,
     updatedAt: latest?.updated_at ?? null,
     expectedHour: new Date(expectedCompleteHourMs).toISOString(),
     lagHours,
-    sloHours: ROLLUP_FRESHNESS_SLO_HOURS,
+    sloHours,
     status: stale ? "stale" : "fresh",
   });
 });
