@@ -469,10 +469,23 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
-  // 按需执行：只有启用了 IP 信誉库，才触发 IP_DB_CACHE 读取（关闭时 0 KV 子请求，不再在 config 加载前无条件预取）。
+  // 按需执行（#976 302 零同步 KV）：
+  // - 若存在真实路由消费者（!observeOnly 且名单/Flow 使用了 ip_class/proxy）或诊断回调（dryRun/onReputation）→ 同步等待完整 ipdb；
+  // - 若无路由消费者（或 observeOnly 影子模式）且热路径命中边缘缓存（cfgSrc !== "d1"）→ 仅给 15ms 预算（命中内存/Cache API
+  //   0–2ms 瞬间返回；若冷桶跨洋 KV 慢则立刻超时放行 302，同时后台 waitUntil 继续把该桶预热进 Cache API，下一击即 0ms 命中），
+  //   绝不让 302 干等 100–600ms！
   const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
+  const entryBlacklistRaw = Array.isArray(entryCampaignCfg?.blacklist) ? entryCampaignCfg.blacklist : [];
+  const entryWhitelistRaw = Array.isArray(entryCampaignCfg?.whitelist) ? entryCampaignCfg.whitelist : [];
+  const entryHasIpClassConsumer =
+    [...entryBlacklistRaw, ...entryWhitelistRaw].some((r) => r?.type === "ip_class") ||
+    entryFlows.some(
+      (flow) =>
+        flow.state === "active" &&
+        Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
+    );
   const ipPrefetch = ipReputationSettings.enabled ? prefetchIpReputation(env, ip, cacheBase) : null;
-  const ipdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
+  const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
           ip,
@@ -484,12 +497,29 @@ export async function executeClick(
         }),
       ).catch(() => null)
     : Promise.resolve(null);
-  // 只有需要移动运营商维度的场景（如开启了 IP 信誉库或 Flow 配置了 operator 过滤器）才查 IP_DB_CACHE 运营商表。
+  const needsSyncIpReputation =
+    Boolean(options.dryRun || options.onReputation) || (!ipReputationSettings.observeOnly && entryHasIpClassConsumer);
+  const ipdbTask: Promise<IpReputation | null> =
+    !ipReputationSettings.enabled || needsSyncIpReputation || cfgSrc === "d1"
+      ? rawIpdbTask
+      : (() => {
+          defer(rawIpdbTask.catch(() => null));
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            rawIpdbTask.finally(() => {
+              if (timer !== undefined) clearTimeout(timer);
+            }),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), 15);
+            }),
+          ]);
+        })();
+  // 只有 Flow 实际配置了 operator 过滤器（或必须同步等 IP 信誉）才在主路径查移动运营商表。
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
   );
   const mobileCarrierTask: Promise<string | null> =
-    ipReputationSettings.enabled || entryUsesOperatorFilter
+    entryUsesOperatorFilter || (ipReputationSettings.enabled && (needsSyncIpReputation || cfgSrc === "d1"))
       ? lookupMobileCarrier(
           env,
           (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,

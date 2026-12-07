@@ -98,9 +98,13 @@ const MEMO_MAX_ENTRIES = 200;
 // —— 失效选择器（version / epoch）的重读间隔（一致性守卫，非内容缓存 TTL）——
 // 内容 memo 采用 epoch/version 分片键后，一次编辑会立即改变令牌 → 键变化 → memo miss → 重读，
 // 因此内容 memo 可以安全地使用长 TTL（=CLICK_CONFIG_CACHE_TTL）。
-// 为满足「DB 更新后 ≤10 秒刷新到边缘缓存」同时将 KV 重读频率降低 3.3×，选择器重读间隔定为 5s。
+// 为满足「DB 更新后 ≤10 秒刷新到边缘缓存」同时将 KV 重读频率降低 3.3×，选择器默认重读间隔为 5s（支持 CONFIG_SELECTOR_MEMO_MS 覆盖）。
 const VERSION_MEMO_TTL_MS = 5_000;
 const EPOCH_MEMO_TTL_MS = 5_000;
+function selectorMemoMs(env: Env): number {
+  const raw = Number((env as unknown as Record<string, unknown>).CONFIG_SELECTOR_MEMO_MS);
+  return Number.isFinite(raw) && raw >= 500 && raw <= 60_000 ? Math.round(raw) : VERSION_MEMO_TTL_MS;
+}
 
 /**
  * 单 isolate 内容 memo：键已含 version+epoch，命中即零 KV/D1 往返。
@@ -216,21 +220,36 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
   return DEFAULT_TTL_SECONDS;
 }
 
-/** 全局配置版本：isolate memo(≥5s) → KV。不可用（缺失/抛错/无 KV）→ null。绝不随点击读 KV。 */
-export async function readLiveConfigVersion(env: Env): Promise<string | null> {
-  if (versionMemo && Date.now() - versionMemo.at <= VERSION_MEMO_TTL_MS) return versionMemo.value;
-  const cache = kv(env);
-  let value: string | null = null;
-  if (cache && typeof cache.get === "function") {
-    try {
-      const raw = await cache.get(liveConfigVersionKey);
-      value = raw && raw.trim() ? raw.trim() : null;
-    } catch {
-      value = null;
+/**
+ * 全局配置版本：isolate memo → KV。
+ * #976 SWR（Stale-While-Revalidate）：当热 isolate 已有旧值且调用方提供 `defer`（302 热路径）时，
+ * 超过 selector TTL 也立刻 0ms 返回旧值，同时把 KV 刷新放进 `waitUntil` 后台执行，彻底消灭 302 主路径每 5s 的 KV 尖峰。
+ */
+export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promise<string | null> {
+  const now = Date.now();
+  const selectorMs = selectorMemoMs(env);
+  if (versionMemo && now - versionMemo.at <= selectorMs) return versionMemo.value;
+  const refresh = async (): Promise<string | null> => {
+    const cache = kv(env);
+    let value: string | null = null;
+    if (cache && typeof cache.get === "function") {
+      try {
+        const raw = await cache.get(liveConfigVersionKey);
+        value = raw && raw.trim() ? raw.trim() : null;
+      } catch {
+        value = null;
+      }
     }
+    versionMemo = { at: Date.now(), value };
+    return value;
+  };
+  if (versionMemo && versionMemo.value !== null && defer) {
+    // 立即续期时间戳防并发击穿，后台静默回源 KV 校验最新 token
+    versionMemo = { at: now, value: versionMemo.value };
+    defer(refresh().catch(() => null));
+    return versionMemo.value;
   }
-  versionMemo = { at: Date.now(), value };
-  return value;
+  return refresh();
 }
 
 /** 管理写路径成功后的全局版本 bump：覆写新随机 token（best-effort，失败 TTL 兜底）。 */
@@ -314,27 +333,37 @@ async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Pr
 export async function readCampaignEpoch(
   env: Env,
   campaignId: string,
+  defer?: DeferTask,
 ): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
   const now = Date.now();
+  const selectorMs = selectorMemoMs(env);
   const cached = epochMemo.get(campaignId);
-  if (cached && now - cached.at <= EPOCH_MEMO_TTL_MS) {
+  if (cached && now - cached.at <= selectorMs) {
     return { status: "known", token: cached.token };
   }
-  const cache = kv(env);
-  if (!cache || typeof cache.get !== "function") {
-    epochMemo.set(campaignId, { token: null, at: now });
-    return { status: "known", token: null };
+  const refresh = async (): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> => {
+    const cache = kv(env);
+    if (!cache || typeof cache.get !== "function") {
+      epochMemo.set(campaignId, { token: null, at: Date.now() });
+      return { status: "known", token: null };
+    }
+    try {
+      const raw = await cache.get(liveConfigEpochKey(campaignId));
+      const token = raw && raw.trim() ? raw.trim() : null;
+      epochMemo.set(campaignId, { token, at: Date.now() });
+      return { status: "known", token };
+    } catch {
+      console.warn({ event: "livecfg_epoch_read_failed" });
+      return { status: "unavailable" };
+    }
+  };
+  if (cached && defer) {
+    // #976 SWR：热 isolate 已有旧 epoch 且在 302 热路径（有 defer）时 0ms 放行，后台 waitUntil 刷新。
+    epochMemo.set(campaignId, { token: cached.token, at: now });
+    defer(refresh().catch(() => null));
+    return { status: "known", token: cached.token };
   }
-  try {
-    // 不传 cacheTtl：避免 KV 边缘层额外锁定 30s 旧值，确保 DB 更新后 ≤2s 传播。
-    const raw = await cache.get(liveConfigEpochKey(campaignId));
-    const token = raw && raw.trim() ? raw.trim() : null;
-    epochMemo.set(campaignId, { token, at: now });
-    return { status: "known", token };
-  } catch {
-    console.warn({ event: "livecfg_epoch_read_failed" });
-    return { status: "unavailable" };
-  }
+  return refresh();
 }
 
 /** 代次化键：有代次时使用新命名空间；无代次沿用旧键（兼容已预热条目）。 */
@@ -432,13 +461,14 @@ export async function readLiveClickConfigCached(
   // #perf：若全局 version memo 仍有效，先查进程内 config memo（0 KV 往返）；
   // 若 version memo 也未命中（冷 isolate），并发读取 version 与 campaign epoch，省去一次串行 KV 往返（~40-50ms）。
   const revisionAtRead = epochRevision;
-  const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= VERSION_MEMO_TTL_MS;
+  const selectorMs = selectorMemoMs(env);
+  const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= selectorMs;
   let version: string | null;
   let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
   if (memoVersionValid) {
     version = versionMemo!.value;
   } else {
-    const [v, ep] = await Promise.all([readLiveConfigVersion(env), readCampaignEpoch(env, campaignId)]);
+    const [v, ep] = await Promise.all([readLiveConfigVersion(env, defer), readCampaignEpoch(env, campaignId, defer)]);
     version = v;
     prefetchedEpoch = ep;
   }
@@ -451,7 +481,7 @@ export async function readLiveClickConfigCached(
   // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
   // 内容 memo 采用 epoch 分片键 + env TTL：命中即零 KV/D1；编辑会改 epoch → 键变 → miss → 重读。
   const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
-  let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId));
+  let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId, defer));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
     recordCacheOutcome("live-config", "bypass", "d1");
