@@ -18,7 +18,7 @@ import { redactOutboundPostbackUrl } from "../lib/outbound-url";
 
 export const adminNotifications = new Hono<{ Bindings: Env }>();
 
-export type NotificationKind = "rollup" | "postback" | "domain";
+export type NotificationKind = "rollup" | "postback" | "domain" | "alarm";
 export type NotificationSeverity = "error" | "warning";
 
 export interface AdminNotification {
@@ -130,6 +130,43 @@ async function readDomainFailures(db: D1Database, limit: number): Promise<AdminN
   });
 }
 
+async function readAlarmNotifications(db: D1Database, limit: number): Promise<AdminNotification[]> {
+  const rows = await queryAll<{
+    id: number;
+    created_at: string;
+    entity_id: string | null;
+    metadata: string | null;
+  }>(
+    db,
+    `SELECT id, created_at, entity_id, metadata
+       FROM admin_logs
+      WHERE category = 'alarm' AND action = 'rule_fired'
+      ORDER BY id DESC LIMIT ?`,
+    [limit],
+  );
+  return rows.map((row) => {
+    let detail = row.entity_id ?? "alarm";
+    let severity: NotificationSeverity = "warning";
+    if (row.metadata) {
+      try {
+        const parsed = JSON.parse(row.metadata) as { metric?: string; message?: string };
+        if (parsed.message) detail = parsed.message;
+        if (parsed.metric === "capHit") severity = "error";
+      } catch {
+        /* 保持默认文案 */
+      }
+    }
+    return {
+      id: `alarm:${row.id}`,
+      kind: "alarm" as const,
+      severity,
+      at: row.created_at,
+      detail,
+      entity: row.entity_id ? { type: "alarm_rule", id: row.entity_id } : null,
+    };
+  });
+}
+
 const NOTIFICATIONS_CACHE_TTL_SECONDS = Math.min(30, CACHE_TTL.statsKv);
 
 adminNotifications.get("/", async (c) => {
@@ -140,13 +177,14 @@ adminNotifications.get("/", async (c) => {
   // #974(S1) 通知轮询边际降读：同一管理端 30s 内重复轮询复用本 colo Cache API 聚合快照，
   // 不反复扫 rollup_runs / admin_logs / domains；HTTP 响应仍保持 no-store 且要求 requireAdmin 鉴权。
   const payload = await readThroughEdgeJson(edgeCache(), cacheKey, NOTIFICATIONS_CACHE_TTL_SECONDS, async () => {
-    const [rollup, postback, domain] = await Promise.all([
+    const [rollup, postback, domain, alarm] = await Promise.all([
       readRollupFailures(c.env.DB, perKind),
       readPostbackFailures(c.env.DB, perKind),
       readDomainFailures(c.env.DB, perKind),
+      readAlarmNotifications(c.env.DB, perKind),
     ]);
     // ISO UTC 字典序即时间序；同 at 时按 id 保持稳定顺序。
-    const items = [...rollup, ...postback, ...domain]
+    const items = [...rollup, ...postback, ...domain, ...alarm]
       .sort((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))
       .slice(0, limit);
     return { ok: true, generatedAt: new Date().toISOString(), limit, items } satisfies NotificationsResponse;

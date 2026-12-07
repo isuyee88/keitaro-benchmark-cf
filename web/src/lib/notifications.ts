@@ -5,7 +5,7 @@
 import { API_INVALID_RESPONSE_CODE, ApiError } from "./api";
 import { getToken } from "./auth";
 
-export type NotificationKind = "rollup" | "postback" | "domain";
+export type NotificationKind = "rollup" | "postback" | "domain" | "alarm";
 
 export interface AdminNotification {
   /** 服务端稳定去重键（如 rollup:2026-11-28T00:00:00.000Z）。 */
@@ -33,9 +33,11 @@ export const NOTIFICATION_ROUTES: Record<NotificationKind, string> = {
   rollup: "/maintenance/logs",
   postback: "/maintenance/logs",
   domain: "/domains",
+  alarm: "/settings/system",
 };
 
 export const NOTIFICATIONS_SEEN_KEY = "tc.notifications.seenAt";
+export const NOTIFICATIONS_MUTED_KEY = "tc.notifications.mutedIds";
 
 export interface NotificationStorage {
   getItem(key: string): string | null;
@@ -72,12 +74,32 @@ export function unreadCount(items: readonly AdminNotification[], seenAtIso: stri
   }, 0);
 }
 
+export function readMutedIds(storage: NotificationStorage | null = defaultStorage): Set<string> {
+  try {
+    const raw = storage?.getItem(NOTIFICATIONS_MUTED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeMutedIds(ids: ReadonlySet<string>, storage: NotificationStorage | null = defaultStorage): void {
+  if (!storage) return;
+  try {
+    storage.setItem(NOTIFICATIONS_MUTED_KEY, JSON.stringify([...ids].slice(-100)));
+  } catch {
+    /* 隐私模式静默 */
+  }
+}
+
 function isAdminNotification(value: unknown): value is AdminNotification {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   return (
     typeof v.id === "string" &&
-    (v.kind === "rollup" || v.kind === "postback" || v.kind === "domain") &&
+    (v.kind === "rollup" || v.kind === "postback" || v.kind === "domain" || v.kind === "alarm") &&
     (v.severity === "error" || v.severity === "warning") &&
     typeof v.at === "string" &&
     Number.isFinite(Date.parse(v.at)) &&
