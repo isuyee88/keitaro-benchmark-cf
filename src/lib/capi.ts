@@ -18,13 +18,16 @@ import { executeSql, queryAll, queryOne } from "../infra/db";
 import { batchInsertAdminLogs } from "./admin-logs";
 
 export const CAPI_SETTINGS_KEY = "capi";
-export const CAPI_PLATFORMS = ["facebook", "tiktok"] as const;
+export const CAPI_PLATFORMS = ["facebook", "tiktok", "google"] as const;
 export type CapiPlatform = (typeof CAPI_PLATFORMS)[number];
 
 export const FB_DEFAULT_API_VERSION = "v23.0";
 export const FB_EVENTS_URL = (apiVersion: string, sourceId: string) =>
   `https://graph.facebook.com/${encodeURIComponent(apiVersion)}/${encodeURIComponent(sourceId)}/events`;
 export const TIKTOK_EVENTS_URL = "https://business-api.tiktok.com/open_api/v1.3/event/track/";
+/** #937 Google Analytics 4 / Enhanced Conversions Measurement Protocol endpoint (sourceId = G-XXXX measurement_id). */
+export const GOOGLE_EVENTS_URL = (measurementId: string) =>
+  `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(measurementId)}`;
 export const CAPI_DEFAULT_DISPATCH_LIMIT = 25;
 export const CAPI_DEFAULT_WINDOW_HOURS = 24;
 export const CAPI_TIMEOUT_MS = 10_000;
@@ -65,6 +68,7 @@ export const capiConfigSchema = z
     schemaVersion: z.literal(1).default(1),
     facebook: capiPlatformSchema,
     tiktok: capiPlatformSchema,
+    google: capiPlatformSchema.default({ enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" }),
   })
   .strict();
 
@@ -82,6 +86,7 @@ export const DEFAULT_CAPI_CONFIG: CapiConfig = {
   schemaVersion: 1,
   facebook: { ...DEFAULT_PLATFORM_CONFIG },
   tiktok: { ...DEFAULT_PLATFORM_CONFIG },
+  google: { ...DEFAULT_PLATFORM_CONFIG, eventName: "purchase" },
 };
 
 /** 合并：只接受白名单字段；未知键（如 token/secret）一律拒绝。 */
@@ -114,7 +119,13 @@ export async function saveCapiConfig(db: D1Database, config: CapiConfig): Promis
 
 /** 令牌只读自 env secret（绝不落库/回显）。 */
 export function capiTokenConfigured(env: Env | CapiSecretEnv, platform: CapiPlatform): boolean {
-  const value = (env as CapiSecretEnv)[platform === "facebook" ? "FB_CAPI_ACCESS_TOKEN" : "TIKTOK_EVENTS_ACCESS_TOKEN"];
+  const s = env as CapiSecretEnv;
+  const value =
+    platform === "facebook"
+      ? s.FB_CAPI_ACCESS_TOKEN
+      : platform === "tiktok"
+        ? s.TIKTOK_EVENTS_ACCESS_TOKEN
+        : s.GOOGLE_CAPI_API_SECRET;
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -122,6 +133,7 @@ export function capiTokenConfigured(env: Env | CapiSecretEnv, platform: CapiPlat
 export interface CapiSecretEnv {
   FB_CAPI_ACCESS_TOKEN?: string;
   TIKTOK_EVENTS_ACCESS_TOKEN?: string;
+  GOOGLE_CAPI_API_SECRET?: string;
   FB_CAPI_API_VERSION?: string;
 }
 
@@ -249,6 +261,40 @@ export function tiktokEventPayload(
   return { raw: { event_source: "web", data }, eventIds: events.map((e) => e.conversionId) };
 }
 
+/** #937 Google Enhanced Conversions / GA4 MP payload（带 transaction_id=event_id=conversionId 去重）。 */
+export function googleEventPayload(
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+): CapiEventPayload {
+  const firstClickId = events[0]?.clickId || "server";
+  const mapped = events.map((event) => {
+    const base = baseEvent(event, eventName);
+    const cleaned = sanitizeSubIds(event.subIds);
+    return {
+      name: base.event,
+      params: {
+        transaction_id: base.event_id,
+        event_id: base.event_id,
+        value: base.value,
+        currency,
+        click_id: event.clickId,
+        ...(event.campaignId ? { campaign_id: event.campaignId } : {}),
+        ...(event.offerId ? { offer_id: event.offerId } : {}),
+        ...(Object.keys(cleaned).length > 0 ? { sub_ids: cleaned } : {}),
+      },
+    };
+  });
+  return {
+    raw: {
+      client_id: firstClickId,
+      timestamp_micros: String(unixSeconds(events[0]?.createdAt ?? new Date().toISOString()) * 1_000_000),
+      events: mapped,
+    },
+    eventIds: events.map((e) => e.conversionId),
+  };
+}
+
 export function buildPlatformPayload(
   platform: CapiPlatform,
   events: CapiConversionEventInput[],
@@ -256,16 +302,19 @@ export function buildPlatformPayload(
   currency: string,
   testEventCode?: string,
 ): CapiEventPayload {
-  return platform === "facebook"
-    ? facebookEventPayload(events, eventName, currency, testEventCode)
-    : tiktokEventPayload(events, eventName, currency);
+  if (platform === "facebook") return facebookEventPayload(events, eventName, currency, testEventCode);
+  if (platform === "google") return googleEventPayload(events, eventName, currency);
+  return tiktokEventPayload(events, eventName, currency);
 }
 
 /** 出站请求的日志化 URL（不含令牌；端点固定）。 */
 export function providerEndpoint(platform: CapiPlatform, config: CapiConfig, env: CapiSecretEnv): string {
-  const facebook = platform === "facebook";
-  const apiVersion = (facebook ? env.FB_CAPI_API_VERSION : undefined)?.trim() || FB_DEFAULT_API_VERSION;
-  return facebook ? FB_EVENTS_URL(apiVersion, config.facebook.sourceId) : TIKTOK_EVENTS_URL;
+  if (platform === "facebook") {
+    const apiVersion = env.FB_CAPI_API_VERSION?.trim() || FB_DEFAULT_API_VERSION;
+    return FB_EVENTS_URL(apiVersion, config.facebook.sourceId);
+  }
+  if (platform === "google") return GOOGLE_EVENTS_URL(config.google.sourceId);
+  return TIKTOK_EVENTS_URL;
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +449,12 @@ export async function loadConversionsForDispatch(
   }));
 }
 
+function capiTokenOf(env: CapiSecretEnv, platform: CapiPlatform): string {
+  if (platform === "facebook") return env.FB_CAPI_ACCESS_TOKEN ?? "";
+  if (platform === "google") return env.GOOGLE_CAPI_API_SECRET ?? "";
+  return env.TIKTOK_EVENTS_ACCESS_TOKEN ?? "";
+}
+
 async function sendOnce(
   platform: CapiPlatform,
   url: string,
@@ -409,10 +464,12 @@ async function sendOnce(
 ): Promise<{ status: number | null; error?: string; latencyMs: number }> {
   const started = performance.now();
   const headers: Record<string, string> = { "content-type": "application/json" };
+  let targetUrl = url;
   if (platform === "facebook") headers.authorization = `Bearer ${token}`;
+  else if (platform === "google") targetUrl = `${url}&api_secret=${encodeURIComponent(token)}`;
   else headers["Access-Token"] = token;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchImpl(targetUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -511,9 +568,7 @@ export async function runCapiDispatch(
     currency,
     platform === "facebook" ? platformConfig.testEventCode : undefined,
   );
-  const token = capiSecretEnv(env)[
-    platform === "facebook" ? "FB_CAPI_ACCESS_TOKEN" : "TIKTOK_EVENTS_ACCESS_TOKEN"
-  ] as string;
+  const token = capiTokenOf(capiSecretEnv(env), platform);
   const url = providerEndpoint(platform, config, capiSecretEnv(env));
   const attempt = await sendCapiBatch(platform, url, token, payload.raw, payload.eventIds, options.fetchImpl ?? fetch);
   await store.log({
@@ -566,9 +621,7 @@ export async function sendTestEvent(
     },
   ];
   const payload = buildPlatformPayload(platform, events, platformConfig.eventName, currency);
-  const token = capiSecretEnv(env)[
-    platform === "facebook" ? "FB_CAPI_ACCESS_TOKEN" : "TIKTOK_EVENTS_ACCESS_TOKEN"
-  ] as string;
+  const token = capiTokenOf(capiSecretEnv(env), platform);
   const url = providerEndpoint(platform, config, capiSecretEnv(env));
   return sendCapiBatch(platform, url, token, payload.raw, payload.eventIds, fetchImpl);
 }

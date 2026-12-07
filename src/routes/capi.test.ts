@@ -65,7 +65,7 @@ describe("GET /api/admin/integrations/capi", () => {
     const body = (await res.json()) as any;
     expect(body.ok).toBe(true);
     expect(body.config.facebook.enabled).toBe(false);
-    expect(body.tokens).toEqual({ facebook: true, tiktok: true });
+    expect(body.tokens).toEqual({ facebook: true, tiktok: true, google: false });
     expect(JSON.stringify(body)).not.toContain("EAAF-");
     expect(JSON.stringify(body)).not.toContain("tk-route-test");
   });
