@@ -39,6 +39,7 @@ async function hit(options: {
   settings?: string;
   ipDb?: { get: ReturnType<typeof vi.fn> } | null;
   cf?: Record<string, unknown>;
+  executionCtx?: ExecutionContext;
 }) {
   const DB = await createTestD1();
   await DB.batch([
@@ -112,7 +113,7 @@ async function hit(options: {
     cf: options.cf ?? { country: "US", asn: 123, asOrganization: "Test ISP" },
   });
   try {
-    const response = await app.request(request, undefined, env);
+    const response = await app.request(request, undefined, env, options.executionCtx);
     return { response, write, host: new URL(response.headers.get("location") ?? "https://none.example").hostname };
   } finally {
     (DB as Awaited<ReturnType<typeof createTestD1>>).close();
@@ -236,5 +237,46 @@ describe("IP reputation at the real click boundary", () => {
     expect((await hit({ ip: "45.142.26.2", filters })).host).toBe("matched.example");
     expect((await hit({ ip: "3.5.140.1", filters })).response.status).toBe(404);
     expect((await hit({ ip: "203.0.113.77", filters })).response.status).toBe(404);
+  });
+
+  it("returns 302 immediately on slow IP_DB_CACHE without ip_class rules, then enriches AE asynchronously via waitUntil (never blank)", async () => {
+    const baseKv = indexKv();
+    const baseGet = baseKv.get as unknown as (key: string) => Promise<string | null>;
+    let releaseKv!: () => void;
+    const kvGate = new Promise<void>((resolve) => {
+      releaseKv = resolve;
+    });
+    const slowKv = {
+      get: vi.fn(async (key: string) => {
+        await kvGate;
+        return baseGet(key);
+      }),
+    };
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (p: Promise<unknown>) => deferred.push(p),
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+
+    // 即使 IP_DB_CACHE 尚未返回（kvGate 未放行），302 依然立刻返回、绝不死等！
+    const result = await hit({
+      ip: "45.142.26.2",
+      ipDb: slowKv,
+      settings: settings({ observeOnly: true }),
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(result.host).toBe("matched.example");
+    // 此时尚未写空白 AE 行（等 waitUntil 异步富化完成）
+    expect(result.write).not.toHaveBeenCalled();
+
+    // 放行 KV 后，waitUntil 完成 IP 分类并写入完整 AE 行，绝不留空！
+    releaseKv();
+    await Promise.all(deferred);
+    expect(result.write).toHaveBeenCalledTimes(1);
+    const point = result.write.mock.calls[0][0];
+    expect(point.doubles[8]).toBe(80);
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true, ip_score: 80, ip_reason: ["vpn:mullvad"] });
   });
 });
