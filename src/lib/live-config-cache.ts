@@ -542,6 +542,19 @@ export function readOfferEpoch(env: Env, offerId: string): Promise<string | null
   return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId);
 }
 
+/** #932：容量触顶/恢复跃迁时由 writeCapacityCache 直接写入指定 epoch token（先写新键再切换 epoch，避免回源 D1 惊群）。 */
+export async function commitOfferEpoch(env: Env, offerId: string, token: string): Promise<boolean> {
+  const cache = kv(env);
+  if (!cache || typeof cache.put !== "function" || !offerId || !token) return false;
+  try {
+    await cache.put(offerEpochKey(offerId), token);
+    offerEpochMemo.set(offerId, { token, at: Date.now() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function bumpEntityEpoch(
   env: Env,
   memoMap: Map<string, { token: string | null; at: number }>,

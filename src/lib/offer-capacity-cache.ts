@@ -34,7 +34,7 @@
 // - 缓存解析失败/形状不符 → 删条目并回源。
 // - 关闭开关 CLICK_CAP_CACHE=off → 完全退回逐击 D1（保留一键回滚）。
 import type { D1Database } from "@cloudflare/workers-types";
-import { resolveCapacityOffer, type OfferCapacity } from "./offer-capacity";
+import { offerCapacityDay, resolveCapacityOffer, type OfferCapacity } from "./offer-capacity";
 import {
   readLiveConfigVersion,
   readOfferEpoch,
@@ -88,6 +88,16 @@ const memo = new Map<string, Entry>();
 /** 测试/运维：清空进程内 memo（不影响缓存语义）。 */
 export function resetCapacityMemo(): void {
   memo.clear();
+}
+
+/** #932：写回路径直接把新 epoch 的完整 CapacityOffer 写入本 isolate memo（避免同 isolate 再读 KV/Cache）。 */
+export function primeCapacityMemo(version: string, offerEpoch: string | null, offerId: string, entry: Entry): void {
+  const memoKey = offerEpoch ? `${version}:${offerEpoch}:${offerId}` : `${version}:${offerId}`;
+  memo.set(memoKey, entry);
+  if (memo.size > MEMO_MAX_ENTRIES) {
+    const oldest = memo.keys().next().value;
+    if (oldest !== undefined) memo.delete(oldest);
+  }
 }
 
 const kvCache = (env: Env): CacheLike | null => (env.DOMAIN_CONFIG_CACHE as unknown as CacheLike | undefined) ?? null;
@@ -169,8 +179,22 @@ function parse(raw: string | null | undefined): { hit: true; entry: Entry } | { 
   }
 }
 
-/** 跨层统一的新鲜度：从「回源时刻」起算，而不是从「本次读到」起算。 */
-const fresh = (entry: Entry, now: number, ttlMs: number): boolean => now - entry.at >= 0 && now - entry.at <= ttlMs;
+/** 跨层统一的新鲜度：从「回源时刻」起算，而不是从「本次读到」起算。
+ *  #932 跨日重置守卫：若条目带 daily cap（含 exhausted=true 的旧日快照），一旦进入该 Offer 时区的
+ *  新民事日（localDate 变化），即使仍在 TTL 内也视为 stale，立即回源重建（消除跨日「该放没放」陈旧）。 */
+function isSameCapacityDay(entry: Entry, businessNowMs: number): boolean {
+  const cap = entry.value?.capacity;
+  if (!cap || !cap.enabled || cap.day.limit === null) return true;
+  if (!cap.timezone || !cap.day?.localDate) return true;
+  try {
+    return offerCapacityDay(cap.timezone, businessNowMs).localDate === cap.day.localDate;
+  } catch {
+    return true;
+  }
+}
+
+const fresh = (entry: Entry, wallNow: number, ttlMs: number, businessNowMs: number): boolean =>
+  wallNow - entry.at >= 0 && wallNow - entry.at <= ttlMs && isSameCapacityDay(entry, businessNowMs);
 
 /**
  * 回源 D1。**必须保持调用方原本的参数个数**：调用方没给 nowMs 时不传第三参，
@@ -305,8 +329,9 @@ export async function resolveCapacityOfferCached(
 
   const keys = scopedCapacityKeys(version, offerEpoch, offerId, cacheBase);
   const ttlMs = capacityCacheTtlMs(env);
+  const businessNow = nowMs ?? Date.now();
   const hitMemo = memo.get(keys.memoKey);
-  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs)) {
+  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow)) {
     onSource?.("memo");
     recordCap(env, "hit", "memo");
     return hitMemo.value;
@@ -320,7 +345,7 @@ export async function resolveCapacityOfferCached(
   } catch {
     fromApi = undefined; // Cache API 读故障→跳过该层，继续 KV/D1 回源，不抛。
   }
-  if (fromApi && fresh(fromApi, Date.now(), ttlMs)) {
+  if (fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow)) {
     memo.set(keys.memoKey, fromApi);
     onSource?.("cache");
     recordCap(env, "hit", "cache");
@@ -331,7 +356,7 @@ export async function resolveCapacityOfferCached(
   if (kv && typeof kv.get === "function") {
     try {
       const parsed = parse(await kv.get(keys.kvKey));
-      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs)) {
+      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow)) {
         memo.set(keys.memoKey, parsed.entry);
         onSource?.("kv");
         recordCap(env, "hit", "kv");
