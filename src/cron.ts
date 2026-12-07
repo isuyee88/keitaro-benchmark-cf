@@ -15,6 +15,7 @@ import { drainConversionContexts } from "./lib/conversion-context";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
+import { runDueConnectorSyncs } from "./lib/connector-scheduler";
 import { createAlarmRuntime } from "./lib/alarm-runtime";
 import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
@@ -229,6 +230,29 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           error: e instanceof Error ? e.message : String(e),
         }),
       );
+    }
+
+    // 流量源成本 & 联盟 Offer 定时自动同步：前置 1 行索引探活，未开启定时同步时 0 KV / 0 外部调用。
+    if (
+      await queueHasLiveWork(
+        env.DB,
+        "SELECT 1 FROM sync_jobs WHERE enabled = 1 AND kind IN ('source_cost', 'network_offers') LIMIT 1",
+      )
+    ) {
+      try {
+        const synced = await runWithTimeout(runDueConnectorSyncs(env, nowMs), CRON_TASK_TIMEOUT_MS, "connector-sync");
+        if (synced.attempted > 0) {
+          console.log(JSON.stringify({ event: "connector-sync", cron: controller.cron, ...synced }));
+        }
+      } catch (e) {
+        console.warn(
+          JSON.stringify({
+            event: "connector-sync",
+            cron: controller.cron,
+            error: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      }
     }
   }
 

@@ -18,6 +18,7 @@ import {
   saveConnectorCredential,
   type StoredCredentialPayload,
 } from "../../../lib/credential-vault";
+import { upsertSyncJob } from "../../../lib/sync-jobs";
 import {
   isTrafficSourceConnectorKind,
   readSourceConnectorConfig,
@@ -226,6 +227,61 @@ function extractInlineCredentials(body: Record<string, unknown>): StoredCredenti
   return { ...(apiToken ? { apiToken } : {}), ...(username ? { username } : {}), ...(password ? { password } : {}) };
 }
 
+export interface SourceCostSyncOutcome {
+  ok: true;
+  dryRun: boolean;
+  range: CostSyncRange;
+  summary: ReturnType<typeof summarizeCosts>;
+  rows?: SourceCostRecord[];
+  ledger?: Awaited<ReturnType<typeof persistSyncedCosts>>;
+}
+
+export async function runSourceCostSync(
+  env: Env,
+  sourceId: string,
+  opts: { from?: unknown; to?: unknown; apply?: boolean } = {},
+): Promise<SourceCostSyncOutcome | { ok: false; status: 400 | 502; error: string }> {
+  const cfg = await readSourceConnectorConfig(env.DOMAIN_CONFIG_CACHE, sourceId);
+  if (!cfg) return { ok: false, status: 400, error: "cost connector not configured" };
+  const range = parseDateRange(opts.from, opts.to);
+  const connector = resolveTrafficSourceConnector(cfg.kind);
+  const stored = env.DB ? await readConnectorCredentialSecret(env.DB, env, "source", sourceId) : null;
+  let rows: SourceCostRecord[];
+  try {
+    rows = await connector.fetchCosts(cfg, makeFetchContext(env, stored), range);
+  } catch (e) {
+    const error = e instanceof Error ? e.message : "cost sync failed";
+    await writeSourceConnectorConfig(env.DOMAIN_CONFIG_CACHE, sourceId, {
+      ...cfg,
+      lastSyncedAt: new Date().toISOString(),
+      lastSyncStatus: "error",
+      lastSyncSummary: error.slice(0, 120),
+    }).catch(() => {});
+    return { ok: false, status: 502, error };
+  }
+  const summary = summarizeCosts(rows);
+  const shouldApply = opts.apply === true && cfg.updatePolicy !== "preview_only";
+  if (!shouldApply || rows.length === 0) {
+    if (opts.apply === true && rows.length === 0) {
+      await writeSourceConnectorConfig(env.DOMAIN_CONFIG_CACHE, sourceId, {
+        ...cfg,
+        lastSyncedAt: new Date().toISOString(),
+        lastSyncStatus: "ok",
+        lastSyncSummary: "0 rows · $0",
+      }).catch(() => {});
+    }
+    return { ok: true, dryRun: true, range, summary, rows: rows.slice(0, 100) };
+  }
+  const persisted = await persistSyncedCosts(env, sourceId, cfg, range, rows);
+  await writeSourceConnectorConfig(env.DOMAIN_CONFIG_CACHE, sourceId, {
+    ...cfg,
+    lastSyncedAt: new Date().toISOString(),
+    lastSyncStatus: "ok",
+    lastSyncSummary: `${summary.rows} rows · $${summary.totalSpend}`,
+  });
+  return { ok: true, dryRun: false, range, summary, ledger: persisted };
+}
+
 export function registerSourceConnectorRoutes(r: Hono<{ Bindings: Env }>): void {
   r.get("/:id/cost-connector", async (c) => {
     const id = c.req.param("id");
@@ -257,6 +313,13 @@ export function registerSourceConnectorRoutes(r: Hono<{ Bindings: Env }>): void 
           credMeta = await saveConnectorCredential(c.env.DB, c.env, "source", id, parsed.cfg.kind, inline);
         }
       }
+      await upsertSyncJob(c.env.DB, {
+        id: `source_cost:${id}`,
+        kind: "source_cost",
+        targetId: id,
+        schedule: `${parsed.cfg.syncIntervalMinutes ?? 60}m`,
+        enabled: parsed.cfg.syncMode === "scheduled",
+      }).catch(() => {});
     }
     await writeSourceConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, id, parsed.cfg);
     return c.json({ ok: true, connector: parsed.cfg, credential: credMeta });
@@ -282,30 +345,13 @@ export function registerSourceConnectorRoutes(r: Hono<{ Bindings: Env }>): void 
 
   r.post("/:id/sync-costs", async (c) => {
     const sourceId = c.req.param("id");
-    const cfg = await readSourceConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, sourceId);
-    if (!cfg) return c.json({ ok: false, status: 400, error: "cost connector not configured" }, 400);
     const body = await readJson(c);
-    const range = parseDateRange(body.from, body.to);
-    const connector = resolveTrafficSourceConnector(cfg.kind);
-    const stored = c.env.DB ? await readConnectorCredentialSecret(c.env.DB, c.env, "source", sourceId) : null;
-    let rows: SourceCostRecord[];
-    try {
-      rows = await connector.fetchCosts(cfg, makeFetchContext(c.env, stored), range);
-    } catch (e) {
-      return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "cost sync failed" }, 502);
-    }
-    const summary = summarizeCosts(rows);
-    const shouldApply = body.apply === true && cfg.updatePolicy !== "preview_only";
-    if (!shouldApply || rows.length === 0) {
-      return c.json({ ok: true, dryRun: true, range, summary, rows: rows.slice(0, 100) });
-    }
-    const persisted = await persistSyncedCosts(c.env, sourceId, cfg, range, rows);
-    await writeSourceConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, sourceId, {
-      ...cfg,
-      lastSyncedAt: new Date().toISOString(),
-      lastSyncStatus: "ok",
-      lastSyncSummary: `${summary.rows} rows · $${summary.totalSpend}`,
+    const outcome = await runSourceCostSync(c.env, sourceId, {
+      from: body.from,
+      to: body.to,
+      apply: body.apply === true,
     });
-    return c.json({ ok: true, dryRun: false, range, summary, ledger: persisted });
+    if (!outcome.ok) return c.json(outcome, outcome.status);
+    return c.json(outcome);
   });
 }
