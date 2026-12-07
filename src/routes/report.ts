@@ -12,6 +12,7 @@ import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { CACHE_TTL } from "../lib/cache";
+import { rangeHistoricalCacheTtlSeconds, rangeLiveCacheTtlSeconds, reportCacheTtlSeconds } from "../lib/env-tuning";
 import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
 import {
@@ -166,11 +167,12 @@ function aeCoverage(sinceIso: string, nowMs = Date.now()) {
  * - 含转化指标（metrics）可能存在晚到 S2S postback，给 300s 缓冲；
  * - 当前未封口小时保持 CACHE_TTL.reportKv。
  */
-function reportTtlForWindow(untilIso?: string, metrics = false): number {
-  if (!untilIso) return CACHE_TTL.reportKv;
+function reportTtlForWindow(untilIso?: string, metrics = false, env?: Env): number {
+  const base = reportCacheTtlSeconds(env);
+  if (!untilIso) return base;
   const untilMs = Date.parse(untilIso);
-  if (!Number.isFinite(untilMs) || untilMs > Date.now() - 70 * 60_000) return CACHE_TTL.reportKv;
-  return metrics ? 300 : 3600;
+  if (!Number.isFinite(untilMs) || untilMs > Date.now() - 70 * 60_000) return base;
+  return metrics ? rangeLiveCacheTtlSeconds(env) : rangeHistoricalCacheTtlSeconds(env);
 }
 
 async function cachedRows<T>(
@@ -624,7 +626,7 @@ report.get("/group", async (c) => {
       page: GroupedRow[];
       hasMore: boolean;
       currencies: string[];
-    }>(reportCache(c), key, reportTtlForWindow(until, metrics), async () => {
+    }>(reportCache(c), key, reportTtlForWindow(until, metrics, c.env), async () => {
       const convTypes =
         metrics && c.env.DB && c.env.DOMAIN_CONFIG_CACHE
           ? (await loadRuntimeSettings(c.env)).conversionTypes
@@ -796,7 +798,7 @@ report.get("/range", async (c) => {
   }
 
   const historical = Date.parse(until) <= todayStartUtc;
-  const ttl = historical ? CACHE_TTL.rangeHistoricalKv : CACHE_TTL.rangeKv;
+  const ttl = historical ? rangeHistoricalCacheTtlSeconds(c.env) : rangeLiveCacheTtlSeconds(c.env);
   const cacheKey = await reportCacheKey("historical-range", c.env.ENVIRONMENT, [
     dim,
     since,

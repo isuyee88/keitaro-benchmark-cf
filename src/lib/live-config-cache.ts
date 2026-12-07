@@ -28,6 +28,7 @@
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
 import { readKvText } from "../infra/cache";
+import { configSelectorMemoMs } from "./env-tuning";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
@@ -98,13 +99,7 @@ const MEMO_MAX_ENTRIES = 200;
 // —— 失效选择器（version / epoch）的重读间隔（一致性守卫，非内容缓存 TTL）——
 // 内容 memo 采用 epoch/version 分片键后，一次编辑会立即改变令牌 → 键变化 → memo miss → 重读，
 // 因此内容 memo 可以安全地使用长 TTL（=CLICK_CONFIG_CACHE_TTL）。
-// 为满足「DB 更新后 ≤10 秒刷新到边缘缓存」同时将 KV 重读频率降低 3.3×，选择器默认重读间隔为 5s（支持 CONFIG_SELECTOR_MEMO_MS 覆盖）。
-const VERSION_MEMO_TTL_MS = 5_000;
-const EPOCH_MEMO_TTL_MS = 5_000;
-function selectorMemoMs(env: Env): number {
-  const raw = Number((env as unknown as Record<string, unknown>).CONFIG_SELECTOR_MEMO_MS);
-  return Number.isFinite(raw) && raw >= 500 && raw <= 60_000 ? Math.round(raw) : VERSION_MEMO_TTL_MS;
-}
+// 失效选择器（version / epoch）默认重读间隔为 5s，可通过 Worker 环境变量 CONFIG_SELECTOR_MEMO_MS 覆盖。
 
 /**
  * 单 isolate 内容 memo：键已含 version+epoch，命中即零 KV/D1 往返。
@@ -227,7 +222,7 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
  */
 export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promise<string | null> {
   const now = Date.now();
-  const selectorMs = selectorMemoMs(env);
+  const selectorMs = configSelectorMemoMs(env);
   if (versionMemo && now - versionMemo.at <= selectorMs) return versionMemo.value;
   const refresh = async (): Promise<string | null> => {
     const cache = kv(env);
@@ -336,7 +331,7 @@ export async function readCampaignEpoch(
   defer?: DeferTask,
 ): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
   const now = Date.now();
-  const selectorMs = selectorMemoMs(env);
+  const selectorMs = configSelectorMemoMs(env);
   const cached = epochMemo.get(campaignId);
   if (cached && now - cached.at <= selectorMs) {
     return { status: "known", token: cached.token };
@@ -461,7 +456,7 @@ export async function readLiveClickConfigCached(
   // #perf：若全局 version memo 仍有效，先查进程内 config memo（0 KV 往返）；
   // 若 version memo 也未命中（冷 isolate），并发读取 version 与 campaign epoch，省去一次串行 KV 往返（~40-50ms）。
   const revisionAtRead = epochRevision;
-  const selectorMs = selectorMemoMs(env);
+  const selectorMs = configSelectorMemoMs(env);
   const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= selectorMs;
   let version: string | null;
   let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
@@ -552,7 +547,7 @@ async function readEntityEpoch(
 ): Promise<string | null> {
   const now = Date.now();
   const cached = memoMap.get(id);
-  if (cached && now - cached.at <= EPOCH_MEMO_TTL_MS) return cached.token;
+  if (cached && now - cached.at <= configSelectorMemoMs(env)) return cached.token;
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") {
     memoMap.set(id, { token: null, at: now });

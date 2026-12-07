@@ -20,6 +20,7 @@ import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
+import { cronTaskTimeoutMs, rollupLookbackHours } from "./lib/env-tuning";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -278,7 +279,11 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
   }
   try {
-    const ledger = await runWithTimeout(runFlowClickLedger(env, { nowMs }), CRON_TASK_TIMEOUT_MS, "flow-click-ledger");
+    const ledger = await runWithTimeout(
+      runFlowClickLedger(env, { nowMs }),
+      cronTaskTimeoutMs(env),
+      "flow-click-ledger",
+    );
     console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
   } catch (e) {
     console.error(
@@ -298,8 +303,8 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       sinceISO,
     );
     const failedHours = hasFailedHours ? await failedRollupHours(env.DB, { limit: 6, sinceISO }).catch(() => []) : [];
-    const hours = mergeRollupHours(recentCompleteHours(nowMs, ROLLUP_LOOKBACK_HOURS), failedHours);
-    const results = await runWithTimeout(runRollup(env, hours), CRON_TASK_TIMEOUT_MS, "rollup");
+    const hours = mergeRollupHours(recentCompleteHours(nowMs, rollupLookbackHours(env)), failedHours);
+    const results = await runWithTimeout(runRollup(env, hours), cronTaskTimeoutMs(env), "rollup");
     const failed = results.filter((r) => !r.ok);
     // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
     console.log(
@@ -326,7 +331,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   // #50 Domains 健康探测：同一落点串行执行（免费档 cron 唯一落点原则，不加第二条 crons）。
   // 探测失败不抛——域名不可达是待运营处置的数据，不是流水线故障；结果结构化落日志。
   try {
-    const checks = await runWithTimeout(runDomainChecks(env), CRON_TASK_TIMEOUT_MS, "domain-check");
+    const checks = await runWithTimeout(runDomainChecks(env), cronTaskTimeoutMs(env), "domain-check");
     console.log(
       JSON.stringify({
         event: "domain-check",

@@ -140,6 +140,20 @@
       "simple": { "limit": 10, "period": 60 },
     },
   ],
+  // 可调运行时性能与缓存参数（默认值）：你也可以随时在 Cloudflare Workers 控制台「设置 → 变量和机密」中覆盖。
+  "vars": {
+    "CLICK_CONFIG_CACHE_TTL": "300",
+    "CONFIG_SELECTOR_MEMO_MS": "5000",
+    "REPORT_CACHE_TTL": "120",
+    "STATS_CACHE_TTL": "60",
+    "RANGE_LIVE_CACHE_TTL": "300",
+    "RANGE_HISTORICAL_CACHE_TTL": "3600",
+    "REPORT_CACHE_BUCKET_SEC": "60",
+    "NOTIFICATIONS_CACHE_TTL": "30",
+    "ROLLUP_FRESHNESS_SLO_HOURS": "3",
+    "ROLLUP_LOOKBACK_HOURS": "3",
+    "CRON_TASK_TIMEOUT_MS": "20000",
+  },
   // 顶层不设 ENVIRONMENT（#100）：不带 --var 的裸部署（如僵尸 Workers Builds 自动构建）上线时
   // health 兜底报 unknown（src/routes/health.ts `ENVIRONMENT || "unknown"`），不再伪装 prod；
   // GHA 部署链 --var ENVIRONMENT:prod、previews 块 ENVIRONMENT=preview 各自显式覆盖不受影响。

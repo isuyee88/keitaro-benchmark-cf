@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
+import { statsCacheTtlSeconds } from "../lib/env-tuning";
 import {
   CACHE_TTL,
   edgeCache,
@@ -57,7 +58,7 @@ async function readClicksRolled(env: Env): Promise<Record<string, number | strin
        FROM click_stats_hourly`,
   );
   if (row) {
-    await writeKvJson(env.DOMAIN_CONFIG_CACHE, CLICKS_ROLLED_CACHE_KEY, row, CACHE_TTL.statsKv);
+    await writeKvJson(env.DOMAIN_CONFIG_CACHE, CLICKS_ROLLED_CACHE_KEY, row, statsCacheTtlSeconds(env));
   }
   return row;
 }
