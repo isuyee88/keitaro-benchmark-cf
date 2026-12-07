@@ -105,10 +105,19 @@ describe("evaluateBotEvidence: 可解释 bot_reason[]", () => {
     expect(ev({}).reasons).not.toContain("tls_version:lt12");
   });
 
-  it("rtt_anomaly：clientTcpRtt < 2ms → rtt_anomaly:lt2ms", () => {
+  it("rtt_anomaly：仅对有效物理延迟 (0 < rtt < 2ms) 触发，HTTP/3 优先看 clientQuicRtt 且忽略 0 占位值", () => {
     expect(ev({ clientTcpRtt: 1 }).reasons).toContain("rtt_anomaly:lt2ms");
     expect(ev({ clientTcpRtt: 2 }).reasons).not.toContain("rtt_anomaly:lt2ms");
+    expect(ev({ clientTcpRtt: 0 }).reasons).not.toContain("rtt_anomaly:lt2ms");
     expect(ev({}).reasons).not.toContain("rtt_anomaly:lt2ms");
+    // 生产真实手机用户：HTTP/3 + clientTcpRtt=0 + clientQuicRtt=87ms -> score=0，不得误报 10 分
+    const mobileHttp3 = ev({ httpProtocol: "HTTP/3", clientTcpRtt: 0, clientQuicRtt: 87 });
+    expect(mobileHttp3.reasons).not.toContain("rtt_anomaly:lt2ms");
+    expect(mobileHttp3.score).toBe(0);
+    // HTTP/3 下真实测得 1ms QUIC RTT 仍按弱信号计 10 分
+    const quicColocated = ev({ httpProtocol: "HTTP/3", clientTcpRtt: 0, clientQuicRtt: 1 });
+    expect(quicColocated.reasons).toContain("rtt_anomaly:lt2ms");
+    expect(quicColocated.score).toBe(10);
   });
 
   it("headless_hints：缺 Accept-Language 且无压缩编码 → heuristic:headless_ua", () => {

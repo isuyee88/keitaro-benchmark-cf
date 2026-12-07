@@ -79,6 +79,7 @@ export interface BotEvidenceSource {
   clientTrustScore?: number; // clientTrustScore（Enterprise/Bot Mgmt 缓存期可空）
   tlsVersion?: string;
   clientTcpRtt?: number;
+  clientQuicRtt?: number;
   httpProtocol?: string;
   clientAcceptEncoding?: string;
   acceptLanguageHeader?: string;
@@ -182,6 +183,26 @@ function sortReasons(reasons: readonly string[]): string[] {
   });
 }
 
+/**
+ * 有效网络 RTT（ms）：
+ * - HTTP/3 走 UDP/QUIC，Cloudflare 把 clientTcpRtt 填为 0（不适用/未测量），真实延迟在 clientQuicRtt；
+ * - 任何协议下 0 均代表「未测量/无 TCP 握手」，绝不等于 0ms 真实延迟，只有 >0 才视为有效物理观测。
+ */
+function effectiveClientRtt(source: BotEvidenceSource): number | null {
+  const isQuic = typeof source.httpProtocol === "string" && source.httpProtocol.toUpperCase().startsWith("HTTP/3");
+  const primary = isQuic ? source.clientQuicRtt : source.clientTcpRtt;
+  if (typeof primary === "number" && Number.isFinite(primary) && primary > 0) return primary;
+  if (
+    !isQuic &&
+    typeof source.clientQuicRtt === "number" &&
+    Number.isFinite(source.clientQuicRtt) &&
+    source.clientQuicRtt > 0
+  ) {
+    return source.clientQuicRtt;
+  }
+  return null;
+}
+
 function inIndexedHostingAsns(asn: number, indexed?: readonly number[] | ReadonlySet<number>): boolean {
   if (!indexed) return false;
   return indexed instanceof Set ? indexed.has(asn) : (indexed as readonly number[]).includes(asn);
@@ -208,7 +229,8 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     if (source.clientTrustScore !== undefined && source.clientTrustScore < 30) byName.add("client_trust_score:lt30");
     if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
     if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
-    if (source.clientTcpRtt !== undefined && source.clientTcpRtt < 2) byName.add("rtt_anomaly:lt2ms");
+    const rtt = effectiveClientRtt(source);
+    if (rtt !== null && rtt < 2) byName.add("rtt_anomaly:lt2ms");
     if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
       byName.add("heuristic:headless_ua");
 

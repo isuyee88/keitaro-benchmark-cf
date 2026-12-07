@@ -777,6 +777,7 @@ export async function executeClick(
       clientTrustScore: requestContext.clientTrustScore as number | undefined,
       tlsVersion: requestContext.tlsVersion as string | undefined,
       clientTcpRtt: requestContext.clientTcpRtt as number | undefined,
+      clientQuicRtt: requestContext.clientQuicRtt as number | undefined,
       httpProtocol: requestContext.httpProtocol as string | undefined,
       clientAcceptEncoding: requestContext.clientAcceptEncoding as string | undefined,
       acceptLanguageHeader: requestContext.acceptLanguage as string | undefined,
