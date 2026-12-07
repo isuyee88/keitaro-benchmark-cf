@@ -283,14 +283,49 @@ export function createLocalDeployIo({
     assert(response.status === 200, "Landing protocol edge health unavailable");
     return response.json();
   };
+  const VERIFY_DEADLINE_MS = 90_000;
+  const VERIFY_RETRY_MS = 10_000;
   const verifyRemoteProtocol = async (remote, protocol, legacy = false) => {
-    const health = await readHealth();
+    // #1098：上传后首次读 /api/health 可能撞上 Cloudflare 全局滚动尚未把流量切到新版本，
+    // 单次读取会被误判为“版本不匹配”而回滚。改为有界轮询等待线上版本/健康/协议与本次上传一致，
+    // 保留原有回滚语义；超时后失败时错误信息含逐字段比对明细。
+    const deadline = Date.now() + VERIFY_DEADLINE_MS;
+    let lastError = null;
+    let health = null;
+    for (;;) {
+      try {
+        health = await readHealth();
+      } catch (error) {
+        lastError = error;
+        health = null;
+      }
+      if (health) {
+        const versionMatch =
+          health.cloudflareVersion?.id === remote.versionId &&
+          (health.cloudflareVersion?.tag ?? null) === remote.versionTag;
+        const protocolMatch = legacy
+          ? health.landingDeliveryProtocol === undefined
+          : JSON.stringify(health.landingDeliveryProtocol) === JSON.stringify(protocol);
+        const healthy = healthyRelease(health);
+        if (healthy && versionMatch && protocolMatch) break;
+        lastError = new Error(
+          `health mismatch: versionId=${String(health.cloudflareVersion?.id)} (want ${remote.versionId}) ` +
+            `tag=${String(health.cloudflareVersion?.tag ?? null)} (want ${String(remote.versionTag)}) ` +
+            `landingDeliveryProtocol=${JSON.stringify(health.landingDeliveryProtocol)} (want ${JSON.stringify(protocol)}) ` +
+            `healthy=${healthy}`,
+        );
+      }
+      if (Date.now() >= deadline) break;
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, VERIFY_RETRY_MS));
+    }
+    if (!health)
+      throw new Error(
+        `Landing delivery protocol, health or version does not match the source plan after ${Math.round((Date.now() - (deadline - VERIFY_DEADLINE_MS)) / 1000)}s: ` +
+          (lastError?.message ?? "edge health unavailable"),
+      );
     if (legacy) {
       assert(
-        healthyRelease(health) &&
-          health.cloudflareVersion?.id === remote.versionId &&
-          (health.cloudflareVersion?.tag ?? null) === remote.versionTag &&
-          health.landingDeliveryProtocol === undefined,
+        healthyRelease(health) && health.landingDeliveryProtocol === undefined,
         "Known legacy Landing reader health or actual version is unproven",
       );
     } else verifyDeliveryProtocolHealth(health, remote.versionId, remote.versionTag, protocol);
