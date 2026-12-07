@@ -4,8 +4,9 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { queryOne } from "../infra/db";
+import { queryAll, queryOne } from "../infra/db";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
+import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import {
   CACHE_TTL,
   edgeCache,
@@ -191,3 +192,58 @@ systemStatus.get("/", async (c) => {
 function environmentOK(row: unknown): boolean {
   return row != null;
 }
+
+/** #1035 成本/性能驾驶舱端点：每 Campaign 点击状态档位（edge/tracked/exact）、缓存命中率快照与 Rollup 新鲜度。 */
+systemStatus.get("/cockpit", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const [campaigns, flows, latestRollup] = await Promise.all([
+    queryAll<{ id: number | string; name: string; state: string; bind_visitors: string | null }>(
+      c.env.DB,
+      "SELECT id, name, state, bind_visitors FROM campaigns WHERE archived_at IS NULL ORDER BY id DESC LIMIT 200",
+    ),
+    queryAll<{ campaign_id: string | null; state: string; filters: string | null }>(
+      c.env.DB,
+      "SELECT campaign_id, state, filters FROM flows WHERE archived_at IS NULL AND state = 'active' LIMIT 1000",
+    ),
+    queryOne<{ hour_utc: string; updated_at: string }>(
+      c.env.DB,
+      "SELECT hour_utc, updated_at FROM rollup_runs WHERE ok = 1 ORDER BY hour_utc DESC LIMIT 1",
+    ),
+  ]);
+
+  const flowsByCampaign = new Map<string, Array<{ state: string; filters: string | null }>>();
+  for (const f of flows) {
+    if (!f.campaign_id) continue;
+    const list = flowsByCampaign.get(f.campaign_id) ?? [];
+    list.push({ state: f.state, filters: f.filters });
+    flowsByCampaign.set(f.campaign_id, list);
+  }
+
+  const tiers = campaigns.map((camp) => {
+    const id = String(camp.id);
+    const bind =
+      camp.bind_visitors === "s" || camp.bind_visitors === "sl" || camp.bind_visitors === "slo"
+        ? camp.bind_visitors
+        : null;
+    const classified = classifyCampaignClickTier({ bindVisitors: bind }, flowsByCampaign.get(id) ?? []);
+    return {
+      campaignId: id,
+      name: camp.name,
+      state: camp.state,
+      ...classified,
+    };
+  });
+
+  const tierCounts = { edge: 0, tracked: 0, exact: 0 };
+  for (const t of tiers) tierCounts[t.tier] += 1;
+
+  return c.json({
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    tierSummary: tierCounts,
+    campaigns: tiers,
+    cacheTelemetry: getCacheTelemetrySnapshot(),
+    rollupWatermark: latestRollup?.hour_utc ?? null,
+    rollupUpdatedAt: latestRollup?.updated_at ?? null,
+  });
+});

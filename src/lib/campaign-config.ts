@@ -68,9 +68,11 @@ export function buildCampaignConfig(row: Record<string, unknown>): CampaignConfi
     blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
     // #103：zod 层已校验枚举（entities.ts flow_rotation），此处只做防御性收敛。
     flowRotation: row.flow_rotation === "sequential" || row.flow_rotation === "random" ? row.flow_rotation : "weighted",
-    // #135：0029/0016 列防御性读取（同 flowRotation 判据；zod 已校验，双保险）。
+    // #135/#936：0029/0016 列防御性读取（同 flowRotation 判据；zod 已校验，双保险）。
     costModel:
-      row.cost_model === "cpm" || row.cost_model === "cpa" || row.cost_model === "fixed" ? row.cost_model : "cpc",
+      row.cost_model === "cpm" || row.cost_model === "cpv" || row.cost_model === "cpa" || row.cost_model === "fixed"
+        ? row.cost_model
+        : "cpc",
     cost: Number.isFinite(Number(row.cost)) && Number(row.cost) >= 0 ? Number(row.cost) : 0,
     costAuto: row.cost_auto === 1 || row.cost_auto === true,
     // cookies_ttl 秒（1–31536000，对齐 entities.ts min/max）；界外/缺省 → null（跟踪默认）。
