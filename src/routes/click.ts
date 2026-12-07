@@ -1044,6 +1044,12 @@ export async function executeClick(
   // Publish computed Bot evidence before filters read the request projection.
   if (shadowEvidence.reasons.length) requestContext.bot_reason = shadowEvidence.reasons;
   requestContext.bot_score = shadowEvidence.score;
+  // #A/B：把服务版本（version_metadata tag）投影进 requestContext，A/B 期间日志/AE 可见每击版本。
+  const _cfVm = env.CF_VERSION_METADATA;
+  if (_cfVm) {
+    requestContext.v = _cfVm.tag || _cfVm.id.slice(0, 8);
+    c.res.headers.set("x-cf-version", String(requestContext.v));
+  }
   const requestValues = { ...normalizedInput.values, ...requestFilterValues(requestContext) };
   const flowInput: NormalizedClickInput =
     ipReputation && ipReputation.ipClass !== "unclassified" && !ipReputationSettings.observeOnly
