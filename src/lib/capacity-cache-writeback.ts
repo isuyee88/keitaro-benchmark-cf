@@ -1,14 +1,27 @@
-// capacity-cache-writeback.ts —— #666-B/缓存收敛 方案 A 核心：
-// 转化写 D1 容量计数后，把「最新计数 + 是否达限额」同步写回容量缓存键（write-through）。
-// 这样读取只走缓存=实时 DB，命中零 D1；达限额即触发流量分流（下一 offer / landing / 动作）。
+// capacity-cache-writeback.ts —— #932 方案 A（转化触顶/恢复跃迁主动失效 + 完整快照写回）：
 //
-// 时序（你的模型）：D1 写入（原子 total_used/day_used+1）→ 本模块把新值覆写进容量缓存键
-// （Cache API L1 + KV L2 + isolate memo），TTL 长且带回源时间戳 `at`=本次。
-// 命中即读到最新计数；无需等 TTL 自然过期，也无需热路径冷读 D1。
+// 根因（见 docs/evidence/2026-12-07-capacity-propagation.md）：
+// 1) 读路径 offer-capacity-cache.ts 顺序为 isolate memo → Cache API → KV → D1，
+//    旧实现写回不 bump offerEpoch，其它 isolate / 其它 colo 在 TTL（60 分钟）内持续命中旧值；
+// 2) 旧实现写回载荷 `{total_used, day_used, exhausted, version}` 与读路径 `isCapacityOffer()` 不匹配，
+//    命中时被判非法并退回 D1。
+//
+// 新契约：
+// - buildCapacityWritebackFromDb 解析该 Offer 的「完整可服务 CapacityOffer 快照」（含替代链解析），
+//   同时带出当前 Offer 自身是否 exhausted，供跃迁检测使用。
+// - writeCapacityCache：
+//   - 若发生 `exhausted` 跃迁（false→true 或 true→false）：生成新 offerEpoch →
+//     **先**把完整快照写入新 epoch 的 KV 键与本 colo Cache API + 本 isolate memo →
+//     **再** commitOfferEpoch 切换全局 epoch（其他 colo 在 ≤1.5s epoch memo 过期后读到新 epoch，
+//     直接命中新 KV 键，零 D1 回源惊群）。
+//   - 若未发生跃迁（例如 1/100 → 2/100 仍未满，或已满后的重复转化）：不 bump epoch（省 KV 写），
+//     直接以正确形状覆写当前键，避免无效 bump 风暴。
 import type { D1Database } from "@cloudflare/workers-types";
 import { queryOne } from "../infra/db";
-import { capacityCacheTtlMs } from "./offer-capacity-cache";
+import { offerCapacityDay, resolveCapacityOffer } from "./offer-capacity";
+import { capacityCacheTtlMs, primeCapacityMemo, type CapacityOffer } from "./offer-capacity-cache";
 import {
+  commitOfferEpoch,
   readLiveConfigVersion,
   readOfferEpoch,
   capacityCacheKey,
@@ -17,13 +30,23 @@ import {
 import { liveConfigApiCache } from "./livecfg-cache-store";
 import type { Env } from "../types";
 
-/** 转化后最新容量快照（等价 resolveCapacityOffer 的 capacity 判定所需字段）。 */
+/** 转化后最新容量写回载荷：包含完整可服务 CapacityOffer（与读路径 isCapacityOffer 形状完全一致）。 */
 export interface CapacityWriteback {
   total_used: number;
   day_used: number;
-  /** 是否已达限额（day/total 任一 ≥ cap）——由调用方按 offer 的 cap 判定后填。 */
+  /** 该 Offer 自身是否已达限额（用于判断 exhausted 跃迁）。 */
   exhausted: boolean;
+  /** 经 resolveCapacityOffer 解析后的完整可服务目标（可能为自身、替代 Offer 或 null）。 */
+  resolved: CapacityOffer;
 }
+
+interface CapacityKvLike {
+  get?: (k: string) => Promise<string | null>;
+  put?: (k: string, v: string, o?: unknown) => Promise<void>;
+}
+
+const capacityKv = (env: Env): CapacityKvLike | null =>
+  (env as { DOMAIN_CONFIG_CACHE?: CapacityKvLike }).DOMAIN_CONFIG_CACHE ?? null;
 
 /** Cache API 的容量键 URL（与 offer-capacity-cache 读路径同 base/路径/epoch 口径）。 */
 function capacityApiUrl(version: string, offerEpoch: string | null, offerId: string, base: string): string {
@@ -32,55 +55,123 @@ function capacityApiUrl(version: string, offerEpoch: string | null, offerId: str
     : `${base}/__livecfg/v2/${version}/cap/${offerId}`;
 }
 
+function scopedKvKey(version: string, offerEpoch: string | null, offerId: string): string {
+  return offerEpoch ? `livecfg:v2:${version}:cap:${offerEpoch}:${offerId}` : capacityCacheKey(version, offerId);
+}
+
+/** 从现有 KV 快照推断该 Offer 上一次已知的 exhausted 状态（用于「跃迁只 bump 一次」判定）。 */
+function inferPriorExhausted(raw: string | null | undefined, offerId: string): boolean | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { value?: CapacityOffer };
+    if (!parsed || typeof parsed !== "object" || !("value" in parsed)) return null;
+    if (parsed.value === null) return true;
+    if (typeof parsed.value !== "object") return null;
+    if (parsed.value.offerId !== offerId) return true;
+    return Boolean(parsed.value.capacity?.exhausted);
+  } catch {
+    return null;
+  }
+}
+
+async function readPriorExhausted(kv: CapacityKvLike | null, key: string, offerId: string): Promise<boolean | null> {
+  if (!kv?.get) return null;
+  try {
+    return inferPriorExhausted(await kv.get(key), offerId);
+  } catch {
+    return null;
+  }
+}
+
+async function putKvSnapshot(kv: CapacityKvLike | null, key: string, value: string, ttlMs: number): Promise<boolean> {
+  if (!kv?.put) return false;
+  try {
+    await kv.put(key, value, { expirationTtl: Math.max(60, Math.ceil(ttlMs / 1000)) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function putApiSnapshot(url: string, value: string, maxAgeSeconds: number): Promise<void> {
+  const cache = liveConfigApiCache();
+  if (!cache) return;
+  try {
+    const c = await cache;
+    await c.put(url, new Response(value, { headers: { "cache-control": `max-age=${maxAgeSeconds}` } }));
+  } catch {
+    /* Cache API 写失败不影响主路径 */
+  }
+}
+
+function resolveCacheBase(env: Env, cacheBase?: string): string {
+  if (cacheBase) return cacheBase;
+  return env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : "https://livecfg.internal";
+}
+
 /**
- * 转化 batch 提交后调用：用新计数覆写容量缓存键。fire-and-forget（不 await；失败静默——下次回源填新）。
- * 与读路径（offer-capacity-cache resolveCapacityOfferCached）共用同一命名缓存与 key 口径，写回可被命中读到。
+ * 转化 batch 提交后调用：用完整 CapacityOffer 写回容量缓存。
+ * 当 exhausted 发生跃迁（或首次触顶且无旧缓存记录）时，采用「先写新 epoch KV → 再 commitOfferEpoch」
+ * 保证全网 ≤1.5s 生效且不引发 D1 回源惊群。
  */
 export async function writeCapacityCache(
   env: Env,
   offerId: string,
   snapshot: CapacityWriteback,
   cacheBase?: string,
-): Promise<void> {
-  if (!offerId) return;
-  const [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
-  if (version === null) return; // 无版本 → 不写缓存（降级：读 Path 回源兜底）
-  const key = offerEpoch ? `livecfg:v2:${version}:cap:${offerEpoch}:${offerId}` : capacityCacheKey(version, offerId);
-  const ttlMs = capacityCacheTtlMs(env);
-  const maxAgeSeconds = Math.max(60, liveConfigCacheTtlSeconds(env));
-  const base = cacheBase || (env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : "https://livecfg.internal");
-  // 带 `at` 时间戳 = 本次写回的时刻；Cache/KV 新鲜度由内嵌 at 判定，统一口径。
-  const entry = JSON.stringify({ at: Date.now(), value: { ...snapshot, version } });
+): Promise<{ bumped: boolean; epoch: string | null }> {
+  if (!offerId) return { bumped: false, epoch: null };
+  const [version, currentEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
+  if (version === null) return { bumped: false, epoch: null };
 
-  const cache = liveConfigApiCache();
-  if (cache) {
-    void (async () => {
-      try {
-        const c = await cache;
-        await c.put(
-          capacityApiUrl(version, offerEpoch, offerId, base),
-          new Response(entry, { headers: { "cache-control": `max-age=${maxAgeSeconds}` } }),
-        );
-      } catch {
-        /* 写失败不影响主路径 */
-      }
-    })();
+  const kv = capacityKv(env);
+  const priorExhausted = await readPriorExhausted(kv, scopedKvKey(version, currentEpoch, offerId), offerId);
+  const shouldBump = priorExhausted !== null ? priorExhausted !== snapshot.exhausted : snapshot.exhausted;
+
+  const targetEpoch = shouldBump ? crypto.randomUUID() : currentEpoch;
+  const entry = { at: Date.now(), value: snapshot.resolved };
+  const serialized = JSON.stringify(entry);
+
+  // 1) 先写 KV（必须 await 完成，确保其他 colo 看到新 epoch 时新键已可读，避免 D1 惊群）。
+  const kvWrote = await putKvSnapshot(
+    kv,
+    scopedKvKey(version, targetEpoch, offerId),
+    serialized,
+    capacityCacheTtlMs(env),
+  );
+
+  // 2) 若需要跃迁且 KV 写入成功：提交新 epoch 并记录结构化日志。
+  const bumped = shouldBump && kvWrote && targetEpoch ? await commitOfferEpoch(env, offerId, targetEpoch) : false;
+  if (bumped) {
+    console.log(
+      JSON.stringify({
+        event: "offer_capacity_epoch_bumped",
+        offerId,
+        exhausted: snapshot.exhausted,
+        priorExhausted,
+        resolvedOfferId: snapshot.resolved?.offerId ?? null,
+        totalUsed: snapshot.total_used,
+        dayUsed: snapshot.day_used,
+      }),
+    );
   }
-  const kv = (env as { DOMAIN_CONFIG_CACHE?: { put(k: string, v: string, o?: unknown): Promise<void> } })
-    .DOMAIN_CONFIG_CACHE;
-  if (kv && typeof kv.put === "function") {
-    kv.put(key, entry, { expirationTtl: Math.max(60, Math.ceil(ttlMs / 1000)) }).catch(() => {});
-  }
+
+  // 3) 写入本 isolate memo 与本 colo Cache API（使用最终生效的 epoch）。
+  const finalEpoch = bumped ? targetEpoch : currentEpoch;
+  primeCapacityMemo(version, finalEpoch, offerId, entry);
+  const apiUrl = capacityApiUrl(version, finalEpoch, offerId, resolveCacheBase(env, cacheBase));
+  await putApiSnapshot(apiUrl, serialized, Math.max(60, liveConfigCacheTtlSeconds(env)));
+  return { bumped, epoch: finalEpoch };
 }
 
-/** 帮助调用方判断是否达限额（与 capacityFromUsage 同口径，但用 writeback 的新计数）。 */
-export function buildCapacityWritebackFromDb(
+/** 帮助调用方构建完整容量写回快照（与 resolveCapacityOffer 同口径，支持替代链与时区日界）。 */
+export async function buildCapacityWritebackFromDb(
   db: D1Database,
   offerId: string,
   _rec: { createdAt?: string },
+  nowMs = Date.now(),
 ): Promise<CapacityWriteback | null> {
-  // 读回 offer 的 cap 设置 + 该 offer 最新计数器（同一读取，供判断 exhausted）。
-  return queryOne<{
+  const row = await queryOne<{
     conversion_cap_enabled: number | null;
     daily_cap: number | null;
     total_cap: number | null;
@@ -91,20 +182,19 @@ export function buildCapacityWritebackFromDb(
   }>(
     db,
     `SELECT o.conversion_cap_enabled, o.daily_cap, o.total_cap, o.conversion_timezone,
-              c.total_used, c.day_key, c.day_used
-       FROM offers o LEFT JOIN offer_capacity_counters c ON c.offer_id = CAST(o.id AS TEXT)
-       WHERE o.id = ? AND o.archived_at IS NULL`,
+            c.total_used, c.day_key, c.day_used
+     FROM offers o LEFT JOIN offer_capacity_counters c ON c.offer_id = CAST(o.id AS TEXT)
+     WHERE o.id = ? AND o.archived_at IS NULL`,
     [offerId],
-  ).then((row) => {
-    if (!row) return null;
-    const enabled = row.conversion_cap_enabled === 1;
-    const daily = row.daily_cap ?? null;
-    const total = row.total_cap ?? null;
-    if (!enabled) return null; // 未开 cap：无需写回（读路径 P0.5 直接非 exhausted）
-    const totalUsed = row.total_used ?? 0;
-    const dayUsed = row.day_used ?? 0;
-    void row.conversion_timezone; // 保留：可用时区化 day 判定（当前写回用实时计数）
-    const exhausted = (total !== null && totalUsed >= total) || (daily !== null && dayUsed >= daily);
-    return { total_used: totalUsed, day_used: dayUsed, exhausted };
-  });
+  );
+  if (!row || row.conversion_cap_enabled !== 1) return null;
+
+  const localDate = offerCapacityDay(row.conversion_timezone || "UTC", nowMs).localDate;
+  const totalUsed = row.total_used ?? 0;
+  const dayUsed = row.day_key === localDate ? (row.day_used ?? 0) : 0;
+  const daily = row.daily_cap ?? null;
+  const total = row.total_cap ?? null;
+  const exhausted = (total !== null && totalUsed >= total) || (daily !== null && dayUsed >= daily);
+  const resolved = await resolveCapacityOffer(db, offerId, nowMs);
+  return { total_used: totalUsed, day_used: dayUsed, exhausted, resolved };
 }
