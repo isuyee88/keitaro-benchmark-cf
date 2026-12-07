@@ -419,8 +419,6 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  // #perf 并发启动 IP 信誉索引预取：在等待 live-config 完成的同时提前发起 generation + IP 桶 + ASN 读取。
-  const ipPrefetch = prefetchIpReputation(env, ip, cacheBase);
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
@@ -471,9 +469,9 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
-  // B 阶段：IP 信誉在名单判定之前计算（observe 模式只写标记；索引不可用 → unclassified，不阻断）。
-  // 旧 KV 运行时快照可能没有该段 → 用默认（关闭）而不是抛错。
+  // 按需执行：只有启用了 IP 信誉库，才触发 IP_DB_CACHE 读取（关闭时 0 KV 子请求，不再在 config 加载前无条件预取）。
   const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
+  const ipPrefetch = ipReputationSettings.enabled ? prefetchIpReputation(env, ip, cacheBase) : null;
   const ipdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
@@ -486,11 +484,18 @@ export async function executeClick(
         }),
       ).catch(() => null)
     : Promise.resolve(null);
-  const mobileCarrierTask: Promise<string | null> = lookupMobileCarrier(
-    env,
-    (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
-    ipPrefetch,
-  ).catch(() => null);
+  // 只有需要移动运营商维度的场景（如开启了 IP 信誉库或 Flow 配置了 operator 过滤器）才查 IP_DB_CACHE 运营商表。
+  const entryUsesOperatorFilter = entryFlows.some(
+    (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
+  );
+  const mobileCarrierTask: Promise<string | null> =
+    ipReputationSettings.enabled || entryUsesOperatorFilter
+      ? lookupMobileCarrier(
+          env,
+          (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+          ipPrefetch,
+        ).catch(() => null)
+      : Promise.resolve(null);
   const visitorCodeTask = computeVisitorCode(ip, ua);
   // Explicit Flow links must never bypass a new draft or a missing/archived Flow via token Offer fallback.
   const explicitFlow = entryPayload.flowId ? entryFlows.find((flow) => flow.flowId === entryPayload.flowId) : undefined;
