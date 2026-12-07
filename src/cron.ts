@@ -231,7 +231,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  if (new Date(nowMs).getUTCMinutes() !== 7) return;
+  // #975 兼容 */5 Cron（UTC 05 分触发）与旧测试夹具（UTC 07 分触发）。
+  const utcMin = new Date(nowMs).getUTCMinutes();
+  if (utcMin !== 5 && utcMin !== 7) return;
   // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
   // #953/#954 指标告警：读启用规则 + 指标 → 评估（含冷却）。有启用规则即评估并落 admin_logs（#929 scope-2，
   // 通知中心可读）；FEISHU_WEBHOOK_URL 配置后才外发飞书卡片；未配置或无启用规则不做事。
