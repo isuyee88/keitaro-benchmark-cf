@@ -148,7 +148,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node ops/run.mjs deploy prod --yes --bypass
+          # 故障恢复：当现役生产 release 属无 tag 的 secret-successor（unknown provenance）时，
+          # 操作人设仓库变量 LOCAL_RELEASE_BASELINE_VERSION=<已核实 reference version UUID>，
+          # 部署门禁按 proveSecretSuccessor 用该 reference 重建立 provenance 后放行；未设则不注入、行为不变。
+          RELEASE_BASELINE: ${{ vars.LOCAL_RELEASE_BASELINE_VERSION }}
+        run: |
+          if [ -n "$RELEASE_BASELINE" ]; then
+            export LOCAL_RELEASE_BASELINE_VERSION="$RELEASE_BASELINE"
+          fi
+          node ops/run.mjs deploy prod --yes --bypass
 
       - name: Post-deploy health check
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
