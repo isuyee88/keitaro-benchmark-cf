@@ -70,8 +70,10 @@ export function createPropellerAdsConnector(): TrafficSourceConnector {
       });
       if (!res.ok) throw new Error(`propellerads balance HTTP ${res.status}`);
       const text = (await res.text()).trim();
-      const val = text.startsWith("{") ? (JSON.parse(text) as Record<string, unknown>).balance : text;
-      if (val === undefined || val === null) return null;
+      const val = text.startsWith("{")
+        ? (JSON.parse(text) as Record<string, unknown>).balance
+        : text.replace(/^["']|["']$/g, "");
+      if (val === undefined || val === null || val === "") return null;
       return {
         balance: toNum(val),
         currency: (cfg.currency || "USD").toUpperCase(),

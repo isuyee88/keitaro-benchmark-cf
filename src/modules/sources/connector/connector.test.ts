@@ -77,6 +77,27 @@ describe("TrafficSourceConnector adapters (#928/#950/#951)", () => {
     expect(bal?.balance).toBe(123.45);
   });
 
+  it("Trillion adapter parses live XML attribute format for both balance and report", async () => {
+    const ctx = mockCtx(
+      (url) => {
+        if (url.includes("mode=get_balance")) {
+          return { ok: true, status: 200, body: '<?xml version="1.0"?><results><result balance="239.52"/></results>' };
+        }
+        return {
+          ok: true,
+          status: 200,
+          body: '<?xml version="1.0"?><results><result Campaign="aliexpress" Clicks="42" Cost="3.15" Keyword="shoes"/></results>',
+        };
+      },
+      { TRILLION_API_KEY: "tok-trillion" },
+    );
+    const conn = createTrillionConnector();
+    const bal = await conn.fetchBalance!({ kind: "trillion" }, ctx);
+    expect(bal?.balance).toBe(239.52);
+    const rows = await conn.fetchCosts({ kind: "trillion" }, ctx, { from: "2026-12-06", to: "2026-12-07" });
+    expect(rows[0]).toMatchObject({ externalCampaignId: "aliexpress", zoneId: "shoes", clicks: 42, spend: 3.15 });
+  });
+
   it("ActiveRevenue adapter authenticates via /advertiser/auth and parses XML click reports", async () => {
     const xml = `<report>
       <row><campaign_id>ar-10</campaign_id><subid>zone-42</subid><date>2026-12-06</date><clicks>50</clicks><cost>2.50</cost></row>
@@ -113,7 +134,7 @@ describe("TrafficSourceConnector adapters (#928/#950/#951)", () => {
   it("PropellerAds SSP v5 adapter posts group_by stats and reads balance", async () => {
     const ctx = mockCtx(
       (url, init) => {
-        if (url.endsWith("/adv/balance")) return { ok: true, status: 200, body: "450.25" };
+        if (url.endsWith("/adv/balance")) return { ok: true, status: 200, body: '"450.25"' };
         expect(init?.method).toBe("POST");
         return {
           ok: true,
