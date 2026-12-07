@@ -558,6 +558,101 @@ export type DomainSecurity = {
   cloudflare_proxy: 0 | 1 | null;
 };
 
+export interface CloudflareZoneInventoryItem {
+  id: string;
+  name: string;
+  status: string;
+  nameServers: string[];
+}
+
+export interface CloudflareWorkerDomainItem {
+  id: string;
+  hostname: string;
+  zoneId: string;
+  zoneName: string;
+  service: string;
+}
+
+export interface CloudflareDomainInventory {
+  ok: true;
+  zones: CloudflareZoneInventoryItem[];
+  workerDomains: CloudflareWorkerDomainItem[];
+}
+
+/** 列出当前 Cloudflare 账户下全部 Zone（根域名）与 Worker Custom Domains（子域名），供 Domains 页一键查看与导入。 */
+export async function listCloudflareAccountDomains(
+  env: Env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CloudflareDomainInventory | { ok: false; error: string }> {
+  const secrets = env as unknown as Record<string, string | undefined>;
+  const token = secrets.CF_API_TOKEN || secrets.CF_DOMAIN_TOKEN || secrets.CLOUDFLARE_API_TOKEN;
+  const accountId = secrets.CF_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID;
+  if (!token || !accountId) {
+    return {
+      ok: false,
+      error: "Cloudflare API credentials not configured (set CF_API_TOKEN & CF_ACCOUNT_ID Worker secrets)",
+    };
+  }
+  const base = "https://api.cloudflare.com/client/v4";
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+  try {
+    const [zonesRes, workerDomainsRes] = await Promise.all([
+      fetchImpl(`${base}/zones?account.id=${encodeURIComponent(accountId)}&per_page=50`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      }),
+      fetchImpl(`${base}/accounts/${encodeURIComponent(accountId)}/workers/domains`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ]);
+
+    const zonesBody = (await zonesRes.json().catch(() => null)) as {
+      success?: boolean;
+      result?: Array<{ id?: string; name?: string; status?: string; name_servers?: string[] }>;
+      errors?: Array<{ message?: string }>;
+    } | null;
+    if (!zonesRes.ok || !zonesBody?.success) {
+      return {
+        ok: false,
+        error: zonesBody?.errors?.[0]?.message || `Cloudflare zones API HTTP ${zonesRes.status}`,
+      };
+    }
+
+    const wdBody = (await workerDomainsRes.json().catch(() => null)) as {
+      success?: boolean;
+      result?: Array<{ id?: string; hostname?: string; zone_id?: string; zone_name?: string; service?: string }>;
+    } | null;
+
+    const zones: CloudflareZoneInventoryItem[] = (zonesBody.result ?? [])
+      .filter((z) => typeof z.name === "string" && z.name.trim())
+      .map((z) => ({
+        id: String(z.id ?? ""),
+        name: String(z.name).trim().toLowerCase(),
+        status: String(z.status ?? "unknown"),
+        nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [],
+      }));
+
+    const workerDomains: CloudflareWorkerDomainItem[] =
+      workerDomainsRes.ok && wdBody?.success && Array.isArray(wdBody.result)
+        ? wdBody.result
+            .filter((d) => typeof d.hostname === "string" && d.hostname.trim())
+            .map((d) => ({
+              id: String(d.id ?? ""),
+              hostname: String(d.hostname).trim().toLowerCase(),
+              zoneId: String(d.zone_id ?? ""),
+              zoneName: String(d.zone_name ?? ""),
+              service: String(d.service ?? ""),
+            }))
+        : [];
+
+    return { ok: true, zones, workerDomains };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Cloudflare API request failed" };
+  }
+}
+
 export function createCloudflareSecurityReader(env: Env): (hostname: string) => Promise<DomainSecurity | null> {
   const secrets = env as unknown as Record<string, string | undefined>;
   const token = secrets.CF_API_TOKEN || secrets.CF_DOMAIN_TOKEN || secrets.CLOUDFLARE_API_TOKEN;

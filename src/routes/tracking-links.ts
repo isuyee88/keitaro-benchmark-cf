@@ -27,6 +27,7 @@ const createSchema = z.object({
 interface CampaignRow {
   id: number; // #60：INTEGER 自增；出 API/token 前统一 String() 归一。
   default_offer_id: string | null;
+  domain_id: string | null;
   state: string;
 }
 
@@ -87,7 +88,7 @@ trackingLinks.post("/", async (c) => {
   if (!c.env.DB) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
   const campaign = await queryOne<CampaignRow>(
     c.env.DB,
-    "SELECT id, default_offer_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
+    "SELECT id, default_offer_id, domain_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
     [parsed.data.campaignId],
   );
   if (!campaign || campaign.state !== "active")
@@ -181,7 +182,19 @@ trackingLinks.post("/", async (c) => {
         c.env.CLICK_TOKEN_SECRET,
       )
     : null;
-  const origin = new URL(c.req.url).origin;
+  let origin = new URL(c.req.url).origin;
+  if (campaign.domain_id) {
+    const boundDomain = await queryOne<{ hostname: string; https_only: number | null; is_ssl: number | null }>(
+      c.env.DB,
+      "SELECT hostname, https_only, is_ssl FROM domains WHERE id = ? AND archived_at IS NULL",
+      [campaign.domain_id],
+    );
+    const host = boundDomain?.hostname?.trim().toLowerCase();
+    if (host && /^[a-z0-9.-]+$/.test(host)) {
+      const protocol = boundDomain?.https_only === 0 && boundDomain?.is_ssl === 0 ? "http:" : "https:";
+      origin = `${protocol}//${host}`;
+    }
+  }
   const url = renderOutboundTrackingLink(`${origin}/c/${token ?? campaignId}`, macroSelection.macros);
 
   return c.json({

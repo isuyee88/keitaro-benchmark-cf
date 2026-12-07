@@ -1,0 +1,202 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiFetch } from "../lib/api";
+import { createEntity } from "../lib/entities";
+import { refreshEntityCache } from "../lib/entity-cache";
+
+interface CfZoneItem {
+  id: string;
+  name: string;
+  status: string;
+  nameServers: string[];
+  registeredDomainId: string | null;
+}
+
+interface CfWorkerDomainItem {
+  id: string;
+  hostname: string;
+  zoneId: string;
+  zoneName: string;
+  service: string;
+  registeredDomainId: string | null;
+}
+
+interface CfInventoryResponse {
+  ok: true;
+  zones: CfZoneItem[];
+  workerDomains: CfWorkerDomainItem[];
+}
+
+function InventoryRow({
+  hostname,
+  badge,
+  registeredId,
+  importing,
+  onImport,
+}: {
+  hostname: string;
+  badge: string;
+  registeredId: string | null;
+  importing: boolean;
+  onImport: () => void;
+}) {
+  return (
+    <li className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+      <span className="min-w-0 truncate">
+        <strong className="font-mono">{hostname}</strong> <span className="text-[var(--tc-muted)]">({badge})</span>
+      </span>
+      {registeredId ? (
+        <span className="shrink-0 text-[var(--tc-pos)]">Added (#{registeredId})</span>
+      ) : (
+        <button
+          type="button"
+          className="tc-btn shrink-0 px-2 py-0.5 text-xs"
+          disabled={importing}
+          onClick={onImport}
+          data-testid={`cf-import-${hostname}`}
+        >
+          {importing ? "Adding…" : "Import"}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function InventoryList({
+  title,
+  emptyText,
+  items,
+  importingHost,
+  onImport,
+}: {
+  title: string;
+  emptyText: string;
+  items: Array<{ key: string; hostname: string; badge: string; registeredId: string | null }>;
+  importingHost: string | null;
+  onImport: (hostname: string) => void;
+}) {
+  return (
+    <div>
+      <p className="mb-1 text-xs font-medium text-[var(--tc-text)]">
+        {title} ({items.length})
+      </p>
+      <ul className="max-h-48 divide-y divide-[var(--tc-divider)] overflow-y-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface)]">
+        {items.length === 0 ? (
+          <li className="px-3 py-2 text-xs text-[var(--tc-muted)]">{emptyText}</li>
+        ) : (
+          items.map((item) => (
+            <InventoryRow
+              key={item.key}
+              hostname={item.hostname}
+              badge={item.badge}
+              registeredId={item.registeredId}
+              importing={importingHost === item.hostname}
+              onImport={() => onImport(item.hostname)}
+            />
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function InventoryColumns({
+  data,
+  importingHost,
+  onImport,
+}: {
+  data: CfInventoryResponse;
+  importingHost: string | null;
+  onImport: (hostname: string) => void;
+}) {
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+      <InventoryList
+        title="Worker Custom Domains"
+        emptyText="No Worker custom domains found."
+        importingHost={importingHost}
+        onImport={onImport}
+        items={data.workerDomains.map((d) => ({
+          key: d.id || d.hostname,
+          hostname: d.hostname,
+          badge: d.service || d.zoneName || "worker",
+          registeredId: d.registeredDomainId,
+        }))}
+      />
+      <InventoryList
+        title="Account Zones"
+        emptyText="No zones found."
+        importingHost={importingHost}
+        onImport={onImport}
+        items={data.zones.map((z) => ({
+          key: z.id || z.name,
+          hostname: z.name,
+          badge: z.status,
+          registeredId: z.registeredDomainId,
+        }))}
+      />
+    </div>
+  );
+}
+
+/** Cloudflare 账户域名盘点与一键导入面板（嵌入 Domains 列表页顶部）。 */
+export default function CloudflareDomainsPanel() {
+  const qc = useQueryClient();
+  const [data, setData] = useState<CfInventoryResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [importingHost, setImportingHost] = useState<string | null>(null);
+
+  const load = useMutation<CfInventoryResponse, Error, void>({
+    mutationFn: () => apiFetch<CfInventoryResponse>("/api/admin/domains/cloudflare-inventory"),
+    onSuccess: (res) => {
+      setError(null);
+      setData(res);
+    },
+    onError: (e) => setError(e.message),
+  });
+
+  const importHost = async (hostname: string) => {
+    setImportingHost(hostname);
+    setError(null);
+    try {
+      await createEntity("domains", { hostname });
+      await refreshEntityCache(qc, "domains");
+      load.mutate();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to import domain");
+    } finally {
+      setImportingHost(null);
+    }
+  };
+
+  return (
+    <section
+      className="mb-3 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3"
+      data-testid="cloudflare-domains-panel"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-xs font-semibold text-[var(--tc-text-strong)]">Cloudflare Account Domains</h2>
+          <p className="text-xs text-[var(--tc-text-muted)]">
+            Fetch all zones and Worker custom domains from your Cloudflare account and import them into Tracker.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="tc-btn tc-btn-primary text-xs"
+          disabled={load.isPending}
+          onClick={() => load.mutate()}
+          data-testid="cf-domains-fetch"
+        >
+          {load.isPending ? "Loading…" : data ? "Refresh Cloudflare Domains" : "Load Cloudflare Domains"}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-[var(--tc-neg)]">
+          {error}
+        </p>
+      )}
+      {data && <InventoryColumns data={data} importingHost={importingHost} onImport={(h) => void importHost(h)} />}
+    </section>
+  );
+}

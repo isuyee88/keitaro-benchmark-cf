@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
 import ConfirmDialog from "./ConfirmDialog";
+import CloudflareDomainsPanel from "./CloudflareDomainsPanel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActionIcon,
@@ -2641,6 +2642,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           {groupDeleteError}
         </Alert>
       )}
+
+      {name === "domains" && writable && <CloudflareDomainsPanel />}
 
       {/* #753：批量 Delete 走 Mantine ConfirmDialog 二次确认（禁用 window.confirm）。 */}
       {pendingConfirm && (

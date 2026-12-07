@@ -2342,6 +2342,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               campaignId={isNew ? null : (id ?? null)}
               active={String(q.data?.state ?? "") === "active"}
               sourceId={String(form.default_source_id ?? "")}
+              domainId={String(form.domain_id ?? "")}
               inboundParameters={form.inbound_parameters}
             />
             <div className="ml-auto flex items-center gap-2">
