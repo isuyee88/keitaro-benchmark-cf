@@ -18,6 +18,7 @@ import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
+import SourceCostConnectorPanel from "../components/SourceCostConnectorPanel";
 import TimezoneSelect from "../components/TimezoneSelect";
 import { CURRENCIES, ianaTimeZoneIds } from "../../../shared/option-registry";
 import CountryJsonField from "../components/CountryJsonField";
@@ -1853,12 +1854,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         }
         if ((name === "campaigns" || name === "sources") && key === "inbound_parameters") {
           return (
-            <InboundParametersEditor
-              key={key}
-              value={String(form[key] ?? "")}
-              onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
-              subIdPreset={name === "campaigns"}
-            />
+            <div key={key} className="space-y-4">
+              <InboundParametersEditor
+                value={String(form[key] ?? "")}
+                onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
+                subIdPreset={name === "campaigns"}
+              />
+              {name === "sources" && !isNew && id && <SourceCostConnectorPanel sourceId={id} />}
+            </div>
           );
         }
         const rowField = ROW_FIELDS[name]?.[key];

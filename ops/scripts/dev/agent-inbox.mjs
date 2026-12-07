@@ -82,17 +82,20 @@ function normalize(event) {
   return record;
 }
 
-/** 追加一个事件；返回 id。并发安全（唯一文件名 + 原子 rename）。 */
+let appendSeq = 0;
+
+/** 追加一个事件；返回 id。并发安全（唯一文件名 + 原子 rename），同毫秒内靠单调序列保序。 */
 export function appendEvent(event, root = repoRoot()) {
   const paths = inboxPaths(root);
   ensure(paths);
   const record = normalize(event);
   const stamp = String(Date.parse(record.at) || Date.now()).padStart(13, "0");
+  const seq = String((appendSeq += 1) % 10000).padStart(4, "0");
   // id 可能含 `:`（如 reconcile:run:123:success）——Windows 文件名不允许，必须净化；id 本身保留在 JSON 里。
   const safeId = String(record.id)
     .replace(/[^A-Za-z0-9._-]/g, "-")
     .slice(0, 120);
-  const file = join(paths.queue, `${stamp}-${safeId}.json`);
+  const file = join(paths.queue, `${stamp}-${seq}-${safeId}.json`);
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(record) + "\n", "utf8");
   renameSync(tmp, file);
