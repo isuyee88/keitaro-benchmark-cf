@@ -380,6 +380,34 @@ function enrichClickRowWithIpReputation(
   };
 }
 
+/** #1091 观测：AE 写盘时 double7(bridgeTimeMs) 非正的 collectClicks 行打标（仅审计异常，不伪造 0）。
+ * 覆盖主302/v2/direct/action 四分支；blocked/:blocked 与 parent 无 outboundAction 语义，不打标。 */
+export interface D7ZeroCtx {
+  hasExecutionCtx: boolean;
+  ipReputationSettled: boolean;
+}
+export function d7ZeroSignal(row: ClickAnalyticsRow, ctx: D7ZeroCtx): Record<string, unknown> | null {
+  if (typeof row.bridgeTimeMs === "number" && row.bridgeTimeMs > 0) return null;
+  if (row.context?.outboundAction === undefined) return null;
+  const c = (row.context ?? {}) as Record<string, unknown>;
+  return {
+    event: "click_d7_zero",
+    clickId: row.clickId,
+    campaignId: row.campaignId,
+    offerId: row.offerId,
+    flowId: row.flowId,
+    outboundAction: row.context.outboundAction,
+    httpStatus: row.httpStatus,
+    bridgeTimeMs: row.bridgeTimeMs,
+    cfgSrc: typeof c.cfgSrc === "string" ? c.cfgSrc : undefined,
+    capSrc: typeof c.capSrc === "string" ? c.capSrc : undefined,
+    isUnique: row.isUnique,
+    isBot: row.isBot,
+    hasExecutionCtx: ctx.hasExecutionCtx,
+    ipReputationSettled: ctx.ipReputationSettled,
+  };
+}
+
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(
   c: Context<{ Bindings: Env }>,
@@ -435,6 +463,8 @@ export async function executeClick(
   // dryRun（Simulate traffic）不写任何 AE 行；正常点击保持原写入路径。
   const writeClick = (row: ClickAnalyticsRow) => {
     if (options.dryRun) return;
+    const d7Signal = d7ZeroSignal(row, { hasExecutionCtx, ipReputationSettled });
+    if (d7Signal) console.warn(d7Signal);
     if (
       hasExecutionCtx &&
       ipReputationEnabledForClick &&
