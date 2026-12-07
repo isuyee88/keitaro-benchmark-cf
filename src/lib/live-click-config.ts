@@ -1,6 +1,9 @@
 import { buildCampaignConfig } from "./campaign-config";
+import { normalizeRedirectType, type OfferRedirectType } from "./click-response";
 import { routingUaRules } from "../../shared/bot-ua";
 import { toFlowConfig, type FlowConfig } from "./flow-config";
+import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
+import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
@@ -8,6 +11,15 @@ import { executeBatch, hotPathSession, prepareStmt, type HotPathReadMode } from 
 import { flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
+
+/** #perf：无 Cap（conversion_cap_enabled=0）的活跃 Offer 内联快照，点击热路径 0 KV / 0 Cache / 0 D1 直接放行。 */
+export type UncappedOfferSnapshot = OfferLandingMetadata & {
+  offerId: string;
+  url: string;
+  status: string;
+  redirectType: OfferRedirectType;
+  networkOfferParameters?: NetworkOfferParameter[];
+};
 
 /**
  * Campaign-scoped Flow membership comes from the one shared rule in `flow-visibility.ts`, so the
@@ -129,12 +141,16 @@ export async function loadLiveClickConfig(
     ),
     prepareStmt(
       db,
-      `SELECT id FROM offers WHERE status='active' AND archived_at IS NULL
-         AND id IN (
-           SELECT NULLIF(default_offer_id,'') FROM campaigns WHERE id=?
-           UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flows WHERE id IN ${visibleFlowIds}
-           UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds}
-         )`,
+      `SELECT o.id, o.url, o.status, o.redirect_type, o.conversion_cap_enabled, o.name, o.values_json,
+              n.offer_parameters AS network_offer_parameters
+         FROM offers o
+         LEFT JOIN networks n ON n.id = o.network_id AND n.status = 'active' AND n.archived_at IS NULL
+        WHERE o.status = 'active' AND o.archived_at IS NULL
+          AND o.id IN (
+            SELECT NULLIF(default_offer_id,'') FROM campaigns WHERE id=?
+            UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flows WHERE id IN ${visibleFlowIds}
+            UNION SELECT DISTINCT NULLIF(offer_id,'') FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds}
+          )`,
       [campaignId, campaignId, campaignId, campaignId, campaignId],
     ),
   ]);
@@ -233,7 +249,27 @@ export async function loadLiveClickConfig(
     }
   }
   const activeLandingIds = (results[10]?.results ?? []).map((row) => String(row.id));
-  const activeOfferIds = (results[11]?.results ?? []).map((row) => String(row.id));
+  const offerRows = (results[11]?.results ?? []) as Row[];
+  const activeOfferIds = offerRows.map((row) => String(row.id));
+  const uncappedOffers: Record<string, UncappedOfferSnapshot> = {};
+  for (const row of offerRows) {
+    if (Number(row.conversion_cap_enabled) === 1) continue;
+    const offerId = String(row.id);
+    if (typeof row.url !== "string" || !row.url) continue;
+    uncappedOffers[offerId] = {
+      ...offerLandingMetadata({
+        name: typeof row.name === "string" ? row.name : undefined,
+        values_json: typeof row.values_json === "string" ? row.values_json : null,
+      }),
+      offerId,
+      url: row.url,
+      status: typeof row.status === "string" ? row.status : "active",
+      redirectType: normalizeRedirectType(typeof row.redirect_type === "string" ? row.redirect_type : undefined),
+      networkOfferParameters: parseNetworkOfferParameters(
+        typeof row.network_offer_parameters === "string" ? row.network_offer_parameters : null,
+      ),
+    };
+  }
   return {
     campaign,
     campaignConfig,
@@ -251,5 +287,6 @@ export async function loadLiveClickConfig(
       checkedLandingIds: [...checkedLandingIds],
       checkedOfferIds: [...checkedOfferIds],
     },
+    uncappedOffers,
   };
 }

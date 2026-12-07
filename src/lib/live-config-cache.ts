@@ -98,9 +98,9 @@ const MEMO_MAX_ENTRIES = 200;
 // —— 失效选择器（version / epoch）的重读间隔（一致性守卫，非内容缓存 TTL）——
 // 内容 memo 采用 epoch/version 分片键后，一次编辑会立即改变令牌 → 键变化 → memo miss → 重读，
 // 因此内容 memo 可以安全地使用长 TTL（=CLICK_CONFIG_CACHE_TTL）。
-// 为满足「DB 更新后 ≤2 秒刷新到边缘缓存」，选择器重读间隔定为 1.5s，且 KV 读不设 cacheTtl。
-const VERSION_MEMO_TTL_MS = 1_500;
-const EPOCH_MEMO_TTL_MS = 1_500;
+// 为满足「DB 更新后 ≤10 秒刷新到边缘缓存」同时将 KV 重读频率降低 3.3×，选择器重读间隔定为 5s。
+const VERSION_MEMO_TTL_MS = 5_000;
+const EPOCH_MEMO_TTL_MS = 5_000;
 
 /**
  * 单 isolate 内容 memo：键已含 version+epoch，命中即零 KV/D1 往返。

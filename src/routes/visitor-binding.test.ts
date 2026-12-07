@@ -190,7 +190,8 @@ describe("#144 live paired eligibility", () => {
         // Intercept only the candidate metadata eligibility query (either in LiveConfig batch or fallback loadEligiblePairedRows).
         if (
           sql.startsWith(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`) ||
-          sql.startsWith(`SELECT id FROM ${table} WHERE `)
+          sql.startsWith(`SELECT id FROM ${table} WHERE `) ||
+          (table === "offers" && sql.includes("FROM offers o"))
         )
           return failure();
         return prepare(sql);

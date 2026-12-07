@@ -1316,8 +1316,8 @@ describe("#630 定向失效代次化键（本地契约）", () => {
       expect(epochCall).toHaveLength(1);
       // 模拟另一 isolate 保存：直接写入新 epoch token 到 KV（不更新本 isolate 内存）
       await kv.cache.put(liveConfigEpochKey("A"), "ep-remote-2");
-      // 2s 内 selector 过期后应立即切换新代次并回源读新值
-      nowMs = 100_000 + 1_600;
+      // 5s selector 过期后应立即切换新代次并回源读新值（≤10s 生效窗口）
+      nowMs = 100_000 + 5_100;
       const fresh = await readAs(env, "A", async () => snap("A", "22"));
       expect(fresh).toEqual({ source: "d1", defaultOfferId: "22" });
     } finally {
