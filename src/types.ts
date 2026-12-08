@@ -126,4 +126,6 @@ export interface Env {
   POSTBACK_KEY: string;
   // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
   POSTBACK_GLOBAL_KEY_MODE?: string;
+  /** #985 飞书交互回调独立签名密钥（不得复用 ADMIN_JWT_SECRET）。 */
+  FEISHU_CALLBACK_SECRET?: string;
 }

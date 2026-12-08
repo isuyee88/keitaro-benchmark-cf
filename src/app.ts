@@ -30,6 +30,7 @@ import { cacheHitMetrics } from "./routes/cache-hit-metrics";
 import { adminNotifications } from "./routes/admin-notifications";
 import { alarmRules } from "./routes/alarm-rules";
 import { proposals } from "./routes/proposals";
+import { feishuCallback } from "./routes/feishu-callback";
 import { adminBranding, branding } from "./routes/branding";
 import { adminBootstrap, runtime } from "./routes/runtime";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
@@ -210,6 +211,8 @@ app.route("/api/attribution", attribution);
 app.route("/api/stats", stats);
 app.route("/api/branding", branding);
 app.route("/api/runtime", runtime);
+// #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。
+app.route("/api/callbacks/feishu", feishuCallback);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
