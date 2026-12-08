@@ -34,6 +34,10 @@ function isValidActionLanding(type: unknown, url: unknown, actionType: unknown):
   return type === "action" && url == null && typeof actionType === "string" && actionType.length > 0;
 }
 
+function isValidPreloadLanding(type: unknown, html: unknown, url: unknown, audience: string): boolean {
+  return type === "preload" && html == null && typeof url === "string" && isLandingRedirectTemplate(url, audience);
+}
+
 export function independentLandingShapeError(
   type: unknown,
   html: unknown,
@@ -45,6 +49,7 @@ export function independentLandingShapeError(
   if (
     isValidLocalLanding(type, html, url) ||
     isValidRedirectLanding(type, html, url, redirectType, audience) ||
+    isValidPreloadLanding(type, html, url, audience) ||
     isValidActionLanding(type, url, actionType)
   ) {
     return null;

@@ -243,11 +243,14 @@ describe("#294 landingSchema：redirect 子类型/URL 与 action 子选项持久
     expect(landingSchema.safeParse({ ...base, type: "redirect", url: "http://localhost:8891/" }).success).toBe(true); // loopback http permitted
   });
 
-  it("L08 只有 redirect Landing 可带 URL；其他 type 带 URL 拒绝", () => {
-    for (const type of ["local", "preload"]) {
-      expect(landingSchema.safeParse({ ...base, type, url: "https://lp.example/" }).success).toBe(false);
-      expect(landingSchema.safeParse({ ...base, type }).success).toBe(true);
-    }
+  it("L08 redirect 与 preload Landing 须带有效外部 HTTPS URL；local/action 带 URL 拒绝", () => {
+    expect(landingSchema.safeParse({ ...base, type: "local", url: "https://lp.example/" }).success).toBe(false);
+    expect(landingSchema.safeParse({ ...base, type: "local" }).success).toBe(true);
+    expect(landingSchema.safeParse({ ...base, type: "preload", url: "https://lp.example/" }).success).toBe(true);
+    expect(landingSchema.safeParse({ ...base, type: "preload" }).success).toBe(false);
+    expect(
+      landingSchema.safeParse({ ...base, type: "preload", html: "<p>bad</p>", url: "https://lp.example/" }).success,
+    ).toBe(false);
     // action 无 URL 但须选 action_type（L14）。
     expect(
       landingSchema.safeParse({ ...base, type: "action", url: "https://lp.example/", action_type: "do_nothing" })

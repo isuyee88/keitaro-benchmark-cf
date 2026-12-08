@@ -611,17 +611,25 @@ export const landingSchema = z
       .default(null),
   })
   .superRefine((value, ctx) => {
-    if (value.type === "redirect") {
+    if (value.type === "redirect" || value.type === "preload") {
       if (value.html !== null)
-        ctx.addIssue({ code: "custom", path: ["html"], message: "Redirect Landing cannot contain HTML" });
+        ctx.addIssue({
+          code: "custom",
+          path: ["html"],
+          message:
+            value.type === "preload" ? "Preload Landing cannot contain HTML" : "Redirect Landing cannot contain HTML",
+        });
       if (!value.url || !isLandingRedirectTemplate(value.url, "https://tracker.invalid"))
         ctx.addIssue({
           code: "custom",
           path: ["url"],
-          message: "Redirect Landing requires a valid external HTTPS URL",
+          message:
+            value.type === "preload"
+              ? "Preload Landing requires a valid external HTTPS URL"
+              : "Redirect Landing requires a valid external HTTPS URL",
         });
     } else if (value.url !== null) {
-      ctx.addIssue({ code: "custom", path: ["url"], message: "Only Redirect Landing can contain a URL" });
+      ctx.addIssue({ code: "custom", path: ["url"], message: "Only Redirect or Preload Landing can contain a URL" });
     }
     if (value.type === "action") {
       if (!value.action_type)

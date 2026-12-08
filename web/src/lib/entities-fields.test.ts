@@ -91,8 +91,8 @@ describe("#108 unconsumed type fields must disclose their delivery state", () =>
     {
       entity: "landings" as const,
       key: "type",
-      pattern: /preload and action.*not active/i,
-      reason: "landing preload/action are not active in published Flows",
+      pattern: /local.*redirect.*preload.*action.*active/i,
+      reason: "landing local/redirect/preload/action are all active for live delivery",
     },
   ])(
     "$entity.$key helpText accurately discloses active vs inactive types without stale issue IDs",
@@ -104,11 +104,11 @@ describe("#108 unconsumed type fields must disclose their delivery state", () =>
     },
   );
 
-  it("scopes the landing disclaimer to active local/redirect vs inactive preload/action", () => {
+  it("discloses that local, redirect, preload and action are all active for landing delivery", () => {
     const field = ENTITY_CONFIGS.landings.fields.find((candidate) => candidate.key === "type")!;
 
-    expect(field.helpText).toMatch(/local.*redirect.*active/i);
-    expect(field.helpText).toMatch(/preload and action/i);
+    expect(field.helpText).toMatch(/local.*redirect.*preload.*action/i);
+    expect(field.helpText).not.toMatch(/not active/i);
     expect(field.helpText).not.toMatch(/#\d+/);
   });
 });

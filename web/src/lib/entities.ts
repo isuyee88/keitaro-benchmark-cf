@@ -314,7 +314,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         options: ["local", "redirect", "preload", "action"].map((v) => ({ value: v, label: v })),
         defaultValue: "local",
         helpText:
-          "Only local (HTML + {offer} CTA) and redirect (external URL) are active for live delivery; preload and action are not active in published Flows.",
+          "local (HTML + {offer} CTA), redirect (external URL), preload (server-fetched HTML with <base> + {offer} CTA), and action (404 / HTML / text) are active for live delivery.",
       },
       // 0029 对齐 epic（#144）：state 三态对齐 offers。
       {
