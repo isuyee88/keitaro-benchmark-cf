@@ -93,6 +93,7 @@ const MIGRATIONS = [
   "0070_sync_jobs_and_proposals.sql",
   "0071_zone_conv_rollup.sql",
   "0072_connector_credentials.sql",
+  "0073_campaign_state_policy.sql",
 ];
 
 interface SqliteStatement {

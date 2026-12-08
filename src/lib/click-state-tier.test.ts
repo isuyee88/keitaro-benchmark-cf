@@ -25,4 +25,19 @@ describe("classifyCampaignClickTier (#1033)", () => {
     const res = classifyCampaignClickTier({ bindVisitors: null }, [limitFlow]);
     expect(res).toMatchObject({ tier: "exact", syncDoRequired: true, estimatedDoPer1kClicks: 2000 });
   });
+
+  it("respects explicit statePolicy=edge when stateless, but refuses downgrade when stateful or envOverride=exact", () => {
+    const edgeOk = classifyCampaignClickTier({ bindVisitors: null, statePolicy: "edge" }, [
+      { state: "active", filters: null },
+    ]);
+    expect(edgeOk).toMatchObject({ tier: "edge", syncDoRequired: false, estimatedDoPer1kClicks: 0 });
+
+    const refused = classifyCampaignClickTier({ bindVisitors: "s", statePolicy: "edge" }, []);
+    expect(refused).toMatchObject({ tier: "exact", syncDoRequired: true });
+
+    const envForced = classifyCampaignClickTier({ bindVisitors: null, statePolicy: "edge" }, [], {
+      envOverride: "exact",
+    });
+    expect(envForced).toMatchObject({ tier: "exact", reasons: ["env_override:exact"] });
+  });
 });
