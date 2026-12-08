@@ -242,9 +242,18 @@ textarea {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 .tc-btn:hover:not(:disabled) {
   background: var(--tc-active);
+  transform: translateY(-1px);
+}
+.tc-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
 }
 .tc-btn:disabled {
   color: var(--tc-border-strong);
@@ -368,6 +377,8 @@ textarea {
   padding: 0 8px;
   border-bottom: 1px solid var(--tc-divider);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease;
 }
 /* #24：可排序表头。按钮重置成纯文本，避免默认按钮样式影响视觉基线。 */
 .tc-th-sort {
@@ -577,6 +588,35 @@ textarea {
 .tc-report-scroll {
   max-height: calc(100vh - 220px);
   overflow: auto;
+}
+
+/* —— GPU 合成层微动效与骨架屏（对照 ui-ux-pro-max motion.csv，严格只动 transform/opacity/background-position） —— */
+@keyframes tcPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.tc-page-enter {
+  animation: tcPageEnter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes tcShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.tc-skeleton {
+  background: linear-gradient(90deg, var(--tc-surface-muted) 25%, var(--tc-active) 50%, var(--tc-surface-muted) 75%);
+  background-size: 200% 100%;
+  animation: tcShimmer 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

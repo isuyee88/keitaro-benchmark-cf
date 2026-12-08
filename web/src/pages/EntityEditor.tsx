@@ -2339,6 +2339,149 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     </div>
   );
 
+  // —— Flows / Offers：整页全宽多 Tab 工作区（告别左侧半边弹窗） ——
+  if (ui.editor === "fullpage") {
+    return (
+      <>
+        {!embedded && <SingleLeaveBlocker />}
+        <section data-testid="fullpage-entity-editor" className="tc-page-enter space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
+            <div className="flex items-center gap-3">
+              <button type="button" className="tc-btn" onClick={close}>
+                ← Back
+              </button>
+              <h1 className="text-lg font-medium text-[var(--tc-text-strong)]">
+                {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+              </h1>
+            </div>
+            <div className="flex items-center gap-2">
+              {!isNew && entityClicksLogUrl(name, id) && (
+                <button
+                  type="button"
+                  className="tc-btn"
+                  onClick={() => {
+                    const target = entityClicksLogUrl(name, id);
+                    if (target) void navigate(target);
+                  }}
+                >
+                  Log
+                </button>
+              )}
+              <a
+                className="tc-link inline-flex items-center gap-1 text-sm"
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  help.open(entityHelpTopic(name));
+                }}
+              >
+                <Icon name="external" width={14} height={14} />
+                Documentation
+              </a>
+              <button type="button" className="tc-btn" onClick={close}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form={formId}
+                className="tc-btn tc-btn-primary"
+                disabled={
+                  save.isPending ||
+                  batchBusy ||
+                  (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
+                  Boolean(editorValidationError) ||
+                  detailBlocked ||
+                  selectorCatalogBlocked ||
+                  offersBlocked
+                }
+              >
+                {save.isPending ? "Saving…" : isNew ? ui.submitLabel : "Save"}
+              </button>
+            </div>
+          </header>
+
+          {ui.tabs && (
+            <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)]">
+              {ui.tabs
+                .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
+                .map((t) => (
+                  <EditorTabButton
+                    key={t}
+                    label={t}
+                    active={tab === t}
+                    count={
+                      name === "flows"
+                        ? t === "Filters"
+                          ? savedFilterCount
+                          : t === "Monitoring"
+                            ? savedMonitoringCount
+                            : undefined
+                        : undefined
+                    }
+                    onClick={() => setTab(t)}
+                  />
+                ))}
+            </div>
+          )}
+
+          {!isNew && !q.isError && seenQData === null ? (
+            <div className="space-y-3 py-6">
+              <div className="tc-skeleton h-8 w-1/3 rounded" />
+              <div className="tc-skeleton h-24 w-full rounded" />
+            </div>
+          ) : q.isError ? (
+            detailError
+          ) : (
+            <form
+              id={formId}
+              data-testid="entity-form"
+              className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-5 shadow-sm"
+              noValidate={name === "flows" && isNew}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (name === "flows" && isNew) {
+                  if (!creation.locked && validateTaskDrafts()) {
+                    markSubmitted(formRef.current);
+                    void creation.submit(() => ({
+                      ...body(),
+                      monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
+                    }));
+                  }
+                } else {
+                  save.mutate();
+                }
+              }}
+            >
+              {err && (
+                <p role="alert" data-testid="entity-form-error" className="mb-3 text-sm text-[var(--tc-neg)]">
+                  {(err as Error).message}
+                </p>
+              )}
+              {editorValidationError && (
+                <p role="alert" data-testid="entity-validation-error" className="mb-3 text-sm text-[var(--tc-neg)]">
+                  {editorValidationError}
+                </p>
+              )}
+              <div className={name === "flows" && tab === "Schema" ? "w-full" : "max-w-[960px]"}>
+                {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                {name === "flows" && (
+                  <div hidden={!flowType.showFilters || tab !== "Filters"}>
+                    <FlowFiltersEditor
+                      value={String(form.filters ?? "")}
+                      active={flowType.showFilters && tab === "Filters"}
+                      onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                      onCountChange={setFilterDraftCount}
+                    />
+                  </div>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
+      </>
+    );
+  }
+
   // —— Landing Page：整页双栏编辑器（左：基础与默认内容；右：Flow 过滤规则 + A/B Test 变体池） ——
   if (ui.editor === "landing") {
     const landingSaveDisabled = save.isPending || Boolean(editorValidationError) || !String(form.name ?? "").trim();
@@ -3206,12 +3349,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           <MantineModal.Root
             opened
             onClose={close}
-            size={800}
+            size={840}
             padding={0}
-            centered={false}
-            yOffset="0.5rem"
-            xOffset="0.5rem"
-            transitionProps={{ duration: 0 }}
+            centered
+            transitionProps={{ transition: "pop", duration: 180 }}
             zIndex={entityModalLayer.zIndex}
             lockScroll={false}
             closeOnEscape={false}

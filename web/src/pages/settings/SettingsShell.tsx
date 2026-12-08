@@ -116,9 +116,13 @@ export function SettingsRow({
   );
 }
 
-/** 灰色勾选卡片：参考 Main/Bot lists/System 的分组容器。 */
+/** 分组卡片：采用清晰表面对比，避免勾选文字与底色融为一体。 */
 export function CheckCard({ children }: { children: ReactNode }) {
-  return <div className="mb-6 rounded-md bg-[var(--tc-active)] px-4 py-3">{children}</div>;
+  return (
+    <div className="mb-6 space-y-1.5 rounded-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3">
+      {children}
+    </div>
+  );
 }
 
 export function CheckLine({
@@ -133,12 +137,25 @@ export function CheckLine({
   hint?: string;
 }) {
   return (
-    <div className="py-[5px]">
-      <label className="flex items-start gap-2 text-sm text-[var(--tc-text)]">
-        <input type="checkbox" className="mt-[2px]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span>{children}</span>
+    <div
+      className={`rounded-md border px-3 py-2 transition-[background-color,border-color] duration-150 ${
+        checked
+          ? "border-[var(--tc-accent)] bg-[color-mix(in_srgb,var(--tc-accent)_10%,var(--tc-surface))]"
+          : "border-transparent hover:bg-[var(--tc-surface-muted)]"
+      }`}
+    >
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+        <input
+          type="checkbox"
+          className="mt-[2px] h-4 w-4 shrink-0 cursor-pointer accent-[var(--tc-accent)]"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span className={checked ? "font-medium text-[var(--tc-text-strong)]" : "text-[var(--tc-text)]"}>
+          {children}
+        </span>
       </label>
-      {hint && <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
+      {hint && <p className="mt-1 ml-6.5 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
     </div>
   );
 }
