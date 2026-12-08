@@ -23,7 +23,15 @@ import { activeFlowCampaignScopeSql, landingFlowCampaignScopeSql } from "./flow-
 
 type Row = Record<string, unknown>;
 type WriteGuard = { sql: string; params: unknown[] };
-type LandingRow = { id: unknown; html: unknown; type?: unknown; url?: unknown; redirect_type?: unknown };
+type LandingRow = {
+  id: unknown;
+  html: unknown;
+  type?: unknown;
+  url?: unknown;
+  redirect_type?: unknown;
+  action_type?: unknown;
+  action_payload?: unknown;
+};
 export type LandingPublicationEnvironment = { LANDING_DELIVERY_PUBLISHER?: string };
 export interface DeliveryPublicationContext extends LandingPublicationEnvironment {
   fallbackOfferId?: string;
@@ -108,6 +116,27 @@ function deliveryShape(flow: FlowConfig, fallbackOfferId: string) {
 }
 
 /** Stage A may reuse authenticated history, but must never mint a new v2 payload. */
+function landingDeliveryMatches(saved: LandingDeliveryVersion, row: LandingRow): boolean {
+  if (saved.delivery.kind === "local") {
+    return row.type === "local" && row.html === saved.delivery.html && row.url == null;
+  }
+  if (saved.delivery.kind === "action") {
+    return (
+      row.type === "action" &&
+      row.html == null &&
+      row.url == null &&
+      row.action_type === saved.delivery.actionType &&
+      (row.action_payload ?? null) === saved.delivery.actionPayload
+    );
+  }
+  return (
+    row.type === "redirect" &&
+    row.html == null &&
+    row.url === saved.delivery.url &&
+    row.redirect_type === saved.delivery.redirectType
+  );
+}
+
 async function existingDeliveryVersion(
   db: D1Database,
   flow: FlowConfig,
@@ -140,16 +169,7 @@ async function existingDeliveryVersion(
     for (const entry of entries) {
       const saved = await loadLandingDeliveryVersion(db, entry.landingId, entry.landingVersionId!);
       const row = content.get(entry.landingId);
-      if (
-        !saved ||
-        !row ||
-        (saved.delivery.kind === "local"
-          ? row.type !== "local" || row.html !== saved.delivery.html || row.url != null
-          : row.type !== "redirect" ||
-            row.html != null ||
-            row.url !== saved.delivery.url ||
-            row.redirect_type !== saved.delivery.redirectType)
-      ) {
+      if (!saved || !row || !landingDeliveryMatches(saved, row)) {
         matches = false;
         break;
       }
@@ -208,20 +228,31 @@ export async function prepareFlowDeliveryRuntime(
   for (const id of referencedLandings(flow)) {
     const row = await queryOne<LandingRow>(
       db,
-      "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      "SELECT id,html,type,url,redirect_type,action_type,action_payload FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
       [id],
     );
     if (!row) throw new Error("Landing changed before runtime preparation");
     const next = landingOverride && String(landingOverride.id) === id ? landingOverride : row;
     const controlled = flow.landingOfferMode === "independent" || flow.offerSelection === "after_click";
-    if (controlled && independentLandingShapeError(next.type, next.html, next.url, next.redirect_type))
+    if (
+      controlled &&
+      independentLandingShapeError(
+        next.type,
+        next.html,
+        next.url,
+        next.redirect_type,
+        "https://tracker.invalid",
+        next.action_type,
+      )
+    )
       throw new Error("Landing delivery requires local HTML with an explicit CTA or a valid Redirect URL");
     if (
       next.type === "redirect" &&
       audiences.some((audience) => typeof next.url !== "string" || !isLandingRedirectTemplate(next.url, audience))
     )
       throw new Error("Landing Redirect URL must be outside the tracker and Campaign domains");
-    if (!["local", "redirect"].includes(String(next.type))) throw new Error("Unsupported Landing delivery type");
+    if (!["local", "redirect", "action"].includes(String(next.type)))
+      throw new Error("Unsupported Landing delivery type");
     snapshots.push(row);
     content.push({ ...next, id });
   }
@@ -230,7 +261,7 @@ export async function prepareFlowDeliveryRuntime(
   const requiresVersion =
     flow.landingOfferMode === "independent" ||
     (flow.offerSelection === "after_click" && canPublishLandingDeliveryV2(context)) ||
-    content.some((row) => row.type === "redirect");
+    content.some((row) => row.type === "redirect" || row.type === "action");
   if (requiresVersion && !prepared?.flowVersionId) throw new Error("Flow runtime preparation failed");
   const references = [];
   // Pin the original read bytes, including when the new Landing content was prepared above.
@@ -380,7 +411,7 @@ export async function attachRuntimeVersions(
     }
     const ids = referencedLandings(flow);
     const v2 =
-      ids.some((id) => byId.get(id)?.type === "redirect") ||
+      ids.some((id) => byId.get(id)?.type === "redirect" || byId.get(id)?.type === "action") ||
       (flow.landingOfferMode === "paired" && flow.offerSelection === "after_click");
     if (!v2 && flow.landingOfferMode !== "independent") {
       result.push(flow);
@@ -425,7 +456,13 @@ export async function attachRuntimeVersions(
                         redirectType: row.redirect_type,
                         cta: { kind: "external_query", parameter: "_cta" },
                       }
-                    : { kind: "local", html: row.html, cta: { kind: "anchor_href", placeholder: "{offer}" } },
+                    : row.type === "action"
+                      ? {
+                          kind: "action",
+                          actionType: row.action_type,
+                          actionPayload: row.action_payload ?? null,
+                        }
+                      : { kind: "local", html: row.html, cta: { kind: "anchor_href", placeholder: "{offer}" } },
               }),
             );
           versions.set(id, (await savedV2.get(id)!).landingVersionId);

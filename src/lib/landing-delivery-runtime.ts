@@ -358,7 +358,7 @@ async function eligible(db: D1Database, kind: "landing" | "offer", ids: readonly
     prepareStmt(
       primary(db),
       kind === "landing"
-        ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect')`
+        ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect','action')`
         : `SELECT id FROM offers WHERE id IN (${marks}) AND status='active' AND archived_at IS NULL`,
       unique,
     ).all<{ id: string | number }>(),
@@ -715,9 +715,33 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     let response: Response;
     let url: string | undefined;
     let responseKind: "html" | "http302" | "meta" | "js" = "html";
+    let suppressObserve = false;
     if (landing.delivery.kind === "local") {
       const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
       response = rewriteLandingCta(landing.delivery.html, `${input.audience}/cta/${token}`, actual);
+    } else if (landing.delivery.kind === "action") {
+      const { actionType, actionPayload } = landing.delivery;
+      if (actionType === "show_404") {
+        suppressObserve = true;
+        response = new Response(JSON.stringify({ ok: false, status: 404 }), {
+          status: 404,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" },
+        });
+      } else if (actionType === "do_nothing") {
+        suppressObserve = true;
+        response = new Response(null, { status: 200, headers: { "Cache-Control": "private, no-store" } });
+      } else if (actionType === "show_html") {
+        response = new Response(actionPayload ?? "", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" },
+        });
+      } else {
+        // show_text 与其他未支持跳转的动作安全兜底为纯文本输出。
+        response = new Response(actionPayload ?? "", {
+          status: 200,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" },
+        });
+      }
     } else {
       const token = await encryptExternalCtaToken(payload, env.CLICK_TOKEN_SECRET);
       url = buildLandingRedirectUrl(landing.delivery.url, token, input.audience, macros);
@@ -743,10 +767,16 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
             ? "js"
             : "meta";
     }
-    observeLanding(env, input, version, input.root, landingId, responseKind, flags.observe, nowMs);
+    if (!suppressObserve) {
+      observeLanding(env, input, version, input.root, landingId, responseKind, flags.observe, nowMs);
+    }
     return {
       ok: true,
-      deliveryControls: { privacy: flags.privacy, observe: flags.observe, cookies: flags.bind },
+      deliveryControls: {
+        privacy: flags.privacy,
+        observe: !suppressObserve && flags.observe,
+        cookies: !suppressObserve && flags.bind,
+      },
       response,
       landingId,
       selectedOfferId,
