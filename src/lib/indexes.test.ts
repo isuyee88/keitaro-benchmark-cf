@@ -64,9 +64,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.62.0（0076 landing routing rules）", () => {
+  it("迁移链最终 schema_version == 1.63.0（0077 conversion dimensions）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.62.0");
+    expect(row.value).toBe("1.63.0");
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_db_state'").get(),
     ).toBeTruthy();

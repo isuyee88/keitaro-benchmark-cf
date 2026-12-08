@@ -1653,6 +1653,38 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
     });
   }
 
+  if (name === "campaigns") {
+    // 报表一键 Block（把高花费 0 转化 Zone ID / 国家 / IP 等直接追加进 Campaign 黑名单并失效 live-config 缓存）。
+    r.post("/:id/blacklist-rule", async (c) => {
+      if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+      const id = c.req.param("id");
+      const body = await readObject(c);
+      if (!body || typeof body.type !== "string" || typeof body.value !== "string") {
+        return c.json({ ok: false, status: 400, error: "type and value are required" }, 400);
+      }
+      const type = body.type.trim();
+      const value = body.value.trim();
+      const row = await queryOne<{ blacklist: string | null }>(
+        c.env.DB,
+        "SELECT blacklist FROM campaigns WHERE id = ? AND archived_at IS NULL",
+        [id],
+      );
+      if (!row) return c.json({ ok: false, status: 404, error: "Campaign not found" }, 404);
+      let existing: Array<{ type: string; value: string }> = [];
+      try {
+        const parsed = row.blacklist ? JSON.parse(row.blacklist) : [];
+        if (Array.isArray(parsed)) existing = parsed;
+      } catch {
+        existing = [];
+      }
+      const duplicate = existing.some((item) => item.type === type && item.value === value);
+      const next = duplicate ? existing : [...existing, { type, value }];
+      const res = await updateEntityObject(c, "campaigns", id, { blacklist: JSON.stringify(next) });
+      if (res.status >= 400) return res;
+      return c.json({ ok: true, added: !duplicate, rulesCount: next.length });
+    });
+  }
+
   if (name === "networks") registerNetworkRoutes(r);
   if (name === "sources") registerSourceConnectorRoutes(r);
 

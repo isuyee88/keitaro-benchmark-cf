@@ -97,6 +97,7 @@ const MIGRATIONS = [
   "0074_admin_read_amp_indexes.sql",
   "0075_landing_domain_alias.sql",
   "0076_landing_routing_rules.sql",
+  "0077_conversion_dimensions.sql",
 ];
 
 interface SqliteStatement {

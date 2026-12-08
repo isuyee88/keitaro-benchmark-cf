@@ -16,13 +16,22 @@ import {
   type MetricConversionType,
 } from "./report";
 
-/** 维度 → D1 conversions 列（只有有归因快照的维度可查）。 */
+/** 维度 → D1 conversions 列（0077 起扩展至点击国家/设备/OS/浏览器/SubID1..5）。 */
 export const CONVERSION_DIM_COL: Partial<Record<Dim, string>> = {
   campaignId: "campaign_id",
   offerId: "offer_id",
   flowId: "flow_id",
   landingId: "landing_id",
   sourceId: "source_id",
+  country: "country",
+  device: "device",
+  os: "os",
+  browser: "browser",
+  subId1: "sub_id_1",
+  subId2: "sub_id_2",
+  subId3: "sub_id_3",
+  subId4: "sub_id_4",
+  subId5: "sub_id_5",
 };
 
 export interface ConversionCounts {

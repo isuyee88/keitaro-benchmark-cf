@@ -759,7 +759,16 @@ export async function executeClick(
           blacklist: entryBlacklist,
           whitelist: entryWhitelist,
         },
-        { ip, country: dims.country, ua, referrer: dims.referrer, ipClass: undefined },
+        {
+          ip,
+          country: dims.country,
+          ua,
+          referrer: dims.referrer,
+          ipClass: undefined,
+          subId1: input.url.searchParams.get("sub_id_1") ?? input.url.searchParams.get("sub1") ?? undefined,
+          subId2: input.url.searchParams.get("sub_id_2") ?? input.url.searchParams.get("sub2") ?? undefined,
+          subId3: input.url.searchParams.get("sub_id_3") ?? input.url.searchParams.get("sub3") ?? undefined,
+        },
       )
     : null;
   const entryBindVisitors =
@@ -946,7 +955,16 @@ export async function executeClick(
           blacklist: entryCampaignCfg.blacklist ?? [],
           whitelist: entryCampaignCfg.whitelist ?? [],
         },
-        { ip, country: dims.country, ua, referrer: dims.referrer, ipClass: ipClassForRules },
+        {
+          ip,
+          country: dims.country,
+          ua,
+          referrer: dims.referrer,
+          ipClass: ipClassForRules,
+          subId1: input.url.searchParams.get("sub_id_1") ?? input.url.searchParams.get("sub1") ?? undefined,
+          subId2: input.url.searchParams.get("sub_id_2") ?? input.url.searchParams.get("sub2") ?? undefined,
+          subId3: input.url.searchParams.get("sub_id_3") ?? input.url.searchParams.get("sub3") ?? undefined,
+        },
       )
     : null;
   if (entryBlockRule) {

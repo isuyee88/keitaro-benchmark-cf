@@ -113,10 +113,8 @@ describe("#498 trend dimension query contracts (mirrors lib/report.ts + report-m
   });
 
   it("refuses D1 conversion queries for non-attribution dims and unmappable filter dims", () => {
-    expect(trendDimensionConversionQuery("country", "day", SINCE, undefined, undefined, undefined)).toBeNull();
-    expect(
-      trendDimensionConversionQuery("campaignId", "day", SINCE, undefined, { device: "desktop" }, undefined),
-    ).toBeNull();
+    expect(trendDimensionConversionQuery("subId", "day", SINCE, undefined, undefined, undefined)).toBeNull();
+    expect(trendDimensionConversionQuery("campaignId", "day", SINCE, undefined, { subId: "s1" }, undefined)).toBeNull();
     const q = trendDimensionConversionQuery("offerId", "day", SINCE, undefined, { offerId: "in:o1,o2" }, undefined)!;
     expect(q.sql).toContain("offer_id IN (?,?)");
     expect(q.params).toEqual([SINCE, "o1", "o2"]);
@@ -282,10 +280,10 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
   });
 
   it("flags conversion metrics unavailable for click-only dimensions and skips D1", async () => {
-    const query = vi.fn().mockResolvedValue({ data: [{ dim_value: "US", clicks: 3 }] });
+    const query = vi.fn().mockResolvedValue({ data: [{ dim_value: "s1", clicks: 3 }] });
     const db = { prepare: vi.fn() };
     const response = await adminRequest(
-      `/api/report/over?bucket=day&dim=country&metrics=1&since_iso=${SINCE}`,
+      `/api/report/over?bucket=day&dim=subId&metrics=1&since_iso=${SINCE}`,
       {},
       { ANALYTICS_SQL: { query }, ...withEdgeCache({}), DB: db },
     );

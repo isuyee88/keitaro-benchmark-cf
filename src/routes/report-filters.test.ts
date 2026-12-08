@@ -18,9 +18,9 @@ describe("report filters across time series", () => {
     const query = vi.fn().mockResolvedValue({ data: [] });
     const env = { ANALYTICS_SQL: { query }, DB: {} };
     for (const endpoint of [
-      "over?bucket=day&filter_country=US",
-      "group?dims=browser",
-      "group?dims=offerId&filter_os=iOS",
+      "over?bucket=day&filter_subId=s1",
+      "group?dims=subId",
+      "group?dims=offerId&filter_subId=s1",
     ]) {
       const response = await adminRequest(`/api/report/${endpoint}&metrics=1&since_iso=${SINCE}`, {}, env);
       expect(response.status).toBe(200);
@@ -82,11 +82,11 @@ describe("report filters across time series", () => {
     const rows = await queryConversionBuckets(db, "day", SINCE, undefined, { campaignId: "a", offerId: "o" });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ conversions: 1, revenue: 3, payout: 1 });
-    expect(await queryConversionBuckets(db, "day", SINCE, undefined, { country: "US" })).toEqual([]);
+    expect(await queryConversionBuckets(db, "day", SINCE, undefined, { subId: "s1" })).toEqual([]);
   });
 
   it("does not query unfiltered conversions for a click-only dimension", () => {
-    const q = conversionBucketQuery("day", SINCE, undefined, { country: "US" });
+    const q = conversionBucketQuery("day", SINCE, undefined, { subId: "s1" });
     expect(q.sql).toContain("1 = 0");
   });
 

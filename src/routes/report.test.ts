@@ -389,16 +389,16 @@ describe("GET /api/report 路由", () => {
     expect(body.rows[0]).toMatchObject({ bucket: "2026-11-01 00:00:00", conversions: 2, revenue: 12, profit: 12 });
   });
 
-  it("/over metrics=1 但维度无 D1 归因列（country）→ 不查 D1，指标为 0", async () => {
+  it("/over metrics=1 但维度无 D1 归因列（subId）→ 不查 D1，指标为 0", async () => {
     const mockQuery = vi.fn().mockResolvedValue({
-      data: [{ country: "US", clicks: "3", uniques: "1", cost: "0" }],
+      data: [{ subId: "s-1", clicks: "3", uniques: "1", cost: "0" }],
     });
     const db = { prepare: vi.fn() };
     const env = { ANALYTICS_SQL: { query: mockQuery }, DB: db };
-    const r = await adminRequest("/api/report/over?dim=country&metrics=1", {}, env);
+    const r = await adminRequest("/api/report/over?dim=subId&metrics=1", {}, env);
     expect(r.status).toBe(200);
     const body: any = await r.json();
-    expect(body.rows[0]).toMatchObject({ country: "US", conversions: 0, revenue: 0, roi: 0 });
+    expect(body.rows[0]).toMatchObject({ subId: "s-1", conversions: 0, revenue: 0, roi: 0 });
     expect(db.prepare).not.toHaveBeenCalled();
   });
 
