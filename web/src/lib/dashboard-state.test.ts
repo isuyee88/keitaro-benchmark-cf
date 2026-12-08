@@ -12,7 +12,7 @@ import {
 describe("Dashboard panel metric capabilities", () => {
   const row = { clicks: 12, uniques: 10, conversions: 0 };
 
-  it.each(["country", "device", "os", "browser"] as const)(
+  it.each(["subId", "region", "city", "connection"] as const)(
     "shows unavailable %s conversion metrics as unknown rather than zero",
     (dimension) => {
       expect(dashboardPanelMetricValue(dimension, "conversions", row)).toBe("—");
@@ -21,7 +21,7 @@ describe("Dashboard panel metric capabilities", () => {
     },
   );
 
-  it.each(["campaignId", "landingId", "offerId", "sourceId"] as const)(
+  it.each(["campaignId", "landingId", "offerId", "sourceId", "country", "device", "os", "browser"] as const)(
     "retains known zero conversions for %s",
     (dimension) => {
       expect(dashboardPanelMetricValue(dimension, "conversions", row)).toBe(0);

@@ -3,14 +3,18 @@ import { parseFormula } from "../../../shared/custom-metrics";
 import { hasConversionMetrics, displayReportMetric } from "../../../shared/report-capabilities";
 
 describe("report conversion metric availability", () => {
-  it("supports captured entity dimensions but not click-only grouping/filter dimensions", () => {
+  it("supports captured entity and 0077 snapshot dimensions, masking only click-only dimensions", () => {
     expect(hasConversionMetrics([], {})).toBe(true);
     expect(hasConversionMetrics(["campaignId", "offerId"], { sourceId: "1" })).toBe(true);
-    for (const field of ["country", "browser", "os", "device", "subId"]) {
+    for (const field of ["country", "browser", "os", "device", "subId1", "subId2", "subId3"]) {
+      expect(hasConversionMetrics([field], {})).toBe(true);
+      expect(hasConversionMetrics(["offerId"], { [field]: "value" })).toBe(true);
+    }
+    for (const field of ["subId", "region", "city", "connection"]) {
       expect(hasConversionMetrics([field], {})).toBe(false);
       expect(hasConversionMetrics(["offerId"], { [field]: "value" })).toBe(false);
     }
-    expect(hasConversionMetrics([], { country: "" })).toBe(true);
+    expect(hasConversionMetrics([], { subId: "" })).toBe(true);
   });
 
   it("renders a dash for unavailable conversion and financial values, retaining actual click metrics", () => {

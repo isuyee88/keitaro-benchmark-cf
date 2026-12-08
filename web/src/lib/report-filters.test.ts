@@ -91,12 +91,15 @@ describe("report filter UI contract", () => {
     expect(unavailable[0].cost).toBe(2);
     vi.mocked(apiFetch).mockResolvedValue({ ok: true, rows: [{ bucket: "2026-11-01" }] });
     expect(
-      (await fetchTimeSeriesReport("day", "2026-11-01T00:00:00Z", { metrics: true, filters: { browser: "Chrome" } }))[0]
+      (await fetchTimeSeriesReport("day", "2026-11-01T00:00:00Z", { metrics: true, filters: { subId: "s1" } }))[0]
         .conversionMetricsAvailable,
     ).toBe(false);
     expect(
-      (await fetchGroupedReport(["country"], "2026-11-01T00:00:00Z", { metrics: true })).conversionMetricsAvailable,
+      (await fetchGroupedReport(["subId"], "2026-11-01T00:00:00Z", { metrics: true })).conversionMetricsAvailable,
     ).toBe(false);
+    expect(
+      (await fetchGroupedReport(["country"], "2026-11-01T00:00:00Z", { metrics: true })).conversionMetricsAvailable,
+    ).toBe(true);
     expect(
       (await fetchGroupedReport(["campaignId"], "2026-11-01T00:00:00Z", { metrics: true })).conversionMetricsAvailable,
     ).toBe(true);
