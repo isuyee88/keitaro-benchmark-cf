@@ -9,10 +9,20 @@ const encoder = new TextEncoder();
 export const MAX_PUBLICATION_MANIFEST_BYTES = 1_048_576;
 export const PUBLICATION_MANIFEST_CHUNK_BYTES = 131_072;
 
+function publicationSnapshotMetadata(row: Row): string {
+  const base = { type: row.type, url: row.url ?? null, redirect_type: row.redirect_type };
+  if (row.type !== "action") return JSON.stringify(base);
+  return JSON.stringify({
+    ...base,
+    action_type: row.action_type ?? null,
+    action_payload: row.action_payload ?? null,
+  });
+}
+
 /** Immutable management evidence, never an executable Landing version. */
 export async function saveLandingPublicationSnapshot(db: D1Database, row: Row): Promise<Reference> {
   const id = String(row.id);
-  const metadata = JSON.stringify({ type: row.type, url: row.url ?? null, redirect_type: row.redirect_type });
+  const metadata = publicationSnapshotMetadata(row);
   const html = row.html ?? null;
   if (
     !id ||
@@ -80,6 +90,8 @@ export function landingPublicationGuard(references: readonly Reference[]): Landi
       WHERE l.id=json_extract(ref.value,'$.id') AND s.snapshot_hash=json_extract(ref.value,'$.hash')
         AND l.html IS s.html AND l.type IS json_extract(s.metadata_json,'$.type')
         AND l.url IS json_extract(s.metadata_json,'$.url') AND l.redirect_type IS json_extract(s.metadata_json,'$.redirect_type')
+        AND (l.type <> 'action' OR (l.action_type IS json_extract(s.metadata_json,'$.action_type')
+          AND l.action_payload IS json_extract(s.metadata_json,'$.action_payload')))
         AND l.state='active' AND l.archived_at IS NULL)
     WHEN 'campaign' THEN (SELECT json_array(id,default_offer_id,domain_id) FROM campaigns WHERE id=json_extract(ref.value,'$.id')) IS NOT json_extract(ref.value,'$.value')
     WHEN 'domain' THEN (SELECT json_array(id,hostname,status,archived_at) FROM domains WHERE id=json_extract(ref.value,'$.id')) IS NOT json_extract(ref.value,'$.value')

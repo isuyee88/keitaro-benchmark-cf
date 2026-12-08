@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { executeBatch, prepareStmt, queryOne, type DbLike } from "../infra/db";
 import { hasControlledLandingCta } from "./runtime-versions";
+import { FLOW_ACTION_TYPES } from "../../shared/flow-schema";
 
 const encoder = new TextEncoder();
 const id = z
@@ -38,17 +39,25 @@ const redirectDelivery = z.strictObject({
   redirectType: z.enum(["302", "meta", "js", "double_meta", "without_referrer", "middleware"]),
   cta: z.strictObject({ kind: z.literal("external_query"), parameter: z.literal("_cta") }),
 });
+const actionDelivery = z.strictObject({
+  kind: z.literal("action"),
+  actionType: z.enum(FLOW_ACTION_TYPES),
+  actionPayload: z
+    .string()
+    .refine((value) => encoder.encode(value).length <= 65_536)
+    .nullable(),
+});
 const landingSchema = z.strictObject({
   v: z.literal(2),
   landingId: id,
-  delivery: z.discriminatedUnion("kind", [localDelivery, redirectDelivery]),
+  delivery: z.discriminatedUnion("kind", [localDelivery, redirectDelivery, actionDelivery]),
 });
 // Keep local HTML out of JSON storage: escaping a valid 1 MiB HTML string can
 // exceed D1's 2,000,000-byte string/row limit. Its full bytes still enter the hash.
 const landingMetadataSchema = z.strictObject({
   v: z.literal(2),
   landingId: id,
-  delivery: z.discriminatedUnion("kind", [localDelivery.omit({ html: true }), redirectDelivery]),
+  delivery: z.discriminatedUnion("kind", [localDelivery.omit({ html: true }), redirectDelivery, actionDelivery]),
 });
 const landingEntry = z.strictObject({ landingId: id, landingVersionId: hash, weight, position });
 const offerEntry = z.strictObject({ offerId: id, weight, position });

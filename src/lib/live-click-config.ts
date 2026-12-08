@@ -125,7 +125,7 @@ export async function loadLiveClickConfig(
               AND l.id IS NULL)) AS has_nonlegacy_landing
       FROM flows f WHERE f.id IN ${visibleFlowIds} AND f.landing_offer_mode='paired'
       AND COALESCE(f.direct_url,'')='' AND COALESCE(f.action_type,'')='' AND (f.offer_selection='after_click'
-        OR EXISTS (SELECT 1 FROM landings l WHERE l.type='redirect' AND (
+        OR EXISTS (SELECT 1 FROM landings l WHERE l.type IN ('redirect','action') AND (
           (NOT EXISTS (SELECT 1 FROM flow_schema_rows WHERE flow_id=f.id AND weight>0) AND l.id=f.landing_id)
           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)))))`,
       [campaignId, campaignId],

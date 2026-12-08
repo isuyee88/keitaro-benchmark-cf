@@ -8,24 +8,48 @@ import {
   type LandingPublicationGuard,
 } from "./landing-publication-guard";
 
+const REDIRECT_TYPES = new Set(["302", "meta", "js", "double_meta", "without_referrer", "middleware"]);
+
+function isValidLocalLanding(type: unknown, html: unknown, url: unknown): boolean {
+  return type === "local" && url == null && typeof html === "string" && hasControlledLandingCta(html);
+}
+
+function isValidRedirectLanding(
+  type: unknown,
+  html: unknown,
+  url: unknown,
+  redirectType: unknown,
+  audience: string,
+): boolean {
+  return (
+    type === "redirect" &&
+    html == null &&
+    typeof url === "string" &&
+    REDIRECT_TYPES.has(String(redirectType)) &&
+    isLandingRedirectTemplate(url, audience)
+  );
+}
+
+function isValidActionLanding(type: unknown, url: unknown, actionType: unknown): boolean {
+  return type === "action" && url == null && typeof actionType === "string" && actionType.length > 0;
+}
+
 export function independentLandingShapeError(
   type: unknown,
   html: unknown,
   url?: unknown,
   redirectType: unknown = "302",
   audience = "https://tracker.invalid",
+  actionType?: unknown,
 ): string | null {
-  return (type === "local" &&
-    (url === null || url === undefined) &&
-    typeof html === "string" &&
-    hasControlledLandingCta(html)) ||
-    (type === "redirect" &&
-      (html === null || html === undefined) &&
-      typeof url === "string" &&
-      ["302", "meta", "js", "double_meta", "without_referrer", "middleware"].includes(String(redirectType)) &&
-      isLandingRedirectTemplate(url, audience))
-    ? null
-    : 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
+  if (
+    isValidLocalLanding(type, html, url) ||
+    isValidRedirectLanding(type, html, url, redirectType, audience) ||
+    isValidActionLanding(type, url, actionType)
+  ) {
+    return null;
+  }
+  return 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
 }
 
 export const independentLandingReferences = `SELECT 1 FROM flow_landing_pool p JOIN flows f ON f.id=p.flow_id
@@ -55,12 +79,23 @@ export async function independentLandingGuard(
       type: string;
       url: string | null;
       redirect_type: string;
+      action_type: string | null;
     }>(
       db,
-      "SELECT id,html,type,url,redirect_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      "SELECT id,html,type,url,redirect_type,action_type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
       [id],
     );
-    if (!row || independentLandingShapeError(row.type, row.html, row.url, row.redirect_type))
+    if (
+      !row ||
+      independentLandingShapeError(
+        row.type,
+        row.html,
+        row.url,
+        row.redirect_type,
+        "https://tracker.invalid",
+        row.action_type,
+      )
+    )
       return { error: "independent Landing target changed; local HTML with an explicit CTA is required" };
     rows.push(row);
   }
@@ -95,16 +130,27 @@ export async function independentActivationError(
     type: string;
     url: string | null;
     redirect_type: string;
+    action_type: string | null;
     state: string;
   }>(
     db,
-    `SELECT id,html,type,url,redirect_type,state FROM landings WHERE archived_at IS NULL
+    `SELECT id,html,type,url,redirect_type,action_type,state FROM landings WHERE archived_at IS NULL
     AND id IN (${landingIds.map(() => "?").join(",")})`,
     landingIds,
   );
   if (
     landingRows.length !== landingIds.length ||
-    landingRows.some((row) => independentLandingShapeError(row.type, row.html, row.url, row.redirect_type) !== null)
+    landingRows.some(
+      (row) =>
+        independentLandingShapeError(
+          row.type,
+          row.html,
+          row.url,
+          row.redirect_type,
+          "https://tracker.invalid",
+          row.action_type,
+        ) !== null,
+    )
   )
     return 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';
   return landingRows.some((row) => row.state === "active")

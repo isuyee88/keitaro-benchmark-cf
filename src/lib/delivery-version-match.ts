@@ -74,7 +74,11 @@ export function currentDeliveryVersionSql(
             OR (l.type='redirect' AND l.html IS NULL AND lv.html IS NULL
               AND json_extract(lv.payload_json,'$.delivery.kind')='redirect'
               AND json_extract(lv.payload_json,'$.delivery.url') IS l.url
-              AND json_extract(lv.payload_json,'$.delivery.redirectType') IS l.redirect_type))
+              AND json_extract(lv.payload_json,'$.delivery.redirectType') IS l.redirect_type)
+            OR (l.type='action' AND l.url IS NULL AND lv.html IS NULL
+              AND json_extract(lv.payload_json,'$.delivery.kind')='action'
+              AND json_extract(lv.payload_json,'$.delivery.actionType') IS l.action_type
+              AND json_extract(lv.payload_json,'$.delivery.actionPayload') IS l.action_payload))
       ))
   )`;
 }
