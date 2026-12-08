@@ -35,15 +35,25 @@ const baseRow = (over: Partial<ReportRow>): ReportRow => ({
 });
 
 describe("conversionDimensionQuery", () => {
-  it("只映射 D1 拥有的归因列；其他维度返回 null（不伪造数据）", () => {
+  it("映射 D1 归因列与 0077 扩展点击维度；未知维度返回 null", () => {
     expect(Object.keys(CONVERSION_DIM_COL).sort()).toEqual([
+      "browser",
       "campaignId",
+      "country",
+      "device",
       "flowId",
       "landingId",
       "offerId",
+      "os",
       "sourceId",
+      "subId1",
+      "subId2",
+      "subId3",
+      "subId4",
+      "subId5",
     ]);
-    expect(conversionDimensionQuery("country", "2026-11-01T00:00:00Z")).toBeNull();
+    expect(conversionDimensionQuery("country", "2026-11-01T00:00:00Z")?.sql).toContain("GROUP BY country");
+    expect(conversionDimensionQuery("subId1", "2026-11-01T00:00:00Z")?.sql).toContain("GROUP BY sub_id_1");
     expect(conversionDimensionQuery("subId", "2026-11-01T00:00:00Z")).toBeNull();
   });
 
@@ -99,7 +109,8 @@ describe("#53 groupedConversionQuery", () => {
     const q = groupedConversionQuery(["offerId"], "2026-11-01T00:00:00Z", undefined, "2026-11-03T00:00:00Z")!;
     expect(q.sql).toContain("created_at < ?");
     expect(q.params).toEqual(["2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z"]);
-    expect(groupedConversionQuery(["country"], "2026-11-01T00:00:00Z")).toBeNull();
+    expect(groupedConversionQuery(["subId"], "2026-11-01T00:00:00Z")).toBeNull();
+    expect(groupedConversionQuery(["country"], "2026-11-01T00:00:00Z")?.sql).toContain("country AS d0");
   });
 
   it("#492 时间分组维度走 D1 时间桶表达式（与 AE 侧同格式，视图按 values 合并）", () => {

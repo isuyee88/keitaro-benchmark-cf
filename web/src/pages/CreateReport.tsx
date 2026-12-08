@@ -17,7 +17,12 @@ import FilterDialog from "../components/FilterDialog";
 import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "../components/DateRange";
 import MantinePager from "../components/MantinePager";
 import ReportGrid from "../components/ReportGrid";
-import { ReportRowPauseButton, actionableEntityForDim } from "../components/ReportRowActions";
+import {
+  ReportRowBlockButton,
+  ReportRowPauseButton,
+  actionableEntityForDim,
+  blockRuleTypeForDim,
+} from "../components/ReportRowActions";
 import SavedReportsPopover from "../components/SavedReportsPopover";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
@@ -965,7 +970,11 @@ export default function CreateReport() {
                     ...shown.map((m) =>
                       displayReportMetric(m.key, conversionsAvailable, () => totalCell(m.key, rows), m.ast),
                     ),
-                    ...(actionableEntityForDim(activeApplied.dims?.[0]) ? [""] : []),
+                    ...(actionableEntityForDim(activeApplied.dims?.[0]) ||
+                    (activeApplied.dims?.some((d) => blockRuleTypeForDim(d) !== null) &&
+                      (Boolean(activeApplied.filters?.campaignId) || activeApplied.dims.includes("campaignId")))
+                      ? [""]
+                      : []),
                   ],
                 }
               : undefined
@@ -1006,16 +1015,29 @@ export default function CreateReport() {
               width: estimateAutoColumnWidth(m.key, m.label, pageRows, (r) => m.text(r)),
               render: m.render,
             })),
-            ...(actionableEntityForDim(activeApplied?.dims?.[0])
+            ...(actionableEntityForDim(activeApplied?.dims?.[0]) ||
+            (activeApplied?.dims?.some((d) => blockRuleTypeForDim(d) !== null) &&
+              (Boolean(activeApplied.filters?.campaignId) || activeApplied.dims.includes("campaignId")))
               ? [
                   {
                     key: "__actions",
                     label: "Action",
                     align: "right" as const,
-                    width: 82,
+                    width: 88,
                     render: (r: GroupedRow) => {
-                      const primaryDim = activeApplied!.dims[0];
+                      const dimsList = activeApplied!.dims;
+                      const primaryDim = dimsList[0];
                       const entity = actionableEntityForDim(primaryDim);
+                      const blockIdx = dimsList.findIndex((d) => blockRuleTypeForDim(d) !== null);
+                      const blockType = blockIdx >= 0 ? blockRuleTypeForDim(dimsList[blockIdx]) : null;
+                      const campIdx = dimsList.indexOf("campaignId");
+                      const campId = (campIdx >= 0 ? r.values[campIdx] : activeApplied?.filters?.campaignId) ?? "";
+                      if (blockType && campId && campId !== "(empty)") {
+                        const val = r.values[blockIdx] ?? "";
+                        if (val && val !== "(empty)" && val !== "—") {
+                          return <ReportRowBlockButton campaignId={campId} ruleType={blockType} value={val} />;
+                        }
+                      }
                       const id = r.values[0];
                       if (!entity || !id || id === "(empty)" || id === "—") return null;
                       const label = query.data?.labels?.[primaryDim]?.[id]

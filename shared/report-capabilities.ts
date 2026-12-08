@@ -1,7 +1,22 @@
 import type { MetricAst } from "./custom-metrics";
 
-/** Only these dimensions are captured in the D1 conversion attribution snapshot. */
-const CONVERSION_DIMENSIONS = new Set(["campaignId", "offerId", "flowId", "landingId", "sourceId"]);
+/** Only these dimensions are captured in the D1 conversion snapshot (0077+ expanded). */
+const CONVERSION_DIMENSIONS = new Set([
+  "campaignId",
+  "offerId",
+  "flowId",
+  "landingId",
+  "sourceId",
+  "country",
+  "device",
+  "os",
+  "browser",
+  "subId1",
+  "subId2",
+  "subId3",
+  "subId4",
+  "subId5",
+]);
 // #492 时间分组维度：按 created_at 桶聚合转化，与归因维度的转化可用性等价（D1 侧有同格式桶表达式）。
 const TIME_CONVERSION_DIMENSIONS = new Set(["year", "month", "week", "weekday", "day", "hour"]);
 const CONVERSION_METRICS = new Set(["conversions", "revenue", "payout", "profit", "cr", "epc", "roi"]);

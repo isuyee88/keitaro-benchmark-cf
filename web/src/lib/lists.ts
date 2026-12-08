@@ -4,7 +4,7 @@
 
 import { COUNTRY_CODES } from "../../../shared/countries";
 
-export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
+export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class" | "sub_id_1" | "sub_id_2" | "sub_id_3";
 
 export interface ListRule {
   type: ListRuleType;
@@ -17,6 +17,9 @@ export const LIST_TYPES: Array<{ value: ListRuleType; label: string; placeholder
   { value: "ua", label: "User agent contains", placeholder: "bot" },
   { value: "referrer", label: "Referrer contains", placeholder: "spam.example" },
   { value: "ip_class", label: "IP class", placeholder: "vpn" },
+  { value: "sub_id_1", label: "Sub ID 1 (Zone ID)", placeholder: "1204" },
+  { value: "sub_id_2", label: "Sub ID 2", placeholder: "sub2_value" },
+  { value: "sub_id_3", label: "Sub ID 3 (Publisher)", placeholder: "1322451" },
 ];
 
 /** 与后端 LIST_IP_CLASS_VALUES 同口径；unclassified 不可配（不可用=规则整体忽略）。 */

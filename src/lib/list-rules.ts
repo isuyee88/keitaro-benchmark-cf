@@ -6,14 +6,23 @@
 
 import { COUNTRY_CODES } from "../../shared/countries";
 
-export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class";
+export type ListRuleType = "ip" | "country" | "ua" | "referrer" | "ip_class" | "sub_id_1" | "sub_id_2" | "sub_id_3";
 
 export interface ListRule {
   type: ListRuleType;
   value: string;
 }
 
-export const LIST_RULE_TYPES: ListRuleType[] = ["ip", "country", "ua", "referrer", "ip_class"];
+export const LIST_RULE_TYPES: ListRuleType[] = [
+  "ip",
+  "country",
+  "ua",
+  "referrer",
+  "ip_class",
+  "sub_id_1",
+  "sub_id_2",
+  "sub_id_3",
+];
 
 /** Campaign 名单可用的 IP 分类（unclassified 不可配；功能关闭时该类型规则整体忽略）。 */
 export const LIST_IP_CLASS_VALUES = ["clean", "hosting", "abuse", "vpn", "tor"] as const;
@@ -25,6 +34,9 @@ export interface ListContext {
   referrer: string;
   /** undefined = 分类不可用（功能关闭/索引缺失）→ ip_class 规则 fail-open。 */
   ipClass?: string;
+  subId1?: string;
+  subId2?: string;
+  subId3?: string;
 }
 
 export interface CampaignLists {
@@ -122,6 +134,12 @@ export function matchesRule(rule: ListRule, ctx: ListContext): boolean {
       return ctx.referrer.toLowerCase().includes(v.toLowerCase());
     case "ip_class":
       return ctx.ipClass !== undefined && ctx.ipClass === v;
+    case "sub_id_1":
+      return (ctx.subId1 ?? "").trim() === v;
+    case "sub_id_2":
+      return (ctx.subId2 ?? "").trim() === v;
+    case "sub_id_3":
+      return (ctx.subId3 ?? "").trim() === v;
     default:
       return false;
   }

@@ -14,6 +14,87 @@ export function actionableEntityForDim(dim: string | undefined): ActionableRepor
   return null;
 }
 
+export type BlockableRuleType = "sub_id_1" | "sub_id_2" | "sub_id_3" | "country";
+
+export function blockRuleTypeForDim(dim: string | undefined): BlockableRuleType | null {
+  if (dim === "subId1") return "sub_id_1";
+  if (dim === "subId2") return "sub_id_2";
+  if (dim === "subId3") return "sub_id_3";
+  if (dim === "country") return "country";
+  return null;
+}
+
+/** 报表行「一键 Block」：将 Zone ID (subId1)/subId2/subId3/Country 直接加入对应 Campaign 黑名单。 */
+export function ReportRowBlockButton({
+  campaignId,
+  ruleType,
+  value,
+}: {
+  campaignId: string;
+  ruleType: BlockableRuleType;
+  value: string;
+}) {
+  const qc = useQueryClient();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const block = useMutation<unknown, Error, void>({
+    mutationFn: () =>
+      apiFetch(`/api/admin/campaigns/${encodeURIComponent(campaignId)}/blacklist-rule`, {
+        method: "POST",
+        body: JSON.stringify({ type: ruleType, value }),
+      }),
+    onSuccess: () => {
+      setConfirmOpen(false);
+      setDone(true);
+      setError(null);
+      void qc.invalidateQueries({ queryKey: ["entity", "campaigns", campaignId] });
+    },
+    onError: (e) => {
+      setConfirmOpen(false);
+      setError(e.message);
+    },
+  });
+
+  if (done) {
+    return (
+      <Text span size="xs" c="red" fw={500} data-testid={`report-row-blocked-${value}`}>
+        Blocked
+      </Text>
+    );
+  }
+
+  return (
+    <>
+      <Button
+        size="compact-xs"
+        variant="light"
+        color="red"
+        loading={block.isPending}
+        title={error ?? `Block ${ruleType}=${value} on Campaign #${campaignId}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setConfirmOpen(true);
+        }}
+        data-testid={`report-row-block-${value}`}
+      >
+        Block
+      </Button>
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Block dimension value"
+        message={`Add ${ruleType} = "${value}" to Campaign #${campaignId} blacklist immediately?`}
+        confirmLabel="Block"
+        tone="danger"
+        busy={block.isPending}
+        onConfirm={() => block.mutate()}
+        onCancel={() => setConfirmOpen(false)}
+      />
+    </>
+  );
+}
+
 export interface ReportRowActionTarget {
   entity: ActionableReportEntity;
   id: string;
