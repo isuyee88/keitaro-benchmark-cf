@@ -697,6 +697,8 @@ export const sourceSchema = z.object({
       (value) => parseS2SStatusMapping(value).ok,
       "s2s_status_mapping must be a JSON object mapping supported statuses to partner statuses",
     ),
+  /** Source S2S 回传最低金额门槛（0=不限制；>0 时转化 revenue/payout 低于该值不触发回传）。 */
+  s2s_min_payout: z.number().min(0).max(1_000_000).default(0),
 });
 
 export const networkSchema = z.object({
@@ -878,6 +880,7 @@ export const ENTITIES = {
       "s2s_statuses",
       // #348：{status:mapping} 的状态字典（迁移 0050 expand-only 加列）。
       "s2s_status_mapping",
+      "s2s_min_payout",
     ],
   },
   networks: {

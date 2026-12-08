@@ -391,6 +391,13 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "template", label: "From template", type: "template" },
       { key: "traffic_loss", label: "Traffic loss (%)", type: "number", defaultValue: 0 },
       { key: "s2s_postback", label: "S2S postback URL", type: "text", placeholder: "https://…" },
+      {
+        key: "s2s_min_payout",
+        label: "Min S2S payout ($)",
+        type: "number",
+        defaultValue: 0,
+        helpText: "Skip outbound S2S postback if conversion revenue/payout is below this threshold (0 = send all).",
+      },
       { key: "s2s_statuses", label: "Send only statuses", type: "textarea" },
       // #348：{status:mapping} 宏的状态字典（键=跟踪器状态，值=对端状态）。
       {

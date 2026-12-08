@@ -192,6 +192,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "template",
       "traffic_loss",
       "s2s_postback",
+      "s2s_min_payout",
       "s2s_statuses",
       "inbound_parameters",
       "api_config",

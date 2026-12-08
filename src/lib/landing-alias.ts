@@ -19,9 +19,12 @@ import { parseFlowFilters } from "../../shared/flow-filters";
 import { parseLandingRoutingRules, pickWeightedVariant, type LandingVariant } from "../../shared/landing-routing";
 import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
+import { writeClickDataPoint } from "./ae";
+import { extractDimensions } from "./dimensions";
 
 export interface LandingAliasRow {
   id: number | string;
+  campaign_id?: string | null;
   name: string;
   type: string;
   html: string | null;
@@ -52,7 +55,7 @@ export async function resolveLandingByAlias(
   if (cleanHost) {
     const domainBound = await queryOne<LandingAliasRow>(
       db,
-      `SELECT l.id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.state
+      `SELECT l.id, l.campaign_id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.state
          FROM landings l
          JOIN domains d ON CAST(d.id AS TEXT) = CAST(l.domain_id AS TEXT)
         WHERE l.alias = ? AND l.state = 'active' AND l.archived_at IS NULL
@@ -64,7 +67,7 @@ export async function resolveLandingByAlias(
   }
   return queryOne<LandingAliasRow>(
     db,
-    `SELECT id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, state
+    `SELECT id, campaign_id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, state
        FROM landings
       WHERE alias = ? AND (domain_id IS NULL OR domain_id = '')
         AND state = 'active' AND archived_at IS NULL
@@ -143,10 +146,14 @@ async function deliverRedirectLanding(env: Env, row: LandingAliasRow): Promise<R
   );
 }
 
-function resolveVariantOverride(row: LandingAliasRow, request: Request | undefined, rand?: number): LandingAliasRow {
-  if (!row.routing_rules || !request) return row;
+function resolveVariantOverride(
+  row: LandingAliasRow,
+  request: Request | undefined,
+  rand?: number,
+): { effective: LandingAliasRow; variantName: string } {
+  if (!row.routing_rules || !request) return { effective: row, variantName: "default" };
   const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
-  if (!rules.length) return row;
+  if (!rules.length) return { effective: row, variantName: "default" };
   const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
   const countryFallback = request.headers.get("cf-ipcountry") ?? undefined;
   const normalized = normalizeClickInput({
@@ -164,26 +171,76 @@ function resolveVariantOverride(row: LandingAliasRow, request: Request | undefin
     const chosen: LandingVariant | null = pickWeightedVariant(rule.variants, rand);
     if (!chosen) continue;
     return {
-      ...row,
-      type: chosen.type,
-      html: chosen.html,
-      url: chosen.url,
-      redirect_type: chosen.redirect_type,
-      action_type: chosen.action_type,
-      action_payload: chosen.action_payload,
+      effective: {
+        ...row,
+        type: chosen.type,
+        html: chosen.html,
+        url: chosen.url,
+        redirect_type: chosen.redirect_type,
+        action_type: chosen.action_type,
+        action_payload: chosen.action_payload,
+      },
+      variantName: chosen.name || chosen.id,
     };
   }
-  return row;
+  return { effective: row, variantName: "default" };
 }
 
-/** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体）。 */
+function queryParam(url: URL, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = url.searchParams.get(key);
+    if (val) return val;
+  }
+  return "";
+}
+
+function recordAliasClickAe(env: Env, row: LandingAliasRow, variantName: string, request?: Request): void {
+  if (!env.CLICK_AE || !request) return;
+  try {
+    const parsedUrl = new URL(request.url);
+    const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
+    const ua = request.headers.get("user-agent") ?? "";
+    const referrer = request.headers.get("referer") ?? "";
+    const countryRaw = (cf?.country as string | undefined) ?? request.headers.get("cf-ipcountry") ?? "";
+    const dims = extractDimensions(ua, countryRaw, parsedUrl, referrer);
+    const subId1 = queryParam(parsedUrl, "sub_id_1", "sub1");
+    const subId2 = queryParam(parsedUrl, "sub_id_2", "sub2");
+    const subId3 = queryParam(parsedUrl, "sub_id_3", "sub3");
+    writeClickDataPoint(env.CLICK_AE, {
+      campaignId: row.campaign_id ? String(row.campaign_id) : "0",
+      clickId: crypto.randomUUID(),
+      offerId: "",
+      flowId: "",
+      landingId: String(row.id),
+      sourceId: queryParam(parsedUrl, "source"),
+      subId: subId1,
+      country: dims.country,
+      device: dims.device,
+      os: dims.os,
+      browser: dims.browser,
+      isBot: "0",
+      referrer: dims.referrer,
+      ts: new Date().toISOString(),
+      isUnique: 1,
+      cost: 0,
+      revenue: 0,
+      subIds: [subId1, subId2, subId3, "", variantName],
+      requestContext: { path: parsedUrl.pathname, ...(row.alias ? { landingAlias: row.alias } : {}) },
+    });
+  } catch {
+    /* AE 写入异常不阻塞着陆页交付 */
+  }
+}
+
+/** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体 + AE 点击统计）。 */
 export async function deliverLandingByAlias(
   env: Env,
   row: LandingAliasRow,
   request?: Request,
   rand?: number,
 ): Promise<Response> {
-  const effective = resolveVariantOverride(row, request, rand);
+  const { effective, variantName } = resolveVariantOverride(row, request, rand);
+  recordAliasClickAe(env, row, variantName, request);
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
   return new Response(effective.html ?? "", {

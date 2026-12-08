@@ -1654,16 +1654,30 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   }
 
   if (name === "campaigns") {
-    // 报表一键 Block（把高花费 0 转化 Zone ID / 国家 / IP 等直接追加进 Campaign 黑名单并失效 live-config 缓存）。
+    // 报表一键 Block / 批量 Block（把高花费 0 转化 Zone ID / 国家 / IP 等批量追加进 Campaign 黑名单并失效 live-config 缓存）。
     r.post("/:id/blacklist-rule", async (c) => {
       if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
       const id = c.req.param("id");
       const body = await readObject(c);
-      if (!body || typeof body.type !== "string" || typeof body.value !== "string") {
-        return c.json({ ok: false, status: 400, error: "type and value are required" }, 400);
+      if (!body) return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+      const rawRules = Array.isArray(body.rules)
+        ? body.rules
+        : typeof body.type === "string" && typeof body.value === "string"
+          ? [{ type: body.type, value: body.value }]
+          : [];
+      const incoming = rawRules
+        .filter(
+          (item): item is { type: string; value: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof item.type === "string" &&
+            typeof item.value === "string",
+        )
+        .map((item) => ({ type: item.type.trim(), value: item.value.trim() }))
+        .filter((item) => item.type && item.value);
+      if (!incoming.length || incoming.length > 200) {
+        return c.json({ ok: false, status: 400, error: "1..200 valid {type, value} rules required" }, 400);
       }
-      const type = body.type.trim();
-      const value = body.value.trim();
       const row = await queryOne<{ blacklist: string | null }>(
         c.env.DB,
         "SELECT blacklist FROM campaigns WHERE id = ? AND archived_at IS NULL",
@@ -1677,11 +1691,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         existing = [];
       }
-      const duplicate = existing.some((item) => item.type === type && item.value === value);
-      const next = duplicate ? existing : [...existing, { type, value }];
+      const seen = new Set(existing.map((item) => `${item.type}\u0000${item.value}`));
+      const toAdd = incoming.filter((item) => {
+        const key = `${item.type}\u0000${item.value}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      const next = [...existing, ...toAdd];
       const res = await updateEntityObject(c, "campaigns", id, { blacklist: JSON.stringify(next) });
       if (res.status >= 400) return res;
-      return c.json({ ok: true, added: !duplicate, rulesCount: next.length });
+      return c.json({ ok: true, added: toAdd.length, rulesCount: next.length });
     });
   }
 
