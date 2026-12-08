@@ -1,0 +1,112 @@
+// LandingSimulatorDrawer.tsx —— 着陆页「模拟访问（Traffic Simulator）」轻量抽屉：
+// 输入国家、UA/设备、SubID1，直接调用 POST /api/admin/landings/:id/simulate 预览命中的 Flow 规则与 A/B 变体。
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Modal } from "@mantine/core";
+import { apiFetch } from "../lib/api";
+
+interface SimResult {
+  matchedRuleName: string | null;
+  variantName: string;
+  deliveryType: string;
+  targetUrl: string | null;
+  actionType: string | null;
+  htmlPreview: string | null;
+}
+
+function SimResultCard({ result }: { result: SimResult }) {
+  return (
+    <div
+      data-testid="landing-simulate-result"
+      className="space-y-1.5 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-xs"
+    >
+      <div>
+        <span className="text-[var(--tc-muted)]">Matched Rule: </span>
+        <strong className="text-[var(--tc-text-strong)]">{result.matchedRuleName ?? "(Default fallback)"}</strong>
+      </div>
+      <div>
+        <span className="text-[var(--tc-muted)]">Selected Variant: </span>
+        <strong className="text-[var(--tc-text-strong)]">{result.variantName}</strong>
+        <span className="ml-2 text-[var(--tc-muted)]">({result.deliveryType})</span>
+      </div>
+      {result.targetUrl && (
+        <div>
+          <span className="text-[var(--tc-muted)]">Target URL: </span>
+          <code className="break-all">{result.targetUrl}</code>
+        </div>
+      )}
+      {result.actionType && (
+        <div>
+          <span className="text-[var(--tc-muted)]">Action: </span>
+          <code>{result.actionType}</code>
+        </div>
+      )}
+      {result.htmlPreview && (
+        <pre className="max-h-36 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 font-mono text-[11px]">
+          {result.htmlPreview}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export default function LandingSimulatorDrawer({ landingId }: { landingId: string }) {
+  const [open, setOpen] = useState(false);
+  const [country, setCountry] = useState("PH");
+  const [ua, setUa] = useState("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile");
+  const [subId1, setSubId1] = useState("190609624");
+
+  const sim = useMutation<{ ok: boolean; simulation: SimResult }, Error, void>({
+    mutationFn: () =>
+      apiFetch(`/api/admin/landings/${encodeURIComponent(landingId)}/simulate`, {
+        method: "POST",
+        body: JSON.stringify({ country, ua, subId1 }),
+      }),
+  });
+
+  return (
+    <>
+      <button type="button" className="tc-btn" data-testid="landing-simulate-open" onClick={() => setOpen(true)}>
+        Simulate
+      </button>
+      <Modal
+        opened={open}
+        onClose={() => setOpen(false)}
+        title="Traffic Simulator (Dry Run)"
+        centered
+        size={560}
+        transitionProps={{ transition: "pop", duration: 180 }}
+      >
+        <div className="space-y-3 text-sm">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-xs text-[var(--tc-muted)]">Country (ISO-2)</span>
+              <input className="tc-input w-full" value={country} onChange={(e) => setCountry(e.target.value)} />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-[var(--tc-muted)]">Zone ID (sub_id_1)</span>
+              <input className="tc-input w-full" value={subId1} onChange={(e) => setSubId1(e.target.value)} />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs text-[var(--tc-muted)]">User-Agent</span>
+            <input className="tc-input w-full font-mono text-xs" value={ua} onChange={(e) => setUa(e.target.value)} />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary"
+              disabled={sim.isPending}
+              onClick={() => sim.mutate()}
+              data-testid="landing-simulate-run"
+            >
+              {sim.isPending ? "Simulating…" : "Run Simulation"}
+            </button>
+          </div>
+          {sim.isError && <p className="text-xs text-[var(--tc-neg)]">{sim.error.message}</p>}
+          {sim.data?.simulation && <SimResultCard result={sim.data.simulation} />}
+        </div>
+      </Modal>
+    </>
+  );
+}

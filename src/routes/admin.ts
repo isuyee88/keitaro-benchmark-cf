@@ -81,6 +81,7 @@ import { registerLandingZipRoutes } from "../modules/landings/routes";
 import { registerNetworkRoutes } from "../modules/networks/routes";
 import { registerSourceConnectorRoutes } from "../modules/sources/connector/routes";
 import { isUniqueError } from "../modules/shared/db-util";
+import { simulateLandingByAlias, type LandingAliasRow } from "../lib/landing-alias";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -1702,6 +1703,30 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       const res = await updateEntityObject(c, "campaigns", id, { blacklist: JSON.stringify(next) });
       if (res.status >= 400) return res;
       return c.json({ ok: true, added: toAdd.length, rulesCount: next.length });
+    });
+  }
+
+  if (name === "landings") {
+    // Traffic Simulator（着陆页干跑模拟：按国家/设备/UA/SubID 评估内置分流规则与 A/B 变体，零 AE 写入）。
+    r.post("/:id/simulate", async (c) => {
+      if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+      const id = c.req.param("id");
+      const row = await queryOne<LandingAliasRow>(
+        c.env.DB,
+        "SELECT id, campaign_id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, state FROM landings WHERE id = ? AND archived_at IS NULL",
+        [id],
+      );
+      if (!row) return c.json({ ok: false, status: 404, error: "Landing not found" }, 404);
+      const body = (await readObject(c)) ?? {};
+      const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "US";
+      const ua = typeof body.ua === "string" && body.ua.trim() ? body.ua.trim() : "Mozilla/5.0";
+      const sub1 = typeof body.subId1 === "string" ? body.subId1.trim() : "";
+      const url = new URL(`https://sim.invalid/${row.alias || "preview"}`);
+      if (sub1) url.searchParams.set("sub_id_1", sub1);
+      const req = new Request(url.toString(), {
+        headers: { "user-agent": ua, "cf-ipcountry": country },
+      });
+      return c.json({ ok: true, simulation: simulateLandingByAlias(row, req) });
     });
   }
 
