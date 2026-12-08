@@ -3,6 +3,7 @@
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
 import { campaignTransferTargetError, FLOW_ACTION_TYPES, validFlowDirectUrl } from "../../shared/flow-schema";
+import { landingRoutingRulesSchema } from "../../shared/landing-routing";
 import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../../shared/flow-filters";
 
 import { LIST_RULE_TYPES, ruleError, safeBlockRedirect, type ListRule } from "./list-rules";
@@ -609,6 +610,24 @@ export const landingSchema = z
       .transform((v) => (v === "" ? null : v))
       .nullable()
       .default(null),
+    // 内置条件分流规则与 A/B Test 变体池（JSON 文本，最大 512KB）。
+    routing_rules: z
+      .union([z.string(), landingRoutingRulesSchema])
+      .nullable()
+      .default(null)
+      .transform((value) => {
+        if (value == null || value === "") return null;
+        return typeof value === "string" ? value : JSON.stringify(value);
+      })
+      .refine((value) => {
+        if (value == null) return true;
+        if (new TextEncoder().encode(value).length > 524_288) return false;
+        try {
+          return landingRoutingRulesSchema.safeParse(JSON.parse(value)).success;
+        } catch {
+          return false;
+        }
+      }, "Invalid landing routing_rules"),
   })
   .superRefine((value, ctx) => {
     if (value.type === "redirect" || value.type === "preload") {
@@ -840,6 +859,7 @@ export const ENTITIES = {
       "folder",
       "domain_id",
       "alias",
+      "routing_rules",
     ],
   },
   sources: {

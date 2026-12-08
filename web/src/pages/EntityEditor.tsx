@@ -98,6 +98,7 @@ import { useHelp } from "../components/HelpPanel";
 import HelpTip from "../components/HelpTip";
 import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
+import LandingRoutingPanel from "../components/LandingRoutingPanel";
 import i18n from "../lib/i18n";
 import { fieldText } from "../lib/field-help";
 import { entityHelpTopic } from "../lib/help";
@@ -2337,6 +2338,98 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       </button>
     </div>
   );
+
+  // —— Landing Page：整页双栏编辑器（左：基础与默认内容；右：Flow 过滤规则 + A/B Test 变体池） ——
+  if (ui.editor === "landing") {
+    const landingSaveDisabled = save.isPending || Boolean(editorValidationError) || !String(form.name ?? "").trim();
+    return (
+      <>
+        {!embedded && <SingleLeaveBlocker />}
+        <section data-testid="landing-page-editor" className="space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
+            <div className="flex items-center gap-3">
+              <button type="button" className="tc-btn" onClick={close}>
+                ← Back
+              </button>
+              <h1 className="text-lg font-medium text-[var(--tc-text)]">
+                {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+              </h1>
+            </div>
+            <div className="flex items-center gap-2">
+              {!isNew && entityClicksLogUrl(name, id) && (
+                <button
+                  type="button"
+                  className="tc-btn"
+                  onClick={() => {
+                    const target = entityClicksLogUrl(name, id);
+                    if (target) void navigate(target);
+                  }}
+                >
+                  Log
+                </button>
+              )}
+              <a
+                className="tc-link inline-flex items-center gap-1 text-sm"
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  help.open(entityHelpTopic(name));
+                }}
+              >
+                <Icon name="external" width={14} height={14} />
+                Documentation
+              </a>
+              <button type="button" className="tc-btn" onClick={close}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                disabled={landingSaveDisabled}
+                onClick={() => {
+                  if (!landingSaveDisabled) save.mutate();
+                }}
+              >
+                {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
+              </button>
+            </div>
+          </header>
+
+          {err && !q.isError && (
+            <p role="alert" data-testid="entity-form-error" className="text-sm text-[var(--tc-neg)]">
+              {(err as Error).message}
+            </p>
+          )}
+          {editorValidationError && (
+            <p role="alert" data-testid="entity-validation-error" className="text-sm text-[var(--tc-neg)]">
+              {editorValidationError}
+            </p>
+          )}
+
+          {!isNew && !q.isError && seenQData === null ? (
+            <p className="py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
+          ) : (
+            <div className="grid gap-5 lg:grid-cols-[minmax(360px,460px)_1fr]">
+              <div className="space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
+                <h2 className="border-b border-[var(--tc-border)] pb-2 text-sm font-medium text-[var(--tc-text)]">
+                  基础配置与默认着陆页
+                </h2>
+                {formBody(tabKeys)}
+                {form.type === "local" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
+              </div>
+
+              <div className="min-w-0 space-y-4">
+                <LandingRoutingPanel
+                  value={String(form.routing_rules ?? "")}
+                  onChange={(next) => setForm((s) => ({ ...s, routing_rules: next ?? "" }))}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      </>
+    );
+  }
 
   // —— Campaign：整页分栏编辑器 ——
   if (ui.editor === "campaign") {

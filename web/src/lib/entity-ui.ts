@@ -64,8 +64,8 @@ export interface EntityUi {
   filters: ToolbarFilter[];
   columns: ListColumn[];
   tabs?: string[];
-  /** 参考实测宽度：普通对象弹层 800，campaign 编辑器为整页分栏。 */
-  editor: "modal" | "campaign";
+  /** 参考实测宽度：普通对象弹层 800，campaign / landings 编辑器为整页分栏。 */
+  editor: "modal" | "campaign" | "landing";
   submitLabel: string;
 }
 
@@ -192,7 +192,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
     ],
-    editor: "modal",
+    editor: "landing",
     submitLabel: "Save",
   },
   sources: {

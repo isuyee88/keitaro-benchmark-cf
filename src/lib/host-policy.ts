@@ -277,7 +277,7 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
     const seg = path.startsWith("/") ? path.slice(1) : path;
     if (seg && !seg.includes("/") && isValidLandingAlias(seg)) {
       const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
-      if (aliasRow) return deliverLandingByAlias(c.env, aliasRow);
+      if (aliasRow) return deliverLandingByAlias(c.env, aliasRow, c.req.raw);
     }
 
     // 6) 未知（非服务、非资产、非入口、非着陆页别名）路径：

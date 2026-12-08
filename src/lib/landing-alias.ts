@@ -15,6 +15,10 @@ import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
 import { loadRuntimeSettings } from "./runtime-settings";
+import { parseFlowFilters } from "../../shared/flow-filters";
+import { parseLandingRoutingRules, pickWeightedVariant, type LandingVariant } from "../../shared/landing-routing";
+import { evaluateFlowFilters } from "./flow-filter-runtime";
+import { normalizeClickInput } from "./click-input";
 
 export interface LandingAliasRow {
   id: number | string;
@@ -27,6 +31,7 @@ export interface LandingAliasRow {
   action_payload: string | null;
   domain_id: string | null;
   alias: string | null;
+  routing_rules?: string | null;
   state: string;
 }
 
@@ -47,7 +52,7 @@ export async function resolveLandingByAlias(
   if (cleanHost) {
     const domainBound = await queryOne<LandingAliasRow>(
       db,
-      `SELECT l.id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.state
+      `SELECT l.id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.state
          FROM landings l
          JOIN domains d ON CAST(d.id AS TEXT) = CAST(l.domain_id AS TEXT)
         WHERE l.alias = ? AND l.state = 'active' AND l.archived_at IS NULL
@@ -59,7 +64,7 @@ export async function resolveLandingByAlias(
   }
   return queryOne<LandingAliasRow>(
     db,
-    `SELECT id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, state
+    `SELECT id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, state
        FROM landings
       WHERE alias = ? AND (domain_id IS NULL OR domain_id = '')
         AND state = 'active' AND archived_at IS NULL
@@ -138,11 +143,50 @@ async function deliverRedirectLanding(env: Env, row: LandingAliasRow): Promise<R
   );
 }
 
-/** 渲染通过独立域名 + URL 别名命中的着陆页响应。 */
-export async function deliverLandingByAlias(env: Env, row: LandingAliasRow): Promise<Response> {
-  if (row.type === "action") return deliverActionLanding(row);
-  if (row.type === "redirect") return deliverRedirectLanding(env, row);
-  return new Response(row.html ?? "", {
+function resolveVariantOverride(row: LandingAliasRow, request: Request | undefined, rand?: number): LandingAliasRow {
+  if (!row.routing_rules || !request) return row;
+  const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
+  if (!rules.length) return row;
+  const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
+  const countryFallback = request.headers.get("cf-ipcountry") ?? undefined;
+  const normalized = normalizeClickInput({
+    url: new URL(request.url),
+    headers: request.headers,
+    cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
+  });
+  for (const rule of rules) {
+    if (rule.filters) {
+      const parsed = parseFlowFilters(rule.filters);
+      if (!parsed.ok) continue;
+      const evalResult = evaluateFlowFilters(parsed.config, normalized);
+      if (evalResult.state !== "match") continue;
+    }
+    const chosen: LandingVariant | null = pickWeightedVariant(rule.variants, rand);
+    if (!chosen) continue;
+    return {
+      ...row,
+      type: chosen.type,
+      html: chosen.html,
+      url: chosen.url,
+      redirect_type: chosen.redirect_type,
+      action_type: chosen.action_type,
+      action_payload: chosen.action_payload,
+    };
+  }
+  return row;
+}
+
+/** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体）。 */
+export async function deliverLandingByAlias(
+  env: Env,
+  row: LandingAliasRow,
+  request?: Request,
+  rand?: number,
+): Promise<Response> {
+  const effective = resolveVariantOverride(row, request, rand);
+  if (effective.type === "action") return deliverActionLanding(effective);
+  if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
+  return new Response(effective.html ?? "", {
     status: 200,
     headers: { ...NO_STORE_HEADERS, "Content-Type": "text/html; charset=utf-8" },
   });
