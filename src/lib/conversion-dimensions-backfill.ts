@@ -43,6 +43,21 @@ export function parseClickDimensions(row: Record<string, unknown>): ClickDimensi
   };
 }
 
+/** AE 行所有维度槽位均为空的快照（点击存在但无维度信息，同样无法回填，按缺失处理）。 */
+export function hasAnyDimension(dims: ClickDimensionSnapshot): boolean {
+  return Boolean(
+    dims.country ||
+    dims.device ||
+    dims.os ||
+    dims.browser ||
+    dims.subId1 ||
+    dims.subId2 ||
+    dims.subId3 ||
+    dims.subId4 ||
+    dims.subId5,
+  );
+}
+
 /** AE SQL 强制要求 timestamp 过滤；回填窗口 = 归因窗口上限（35 天覆盖 30d 归因）。 */
 const AE_LOOKBACK_DAYS = 35;
 
@@ -132,7 +147,7 @@ export async function backfillConversionDimensions(
   let updated = 0;
   for (const row of rows) {
     const dims = byClick.get(row.click_id);
-    if (!dims) {
+    if (!dims || !hasAnyDimension(dims)) {
       missingClickIds.add(row.click_id);
       continue;
     }
