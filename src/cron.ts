@@ -14,6 +14,7 @@ import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
 import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 import { drainConversionContexts } from "./lib/conversion-context";
+import { backfillConversionDimensions } from "./lib/conversion-dimensions-backfill";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
@@ -76,6 +77,16 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
     } catch {
       console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+    }
+  }
+  // 转化维度 AE 兜底回填：周期性扫描最近缺维度的转化并从 Analytics Engine 补齐（与 DO 捕获解耦）。
+  if (env.DB && env.ANALYTICS_SQL) {
+    try {
+      const backfill = await backfillConversionDimensions(env, { limit: 20 });
+      if (backfill.attempted)
+        console.log(JSON.stringify({ event: "conversion-dimensions-backfill", cron: controller.cron, ...backfill }));
+    } catch (error) {
+      console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
     }
   }
   if (await queueHasLiveWork(env.DB, "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1")) {

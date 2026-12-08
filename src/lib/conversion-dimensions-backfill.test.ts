@@ -1,0 +1,103 @@
+// conversion-dimensions-backfill.test.ts —— AE→conversions 维度回填单测。
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createTestD1 } from "./testing/sqlite-d1";
+import { writeConversion } from "./conversions";
+import { backfillConversionDimensions, fetchClickDimensionsFromAe } from "./conversion-dimensions-backfill";
+import type { Env } from "../types";
+
+describe("fetchClickDimensionsFromAe", () => {
+  it("从 AE 行解析 country/device/os/browser 与 subId1..5，并按 clickId 去重建档", async () => {
+    const env = {
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [
+            {
+              clickId: "clk-1",
+              country: "PH",
+              device: "mobile",
+              os: "android",
+              browser: "chrome",
+              subId1: "190609624",
+              subId2: "s2",
+              subId3: "s3",
+              subId4: "",
+              subId5: "vA",
+            },
+            { clickId: "clk-1", country: "US", device: "desktop", os: "windows", browser: "edge", subId1: "dup" },
+            { clickId: "clk-2", country: "", device: "desktop", os: "macos", browser: "safari", subId1: "" },
+          ],
+        })),
+      },
+    } as unknown as Env;
+
+    const map = await fetchClickDimensionsFromAe(env, ["clk-1", "clk-2"]);
+    expect(map.size).toBe(2);
+    expect(map.get("clk-1")).toMatchObject({
+      country: "PH",
+      device: "mobile",
+      subId1: "190609624",
+      subId5: "vA",
+    });
+    expect(map.get("clk-2")).toMatchObject({ country: null, subId1: null });
+  });
+});
+
+describe("backfillConversionDimensions", () => {
+  let db: Awaited<ReturnType<typeof createTestD1>>;
+
+  beforeEach(async () => {
+    db = await createTestD1();
+  });
+
+  function analyticsReturning(rows: Record<string, unknown>[]) {
+    return {
+      ANALYTICS_SQL: { query: vi.fn(async () => ({ data: rows })) },
+    };
+  }
+
+  it("把 AE 点击维度回填到 conversions 空值列（仅补空，不覆盖已有 country）", async () => {
+    await writeConversion(db, { conversionId: "c1", clickId: "clk-1", campaignId: "1", offerId: "final" });
+    await writeConversion(db, { conversionId: "c2", clickId: "clk-2", campaignId: "1", offerId: "final" });
+
+    const env = {
+      DB: db,
+      ...analyticsReturning([
+        {
+          clickId: "clk-1",
+          country: "PH",
+          device: "mobile",
+          os: "android",
+          browser: "chrome",
+          subId1: "190609624",
+          subId2: "s2",
+          subId3: "s3",
+          subId4: "",
+          subId5: "",
+        },
+      ]),
+    } as unknown as Env;
+
+    // 预先给 c2 写一个显式 country（模拟已显式解析的转化），再在 D1 直接置空 c1 country。
+    await db.prepare("UPDATE conversions SET country='KR' WHERE conversion_id='c2'").run();
+    await db.prepare("UPDATE conversions SET country=NULL WHERE conversion_id='c1'").run();
+
+    const stats = await backfillConversionDimensions(env, { limit: 25 });
+    expect(stats.updated).toBe(1);
+    expect(stats.missingClickIds).toEqual(["clk-2"]);
+
+    const row = (await db
+      .prepare("SELECT country, sub_id_1, device FROM conversions WHERE conversion_id='c1'")
+      .first()) as Record<string, unknown>;
+    expect(row).toMatchObject({ country: "PH", sub_id_1: "190609624", device: "mobile" });
+    const kept = (await db.prepare("SELECT country FROM conversions WHERE conversion_id='c2'").first()) as Record<
+      string,
+      unknown
+    >;
+    expect(kept.country).toBe("KR"); // 已显式写入的 country 不被覆盖
+
+    // 幂等：已回填的 c1 不再改动；c2 因 AE 无命中保持缺维度，updated 不增长
+    const again = await backfillConversionDimensions(env, { limit: 25 });
+    expect(again.updated).toBe(0);
+  });
+});

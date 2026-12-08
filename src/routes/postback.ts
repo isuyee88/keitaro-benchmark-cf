@@ -5,6 +5,7 @@
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
 import { drainConversionContexts } from "../lib/conversion-context";
+import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
@@ -505,6 +506,12 @@ postback.on(["GET", "POST"], "/", async (c) => {
           allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
         }).catch(() => {
           console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+        }),
+      );
+      // AE 兜底回填：无论 CLICK_CONTEXT_DO 是否捕获，都尝试直接从 Analytics Engine 补齐维度列。
+      c.executionCtx.waitUntil(
+        backfillConversionDimensions(env, { conversionId: rec.conversionId }).catch((error: unknown) => {
+          console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
         }),
       );
     } catch {
