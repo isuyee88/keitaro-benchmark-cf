@@ -34,12 +34,13 @@ export interface SourceEntity {
   s2s_postback?: string | null; // URL 模板字符串
   s2s_statuses?: string | null; // JSON status list; missing/empty preserves unrestricted delivery.
   s2s_status_mapping?: string | null; // #348：JSON 状态字典 {"sale":"converted"}，供 {status:mapping} 改写
+  s2s_min_payout?: number | null; // 0078：最低回传金额门槛（0=不限）
 }
 
 export function loadSourcePostback(db: D1Database, sourceId: string) {
   return queryOne<SourceEntity>(
     db,
-    "SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping FROM sources WHERE id = ?",
+    "SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping, s2s_min_payout FROM sources WHERE id = ?",
     [sourceId],
   );
 }
@@ -415,6 +416,9 @@ export function buildPostbackRequests(
   // 优先级 2：source.s2s_postback（单条 URL 模板）
   if (source?.s2s_postback) {
     if (!sourcePostbackEnabled(rec.status, conversionTypes)) return [];
+    const minPayout = Number(source.s2s_min_payout ?? 0);
+    const amount = Math.max(Number(rec.revenue ?? 0), Number(rec.payout ?? 0));
+    if (Number.isFinite(minPayout) && minPayout > 0 && amount < minPayout) return [];
     const scope = readSourcePostbackScope(source.s2s_statuses);
     if (!scope.ok || !shouldSend(rec, scope.statuses)) return [];
     const url = appendParams(source.s2s_postback, [], rec, statusMapping);

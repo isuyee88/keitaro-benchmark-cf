@@ -18,10 +18,12 @@ import DateRange, { rangeSinceIso, rangeUntilIso, type DateRangeValue } from "..
 import MantinePager from "../components/MantinePager";
 import ReportGrid from "../components/ReportGrid";
 import {
+  ReportBulkBlockBar,
   ReportRowBlockButton,
   ReportRowPauseButton,
   actionableEntityForDim,
   blockRuleTypeForDim,
+  type BulkBlockItem,
 } from "../components/ReportRowActions";
 import SavedReportsPopover from "../components/SavedReportsPopover";
 import ToneValue from "../components/ToneValue";
@@ -585,6 +587,16 @@ export default function CreateReport() {
     setOpenChip(null);
   };
 
+  const [selectedRows, setSelectedRows] = useState<Record<string, BulkBlockItem>>({});
+  const activeBlockTarget = useMemo(() => {
+    const dimsList = activeApplied?.dims ?? [];
+    const blockIdx = dimsList.findIndex((d) => blockRuleTypeForDim(d) !== null);
+    const blockType = blockIdx >= 0 ? blockRuleTypeForDim(dimsList[blockIdx]) : null;
+    const campIdx = dimsList.indexOf("campaignId");
+    const hasCamp = campIdx >= 0 || Boolean(activeApplied?.filters?.campaignId);
+    return blockType && hasCamp ? { blockIdx, blockType, campIdx } : null;
+  }, [activeApplied]);
+
   const [exportNote, setExportNote] = useState<string | null>(null);
   const exportCsv = () => {
     if (query.data?.truncated || query.isFetching || query.error) return;
@@ -942,6 +954,11 @@ export default function CreateReport() {
             {t("report.retention.truncated", { retentionDays: query.data.coverageRetentionDays ?? 90 })}
           </p>
         )}
+        <ReportBulkBlockBar
+          items={Object.values(selectedRows)}
+          onClear={() => setSelectedRows({})}
+          onBlocked={() => setSelectedRows({})}
+        />
         <ReportGrid
           rows={pageRows}
           getKey={(r) => r.values.join("|")}
@@ -960,6 +977,7 @@ export default function CreateReport() {
             activeApplied && shown.length > 0
               ? {
                   cells: [
+                    ...(activeBlockTarget ? [""] : []),
                     ...(activeApplied.dims ?? []).map((_, i) =>
                       i === 0
                         ? query.data?.truncated
@@ -980,6 +998,48 @@ export default function CreateReport() {
               : undefined
           }
           columns={[
+            ...(activeBlockTarget
+              ? [
+                  {
+                    key: "__select",
+                    label: "",
+                    width: 34,
+                    render: (r: GroupedRow) => {
+                      const rowKey = r.values.join("|");
+                      const campId =
+                        (activeBlockTarget.campIdx >= 0
+                          ? r.values[activeBlockTarget.campIdx]
+                          : activeApplied?.filters?.campaignId) ?? "";
+                      const val = r.values[activeBlockTarget.blockIdx] ?? "";
+                      if (!campId || !val || val === "(empty)" || val === "—") return null;
+                      const checked = Boolean(selectedRows[rowKey]);
+                      return (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${val}`}
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            setSelectedRows((cur) => {
+                              const next = { ...cur };
+                              if (nextChecked) {
+                                next[rowKey] = {
+                                  campaignId: campId,
+                                  ruleType: activeBlockTarget.blockType,
+                                  value: val,
+                                };
+                              } else {
+                                delete next[rowKey];
+                              }
+                              return next;
+                            });
+                          }}
+                        />
+                      );
+                    },
+                  },
+                ]
+              : []),
             ...(activeApplied?.dims ?? []).map((d, i) => ({
               key: `dim-${d}`,
               label: dimLabel(d, t),
