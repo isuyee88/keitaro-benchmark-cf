@@ -96,8 +96,7 @@ export interface BackfillStats {
   retired: number;
 }
 
-/**
- * 扫描 conversions 中维度缺失的行并回填。仅补空值；AE 无对应点击行时记入 missingClickIds，
+/** 扫描 conversions 中维度缺失的行并回填。仅补空值；AE 无对应点击行时记入 missingClickIds，
  * 且当该 click 的所有待回填转化已早于 MISSING_RETIRE_HOURS 时写入 conversion_backfill_state 静默，
  * 避免 Cron 每轮重复查询同一批无 AE 事件的 click（省 AE 配额）。
  */
@@ -137,59 +136,67 @@ export async function backfillConversionDimensions(
       missingClickIds.add(row.click_id);
       continue;
     }
-    const d = dims;
-    const res = await executeSql(
-      env.DB,
-      `UPDATE conversions SET
-         country = COALESCE(NULLIF(country, ''), ?),
-         device = COALESCE(NULLIF(device, ''), ?),
-         os = COALESCE(NULLIF(os, ''), ?),
-         browser = COALESCE(NULLIF(browser, ''), ?),
-         sub_id_1 = COALESCE(NULLIF(sub_id_1, ''), ?),
-         sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
-         sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
-         sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
-         sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?)
-       WHERE conversion_id = ? AND click_id = ?`,
-      [
-        d.country,
-        d.device,
-        d.os,
-        d.browser,
-        d.subId1,
-        d.subId2,
-        d.subId3,
-        d.subId4,
-        d.subId5,
-        row.conversion_id,
-        row.click_id,
-      ],
-    );
-    if (Number(res?.changes ?? 0) > 0) updated += 1;
+    if (await writeRowDimensions(env, row, dims)) updated += 1;
   }
 
-  // 对仍缺 AE 事件的 click：若所有相关待回填转化均已老化，记入 state 静默（仅批量扫描模式）。
-  let retired = 0;
-  if (!opts.conversionId && missingClickIds.size > 0) {
-    const cutoff = new Date(Date.now() - MISSING_RETIRE_HOURS * 3600_000).toISOString();
-    for (const clickId of missingClickIds) {
-      const oldest = await queryAll<{ oldest_created: string }>(
-        env.DB,
-        `SELECT MIN(created_at) AS oldest_created FROM conversions
-          WHERE click_id = ? AND (sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = '')`,
-        [clickId],
-      );
-      const oldestCreated = oldest[0]?.oldest_created;
-      if (!oldestCreated || oldestCreated >= cutoff) continue;
-      const res = await executeSql(
-        env.DB,
-        `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
-         ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-        [clickId],
-      );
-      if (Number(res?.changes ?? 0) > 0) retired += 1;
-    }
-  }
-
+  const retired = await retireMissingClicks(env, missingClickIds, !opts.conversionId);
   return { attempted: rows.length, updated, missingClickIds: [...missingClickIds], retired };
+}
+
+const WRITE_DIMS_SQL = `UPDATE conversions SET
+  country = COALESCE(NULLIF(country, ''), ?),
+  device = COALESCE(NULLIF(device, ''), ?),
+  os = COALESCE(NULLIF(os, ''), ?),
+  browser = COALESCE(NULLIF(browser, ''), ?),
+  sub_id_1 = COALESCE(NULLIF(sub_id_1, ''), ?),
+  sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
+  sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
+  sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
+  sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?)
+WHERE conversion_id = ? AND click_id = ?`;
+
+async function writeRowDimensions(
+  env: Env,
+  row: { conversion_id: string; click_id: string },
+  d: ClickDimensionSnapshot,
+): Promise<boolean> {
+  const res = await executeSql(env.DB!, WRITE_DIMS_SQL, [
+    d.country,
+    d.device,
+    d.os,
+    d.browser,
+    d.subId1,
+    d.subId2,
+    d.subId3,
+    d.subId4,
+    d.subId5,
+    row.conversion_id,
+    row.click_id,
+  ]);
+  return Number(res?.changes ?? 0) > 0;
+}
+
+/** 对仍缺 AE 事件的 click：若所有相关待回填转化均已老化，记入 conversion_backfill_state 静默。 */
+async function retireMissingClicks(env: Env, missingClickIds: Set<string>, enabled: boolean): Promise<number> {
+  if (!enabled || missingClickIds.size === 0) return 0;
+  const cutoff = new Date(Date.now() - MISSING_RETIRE_HOURS * 3600_000).toISOString();
+  let retired = 0;
+  for (const clickId of missingClickIds) {
+    const oldest = await queryAll<{ oldest_created: string }>(
+      env.DB!,
+      `SELECT MIN(created_at) AS oldest_created FROM conversions
+        WHERE click_id = ? AND (sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = '')`,
+      [clickId],
+    );
+    const oldestCreated = oldest[0]?.oldest_created;
+    if (!oldestCreated || oldestCreated >= cutoff) continue;
+    const res = await executeSql(
+      env.DB!,
+      `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
+       ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+      [clickId],
+    );
+    if (Number(res?.changes ?? 0) > 0) retired += 1;
+  }
+  return retired;
 }
