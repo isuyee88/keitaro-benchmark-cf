@@ -183,6 +183,43 @@ export default function MainSettings({
         />
       </SettingsRow>
 
+      <SettingsRow label="Redirection middleware" htmlFor="settings-redirection-middleware">
+        <div className="flex flex-col gap-2">
+          <input
+            id="settings-redirection-middleware"
+            data-testid="settings-redirection-middleware"
+            className="tc-input w-full"
+            placeholder="https://domain.com/go.html?url={target} 或留空关闭"
+            value={draft.redirectionMiddlewareUrl ?? ""}
+            onChange={(e) => set("redirectionMiddlewareUrl", e.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-muted)]">
+            <span>包含 {`{target}`} 占位符；留空关闭时自动回退 Without referrer。</span>
+            <button
+              type="button"
+              className="tc-link text-xs"
+              data-testid="settings-redirection-middleware-hosted"
+              onClick={() => set("redirectionMiddlewareUrl", `${window.location.origin}/lp-go?url={target}`)}
+            >
+              填入托管中间页 (/lp-go)
+            </button>
+          </div>
+        </div>
+      </SettingsRow>
+
+      <SettingsRow label="Middleware allowed hosts" htmlFor="settings-middleware-allowed-hosts">
+        <div className="flex flex-col gap-1.5">
+          <input
+            id="settings-middleware-allowed-hosts"
+            data-testid="settings-middleware-allowed-hosts"
+            className="tc-input w-full"
+            placeholder="可选，逗号分隔，如 offer.example.com, *.partner.com（留空则仅校验 HTTPS）"
+            value={draft.middlewareAllowedHosts ?? ""}
+            onChange={(e) => set("middlewareAllowedHosts", e.target.value)}
+          />
+        </div>
+      </SettingsRow>
+
       <CheckCard>
         <CheckLine checked={draft.autosave} onChange={(v) => set("autosave", v)}>
           Enable campaign autosave

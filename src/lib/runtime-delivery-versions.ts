@@ -35,7 +35,7 @@ const localDelivery = z.strictObject({
 const redirectDelivery = z.strictObject({
   kind: z.literal("redirect"),
   url: z.string().min(1).max(8192).refine(validRedirectUrl),
-  redirectType: z.enum(["302", "meta", "js", "double_meta", "without_referrer"]),
+  redirectType: z.enum(["302", "meta", "js", "double_meta", "without_referrer", "middleware"]),
   cta: z.strictObject({ kind: z.literal("external_query"), parameter: z.literal("_cta") }),
 });
 const landingSchema = z.strictObject({

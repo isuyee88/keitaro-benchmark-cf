@@ -1,5 +1,6 @@
 import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
 import { CTA_TOKEN_MAX_LENGTH } from "./cta-token";
+import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 import * as ipaddr from "ipaddr.js";
 
@@ -182,7 +183,7 @@ export async function createOfferResponseAsync(
   return createOfferResponse(targetUrl, redirectType);
 }
 
-export type LandingRedirectType = "302" | "meta" | "js" | "double_meta" | "without_referrer";
+export type LandingRedirectType = "302" | "meta" | "js" | "double_meta" | "without_referrer" | "middleware";
 export const LANDING_REDIRECT_MAX_URL_BYTES = 16384;
 const landingEncoder = new TextEncoder();
 const landingMacroNames = new Set(INBOUND_PARAMETER_KEYS);
@@ -292,9 +293,10 @@ export function createLandingRedirectResponse(
   audience: string,
   externalToken: string,
   phase: "entry" | "bridge" = "entry",
+  middlewareTemplate = "",
 ): Response {
   if (
-    !["302", "meta", "js", "double_meta", "without_referrer"].includes(type) ||
+    !["302", "meta", "js", "double_meta", "without_referrer", "middleware"].includes(type) ||
     (phase !== "entry" && phase !== "bridge") ||
     (phase === "bridge" && type !== "double_meta")
   )
@@ -309,6 +311,13 @@ export function createLandingRedirectResponse(
     "X-Content-Type-Options": "nosniff",
   };
   if (type === "302") return new Response(null, { status: 302, headers: { ...headers, Location: targetUrl } });
+  if (type === "middleware") {
+    const middlewareUrl = buildMiddlewareRedirectUrl(middlewareTemplate, targetUrl);
+    // MaxConv 语义：未配置/关闭或非法 middleware URL 时，自动回退 Meta Refresh - No Referrer（without_referrer）。
+    if (middlewareUrl) {
+      return new Response(null, { status: 302, headers: { ...headers, Location: middlewareUrl } });
+    }
+  }
   const destination =
     type === "double_meta" && phase === "entry" ? `${audience}/lp-redirect/${externalToken}` : targetUrl;
   urlBudget(destination);

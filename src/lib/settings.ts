@@ -12,6 +12,7 @@ import {
 } from "../../shared/ip-db-sources";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputationSettings } from "../../shared/ip-reputation";
 import { BOT_UA_RULE_LIMIT, BOT_SETTINGS_BYTE_LIMIT, validateUaRules } from "../../shared/bot-ua";
+import { isValidMiddlewareTemplate } from "./redirection-middleware";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 
@@ -108,6 +109,15 @@ export const mainSettingsSchema = z.object({
         return false;
       }
     }, "reportTimezone must be an IANA zone name (e.g. Asia/Shanghai)"),
+  /** 全局 Redirection Middleware URL 模板（空串=关闭，须含 `{target}` 占位符）。关闭时回退 without_referrer。 */
+  redirectionMiddlewareUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .default("")
+    .refine(isValidMiddlewareTemplate, "redirectionMiddlewareUrl must be an HTTPS URL containing {target}"),
+  /** 托管中间页 `/lp-go` 可选目标主机白名单（逗号/换行分隔；空=仅校验 https 协议）。 */
+  middlewareAllowedHosts: z.string().max(4000).default(""),
   aliases: aliasSchema,
 });
 

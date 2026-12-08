@@ -15,6 +15,8 @@ export interface MainSettings {
   attributionWindowMinutes: number;
   /** #947/#942：报表「今天」日界时区（IANA，服务端 #1002 校验）。 */
   reportTimezone: string;
+  redirectionMiddlewareUrl?: string;
+  middlewareAllowedHosts?: string;
   autosave: boolean;
   adminByIp: boolean;
   trackingCookies: boolean;
