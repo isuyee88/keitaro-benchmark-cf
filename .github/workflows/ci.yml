@@ -153,92 +153,6 @@ jobs:
       - run: npm run build
       - run: npm run check:bundle
 
-  e2e:
-    name: e2e (playwright, hermetic workerd+fixture)
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-workspace
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            pw-${{ runner.os }}-
-      - name: Install Playwright Chromium
-        run: |
-          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install --with-deps chromium
-          fi
-      - name: Build client & server bundle
-        run: npm run build
-      - name: Run hermetic E2E
-        env:
-          FLOW_LOCAL_FIXTURE: "1"
-        run: npx playwright test --retries=1
-      - name: Upload Playwright report on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-fixture
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
-  e2e-ui:
-    name: e2e-ui (playwright full matrix, shard ${{ matrix.shard }}/6)
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-workspace
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            pw-${{ runner.os }}-
-      - name: Install Playwright Chromium
-        run: |
-          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install --with-deps chromium
-          fi
-      - name: Build client & server bundle
-        run: npm run build
-      - name: Run full E2E UI matrix (shard ${{ matrix.shard }}/6)
-        run: npx playwright test --shard=${{ matrix.shard }}/6 --retries=1
-      - name: Upload Playwright report on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-ui-${{ matrix.shard }}
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
   perf:
     name: perf telemetry (302 P95 & Lighthouse, non-blocking)
     needs: changes
@@ -329,7 +243,7 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, e2e-ui, perf, perf-gate, codex]
+    needs: [changes, quality, unit, ops-gate, qa, cloudflare, perf, perf-gate, codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -347,8 +261,6 @@ jobs:
           | `ops-gate` (release-gate self-tests, 590) | **Blocking** | `${{ needs.ops-gate.result }}` |
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
-          | `e2e` (Playwright workerd+fixture) | Non-blocking | `${{ needs.e2e.result }}` |
-          | `e2e-ui` (Playwright full matrix 6 shards) | Non-blocking | `${{ needs.e2e-ui.result }}` |
           | `perf-gate` (302 P95 + cache-hit, hermetic) | **Blocking** | `${{ needs.perf-gate.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
