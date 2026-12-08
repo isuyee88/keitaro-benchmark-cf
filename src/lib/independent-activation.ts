@@ -22,7 +22,7 @@ export function independentLandingShapeError(
     (type === "redirect" &&
       (html === null || html === undefined) &&
       typeof url === "string" &&
-      ["302", "meta", "js", "double_meta", "without_referrer"].includes(String(redirectType)) &&
+      ["302", "meta", "js", "double_meta", "without_referrer", "middleware"].includes(String(redirectType)) &&
       isLandingRedirectTemplate(url, audience))
     ? null
     : 'independent Landing pages require local HTML with an explicit <a href="{offer}"> CTA';

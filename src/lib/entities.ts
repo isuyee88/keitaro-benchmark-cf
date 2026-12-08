@@ -580,7 +580,7 @@ export const landingSchema = z
       .nullable()
       .default(null),
     url: z.string().max(8192).nullable().default(null),
-    redirect_type: z.enum(["302", "meta", "js", "double_meta", "without_referrer"]).default("302"),
+    redirect_type: z.enum(["302", "meta", "js", "double_meta", "without_referrer", "middleware"]).default("302"),
     // #294 L14：Landing Action 子选项与 Flow 共用 FLOW_ACTION_TYPES 合同（404/do nothing/show text/
     // show html/send to campaign）。运行时行为挂 #104 S3，此处先保证配置/持久化/回读一致。
     action_type: z.enum(FLOW_ACTION_TYPES).nullable().default(null),

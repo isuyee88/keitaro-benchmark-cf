@@ -11,6 +11,8 @@ import { extractDimensions } from "../lib/dimensions";
 import { prepareIndependentContinuation, type IndependentTargetBinding } from "../lib/independent-runtime";
 import type { DeferTask } from "../lib/outbound-subid";
 import { prepareDeliveryContinuation, prepareLandingBridge } from "../lib/landing-delivery-runtime";
+import { loadRuntimeSettings } from "../lib/runtime-settings";
+import { parseAllowedHosts, renderHostedMiddlewareResponse } from "../lib/redirection-middleware";
 
 type Capability = CtaTokenPayload | CtaDeliveryTokenPayload;
 
@@ -123,6 +125,27 @@ export function createLandingBridgeRouter() {
     } catch {
       return c.json({ ok: false, status: 404 }, 404);
     }
+  });
+  return route;
+}
+
+/**
+ * 托管中间页 `/lp-go?url=<encoded>`（形态 A）：
+ * 读 Settings → Main 的可选 `middlewareAllowedHosts`，校验目标为合法 https（回环允许 http）后输出 no-referrer JS/Meta 跳转页；
+ * 非法/缺失/不在白名单时返回 400 错误页，绝不跳转。
+ */
+export function createHostedMiddlewareRouter() {
+  const route = protectedRouter();
+  route.get("/", async (c) => {
+    const target = c.req.query("url");
+    let allowedHosts: string[] = [];
+    try {
+      const rt = await loadRuntimeSettings(c.env);
+      allowedHosts = parseAllowedHosts(rt.main.middlewareAllowedHosts ?? "");
+    } catch {
+      /* 设置不可读时保持空白名单，仍受 https 协议与格式守卫保护 */
+    }
+    return renderHostedMiddlewareResponse(target, allowedHosts);
   });
   return route;
 }

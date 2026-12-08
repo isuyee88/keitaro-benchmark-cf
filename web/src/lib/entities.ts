@@ -334,6 +334,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
           { value: "js", label: "JavaScript redirect" },
           { value: "double_meta", label: "Double meta refresh" },
           { value: "without_referrer", label: "Without referrer" },
+          { value: "middleware", label: "Redirection middleware" },
         ],
       },
       // #294 L14：Action 子选项与 Flow 共用 FLOW_ACTION_TYPES 合同；type=action 时渲染。

@@ -34,6 +34,7 @@ import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
+import { loadRuntimeSettings } from "./runtime-settings";
 import type { VisitorPairedRow } from "./visitor-binding";
 import { executeBatch, hotPathSession, prepareStmt, queryOne } from "../infra/db";
 
@@ -720,9 +721,27 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     } else {
       const token = await encryptExternalCtaToken(payload, env.CLICK_TOKEN_SECRET);
       url = buildLandingRedirectUrl(landing.delivery.url, token, input.audience, macros);
-      response = createLandingRedirectResponse(url, landing.delivery.redirectType, input.audience, token);
+      let middlewareTemplate = "";
+      if (landing.delivery.redirectType === "middleware") {
+        // 仅 middleware 类型才按需读 runtimeSettings，保持普通点击零额外 KV 读。
+        const rt = await loadRuntimeSettings(env).catch(() => null);
+        middlewareTemplate = rt?.main?.redirectionMiddlewareUrl ?? "";
+      }
+      response = createLandingRedirectResponse(
+        url,
+        landing.delivery.redirectType,
+        input.audience,
+        token,
+        "entry",
+        middlewareTemplate,
+      );
       responseKind =
-        landing.delivery.redirectType === "302" ? "http302" : landing.delivery.redirectType === "js" ? "js" : "meta";
+        landing.delivery.redirectType === "302" ||
+        (landing.delivery.redirectType === "middleware" && response.status === 302)
+          ? "http302"
+          : landing.delivery.redirectType === "js"
+            ? "js"
+            : "meta";
     }
     observeLanding(env, input, version, input.root, landingId, responseKind, flags.observe, nowMs);
     return {

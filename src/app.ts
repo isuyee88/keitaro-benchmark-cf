@@ -6,7 +6,7 @@ import { health } from "./routes/health";
 import { click } from "./routes/click";
 import { clickApi } from "./routes/click-api";
 import { campaignClickApi } from "./routes/campaign-click-api";
-import { createCtaRouter, createLandingBridgeRouter } from "./routes/cta";
+import { createCtaRouter, createHostedMiddlewareRouter, createLandingBridgeRouter } from "./routes/cta";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
 import { progressionCapture } from "./routes/progression-capture";
@@ -188,6 +188,7 @@ app.route("/api/health", health);
 app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route("/lp-redirect", createLandingBridgeRouter());
+app.route("/lp-go", createHostedMiddlewareRouter());
 // #543 K2：Landing 站点资源公开服务（解包后按相对路径提供）。动态 Offer 宏留空 → 字面量。
 app.route("/lp", createLandingSiteRouter({ resolveOffer: async () => null }));
 app.route(
