@@ -59,10 +59,14 @@
     // 跳过跨区 KV 选择器往返（实测 ~180ms）。设 off 立即回退权威路径（零陈旧窗口一键回滚）。
     "CLICK_CONFIG_L1_SNAPSHOT": "on",
     // L1 快照条目 TTL（秒）：仅作「该 colo 无后续点击」的兜底上界；实际陈旧窗口由后台重验决定。
-    "CLICK_CONFIG_L1_TTL_SEC": "3600",
+    // P-C1（2026-12-09）：放宽到 24h（86400）。配置更新仍靠「版本 bump + selector 秒级重验删除快照」传播，
+    // 不依赖 TTL 到期，故放宽不影响编辑后 1-5 分钟内同步到所有有流量 colo。回滚=改回 3600 / 控制台覆盖。
+    "CLICK_CONFIG_L1_TTL_SEC": "86400",
     // live-config / Landing 内容键 KV 读的边缘缓存 TTL（秒）。KV 默认只缓存 60s 且无法关闭，
     // 低流量下每次点击都是冷读（回中心存储 ~180ms）。内容键名含 version+epoch，调长不引入额外陈旧。
-    "CLICK_CONFIG_KV_CACHE_TTL_SEC": "3600",
+    // P-C3（2026-12-09）：提至 24h，让跨 colo 内容读命中 KV 边缘缓存（~毫秒）而非回中心（~180ms），
+    // 直接砍 kv 挡 270-540ms 尾长；选择器键仍不调长，编辑传播上界由 CONFIG_SELECTOR_MEMO_MS(5s) 兜底。
+    "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
     // Cron live-config 定时预热（#perf-P0-B）：消除真实点击回源 D1 的冷击尾部。off 停止定时预热。
     "CONFIG_PREWARM_ENABLED": "on",
     "CONFIG_PREWARM_MAX_CAMPAIGNS": "50",
