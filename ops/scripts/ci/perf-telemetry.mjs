@@ -246,13 +246,14 @@ async function measure302Redirect(base, warmup, iterations) {
     const res = await fetch(clickUrl, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     await res.arrayBuffer().catch(() => {});
     const dt = performance.now() - t0;
-    // #720/#753 缓存命中：读取 302 的 Server-Timing 头中的 cfg-src/cap-src 扎堆（只读，不改热路径）。
-    const picked = parseCacheCohorts(res.headers.get("server-timing") || "");
-    cohorts.cfg.push(...picked.cfg);
-    cohorts.cap.push(...picked.cap);
     if (i >= warmup) {
       samples.push(dt);
       if (res.status === 302) status302Count += 1;
+      // #720/#753 缓存命中：只统计稳态（warmup 之后）的 Server-Timing cfg-src/cap-src 扎堆。
+      // 冷启动首批必然回源 d1，若计入会系统性压低命中率、误红门禁。
+      const picked = parseCacheCohorts(res.headers.get("server-timing") || "");
+      cohorts.cfg.push(...picked.cfg);
+      cohorts.cap.push(...picked.cap);
     }
   }
 
