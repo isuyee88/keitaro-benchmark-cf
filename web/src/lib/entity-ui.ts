@@ -64,8 +64,8 @@ export interface EntityUi {
   filters: ToolbarFilter[];
   columns: ListColumn[];
   tabs?: string[];
-  /** 参考实测宽度：普通对象弹层 800，campaign / landings 编辑器为整页分栏。 */
-  editor: "modal" | "campaign" | "landing";
+  /** 参考实测宽度：普通对象居中宽弹层，campaign / landings / flows / offers 为整页工作区。 */
+  editor: "modal" | "campaign" | "landing" | "fullpage";
   submitLabel: string;
 }
 
@@ -150,7 +150,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
     ],
     tabs: ["Main", "Settings", "Values", "Notes"],
-    editor: "modal",
+    editor: "fullpage",
     submitLabel: "Create",
   },
   landings: {
@@ -340,7 +340,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "is_default", label: "Default" },
     ],
     tabs: ["Main", "Schema", "Filters", "Monitoring", "Notes"],
-    editor: "modal",
+    editor: "fullpage",
     submitLabel: "Apply",
   },
   // #22：Groups 列表沿用同一模板；名称唯一由服务端约束（409）。
