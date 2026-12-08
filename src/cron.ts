@@ -17,6 +17,7 @@ import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile"
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { runDueConnectorSyncs } from "./lib/connector-scheduler";
 import { prewarmActiveCampaignConfigs } from "./lib/live-config-prewarm";
+import { refreshEntityCountsSnapshot } from "./lib/admin-counts-snapshot";
 import { createAlarmRuntime } from "./lib/alarm-runtime";
 import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
@@ -276,6 +277,25 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           }),
         );
       }
+    }
+  }
+
+  // #974(S1) 每 5 分钟刷新一次管理端实体计数快照（app_meta），避免 /api/admin/system/status 每次请求跑 7×COUNT(*)。
+  if (fiveMinuteSlot && env.DB) {
+    try {
+      await runWithTimeout(
+        refreshEntityCountsSnapshot(env.DB, new Date(nowMs).toISOString()),
+        CRON_TASK_TIMEOUT_MS,
+        "entity-counts-snapshot",
+      );
+    } catch (e) {
+      console.warn(
+        JSON.stringify({
+          event: "entity-counts-snapshot",
+          cron: controller.cron,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
     }
   }
 
