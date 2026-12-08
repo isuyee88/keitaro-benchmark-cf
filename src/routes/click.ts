@@ -1332,10 +1332,11 @@ export async function executeClick(
       (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
     );
     if (!rows.length) return { reached: false, reservationId: null };
-    // 容量计数必须全局：不能用 colo 作用域的访客分片，否则每个 colo 各自计 K，上限被放大。
+    // 容量计数按 (campaignId, flowId) 分片，避免多条限流 Flow 共用单 Campaign DO 造成热点。
     // #664 H3：显式 locationHint=wnam 与 D1 主库同区，减少跨洲 DO 创建与调度延迟。
+    const capShardName = `cap:${campaignId}:${flow.flowId}`;
     const stub = env.UNIQUE_DO
-      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId), { locationHint: "wnam" }) as unknown as UniqueStub)
+      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
       : null;
     if (!stub || typeof stub.reserveFlowClick !== "function") return { reached: false, reservationId: null };
     const caps = rows
@@ -1376,9 +1377,10 @@ export async function executeClick(
     if (options.dryRun) return;
     if (!reservationId || !flowId) return;
     clearFlowCapExhaustedFor(campaignId, flowId);
-    // 退还名额必须命中与 reserveFlowClick 相同的全局 campaign cap DO（不能误用 colo visitor shard）。
+    // 退还名额必须命中与 reserveFlowClick 相同的 flow cap 分片 DO。
+    const capShardName = `cap:${campaignId}:${flowId}`;
     const stub = env.UNIQUE_DO
-      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(campaignId), { locationHint: "wnam" }) as unknown as UniqueStub)
+      ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
       : null;
     if (!stub || typeof stub.releaseFlowClick !== "function") return;
     try {

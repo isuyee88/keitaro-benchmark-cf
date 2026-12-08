@@ -14,9 +14,9 @@ export const MAX_UNIQUE_KEY_TTL_MS = 31_536_000 * 1000; // 365d 上限
 export const SEEN_CLEANUP_INTERVAL_MS = 14_400_000;
 export const SEEN_CLEANUP_BATCH = 32;
 
-/** #753：seen:* 写入模式开关。dual=双写 seen_keys+KV（迁移过渡，读任一层都不丢判重）；sqlite=只写新表（收敛）。 */
+/** #753/#978：seen:* 写入模式开关。dual=双写 seen_keys+KV（过渡）；sqlite=只写 SQLite seen_keys 表（行写 -2×；alarm 仍走 sweepKv 回收遗留 KV 键）。 */
 export type SeenWriteMode = "dual" | "sqlite";
-export const SEEN_WRITE_MODE: SeenWriteMode = "dual";
+export const SEEN_WRITE_MODE: SeenWriteMode = "sqlite";
 
 export interface SeenRecord {
   firstSeen: number;
