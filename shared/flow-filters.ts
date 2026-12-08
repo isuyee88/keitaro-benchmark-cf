@@ -50,6 +50,7 @@ export const FLOW_FILTER_CATALOG: readonly FlowFilterDefinition[] = Object.freez
   definition("time_of_day", "Time of day", "Date and time", "clock", "time"),
   definition("limit_clicks", "Limit clicks", "Other", "click_counts", "count"),
   definition("uniqueness", "Campaign uniqueness", "Other", "uniqueness", "boolean"),
+  definition("visitor_revisited", "Visitor revisited", "Other", "uniqueness", "text"),
   definition("bot", "Bot", "Other", "bot_rules", "boolean"),
   definition("sourceid", "Traffic source", "Parameters", "request"),
   definition("parameter", "Parameter", "Parameters", "request", "parameter"),
@@ -185,6 +186,29 @@ export function validFilterTimezone(timezone: string): boolean {
   }
 }
 
+/**
+ * visitor_revisited 过滤值：`campaign:<id>:<minutes>` 或 `offer:<id>:<minutes>`。
+ * 语义：该访客在本签名 Cookie 内最近访问过该 campaign/offer，且距现在 ≤ <minutes> 分钟则命中。
+ * 依赖 `recentVisits`（由判重 Cookie 的最近访问历史提供）。
+ */
+export interface VisitorRevisitedSpec {
+  entity: "campaign" | "offer";
+  id: string;
+  withinSec: number;
+}
+
+export function parseVisitorRevisitedSpec(value: string): VisitorRevisitedSpec | null {
+  const parts = value.trim().split(":");
+  if (parts.length !== 3) return null;
+  const [entity, idRaw, withinRaw] = parts;
+  if (entity !== "campaign" && entity !== "offer") return null;
+  const id = idRaw.trim();
+  if (!id || id.length > 64) return null;
+  const withinMinutes = Number(withinRaw);
+  if (!Number.isFinite(withinMinutes) || withinMinutes <= 0 || withinMinutes > 365 * 24 * 60) return null;
+  return { entity, id, withinSec: Math.round(withinMinutes * 60) };
+}
+
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const ms = Date.parse(`${value}T00:00:00.000Z`);
@@ -262,6 +286,8 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
     return "country must be a two-letter code";
   if (row.type === "ip_class" && row.values.some((v) => !(IP_CLASS_FILTER_VALUES as readonly string[]).includes(v)))
     return `IP class must be one of ${IP_CLASS_FILTER_VALUES.join(", ")}`;
+  if (row.type === "visitor_revisited" && row.values.some((v) => !parseVisitorRevisitedSpec(v)))
+    return "visitor_revisited values use campaign:<id>:<minutes> or offer:<id>:<minutes>";
   if (row.type === "ip" && row.values.some((v) => !validFilterIpRule(v)))
     return "IP values must be addresses, CIDR or ordered full-address intervals";
   if (

@@ -304,3 +304,59 @@ describe("Flow filters evaluate actual normalized input", () => {
     });
   });
 });
+
+describe("visitor_revisited filter", () => {
+  it("matches when the visitor recently visited the offer (within window)", () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const state = evaluate(
+      [{ type: "visitor_revisited", values: ["offer:143:1"], mode: "IS", valueMode: "OR", match: "exact" }],
+      { now: nowMs, dependencies: { recentVisits: { offers: { "143": nowSec - 30 } } } },
+    );
+    expect(state.state).toBe("match");
+  });
+
+  it("does not match when the revisit is older than the window", () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const state = evaluate(
+      [{ type: "visitor_revisited", values: ["offer:143:1"], mode: "IS", valueMode: "OR", match: "exact" }],
+      { now: nowMs, dependencies: { recentVisits: { offers: { "143": nowSec - 90 } } } },
+    );
+    expect(state.state).toBe("no_match");
+  });
+
+  it("matches campaign revisits and supports IS_NOT", () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const hit = evaluate(
+      [{ type: "visitor_revisited", values: ["campaign:59:5"], mode: "IS", valueMode: "OR", match: "exact" }],
+      { now: nowMs, dependencies: { recentVisits: { campaigns: { "59": nowSec - 60 } } } },
+    );
+    expect(hit.state).toBe("match");
+
+    const notHit = evaluate(
+      [{ type: "visitor_revisited", values: ["campaign:59:5"], mode: "IS_NOT", valueMode: "OR", match: "exact" }],
+      { now: nowMs, dependencies: { recentVisits: { campaigns: { "59": nowSec - 60 } } } },
+    );
+    expect(notHit.state).toBe("no_match");
+  });
+
+  it("is unavailable (not matching) when no recent-visits history is provided", () => {
+    const state = evaluate(
+      [{ type: "visitor_revisited", values: ["offer:143:1"], mode: "IS", valueMode: "OR", match: "exact" }],
+      {},
+    );
+    expect(state.state).toBe("unavailable");
+  });
+
+  it("rejects malformed specs at parse time", () => {
+    const { parseVisitorRevisitedSpec } = { parseVisitorRevisitedSpec: null as never };
+    void parseVisitorRevisitedSpec;
+    expect(() =>
+      evaluate([{ type: "visitor_revisited", values: ["offer:143"], mode: "IS", valueMode: "OR", match: "exact" }], {
+        dependencies: { recentVisits: { offers: { "143": 0 } } },
+      }),
+    ).toThrow();
+  });
+});

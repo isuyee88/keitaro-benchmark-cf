@@ -6,7 +6,7 @@ import { campaignFlowsKey, type FlowConfig } from "./flow-config";
 import { flowModeUnavailable } from "../../shared/flow-schema";
 import { parseFlowFilters } from "../../shared/flow-filters";
 import type { NormalizedClickInput } from "./click-input";
-import { evaluateFlowFilters } from "./flow-filter-runtime";
+import { evaluateFlowFilters, type FlowRecentVisits } from "./flow-filter-runtime";
 import { ZERO_FLOW_CLICKS, type FlowClickCountMap } from "./flow-click-counts";
 import { readKvJson } from "./kv-store";
 
@@ -71,6 +71,7 @@ export function matchesNormalizedFlow(
   input: NormalizedClickInput,
   unique: boolean,
   counts: FlowClickCountMap | null,
+  recentVisits?: FlowRecentVisits,
 ): boolean {
   const parsed = parseFlowFilters(flow.filters);
   if (!parsed.ok) {
@@ -80,6 +81,7 @@ export function matchesNormalizedFlow(
   const result = evaluateFlowFilters(parsed.config, input, {
     unique,
     clickCounts: counts?.get(flow.flowId) ?? (counts ? ZERO_FLOW_CLICKS : undefined),
+    ...(recentVisits ? { recentVisits } : {}),
   });
   const unavailable = result.rows.filter((row) => row.state === "unavailable");
   if (unavailable.length)

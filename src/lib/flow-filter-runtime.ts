@@ -3,6 +3,7 @@ import {
   flowFilterDefinition,
   flowFilterRowError,
   INBOUND_PARAMETER_KEYS,
+  parseVisitorRevisitedSpec,
   unsupportedFilterPattern,
   validFilterTimezone,
   type FlowFilterConfig,
@@ -29,9 +30,18 @@ export interface FlowFilterResult {
   state: FlowFilterState;
   rows: FlowFilterRowResult[];
 }
+
+/** 访客最近访问历史（来自签名判重 Cookie：id → 最近访问 unix 秒）。 */
+export interface FlowRecentVisits {
+  campaigns?: Record<string, number>;
+  offers?: Record<string, number>;
+}
+
 export interface FlowFilterDependencies {
   unique?: boolean | null;
   clickCounts?: Partial<Record<LimitClicksWindow, number | null>>;
+  /** 最近访问历史；缺失时 visitor_revisited 规则视为 unavailable（安全不命中）。 */
+  recentVisits?: FlowRecentVisits;
   /** Campaign timezone; missing uses explicit UTC, never the server's local zone. */
   timezone?: string;
 }
@@ -174,6 +184,18 @@ function evaluateRow(
   } else if (row.type === "uniqueness") {
     if (typeof dependencies.unique !== "boolean") return result(row.type, "unavailable", "input_unavailable");
     hits = row.values.map((value) => String(dependencies.unique) === value);
+  } else if (row.type === "visitor_revisited") {
+    const recent = dependencies.recentVisits;
+    if (!recent) return result(row.type, "unavailable", "input_unavailable");
+    const nowSec = Math.floor(input.now / 1000);
+    hits = row.values.map((spec) => {
+      const parsed = parseVisitorRevisitedSpec(spec);
+      if (!parsed) return false; // 校验层应已拦截格式错误
+      const lastSec = parsed.entity === "offer" ? recent.offers?.[parsed.id] : recent.campaigns?.[parsed.id];
+      if (typeof lastSec !== "number" || !Number.isFinite(lastSec)) return false;
+      const ageSec = nowSec - lastSec;
+      return ageSec >= 0 && ageSec <= parsed.withinSec;
+    });
   } else if (["date", "day_of_week", "time_of_day"].includes(row.type)) {
     const parts = dateParts(input.now, row.timezone ?? dependencies.timezone ?? "UTC");
     if (!parts) return result(row.type, "unavailable", "input_unavailable");
