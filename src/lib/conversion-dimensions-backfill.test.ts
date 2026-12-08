@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
 import { writeConversion } from "./conversions";
-import { backfillConversionDimensions, fetchClickDimensionsFromAe } from "./conversion-dimensions-backfill";
+import {
+  backfillConversionDimensions,
+  fetchClickDimensionsFromAe,
+  hasAnyDimension,
+} from "./conversion-dimensions-backfill";
 import type { Env } from "../types";
 
 describe("fetchClickDimensionsFromAe", () => {
@@ -135,5 +139,72 @@ describe("backfillConversionDimensions", () => {
     const third = await backfillConversionDimensions(env, { limit: 25 });
     expect(third.missingClickIds).toContain("fresh-click");
     expect(third.retired).toBe(0);
+  });
+
+  it("AE 行存在但维度全空（parent/sparse click）也按缺失处理并老retire，避免每轮空转", async () => {
+    expect(
+      hasAnyDimension({
+        country: null,
+        device: null,
+        os: null,
+        browser: null,
+        subId1: null,
+        subId2: null,
+        subId3: null,
+        subId4: null,
+        subId5: null,
+      }),
+    ).toBe(false);
+    expect(
+      hasAnyDimension({
+        country: "US",
+        device: null,
+        os: null,
+        browser: null,
+        subId1: null,
+        subId2: null,
+        subId3: null,
+        subId4: null,
+        subId5: null,
+      } as never),
+    ).toBe(true);
+
+    const old = new Date(Date.now() - 8 * 3600_000).toISOString();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("sparse1", "sparse-click", "1", "final", old)
+      .run();
+
+    // AE 有这一行，但所有维度槽为空
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [
+            {
+              clickId: "sparse-click",
+              country: "",
+              device: "",
+              os: "",
+              browser: "",
+              subId1: "",
+              subId2: "",
+              subId3: "",
+              subId4: "",
+              subId5: "",
+            },
+          ],
+        })),
+      },
+    } as unknown as Env;
+
+    const first = await backfillConversionDimensions(env, { limit: 25 });
+    expect(first.missingClickIds).toContain("sparse-click");
+    expect(first.retired).toBe(1);
+
+    const second = await backfillConversionDimensions(env, { limit: 25 });
+    expect(second.attempted).toBe(0); // 已被静默，不再空转
   });
 });
