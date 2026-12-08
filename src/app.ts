@@ -25,6 +25,7 @@ import { settings } from "./routes/settings";
 import { users } from "./routes/users";
 import { maintenance } from "./routes/maintenance";
 import { simulate } from "./routes/simulate";
+import { createLiveConfigServeRoute } from "./routes/livecfg-serve";
 import { systemStatus } from "./routes/system-status";
 import { cacheHitMetrics } from "./routes/cache-hit-metrics";
 import { adminNotifications } from "./routes/admin-notifications";
@@ -244,6 +245,7 @@ app.route("/api/admin/flows", flowFavourites);
 app.route("/api/admin/campaigns", campaignClickApi);
 app.route("/api/admin/cost", cost);
 app.route("/api/admin/ip-dbs", ipDbs);
+app.route("/__livecfg/serve", createLiveConfigServeRoute());
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): Promise<Response> {

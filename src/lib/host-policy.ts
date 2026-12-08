@@ -56,9 +56,9 @@ const bool01 = (v: number | null | undefined): number => (Number(v) === 1 ? 1 : 
 const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
 
 /** 已知服务前缀：这些路径交给既有路由处理，不参与「catch not found」兜底。 */
-const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect", "/lp-go", "/lp/"];
+const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect", "/lp-go", "/lp/", "/__livecfg/"];
 /** 不带斜杠的精确服务路径（/api、/c 等）同样不得回落 SPA，否则与路由语义不一致。 */
-const SERVICE_EXACT = new Set(["/api", "/c", "/cta", "/click_api", "/lp-redirect", "/lp-go", "/lp"]);
+const SERVICE_EXACT = new Set(["/api", "/c", "/cta", "/click_api", "/lp-redirect", "/lp-go", "/lp", "/__livecfg"]);
 
 /** 显式静态文件白名单：这些路径与 SPA 外壳无关，可无条件服务（不含管理 UI 语义）。
  *  注意：**不得**按「任意扩展名」放行——`/anything.html` 会拿到 SPA 外壳并绕过管理入口 gate。 */
