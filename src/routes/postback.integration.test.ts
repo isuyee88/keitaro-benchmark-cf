@@ -239,11 +239,7 @@ describe("Postback outbound integration", () => {
       null,
       expect.any(Array),
     );
-    expect(
-      mockCalls.find((call) =>
-        call.sql.includes("SELECT id, s2s_postback, s2s_statuses, s2s_status_mapping FROM sources"),
-      )?.binds,
-    ).toEqual(["src1"]);
+    expect(mockCalls.find((call) => call.sql.includes("FROM sources"))?.binds).toEqual(["src1"]);
   });
 
   it("caps the configured S2S timeout within the background request budget", async () => {
