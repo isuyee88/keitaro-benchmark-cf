@@ -43,6 +43,9 @@ export function parseClickDimensions(row: Record<string, unknown>): ClickDimensi
   };
 }
 
+/** AE SQL 强制要求 timestamp 过滤；回填窗口 = 归因窗口上限（35 天覆盖 30d 归因）。 */
+const AE_LOOKBACK_DAYS = 35;
+
 /** 从 AE 按 clickId 批量拉取点击维度（b1=clickId; b6..b9=country/device/os/browser; b14..b18=subId1..5）。 */
 export async function fetchClickDimensionsFromAe(
   env: Env,
@@ -53,7 +56,8 @@ export async function fetchClickDimensionsFromAe(
   const ids = [...new Set(clickIds.filter((x): x is string => Boolean(x)))].slice(0, 100);
   if (!ids.length) return out;
 
-  const params: Record<string, string> = {};
+  const since = new Date(Date.now() - AE_LOOKBACK_DAYS * 24 * 3600_000).toISOString();
+  const params: Record<string, string> = { since };
   const slots = ids.map((id, i) => {
     params[`id${i}`] = id;
     return `$id${i}`;
@@ -71,7 +75,7 @@ export async function fetchClickDimensionsFromAe(
             blob17 AS subId4,
             blob18 AS subId5
           FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-          WHERE blob1 IN (${slots.join(", ")}) LIMIT 500`,
+          WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")}) LIMIT 500`,
     params,
   });
   for (const row of rows) {

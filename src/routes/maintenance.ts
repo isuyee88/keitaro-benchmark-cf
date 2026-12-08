@@ -57,6 +57,11 @@ maintenance.post("/backfill-conversion-dimensions", async (c) => {
   } catch {
     /* keep defaults */
   }
-  const stats = await backfillConversionDimensions(c.env, { limit, conversionId });
-  return c.json({ ok: true, ...stats });
+  try {
+    const stats = await backfillConversionDimensions(c.env, { limit, conversionId });
+    return c.json({ ok: true, ...stats });
+  } catch (e: unknown) {
+    // 真实 AE SQL / D1 异常透出给管理端诊断（不吞 500）。
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "backfill failed" }, 502);
+  }
 });
