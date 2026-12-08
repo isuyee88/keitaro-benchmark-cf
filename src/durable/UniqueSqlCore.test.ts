@@ -103,7 +103,7 @@ describe("UniqueSqlCore seen_keys（SQLite）双读路径", () => {
     expect(hasTable()).toBe(true); // 自建成功
     expect(ddlCalls()).toBe(2); // CREATE TABLE + CREATE INDEX 各一次
     expect(table.get("K")).toBe(2_000); // 自建后走表路径（写表）
-    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 双写 KV 语义不变
+    expect(kv.get("K")).toBeUndefined(); // #978 sqlite 单写模式：不再双写 KV（行写 -2×）
     const before = ddlCalls();
     expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(false); // 重复读走表
     expect(ddlCalls()).toBe(before); // 已缓存，不再重复建表
@@ -122,7 +122,7 @@ describe("UniqueSqlCore seen_keys（SQLite）双读路径", () => {
     await core2.provisioned(true);
     expect(await core2.judgeSeen({ key: "K", ttlMs: 1_000 })).toEqual({ isUnique: true });
     expect(table.get("K")).toBe(2_000);
-    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 双写语义不变
+    expect(kv.get("K")).toBeUndefined(); // #978 sqlite 单写模式：不再双写 KV
   });
 
   it("force 重探在缺表且自建失败后自愈：失败先回退 KV，alarm 冷路径再建成功切表", async () => {
@@ -180,7 +180,7 @@ describe("UniqueSqlCore seen_keys（SQLite）双读路径", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
     expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(true);
     expect(table.get("K")).toBe(2_000);
-    expect(kv.get("K")).toMatchObject({ firstSeen: 1_000, expiresAt: 2_000 }); // 双写
+    expect(kv.get("K")).toBeUndefined(); // #978 sqlite 单写模式：不再双写 KV
     expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(false);
     now.mockReturnValue(2_001); // 过期后判新
     expect((await core.judgeSeen({ key: "K", ttlMs: 1_000 })).isUnique).toBe(true);
