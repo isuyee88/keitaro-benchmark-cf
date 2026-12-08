@@ -78,7 +78,7 @@ interface Entry {
 }
 
 interface CacheLike {
-  get(key: string): Promise<string | null>;
+  get(key: string, opts?: { cacheTtl?: number }): Promise<string | null>;
   put(key: string, value: string, opts?: unknown): Promise<void>;
   delete(key: string): Promise<void>;
 }
@@ -249,6 +249,22 @@ async function readApi(url: string): Promise<Entry | undefined> {
 
 type DeferTask = (task: Promise<unknown>) => void;
 
+function seedCapacityCacheApi(env: Env, apiUrl: string, entry: Entry, defer?: DeferTask): void {
+  const cache = apiCache();
+  if (!cache || !defer) return;
+  const serialized = JSON.stringify(entry);
+  defer(
+    cache
+      .then((c) =>
+        c.put(
+          apiUrl,
+          new Response(serialized, { headers: { "cache-control": `max-age=${cacheApiMaxAgeSeconds(env)}` } }),
+        ),
+      )
+      .catch(() => {}),
+  );
+}
+
 /**
  * fire-and-forget 回填：memo 同步落地，Cache API + KV 优先绑 `defer`（waitUntil）以免响应后被取消。
  * `at` 必须是**本次回源 D1 的时刻**（由调用方传入），三层共用同一个值——回填晚几毫秒不影响判定，
@@ -375,9 +391,10 @@ export async function resolveCapacityOfferCached(
   const kv = kvCache(env);
   if (kv && typeof kv.get === "function") {
     try {
-      const parsed = parse(await kv.get(keys.kvKey));
+      const parsed = parse(await kv.get(keys.kvKey, { cacheTtl: Math.max(30, Math.round(ttlMs / 1000)) }));
       if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
         memo.set(keys.memoKey, parsed.entry);
+        seedCapacityCacheApi(env, keys.apiUrl, parsed.entry, defer);
         onSource?.("kv");
         recordCap(env, "hit", "kv");
         return parsed.entry.value;

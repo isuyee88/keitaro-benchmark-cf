@@ -24,7 +24,7 @@ const L0_TTL_MS = 10 * 60 * 1000;
 const L0_MAX_ENTRIES = 512;
 
 export interface RuntimeCacheKV {
-  get(key: string): Promise<string | null>;
+  get(key: string, opts?: { cacheTtl?: number }): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
@@ -74,7 +74,7 @@ export async function loadFlowRuntimeVersionCached(
   const value = await flowRuntimeCache.get(cacheKey, async () => {
     if (kv && typeof kv.get === "function") {
       try {
-        const cached = parse<FlowVersion>(await kv.get(cacheKey));
+        const cached = parse<FlowVersion>(await kv.get(cacheKey, { cacheTtl: 3600 }));
         if (cached) return cached;
       } catch {
         // KV 读失败回退 D1
@@ -107,7 +107,7 @@ export async function loadLandingRuntimeVersionCached(
   const value = await landingRuntimeCache.get(cacheKey, async () => {
     if (kv && typeof kv.get === "function") {
       try {
-        const cached = parse<LandingVersion>(await kv.get(cacheKey));
+        const cached = parse<LandingVersion>(await kv.get(cacheKey, { cacheTtl: 3600 }));
         if (cached) return cached;
       } catch {
         // KV 读失败回退 D1
@@ -139,7 +139,7 @@ export async function loadFlowDeliveryVersionCached(
   const value = await flowDeliveryCache.get(cacheKey, async () => {
     if (kv && typeof kv.get === "function") {
       try {
-        const cached = parse<FlowDeliveryVersion>(await kv.get(cacheKey));
+        const cached = parse<FlowDeliveryVersion>(await kv.get(cacheKey, { cacheTtl: 3600 }));
         if (cached) return cached;
       } catch {
         // KV 读失败回退 D1
