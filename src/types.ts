@@ -82,6 +82,10 @@ export interface Env {
   IPDB_GENERATION_TTL_MS?: string;
   /** #D-C：IP 声誉 ASN/运营商缺失重查间隔（ms，默认 15000）。 */
   IPDB_ASN_MISSING_TTL_MS?: string;
+  /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
+  SLOW_REQUEST_LOG_MS?: string;
+  /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
+  CLOSED_CLICKS_CACHE_TTL?: string;
   ROLLUP_FRESHNESS_SLO_HOURS?: string; // Rollup 新鲜度 SLO 阈值小时数（默认 3）
   ROLLUP_LOOKBACK_HOURS?: string; // Cron Rollup 每次回看重算小时数（默认 3）
   CRON_TASK_TIMEOUT_MS?: string; // Cron 单子任务超时隔离毫秒数（默认 20000）

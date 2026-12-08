@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   capacityHighWatermarkTtlMs,
   clickRawContextMode,
+  closedClicksCacheTtlSeconds,
   configSelectorMemoMs,
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
@@ -16,6 +17,7 @@ import {
   rollupFreshnessSloHours,
   rollupLookbackHours,
   shouldCaptureRawClickContext,
+  slowRequestLogMs,
   statsCacheTtlSeconds,
 } from "./env-tuning";
 
@@ -36,6 +38,8 @@ describe("env-tuning Worker runtime variable overrides", () => {
     expect(capacityHighWatermarkTtlMs({})).toBe(15_000);
     expect(flowCapExhaustedMemoMs({})).toBe(5_000);
     expect(clickRawContextMode({})).toBe("on");
+    expect(slowRequestLogMs({})).toBe(1_000);
+    expect(closedClicksCacheTtlSeconds({})).toBe(3_600);
     expect(shouldCaptureRawClickContext({}, "click-1")).toBe(true);
   });
 
