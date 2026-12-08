@@ -1,0 +1,149 @@
+/**
+ * landing-alias.ts —— 着陆页自定义 URL 别名 & 独立绑定域名解析与交付。
+ *
+ * 支持两种入口访问绑定了 alias 的着陆页：
+ * 1. `GET /lp/<alias>`（任何域名下直达）；
+ * 2. `GET /<alias>`（当请求 Host 为已登记域名且命中该域名下 `domain_id` 匹配的着陆页，
+ *    或命中未限定域名的全局 `alias` 着陆页时，在 `host-policy` 兜底前优先响应）。
+ *
+ * 交付策略（按 `landings.type` 复用现有逻辑）：
+ * - `local`：直接 200 返回 HTML（保留 `landing_id` 的 ZIP 站点资源与 CTA 占位）；
+ * - `redirect`：按 `redirect_type`（`302` / `meta` / `js` / `without_referrer` / `middleware`）跳转目标 `url`；
+ * - `action`：直接执行 `show_404` / `do_nothing` / `show_html` / `show_text`。
+ */
+import type { Env } from "../types";
+import { queryOne } from "../infra/db";
+import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
+import { loadRuntimeSettings } from "./runtime-settings";
+
+export interface LandingAliasRow {
+  id: number | string;
+  name: string;
+  type: string;
+  html: string | null;
+  url: string | null;
+  redirect_type: string | null;
+  action_type: string | null;
+  action_payload: string | null;
+  domain_id: string | null;
+  alias: string | null;
+  state: string;
+}
+
+const ALIAS_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+export function isValidLandingAlias(raw: string): boolean {
+  return ALIAS_PATTERN.test(raw);
+}
+
+/** 按请求 Host 与 alias 解析激活态着陆页（绑定当前域名的记录优先，其次全局未绑定域名的 alias）。 */
+export async function resolveLandingByAlias(
+  db: D1Database | undefined,
+  alias: string,
+  host: string,
+): Promise<LandingAliasRow | null> {
+  if (!db || !isValidLandingAlias(alias)) return null;
+  const cleanHost = host.toLowerCase().trim();
+  if (cleanHost) {
+    const domainBound = await queryOne<LandingAliasRow>(
+      db,
+      `SELECT l.id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.state
+         FROM landings l
+         JOIN domains d ON CAST(d.id AS TEXT) = CAST(l.domain_id AS TEXT)
+        WHERE l.alias = ? AND l.state = 'active' AND l.archived_at IS NULL
+          AND d.hostname = ? AND d.archived_at IS NULL
+        LIMIT 1`,
+      [alias, cleanHost],
+    );
+    if (domainBound) return domainBound;
+  }
+  return queryOne<LandingAliasRow>(
+    db,
+    `SELECT id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, state
+       FROM landings
+      WHERE alias = ? AND (domain_id IS NULL OR domain_id = '')
+        AND state = 'active' AND archived_at IS NULL
+      LIMIT 1`,
+    [alias],
+  );
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function escapeScriptString(value: string): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+async function deliverActionLanding(row: LandingAliasRow): Promise<Response> {
+  const action = row.action_type ?? "";
+  if (action === "show_404") {
+    return new Response(JSON.stringify({ ok: false, status: 404 }), {
+      status: 404,
+      headers: { ...NO_STORE_HEADERS, "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+  if (action === "do_nothing") {
+    return new Response(null, { status: 200, headers: NO_STORE_HEADERS });
+  }
+  if (action === "show_html") {
+    return new Response(row.action_payload ?? "", {
+      status: 200,
+      headers: { ...NO_STORE_HEADERS, "Content-Type": "text/html; charset=utf-8" },
+    });
+  }
+  return new Response(row.action_payload ?? "", {
+    status: 200,
+    headers: { ...NO_STORE_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
+
+async function deliverRedirectLanding(env: Env, row: LandingAliasRow): Promise<Response> {
+  const targetUrl = row.url ?? "";
+  if (!targetUrl) return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
+  const rtype = row.redirect_type || "302";
+  if (rtype === "302") {
+    return new Response(null, { status: 302, headers: { ...NO_STORE_HEADERS, Location: targetUrl } });
+  }
+  if (rtype === "middleware") {
+    const rt = await loadRuntimeSettings(env).catch(() => null);
+    const mw = buildMiddlewareRedirectUrl(rt?.main?.redirectionMiddlewareUrl ?? "", targetUrl);
+    if (mw) return new Response(null, { status: 302, headers: { ...NO_STORE_HEADERS, Location: mw } });
+  }
+  const attr = escapeHtmlAttr(targetUrl);
+  const nav =
+    rtype === "js"
+      ? `<script>window.location.replace(${escapeScriptString(targetUrl)});</script>`
+      : `<meta http-equiv="refresh" content="0;url=${attr}">`;
+  return new Response(
+    `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Redirecting</title>${nav}</head><body><a href="${attr}" rel="noreferrer noopener">Continue</a></body></html>`,
+    { status: 200, headers: { ...NO_STORE_HEADERS, "Content-Type": "text/html; charset=utf-8" } },
+  );
+}
+
+/** 渲染通过独立域名 + URL 别名命中的着陆页响应。 */
+export async function deliverLandingByAlias(env: Env, row: LandingAliasRow): Promise<Response> {
+  if (row.type === "action") return deliverActionLanding(row);
+  if (row.type === "redirect") return deliverRedirectLanding(env, row);
+  return new Response(row.html ?? "", {
+    status: 200,
+    headers: { ...NO_STORE_HEADERS, "Content-Type": "text/html; charset=utf-8" },
+  });
+}

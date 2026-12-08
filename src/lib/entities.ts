@@ -599,6 +599,16 @@ export const landingSchema = z
     // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
     group_name: z.string().trim().max(200).nullable().default(null),
     folder: z.string().trim().max(500).nullable().default(null),
+    // 独立绑定域名与自定义 URL 别名（与 campaigns.domain_id / alias 对齐）。
+    domain_id: idRef,
+    alias: z
+      .string()
+      .trim()
+      .max(128)
+      .refine((v) => v === "" || /^[A-Za-z0-9._-]+$/.test(v), "alias may contain letters, digits, . _ -")
+      .transform((v) => (v === "" ? null : v))
+      .nullable()
+      .default(null),
   })
   .superRefine((value, ctx) => {
     if (value.type === "redirect") {
@@ -820,6 +830,8 @@ export const ENTITIES = {
       "state",
       "group_name",
       "folder",
+      "domain_id",
+      "alias",
     ],
   },
   sources: {

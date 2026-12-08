@@ -97,6 +97,7 @@ import S2sPostbacksEditor from "../components/S2sPostbacksEditor";
 import { useHelp } from "../components/HelpPanel";
 import HelpTip from "../components/HelpTip";
 import CampaignTrackingLink from "../components/CampaignTrackingLink";
+import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
 import i18n from "../lib/i18n";
 import { fieldText } from "../lib/field-help";
 import { entityHelpTopic } from "../lib/help";
@@ -168,6 +169,8 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     "": [
       "name",
       "campaign_id",
+      "domain_id",
+      "alias",
       "group_name",
       "type",
       "redirect_type",
@@ -2011,6 +2014,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           );
         }
         // #294 L14：type=action 时渲染 Action 子选项/载荷，与 Flow 的 Action 选择同合同。
+        if (name === "landings" && key === "alias") {
+          return (
+            <div key={key} className="space-y-2">
+              {renderField(f)}
+              <LandingDomainUrlPreview
+                domainId={String(form.domain_id ?? "")}
+                alias={String(form.alias ?? "")}
+                landingId={isNew ? null : (id ?? null)}
+              />
+            </div>
+          );
+        }
         if (name === "landings" && key === "action_type" && form.type === "action") {
           return (
             <div key={key} className="space-y-2">

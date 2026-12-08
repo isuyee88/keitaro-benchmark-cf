@@ -95,6 +95,7 @@ const MIGRATIONS = [
   "0072_connector_credentials.sql",
   "0073_campaign_state_policy.sql",
   "0074_admin_read_amp_indexes.sql",
+  "0075_landing_domain_alias.sql",
 ];
 
 interface SqliteStatement {
