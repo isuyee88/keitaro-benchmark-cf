@@ -82,6 +82,7 @@ import { registerNetworkRoutes } from "../modules/networks/routes";
 import { registerSourceConnectorRoutes } from "../modules/sources/connector/routes";
 import { isUniqueError } from "../modules/shared/db-util";
 import { simulateLandingByAlias, type LandingAliasRow } from "../lib/landing-alias";
+import { applyCampaignMabPlan, loadCampaignMabStats } from "../lib/campaign-mab";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -1655,6 +1656,31 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   }
 
   if (name === "campaigns") {
+    // MAB 多 Offer 智能调权：GET 预览推荐权重（近 7d clicks/revenue），POST 一键应用到各 Flow offer 池。
+    r.get("/:id/mab-weights", async (c) => {
+      if (!c.env.DB || !c.env.ANALYTICS_SQL)
+        return c.json({ ok: false, status: 503, error: "database or analytics binding unavailable" }, 503);
+      try {
+        const stats = await loadCampaignMabStats(c.env.DB, c.env.ANALYTICS_SQL, c.req.param("id"));
+        return c.json({ ok: true, ...stats });
+      } catch (e: unknown) {
+        return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab preview failed" }, 502);
+      }
+    });
+
+    r.post("/:id/mab-weights", async (c) => {
+      if (!c.env.DB || !c.env.ANALYTICS_SQL)
+        return c.json({ ok: false, status: 503, error: "database or analytics binding unavailable" }, 503);
+      const id = c.req.param("id");
+      try {
+        const stats = await loadCampaignMabStats(c.env.DB, c.env.ANALYTICS_SQL, id);
+        const result = await applyCampaignMabPlan(c.env.DB, stats);
+        return c.json({ ok: true, ...result });
+      } catch (e: unknown) {
+        return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab apply failed" }, 502);
+      }
+    });
+
     // 报表一键 Block / 批量 Block（把高花费 0 转化 Zone ID / 国家 / IP 等批量追加进 Campaign 黑名单并失效 live-config 缓存）。
     r.post("/:id/blacklist-rule", async (c) => {
       if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
