@@ -70,9 +70,9 @@ describe("#498 trend dimension report client", () => {
 
   it("falls back conversion availability to the shared capability rule", async () => {
     vi.mocked(apiFetch).mockResolvedValue({ rows: [] });
-    const clickOnly = await fetchTrendDimensionReport("country", "day", "2026-11-01T00:00:00Z", { metrics: true });
+    const clickOnly = await fetchTrendDimensionReport("subId", "day", "2026-11-01T00:00:00Z", { metrics: true });
     expect(clickOnly.conversionMetricsAvailable).toBe(false);
-    const attribution = await fetchTrendDimensionReport("campaignId", "day", "2026-11-01T00:00:00Z", {
+    const attribution = await fetchTrendDimensionReport("country", "day", "2026-11-01T00:00:00Z", {
       metrics: true,
     });
     expect(attribution.conversionMetricsAvailable).toBe(true);
