@@ -1,5 +1,6 @@
 // Local Vite entry only. Production builds always use src/index.ts via wrangler.jsonc.
 import worker, { UniqueShard, ClickContextShard, GlobalUniqueShard } from "../../../src/index";
+import { bumpLiveConfigVersion, readLiveConfigVersion } from "../../../src/lib/live-config-cache";
 import type { Env } from "../../../src/types";
 export { UniqueShard, ClickContextShard, GlobalUniqueShard };
 
@@ -22,6 +23,14 @@ export default {
         remoteBindings: false,
         environment: "local-fixture",
       });
+    }
+    // hermetic fixture 从未走过管理端 bump 路径 → KV `livecfg:v1:version` 缺失 →
+    // readLiveConfigVersion 返回 null → 每次点击 bypass 到 D1 且不写任何缓存层，
+    // 缓存命中率恒为 0（与生产稳态不符，perf gate 因此恒红）。
+    // 这里显式播种一次版本 token，使门禁测的是生产等价稳态。仅 fixture 环境可用。
+    if (url.pathname === "/__fixture/seed-livecfg-version" && request.method === "POST") {
+      await bumpLiveConfigVersion(env);
+      return Response.json({ ok: true, version: await readLiveConfigVersion(env) });
     }
     if (url.pathname === "/__fixture/outbound-check") {
       let outboundBlocked = false;

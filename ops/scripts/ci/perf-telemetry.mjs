@@ -237,6 +237,16 @@ async function measure302Redirect(base, warmup, iterations) {
   });
 
   const clickUrl = `${base}/c/${campaign.id}`;
+
+  // hermetic fixture 里 KV `livecfg:v1:version` 从未被写过（管理端建实体走定向失效，
+  // version 为 null 时既不预热也不 bump）→ 每次点击 bypass 到 D1、cfg/cap 命中率恒为 0。
+  // 显式播种一次版本 token，使门禁测的是生产等价稳态（生产该键由管理端写路径创建）。
+  const seedRes = await fetch(`${base}/__fixture/seed-livecfg-version`, {
+    method: "POST",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!seedRes.ok) throw new Error(`Seed livecfg version failed: HTTP ${seedRes.status}`);
+
   const samples = [];
   const cohorts = { cfg: [], cap: [] };
   let status302Count = 0;
