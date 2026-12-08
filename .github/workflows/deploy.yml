@@ -46,13 +46,17 @@ permissions:
 
 jobs:
   deploy:
-    # 自动触发接受「ci 在 main 上 completed 且非 neutral/cancelled」；阻塞裁决由 deploy-gate 步骤执行。
+    # 自动触发接受「ci 在 main 上 completed」；阻塞裁决由 deploy-gate 步骤执行。
+    # cancelled 兜底（2026-12-08 事故）：main 上 ci 偶发被 cancelled 时也要进入 gate，
+    # 只要阻塞门禁（quality/ops/unit/qa/cloudflare）全绿（被取消的仅是非阻塞 e2e/perf/codex）就照常部署。
     # 手动触发无条件。
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main') ||
       (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event.workflow_run.conclusion == 'cancelled' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     environment: production
@@ -72,28 +76,28 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      # 部署门禁与 merge 的 --early 一致：ci failure 但唯一失败的是 flaky 非阻塞（e2e/perf/codex）时
-      # 仍允许部署；若有任何一个阻塞任务失败 → 退出 1 跳过部署（不发布）。
-      - name: Deploy gate — block if any blocking ci job failed (flaky non-blocking allowed)
+      # 部署门禁与 merge 的 --early 一致：ci failure/cancelled 但失败/被取消的仅是非阻塞（e2e/perf/codex）时
+      # 仍允许部署；若有任何一个阻塞任务失败/被取消 → 退出 1 跳过部署（不发布）。
+      - name: Deploy gate — block if any blocking ci job failed or was cancelled (flaky non-blocking allowed)
         id: gate
         if: >-
           github.event_name == 'workflow_run' &&
-          github.event.workflow_run.conclusion == 'failure'
+          (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           run_id="${{ github.event.workflow_run.id }}"
-          failed="$(gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs" \
-            --jq '[.jobs[] | select(.conclusion=="failure") | .name]')"
-          echo "ci failed jobs: $failed"
-          blocking="$(printf '%s' "$failed" | jq -r '.[]' | while IFS= read -r n; do \
+          bad="$(gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs" \
+            --jq '[.jobs[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .name]')"
+          echo "ci failed/cancelled jobs: $bad"
+          blocking="$(printf '%s' "$bad" | jq -r '.[]' | while IFS= read -r n; do \
             k=$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]'); \
             case "$k" in *e2e*|*perf*|*codex*) ;; *) printf 'BLOCKING:%s\n' "$n" ;; esac; done)"
           if [ -n "$blocking" ]; then
-            echo "::error::ci 有阻塞任务失败（$blocking）——跳过自动部署（仅 flaky 非阻塞失败才会自动上线）。"
+            echo "::error::ci 有阻塞任务失败或被取消（$blocking）——跳过自动部署（仅 flaky 非阻塞失败/取消才会自动上线）。"
             exit 1
           fi
-          echo "所有失败均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
+          echo "所有失败/取消均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
 
       # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
       # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
