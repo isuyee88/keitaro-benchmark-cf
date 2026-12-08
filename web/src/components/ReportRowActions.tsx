@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import ConfirmDialog from "./ConfirmDialog";
@@ -53,18 +54,18 @@ export function ReportRowPauseButton({
 
   if (done) {
     return (
-      <span className="text-xs font-medium text-[var(--tc-muted)]" data-testid={`report-row-paused-${target.id}`}>
+      <Text span size="xs" c="dimmed" fw={500} data-testid={`report-row-paused-${target.id}`}>
         Paused
-      </span>
+      </Text>
     );
   }
 
   return (
     <>
-      <button
-        type="button"
-        className="tc-btn px-2 py-0.5 text-xs"
-        disabled={pause.isPending}
+      <Button
+        size="compact-xs"
+        variant="default"
+        loading={pause.isPending}
         title={error ?? `Pause ${target.label}`}
         onClick={(e) => {
           e.stopPropagation();
@@ -73,7 +74,7 @@ export function ReportRowPauseButton({
         data-testid={`report-row-pause-${target.id}`}
       >
         Pause
-      </button>
+      </Button>
       {error && (
         <span className="ml-1 text-xs text-[var(--tc-neg)]" title={error}>
           !
