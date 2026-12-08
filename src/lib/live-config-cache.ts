@@ -28,7 +28,12 @@
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
 import { readKvText } from "../infra/cache";
-import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds, configSelectorMemoMs } from "./env-tuning";
+import {
+  configL1SnapshotEnabled,
+  configL1SnapshotTtlSeconds,
+  configSelectorMemoMs,
+  contentKvCacheTtlSeconds,
+} from "./env-tuning";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
@@ -149,6 +154,7 @@ export function resetLiveConfigCacheMemos(): void {
   landingEpochMemo.clear();
   offerEpochMemo.clear();
   l1RevalidatedAt.clear();
+  l1RefreshedAt.clear();
   epochRevision = 0;
   resetLiveConfigApiCache();
 }
@@ -499,9 +505,35 @@ function serveL1Snapshot(
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
   scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
+  refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot, defer);
   onSource?.("l1");
   recordCacheOutcome("live-config", "hit", "l1");
   return snapshot.config;
+}
+
+/** 本 isolate 的 L1 续期节流表：campaignId → 上次续期时刻（ms）。 */
+const l1RefreshedAt = new Map<string, number>();
+
+/**
+ * L1 命中后按「半个 TTL」节流续期（fire-and-forget）。
+ *
+ * 为什么需要：L1 条目 TTL 默认 3600s，命中时不会重写。若不续期，活跃 colo 也会每小时过期一次，
+ * 每次过期都要重新付「2 次 KV 选择器 + 1 次 KV 内容」的冷读成本（实测 392ms）。
+ * 按半个 TTL 节流后，活跃 colo 的快照始终有效；无流量 colo 仍按 TTL 自然过期（那里也没有点击）。
+ */
+function refreshL1SnapshotTtl(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  defer: DeferTask,
+): void {
+  const intervalMs = (configL1SnapshotTtlSeconds(env) * 1000) / 2;
+  const now = Date.now();
+  const last = l1RefreshedAt.get(campaignId);
+  if (last !== undefined && now - last < intervalMs) return;
+  l1RefreshedAt.set(campaignId, now);
+  defer(writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snapshot, configL1SnapshotTtlSeconds(env)).catch(() => {}));
 }
 
 /**
@@ -611,7 +643,7 @@ export async function readLiveClickConfigCached(
 
   if (cache && typeof cache.get === "function") {
     try {
-      const hit = parseConfig(await cache.get(kvKey));
+      const hit = parseConfig(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
       if (hit) {
         memoSet(memoKey, hit);
         seedL1Snapshot(env, campaignId, cacheBase, version, epoch.token, hit, defer);
@@ -757,7 +789,7 @@ export async function readLandingHtmlCached(
 
   if (cache && typeof cache.get === "function") {
     try {
-      const hit = parseLanding(await cache.get(kvKey));
+      const hit = parseLanding(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
       if (hit) {
         landingMemo.set(memoKey, { savedAt: Date.now(), value: hit });
         return hit;

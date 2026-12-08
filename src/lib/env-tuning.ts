@@ -16,6 +16,19 @@ export function parseEnvInt(raw: string | number | undefined, fallback: number, 
   return rounded;
 }
 
+/**
+ * 18. live-config / Landing **内容键** KV 读的边缘缓存 TTL（秒），默认 3600s，允许 30..86400s。
+ *
+ * 依据 Cloudflare 官方文档：KV `get()` 结果默认就在访问它的边缘位置缓存 60 秒且无法关闭；
+ * `cacheTtl` 只能调长（最小 30）。在 ≈6 点击/小时的低流量下，60 秒边缘缓存等于没有——每次点击
+ * 都是冷读（回中心存储 ~180ms）。内容键名已含 version+epoch，因此把 cacheTtl 调长**不引入额外陈旧**：
+ * 陈旧上界仍由选择器（version/epoch，默认 60s 边缘缓存 + 5s isolate memo）决定。
+ * 选择器键**故意不调长**，以保持编辑后的传播上界不变。
+ */
+export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_KV_CACHE_TTL_SEC">>): number {
+  return parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 86_400);
+}
+
 /** 1. 配置版本/代次选择器 isolate memo 重读间隔（ms），默认 5000ms（5s），允许 500..60000ms。 */
 export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_MEMO_MS">>): number {
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);

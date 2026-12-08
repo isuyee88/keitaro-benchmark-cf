@@ -406,4 +406,51 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
 
     expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
   });
+
+  it("L1 命中后续期快照；半个 TTL 内再次命中不再写（节流）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await seedSnapshot(caches, "1", { version: "vA", token: null, config: cfg() });
+    const d = deferCollector();
+    const loader = vi.fn(async () => cfg());
+    const l1Puts = () => caches.api.put.mock.calls.filter(([u]) => u === l1SnapshotUrl("1")).length;
+    const seeded = l1Puts(); // seedSnapshot 自身也是一次 put，作为基线
+
+    await readLiveClickConfigCached(env, "1", "replica", loader, undefined, undefined, d.defer);
+    await d.settle();
+    expect(l1Puts()).toBe(seeded + 1);
+
+    // 推进到选择器 memo 过期（>5s）但仍在半个 L1 TTL（1800s）内 → 再次走 L1，但不重复续期
+    const base = Date.now();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(base + 6_000);
+    try {
+      await readLiveClickConfigCached(env, "1", "replica", loader, undefined, undefined, d.defer);
+      await d.settle();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(l1Puts()).toBe(seeded + 1);
+  });
+
+  it("内容键 KV 读带长 cacheTtl；选择器读不带（保持编辑传播上界不变）", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "1800" });
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+    );
+
+    const contentCall = kv.getMock.mock.calls.find(([k]) => k === liveConfigCacheKey("vA", "1"));
+    expect(contentCall?.[1]).toEqual({ cacheTtl: 1800 });
+    const selectorCalls = kv.getMock.mock.calls.filter(
+      ([k]) => k === liveConfigVersionKey || k === liveConfigEpochKey("1"),
+    );
+    expect(selectorCalls.length).toBeGreaterThan(0);
+    for (const call of selectorCalls) expect(call[1]).toBeUndefined();
+  });
 });

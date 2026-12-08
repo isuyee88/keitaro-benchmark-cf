@@ -64,6 +64,8 @@ export interface Env {
   CLICK_CONFIG_L1_SNAPSHOT?: string;
   /** L1 快照条目 TTL 秒数（默认 3600，允许 5..86400）；仅作无后续点击 colo 的兜底上界。 */
   CLICK_CONFIG_L1_TTL_SEC?: string;
+  /** live-config / Landing 内容键 KV 读的边缘缓存 TTL 秒数（默认 3600，允许 30..86400）。 */
+  CLICK_CONFIG_KV_CACHE_TTL_SEC?: string;
   /** Cron live-config 定时预热开关：默认 on；off/0/false 停止定时预热（保存时预热仍生效）。 */
   CONFIG_PREWARM_ENABLED?: string;
   /** Cron 每轮预热的 active campaign 数量上限（默认 50，允许 1..500）。 */
