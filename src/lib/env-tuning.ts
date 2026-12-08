@@ -21,6 +21,38 @@ export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_ME
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);
 }
 
+/**
+ * 14. 点击热路径 colo-local L1 快照开关：默认 on；设 off/0/false 立即回到权威路径
+ * （KV 选择器 → epoch 分片内容 → D1），即零陈旧窗口的一键回滚。
+ */
+export function configL1SnapshotEnabled(env?: Partial<Pick<Env, "CLICK_CONFIG_L1_SNAPSHOT">>): boolean {
+  const raw = String(env?.CLICK_CONFIG_L1_SNAPSHOT ?? "on")
+    .trim()
+    .toLowerCase();
+  return !(raw === "off" || raw === "false" || raw === "0");
+}
+
+/**
+ * 15. L1 快照条目 TTL（s），默认 3600s，允许 5..86400s。
+ * 仅作「该 colo 完全没有后续点击」时的兜底上界；实际陈旧窗口由后台重验决定（见 live-config-l1.ts）。
+ */
+export function configL1SnapshotTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_L1_TTL_SEC">>): number {
+  return parseEnvInt(env?.CLICK_CONFIG_L1_TTL_SEC, 3_600, 5, 86_400);
+}
+
+/** 16. Cron live-config 预热开关：默认 on；设 off/0/false 停止定时预热（仍保留保存时预热）。 */
+export function configPrewarmEnabled(env?: Partial<Pick<Env, "CONFIG_PREWARM_ENABLED">>): boolean {
+  const raw = String(env?.CONFIG_PREWARM_ENABLED ?? "on")
+    .trim()
+    .toLowerCase();
+  return !(raw === "off" || raw === "false" || raw === "0");
+}
+
+/** 17. Cron 每轮预热的 active campaign 数量上限，默认 50，允许 1..500（防 D1/KV 用量失控）。 */
+export function configPrewarmMaxCampaigns(env?: Partial<Pick<Env, "CONFIG_PREWARM_MAX_CAMPAIGNS">>): number {
+  return parseEnvInt(env?.CONFIG_PREWARM_MAX_CAMPAIGNS, 50, 1, 500);
+}
+
 /** 2. 报表即时缓存 TTL（s），默认 120s，允许 10..3600s。 */
 export function reportCacheTtlSeconds(env?: Partial<Pick<Env, "REPORT_CACHE_TTL">>): number {
   return parseEnvInt(env?.REPORT_CACHE_TTL, 120, 10, 3_600);

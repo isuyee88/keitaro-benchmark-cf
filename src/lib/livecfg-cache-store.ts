@@ -31,3 +31,55 @@ export function liveConfigApiCache(): Promise<LiveConfigApiCache> | null {
 export function resetLiveConfigApiCache(): void {
   openPromise = null;
 }
+
+/**
+ * 命名缓存的通用 JSON 读：命中且通过形状校验才返回值；解析失败即删条目并回源。
+ * 无 caches / 读写抛错 → undefined（调用方静默降级到 KV/D1）。
+ */
+export async function readCacheJson<T>(url: string, validate: (value: unknown) => value is T): Promise<T | undefined> {
+  const cache = liveConfigApiCache();
+  if (!cache) return undefined;
+  let res: Response | undefined;
+  try {
+    res = await (await cache).match(url);
+  } catch {
+    return undefined;
+  }
+  if (!res) return undefined;
+  try {
+    const parsed = JSON.parse(await res.text()) as unknown;
+    if (validate(parsed)) return parsed;
+  } catch {
+    /* 落到删除 + 回源 */
+  }
+  try {
+    await (await cache).delete(url);
+  } catch {
+    /* 删除失败不影响回源 */
+  }
+  return undefined;
+}
+
+/** 命名缓存的通用 JSON 写（`cache-control: max-age=<ttlSeconds>`）；失败静默。 */
+export async function writeCacheJson(url: string, value: unknown, ttlSeconds: number): Promise<void> {
+  const cache = liveConfigApiCache();
+  if (!cache) return;
+  try {
+    await (
+      await cache
+    ).put(url, new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${ttlSeconds}` } }));
+  } catch {
+    /* 写失败不影响本次响应 */
+  }
+}
+
+/** 命名缓存条目删除（仅当前 colo 生效，best-effort）。 */
+export async function deleteCacheEntry(url: string): Promise<void> {
+  const cache = liveConfigApiCache();
+  if (!cache) return;
+  try {
+    await (await cache).delete(url);
+  } catch {
+    /* 删除失败由 TTL 兜底 */
+  }
+}
