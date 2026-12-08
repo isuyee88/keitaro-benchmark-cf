@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { MultiSelect, SegmentedControl } from "@mantine/core";
 import {
   FLOW_FILTER_CATALOG,
   flowFilterDefinition,
@@ -9,6 +10,7 @@ import {
   type FlowFilterRow,
   type LimitClicksWindow,
 } from "../../../shared/flow-filters";
+import { closedFilterOptionsFor, normalizeFilterValues } from "../lib/flow-filter-options";
 import { filterRowEditorError } from "../lib/flow-filter-form";
 import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
 import { countryProfileInsertion } from "../../../shared/countries";
@@ -227,9 +229,60 @@ export default function FlowFiltersEditor({
                   </label>
                 )}
                 <div className="flex flex-wrap items-end gap-2">
-                  <label className="min-w-40 flex-1 space-y-1 text-xs">
-                    <span>Values</span>
+                  <div className="min-w-40 flex-1 space-y-1 text-xs">
+                    <label htmlFor={`filter-values-${number}`} className="block">
+                      <span>Values</span>
+                    </label>
+                    {definition?.control === "boolean" && (
+                      <div className="mb-1">
+                        <SegmentedControl
+                          size="xs"
+                          disabled={unavailable}
+                          aria-label={`Filter boolean quick ${number}`}
+                          data={[
+                            { label: "true", value: "true" },
+                            { label: "false", value: "false" },
+                            { label: "custom", value: "custom" },
+                          ]}
+                          value={
+                            row.values.length === 1 && (row.values[0] === "true" || row.values[0] === "false")
+                              ? row.values[0]
+                              : "custom"
+                          }
+                          onChange={(next) => {
+                            if (next === "true" || next === "false") {
+                              update(index, { text: next, values: [next] });
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                    {(() => {
+                      const closedOpts = closedFilterOptionsFor(row.type, row.values);
+                      if (!closedOpts) return null;
+                      return (
+                        <div className="mb-1">
+                          <MultiSelect
+                            size="xs"
+                            searchable
+                            clearable
+                            disabled={unavailable}
+                            aria-label={`Filter values select ${number}`}
+                            placeholder={`Select ${definition?.label ?? row.type}…`}
+                            data={closedOpts}
+                            value={row.values}
+                            onChange={(next) =>
+                              update(index, {
+                                values: next,
+                                text: next.join(", "),
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })()}
                     <input
+                      id={`filter-values-${number}`}
                       aria-label={`Filter values ${number}`}
                       type={row.type === "limit_clicks" ? "number" : "text"}
                       min={row.type === "limit_clicks" ? 1 : undefined}
@@ -247,14 +300,11 @@ export default function FlowFiltersEditor({
                       onChange={(event) =>
                         update(index, {
                           text: event.target.value,
-                          values: event.target.value
-                            .split(",")
-                            .map((part) => part.trim())
-                            .filter(Boolean),
+                          values: normalizeFilterValues(event.target.value),
                         })
                       }
                     />
-                  </label>
+                  </div>
                   <label className="space-y-1 text-xs">
                     <span>Relation within values</span>
                     <select

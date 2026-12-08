@@ -330,6 +330,8 @@ export const campaignSchema = z.object({
   cookies_ttl: z.number().int().min(1).max(31_536_000).nullable().default(null),
   token: z.string().trim().max(256).nullable().default(null),
   bind_visitors: z.enum(["s", "sl", "slo"]).nullable().default(null),
+  /** #1033 点击状态分档策略：auto（默认自动派生）| edge（零同步 DO/D1）| tracked（异步追踪）| exact（强一致 DO）。 */
+  state_policy: z.enum(["auto", "edge", "tracked", "exact"]).nullable().default(null),
   cost_auto: bool01On,
   notes,
 });
@@ -767,6 +769,7 @@ export const ENTITIES = {
       "cookies_ttl",
       "token",
       "bind_visitors",
+      "state_policy",
       "cost_auto",
       "notes",
     ],
