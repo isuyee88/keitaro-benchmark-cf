@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 
 export const maintenance = new Hono<{ Bindings: Env }>();
 
@@ -35,4 +36,27 @@ maintenance.get("/limits", (c) => {
     adivce: advice,
     advice,
   });
+});
+
+/**
+ * 手动修复存量转化维度：从 Analytics Engine 反查点击维度并回填 conversions 空值列。
+ * body: { limit?: number; conversionId?: string }（limit 默认 25，上限 200）。
+ */
+maintenance.post("/backfill-conversion-dimensions", async (c) => {
+  if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+  if (!c.env.ANALYTICS_SQL) return c.json({ ok: false, status: 503, error: "analytics binding unavailable" }, 503);
+  let limit: number | undefined;
+  let conversionId: string | undefined;
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { limit?: unknown; conversionId?: unknown };
+    if (body.limit !== undefined) {
+      const n = Number(body.limit);
+      limit = Number.isFinite(n) ? Math.trunc(n) : undefined;
+    }
+    if (typeof body.conversionId === "string" && body.conversionId.trim()) conversionId = body.conversionId.trim();
+  } catch {
+    /* keep defaults */
+  }
+  const stats = await backfillConversionDimensions(c.env, { limit, conversionId });
+  return c.json({ ok: true, ...stats });
 });

@@ -1,0 +1,159 @@
+/**
+ * conversion-dimensions-backfill.ts —— 转化维度回填引擎（AE → conversions）。
+ *
+ * 根因（2026-12-08 生产）：conversions 的 country/device/os/browser/sub_id_1..5 冗余维度列此前仅由
+ * drainConversionContexts（CLICK_CONTEXT_DO + privacy 双开关）回填；该链路在未捕获上下文时留 NULL，
+ * 导致报表按 subId1 聚合时旧转化全部落空键（—），与新点击行对不上。
+ *
+ * 本模块提供一条与 DO 无关的兜底回填：直接从 Analytics Engine 点击事件（blob1=clickId, blob6..b18 维度）
+ * 反查点击维度并写入 conversions（仅补空值，绝不覆盖已显式写入的值）。接线：
+ * - postback 落库成功后 waitUntil 补当前转化；
+ * - Cron 周期扫描最近缺维度的转化；
+ * - 管理端 POST /api/admin/maintenance/backfill-conversion-dimensions 手动修复存量。
+ */
+import type { Env } from "../types";
+import { clickAeDataset, clickAeTable } from "./ae-dataset";
+import { queryReport } from "./report";
+import { executeSql, queryAll } from "../infra/db";
+
+export interface ClickDimensionSnapshot {
+  country: string | null;
+  device: string | null;
+  os: string | null;
+  browser: string | null;
+  subId1: string | null;
+  subId2: string | null;
+  subId3: string | null;
+  subId4: string | null;
+  subId5: string | null;
+}
+
+export function parseClickDimensions(row: Record<string, unknown>): ClickDimensionSnapshot {
+  const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+  return {
+    country: str(row.country),
+    device: str(row.device),
+    os: str(row.os),
+    browser: str(row.browser),
+    subId1: str(row.subId1),
+    subId2: str(row.subId2),
+    subId3: str(row.subId3),
+    subId4: str(row.subId4),
+    subId5: str(row.subId5),
+  };
+}
+
+/** 从 AE 按 clickId 批量拉取点击维度（b1=clickId; b6..b9=country/device/os/browser; b14..b18=subId1..5）。 */
+export async function fetchClickDimensionsFromAe(
+  env: Env,
+  clickIds: readonly (string | null | undefined)[],
+): Promise<Map<string, ClickDimensionSnapshot>> {
+  const out = new Map<string, ClickDimensionSnapshot>();
+  if (!env.ANALYTICS_SQL) return out;
+  const ids = [...new Set(clickIds.filter((x): x is string => Boolean(x)))].slice(0, 100);
+  if (!ids.length) return out;
+
+  const params: Record<string, string> = {};
+  const slots = ids.map((id, i) => {
+    params[`id${i}`] = id;
+    return `$id${i}`;
+  });
+  const rows = await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, {
+    sql: `SELECT
+            blob1 AS clickId,
+            blob6 AS country,
+            blob7 AS device,
+            blob8 AS os,
+            blob9 AS browser,
+            blob14 AS subId1,
+            blob15 AS subId2,
+            blob16 AS subId3,
+            blob17 AS subId4,
+            blob18 AS subId5
+          FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
+          WHERE blob1 IN (${slots.join(", ")}) LIMIT 500`,
+    params,
+  });
+  for (const row of rows) {
+    const clickId = row.clickId == null ? "" : String(row.clickId);
+    if (!clickId || out.has(clickId)) continue;
+    out.set(clickId, parseClickDimensions(row));
+  }
+  return out;
+}
+
+export interface BackfillStats {
+  attempted: number;
+  updated: number;
+  missingClickIds: string[];
+}
+
+/**
+ * 扫描 conversions 中维度缺失的行并回填。仅补空值；AE 无对应点击行时记入 missingClickIds 不报错。
+ */
+export async function backfillConversionDimensions(
+  env: Env,
+  opts: { limit?: number; conversionId?: string } = {},
+): Promise<BackfillStats> {
+  if (!env.DB) return { attempted: 0, updated: 0, missingClickIds: [] };
+  const limit = Math.min(200, Math.max(1, opts.limit ?? 25));
+
+  const rows =
+    opts.conversionId !== undefined && opts.conversionId !== ""
+      ? await queryAll<{ conversion_id: string; click_id: string }>(
+          env.DB,
+          "SELECT conversion_id, click_id FROM conversions WHERE conversion_id = ?",
+          [opts.conversionId],
+        )
+      : await queryAll<{ conversion_id: string; click_id: string }>(
+          env.DB,
+          `SELECT conversion_id, click_id FROM conversions
+            WHERE click_id != '' AND (sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = '')
+            ORDER BY created_at DESC LIMIT ?`,
+          [limit],
+        );
+
+  const byClick = await fetchClickDimensionsFromAe(
+    env,
+    rows.map((r) => r.click_id),
+  );
+  const missingClickIds = new Set<string>();
+  let updated = 0;
+  for (const row of rows) {
+    const dims = byClick.get(row.click_id);
+    if (!dims) {
+      missingClickIds.add(row.click_id);
+      continue;
+    }
+    const d = dims;
+    const res = await executeSql(
+      env.DB,
+      `UPDATE conversions SET
+         country = COALESCE(NULLIF(country, ''), ?),
+         device = COALESCE(NULLIF(device, ''), ?),
+         os = COALESCE(NULLIF(os, ''), ?),
+         browser = COALESCE(NULLIF(browser, ''), ?),
+         sub_id_1 = COALESCE(NULLIF(sub_id_1, ''), ?),
+         sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
+         sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
+         sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
+         sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?)
+       WHERE conversion_id = ? AND click_id = ?`,
+      [
+        d.country,
+        d.device,
+        d.os,
+        d.browser,
+        d.subId1,
+        d.subId2,
+        d.subId3,
+        d.subId4,
+        d.subId5,
+        row.conversion_id,
+        row.click_id,
+      ],
+    );
+    if (Number(res?.changes ?? 0) > 0) updated += 1;
+  }
+  return { attempted: rows.length, updated, missingClickIds: [...missingClickIds] };
+}
