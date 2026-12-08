@@ -190,13 +190,19 @@ function environmentOK(row: unknown): boolean {
 systemStatus.get("/cockpit", async (c) => {
   c.header("Cache-Control", "no-store");
   const [campaigns, flows, latestRollup] = await Promise.all([
-    queryAll<{ id: number | string; name: string; state: string; bind_visitors: string | null }>(
+    queryAll<{
+      id: number | string;
+      name: string;
+      state: string;
+      bind_visitors: string | null;
+      state_policy?: string | null;
+    }>(
       c.env.DB,
-      "SELECT id, name, state, bind_visitors FROM campaigns WHERE archived_at IS NULL ORDER BY id DESC LIMIT 200",
+      "SELECT id, name, state, bind_visitors, state_policy FROM campaigns WHERE archived_at IS NULL ORDER BY id DESC LIMIT 200",
     ),
-    queryAll<{ campaign_id: string | null; state: string; filters: string | null }>(
+    queryAll<{ campaign_id: string | null; state: string; filters: string | null; action_type?: string | null }>(
       c.env.DB,
-      "SELECT campaign_id, state, filters FROM flows WHERE archived_at IS NULL AND state = 'active' LIMIT 1000",
+      "SELECT campaign_id, state, filters, action_type FROM flows WHERE archived_at IS NULL AND state = 'active' LIMIT 1000",
     ),
     queryOne<{ hour_utc: string; updated_at: string }>(
       c.env.DB,
@@ -204,11 +210,14 @@ systemStatus.get("/cockpit", async (c) => {
     ),
   ]);
 
-  const flowsByCampaign = new Map<string, Array<{ state: string; filters: string | null }>>();
+  const flowsByCampaign = new Map<
+    string,
+    Array<{ state: string; filters: string | null; actionType?: string | null }>
+  >();
   for (const f of flows) {
     if (!f.campaign_id) continue;
     const list = flowsByCampaign.get(f.campaign_id) ?? [];
-    list.push({ state: f.state, filters: f.filters });
+    list.push({ state: f.state, filters: f.filters, actionType: f.action_type });
     flowsByCampaign.set(f.campaign_id, list);
   }
 
@@ -218,11 +227,22 @@ systemStatus.get("/cockpit", async (c) => {
       camp.bind_visitors === "s" || camp.bind_visitors === "sl" || camp.bind_visitors === "slo"
         ? camp.bind_visitors
         : null;
-    const classified = classifyCampaignClickTier({ bindVisitors: bind }, flowsByCampaign.get(id) ?? []);
+    const statePolicy =
+      camp.state_policy === "auto" ||
+      camp.state_policy === "edge" ||
+      camp.state_policy === "tracked" ||
+      camp.state_policy === "exact"
+        ? camp.state_policy
+        : null;
+    const classified = classifyCampaignClickTier(
+      { bindVisitors: bind, statePolicy },
+      (flowsByCampaign.get(id) ?? []) as Parameters<typeof classifyCampaignClickTier>[1],
+    );
     return {
       campaignId: id,
       name: camp.name,
       state: camp.state,
+      statePolicy: statePolicy ?? "auto",
       ...classified,
     };
   });

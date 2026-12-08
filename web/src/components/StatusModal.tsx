@@ -35,9 +35,21 @@ interface RollupFreshnessPayload {
   status: "fresh" | "stale";
 }
 
+interface CockpitCampaignRow {
+  campaignId: string;
+  name: string;
+  state: string;
+  statePolicy?: string;
+  tier: "edge" | "tracked" | "exact";
+  reasons: string[];
+  estimatedDoPer1kClicks: number;
+}
+
 interface CockpitPayload {
   ok: true;
   tierSummary: { edge: number; tracked: number; exact: number };
+  campaigns?: CockpitCampaignRow[];
+  cacheTelemetry?: { overallHitRate: number | null; targetHitRate: number; totalHits: number; totalMisses: number };
 }
 
 function Line({ label, value }: { label: string; value: string | number }) {
@@ -46,6 +58,57 @@ function Line({ label, value }: { label: string; value: string | number }) {
       <span className="text-[var(--tc-text)]">{label}</span>
       <span className="break-words text-[var(--tc-text)]">{value}</span>
     </div>
+  );
+}
+
+function CockpitTable({ cockpit }: { cockpit?: CockpitPayload }) {
+  if (!cockpit?.campaigns?.length) return null;
+  return (
+    <>
+      <h3 className="mb-2 mt-5 text-lg font-medium">Campaign State Cost Cockpit</h3>
+      <TcDataTable
+        rows={cockpit.campaigns.slice(0, 20)}
+        getKey={(r) => r.campaignId}
+        emptyText="No active campaigns"
+        columns={[
+          { accessor: "name", title: "Campaign" },
+          { accessor: "tier", title: "Tier", width: 84 },
+          {
+            accessor: "estimatedDoPer1kClicks",
+            title: "Est DO/1k",
+            width: 96,
+            render: (r) => `${r.estimatedDoPer1kClicks}`,
+          },
+          {
+            accessor: "reasons",
+            title: "Basis",
+            render: (r) => r.reasons.join(", "),
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+function CockpitSummaryLines({ cockpit }: { cockpit?: CockpitPayload }) {
+  if (!cockpit) return null;
+  return (
+    <>
+      <Line
+        label="Click state tiers"
+        value={`edge ${cockpit.tierSummary.edge} · tracked ${cockpit.tierSummary.tracked} · exact ${cockpit.tierSummary.exact}`}
+      />
+      {cockpit.cacheTelemetry && (
+        <Line
+          label="Isolate cache hit rate"
+          value={
+            cockpit.cacheTelemetry.overallHitRate == null
+              ? "no samples yet"
+              : `${(cockpit.cacheTelemetry.overallHitRate * 100).toFixed(1)}% (target ${(cockpit.cacheTelemetry.targetHitRate * 100).toFixed(0)}%)`
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -83,18 +146,15 @@ function StatusSummary({
           value={`${freshness.status.toUpperCase()} (${freshness.lagHours ?? "—"}h lag · SLO ≤${freshness.sloHours}h)`}
         />
       )}
-      {cockpit && (
-        <Line
-          label="Click state tiers"
-          value={`edge ${cockpit.tierSummary.edge} · tracked ${cockpit.tierSummary.tracked} · exact ${cockpit.tierSummary.exact}`}
-        />
-      )}
+      <CockpitSummaryLines cockpit={cockpit} />
       <Line
         label="Entities"
         value={Object.entries(data.entities)
+          .filter(([k]) => k !== "asOf")
           .map(([k, v]) => `${k} ${v}`)
           .join(" · ")}
       />
+      <CockpitTable cockpit={cockpit} />
       <h3 className="mb-2 mt-5 text-lg font-medium">Components</h3>
       <TcDataTable
         rows={data.components}
