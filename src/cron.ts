@@ -4,6 +4,8 @@
 import type { Env } from "./types";
 import { queryOne } from "./infra/db";
 import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
+import { computeRollupFreshness } from "./routes/admin-rollup";
+import { rollupFreshnessSloHours, cronTaskTimeoutMs, rollupLookbackHours } from "./lib/env-tuning";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
@@ -23,7 +25,6 @@ import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
-import { cronTaskTimeoutMs, rollupLookbackHours } from "./lib/env-tuning";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -373,6 +374,30 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     const hours = mergeRollupHours(recentCompleteHours(nowMs, rollupLookbackHours(env)), failedHours);
     const results = await runWithTimeout(runRollup(env, hours), cronTaskTimeoutMs(env), "rollup");
     const failed = results.filter((r) => !r.ok);
+    // #1034 Rollup 新鲜度 SLO 水位线检查：若最新成功小时滞后超过 ROLLUP_FRESHNESS_SLO_HOURS，记入 admin_logs 告警。
+    try {
+      const latestOk = await queryOne<{ hour_utc: string; updated_at: string }>(
+        env.DB,
+        "SELECT hour_utc, updated_at FROM rollup_runs WHERE ok = 1 ORDER BY hour_utc DESC LIMIT 1",
+      );
+      const freshness = computeRollupFreshness(latestOk, rollupFreshnessSloHours(env), nowMs);
+      if (freshness.status === "stale") {
+        console.warn(JSON.stringify({ event: "rollup-freshness-slo-breach", cron: controller.cron, ...freshness }));
+        await batchInsertAdminLogs(env.DB, [
+          {
+            category: "cron",
+            entityType: "rollup",
+            entityId: freshness.expectedHour,
+            action: "rollup_freshness_stale",
+            status: 503,
+            error: `Rollup lag ${freshness.lagHours ?? "unknown"}h exceeds SLO ${freshness.sloHours}h`,
+            metadata: JSON.stringify(freshness),
+          },
+        ]);
+      }
+    } catch {
+      /* SLO 观测失败不阻断后续任务 */
+    }
     // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
     console.log(
       JSON.stringify({
