@@ -67,6 +67,11 @@
     // P-C3（2026-12-09）：提至 24h，让跨 colo 内容读命中 KV 边缘缓存（~毫秒）而非回中心（~180ms），
     // 直接砍 kv 挡 270-540ms 尾长；选择器键仍不调长，编辑传播上界由 CONFIG_SELECTOR_MEMO_MS(5s) 兜底。
     "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
+    // P-C2（2026-12-09）：selector（version/epoch）KV 读的边缘缓存 TTL（秒）。默认 0=关闭（现状）；
+    // 设 30 表示冷 colo 首读 selector 可命中 KV 边缘缓存，把 kv 挡从「2 次中心往返」降到 ~1 次
+    //（P50 281→~150ms 量级）。代价：编辑后该 colo selector 最多陈旧该值（≤30s），远小于 1 分钟同步要求，
+    // 且与「低更新频率、可容忍旧值」前提一致。回滚=改回 0 或删掉本行。
+    "CONFIG_SELECTOR_EDGE_TTL_SEC": "30",
     // Cron live-config 定时预热（#perf-P0-B）：消除真实点击回源 D1 的冷击尾部。off 停止定时预热。
     "CONFIG_PREWARM_ENABLED": "on",
     "CONFIG_PREWARM_MAX_CAMPAIGNS": "50",

@@ -16,6 +16,7 @@ import {
   reportCacheTtlSeconds,
   rollupFreshnessSloHours,
   rollupLookbackHours,
+  selectorEdgeCacheTtlSeconds,
   shouldCaptureRawClickContext,
   slowRequestLogMs,
   statsCacheTtlSeconds,
@@ -95,6 +96,14 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "120000" })).toBe(120_000);
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "100" })).toBe(60_000);
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "nope" })).toBe(60_000);
+  });
+  it("selectorEdgeCacheTtlSeconds defaults 0 (disabled) and only accepts >=30", () => {
+    expect(selectorEdgeCacheTtlSeconds()).toBe(0);
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "30" })).toBe(30);
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "120" })).toBe(120);
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "10" })).toBe(0); // <30 = disabled
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "999" })).toBe(0); // >300 = disabled
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "bad" })).toBe(0);
   });
   it("ipdbAsnMissingTtlMs defaults 15000 and clamps", () => {
     expect(ipdbAsnMissingTtlMs()).toBe(15_000);

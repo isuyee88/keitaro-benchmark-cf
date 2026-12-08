@@ -29,6 +29,18 @@ export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_K
   return parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 86_400);
 }
 
+/**
+ * 19. 选择器（version / campaign epoch）KV 读的**边缘缓存** TTL（秒），默认 0=不启用（保持现状）。
+ * 启用（如 30）后，冷 colo 首次读 selector 可命中 KV 边缘缓存，把 kv 挡从「2 次中心往返」降到 ~1 次
+ *（P50 281→~150ms 量级）。代价：编辑后该 colo 的 selector 最多陈旧该值（≤30s/≤配置值），
+ * 之后版本键变化并回填——与你「低更新频率、可容忍旧值」的前提一致，且远小于 1 分钟同步要求。
+ * 允许 0 或 30..300；0=关闭即完全回滚到现状。
+ */
+export function selectorEdgeCacheTtlSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_EDGE_TTL_SEC">>): number {
+  const raw = parseEnvInt(env?.CONFIG_SELECTOR_EDGE_TTL_SEC, 0, 0, 300);
+  return raw >= 30 ? raw : 0;
+}
+
 /** 1. 配置版本/代次选择器 isolate memo 重读间隔（ms），默认 5000ms（5s），允许 500..60000ms。 */
 export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_MEMO_MS">>): number {
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);

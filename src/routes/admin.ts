@@ -1705,15 +1705,17 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       if (!incoming.length || incoming.length > 200) {
         return c.json({ ok: false, status: 400, error: "1..200 valid {type, value} rules required" }, 400);
       }
-      const row = await queryOne<{ blacklist: string | null }>(
+      // 读取整行再合并：updateEntityObject 对 body 做全量 schema 校验（name 等必填），
+      // 只传 blacklist 会 400；zod 会剥离未知列，故合并现有可写列即可安全部分更新。
+      const row = await queryOne<Record<string, unknown>>(
         c.env.DB,
-        "SELECT blacklist FROM campaigns WHERE id = ? AND archived_at IS NULL",
+        "SELECT * FROM campaigns WHERE id = ? AND archived_at IS NULL",
         [id],
       );
       if (!row) return c.json({ ok: false, status: 404, error: "Campaign not found" }, 404);
       let existing: Array<{ type: string; value: string }> = [];
       try {
-        const parsed = row.blacklist ? JSON.parse(row.blacklist) : [];
+        const parsed = row.blacklist ? JSON.parse(String(row.blacklist)) : [];
         if (Array.isArray(parsed)) existing = parsed;
       } catch {
         existing = [];
@@ -1726,7 +1728,11 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
         return true;
       });
       const next = [...existing, ...toAdd];
-      const res = await updateEntityObject(c, "campaigns", id, { blacklist: JSON.stringify(next) });
+      const { id: _id, created_at: _createdAt, updated_at: _updatedAt, archived_at: _archivedAt, ...writable } = row;
+      const res = await updateEntityObject(c, "campaigns", id, {
+        ...writable,
+        blacklist: JSON.stringify(next),
+      });
       if (res.status >= 400) return res;
       return c.json({ ok: true, added: toAdd.length, rulesCount: next.length });
     });

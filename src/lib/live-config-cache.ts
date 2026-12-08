@@ -33,6 +33,7 @@ import {
   configL1SnapshotTtlSeconds,
   configSelectorMemoMs,
   contentKvCacheTtlSeconds,
+  selectorEdgeCacheTtlSeconds,
 } from "./env-tuning";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
@@ -243,7 +244,12 @@ export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promis
     let value: string | null = null;
     if (cache && typeof cache.get === "function") {
       try {
-        const raw = await cache.get(liveConfigVersionKey);
+        // #P-C2：可选 selector 边缘缓存——把冷 colo 的 selector 中心往返降为边缘命中（默认 0=不启用）。
+        const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+        const raw =
+          edgeTtl > 0
+            ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl })
+            : await cache.get(liveConfigVersionKey);
         value = raw && raw.trim() ? raw.trim() : null;
       } catch {
         value = null;
@@ -377,7 +383,12 @@ export async function readCampaignEpoch(
       return { status: "known", token: null };
     }
     try {
-      const raw = await cache.get(liveConfigEpochKey(campaignId));
+      // #P-C2：可选 selector 边缘缓存（默认 0=不启用，保持编辑后 5s 传播）。
+      const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+      const raw =
+        edgeTtl > 0
+          ? await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: edgeTtl })
+          : await cache.get(liveConfigEpochKey(campaignId));
       const token = raw && raw.trim() ? raw.trim() : null;
       epochMemo.set(campaignId, { token, at: Date.now() });
       return { status: "known", token };
