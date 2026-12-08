@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { metricText, metricTone, totalsText } from "./entity-metrics";
-import { fmtMoney, fmtPct, type ReportRow } from "./report";
+import { fmtMetricMoney, fmtMoney, fmtPct, type ReportRow } from "./report";
 import type { MetricKey } from "./entity-ui";
 
 const row: ReportRow = {
@@ -48,21 +48,30 @@ describe("object metric values", () => {
       expect(metricText(key, row)).toBe(String(row[key]));
       expect(totalsText(key, [row, row])).toBe(String(row[key] * 2));
     }
+    // 金额列改由 money-precision 契约接管：cost/cpc/epc 基础 4 位，
+    // revenue/payout/profit 基础 2 位，一律套非零保底（见 money-precision.test.ts）。
     for (const key of ["cost", "revenue", "profit"] as const) {
-      expect(metricText(key, row)).toBe(fmtMoney(row[key]));
-      expect(totalsText(key, [row, row])).toBe(fmtMoney(row[key] * 2));
+      expect(metricText(key, row)).toBe(fmtMetricMoney(row[key], key));
+      expect(totalsText(key, [row, row])).toBe(fmtMetricMoney(row[key] * 2, key));
     }
-    expect(metricText("epc", row)).toBe(fmtMoney(row.epc));
-    expect(metricText("cpc", row)).toBe(fmtMoney(row.cpc));
+    expect(metricText("epc", row)).toBe(fmtMetricMoney(row.epc, "epc"));
+    expect(metricText("cpc", row)).toBe(fmtMetricMoney(row.cpc, "cpc"));
     expect(metricText("cr", row)).toBe(fmtPct(row.cr));
     expect(metricText("roi", row)).toBe(fmtPct(row.roi));
     expect(totalsText("cr", [row, row])).toBe(fmtPct(row.cr));
     expect(totalsText("roi", [row, row])).toBe(fmtPct(row.roi));
-    expect(totalsText("epc", [row, row])).toBe(fmtMoney(row.epc));
-    expect(totalsText("cpc", [row, { ...row, clicks: 4, cost: 0 }])).toBe(fmtMoney(4 / 16));
+    expect(totalsText("epc", [row, row])).toBe(fmtMetricMoney(row.epc, "epc"));
+    expect(totalsText("cpc", [row, { ...row, clicks: 4, cost: 0 }])).toBe(fmtMetricMoney(4 / 16, "cpc"));
     for (const key of ["cr", "roi", "epc", "cpc"] as const) {
       expect(totalsText(key, [{ ...row, clicks: 0, cost: 0 }])).toBe("—");
     }
+  });
+
+  it("非零小额金额不再被渲染成 0.00（生产实测：最小正收入 0.000192）", () => {
+    const tiny = { ...row, revenue: 0.000192, payout: 0.000192, cost: 0.00004 };
+    expect(metricText("revenue", tiny)).not.toBe("$0.00");
+    expect(metricText("payout", tiny)).not.toBe("$0.00");
+    expect(metricText("cost", tiny)).not.toBe("$0.00");
   });
 });
 

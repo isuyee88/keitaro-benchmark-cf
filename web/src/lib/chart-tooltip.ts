@@ -1,8 +1,11 @@
-import { fmtMoney, fmtPct } from "./report";
+import { fmtMetricMoney, fmtPct } from "./report";
 
 /**
  * 同屏成本精度（A07/#498）：Trends 表格与图表 tooltip 共用同一小数位，
  * 保留 0.0042 这类小额非零 Cost 不显示成 $0.00；Dashboard KPI 保持原精度不受影响。
+ *
+ * 2026-12-08 起成本精度改由 money-precision 契约统一接管（cost 基础 4 位 + 非零保底），
+ * 本常量保留为向后兼容导出，不再是唯一的成本精度来源。
  */
 export const REPORT_COST_PRECISION = 4;
 
@@ -17,8 +20,9 @@ export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Reco
   const value = finiteChartValue(values?.[dataKey]);
   if (value === null) return "—";
   const metric = dataKey.startsWith("prev_") ? dataKey.slice(5) : dataKey;
-  if (metric === "cost") return fmtMoney(value, REPORT_COST_PRECISION);
-  if (metric === "revenue" || metric === "profit") return fmtMoney(value);
+  if (metric === "cost") return fmtMetricMoney(value, "cost");
+  if (metric === "revenue") return fmtMetricMoney(value, "revenue");
+  if (metric === "profit") return fmtMetricMoney(value, "profit");
   if (metric === "roi" || metric === "cr") return fmtPct(value);
   // Sampling can produce fractional count estimates; fmtInt would discard those values.
   return value.toLocaleString(undefined, { maximumFractionDigits: 20 });

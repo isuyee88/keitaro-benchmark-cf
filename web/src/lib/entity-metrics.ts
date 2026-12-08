@@ -1,5 +1,5 @@
 import type { MetricKey } from "./entity-ui";
-import { fmtInt, fmtMoney, fmtPct, type ReportRow } from "./report";
+import { fmtInt, fmtMetricMoney, fmtPct, type ReportRow } from "./report";
 
 /** Shared by table cells and CSV so optional columns retain the same values. */
 export function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined): string {
@@ -26,12 +26,12 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "profit":
     case "epc":
     case "cpc":
-      return fmtMoney(stats[metric]);
+      return stats[metric] == null ? "—" : fmtMetricMoney(stats[metric], metric);
     case "revenueSale":
     case "revenueLead":
     case "revenueRejected":
     case "revenueTrash":
-      return stats[metric] == null ? "—" : fmtMoney(stats[metric]);
+      return stats[metric] == null ? "—" : fmtMetricMoney(stats[metric], "revenue");
     case "cr":
     case "roi":
       return fmtPct(stats[metric]);
@@ -78,14 +78,16 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       // 仅当该列确实带数据（至少一行含该字段）才显示合计；progression 未接入时合计留空。
       return all.some((row) => row[metric] != null) ? fmtInt(sum(metric)) : null;
     case "cost":
+      return fmtMetricMoney(sum("cost"), "cost");
     case "revenue":
     case "revenueSale":
     case "revenueLead":
     case "revenueRejected":
     case "revenueTrash":
+      return fmtMetricMoney(sum(metric), "revenue");
     case "payout":
     case "profit":
-      return fmtMoney(sum(metric));
+      return fmtMetricMoney(sum(metric), metric);
     case "cr":
       return sum("clicks") > 0 ? fmtPct(sum("conversions") / sum("clicks")) : "—";
     case "roi":
@@ -95,9 +97,9 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
       return bClicks > 0 ? fmtPct(sum("bots") / bClicks) : "—";
     }
     case "epc":
-      return sum("clicks") > 0 ? fmtMoney(sum("revenue") / sum("clicks")) : "—";
+      return sum("clicks") > 0 ? fmtMetricMoney(sum("revenue") / sum("clicks"), "epc") : "—";
     case "cpc":
-      return sum("clicks") > 0 ? fmtMoney(sum("cost") / sum("clicks")) : "—";
+      return sum("clicks") > 0 ? fmtMetricMoney(sum("cost") / sum("clicks"), "cpc") : "—";
     case "lpCtr":
       return all.some((row) => row.lpViews != null) && sum("lpViews") > 0
         ? `${fmtInt((100 * sum("lpClicks")) / sum("lpViews"))}%`

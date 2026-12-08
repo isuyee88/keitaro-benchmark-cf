@@ -2,7 +2,7 @@ import { apiFetch } from "./api";
 import type { FilterRule } from "../../../shared/table-filters";
 import type { ContextValue } from "../../../shared/click-context";
 import { csvCell } from "./csv";
-import { fmtDateTime, fmtMoney } from "./report";
+import { fmtDateTime, fmtMetricMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 import { entityLabel } from "./entity-label";
 
@@ -210,7 +210,7 @@ const DEFAULT_COLUMNS: ClickColumn[] = [
   { key: "offerId", label: "Offer", value: (r) => entityLabel(r.labels?.offer, r.offerId) },
   { key: "sourceId", label: "Source", value: (r) => entityLabel(r.labels?.source, r.sourceId) },
   { key: "subId1", label: "Sub ID 1", value: (r) => subIdValue(r, 0) },
-  { key: "cost", label: "Cost", value: (r) => (r.cost == null ? DASH : fmtMoney(r.cost)) },
+  { key: "cost", label: "Cost", value: (r) => (r.cost == null ? DASH : fmtMetricMoney(r.cost, "cost")) },
   { key: "country", label: "Country flag", value: (r) => r.country ?? "" },
   { key: "state", label: "State/region", value: (r) => network(r, "region") },
   { key: "city", label: "City", value: (r) => network(r, "city") },
@@ -264,7 +264,7 @@ export const CLICK_COLUMNS: ClickColumn[] = [
       offerEntityId: (r) => entityLabel(r.labels?.offer, r.offerId),
       trafficSourceId: (r) => entityLabel(r.labels?.source, r.sourceId),
       referrer: (r) => r.referrer ?? "—",
-      cost: (r) => (r.cost == null ? "—" : fmtMoney(r.cost)),
+      cost: (r) => (r.cost == null ? "—" : fmtMetricMoney(r.cost, "cost")),
       countryName: (r) => r.country ?? "—",
       operatingSystem: (r) => r.os ?? "—",
       osVersion: (r) => context(r, "osVersion"),

@@ -1,4 +1,4 @@
-import { fmtInt, fmtMoney, fmtPct } from "../lib/report";
+import { fmtInt, fmtMetricMoney, fmtPct } from "../lib/report";
 import { deltaText } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
@@ -17,12 +17,12 @@ export const DASHBOARD_KPIS: KpiDef[] = [
   { key: "clicks", label: "Clicks", value: (s) => fmtInt(s.clicks) },
   { key: "uniques", label: "UC (campaign)", value: (s) => fmtInt(s.uniques) },
   { key: "conversions", label: "Conv.", value: (s) => fmtInt(s.conversions) },
-  { key: "cost", label: "Cost", value: (s) => fmtMoney(s.cost) },
-  { key: "revenue", label: "Revenue (confirmed)", value: (s) => fmtMoney(s.revenue) },
+  { key: "cost", label: "Cost", value: (s) => fmtMetricMoney(s.cost, "cost") },
+  { key: "revenue", label: "Revenue (confirmed)", value: (s) => fmtMetricMoney(s.revenue, "revenue") },
   {
     key: "profit",
     label: "Profit/Loss (confirmed)",
-    value: (s) => fmtMoney(s.profit),
+    value: (s) => fmtMetricMoney(s.profit, "profit"),
   },
   { key: "roi", label: "ROI (confirmed)", value: (s) => fmtPct(s.roi) },
 ];

@@ -2,9 +2,9 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
 import { fillChartBuckets } from "../lib/chart-series";
-import { bucketLabel, fmtMoney, fmtPct } from "../lib/report";
+import { bucketLabel, fmtMetricMoney, fmtPct } from "../lib/report";
 import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette";
-import { finiteChartValue, formatChartTooltipValue, REPORT_COST_PRECISION } from "../lib/chart-tooltip";
+import { finiteChartValue, formatChartTooltipValue } from "../lib/chart-tooltip";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { isReportMetricAvailable } from "../../../shared/report-capabilities";
 import { useDisplayTimezone } from "../lib/display-timezone";
@@ -25,8 +25,9 @@ type SeriesKey = (typeof SERIES)[number]["key"];
 function formatGroupMetricValue(metric: SeriesKey, value: unknown): string {
   const v = finiteChartValue(value);
   if (v === null) return "—";
-  if (metric === "cost") return fmtMoney(v, REPORT_COST_PRECISION);
-  if (metric === "revenue" || metric === "profit") return fmtMoney(v);
+  if (metric === "cost") return fmtMetricMoney(v, "cost");
+  if (metric === "revenue") return fmtMetricMoney(v, "revenue");
+  if (metric === "profit") return fmtMetricMoney(v, "profit");
   if (metric === "roi") return fmtPct(v);
   return v.toLocaleString(undefined, { maximumFractionDigits: 20 });
 }
