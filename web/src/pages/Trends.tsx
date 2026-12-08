@@ -26,7 +26,7 @@ import {
   reportFiltersToRules,
   reportRulesToFilters,
   fmtInt,
-  fmtMoney,
+  fmtMetricMoney,
   fmtPct,
   presetRange,
   RANGES,
@@ -45,7 +45,6 @@ import { useDisplayCurrency } from "../lib/display-currency";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
 // #141：分组粒度与筛选入 URL（日期键沿用 range/since/until，由本页管理）。
 import { parseTrendsQuery, trendsQueryParams, type TrendsUrlState } from "../lib/report-url-state";
-import { REPORT_COST_PRECISION } from "../lib/chart-tooltip";
 import {
   CONVERSION_METRICS_NOTICE,
   displayReportMetric,
@@ -67,26 +66,26 @@ const METRICS = [
   // global 层为 Phase 2（GLOBAL_UNIQUE_DO）落地前的误标，先修正为实际口径。
   { key: "uniques", label: "UC (campaign)", render: (r: TrendMetricRow) => fmtInt(r.uniques) },
   { key: "conversions", label: "Conv.", render: (r: TrendMetricRow) => fmtInt(r.conversions) },
-  { key: "revenue", label: "Revenue", render: (r: TrendMetricRow) => fmtMoney(r.revenue) },
-  { key: "cost", label: "Cost", render: (r: TrendMetricRow) => fmtMoney(r.cost, REPORT_COST_PRECISION) },
+  { key: "revenue", label: "Revenue", render: (r: TrendMetricRow) => fmtMetricMoney(r.revenue, "revenue") },
+  { key: "cost", label: "Cost", render: (r: TrendMetricRow) => fmtMetricMoney(r.cost, "cost") },
   // #676：正 profit/roi 用 tc-prof（绿字+喷涂底+左缘），负值 tc-neg。
   {
     key: "profit",
     label: "Profit/Loss (all)",
-    render: (r: TrendMetricRow) => <ToneValue value={r.profit} text={fmtMoney(r.profit)} prof />,
+    render: (r: TrendMetricRow) => <ToneValue value={r.profit} text={fmtMetricMoney(r.profit, "profit")} prof />,
   },
   { key: "cr", label: "CR", render: (r: TrendMetricRow) => fmtPct(r.cr) },
-  { key: "epc", label: "EPC (all)", render: (r: TrendMetricRow) => fmtMoney(r.epc) },
+  { key: "epc", label: "EPC (all)", render: (r: TrendMetricRow) => fmtMetricMoney(r.epc, "epc") },
   {
     key: "roi",
     label: "ROI (all)",
     render: (r: TrendMetricRow) => <ToneValue value={r.roi} text={fmtPct(r.roi)} prof />,
   },
-  { key: "payout", label: "Payout", render: (r: TrendMetricRow) => fmtMoney(r.payout) },
+  { key: "payout", label: "Payout", render: (r: TrendMetricRow) => fmtMetricMoney(r.payout, "payout") },
   { key: "sales", label: "Sales", render: (r: TrendMetricRow) => fmtInt(r.sales) },
   { key: "leads", label: "Leads", render: (r: TrendMetricRow) => fmtInt(r.leads) },
   { key: "rejected", label: "Rejected", render: (r: TrendMetricRow) => fmtInt(r.rejected) },
-  { key: "cpc", label: "CPC", render: (r: TrendMetricRow) => fmtMoney(r.cpc) },
+  { key: "cpc", label: "CPC", render: (r: TrendMetricRow) => fmtMetricMoney(r.cpc, "cpc") },
 ] as const;
 
 type MetricKey = (typeof METRICS)[number]["key"];
@@ -332,10 +331,11 @@ export default function Trends() {
         label: "Day",
         render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket),
       },
-      // #498/A07：CSV 保留原 2 位成本格式；4 位精度只用于同屏表格/tooltip 显示。
+      // 导出必须保持原始精度：金额列直接输出原始数值，不套任何显示位数。
       ...shown.map((m) => ({
         ...m,
-        render: (row: TrendMetricRow) => (m.key === "cost" ? fmtMoney(row.cost) : m.render(row)),
+        render: (row: TrendMetricRow) =>
+          m.key === "cost" ? String(row.cost ?? "") : m.key === "revenue" ? String(row.revenue ?? "") : m.render(row),
       })),
     ];
     const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;

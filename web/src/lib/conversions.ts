@@ -1,7 +1,7 @@
 import { apiFetch } from "./api";
 import type { FilterRule } from "../../../shared/table-filters";
 import { csvCell } from "./csv";
-import { fmtDateTime, fmtMoney } from "./report";
+import { fmtDateTime, fmtMetricMoney } from "./report";
 import { logDatePart, optionalLogColumns, type LogDimensionKey } from "./log-columns";
 import { entityLabel } from "./entity-label";
 import { CLICK_COLUMNS, type ClickColumnKey, type ClickRow } from "./clicks";
@@ -215,12 +215,12 @@ const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
     label: "Click date and time (UTC)",
     value: (r) => (r.clickDatetime ? fmtDateTime(r.clickDatetime) : DASH),
   },
-  { key: "revenue", label: "Revenue", value: (r) => fmtMoney(r.revenue, undefined, r.currency) },
+  { key: "revenue", label: "Revenue", value: (r) => fmtMetricMoney(r.revenue, "revenue", r.currency) },
   { key: "status", label: "Conversion type", value: (r) => statusLabel(r.conversionType || r.status) },
   { key: "clickId", label: "Click UUID", value: (r) => r.clickId },
   { key: "flowId", label: "Flow", value: (r) => entityLabel(r.labels?.flow, r.flowId) },
-  { key: "payout", label: "Payout", value: (r) => fmtMoney(r.payout, undefined, r.currency) },
-  { key: "cost", label: "Cost", value: (r) => fmtMoney(r.cost, undefined, r.currency) },
+  { key: "payout", label: "Payout", value: (r) => fmtMetricMoney(r.payout, "payout", r.currency) },
+  { key: "cost", label: "Cost", value: (r) => fmtMetricMoney(r.cost, "cost", r.currency) },
   { key: "currency", label: "Currency", value: (r) => r.currency ?? "USD" },
   { key: "unique", label: "Unique", value: (r) => (r.isUnique ? "Yes" : "No") },
   { key: "statusRaw", label: "Status raw", value: (r) => r.statusRaw },

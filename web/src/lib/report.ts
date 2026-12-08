@@ -2,6 +2,7 @@ import { apiFetch } from "./api";
 import { isFreshReadWindow } from "./admin-fresh-read";
 import { logTimestampUtc } from "./log-timestamp";
 import { getDisplayCurrency, getDisplayMoneyDecimals } from "./display-currency";
+import { moneyDigits, nonZeroDigits, roundsToZero, type MoneyMetric } from "./money-precision";
 // #232 追加：年/全时段预设的纯函数契约在 report-range.ts（单向依赖，避免循环）。
 import { isoToDayKeyTz, dayKeyStartUtcTz, tzOffsetMs } from "./calendar";
 import { yearKeyRange } from "./report-range";
@@ -752,12 +753,22 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: "A$",
 };
 
-/** 金额格式：符号由 ISO-4217 币种决定；默认小数位来自 Settings → Main（moneyDecimals，支持 0–6 位以展示如 $0.0004）。 */
+/** 金额格式：符号由 ISO-4217 币种决定；默认小数位来自 Settings → Main（moneyDecimals）。
+ *  **非零保底**：任何非零值都不会被渲染成 0（位数自动抬升；抬到上限仍归零时改用科学计数法），
+ *  见 money-precision.ts。显式传 digits 的调用方同样受保底保护。 */
 export function fmtMoney(v: number, digits = getDisplayMoneyDecimals(), currency = getDisplayCurrency()): string {
   const code = (currency || "USD").toUpperCase();
   const symbol = CURRENCY_SYMBOLS[code];
-  const amount = (v || 0).toFixed(digits);
+  const d = nonZeroDigits(v, digits);
+  // 抬到上限仍会归零（如 1e-12）：用科学计数法，绝不谎报 0。
+  const amount = roundsToZero(v, d) ? v.toExponential(2) : (v || 0).toFixed(d);
   return symbol ? `${symbol}${amount}` : `${code} ${amount}`;
+}
+
+/** 按指标精度契约格式化金额（推荐入口）：cost/cpc/epc 用 4 位起步，收入/佣金/利润用 2 位，
+ *  契约外指标回退全局 moneyDecimals；一律套非零保底。 */
+export function fmtMetricMoney(v: number, metric: MoneyMetric, currency = getDisplayCurrency()): string {
+  return fmtMoney(v, moneyDigits(v, metric, getDisplayMoneyDecimals()), currency);
 }
 
 export function fmtPct(v: number): string {
