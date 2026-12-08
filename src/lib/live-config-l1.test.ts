@@ -340,4 +340,70 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
 
     expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
   });
+
+  it("KV 命中后补写 L1 快照（否则本 colo 永远停在 KV 路径）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+    const t = tracked();
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      t.onSource,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(t.sources).toEqual(["kv"]);
+    const raw = caches.store.get(l1SnapshotUrl("1"));
+    expect(raw).toBeDefined();
+    const parsed = parseL1Snapshot(await raw!.json(), (v): v is LiveConfig => !!v && typeof v === "object");
+    expect(parsed?.version).toBe("vA");
+    expect(parsed?.config).toEqual(cfg());
+  });
+
+  it("Cache API 命中后同样补写 L1 快照（稳定键，供后续冷 isolate 跳过 KV 选择器）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await caches.api.put("https://livecfg.internal/__livecfg/v2/vA/1", new Response(JSON.stringify(cfg())));
+    const t = tracked();
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      t.onSource,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(t.sources).toEqual(["cache"]);
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(true);
+  });
+
+  it("无 defer 时命中 KV/Cache API 不写快照（避免无界陈旧）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+    );
+
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
+  });
 });

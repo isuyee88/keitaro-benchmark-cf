@@ -505,6 +505,34 @@ function serveL1Snapshot(
 }
 
 /**
+ * 在 Cache API / KV 命中路径上补写 colo-local L1 快照（fire-and-forget，不阻塞 302）。
+ *
+ * 为什么必须补：L1 快照是 **colo-local** 的，Cron 预热只暖得到 Cron 所在 colo。
+ * 若只在 D1 回源与预热路径写快照，其他 colo 的冷 isolate 命中 KV 内容后会一直停在
+ * 「2 次 KV 选择器 + 1 次 KV 内容」的路径上，永远拿不到 L1（实测上线后 3 条点击全是 cfg=kv）。
+ * 补写后，本 colo 第一次冷点击之后，后续冷 isolate 只需 1 次 Cache API 读。
+ */
+function seedL1Snapshot(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  version: string,
+  token: string | null,
+  config: LiveConfig,
+  defer: DeferTask | undefined,
+): void {
+  if (!defer || !configL1SnapshotEnabled(env)) return;
+  defer(
+    writeL1Snapshot<LiveConfig>(
+      campaignId,
+      cacheBase,
+      { version, token, config },
+      configL1SnapshotTtlSeconds(env),
+    ).catch(() => {}),
+  );
+}
+
+/**
  * 读 live-config：L1 快照（冷 isolate 快路径）→ 版本 memo → config memo → Cache API → KV(仅 miss) → D1。
  * 版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
  * onSource 回报本次来源（memo|l1|cache|kv|d1），供线上统计命中率/回源率；不新增 KV 写。
@@ -575,6 +603,7 @@ export async function readLiveClickConfigCached(
   const api = await readApiJson(apiUrl, isLiveConfig);
   if (api) {
     memoSet(memoKey, api);
+    seedL1Snapshot(env, campaignId, cacheBase, version, epoch.token, api, defer);
     onSource?.("cache");
     recordCacheOutcome("live-config", "hit", "cache");
     return api;
@@ -585,6 +614,7 @@ export async function readLiveClickConfigCached(
       const hit = parseConfig(await cache.get(kvKey));
       if (hit) {
         memoSet(memoKey, hit);
+        seedL1Snapshot(env, campaignId, cacheBase, version, epoch.token, hit, defer);
         onSource?.("kv");
         recordCacheOutcome("live-config", "hit", "kv");
         return hit;
