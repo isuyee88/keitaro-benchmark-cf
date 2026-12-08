@@ -11,7 +11,6 @@ import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
-import { CACHE_TTL } from "../lib/cache";
 import { rangeHistoricalCacheTtlSeconds, rangeLiveCacheTtlSeconds, reportCacheTtlSeconds } from "../lib/env-tuning";
 import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
@@ -192,11 +191,12 @@ async function cachedDimension(
   bucket?: string,
   metrics = false,
   environment?: string,
+  env?: Env,
 ): Promise<ReportRow[]> {
   return cachedRows(
     kv,
     await reportCacheKey("dimension", environment, [dim, since, bucket, metrics]),
-    CACHE_TTL.reportKv,
+    reportTtlForWindow(undefined, metrics, env),
     compute,
   );
 }
@@ -217,7 +217,7 @@ report.get("/", async (c) => {
     const rows = await cachedRows(
       reportCache(c),
       await reportCacheKey("campaign", c.env.ENVIRONMENT, [campaign, since]),
-      CACHE_TTL.reportKv,
+      reportTtlForWindow(undefined, false, c.env),
       () => queryReport<ReportRow>(c.env.ANALYTICS_SQL, campaignReportQuery(campaign, querySince, dataset)),
     );
     return c.json({ ok: true, campaign, since, coverage, rows: mapRows(rows) });
@@ -286,7 +286,7 @@ report.get("/over", async (c) => {
           await filterCacheKey(selectedFilters),
           limit,
         ]),
-        CACHE_TTL.reportKv,
+        reportTtlForWindow(until, metrics, c.env),
         () =>
           queryTrendDimensionPage(
             c.env.ANALYTICS_SQL,
@@ -350,7 +350,7 @@ report.get("/over", async (c) => {
           timeBasis,
           await filterCacheKey(selectedFilters),
         ]),
-        CACHE_TTL.reportKv,
+        reportTtlForWindow(until, metrics, c.env),
         async () => {
           const ae = await queryReport<ReportRow>(
             c.env.ANALYTICS_SQL,
@@ -466,7 +466,7 @@ report.get("/over", async (c) => {
       const { rows, currencies } = await cachedRows<{ rows: ReportRow[]; currencies: string[] }>(
         reportCache(c),
         await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics, timeBasis]),
-        CACHE_TTL.reportKv,
+        reportTtlForWindow(until, metrics, c.env),
         async () => {
           const ae = metrics
             ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, querySince, until, campaignId, dataset)
@@ -740,7 +740,7 @@ report.get("/networks", async (c) => {
     const rows = await cachedRows(
       reportCache(c),
       await reportCacheKey("networks", c.env.ENVIRONMENT, [since, rawUntil]),
-      CACHE_TTL.reportKv,
+      reportTtlForWindow(rawUntil || undefined, true, c.env),
       async () =>
         networkReport(
           c.env.DB,

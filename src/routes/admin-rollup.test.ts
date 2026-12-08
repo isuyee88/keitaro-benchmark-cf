@@ -81,4 +81,31 @@ describe("POST /api/admin/rollup", () => {
     expect(body.ok).toBe(true);
     expect(body.runs[0]).toMatchObject({ hour: "2026-11-04T05:00:00.000Z", rows: 3, ok: true, error: null });
   });
+
+  it("GET /api/admin/rollup/freshness computes watermark lag against ROLLUP_FRESHNESS_SLO_HOURS", async () => {
+    const db = await createTestD1();
+    const { computeRollupFreshness } = await import("./admin-rollup");
+    const nowMs = Date.parse("2026-12-08T10:15:00.000Z");
+    expect(computeRollupFreshness(null, 3, nowMs)).toMatchObject({ status: "stale", lagHours: null, sloHours: 3 });
+    expect(
+      computeRollupFreshness(
+        { hour_utc: "2026-12-08T08:00:00.000Z", updated_at: "2026-12-08T09:07:00.000Z" },
+        3,
+        nowMs,
+      ),
+    ).toMatchObject({ status: "fresh", lagHours: 1 });
+    expect(
+      computeRollupFreshness(
+        { hour_utc: "2026-12-08T04:00:00.000Z", updated_at: "2026-12-08T05:07:00.000Z" },
+        3,
+        nowMs,
+      ),
+    ).toMatchObject({ status: "stale", lagHours: 5 });
+
+    const r = await app.request("/api/admin/rollup/freshness", AUTH, { ADMIN_JWT_SECRET: SECRET, DB: db } as any);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(body.status).toBe("stale");
+  });
 });

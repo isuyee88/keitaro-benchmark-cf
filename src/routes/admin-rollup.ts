@@ -15,6 +15,27 @@ const MAX_HOURS = 24;
 /** #1034 Rollup 新鲜度 SLO 阈值（小时）：最新成功汇总距当前完整小时超过 3h 判定为 stale。 */
 export const ROLLUP_FRESHNESS_SLO_HOURS = 3;
 
+export function computeRollupFreshness(
+  latest: { hour_utc: string; updated_at: string } | null | undefined,
+  sloHours: number,
+  nowMs = Date.now(),
+) {
+  const expectedCompleteHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000 - 3_600_000;
+  const watermarkMs = latest ? Date.parse(latest.hour_utc) : NaN;
+  const lagHours = Number.isFinite(watermarkMs)
+    ? Math.max(0, Math.round(((expectedCompleteHourMs - watermarkMs) / 3_600_000) * 10) / 10)
+    : null;
+  const stale = lagHours === null || lagHours > sloHours;
+  return {
+    watermarkHour: latest?.hour_utc ?? null,
+    updatedAt: latest?.updated_at ?? null,
+    expectedHour: new Date(expectedCompleteHourMs).toISOString(),
+    lagHours,
+    sloHours,
+    status: stale ? ("stale" as const) : ("fresh" as const),
+  };
+}
+
 adminRollup.get("/freshness", async (c) => {
   c.header("Cache-Control", "no-store");
   const nowMs = Date.now();
@@ -22,21 +43,9 @@ adminRollup.get("/freshness", async (c) => {
     c.env.DB,
     "SELECT hour_utc, updated_at FROM rollup_runs WHERE ok = 1 ORDER BY hour_utc DESC LIMIT 1",
   );
-  const expectedCompleteHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000 - 3_600_000;
-  const watermarkMs = latest ? Date.parse(latest.hour_utc) : NaN;
-  const lagHours = Number.isFinite(watermarkMs)
-    ? Math.max(0, Math.round(((expectedCompleteHourMs - watermarkMs) / 3_600_000) * 10) / 10)
-    : null;
-  const sloHours = rollupFreshnessSloHours(c.env);
-  const stale = lagHours === null || lagHours > sloHours;
   return c.json({
     ok: true,
-    watermarkHour: latest?.hour_utc ?? null,
-    updatedAt: latest?.updated_at ?? null,
-    expectedHour: new Date(expectedCompleteHourMs).toISOString(),
-    lagHours,
-    sloHours,
-    status: stale ? "stale" : "fresh",
+    ...computeRollupFreshness(latest, rollupFreshnessSloHours(c.env), nowMs),
   });
 });
 
