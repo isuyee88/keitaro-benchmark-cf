@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
+import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "./landing-alias";
 
 export interface HostTrackingDomainRow {
   hostname: string;
@@ -55,9 +56,9 @@ const bool01 = (v: number | null | undefined): number => (Number(v) === 1 ? 1 : 
 const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
 
 /** 已知服务前缀：这些路径交给既有路由处理，不参与「catch not found」兜底。 */
-const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect"];
+const SERVICE_PREFIXES = ["/api/", "/c/", "/cta/", "/click_api", "/lp-redirect", "/lp-go", "/lp/"];
 /** 不带斜杠的精确服务路径（/api、/c 等）同样不得回落 SPA，否则与路由语义不一致。 */
-const SERVICE_EXACT = new Set(["/api", "/c", "/cta", "/click_api", "/lp-redirect"]);
+const SERVICE_EXACT = new Set(["/api", "/c", "/cta", "/click_api", "/lp-redirect", "/lp-go", "/lp"]);
 
 /** 显式静态文件白名单：这些路径与 SPA 外壳无关，可无条件服务（不含管理 UI 语义）。
  *  注意：**不得**按「任意扩展名」放行——`/anything.html` 会拿到 SPA 外壳并绕过管理入口 gate。 */
@@ -271,7 +272,15 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
         : c.json({ ok: false, status: 404, error: "admin panel is not enabled on this domain" }, 404);
     }
 
-    // 5) 未知（非服务、非资产、非入口）路径：
+    // 5) 绑定域名的着陆页 URL 别名（/<alias>）：优先于 catch_not_found 与 SPA 兜底，
+    //    让用户可直接在已绑定域名根路径下通过 `https://<domain>/<alias>` 访问着陆页。
+    const seg = path.startsWith("/") ? path.slice(1) : path;
+    if (seg && !seg.includes("/") && isValidLandingAlias(seg)) {
+      const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
+      if (aliasRow) return deliverLandingByAlias(c.env, aliasRow);
+    }
+
+    // 6) 未知（非服务、非资产、非入口、非着陆页别名）路径：
     // 管理面板开启时，未知路径交给 SPA（深链由 React Router 接管），不得被 catch 劫持——
     // 否则 admin_dashboard=1 且 catch_not_found=1 的域上，/campaigns/ 之类深链会被 302 到 Campaign。
     if (policy.adminDashboardAllowed) return next();

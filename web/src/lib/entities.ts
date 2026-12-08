@@ -298,6 +298,13 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
     fields: [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "campaign_id", label: "Campaign ID", type: "entityRef", refEntity: "campaigns" },
+      { key: "domain_id", label: "Domain", type: "entityRef", refEntity: "domains" },
+      {
+        key: "alias",
+        label: "URL alias",
+        type: "text",
+        placeholder: "e.g. promo-a (served at https://<domain>/<alias> or /lp/<alias>)",
+      },
       { key: "group_name", label: "Group", type: "group" },
       { key: "folder", label: "Folder", type: "text" },
       {

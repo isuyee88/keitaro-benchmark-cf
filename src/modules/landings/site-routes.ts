@@ -16,6 +16,7 @@ import { normalizeSitePath } from "../../lib/landing-site/paths";
 import { applyLandingMacros } from "../../lib/landing-site/macros";
 import { readLandingSiteIndex, readSiteFile } from "../../lib/landing-site/store";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
+import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
 
 const LANDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const decoder = new TextDecoder();
@@ -83,5 +84,13 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
   const router = new Hono<{ Bindings: Env }>();
   router.get("/site/:landingId", (c) => serveSite(c, opts));
   router.get("/site/:landingId/*", (c) => serveSite(c, opts));
+  router.get("/:alias", async (c) => {
+    const alias = c.req.param("alias") ?? "";
+    if (!isValidLandingAlias(alias)) return notFound();
+    const host = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
+    const row = await resolveLandingByAlias(c.env.DB, alias, host);
+    if (!row) return notFound();
+    return deliverLandingByAlias(c.env, row);
+  });
   return router;
 }
