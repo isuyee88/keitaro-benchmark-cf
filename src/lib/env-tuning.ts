@@ -145,6 +145,16 @@ export function ipdbGenerationTtlMs(env?: Partial<Pick<Env, "IPDB_GENERATION_TTL
 export function ipdbAsnMissingTtlMs(env?: Partial<Pick<Env, "IPDB_ASN_MISSING_TTL_MS">>): number {
   return parseEnvInt(env?.IPDB_ASN_MISSING_TTL_MS, 15_000, 1_000, 300_000);
 }
+export type ClickStateModeOverride = "auto" | "exact";
+
+/** #1033 一键回滚开关：CLICK_STATE_MODE=exact 强制全量 exact 档；其余回落 auto。 */
+export function clickStateModeOverride(env?: Partial<Pick<Env, "CLICK_STATE_MODE">>): ClickStateModeOverride {
+  const raw = String(env?.CLICK_STATE_MODE ?? "auto")
+    .trim()
+    .toLowerCase();
+  return raw === "exact" ? "exact" : "auto";
+}
+
 export function shouldCaptureRawClickContext(
   env: Partial<Pick<Env, "CLICK_RAW_CONTEXT_MODE">> | undefined,
   clickId: string,

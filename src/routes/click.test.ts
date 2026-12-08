@@ -2138,4 +2138,123 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
     expect(DB.prepare).not.toHaveBeenCalled();
     expect(DB.batch).not.toHaveBeenCalled();
   });
+
+  it("#1033 edge 档零 I/O 契约：暖路径不触及 DB.prepare / KV.get / DO.idFromName 且 302 正常", async () => {
+    const { app } = await import("../app");
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const { resetLiveConfigCacheMemos, liveConfigVersionKey, liveConfigCacheKey } =
+      await import("../lib/live-config-cache");
+    resetLiveConfigCacheMemos();
+    const token = await ct3.sign(
+      makePayload({ campaignId: "camp-edge", flowId: "", offerId: "", landingId: "" }),
+      SECRET,
+    );
+    const cachedConfig = {
+      campaign: {
+        id: "camp-edge",
+        state: "active",
+        cost: 0,
+        cost_model: "cpc",
+        cost_auto: 1,
+        default_source_id: null,
+        state_policy: "edge",
+      },
+      campaignConfig: {
+        campaignId: "camp-edge",
+        state: "active",
+        defaultSourceId: "",
+        listMode: "blacklist",
+        blacklist: [],
+        whitelist: [],
+        blockRedirect: "",
+        statePolicy: "edge",
+      },
+      flows: [
+        {
+          flowId: "flow-edge",
+          campaignId: "camp-edge",
+          name: "Edge Direct",
+          offerId: "",
+          landingId: "",
+          isDefault: 1,
+          state: "active",
+          filters: null,
+          weight: 100,
+          position: 0,
+          collectClicks: 1,
+          schemaType: "direct",
+          actionType: null,
+          actionPayload: null,
+          directUrl: "https://edge-target.example/go",
+        },
+      ],
+      runtimeSettings: {
+        main: { attributionWindowMinutes: 10080, trackingCookies: false, aliases: {} },
+        bots: {},
+        privacy: { allowCollectingData: true, privacySnapshotConfirmed: true },
+      },
+      sourceAliases: {},
+    };
+    const VERSION = "ver-edge-1";
+    const kvStore = new Map<string, string>([
+      [liveConfigVersionKey, VERSION],
+      [liveConfigCacheKey(VERSION, "camp-edge"), JSON.stringify(cachedConfig)],
+    ]);
+    const kvGet = vi.fn(async (k: string) => kvStore.get(k) ?? null);
+    const cache = {
+      get: kvGet,
+      put: vi.fn(async (k: string, v: string) => {
+        kvStore.set(k, v);
+      }),
+      delete: vi.fn(async (k: string) => {
+        kvStore.delete(k);
+      }),
+    };
+    const raw = await createTestD1();
+    const DB = { ...raw, prepare: vi.fn(raw.prepare.bind(raw)), batch: vi.fn(raw.batch.bind(raw)) };
+    const uniqueIdFromName = vi.fn(() => {
+      throw new Error("UNIQUE_DO.idFromName must not be called in edge tier");
+    });
+    const ctxIdFromName = vi.fn(() => {
+      throw new Error("CLICK_CONTEXT_DO.idFromName must not be called in edge tier");
+    });
+    const globalIdFromName = vi.fn(() => {
+      throw new Error("GLOBAL_UNIQUE_DO.idFromName must not be called in edge tier");
+    });
+    const writeDataPoint = vi.fn();
+    const env: Record<string, unknown> = {
+      ENVIRONMENT: "test",
+      CLICK_TOKEN_SECRET: SECRET,
+      CLICK_TOKEN_SECRET_PREVIOUS: PREV,
+      POSTBACK_KEY: "postback-test",
+      CLICK_AE: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+      DOMAIN_CONFIG_CACHE: cache as unknown as KVNamespace,
+      LANDING_PAGE_CACHE: { get: vi.fn() } as unknown as KVNamespace,
+      UNIQUE_DO: { idFromName: uniqueIdFromName, get: vi.fn() },
+      CLICK_CONTEXT_DO: { idFromName: ctxIdFromName, get: vi.fn() },
+      GLOBAL_UNIQUE_DO: { idFromName: globalIdFromName, get: vi.fn() },
+      DB,
+    };
+    // 1) 首击填充 isolate memo（冷隔离）
+    const warmUp = await app.request(`/c/${token}`, undefined, env);
+    expect(warmUp.status).toBe(302);
+    expect(uniqueIdFromName).not.toHaveBeenCalled();
+    expect(ctxIdFromName).not.toHaveBeenCalled();
+    expect(globalIdFromName).not.toHaveBeenCalled();
+
+    // 2) 暖路径第二击：断言 DB.prepare / KV.get / DO.idFromName 全部 0 次调用
+    DB.prepare.mockClear();
+    DB.batch.mockClear();
+    kvGet.mockClear();
+    const warmHit = await app.request(`/c/${token}`, undefined, env);
+    expect(warmHit.status).toBe(302);
+    expect(warmHit.headers.get("location")).toMatch(/^https:\/\/edge-target\.example\/go(\?|$)/);
+    expect(DB.prepare).not.toHaveBeenCalled();
+    expect(DB.batch).not.toHaveBeenCalled();
+    expect(kvGet).not.toHaveBeenCalled();
+    expect(uniqueIdFromName).not.toHaveBeenCalled();
+    expect(ctxIdFromName).not.toHaveBeenCalled();
+    expect(globalIdFromName).not.toHaveBeenCalled();
+    expect(writeDataPoint).toHaveBeenCalled();
+  });
 });

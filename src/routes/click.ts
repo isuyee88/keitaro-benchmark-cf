@@ -20,7 +20,8 @@ import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outboun
 import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
-import { flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
+import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
+import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -785,13 +786,21 @@ export async function executeClick(
   const entryHasTransferFlow = entryFlows.some(
     (flow) => flow.state === "active" && flow.actionType === "send_to_campaign",
   );
+  // #1033 点击状态分档：在入口快照确定本次点击档位（edge / tracked / exact），
+  // 供热路径按档裁剪 DO/D1 I/O 并打入 Server-Timing 与 AE 上下文。
+  const entryStateTier = classifyCampaignClickTier(entryCampaignCfg, entryFlows, {
+    allowCollectingData: runtime.privacy.allowCollectingData,
+    envOverride: clickStateModeOverride(env),
+  });
+  collectClickSpan(c, `state-tier:${entryStateTier.tier}`, 0);
   // 按需执行（用户拍板）：默认走边缘签名 Cookie 判重（0 DO 子请求、0 DO 写入）；
-  // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / v2 交付 / 同步 onDecision）
+  // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / v2 交付 / 同步 onDecision / 显式 exact）
   // 时，才调用 UNIQUE_DO 与 GLOBAL_UNIQUE_DO。
   const canSkipUniquenessDo =
     !options.dryRun &&
     !options.onDecision &&
     !entryHasV2 &&
+    entryStateTier.tier !== "exact" &&
     !entryUsesUniquenessFilter &&
     !entryUsesVisitorBinding &&
     !entryHasTransferFlow;
@@ -1189,11 +1198,18 @@ export async function executeClick(
   };
   let cookieState: UniquenessCookieState = { c: {}, f: {} };
   let shortCircuitedByCookie = false;
+  // #1033 点击收集闸门：只要隐私允许采集（allowCollectingData && entryDeliveryControls?.privacy !== false）
+  // 且非 dryRun，即使 edge/cookie-only 跳过 UNIQUE_DO（uniqueStub === null），依然正常写 AE。
+  const canCollectClick =
+    !options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false;
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
-  if (!options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false) {
+  if (canCollectClick) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
     const stub =
-      parallelUniqueStub ?? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub);
+      parallelUniqueStub ??
+      (canSkipUniquenessDo
+        ? null
+        : (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(visitorShard)) as unknown as UniqueStub));
     uniqueStub = stub;
     const activeFlowIds = entryActiveFlowIds;
     // P2 Cookie-first 短路：未开启 bindVisitors 且带有合法签名 `uc` Cookie 且命中当前 Campaign + 全部候选 active flows 时，
@@ -1258,7 +1274,7 @@ export async function executeClick(
           } else if (resolved?.single) {
             unique = resolved.single.isUnique;
           }
-        } else if (typeof stub.isUniqueBatch === "function") {
+        } else if (stub && typeof stub.isUniqueBatch === "function") {
           mark("pre-uniqueness");
           const batch = await timed(timingOn, c, "unique-batch", () =>
             stub.isUniqueBatch!(ip, ua, {
@@ -1271,7 +1287,7 @@ export async function executeClick(
           );
           unique = batch.isUnique;
           streamPerFlow = batch.perFlow;
-        } else {
+        } else if (stub) {
           unique = (
             await timed(timingOn, c, "unique-single", () =>
               stub.isUnique(ip, ua, {
@@ -1851,7 +1867,7 @@ export async function executeClick(
         cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
       });
     };
-    if (uniqueStub)
+    if (canCollectClick)
       for (const [index, parent] of parents.entries()) {
         if (parent.selectedFlow?.collectClicks === false) continue;
         writeClick({
@@ -1999,7 +2015,7 @@ export async function executeClick(
         }
         // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
         const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
-        if (uniqueStub && selectedFlow.collectClicks !== false && finalObserve) {
+        if (canCollectClick && selectedFlow.collectClicks !== false && finalObserve) {
           writeClick({
             ...collection,
             context: {
@@ -2148,6 +2164,7 @@ export async function executeClick(
         defer,
         options.dryRun,
         runtime.main.attributionWindowMinutes * 60_000,
+        entryStateTier.tier === "edge",
       );
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
       const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
@@ -2164,7 +2181,7 @@ export async function executeClick(
         normalizedInput,
       );
       const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
-      if (uniqueStub && selectedFlow.collectClicks !== false) {
+      if (canCollectClick && selectedFlow.collectClicks !== false) {
         writeClick({
           ...collection,
           context: {
@@ -2273,7 +2290,7 @@ export async function executeClick(
       const tsAction = new Date().toISOString();
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
       const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
-      if (uniqueStub && actionFlow.collectClicks !== false) {
+      if (canCollectClick && actionFlow.collectClicks !== false) {
         writeClick({
           ...collection,
           context: {
@@ -2468,6 +2485,7 @@ export async function executeClick(
       defer,
       options.dryRun,
       runtime.main.attributionWindowMinutes * 60_000,
+      entryStateTier.tier === "edge",
     );
     mark("post-token-sign");
     // Validate the actual post-capacity delivery before recording a successful target or ct cookie.
@@ -2529,7 +2547,7 @@ export async function executeClick(
       return c.newResponse(response.body, response);
     }
 
-    if (uniqueStub && selectedFlow?.collectClicks !== false) {
+    if (canCollectClick && selectedFlow?.collectClicks !== false) {
       // 4) 写 AE（非阻塞，不 await）。
       const row: ClickAnalyticsRow = {
         ...collection,
@@ -2566,6 +2584,7 @@ export async function executeClick(
           ...(targetUrl ? { destinationUrl: targetUrl.slice(0, 512) } : {}),
           cfgSrc,
           capSrc: capState.src,
+          stateTier: entryStateTier.tier,
           ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
         },
         cost: entryCost,
