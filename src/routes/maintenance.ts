@@ -5,6 +5,8 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
+import { clickAeDataset, clickAeTable } from "../lib/ae-dataset";
+import { queryReport } from "../lib/report";
 
 export const maintenance = new Hono<{ Bindings: Env }>();
 
@@ -65,3 +67,58 @@ maintenance.post("/backfill-conversion-dimensions", async (c) => {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "backfill failed" }, 502);
   }
 });
+
+/**
+ * 性能诊断只读端点：返回最近 N 条点击的原始 worker 耗时样本（double7=bridgeTimeMs）、
+ * HTTP 状态（double11）、Bot 评分（double12）、落地页/渠道/国家 与上下文 JSON（缓存/回源/状态档）。
+ * 用于排查 P50/P95 慢点（缓存未命中回源 D1、exact 档、Bot 等）。
+ */
+maintenance.get("/click-samples", async (c) => {
+  if (!c.env.ANALYTICS_SQL) return c.json({ ok: false, status: 503, error: "analytics binding unavailable" }, 503);
+  const rawLimit = Number(c.req.query("limit") || "100");
+  const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100));
+  const since = c.req.query("since") ?? new Date(Date.now() - 24 * 3600_000).toISOString();
+  c.header("Cache-Control", "no-store");
+  const rows = await queryReport<Record<string, unknown>>(c.env.ANALYTICS_SQL, {
+    sql: `SELECT
+            blob1 AS clickId,
+            blob2 AS offerId,
+            blob4 AS landingId,
+            blob5 AS sourceId,
+            blob6 AS country,
+            blob12 AS ts,
+            double7 AS workerMs,
+            double11 AS httpStatus,
+            double12 AS botScore,
+            blob20 AS ctx
+          FROM ${clickAeTable(clickAeDataset(c.env.ENVIRONMENT))}
+          WHERE timestamp >= $since
+          ORDER BY timestamp DESC
+          LIMIT ${limit}`,
+    params: { since },
+  });
+  const samples = (rows ?? []).map((r) => ({
+    clickId: r.clickId == null ? "" : String(r.clickId),
+    offerId: r.offerId == null ? null : String(r.offerId),
+    landingId: r.landingId == null ? null : String(r.landingId),
+    sourceId: r.sourceId == null ? null : String(r.sourceId),
+    country: r.country == null ? null : String(r.country),
+    ts: r.ts == null ? null : String(r.ts),
+    workerMs: Number(r.workerMs) || 0,
+    httpStatus: Number(r.httpStatus) || 0,
+    botScore: Number(r.botScore) || 0,
+    ctx: parseCtx(r.ctx),
+  }));
+  return c.json({ ok: true, since, limit, samples });
+});
+
+function parseCtx(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || !raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
