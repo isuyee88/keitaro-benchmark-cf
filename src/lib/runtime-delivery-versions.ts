@@ -39,6 +39,11 @@ const redirectDelivery = z.strictObject({
   redirectType: z.enum(["302", "meta", "js", "double_meta", "without_referrer", "middleware"]),
   cta: z.strictObject({ kind: z.literal("external_query"), parameter: z.literal("_cta") }),
 });
+const preloadDelivery = z.strictObject({
+  kind: z.literal("preload"),
+  url: z.string().min(1).max(8192).refine(validRedirectUrl),
+  cta: z.strictObject({ kind: z.literal("anchor_href"), placeholder: z.literal("{offer}") }),
+});
 const actionDelivery = z.strictObject({
   kind: z.literal("action"),
   actionType: z.enum(FLOW_ACTION_TYPES),
@@ -50,14 +55,19 @@ const actionDelivery = z.strictObject({
 const landingSchema = z.strictObject({
   v: z.literal(2),
   landingId: id,
-  delivery: z.discriminatedUnion("kind", [localDelivery, redirectDelivery, actionDelivery]),
+  delivery: z.discriminatedUnion("kind", [localDelivery, redirectDelivery, preloadDelivery, actionDelivery]),
 });
 // Keep local HTML out of JSON storage: escaping a valid 1 MiB HTML string can
 // exceed D1's 2,000,000-byte string/row limit. Its full bytes still enter the hash.
 const landingMetadataSchema = z.strictObject({
   v: z.literal(2),
   landingId: id,
-  delivery: z.discriminatedUnion("kind", [localDelivery.omit({ html: true }), redirectDelivery, actionDelivery]),
+  delivery: z.discriminatedUnion("kind", [
+    localDelivery.omit({ html: true }),
+    redirectDelivery,
+    preloadDelivery,
+    actionDelivery,
+  ]),
 });
 const landingEntry = z.strictObject({ landingId: id, landingVersionId: hash, weight, position });
 const offerEntry = z.strictObject({ offerId: id, weight, position });

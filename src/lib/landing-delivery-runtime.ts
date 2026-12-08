@@ -32,6 +32,7 @@ import { TieredCache } from "./tiered-cache";
 import { readCampaignEpoch, readLiveConfigVersion } from "./live-config-cache";
 import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
+import { fetchPreloadLandingHtml, injectBaseHref, type PreloadFetch } from "./landing-preload";
 import { writeProgressionEvent } from "./progression-ae";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
 import { loadRuntimeSettings } from "./runtime-settings";
@@ -50,6 +51,8 @@ interface DeliveryContext {
   defer?: DeferTask;
   /** #530 ordinal11：dry-run 传播——守卫归因 DO（经共享 prepareRuntimeOfferResponse）与 progression 观察。 */
   dryRun?: boolean;
+  /** 可选自定义 preload 抓取器（单测注入）。 */
+  preloadFetch?: PreloadFetch;
 }
 export interface DeliveryEntryInput extends DeliveryContext {
   version: FlowDeliveryVersion;
@@ -358,7 +361,7 @@ async function eligible(db: D1Database, kind: "landing" | "offer", ids: readonly
     prepareStmt(
       primary(db),
       kind === "landing"
-        ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect','action')`
+        ? `SELECT id FROM landings WHERE id IN (${marks}) AND state='active' AND archived_at IS NULL AND type IN ('local','redirect','preload','action')`
         : `SELECT id FROM offers WHERE id IN (${marks}) AND status='active' AND archived_at IS NULL`,
       unique,
     ).all<{ id: string | number }>(),
@@ -719,6 +722,14 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     if (landing.delivery.kind === "local") {
       const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
       response = rewriteLandingCta(landing.delivery.html, `${input.audience}/cta/${token}`, actual);
+    } else if (landing.delivery.kind === "preload") {
+      const fetchedHtml = await fetchPreloadLandingHtml(landing.delivery.url, input.preloadFetch, {
+        allowLoopback: true,
+      });
+      if (fetchedHtml === null) return unavailable();
+      const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
+      const withBase = injectBaseHref(fetchedHtml, landing.delivery.url);
+      response = rewriteLandingCta(withBase, `${input.audience}/cta/${token}`, actual);
     } else if (landing.delivery.kind === "action") {
       const { actionType, actionPayload } = landing.delivery;
       if (actionType === "show_404") {
@@ -808,8 +819,9 @@ export async function prepareDeliveryContinuation(
     const reference = referenceFor(version, p.landingId);
     if (!current || !reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
     const landing = await landingFor(env.DB, reference);
-    if (!landing || input.transport !== (landing.delivery.kind === "local" ? "internal" : "external"))
-      return unavailable();
+    const expectedTransport =
+      landing?.delivery.kind === "local" || landing?.delivery.kind === "preload" ? "internal" : "external";
+    if (!landing || input.transport !== expectedTransport) return unavailable();
     const candidates = continuationOffers(version, p);
     const active = await eligible(
       env.DB,

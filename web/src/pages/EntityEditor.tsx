@@ -1881,11 +1881,16 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         if (!f) return null;
         if (name === "landings") {
           const redirect = form.type === "redirect";
+          const preload = form.type === "preload";
           const action = form.type === "action";
           if (
             (redirect && ["html", "folder", "action_type", "action_payload"].includes(key)) ||
+            (preload && ["html", "folder", "redirect_type", "action_type", "action_payload"].includes(key)) ||
             (action && ["url", "redirect_type", "html", "folder"].includes(key)) ||
-            (!redirect && !action && ["url", "redirect_type", "action_type", "action_payload"].includes(key))
+            (!redirect &&
+              !preload &&
+              !action &&
+              ["url", "redirect_type", "action_type", "action_payload"].includes(key))
           )
             return null;
         }

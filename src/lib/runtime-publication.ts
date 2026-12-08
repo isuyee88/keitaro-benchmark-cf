@@ -120,6 +120,9 @@ function landingDeliveryMatches(saved: LandingDeliveryVersion, row: LandingRow):
   if (saved.delivery.kind === "local") {
     return row.type === "local" && row.html === saved.delivery.html && row.url == null;
   }
+  if (saved.delivery.kind === "preload") {
+    return row.type === "preload" && row.html == null && row.url === saved.delivery.url;
+  }
   if (saved.delivery.kind === "action") {
     return (
       row.type === "action" &&
@@ -247,11 +250,11 @@ export async function prepareFlowDeliveryRuntime(
     )
       throw new Error("Landing delivery requires local HTML with an explicit CTA or a valid Redirect URL");
     if (
-      next.type === "redirect" &&
+      (next.type === "redirect" || next.type === "preload") &&
       audiences.some((audience) => typeof next.url !== "string" || !isLandingRedirectTemplate(next.url, audience))
     )
       throw new Error("Landing Redirect URL must be outside the tracker and Campaign domains");
-    if (!["local", "redirect", "action"].includes(String(next.type)))
+    if (!["local", "redirect", "preload", "action"].includes(String(next.type)))
       throw new Error("Unsupported Landing delivery type");
     snapshots.push(row);
     content.push({ ...next, id });
@@ -261,7 +264,7 @@ export async function prepareFlowDeliveryRuntime(
   const requiresVersion =
     flow.landingOfferMode === "independent" ||
     (flow.offerSelection === "after_click" && canPublishLandingDeliveryV2(context)) ||
-    content.some((row) => row.type === "redirect" || row.type === "action");
+    content.some((row) => row.type === "redirect" || row.type === "preload" || row.type === "action");
   if (requiresVersion && !prepared?.flowVersionId) throw new Error("Flow runtime preparation failed");
   const references = [];
   // Pin the original read bytes, including when the new Landing content was prepared above.
@@ -411,7 +414,10 @@ export async function attachRuntimeVersions(
     }
     const ids = referencedLandings(flow);
     const v2 =
-      ids.some((id) => byId.get(id)?.type === "redirect" || byId.get(id)?.type === "action") ||
+      ids.some(
+        (id) =>
+          byId.get(id)?.type === "redirect" || byId.get(id)?.type === "preload" || byId.get(id)?.type === "action",
+      ) ||
       (flow.landingOfferMode === "paired" && flow.offerSelection === "after_click");
     if (!v2 && flow.landingOfferMode !== "independent") {
       result.push(flow);
@@ -456,13 +462,19 @@ export async function attachRuntimeVersions(
                         redirectType: row.redirect_type,
                         cta: { kind: "external_query", parameter: "_cta" },
                       }
-                    : row.type === "action"
+                    : row.type === "preload"
                       ? {
-                          kind: "action",
-                          actionType: row.action_type,
-                          actionPayload: row.action_payload ?? null,
+                          kind: "preload",
+                          url: row.url,
+                          cta: { kind: "anchor_href", placeholder: "{offer}" },
                         }
-                      : { kind: "local", html: row.html, cta: { kind: "anchor_href", placeholder: "{offer}" } },
+                      : row.type === "action"
+                        ? {
+                            kind: "action",
+                            actionType: row.action_type,
+                            actionPayload: row.action_payload ?? null,
+                          }
+                        : { kind: "local", html: row.html, cta: { kind: "anchor_href", placeholder: "{offer}" } },
               }),
             );
           versions.set(id, (await savedV2.get(id)!).landingVersionId);

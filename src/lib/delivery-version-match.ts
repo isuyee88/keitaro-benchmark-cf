@@ -75,6 +75,9 @@ export function currentDeliveryVersionSql(
               AND json_extract(lv.payload_json,'$.delivery.kind')='redirect'
               AND json_extract(lv.payload_json,'$.delivery.url') IS l.url
               AND json_extract(lv.payload_json,'$.delivery.redirectType') IS l.redirect_type)
+            OR (l.type='preload' AND l.html IS NULL AND lv.html IS NULL
+              AND json_extract(lv.payload_json,'$.delivery.kind')='preload'
+              AND json_extract(lv.payload_json,'$.delivery.url') IS l.url)
             OR (l.type='action' AND l.url IS NULL AND lv.html IS NULL
               AND json_extract(lv.payload_json,'$.delivery.kind')='action'
               AND json_extract(lv.payload_json,'$.delivery.actionType') IS l.action_type

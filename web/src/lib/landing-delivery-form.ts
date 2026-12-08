@@ -7,7 +7,7 @@ export function landingFormError(form: Record<string, string | number>, trackerO
   if (form.type === "action") {
     return String(form.action_type ?? "") ? "" : "Choose an Action type for the Action Landing.";
   }
-  if (form.type !== "redirect") return "";
+  if (form.type !== "redirect" && form.type !== "preload") return "";
   const value = String(form.url ?? "");
   const error = "Landing URL must be an external HTTPS URL without credentials or a prefilled _cta parameter.";
   try {
@@ -48,8 +48,10 @@ export function landingFormError(form: Record<string, string | number>, trackerO
 export function landingVariantPayload(form: Record<string, string | number>, payload: Record<string, unknown>) {
   if (form.type === "redirect")
     return { ...payload, html: null, folder: null, action_type: null, action_payload: null };
+  if (form.type === "preload")
+    return { ...payload, html: null, folder: null, redirect_type: "302", action_type: null, action_payload: null };
   if (form.type === "action") return { ...payload, url: null, redirect_type: "302" };
-  // local/preload：不携带重定向或 Action 字段；HTML/ZIP 由 local/preload 各自承载。
+  // local：不携带重定向或 Action 字段；HTML/ZIP 由 local 承载。
   return { ...payload, url: null, redirect_type: "302", action_type: null, action_payload: null };
 }
 
