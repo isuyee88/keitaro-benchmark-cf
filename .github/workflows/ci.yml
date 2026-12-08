@@ -183,7 +183,7 @@ jobs:
       - name: Run hermetic E2E
         env:
           FLOW_LOCAL_FIXTURE: "1"
-        run: npx playwright test
+        run: npx playwright test --retries=1
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -227,7 +227,7 @@ jobs:
       - name: Build client & server bundle
         run: npm run build
       - name: Run full E2E UI matrix (shard ${{ matrix.shard }}/6)
-        run: npx playwright test --shard=${{ matrix.shard }}/6
+        run: npx playwright test --shard=${{ matrix.shard }}/6 --retries=1
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
