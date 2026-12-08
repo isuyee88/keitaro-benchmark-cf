@@ -100,4 +100,40 @@ describe("backfillConversionDimensions", () => {
     const again = await backfillConversionDimensions(env, { limit: 25 });
     expect(again.updated).toBe(0);
   });
+
+  it("老化缺 AE 事件的 click 记入 state 后不再被扫描（Cron 不空转）", async () => {
+    // 8 小时前落库、AE 无事件的转化 → 首轮 missing 且被 retire。
+    const old = new Date(Date.now() - 8 * 3600_000).toISOString();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("old1", "ghost-click", "1", "final", old)
+      .run();
+
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: { query: vi.fn(async () => ({ data: [] })) },
+    } as unknown as Env;
+
+    const first = await backfillConversionDimensions(env, { limit: 25 });
+    expect(first.missingClickIds).toContain("ghost-click");
+    expect(first.retired).toBe(1);
+
+    // 二次扫描：ghost-click 已在 state，attempted=0 不再查 AE。
+    const second = await backfillConversionDimensions(env, { limit: 25 });
+    expect(second.attempted).toBe(0);
+
+    // 新落库（5 分钟前）缺 AE 事件但未老化 → 不被 retire，保留重试机会。
+    const fresh = new Date(Date.now() - 5 * 60_000).toISOString();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("fresh1", "fresh-click", "1", "final", fresh)
+      .run();
+    const third = await backfillConversionDimensions(env, { limit: 25 });
+    expect(third.missingClickIds).toContain("fresh-click");
+    expect(third.retired).toBe(0);
+  });
 });

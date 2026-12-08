@@ -64,9 +64,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.64.0（0078 source s2s min payout）", () => {
+  it("迁移链最终 schema_version == 1.65.0（0079 conversion backfill state）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.64.0");
+    expect(row.value).toBe("1.65.0");
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_db_state'").get(),
     ).toBeTruthy();
