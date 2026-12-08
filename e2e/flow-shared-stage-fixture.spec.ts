@@ -9,7 +9,7 @@ import { runSharedFlowJourney } from "../ops/scripts/dev/shared-flow-stage-journ
 test.skip(process.env.FLOW_LOCAL_FIXTURE !== "1", "requires an isolated local fixture server");
 
 test("Shared Flow stage journey runs with its journal on the isolated fixture", async ({ browser, baseURL }, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000); // #1094：冷启动单进程 workerd 的加载余量
   const base = new URL(baseURL!);
   expect(base.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   const runId = randomUUID();
