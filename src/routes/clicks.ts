@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono";
 
 import type { Env } from "../types";
 import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
+import { closedClicksCacheTtlSeconds } from "../lib/env-tuning";
 import { CLICK_SORT_COLUMNS, clickDetailQuery, mapClickRows, type ClickSortKey } from "../lib/clicks";
 import { CLICK_EXPORT_MAX_ROWS, createClicksExportStream, type ClickExportFormat } from "../lib/clicks-export";
 import { queryReport } from "../lib/report";
@@ -127,7 +128,6 @@ clicks.get("/export", async (c) => {
 });
 
 const CLOSED_HOUR_BUFFER_MS = 70 * 60_000;
-const CLOSED_CLICKS_CACHE_TTL = 3600;
 
 function isClosedClickPage(before?: string, until?: string): boolean {
   const cutoff = Date.now() - CLOSED_HOUR_BUFFER_MS;
@@ -194,7 +194,7 @@ clicks.get("/", async (c) => {
       ? await readThroughEdgeJson(
           edgeCache(),
           `clicks-page:${dataset}:${c.req.url.split("?")[1] ?? ""}`,
-          CLOSED_CLICKS_CACHE_TTL,
+          closedClicksCacheTtlSeconds(c.env),
           runAe,
         )
       : await runAe();

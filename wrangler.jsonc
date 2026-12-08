@@ -81,6 +81,8 @@
     "FLOW_CLICK_COUNT_TTL_MS": "5000",
     "IPDB_GENERATION_TTL_MS": "60000",
     "IPDB_ASN_MISSING_TTL_MS": "15000",
+    "SLOW_REQUEST_LOG_MS": "1000",
+    "CLOSED_CLICKS_CACHE_TTL": "3600",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。

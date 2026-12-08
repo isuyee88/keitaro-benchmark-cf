@@ -145,6 +145,14 @@ export function ipdbGenerationTtlMs(env?: Partial<Pick<Env, "IPDB_GENERATION_TTL
 export function ipdbAsnMissingTtlMs(env?: Partial<Pick<Env, "IPDB_ASN_MISSING_TTL_MS">>): number {
   return parseEnvInt(env?.IPDB_ASN_MISSING_TTL_MS, 15_000, 1_000, 300_000);
 }
+/** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
+export function slowRequestLogMs(env?: Partial<Pick<Env, "SLOW_REQUEST_LOG_MS">>): number {
+  return parseEnvInt(env?.SLOW_REQUEST_LOG_MS, 1_000, 100, 10_000);
+}
+/** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
+export function closedClicksCacheTtlSeconds(env?: Partial<Pick<Env, "CLOSED_CLICKS_CACHE_TTL">>): number {
+  return parseEnvInt(env?.CLOSED_CLICKS_CACHE_TTL, 3_600, 60, 86_400);
+}
 export type ClickStateModeOverride = "auto" | "exact";
 
 /** #1033 一键回滚开关：CLICK_STATE_MODE=exact 强制全量 exact 档；其余回落 auto。 */
