@@ -289,6 +289,33 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  perf-gate:
+    name: perf gate (302 P95 <200ms & cache-hit >=99.5%, blocking)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Build hermetic fixture and enforce 302 P95 + cache-hit gate
+        env:
+          FLOW_LOCAL_FIXTURE: "1"
+        run: |
+          npm run build
+          npm run dev:local -- --host 127.0.0.1 --port 8811 --strictPort > /tmp/dev-local.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --skip-lighthouse --strict --iterations 100 --warmup 10 --out perf-gate.json
+      - name: Upload perf gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-gate
+          path: perf-gate.json
+          retention-days: 14
+          if-no-files-found: ignore
+
   codex:
     name: codex config check (non-blocking)
     runs-on: ubuntu-latest
@@ -302,7 +329,7 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, e2e-ui, perf, codex]
+    needs: [changes, quality, unit, ops-gate, qa, cloudflare, e2e, e2e-ui, perf, perf-gate, codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -322,17 +349,19 @@ jobs:
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
           | `e2e` (Playwright workerd+fixture) | Non-blocking | `${{ needs.e2e.result }}` |
           | `e2e-ui` (Playwright full matrix 6 shards) | Non-blocking | `${{ needs.e2e-ui.result }}` |
+          | `perf-gate` (302 P95 + cache-hit, hermetic) | **Blocking** | `${{ needs.perf-gate.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
           EOF
 
-          for gate in quality unit ops-gate qa cloudflare; do
+          for gate in quality unit ops-gate qa cloudflare perf-gate; do
             case "$gate" in
               quality) res="${{ needs.quality.result }}" ;;
               unit) res="${{ needs.unit.result }}" ;;
               ops-gate) res="${{ needs.ops-gate.result }}" ;;
               qa) res="${{ needs.qa.result }}" ;;
               cloudflare) res="${{ needs.cloudflare.result }}" ;;
+              perf-gate) res="${{ needs.perf-gate.result }}" ;;
             esac
             if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
               echo "::error::Blocking gate '$gate' finished with result '$res'"
