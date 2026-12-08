@@ -101,6 +101,7 @@ import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
 import LandingRoutingPanel from "../components/LandingRoutingPanel";
 import LandingSimulatorDrawer from "../components/LandingSimulatorDrawer";
+import CampaignMabDialog from "../components/CampaignMabDialog";
 import i18n from "../lib/i18n";
 import { fieldText } from "../lib/field-help";
 import { entityHelpTopic } from "../lib/help";
@@ -2677,6 +2678,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               inboundParameters={form.inbound_parameters}
             />
             <div className="ml-auto flex items-center gap-2">
+              <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} />
               <button
                 type="button"
                 className="tc-btn tc-btn-primary"
