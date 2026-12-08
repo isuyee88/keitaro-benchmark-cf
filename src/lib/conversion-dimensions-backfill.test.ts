@@ -207,4 +207,50 @@ describe("backfillConversionDimensions", () => {
     const second = await backfillConversionDimensions(env, { limit: 25 });
     expect(second.attempted).toBe(0); // 已被静默，不再空转
   });
+
+  it("AE 命中且有部分维度的 click 写入后立即 retire，避免有限维度空转", async () => {
+    const old = new Date(Date.now() - 2 * 3600_000).toISOString();
+    // 该 click 落库已 2h（未达 6h 老化），但 AE 有行且给了 country（sub_id_1..5 永缺）
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("part1", "partial-click", "1", "final", old)
+      .run();
+
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [
+            {
+              clickId: "partial-click",
+              country: "PH",
+              device: "mobile",
+              os: "android",
+              browser: "chrome",
+              subId1: "",
+              subId2: "",
+              subId3: "",
+              subId4: "",
+              subId5: "",
+            },
+          ],
+        })),
+      },
+    } as unknown as Env;
+
+    const first = await backfillConversionDimensions(env, { limit: 25 });
+    expect(first.updated).toBe(1);
+    expect(first.retired).toBe(1); // 命中即 retire（不等 6h 老化）
+
+    const row = (await db.prepare("SELECT country FROM conversions WHERE conversion_id='part1'").first()) as Record<
+      string,
+      unknown
+    >;
+    expect(row.country).toBe("PH");
+
+    const second = await backfillConversionDimensions(env, { limit: 25 });
+    expect(second.attempted).toBe(0); // 立即 retired，不再空转
+  });
 });

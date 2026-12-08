@@ -143,7 +143,10 @@ export async function backfillConversionDimensions(
     env,
     rows.map((r) => r.click_id),
   );
+  // missingClickIds：AE 无行/无维度 —— 保留老化重试窗口（防止 AE 写入延迟导致的假阴性）。
   const missingClickIds = new Set<string>();
+  // hitClickIds：AE 命中且已写维度 —— AE 是终态，缺列永不再补，立即 retire 停止空转。
+  const hitClickIds = new Set<string>();
   let updated = 0;
   for (const row of rows) {
     const dims = byClick.get(row.click_id);
@@ -152,9 +155,12 @@ export async function backfillConversionDimensions(
       continue;
     }
     if (await writeRowDimensions(env, row, dims)) updated += 1;
+    hitClickIds.add(row.click_id);
   }
 
-  const retired = await retireMissingClicks(env, missingClickIds, !opts.conversionId);
+  const retired =
+    (await retireMissingClicks(env, hitClickIds, true)).retired +
+    (await retireMissingClicks(env, missingClickIds, false)).retired;
   return { attempted: rows.length, updated, missingClickIds: [...missingClickIds], retired };
 }
 
@@ -191,12 +197,17 @@ async function writeRowDimensions(
   return Number(res?.changes ?? 0) > 0;
 }
 
-/** 对仍缺 AE 事件的 click：若所有相关待回填转化均已老化，记入 conversion_backfill_state 静默。 */
-async function retireMissingClicks(env: Env, missingClickIds: Set<string>, enabled: boolean): Promise<number> {
-  if (!enabled || missingClickIds.size === 0) return 0;
+/** 对仍缺 AE 事件的 click：老化（或 immediate）后记入 conversion_backfill_state 静默。 */
+async function retireMissingClicks(env: Env, clickIds: Set<string>, immediate: boolean): Promise<{ retired: number }> {
+  if (clickIds.size === 0) return { retired: 0 };
   const cutoff = new Date(Date.now() - MISSING_RETIRE_HOURS * 3600_000).toISOString();
   let retired = 0;
-  for (const clickId of missingClickIds) {
+  for (const clickId of clickIds) {
+    if (immediate) {
+      await retireClick(env, clickId);
+      retired += 1;
+      continue;
+    }
     const oldest = await queryAll<{ oldest_created: string }>(
       env.DB!,
       `SELECT MIN(created_at) AS oldest_created FROM conversions
@@ -205,13 +216,17 @@ async function retireMissingClicks(env: Env, missingClickIds: Set<string>, enabl
     );
     const oldestCreated = oldest[0]?.oldest_created;
     if (!oldestCreated || oldestCreated >= cutoff) continue;
-    const res = await executeSql(
-      env.DB!,
-      `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
-       ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-      [clickId],
-    );
-    if (Number(res?.changes ?? 0) > 0) retired += 1;
+    await retireClick(env, clickId);
+    retired += 1;
   }
-  return retired;
+  return { retired };
+}
+
+async function retireClick(env: Env, clickId: string): Promise<void> {
+  await executeSql(
+    env.DB!,
+    `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
+     ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    [clickId],
+  );
 }
