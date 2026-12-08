@@ -10,11 +10,14 @@
     "enabled": true,
     "redact_query_string": true,
     // 成本（#665 M1）：点击明细已写 AE，日志只需代表性样本。错误/慢请求的 console 行由 request-log.ts
-    // 只在 status>=400 或 >=1s 时输出；上线后按计划核验 Workers Issues 是否受采样影响（不足则提到 0.2）。
+    // 只在 status>=400 或 >=1s 时输出。
+    // 2026-12-08 修订：head_sampling_rate 0.05 → 1。实测 5% 采样下「按 cf-ray 把单条慢点击对到
+    // Workers 日志」几乎必然落空（12 条只中 2 条），导致 P95 超标无法逐条归因；当前流量（≈6 点击/小时）
+    // 下全量采样的日志量可忽略。若后续流量上来需回退成本，可调回 0.05（聚合统计仍有效，仅逐条对账失效）。
     "logs": {
       "enabled": true,
       "invocation_logs": true,
-      "head_sampling_rate": 0.05,
+      "head_sampling_rate": 1,
       "persist": true,
     },
     "traces": {
@@ -52,6 +55,14 @@
     "CLICK_CONFIG_CACHE_TTL": "3600",
     // 可调运行时缓存与 Cron 阈值（均可在 Cloudflare Workers 控制台「设置 → 变量和机密」直接覆盖）：
     "CONFIG_SELECTOR_MEMO_MS": "5000",
+    // 点击热路径 colo-local L1 快照（#perf-P0-A）：冷 isolate 用 1 次 Cache API 读拿到「配置+选择器」，
+    // 跳过跨区 KV 选择器往返（实测 ~180ms）。设 off 立即回退权威路径（零陈旧窗口一键回滚）。
+    "CLICK_CONFIG_L1_SNAPSHOT": "on",
+    // L1 快照条目 TTL（秒）：仅作「该 colo 无后续点击」的兜底上界；实际陈旧窗口由后台重验决定。
+    "CLICK_CONFIG_L1_TTL_SEC": "3600",
+    // Cron live-config 定时预热（#perf-P0-B）：消除真实点击回源 D1 的冷击尾部。off 停止定时预热。
+    "CONFIG_PREWARM_ENABLED": "on",
+    "CONFIG_PREWARM_MAX_CAMPAIGNS": "50",
     "REPORT_CACHE_TTL": "120",
     "STATS_CACHE_TTL": "60",
     "RANGE_LIVE_CACHE_TTL": "300",

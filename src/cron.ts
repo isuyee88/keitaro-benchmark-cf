@@ -16,6 +16,7 @@ import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } fro
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { runDueConnectorSyncs } from "./lib/connector-scheduler";
+import { prewarmActiveCampaignConfigs } from "./lib/live-config-prewarm";
 import { createAlarmRuntime } from "./lib/alarm-runtime";
 import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
@@ -158,6 +159,28 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           event: "runtime-snapshot-repair",
           cron: controller.cron,
           error: "snapshot-repair-unavailable",
+        }),
+      );
+    }
+
+    // #perf-P0-B：预热 active Campaign 的 live-config 到 KV + Cache API + L1 快照，
+    // 消除真实点击回源 D1 的冷击尾部（实测 cfgSrc=d1 的 workerMs p50=1076ms / p95=2152ms）。
+    // 开关 CONFIG_PREWARM_ENABLED=off 可停；单个 Campaign 失败只计数，不阻断后续任务。
+    try {
+      const prewarmed = await runWithTimeout(
+        prewarmActiveCampaignConfigs(env),
+        cronTaskTimeoutMs(env),
+        "live-config-prewarm",
+      );
+      if (prewarmed.attempted > 0) {
+        console.log(JSON.stringify({ event: "live-config-prewarm", cron: controller.cron, ...prewarmed }));
+      }
+    } catch (e) {
+      console.warn(
+        JSON.stringify({
+          event: "live-config-prewarm",
+          cron: controller.cron,
+          error: e instanceof Error ? e.message : String(e),
         }),
       );
     }

@@ -60,6 +60,14 @@ export interface Env {
   CLICK_CONFIG_CACHE_TTL?: string;
   /** 可调运行时参数（可在 Cloudflare Workers 控制台直接修改，非法/缺失回落默认值）： */
   CONFIG_SELECTOR_MEMO_MS?: string; // 版本/代次选择器 memo 重读间隔 ms（默认 5000）
+  /** 点击热路径 colo-local L1 快照开关：默认 on；off/0/false 回退权威路径（零陈旧窗口一键回滚）。 */
+  CLICK_CONFIG_L1_SNAPSHOT?: string;
+  /** L1 快照条目 TTL 秒数（默认 3600，允许 5..86400）；仅作无后续点击 colo 的兜底上界。 */
+  CLICK_CONFIG_L1_TTL_SEC?: string;
+  /** Cron live-config 定时预热开关：默认 on；off/0/false 停止定时预热（保存时预热仍生效）。 */
+  CONFIG_PREWARM_ENABLED?: string;
+  /** Cron 每轮预热的 active campaign 数量上限（默认 50，允许 1..500）。 */
+  CONFIG_PREWARM_MAX_CAMPAIGNS?: string;
   REPORT_CACHE_TTL?: string; // 报表即时缓存秒数（默认 120）
   STATS_CACHE_TTL?: string; // 统计概览缓存秒数（默认 60）
   RANGE_LIVE_CACHE_TTL?: string; // 含今天实时段范围报表缓存秒数（默认 300）

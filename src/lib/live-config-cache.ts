@@ -28,11 +28,18 @@
 import { loadLiveClickConfig } from "./live-click-config";
 import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
 import { readKvText } from "../infra/cache";
-import { configSelectorMemoMs } from "./env-tuning";
+import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds, configSelectorMemoMs } from "./env-tuning";
 import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
-import { liveConfigApiCache, resetLiveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
+import { readCacheJson, resetLiveConfigApiCache, writeCacheJson } from "./livecfg-cache-store";
+import {
+  deleteL1Snapshot,
+  l1RevalidationDue,
+  readL1Snapshot,
+  writeL1Snapshot,
+  type LiveConfigL1Snapshot,
+} from "./live-config-l1";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
@@ -45,8 +52,8 @@ export interface LandingHtmlValue {
   html: string | null;
 }
 
-/** 缓存命中/回源来源：memo=进程内、cache=Cache API、kv=KV、d1=回源 D1。 */
-export type LiveConfigCacheSource = "memo" | "cache" | "kv" | "d1";
+/** 缓存命中/回源来源：memo=进程内、l1=colo-local 快照、cache=Cache API、kv=KV、d1=回源 D1。 */
+export type LiveConfigCacheSource = "memo" | "l1" | "cache" | "kv" | "d1";
 
 export type LiveConfigLoader = (
   database: D1Database,
@@ -141,6 +148,7 @@ export function resetLiveConfigCacheMemos(): void {
   epochMemo.clear();
   landingEpochMemo.clear();
   offerEpochMemo.clear();
+  l1RevalidatedAt.clear();
   epochRevision = 0;
   resetLiveConfigApiCache();
 }
@@ -280,44 +288,64 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
 }
 
 /** Cache API：命名缓存 `livecfg-v1`（非 caches.default，避免污染对外命中率报表/暴露合成路径）。 */
-function apiCache(): Promise<LiveConfigApiCache> | null {
-  return liveConfigApiCache();
-}
-
 async function readApiJson<T>(url: string, validate: (value: unknown) => value is T): Promise<T | undefined> {
-  const cache = apiCache();
-  if (!cache) return undefined;
-  let res: Response | undefined;
-  try {
-    res = await (await cache).match(url);
-  } catch {
-    return undefined;
-  }
-  if (!res) return undefined;
-  try {
-    const text = await res.text();
-    const parsed = JSON.parse(text) as unknown;
-    if (validate(parsed)) return parsed;
-  } catch {
-    /* 落到删除 + 回源 */
-  }
-  try {
-    await (await cache).delete(url);
-  } catch {
-    /* 删除失败不影响回源 */
-  }
-  return undefined;
+  return readCacheJson(url, validate);
 }
 
 async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Promise<void> {
-  const cache = apiCache();
-  if (!cache) return;
+  await writeCacheJson(url, value, ttlSeconds);
+}
+
+/** 本 isolate 的 L1 快照后台重验节流表：campaignId → 上次重验时刻（ms）。 */
+const l1RevalidatedAt = new Map<string, number>();
+
+/**
+ * 快照命中后的后台选择器重验（waitUntil）：读权威 version+epoch，与快照对比；
+ * 变化则删除本 colo 快照，使下一击走权威路径并回填；未变化则什么都不做。
+ * 按 CONFIG_SELECTOR_MEMO_MS 节流，避免每击都付一次 KV 读。
+ */
+function scheduleL1Revalidation(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  defer: DeferTask | undefined,
+): void {
+  if (!defer) return;
+  const now = Date.now();
+  if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, configSelectorMemoMs(env))) return;
+  l1RevalidatedAt.set(campaignId, now);
+  defer(revalidateL1Selector(env, campaignId, cacheBase, snapshot).catch(() => null));
+}
+
+async function revalidateL1Selector(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+): Promise<void> {
+  // 必须绕过 isolate memo 直读权威 KV——serveL1Snapshot 刚把快照里的（可能陈旧的）选择器播种进 memo，
+  // 若走 readLiveConfigVersion/readCampaignEpoch 会在 5s 窗口内自证「未变化」，重验形同虚设。
+  const version = await readVersionForInvalidation(env);
+  if (version === null) return; // KV 不可用 → 无法核实，保留快照（TTL 兜底）
+  const token = await readCampaignEpochAuthoritative(env, campaignId);
+  if (token === undefined) return; // KV 读失败 → 同上
+  if (version === snapshot.version && token === snapshot.token) return;
+  // 选择器已变：把本 isolate 的 memo 换成权威值，并删本 colo 快照 → 下一击走权威路径并回填。
+  versionMemo = { at: Date.now(), value: version };
+  epochMemo.set(campaignId, { token, at: Date.now() });
+  await deleteL1Snapshot(campaignId, cacheBase);
+}
+
+/** 绕过 memo 直读 Campaign 代次 token：undefined=KV 不可用/读失败，null=无代次标记，string=当前代次。 */
+async function readCampaignEpochAuthoritative(env: Env, campaignId: string): Promise<string | null | undefined> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return undefined;
   try {
-    await (
-      await cache
-    ).put(url, new Response(JSON.stringify(value), { headers: { "cache-control": `max-age=${ttlSeconds}` } }));
+    const raw = await cache.get(liveConfigEpochKey(campaignId));
+    return raw && raw.trim() ? raw.trim() : null;
   } catch {
-    /* 写失败不影响本次响应 */
+    return undefined;
   }
 }
 
@@ -382,34 +410,49 @@ function epochScopedApiUrl(version: string, token: string | null, campaignId: st
 type DeferTask = (task: Promise<unknown>) => void;
 
 /** fire-and-forget 填缓存：memo 同步落地（下次点击可命中）；KV + Cache API 走 defer(waitUntil) 或 float。
- *  memoKey 由调用方按请求开始时捕获的代次构造，迟到旧填只写旧代键，不会成为当前读值。 */
-function fillConfigCache(
-  env: Env,
-  version: string,
-  campaignId: string,
-  memoKey: string,
-  apiUrl: string,
-  key: string,
-  config: LiveConfig,
-  revisionAtFill: number,
-  defer?: DeferTask,
-) {
-  // #630-B1：保存已在本 isolate 完成（代次修订前进）→ 迟到旧填不得写任何当前可见层。
-  if (epochRevision !== revisionAtFill) return;
-  memoSet(memoKey, config);
-  const cache = kv(env);
+ *  memoKey 由调用方按请求开始时捕获的代次构造，迟到旧填只写旧代键，不会成为当前读值。
+ *  同时写 colo-local L1 快照（配置 + 选择器），使冷 isolate 下次只付 1 次 Cache API 读。 */
+interface FillConfigArgs {
+  env: Env;
+  version: string;
+  token: string | null;
+  campaignId: string;
+  memoKey: string;
+  apiUrl: string;
+  kvKey: string;
+  cacheBase?: string;
+  config: LiveConfig;
+  revisionAtFill: number;
+  defer?: DeferTask;
+}
 
-  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+function fillConfigCache(a: FillConfigArgs) {
+  // #630-B1：保存已在本 isolate 完成（代次修订前进）→ 迟到旧填不得写任何当前可见层。
+  if (epochRevision !== a.revisionAtFill) return;
+  memoSet(a.memoKey, a.config);
+  const cache = kv(a.env);
+
+  const ttlSeconds = liveConfigCacheTtlSeconds(a.env);
   // #719 P1：写回缓存必须绑 waitUntil，否则响应返回后 fire-and-forget 写可能被取消 → 缓存落不下（命中率掉）。
-  const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, config, ttlSeconds).catch(() => {})];
+  const tasks: Promise<unknown>[] = [writeApiJson(a.apiUrl, a.config, ttlSeconds).catch(() => {})];
   if (cache && typeof cache.put === "function") {
     tasks.push(
-      cache.put(key, JSON.stringify(config), { expirationTtl: ttlSeconds }).catch(() => {
+      cache.put(a.kvKey, JSON.stringify(a.config), { expirationTtl: ttlSeconds }).catch(() => {
         /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
       }),
     );
   }
-  if (defer) for (const task of tasks) defer(task);
+  if (configL1SnapshotEnabled(a.env)) {
+    tasks.push(
+      writeL1Snapshot<LiveConfig>(
+        a.campaignId,
+        a.cacheBase,
+        { version: a.version, token: a.token, config: a.config },
+        configL1SnapshotTtlSeconds(a.env),
+      ).catch(() => {}),
+    );
+  }
+  if (a.defer) for (const task of tasks) a.defer(task);
   else for (const task of tasks) void task;
 }
 
@@ -439,9 +482,32 @@ function fillLandingCache(
 }
 
 /**
- * 读 live-config：版本 memo → config memo → Cache API → KV(仅 miss) → D1。
+ * L1 快照命中：把快照的选择器与内容同时播种进本 isolate 的 memo（后续点击 0 I/O），
+ * 并按节流触发后台权威重验；重验发现变化即删本 colo 快照，下一击走权威路径。
+ * 仅在有 defer（302 热路径）时启用——无 executionCtx 的调用方仍走权威路径，避免无界陈旧。
+ */
+function serveL1Snapshot(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  onSource: ((source: LiveConfigCacheSource) => void) | undefined,
+  defer: DeferTask,
+): LiveConfig {
+  const now = Date.now();
+  versionMemo = { at: now, value: snapshot.version };
+  epochMemo.set(campaignId, { token: snapshot.token, at: now });
+  memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
+  scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
+  onSource?.("l1");
+  recordCacheOutcome("live-config", "hit", "l1");
+  return snapshot.config;
+}
+
+/**
+ * 读 live-config：L1 快照（冷 isolate 快路径）→ 版本 memo → config memo → Cache API → KV(仅 miss) → D1。
  * 版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
- * onSource 回报本次来源（memo|cache|kv|d1），供线上统计命中率/回源率；不新增 KV 写。
+ * onSource 回报本次来源（memo|l1|cache|kv|d1），供线上统计命中率/回源率；不新增 KV 写。
  */
 export async function readLiveClickConfigCached(
   env: Env,
@@ -458,6 +524,12 @@ export async function readLiveClickConfigCached(
   const revisionAtRead = epochRevision;
   const selectorMs = configSelectorMemoMs(env);
   const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= selectorMs;
+  // #perf-L1：冷 isolate 的 colo-local 快照快路径——1 次 Cache API 读拿到「配置 + 选择器」，
+  // 彻底跳过跨区 KV 选择器往返（实测 ~180ms）。命中即后台重验（见 scheduleL1Revalidation）。
+  if (!memoVersionValid && defer && configL1SnapshotEnabled(env)) {
+    const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
+    if (snapshot) return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer);
+  }
   let version: string | null;
   let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
   if (memoVersionValid) {
@@ -526,7 +598,20 @@ export async function readLiveClickConfigCached(
   let fillPromise = inFlight.get(memoKey) as Promise<LiveConfig> | undefined;
   if (!fillPromise) {
     const p = loader(env.DB, campaignId, readMode).then((config) => {
-      if (config) fillConfigCache(env, version, campaignId, memoKey, apiUrl, kvKey, config, revisionAtFill, defer);
+      if (config)
+        fillConfigCache({
+          env,
+          version,
+          token: epoch.token,
+          campaignId,
+          memoKey,
+          apiUrl,
+          kvKey,
+          cacheBase,
+          config,
+          revisionAtFill,
+          defer,
+        });
       return config;
     });
     inFlight.set(memoKey, p);
@@ -712,29 +797,59 @@ async function bumpCampaignEpochWithToken(env: Env, campaignId: string): Promise
   return token;
 }
 
+/** 预热结果三态：written=已写入全部缓存层；unavailable=选择器/存储不可用或无配置；failed=回源或写入抛错。 */
+export type PrewarmOutcome = "written" | "unavailable" | "failed";
+
 /** #perf 措施 3（Push-on-Write 主动推缓存）：保存换新代次后，立刻从 D1 primary 读出最新配置并预写进新代次 KV 键，
- *  避免保存后真实用户的第一次点击还要经历跨洲回源 D1 的冷启动耗时。best-effort，失败静默。 */
-async function prewarmCampaignConfig(env: Env, version: string, token: string, campaignId: string): Promise<void> {
-  if (!env.DB) return;
+ *  避免保存后真实用户的第一次点击还要经历跨洲回源 D1 的冷启动耗时。best-effort，失败静默（不抛错）。
+ *  返回三态供调用方如实计数（保存路径忽略返回值）。 */
+async function prewarmCampaignConfig(
+  env: Env,
+  version: string,
+  token: string | null,
+  campaignId: string,
+): Promise<PrewarmOutcome> {
+  if (!env.DB) return "unavailable";
   const cache = kv(env);
-  if (!cache || typeof cache.put !== "function") return;
+  if (!cache || typeof cache.put !== "function") return "unavailable";
   try {
     const config = await loadLiveClickConfig(env.DB, campaignId, "primary");
-    if (!config) return;
+    if (!config) return "unavailable";
     const { memoKey, kvKey } = epochScopedNames(version, token, campaignId);
     memoSet(memoKey, config);
     const ttlSeconds = liveConfigCacheTtlSeconds(env);
     await cache.put(kvKey, JSON.stringify(config), { expirationTtl: ttlSeconds });
-    const apiUrl = epochScopedApiUrl(
-      version,
-      token,
-      campaignId,
-      env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined,
-    );
+    const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
+    const apiUrl = epochScopedApiUrl(version, token, campaignId, cacheBase);
     await writeApiJson(apiUrl, config, ttlSeconds);
+    // 本 colo 的 L1 快照同步换成新代次配置：保存方 colo 立即零陈旧；其余 colo 由点击侧后台重验纠正。
+    if (configL1SnapshotEnabled(env)) {
+      await writeL1Snapshot<LiveConfig>(
+        campaignId,
+        cacheBase,
+        { version, token, config },
+        configL1SnapshotTtlSeconds(env),
+      );
+    }
+    return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */
+    return "failed";
   }
+}
+
+/**
+ * 预热单个 Campaign 的 live config（保存路径与 Cron 定时预热共用）：
+ * 读权威选择器（version + 当前代次）→ 从 D1 primary 读最新配置 → 写 KV + Cache API + L1 快照。
+ * **不**改代次、不触发失效。返回三态，调用方据此计数（永不抛错）。
+ */
+export async function prewarmCampaignLiveConfig(env: Env, campaignId: string): Promise<PrewarmOutcome> {
+  if (!campaignId || !env.DB) return "unavailable";
+  const version = await readVersionForInvalidation(env);
+  if (!version) return "unavailable";
+  const epoch = await readCampaignEpoch(env, campaignId);
+  if (epoch.status !== "known") return "unavailable";
+  return prewarmCampaignConfig(env, version, epoch.token, campaignId);
 }
 
 /** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键；若数量可控则主动推新配置到 KV。 */
@@ -766,10 +881,17 @@ async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<voi
     }
     prewarmTargets.push({ campaignId, token });
   }
-  if (version && env.DB && prewarmTargets.length > 0 && prewarmTargets.length <= 5) {
+  const willPrewarm = version !== null && Boolean(env.DB) && prewarmTargets.length > 0 && prewarmTargets.length <= 5;
+  if (willPrewarm && version !== null) {
     await Promise.all(
       prewarmTargets.map(({ campaignId, token }) => prewarmCampaignConfig(env, version, token, campaignId)),
     );
+  } else {
+    // 不预热（>5 个 Campaign / 无 version / 无 DB）时必须删本 colo 的 L1 快照：
+    // 否则它仍指向旧代次并继续服务旧配置（快照与 epoch 分片键不同，不会因换代自动失效）。
+    // 其余 colo 由点击侧后台重验发现换代后删除（见 revalidateL1Selector）。
+    const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
+    await Promise.all(prewarmTargets.map(({ campaignId }) => deleteL1Snapshot(campaignId, cacheBase)));
   }
 }
 

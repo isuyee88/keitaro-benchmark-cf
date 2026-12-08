@@ -1,0 +1,343 @@
+// live-config-l1.test.ts —— #perf-P0-A：点击热路径 colo-local L1 快照。
+// 覆盖：稳定 URL、形状校验、重验节流、冷 isolate 快照命中（0 KV / 0 D1）、开关回退、
+//     无 defer 不走快照、选择器变化后重验删除快照、回源后回填快照。
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+import type { Env } from "../types";
+import {
+  readLiveClickConfigCached,
+  resetLiveConfigCacheMemos,
+  liveConfigCacheKey,
+  liveConfigVersionKey,
+  liveConfigEpochKey,
+  type LiveConfig,
+  type LiveConfigCacheSource,
+} from "./live-config-cache";
+import { l1RevalidationDue, l1SnapshotUrl, parseL1Snapshot, type LiveConfigL1Snapshot } from "./live-config-l1";
+
+const cfg = (over: Partial<LiveConfig> = {}): LiveConfig =>
+  ({
+    campaign: { id: 1, default_offer_id: "offer-1", default_source_id: "src-1" },
+    campaignConfig: { campaignId: "1", state: "active", flowRotation: "weighted" },
+    flows: [],
+    runtimeSettings: { main: {}, bots: {}, privacy: { allowCollectingData: false } },
+    sourceAliases: {},
+    ...over,
+  }) as LiveConfig;
+
+function memKv() {
+  const store = new Map<string, string>();
+  const getMock = vi.fn(async (k: string, _o?: unknown) => store.get(k) ?? null);
+  const putMock = vi.fn(async (k: string, v: string, _o?: unknown) => {
+    store.set(k, v);
+  });
+  const delMock = vi.fn(async (k: string) => {
+    store.delete(k);
+  });
+  const cache = {
+    get: (k: string, o?: unknown) => (o === undefined ? getMock(k) : getMock(k, o)),
+    put: (k: string, v: string, o?: unknown) => (o === undefined ? putMock(k, v) : putMock(k, v, o)),
+    delete: (k: string) => delMock(k),
+  };
+  return { store, cache, getMock, putMock, delMock };
+}
+type MemKv = ReturnType<typeof memKv>;
+
+function makeEnv(over: Record<string, unknown> = {}): { kv: MemKv; env: Env } {
+  const kv = memKv();
+  const env = { DB: {}, DOMAIN_CONFIG_CACHE: kv.cache, ...over } as unknown as Env;
+  return { kv, env };
+}
+
+function fakeCaches() {
+  const store = new Map<string, Response>();
+  const api = {
+    match: vi.fn(async (url: string) => store.get(url) ?? undefined),
+    put: vi.fn(async (url: string, res: Response) => {
+      store.set(url, res);
+    }),
+    delete: vi.fn(async (url: string) => store.delete(url)),
+  };
+  (globalThis as { caches?: unknown }).caches = { open: vi.fn(async () => api) };
+  return { api, store };
+}
+function clearCaches(): void {
+  (globalThis as { caches?: unknown }).caches = undefined;
+}
+
+const tracked = () => {
+  const sources: LiveConfigCacheSource[] = [];
+  return { sources, onSource: (s: LiveConfigCacheSource) => sources.push(s) };
+};
+
+/** 收集 defer 任务，便于断言后台重验行为。 */
+function deferCollector() {
+  const tasks: Promise<unknown>[] = [];
+  return { defer: (t: Promise<unknown>) => void tasks.push(t), settle: () => Promise.allSettled(tasks) };
+}
+
+async function seedSnapshot(
+  caches: ReturnType<typeof fakeCaches>,
+  campaignId: string,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+): Promise<void> {
+  await caches.api.put(l1SnapshotUrl(campaignId), new Response(JSON.stringify(snapshot)));
+}
+
+beforeEach(() => {
+  clearCaches();
+  resetLiveConfigCacheMemos();
+});
+
+describe("live-config-l1 纯函数", () => {
+  it("稳定 URL 不含 version/token，冷 isolate 可直接构造", () => {
+    expect(l1SnapshotUrl("64")).toBe("https://livecfg.internal/__livecfg/v2/latest/64");
+    expect(l1SnapshotUrl("64", "https://p.isuyee.com")).toBe("https://p.isuyee.com/__livecfg/v2/latest/64");
+  });
+
+  it("形状校验：选择器字段与 config 领域校验都通过才接受", () => {
+    const isCfg = (v: unknown): v is LiveConfig => !!v && typeof v === "object" && "campaign" in v;
+    expect(parseL1Snapshot({ version: "vA", token: null, config: cfg() }, isCfg)).not.toBeNull();
+    expect(parseL1Snapshot({ version: "vA", token: "t1", config: cfg() }, isCfg)?.token).toBe("t1");
+    // 缺 version / version 非字符串 / token 类型错 / config 不合领域形状 → 一律拒绝（回源）
+    expect(parseL1Snapshot({ token: null, config: cfg() }, isCfg)).toBeNull();
+    expect(parseL1Snapshot({ version: 1, token: null, config: cfg() }, isCfg)).toBeNull();
+    expect(parseL1Snapshot({ version: "vA", token: 7, config: cfg() }, isCfg)).toBeNull();
+    expect(parseL1Snapshot({ version: "vA", token: null, config: { nope: true } }, isCfg)).toBeNull();
+    expect(parseL1Snapshot(null, isCfg)).toBeNull();
+    expect(parseL1Snapshot([], isCfg)).toBeNull();
+  });
+
+  it("重验节流：首次必发，间隔内跳过，超间隔再发", () => {
+    const state = new Map<string, number>();
+    expect(l1RevalidationDue(state, "1", 1_000, 5_000)).toBe(true);
+    state.set("1", 1_000);
+    expect(l1RevalidationDue(state, "1", 1_200, 5_000)).toBe(false);
+    expect(l1RevalidationDue(state, "1", 6_000, 5_000)).toBe(true);
+    // 其他 campaign 独立计时
+    expect(l1RevalidationDue(state, "2", 1_200, 5_000)).toBe(true);
+  });
+});
+
+describe("readLiveClickConfigCached —— L1 快照快路径", () => {
+  it("冷 isolate 命中快照：KV 永不返回也照样出 302（热路径不 await 任何 KV 读）", async () => {
+    // KV get 永不 resolve：若热路径仍 await 选择器/内容，这里会挂死。
+    const hangingKv = {
+      get: () => new Promise<string | null>(() => {}),
+      put: async () => {},
+      delete: async () => {},
+    };
+    const env = { DB: {}, DOMAIN_CONFIG_CACHE: hangingKv } as unknown as Env;
+    const caches = fakeCaches();
+    await seedSnapshot(caches, "1", { version: "vA", token: null, config: cfg() });
+    const t = tracked();
+    const noopDefer = (_task: Promise<unknown>) => {};
+    const loader = vi.fn(async () => {
+      throw new Error("不应触发 D1 loader");
+    });
+
+    const hit = await readLiveClickConfigCached(env, "1", "replica", loader, t.onSource, undefined, noopDefer);
+
+    expect(hit).toEqual(cfg());
+    expect(loader).not.toHaveBeenCalled();
+    expect(t.sources).toEqual(["l1"]);
+  });
+
+  it("快照命中时热路径不读 KV 内容键（仅后台重验读两个选择器键）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("1"), "t1");
+    await seedSnapshot(caches, "1", { version: "vA", token: "t1", config: cfg() });
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    const keys = kv.getMock.mock.calls.map((c) => c[0]);
+    expect(keys).not.toContain(liveConfigCacheKey("vA", "1"));
+    expect([...keys].sort()).toEqual([liveConfigEpochKey("1"), liveConfigVersionKey].sort());
+  });
+
+  it("快照命中后播种 memo：同 isolate 后续点击 0 I/O（回报 memo）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await seedSnapshot(caches, "1", { version: "vA", token: null, config: cfg() });
+    const d = deferCollector();
+    const loader = vi.fn(async () => cfg());
+
+    await readLiveClickConfigCached(env, "1", "replica", loader, undefined, undefined, d.defer);
+    const t = tracked();
+    const second = await readLiveClickConfigCached(env, "1", "replica", loader, t.onSource, undefined, d.defer);
+
+    expect(second).toEqual(cfg());
+    expect(t.sources).toEqual(["memo"]);
+    expect(loader).not.toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("开关 off → 回退权威路径（读 KV 选择器），不读快照", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_L1_SNAPSHOT: "off" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await seedSnapshot(caches, "1", { version: "vA", token: null, config: cfg() });
+    const t = tracked();
+    const d = deferCollector();
+    const loader = vi.fn(async () => cfg());
+
+    await readLiveClickConfigCached(env, "1", "replica", loader, t.onSource, undefined, d.defer);
+
+    expect(t.sources).not.toContain("l1");
+    expect(kv.getMock).toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("无 defer（非 302 热路径）→ 不走快照，避免无界陈旧", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await seedSnapshot(caches, "1", { version: "vA", token: null, config: cfg() });
+    const t = tracked();
+    const loader = vi.fn(async () => cfg());
+
+    await readLiveClickConfigCached(env, "1", "replica", loader, t.onSource);
+
+    expect(t.sources).not.toContain("l1");
+    expect(kv.getMock).toHaveBeenCalled();
+  });
+
+  it("快照形状损坏 → 视为未命中，走权威路径", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await caches.api.put(l1SnapshotUrl("1"), new Response(JSON.stringify({ version: "vA", token: null })));
+    const t = tracked();
+    const d = deferCollector();
+    const loader = vi.fn(async () => cfg());
+
+    await readLiveClickConfigCached(env, "1", "replica", loader, t.onSource, undefined, d.defer);
+
+    expect(t.sources).not.toContain("l1");
+    expect(kv.getMock).toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("后台重验：选择器未变 → 保留快照", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("1"), "t1");
+    await seedSnapshot(caches, "1", { version: "vA", token: "t1", config: cfg() });
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(true);
+  });
+
+  it("后台重验：代次已变 → 删除本 colo 快照，下一击走权威路径", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("1"), "tNEW");
+    await seedSnapshot(caches, "1", { version: "vA", token: "tOLD", config: cfg() });
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
+  });
+
+  it("后台重验：全局 version 已变 → 删除本 colo 快照", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vNEW");
+    await seedSnapshot(caches, "1", { version: "vOLD", token: null, config: cfg() });
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
+  });
+
+  it("回源 D1 后回填快照（配置 + 选择器）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    const raw = caches.store.get(l1SnapshotUrl("1"));
+    expect(raw).toBeDefined();
+    const parsed = parseL1Snapshot(await raw!.json(), (v): v is LiveConfig => !!v && typeof v === "object");
+    expect(parsed?.version).toBe("vA");
+    expect(parsed?.token).toBeNull();
+    expect(parsed?.config).toEqual(cfg());
+  });
+
+  it("L1 开关关闭时回源不写快照", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_L1_SNAPSHOT: "off" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    const d = deferCollector();
+
+    await readLiveClickConfigCached(
+      env,
+      "1",
+      "replica",
+      vi.fn(async () => cfg()),
+      undefined,
+      undefined,
+      d.defer,
+    );
+    await d.settle();
+
+    expect(caches.store.has(l1SnapshotUrl("1"))).toBe(false);
+  });
+});
