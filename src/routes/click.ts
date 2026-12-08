@@ -836,7 +836,12 @@ export async function executeClick(
     );
     if (parsedCookie.valid) {
       preEvaluatedCookieState = parsedCookie.state;
-      const evalCookie = evaluateUniquenessCookie(parsedCookie.state, entryPayload.campaignId, entryActiveFlowIds);
+      const evalCookie = evaluateUniquenessCookie(
+        parsedCookie.state,
+        entryPayload.campaignId,
+        entryActiveFlowIds,
+        entryPayload.offerId && entryPayload.offerId !== "" ? entryPayload.offerId : undefined,
+      );
       if (evalCookie.hitAll) {
         preShortCircuitedByCookie = true;
         preCookiePerFlow = evalCookie.perFlow;
@@ -1217,7 +1222,7 @@ export async function executeClick(
     }
     return pending;
   };
-  let cookieState: UniquenessCookieState = { c: {}, f: {} };
+  let cookieState: UniquenessCookieState = { c: {}, o: {}, f: {} };
   let shortCircuitedByCookie = false;
   // #1033 点击收集闸门：只要隐私允许采集（allowCollectingData && entryDeliveryControls?.privacy !== false）
   // 且非 dryRun，即使 edge/cookie-only 跳过 UNIQUE_DO（uniqueStub === null），依然正常写 AE。
@@ -1236,7 +1241,7 @@ export async function executeClick(
     // P2 Cookie-first 短路：未开启 bindVisitors 且带有合法签名 `uc` Cookie 且命中当前 Campaign + 全部候选 active flows 时，
     // Worker 在边缘 0ms 判定 repeat（isUnique=false），彻底免去 UNIQUE_DO 与 GLOBAL_UNIQUE_DO RPC 往返。
     if (preShortCircuitedByCookie) {
-      cookieState = preEvaluatedCookieState ?? { c: {}, f: {} };
+      cookieState = preEvaluatedCookieState ?? { c: {}, o: {}, f: {} };
       shortCircuitedByCookie = true;
       unique = false;
       streamPerFlow = preCookiePerFlow;
@@ -1249,7 +1254,12 @@ export async function executeClick(
         : await readUniquenessCookie(header("cookie"), env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS);
       if (parsedCookie.valid) {
         cookieState = parsedCookie.state;
-        const evalCookie = evaluateUniquenessCookie(cookieState, entryPayload.campaignId, activeFlowIds);
+        const evalCookie = evaluateUniquenessCookie(
+          cookieState,
+          entryPayload.campaignId,
+          activeFlowIds,
+          entryPayload.offerId && entryPayload.offerId !== "" ? entryPayload.offerId : undefined,
+        );
         if (evalCookie.hitAll) {
           shortCircuitedByCookie = true;
           unique = false;
@@ -1860,6 +1870,8 @@ export async function executeClick(
         entryPayload.campaignId,
         selectedFlow?.flowId,
         Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
+        Date.now(),
+        entryPayload.offerId && entryPayload.offerId !== "" ? entryPayload.offerId : undefined,
       );
       const cookieHeader = await signUniquenessCookieHeader(nextState, env.CLICK_TOKEN_SECRET);
       if (cookieHeader) c.header("Set-Cookie", cookieHeader, { append: true });
