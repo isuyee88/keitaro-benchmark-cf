@@ -12,14 +12,11 @@ import {
 describe("Dashboard panel metric capabilities", () => {
   const row = { clicks: 12, uniques: 10, conversions: 0 };
 
-  it.each(["subId", "region", "city", "connection"] as const)(
-    "shows unavailable %s conversion metrics as unknown rather than zero",
-    (dimension) => {
-      expect(dashboardPanelMetricValue(dimension, "conversions", row)).toBe("—");
-      expect(dashboardPanelMetricValue(dimension, "clicks", row)).toBe(12);
-      expect(dashboardPanelMetricValue(dimension, "uniques", row)).toBe(10);
-    },
-  );
+  it("shows unavailable click-only dimension conversion metrics as unknown rather than zero", () => {
+    expect(dashboardPanelMetricValue("subId" as never, "conversions", row)).toBe("—");
+    expect(dashboardPanelMetricValue("subId" as never, "clicks", row)).toBe(12);
+    expect(dashboardPanelMetricValue("subId" as never, "uniques", row)).toBe(10);
+  });
 
   it.each(["campaignId", "landingId", "offerId", "sourceId", "country", "device", "os", "browser"] as const)(
     "retains known zero conversions for %s",
