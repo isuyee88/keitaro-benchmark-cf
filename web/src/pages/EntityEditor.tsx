@@ -8,7 +8,8 @@ import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
 import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
-import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { apiFetch } from "../lib/api";
 
 import CampaignLists from "../components/CampaignLists";
 import CampaignClickApi from "../components/CampaignClickApi";
@@ -1118,6 +1119,22 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     created: string[];
     failed: Array<{ hostname: string; reason: string }>;
   } | null>(null);
+  const landingRefsQ = useQuery({
+    queryKey: ["landing", id, "references"],
+    queryFn: () =>
+      apiFetch<{
+        ok: boolean;
+        references: Array<{
+          flow_id: number;
+          flow_name: string;
+          campaign_id: number | null;
+          campaign_name: string | null;
+        }>;
+      }>(`/api/admin/landings/${encodeURIComponent(id!)}/references`),
+    enabled: name === "landings" && !isNew && Boolean(id),
+    staleTime: 30_000,
+  });
+
   // Domains 批量「全部为空」：主域名与追加行均无有效值时前端拒绝提交（按钮 disabled + submit 防御）。
   const domainsBatchEmpty =
     name === "domains" &&
@@ -2562,6 +2579,25 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 </h2>
                 {formBody(tabKeys)}
                 {form.type === "local" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
+                {!isNew && landingRefsQ.data && landingRefsQ.data.references.length > 0 && (
+                  <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
+                    <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
+                      关联的 Campaigns / Flows ({landingRefsQ.data.references.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {landingRefsQ.data.references.map((ref) => (
+                        <Link
+                          key={`${ref.flow_id}-${ref.campaign_id ?? "none"}`}
+                          to={ref.campaign_id ? `/campaigns/${ref.campaign_id}` : `/flows/${ref.flow_id}`}
+                          className="rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] px-2 py-0.5 text-xs text-[var(--tc-link)] hover:bg-[var(--tc-active)]"
+                        >
+                          {ref.campaign_id ? `Camp #${ref.campaign_id} ${ref.campaign_name ?? ""} → ` : ""}
+                          Flow #{ref.flow_id} {ref.flow_name}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="min-w-0 space-y-4">

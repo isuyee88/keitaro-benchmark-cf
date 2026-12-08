@@ -54,6 +54,7 @@ const DEFAULTS = {
   minRoiStopLoss: -40,
   minConversionsForScale: 3,
   minRoiScaleUp: 30,
+  minClicksForStopLoss: 15,
 };
 
 function computeRoi(spend: number, revenue: number): number {
@@ -61,28 +62,45 @@ function computeRoi(spend: number, revenue: number): number {
   return Math.round(((revenue - spend) / spend) * 1000) / 10;
 }
 
+/** 贝叶斯平滑 CR（Beta(1, 99) 先验，避免 1-2 次点击偶然未转化就误杀潜在高价值 Zone）。 */
+export function bayesianSmoothedCr(clicks: number, conversions: number): number {
+  const safeClicks = Math.max(0, clicks);
+  const safeConv = Math.max(0, conversions);
+  return Math.round(((safeConv + 0.5) / (safeClicks + 50)) * 10000) / 10000;
+}
+
 function evaluateRow(row: OptimizerInputRow, cfg: typeof DEFAULTS): ProposalDraft | null {
   const roi = computeRoi(row.spend, row.revenue);
+  const smoothedCr = bayesianSmoothedCr(row.clicks, row.conversions);
   const metrics = { clicks: row.clicks, conversions: row.conversions, spend: row.spend, revenue: row.revenue, roi };
   const stopAction = row.targetType === "zone" ? "blacklist" : "pause";
 
-  if (row.conversions === 0 && row.payout && row.payout > 0 && row.spend >= row.payout * cfg.stopLossPayoutMultiplier) {
+  // 样本量置信度守卫：点击数低于 minClicksForStopLoss 且未达到 3x payout 绝对上限时不急于误杀
+  const enoughSample = row.clicks >= cfg.minClicksForStopLoss;
+
+  if (
+    row.conversions === 0 &&
+    row.payout &&
+    row.payout > 0 &&
+    ((enoughSample && row.spend >= row.payout * cfg.stopLossPayoutMultiplier) ||
+      row.spend >= row.payout * (cfg.stopLossPayoutMultiplier * 1.5))
+  ) {
     return {
       campaignId: row.campaignId,
       targetType: row.targetType,
       targetId: row.targetId,
       action: stopAction,
-      reason: `Spent $${row.spend.toFixed(2)} (>= ${cfg.stopLossPayoutMultiplier}x payout $${row.payout.toFixed(2)}) with 0 conversions`,
+      reason: `Spent $${row.spend.toFixed(2)} across ${row.clicks} clicks with 0 conversions (smoothedCR=${(smoothedCr * 100).toFixed(2)}%)`,
       metrics,
     };
   }
-  if (row.spend >= cfg.minSpendForRoiCheck && roi <= cfg.minRoiStopLoss) {
+  if (enoughSample && row.spend >= cfg.minSpendForRoiCheck && roi <= cfg.minRoiStopLoss) {
     return {
       campaignId: row.campaignId,
       targetType: row.targetType,
       targetId: row.targetId,
       action: stopAction,
-      reason: `ROI ${roi}% <= ${cfg.minRoiStopLoss}% on $${row.spend.toFixed(2)} spend`,
+      reason: `ROI ${roi}% <= ${cfg.minRoiStopLoss}% on $${row.spend.toFixed(2)} spend (${row.clicks} clicks)`,
       metrics,
     };
   }

@@ -1728,6 +1728,33 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       });
       return c.json({ ok: true, simulation: simulateLandingByAlias(row, req) });
     });
+
+    // Landing ↔ Flow 双向关联：查询引用了该着陆页的活跃 Flows 与 Campaigns。
+    r.get("/:id/references", async (c) => {
+      if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+      const id = c.req.param("id");
+      const rows = await queryAll<{
+        flow_id: number;
+        flow_name: string;
+        campaign_id: number | null;
+        campaign_name: string | null;
+      }>(
+        c.env.DB,
+        `SELECT DISTINCT f.id AS flow_id, f.name AS flow_name, c.id AS campaign_id, c.name AS campaign_name
+           FROM flows f
+           LEFT JOIN campaign_flows cf ON cf.flow_id = f.id
+           LEFT JOIN campaigns c ON c.id = COALESCE(cf.campaign_id, CAST(f.campaign_id AS INTEGER)) AND c.archived_at IS NULL
+          WHERE f.archived_at IS NULL
+            AND (
+              CAST(f.landing_id AS TEXT) = ?
+              OR EXISTS (SELECT 1 FROM flow_landing_pool flp WHERE flp.flow_id = f.id AND CAST(flp.landing_id AS TEXT) = ?)
+              OR EXISTS (SELECT 1 FROM flow_schema_rows fsr WHERE fsr.flow_id = f.id AND CAST(fsr.landing_id AS TEXT) = ?)
+            )
+          ORDER BY f.id DESC LIMIT 50`,
+        [id, id, id],
+      );
+      return c.json({ ok: true, references: rows });
+    });
   }
 
   if (name === "networks") registerNetworkRoutes(r);
