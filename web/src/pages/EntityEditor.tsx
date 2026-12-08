@@ -99,6 +99,7 @@ import HelpTip from "../components/HelpTip";
 import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
 import LandingRoutingPanel from "../components/LandingRoutingPanel";
+import LandingSimulatorDrawer from "../components/LandingSimulatorDrawer";
 import i18n from "../lib/i18n";
 import { fieldText } from "../lib/field-help";
 import { entityHelpTopic } from "../lib/help";
@@ -2500,6 +2501,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               </h1>
             </div>
             <div className="flex items-center gap-2">
+              {!isNew && id && <LandingSimulatorDrawer landingId={id} />}
               {!isNew && entityClicksLogUrl(name, id) && (
                 <button
                   type="button"

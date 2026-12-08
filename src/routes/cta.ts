@@ -13,6 +13,8 @@ import type { DeferTask } from "../lib/outbound-subid";
 import { prepareDeliveryContinuation, prepareLandingBridge } from "../lib/landing-delivery-runtime";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { parseAllowedHosts, renderHostedMiddlewareResponse } from "../lib/redirection-middleware";
+import { queryAll } from "../infra/db";
+import { readThroughKvJson } from "../infra/cache";
 
 type Capability = CtaTokenPayload | CtaDeliveryTokenPayload;
 
@@ -129,10 +131,39 @@ export function createLandingBridgeRouter() {
   return route;
 }
 
+async function loadRegisteredTargetHosts(env: Env): Promise<string[]> {
+  if (!env.DB) return [];
+  const loadFromDb = async (): Promise<string[]> => {
+    const [offers, landings] = await Promise.all([
+      queryAll<{ url: string | null }>(env.DB!, "SELECT url FROM offers WHERE status='active' AND archived_at IS NULL"),
+      queryAll<{ url: string | null }>(
+        env.DB!,
+        "SELECT url FROM landings WHERE state='active' AND archived_at IS NULL AND url IS NOT NULL",
+      ),
+    ]);
+    const hosts = new Set<string>();
+    for (const row of [...offers, ...landings]) {
+      if (!row.url) continue;
+      try {
+        const h = new URL(row.url).hostname.toLowerCase().replace(/\.+$/, "");
+        if (h) hosts.add(h);
+      } catch {
+        /* 忽略含占位符的非标准主机 */
+      }
+    }
+    return [...hosts];
+  };
+  if (env.DOMAIN_CONFIG_CACHE) {
+    return readThroughKvJson(env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1", 300, loadFromDb).catch(loadFromDb);
+  }
+  return loadFromDb();
+}
+
 /**
  * 托管中间页 `/lp-go?url=<encoded>`（形态 A）：
- * 读 Settings → Main 的可选 `middlewareAllowedHosts`，校验目标为合法 https（回环允许 http）后输出 no-referrer JS/Meta 跳转页；
- * 非法/缺失/不在白名单时返回 400 错误页，绝不跳转。
+ * - 若配置了 `middlewareAllowedHosts`：严格校验目标主机在白名单内；
+ * - 若未配置：默认自动以 D1 中已登记 active Offer / Landing 域名作为隐式白名单（防开放重定向跳板），
+ *   仅在无 DB 的单元测试环境下回落纯粹的 https 协议守卫。
  */
 export function createHostedMiddlewareRouter() {
   const route = protectedRouter();
@@ -143,7 +174,10 @@ export function createHostedMiddlewareRouter() {
       const rt = await loadRuntimeSettings(c.env);
       allowedHosts = parseAllowedHosts(rt.main.middlewareAllowedHosts ?? "");
     } catch {
-      /* 设置不可读时保持空白名单，仍受 https 协议与格式守卫保护 */
+      /* 设置不可读时回落默认保护 */
+    }
+    if (!allowedHosts.length && c.env.DB) {
+      allowedHosts = await loadRegisteredTargetHosts(c.env).catch(() => []);
     }
     return renderHostedMiddlewareResponse(target, allowedHosts);
   });

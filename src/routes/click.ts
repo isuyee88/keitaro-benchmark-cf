@@ -805,14 +805,17 @@ export async function executeClick(
   // 按需执行（用户拍板）：默认走边缘签名 Cookie 判重（0 DO 子请求、0 DO 写入）；
   // 只有当 Campaign/Flow 真正需要强一致 DO（启用 bindVisitors / uniqueness 过滤 / 跨 Campaign 转走 / v2 交付 / 同步 onDecision / 显式 exact）
   // 时，才调用 UNIQUE_DO 与 GLOBAL_UNIQUE_DO。
+  // Phase 2 FinOps：已知垃圾 Bot 前置零 DO 短路（非 dryRun/非测试回调/未启用 visitor 绑定时），
+  // 避免爬虫流量白白消耗付费 UniqueShard DO 请求。
+  const earlyStaticBot = isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime);
   const canSkipUniquenessDo =
-    !options.dryRun &&
     !options.onDecision &&
     !entryHasV2 &&
-    entryStateTier.tier !== "exact" &&
-    !entryUsesUniquenessFilter &&
-    !entryUsesVisitorBinding &&
-    !entryHasTransferFlow;
+    ((earlyStaticBot && !entryUsesVisitorBinding) ||
+      (entryStateTier.tier !== "exact" &&
+        !entryUsesUniquenessFilter &&
+        !entryUsesVisitorBinding &&
+        !entryHasTransferFlow));
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};

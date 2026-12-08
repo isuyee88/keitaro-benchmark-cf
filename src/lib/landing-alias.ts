@@ -232,6 +232,49 @@ function recordAliasClickAe(env: Env, row: LandingAliasRow, variantName: string,
   }
 }
 
+/** 仅评估与预览（不写 AE、不触发外发副作用），供 Traffic Simulator 调用。 */
+export function simulateLandingByAlias(
+  row: LandingAliasRow,
+  request: Request,
+  rand?: number,
+): {
+  matchedRuleName: string | null;
+  variantName: string;
+  deliveryType: string;
+  targetUrl: string | null;
+  actionType: string | null;
+  htmlPreview: string | null;
+} {
+  const { effective, variantName } = resolveVariantOverride(row, request, rand);
+  let matchedRuleName: string | null = null;
+  if (row.routing_rules) {
+    const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
+    const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
+    const countryFallback = request.headers.get("cf-ipcountry") ?? undefined;
+    const normalized = normalizeClickInput({
+      url: new URL(request.url),
+      headers: request.headers,
+      cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
+    });
+    for (const rule of rules) {
+      if (rule.filters) {
+        const parsed = parseFlowFilters(rule.filters);
+        if (!parsed.ok || evaluateFlowFilters(parsed.config, normalized).state !== "match") continue;
+      }
+      matchedRuleName = rule.name;
+      break;
+    }
+  }
+  return {
+    matchedRuleName,
+    variantName,
+    deliveryType: effective.type,
+    targetUrl: effective.url ?? null,
+    actionType: effective.action_type ?? null,
+    htmlPreview: effective.html ? effective.html.slice(0, 500) : null,
+  };
+}
+
 /** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体 + AE 点击统计）。 */
 export async function deliverLandingByAlias(
   env: Env,
