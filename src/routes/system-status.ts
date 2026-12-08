@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "../lib/ae-dataset";
+import { readEntityCountsSnapshot, type EntityCountsSnapshot } from "../lib/admin-counts-snapshot";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { statsCacheTtlSeconds } from "../lib/env-tuning";
 import {
@@ -31,7 +32,7 @@ interface StatusAggregation {
   clicks?: Record<string, number | string> | null;
   conv?: Record<string, number | string> | null;
   rollup?: Record<string, number | string> | null;
-  entities?: Record<string, number | string> | null;
+  entities?: EntityCountsSnapshot | null;
   lastError?: string | null;
 }
 
@@ -86,17 +87,7 @@ async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
                 MAX(updated_at) AS last_update
            FROM rollup_runs`,
       ),
-      scalar<Record<string, number | string>>(
-        env.DB,
-        `SELECT
-           (SELECT COUNT(*) FROM campaigns WHERE archived_at IS NULL) AS campaigns,
-           (SELECT COUNT(*) FROM offers    WHERE archived_at IS NULL) AS offers,
-           (SELECT COUNT(*) FROM flows     WHERE archived_at IS NULL) AS flows,
-           (SELECT COUNT(*) FROM landings  WHERE archived_at IS NULL) AS landings,
-           (SELECT COUNT(*) FROM sources   WHERE archived_at IS NULL) AS sources,
-           (SELECT COUNT(*) FROM networks  WHERE archived_at IS NULL) AS networks,
-           (SELECT COUNT(*) FROM domains   WHERE archived_at IS NULL) AS domains`,
-      ),
+      readEntityCountsSnapshot(env.DB),
       scalar<{ error: string | null }>(
         env.DB,
         "SELECT error FROM rollup_runs WHERE ok = 0 ORDER BY hour_utc DESC LIMIT 1",
@@ -173,6 +164,7 @@ systemStatus.get("/", async (c) => {
       sources: n(entities?.sources),
       networks: n(entities?.networks),
       domains: n(entities?.domains),
+      asOf: entities?.asOf ?? nowISO,
     },
     components: [
       { name: "Worker runtime", detail: "Cloudflare Workers", status: "OK" },
