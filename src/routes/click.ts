@@ -65,6 +65,7 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
+import type { FlowRecentVisits } from "../lib/flow-filter-runtime";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
   bindingTtlSeconds,
@@ -1420,6 +1421,19 @@ export async function executeClick(
       console.warn({ event: "flow_cap_release_unavailable", flowId, error: String(error) });
     }
   };
+  // visitor_revisited：从签名判重 Cookie 的最近访问历史（campaign/offer → 最近访问秒）构造过滤输入；
+  // 无任何历史（未解析到 cookie）→ undefined，规则按 unavailable 安全处理（不命中）。
+  const cookieRecentVisits: FlowRecentVisits | undefined = (() => {
+    const state = preEvaluatedCookieState ?? cookieState;
+    if (!state || (Object.keys(state.c).length === 0 && Object.keys(state.o).length === 0)) return undefined;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const campaigns: Record<string, number> = {};
+    const offers: Record<string, number> = {};
+    for (const [k, v] of Object.entries(state.c)) if (v.x > nowSec) campaigns[k] = v.t;
+    for (const [k, v] of Object.entries(state.o)) if (v.x > nowSec) offers[k] = v.t;
+    return { campaigns, offers };
+  })();
+
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
@@ -1473,7 +1487,7 @@ export async function executeClick(
           f.state === "active" &&
           f.isDefault !== 1 &&
           !capped.has(f.flowId) &&
-          matchesNormalizedFlow(f, flowInput, unique, flowClickCounts),
+          matchesNormalizedFlow(f, flowInput, unique, flowClickCounts, cookieRecentVisits),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
     const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
