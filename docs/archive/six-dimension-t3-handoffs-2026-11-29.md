@@ -1,5 +1,7 @@
 # 六维 T3 会话与交接登记
 
+> 📦 **已归档**：历史快照，保留原文与当时证据，不再维护、不再作为当前事实来源。归档策略与旧→新映射见 [archive/README.md](README.md)。
+
 2026-11-29。依据用户最新建议建立六个维度专属会话；交互沿用已有 #539 会话，其余五个新建。请求 provider 为 `acpRegistry_deepseekharness`，model 为 `taotokennet/deepseek-flash`，reasoning_effort=high。以下是实际工具回读，不是实现完成报告；所有实际 executedModel 均为空。
 
 | 维度 | 实际标题及入口 | 当前授权阶段 | 分支 | 实际run |
@@ -36,7 +38,7 @@
 
 #609已回填实际thread/run/checkout/写集认领，回读status/claimed。#539的ordinal9已completed但只交计划、无修改；协调器识别后明确恢复实施，实际派发ordinal10返回starting，沿原会话/分支/补丁，不另启实现者。上述表格仍为06:48Z历史快照，不代表ordinal9已修复。新候选和测试尚待正式交接，不推进待评审或关闭。
 
-既有heartbeat「跟踪平台 Issue 交接评审」已更新为每15分钟增量回读，ACTIVE；只读核对、候选去重、代理及离线补扫约束见[AGENTS.md](../AGENTS.md)（原文所指 `three-role-workflow.md` 已于 2026-12-10 删除）。仓库级Webhook列表为空，GitHub事件自动唤醒Codex的桥尚未实现；不将调度配置当响应时延证明。
+既有heartbeat「跟踪平台 Issue 交接评审」已更新为每15分钟增量回读，ACTIVE；只读核对、候选去重、代理及离线补扫约束见[AGENTS.md](../../AGENTS.md)（原文所指 `three-role-workflow.md` 已于 2026-12-10 删除）。仓库级Webhook列表为空，GitHub事件自动唤醒Codex的桥尚未实现；不将调度配置当响应时延证明。
 
 ## 2026-11-29 07:33Z 对接与补位
 

@@ -121,7 +121,7 @@ Keitaro 的规律正是"稳定段在前、易变段在后、带访问次数"。
 | `visitor_code` | `<vkey>.<visitN>` | 稳定 → 易变 | `vkey` = HMAC(站点密钥, 第一方 visitor cookie；没有 cookie 时用 ip+ua+tls_lite) 取 40 位，转 36 进制（8 位）。`visitN` = 该访客在本 campaign 的第几次访问，由现有唯一性 DO 在同一次调用里返回，不增加网络往返 |
 | `sid`（可读点击 ID） | `<vkey>.<visitN>.<clickPart>` | 稳定 → 易变 | `clickPart` = UUIDv7 的 48 位毫秒时间戳 + 16 位随机数，转 36 进制（约 13 位）。用于报表、筛选、人工排查，提供宏 `{sid}` |
 | `fp`（环境指纹） | `FP2.<H>.<S>.<N>` | 硬件 → 软件 → 网络 | 三段各自独立哈希（6 位 base32），缺失段写 `_`。直接 302 路径没有 H 段。S 段含 `tls_lite`，N 段含 ASN、/24、代理标记。沿用 traffic-intelligence-plan §6 的禁令：指纹不是人的身份，不能自动合并访客 |
-| 出站 subid | **26 位 Crockford Base32 点击引用** | — | 2026-11-25 起取代 §11 D1 的 sid 出站方案；解码回 clickId 后按 7 天 `click-attr:v1` 归因记录还原，见 [短 outbound subid 设计](superpowers/specs/2026-11-25-short-outbound-subid-design.md) |
+| 出站 subid | **26 位 Crockford Base32 点击引用** | — | 2026-11-25 起取代 §11 D1 的 sid 出站方案；解码回 clickId 后按 7 天 `click-attr:v1` 归因记录还原，见 [短 outbound subid 设计](README.md#已移除条目) |
 
 热路径成本：HMAC 和 UUIDv7 生成都小于 0.1ms；访问次数随现有 DO 调用一起返回。
 

@@ -1,13 +1,14 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **122 篇** `.md`。
-**最后核对**：2026-12-10 · **基线**：`3695ebd7` · 计数口径：排除本文件自身。
+本索引列出 `docs/` 下**全部有效文档**：共 **123 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组）。
+**最后核对**：2026-12-10 · **基线**：`00f236cd` · 计数口径：排除本文件自身。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
 > 1. 新增文档必须在本索引对应分组登记；
 > 2. 删除 / 重命名文档必须同步清链（本文件、其他文档、AGENTS.md、Issue 正文）；
 > 3. 引用具体文件前先确认路径存在；
 > 4. 验收类文档必须带基线 commit、核对日期、观测口径、样本量。
+> 5. 站内链接失效时改指本文件「已移除条目」并保留原文表述，不新增死链（2026-12-10 按此修复 17 处历史死链）。
 
 ## 建议入口
 
@@ -26,13 +27,14 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 72 | 顶层：设计、契约、计划、审计记录 |
-| `docs/briefs/` | 5 | 任务简报 |
-| `docs/evidence/` | 6 | 运行期证据快照 |
+| `docs/*.md` | 65 | 顶层：设计、契约、计划、审计记录 |
+| `docs/briefs/` | 3 | 任务简报 |
+| `docs/evidence/` | 4 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
-| `docs/plans/` | 2 | 实施计划 |
+| `docs/plans/` | 1 | 实施计划 |
 | `docs/reviews/` | 16 | 评审报告（按日期） |
+| `docs/archive/` | 13 | 历史归档（12 篇快照 + 1 归档索引，不参与活文档维护） |
 
 ---
 
@@ -88,29 +90,24 @@
 - [parity/cards/m6.3-objects.md](parity/cards/m6.3-objects.md)
 - [parity/cards/m6.4-settings-users.md](parity/cards/m6.4-settings-users.md)
 
-## 证据快照（7 篇）
+## 证据快照（5 篇）
 
 > 运行期/采集期原始证据。数字若缺「基线 commit + 核对日期 + 观测口径 + 样本量」，不可直接引用（见 AGENTS.md §9）。
 
-- [evidence/2026-11-25-geo-ip-dbs.md](evidence/2026-11-25-geo-ip-dbs.md)
 - [evidence/2026-12-06-cf-baseline-v2.md](evidence/2026-12-06-cf-baseline-v2.md)
 - [evidence/2026-12-07-capacity-propagation.md](evidence/2026-12-07-capacity-propagation.md)
 - [evidence/2026-12-cf-baseline.md](evidence/2026-12-cf-baseline.md)
 - [evidence/2026-12-m1-release.md](evidence/2026-12-m1-release.md)
-- [evidence/2026-12-security-release-685-686.md](evidence/2026-12-security-release-685-686.md)
 - [parity-evidence/g1-2026-11-30/g1-evidence.md](parity-evidence/g1-2026-11-30/g1-evidence.md)
 
-## 简报与计划（7 篇）
+## 简报与计划（4 篇）
 
 - [briefs/2026-12-08-deeper-hardening-brief.md](briefs/2026-12-08-deeper-hardening-brief.md)
-- [briefs/2026-12-08-issue-stewardship-and-ttl-audit.md](briefs/2026-12-08-issue-stewardship-and-ttl-audit.md)
 - [briefs/2026-12-09-smart-placement-enable-kit.md](briefs/2026-12-09-smart-placement-enable-kit.md)
-- [briefs/2026-12-09-steering-brief-v2.md](briefs/2026-12-09-steering-brief-v2.md)
 - [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
-- [plans/2026-11-24-campaigns-mantine-migration.md](plans/2026-11-24-campaigns-mantine-migration.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，72 篇，按字母序）
+## 顶层文档（`docs/*.md`，65 篇，按字母序）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -121,8 +118,6 @@
 - [audit-db-cache-ops-2026-12-04.md](audit-db-cache-ops-2026-12-04.md)
 - [audit-remediation-results-2026-11-11.md](audit-remediation-results-2026-11-11.md)
 - [authority-triage-2026-12-03.md](authority-triage-2026-12-03.md)
-- [b2b-shared-flow-handoff-2026-11-27.md](b2b-shared-flow-handoff-2026-11-27.md)
-- [benchmark-brief.md](benchmark-brief.md)
 - [bot-ua-catalog-2026-11-28.md](bot-ua-catalog-2026-11-28.md)
 - [bot-ua-source-notices.md](bot-ua-source-notices.md)
 - [brief-deep-verification-2026-11-15.md](brief-deep-verification-2026-11-15.md)
@@ -146,7 +141,6 @@
 - [frontend-stack-adr-2026-11-24.md](frontend-stack-adr-2026-11-24.md)
 - [goal-compliance-review-2026-11-22.md](goal-compliance-review-2026-11-22.md)
 - [handoff-2026-12-08.md](handoff-2026-12-08.md)
-- [host-policy-rollout-incident-2026-11-16.md](host-policy-rollout-incident-2026-11-16.md)
 - [i18n-implementation-plan.md](i18n-implementation-plan.md)
 - [i18n-migration-tracking.md](i18n-migration-tracking.md)
 - [inbound-parameters.md](inbound-parameters.md)
@@ -161,15 +155,12 @@
 - [m2-plan.md](m2-plan.md)
 - [m3-plan.md](m3-plan.md)
 - [m5-rollup-plan.md](m5-rollup-plan.md)
-- [m6-ui-parity-brief.md](m6-ui-parity-brief.md)
 - [mobile-checklist.md](mobile-checklist.md)
 - [module-delivery-plan.md](module-delivery-plan.md)
-- [money-data-gaps-decision-2026-11-26.md](money-data-gaps-decision-2026-11-26.md)
 - [ops-blockers-top10-2026-11-23.md](ops-blockers-top10-2026-11-23.md)
 - [parity-sweep-coverage-2026-11-24.md](parity-sweep-coverage-2026-11-24.md)
 - [pending-changes-triage-2026-11-30.md](pending-changes-triage-2026-11-30.md)
 - [perf-ssr-plan.md](perf-ssr-plan.md)
-- [phase0-delivery-report-20261123.md](phase0-delivery-report-20261123.md)
 - [priority-753-719-2026-12-04.md](priority-753-719-2026-12-04.md)
 - [progression-metrics.md](progression-metrics.md)
 - [renovation-review-2026-12-04.md](renovation-review-2026-12-04.md)
@@ -178,16 +169,33 @@
 - [schema-alignment-plan.md](schema-alignment-plan.md)
 - [sdd-plan-8modules-2026-12-03.md](sdd-plan-8modules-2026-12-03.md)
 - [sdd-session-ledger.md](sdd-session-ledger.md)
-- [six-dimension-t3-handoffs-2026-11-29.md](six-dimension-t3-handoffs-2026-11-29.md)
 - [theme-mode-evidence.md](theme-mode-evidence.md)
 - [traffic-intelligence-plan.md](traffic-intelligence-plan.md)
 - [traffic-replay-kernel-r0-plan.md](traffic-replay-kernel-r0-plan.md)
 - [uniqueness-three-layer-design-2026-11-15.md](uniqueness-three-layer-design-2026-11-15.md)
 - [verification-probes.md](verification-probes.md)
 
-## 已移除条目（文件已不存在，保留追溯）
+## 历史归档（`docs/archive/`，12 篇）
 
-以下条目曾在本索引中出现，但对应文件已被删除或改名。保留记录是为了让历史引用可追溯；**不要重新添加为有效链接**。
+> 归档是**移动**，不是删除：原文、字节与追溯链接全部保留，但**不再维护、不再作为当前事实来源**。
+> 判定唯一判据 = **全仓入链数 0** + 已被 Issue / 活契约取代；证据命令、旧→新映射与未归档原因见 [archive/README.md](archive/README.md)。
+
+- [archive/m6-ui-parity-brief.md](archive/m6-ui-parity-brief.md) — M6 需求 Brief（2026-11-04），由 M6 验收卡与 acceptance-contract 取代
+- [archive/b2b-shared-flow-handoff-2026-11-27.md](archive/b2b-shared-flow-handoff-2026-11-27.md) — 一次性候选交接，模块交付契约已接管
+- [archive/phase0-delivery-report-20261123.md](archive/phase0-delivery-report-20261123.md) — Phase 0 交付报告（含自我更正），后续证据已取代
+- [archive/six-dimension-t3-handoffs-2026-11-29.md](archive/six-dimension-t3-handoffs-2026-11-29.md) — T3 六维会话登记，交接制度已废弃
+- [archive/host-policy-rollout-incident-2026-11-16.md](archive/host-policy-rollout-incident-2026-11-16.md) — 2026-11-16 上线事故复盘
+- [archive/money-data-gaps-decision-2026-11-26.md](archive/money-data-gaps-decision-2026-11-26.md) — 资金/数据缺口裁决，已转入 Issue 跟踪
+- [archive/benchmark-brief.md](archive/benchmark-brief.md) — 2026-11-19 早期需求 Brief v2.0
+- [archive/plans/2026-11-24-campaigns-mantine-migration.md](archive/plans/2026-11-24-campaigns-mantine-migration.md) — Mantine 迁移执行计划，迁移已落地
+- [archive/briefs/2026-12-08-issue-stewardship-and-ttl-audit.md](archive/briefs/2026-12-08-issue-stewardship-and-ttl-audit.md) — Issue 治理与 TTL 审计清单
+- [archive/briefs/2026-12-09-steering-brief-v2.md](archive/briefs/2026-12-09-steering-brief-v2.md) — 2026-12-09 批次需求改写 Brief
+- [archive/evidence/2026-11-25-geo-ip-dbs.md](archive/evidence/2026-11-25-geo-ip-dbs.md) — Geo/IP DB 验收证据快照
+- [archive/evidence/2026-12-security-release-685-686.md](archive/evidence/2026-12-security-release-685-686.md) — #685/#686 安全加固发布证据快照
+
+## 已移除条目
+
+以下条目曾在本索引中出现，但对应文件已被删除或改名（**文件已不存在，保留追溯**）。保留记录是为了让历史引用可追溯；**不要重新添加为有效链接**。
 
 - ~~90-PLAN.md~~ — 文件不存在
 - ~~agile-delivery-plan-2026-11-27.md~~ — 文件不存在

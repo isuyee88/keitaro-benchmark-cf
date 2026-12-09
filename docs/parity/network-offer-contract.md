@@ -1,6 +1,6 @@
 # Network 回调与 Offer 参数契约
 
-本契约对应 #301 的实现，描述代码行为，不代表 Preview 或生产验收通过。验证记录见 [图库实施清单](../evidence-gallery-implementation-2026-11-13.md)。
+本契约对应 #301 的实现，描述代码行为，不代表 Preview 或生产验收通过。验证记录见 [图库实施清单](../README.md#已移除条目)。
 
 ## 方向与消费者
 
@@ -17,7 +17,7 @@
 
 参数保存为 `{name, value}` 行。普通宏从点击执行器提供的规范化参数与实际 Campaign、Flow、Landing、Offer 标识读取；未知宏保留字面值，不猜测替代值。完整可用参数以 [入站参数定义](../../shared/inbound-parameters.ts) 和两个 [点击](../../src/routes/click.ts) / [独立池](../../src/lib/independent-runtime.ts) 调用方为准。
 
-- `{subid}`、`{click_id}`：`CLICK_ID_FORMAT=unified` 时展开为本次统一 Click ID（点分两段 ≤32，见 [统一 ID 设计](../superpowers/specs/2026-12-01-unified-click-id-design.md)），与内部 clickId 同一串；否则展开为 26 位 Crockford Base32 点击引用（可解码回本次点击 UUID）。`{subid:_}`、`{click_id:_}` 两种形态均为同值（统一 ID 无分隔点改写）。ct3 签名令牌仍用于 CTA 能力令牌与内部 API token，不再作为出站 subid。
+- `{subid}`、`{click_id}`：`CLICK_ID_FORMAT=unified` 时展开为本次统一 Click ID（点分两段 ≤32，见 [统一 ID 设计](../README.md#已移除条目)），与内部 clickId 同一串；否则展开为 26 位 Crockford Base32 点击引用（可解码回本次点击 UUID）。`{subid:_}`、`{click_id:_}` 两种形态均为同值（统一 ID 无分隔点改写）。ct3 签名令牌仍用于 CTA 能力令牌与内部 API token，不再作为出站 subid。
 - 出站 subid 不携带 campaign/offer/flow/landing/source 字段；回传按归因键阶梯（统一 ID 原串 → 短引用解码 → UUID → ct3）读取 `click-attr:v1` 归因记录（7 天 TTL）。旧 ct3 回传在同一过渡期继续执行 HMAC、当前/前一密钥、7 天 TTL 与未来时间检查。
 - Offer 原 URL 的签名宏字段、Campaign 参数中承载点击引用的字段受保护；普通同名字段由 Network 覆盖 Campaign。Network 重复参数名取最后一条有效值。
 - Network 不能写 `subid`、`token`、`__proto__`、`constructor`、`prototype`。`click_id` 仅接受上述短点击引用宏模板，不能映射任意外部标识。
