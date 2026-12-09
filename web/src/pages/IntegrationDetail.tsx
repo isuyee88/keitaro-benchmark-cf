@@ -39,6 +39,7 @@ export default function IntegrationDetail() {
           emptyText="No accounts connected."
           resizableColumns
           storeColumnsKey="integration-detail.columns.v1"
+          columnToggleKey="integration-detail.columns-visible.v1"
           columns={[
             { accessor: "name", title: "Name" },
             { accessor: "status", title: "Status" },

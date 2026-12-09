@@ -162,6 +162,7 @@ export default function Archive() {
           emptyText=""
           resizableColumns
           storeColumnsKey="archive.columns.v1"
+          columnToggleKey="archive.columns-visible.v1"
           columns={
             [
               {
