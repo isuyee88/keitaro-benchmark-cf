@@ -123,6 +123,8 @@ function ClickLogView({
   });
 
   const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  // #1148：查询/日志错误时 rows 为空，抑制误判的空态文本，让错误横幅成为唯一信号。
+  const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
     JSON.stringify([since, until, filters, pageSize, page, cursor, sort, log.revision]),
@@ -344,7 +346,7 @@ function ClickLogView({
             label: (row) => "View click details " + row.clickId,
           }}
           loading={query.isFetching}
-          emptyText={query.isLoading || query.isFetching ? "Loading…" : "No clicks"}
+          emptyText={query.isLoading || query.isFetching ? "Loading…" : hasError ? "" : "No clicks"}
         />
       </div>
 

@@ -6,14 +6,13 @@ import QueryErrorNotice from "../../components/QueryErrorNotice";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { DataTable, type DataTableColumn } from "mantine-datatable";
-import "mantine-datatable/styles.layer.css";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
 
 import MantinePager from "../../components/MantinePager";
 
 import { Icon } from "../../components/icons";
+import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 import { deleteExport, fetchExportContent, formatBytes, listExportsPage, type ExportRecord } from "../../lib/exports";
 
 function when(iso: string): string {
@@ -90,16 +89,20 @@ export default function ExportedReports() {
   });
 
   const rows = q.data?.rows ?? [];
-  const columns: DataTableColumn<ExportRecord>[] = [
+  // #1148：收敛到共享 TcDataTable。所有列显式 sortable:false —— 本表是服务端分页，
+  // 客户端排序当前页会造成误导，顺序保持服务端原样。
+  const columns: TcDataTableColumn<ExportRecord>[] = [
     {
       accessor: "file_name",
       title: t("report.exported.colFileName"),
+      sortable: false,
       render: (row) => <span className="font-medium break-all">{row.file_name}</span>,
     },
     {
       accessor: "format",
       title: t("report.exported.colFormat"),
       width: 110,
+      sortable: false,
       render: (row) => (
         <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs uppercase text-[var(--tc-muted)]">
           {row.format}
@@ -110,18 +113,21 @@ export default function ExportedReports() {
       accessor: "size_bytes",
       title: t("report.exported.colSize"),
       width: 110,
+      sortable: false,
       render: (row) => formatBytes(row.size_bytes),
     },
     {
       accessor: "created_at",
       title: t("report.exported.colCreatedAt"),
       width: 220,
+      sortable: false,
       render: (row) => when(row.created_at),
     },
     {
       accessor: "actions",
       title: t("report.exported.colActions"),
       width: 190,
+      sortable: false,
       textAlign: "right",
       render: (row) => (
         <>
@@ -208,14 +214,12 @@ export default function ExportedReports() {
         </div>
       ) : (
         <div data-testid="exports-table" data-mantine-table="exports">
-          <DataTable<ExportRecord>
-            className="tc-log-table"
-            idAccessor="id"
-            records={rows}
+          <TcDataTable<ExportRecord>
+            rows={rows}
             columns={columns}
-            highlightOnHover
-            withTableBorder={false}
-            customRowAttributes={(row) => ({ "data-testid": `exports-row-${row.id}` })}
+            getKey={(row) => row.id}
+            emptyText={t("report.exported.empty")}
+            getRowAttributes={(row) => ({ "data-testid": `exports-row-${row.id}` })}
           />
         </div>
       )}
