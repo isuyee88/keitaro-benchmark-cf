@@ -1,4 +1,4 @@
-import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { Table } from "@mantine/core";
 
@@ -19,6 +19,36 @@ export interface GridColumn<T> {
   align?: "left" | "right";
   width?: number;
   render: (row: T) => ReactNode;
+  /**
+   * #1148 排序：可选行值提取器。提供后该列表头渲染排序按钮（升/降/无 循环），
+   * 客户端对当前页按行值排序（数值数值比较、字符串 localeCompare、空值沉底）。
+   * 不提供则列不可排序。排序不改变 columnheader 的可访问名（th 由 aria-label 显式决定）。
+   */
+  sortValue?: (row: T) => string | number | null | undefined;
+}
+
+export type ReportSortDir = "asc" | "desc";
+export interface ReportSort {
+  key: string;
+  dir: ReportSortDir;
+}
+
+/** 排序比较器：数值数值比较、字符串 localeCompare、null/undefined 一律沉底。 */
+export function cellValueCompare(a: string | number | null | undefined, b: string | number | null | undefined): number {
+  if (a === b) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b));
+}
+
+/** 按列行值排序当前页（无 sort 或该列无 sortValue 时原序返回）。 */
+export function sortedRowsBy<T>(rows: T[], sort: ReportSort | null, columns: GridColumn<T>[]): T[] {
+  if (!sort) return rows;
+  const column = columns.find((c) => c.key === sort.key);
+  if (!column?.sortValue) return rows;
+  const factor = sort.dir === "asc" ? 1 : -1;
+  return [...rows].sort((x, y) => cellValueCompare(column.sortValue!(x), column.sortValue!(y)) * factor);
 }
 
 /** #46：Σ 聚合尾行——cells 与列同序，随结果集联动。 */
@@ -80,6 +110,17 @@ export default function ReportGrid<T>({
   const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
   const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? DEFAULT_COL_WIDTH;
 
+  // #1148 排序：客户端对当前页排序，不影响 colgroup/宽度/尾行。
+  const [sort, setSort] = useState<ReportSort | null>(null);
+  const sortedRows = useMemo(() => sortedRowsBy(rows, sort, columns), [rows, sort, columns]);
+  const cycleSort = (key: string) =>
+    setSort((prev) => {
+      if (prev?.key !== key) return { key, dir: "asc" };
+      if (prev.dir === "asc") return { key, dir: "desc" };
+      return null;
+    });
+  const sortDirOf = (key: string): ReportSortDir | null => (sort?.key === key ? sort.dir : null);
+
   const applyWidths = (next: Record<string, number>) => {
     setWidths(next);
     onWidthsChange?.(next);
@@ -140,6 +181,29 @@ export default function ReportGrid<T>({
                   >
                     {c.label}
                   </span>
+                  {c.sortValue && (
+                    <button
+                      type="button"
+                      className="text-xs opacity-70 hover:opacity-100"
+                      aria-label={
+                        sortDirOf(c.key) === "asc"
+                          ? `按 ${c.label} 升序排序`
+                          : sortDirOf(c.key) === "desc"
+                            ? `按 ${c.label} 降序排序`
+                            : `按 ${c.label} 排序`
+                      }
+                      data-sort-state={sortDirOf(c.key) ?? "none"}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        cycleSort(c.key);
+                      }}
+                    >
+                      <span aria-hidden>
+                        {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
+                      </span>
+                    </button>
+                  )}
                   {handle && (
                     <button
                       type="button"
@@ -194,7 +258,7 @@ export default function ReportGrid<T>({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {sortedRows.map((row) => (
             <tr key={getKey(row)}>
               {shownColumns.map((c) => (
                 <td key={c.key} className={c.align === "right" ? "text-right tabular-nums" : ""}>
