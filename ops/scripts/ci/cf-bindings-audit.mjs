@@ -4,7 +4,7 @@
 //   - D1 数据库（prod/preview ID 隔离、migrations_dir、单调迁移序列）
 //   - KV 命名空间（3 命名空间齐全、prod/preview ID 零冲突）
 //   - Analytics Engine & 统计分析（CLICK_AE / PROGRESSION_AE / ANALYTICS_SQL 齐全且 dataset 隔离）
-//   - Workers 缓存与关键开关（CLICK_CACHE_ENGINE / CLICK_CONFIG_CACHE_TTL / CLICK_ID_FORMAT / observability 齐备）
+//   - Workers 缓存与关键开关（CLICK_CONFIG_CACHE_TTL / CLICK_ID_FORMAT / observability 齐备）
 //   - 可选 --remote：通过 Cloudflare REST API（纯 fetch，无额外 CLI 依赖）只读核验 D1/KV/AE 与 /api/health
 //
 // 用法：
@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 const REQUIRED_KV_BINDINGS = ["DOMAIN_CONFIG_CACHE", "LANDING_PAGE_CACHE", "IP_DB_CACHE"];
 const REQUIRED_AE_BINDINGS = ["CLICK_AE", "PROGRESSION_AE"];
 const REQUIRED_DO_CLASSES = ["UniqueShard", "ClickContextShard", "GlobalUniqueShard"];
-const REQUIRED_CACHE_VARS = ["CLICK_CACHE_ENGINE", "CLICK_CONFIG_CACHE_TTL", "CLICK_ID_FORMAT", "OUTBOUND_SUBID_MODE"];
+const REQUIRED_CACHE_VARS = ["CLICK_CONFIG_CACHE_TTL", "CLICK_ID_FORMAT", "OUTBOUND_SUBID_MODE"];
 
 export function stripJsonc(raw) {
   let out = "";
@@ -156,7 +156,6 @@ export function auditWranglerConfig(config, migrationFiles = []) {
     issues.push("Observability: 未启用或未开启 redact_query_string");
   }
   summary.cacheAndObs = {
-    engine: prodVars.CLICK_CACHE_ENGINE ?? null,
     ttlSeconds: prodVars.CLICK_CONFIG_CACHE_TTL ?? null,
     observability: Boolean(config.observability?.enabled),
   };
@@ -266,7 +265,7 @@ function renderMarkdown(audit, remoteResults) {
   const lines = ["## Cloudflare Modules Audit", ""];
   lines.push(`- **Offline Config & Bindings Audit**: ${audit.ok ? "PASS" : "FAIL"}`);
   lines.push(
-    `- **D1 Migrations**: ${audit.summary.d1.migrationsCount} files | **Cache Engine**: \`${audit.summary.cacheAndObs.engine}\` (TTL=${audit.summary.cacheAndObs.ttlSeconds}s)`,
+    `- **D1 Migrations**: ${audit.summary.d1.migrationsCount} files | **Cache TTL**: ${audit.summary.cacheAndObs.ttlSeconds}s`,
   );
   if (audit.issues.length > 0) {
     lines.push("", "### Issues Found");

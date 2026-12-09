@@ -15,7 +15,6 @@ test("auditWranglerConfig catches prod/preview KV collision and TTL mismatch", (
   const bad = {
     observability: { enabled: true, redact_query_string: true },
     vars: {
-      CLICK_CACHE_ENGINE: "memo-api",
       CLICK_CONFIG_CACHE_TTL: "3600",
       CLICK_ID_FORMAT: "unified",
       OUTBOUND_SUBID_MODE: "short",
@@ -26,7 +25,7 @@ test("auditWranglerConfig catches prod/preview KV collision and TTL mismatch", (
     analytics: { binding: "ANALYTICS_SQL" },
     durable_objects: { bindings: [{ class_name: "UniqueShard" }] },
     previews: {
-      vars: { CLICK_CACHE_ENGINE: "memo-api", CLICK_CONFIG_CACHE_TTL: "300" },
+      vars: { CLICK_CONFIG_CACHE_TTL: "300" },
       d1_databases: [{ database_id: "prev-d1" }],
       kv_namespaces: [{ binding: "DOMAIN_CONFIG_CACHE", id: "same-kv" }],
       analytics_engine_datasets: [{ binding: "CLICK_AE", dataset: "ae1" }],

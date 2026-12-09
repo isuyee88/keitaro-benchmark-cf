@@ -43,9 +43,6 @@
     "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
     // 回滚开关：ct3 回退旧 526 字符 token；默认 short（26 位点击引用）。
     "OUTBOUND_SUBID_MODE": "short",
-    // 缓存引擎开关（A/B 双方案承载）：memo-api=现有 Cache API 分层（默认，方案 A）；
-    // workers-caching=切 Workers Caching 命名 entrypoint 自环（方案 B）。部署可渐进切换、回滚。
-    "CLICK_CACHE_ENGINE": "memo-api",
     // #UnifiedClickId：点击身份格式。uuid=现状（crypto.randomUUID）；unified=点分两段统一 ID（≤32），
     // 上线时把此处改为 "unified" 即全量切换；回传解析四种格式（统一 ID/26 位短引用/UUID/ct3）始终在线。
     "CLICK_ID_FORMAT": "unified",
@@ -218,8 +215,6 @@
       "TRACKER_ORIGIN": "https://p.isuyee.com",
       "LANDING_DELIVERY_PUBLISHER": "1",
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
-      // 缓存引擎 A/B 开关：Preview 默认走 memo-api（A），可单独设 workers-caching 验证 B。
-      "CLICK_CACHE_ENGINE": "memo-api",
       "OUTBOUND_SUBID_MODE": "short",
       "CLICK_ID_FORMAT": "unified",
       "CLICK_CONFIG_CACHE_TTL": "3600",
