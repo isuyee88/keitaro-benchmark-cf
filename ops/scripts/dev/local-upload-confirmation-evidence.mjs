@@ -138,7 +138,6 @@ export const TRACKER_CONFIRMATION_PATHS = Object.freeze(
     ".codex/agents/release-gate-auditor.toml",
     ".codex/.agents/skills/track-delivery/SKILL.md",
     ".github/pull_request_template.md",
-    "docs/github-workflow.md",
     "docs/local-remote-development.md",
     "docs/module-delivery-plan.md",
     ...["archive", "release", "release-adapter.test", "confirm", "confirm.test", "readonly"].map(

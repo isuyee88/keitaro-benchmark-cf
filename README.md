@@ -1,29 +1,147 @@
 # keitaro-benchmark-cf
 
-对表 Keitaro，部署在 Cloudflare 的流量跟踪系统（benchmark 对标版）。
+用 **Cloudflare Workers 单栈**实现的联盟营销流量跟踪平台（tracker），以 [Keitaro](https://keitaro.io) 作为功能 / 交互 / 语义对标基线。
 
-> 目标：不以"更大"而以"更深"切入——复刻 Keitaro 的页面布局/功能/交互，并在 Cloudflare 原子原语（AE/D1/DO/KV/Workers Static Assets）上落地最快响应、最低成本、稳定安全的单栈实现。
+> 目标不是"做得更大"，而是"做得更深"：先用 Cloudflare 原生能力（Analytics Engine / D1 / Durable Objects / KV / Workers / Cron）复刻并超过 Keitaro 的跟踪链路，再做 Keitaro 做不到的事——`request.cf` 全字段判 Bot、账户级域名与三级域名编排、边缘原生 302 延迟。
+
+---
+
+## 这是什么 / 不是什么
+
+先把边界说清楚，避免误当生产 SaaS 接入：
+
+| | 说明 |
+|---|---|
+| **是** | 单租户跟踪平台的可运行实现：`/c/:token` 点击路由、Flow 分流、落地页与 CTA 交付、S2S 回传归因、报表与日志、D1 迁移链（80 条）、DO 唯一性与容量、Cron 汇总与对账 |
+| **是** | 一个**对标与审计基线仓**：产出具名结构、可复核证据、可对标的差异表；每次评审都在 `docs/reviews/` 留下带 `文件:行号` 锚点的报告 |
+| **不是** | 多租户 / 代理商 SaaS。当前是**单租户**（无 `tenant_id`），无对外 REST API + API Token，见 [评审总报告 #1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185) |
+| **不是** | 已完成生产验收的系统。性能、CWV、SLO、合规均有明确未达标或未取证项，**不得对外承诺** |
+| **不是** | 从 Keitaro 代码派生。Keitaro 闭源（`github.com/keitaro/keitaro` 404），本项目语义来自其公开文档与 demo 行为观测 |
+
+---
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 运行时 | Cloudflare Workers（`compatibility_date` 2026-11-01，`nodejs_compat`，CPU 上限 30000ms） |
+| 服务端框架 | Hono 4 |
+| 数据 | D1（配置与转化事实源）· Analytics Engine（点击统计投影）· Durable Objects（唯一性 / 容量 / 点击上下文）· KV（配置与页面缓存）· Cron（`*/5`） |
+| 前端 | React 19 · Mantine 9 · Vite 7 · Tailwind 4 · TanStack Query 5 · react-router 8 · i18next |
+| 语言 / 校验 | TypeScript · Zod 4 |
+| 测试 | Vitest（单元 / 契约 / workerd）· Playwright（E2E） |
+| 工具链 | Node 24 · wrangler 4 · ESLint 10 · Prettier 3 |
+
+规模（2026-12-10 实测）：`src/` 594 个 `.ts`、`web/src/` 345 个 `.ts(x)`、`migrations/` 80 个 SQL、`docs/` 125 篇 Markdown。
+
+---
+
+## 架构
+
+```
+请求（流量源 / 联盟回传）
+        │
+        ├─ /c/:token ──► 点击决策链
+        │                  ├─ L1 快照(Cache API) → memo → KV → D1 分级读取
+        │                  ├─ Flow 三值过滤 / 权重 / 粘性 / 容量（DO 原子预留）
+        │                  ├─ Landing → CTA（cta1/cta2 签名能力）→ Offer 302
+        │                  └─ 写 AE（waitUntil 异步投影）
+        │
+        ├─ /api/postback ──► 转化入库（D1 原子：转化 + 归因 + outbox）
+        │                     └─ S2S 出站 / CAPI 派发（租约 + 退避 + 幂等）
+        │
+        ├─ /api/report ────► AE（90 天）+ click_stats_hourly（D1 永久层）
+        │
+        └─ Cron(*) ────────► rollup / 对账 / 告警 / 连接器同步 / 预览预热
+```
+
+关键设计取舍见 [`docs/cloudflare-architecture-research.md`](docs/cloudflare-architecture-research.md)、[`docs/click-context-contract.md`](docs/click-context-contract.md)、[`docs/module-delivery-plan.md`](docs/module-delivery-plan.md)。
+
+---
 
 ## 目录
 
-- `docs/cloudflare-architecture-research.md` —— Cloudflare 架构研究报告（AE 点击热路径 / D1 转化物化 / 双查询面 / DO 去重 / 单 Worker 托管）
-- `docs/keitaro-recon-settings.md` —— Keitaro Demo 后台逐页走查记录（页面/TAB/弹窗布局与功能）
-- `docs/industry-benchmark.md` —— 行业核心指标对标（流量跟踪平台现状 / Web Vitals / CF 全球网络延迟 / 平台预期）
-- `ops/scripts/dev/setup-mcp.mjs` —— 烘焙 CF MCP 字面 token（规避 GUI env 展开失效 → 401）
-- `keitaro-shots/` —— recon 截图（gitignored）
+| 路径 | 用途 |
+|---|---|
+| `src/routes/` | Worker 路由（点击、回传、报表、管理端 API） |
+| `src/lib/` | 业务逻辑与契约实现 |
+| `src/infra/` | 基础设施单一入口：`db/`（D1 访问）、`cache/`（KV / 边缘缓存） |
+| `src/durable/` | Durable Objects：`UniqueShard` / `GlobalUniqueShard` / `ClickContextShard` |
+| `src/modules/` | 连接器（流量源 / 联盟网络）与 Landing 站点 |
+| `web/` | 管理端 SPA |
+| `migrations/` | D1 迁移链（expand-only 守卫） |
+| `shared/` | 前后端共享契约（过滤器、字段、导出格式） |
+| `docs/` | 设计、契约、运行手册、审计记录 · 索引见 [`docs/README.md`](docs/README.md) |
+| `docs/reviews/` | 评审报告（每份含证据锚点） |
+| `ops/` | 发布入口 `run.mjs`、脚本、运行手册 |
+| `e2e/` | Playwright 用例 |
 
-## 当前状态（2026-11-04）
+---
 
-- **M1–M5 已交付**：骨架、点击热路径、`p.isuyee.com` 生产部署、转化闭环、AE→D1 小时汇总。
-- **M6.0 参考冻结完成**（§2.3 六态/存量编辑态证据延至 M6.5）；**M6.1–M6.4 已交付（各线部分对齐）**：全局壳、报表线、对象线、设置/维护/用户/集成。
-- **M6.0b 业务闭环未交付**：29 个 open Issue（其中 6 个 P0）跟踪 F1–F7 残余；F3/F5 代码已落地、云端冒烟待部署（#11/#12），状态截至 main `9c8b76c`，见 Milestone `M6.0b 业务闭环`。
-- **M6.5 已立项（#13），验收产物未开始**：按 `docs/m6-ui-parity-brief.md` §11 的 PA-1~PA-11 清零并验收。
+## 快速开始
 
-工作项以 GitHub **Issues + Milestones** 为唯一事实源，Project 只做视图：
+前置：Node 24、`pnpm`/`npm`、Cloudflare 账号（仅本地开发可不需要）。
 
-- Milestones：`M6.0b 业务闭环`、`M6.5 清零与验收`、`Backlog`
-- Project：`keitaro-benchmark-cf Delivery` — https://github.com/users/isuyee88/projects/4
-- Issue 约定与模板：见 `docs/github-workflow.md`
-- 现状与对齐计划：`docs/platform-capability-parity-plan-2026-11-12.md`（取代旧 business/ui gap 底稿）；历史卡片：`docs/parity/cards/`
+```bash
+npm install
 
-> 本仓库与旧 `cftracking` 完全独立，不复用其代码/债务。
+# 本地完整栈：迁移链 + 合成 fixture + Vite + workerd，外发阻断，哈希隔离持久化目录
+npm run dev:local
+
+# 连接现有远端资源做联调（读写模拟生产数据，见 AGENTS.md 授权段）
+npm run dev:remote
+
+# 仅前端
+npm run dev
+```
+
+首次使用前建议跑一次环境自检：`npm run doctor:cloudflare`。
+
+---
+
+## 验证
+
+```bash
+npm run lint          # eslint + prettier --check
+npm run typecheck     # tsc ×2 + qa receiver tsc
+npm run test          # vitest + qa receiver
+npm run test:ops      # ops 脚本自测（发布门禁、迁移守卫、收据）
+npm run check:codex   # Codex 配置策略检查
+npm run test:e2e      # Playwright（需先起服务）
+```
+
+> **已知偏差**：`.github/workflows/ci.yml` 目前**没有** e2e job，`e2e/` 用例在任何环境都不会自动执行。此处不虚报，修复由 [#1195](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1195) / [#1196](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1196) 跟踪。
+
+---
+
+## 交付与发布
+
+- 交付入口：`node ops/scripts/dev/module-deliver.mjs autopilot`（本地校验 → push → 开 PR → 自动合并）
+- 发布唯一入口：`node ops/run.mjs deploy prod --yes`（**禁止裸 `wrangler deploy`、禁止直推 main**）
+- 迁移：expand-only，不可回滚；只允许本机作为发布主机
+
+完整约束见 [`AGENTS.md`](AGENTS.md) 与 [`ops/runbook/local-release.md`](ops/runbook/local-release.md)。
+
+---
+
+## 当前状态
+
+**工作项以 GitHub Issues + Milestones 为唯一事实源**，本 README 不复制实时数字（复制必然过期）。
+
+- 活跃里程碑：`M7 业务闭环与自动化`
+- 已关闭里程碑：`M6.0b 业务闭环`、`M6.5 清零与验收`、`CI/CD 自动化`、`Flow/对标能力补齐`、`Backlog`
+- 最近一次全平台评审（2026-12-10，基线 `3695ebd7`）：[**#1185 总报告**](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185) — 7 项 P0、38 项 P1、四波实施路线；12 个维度子 Issue 通过 GitHub Sub-issues 挂在总报告下
+- 原始报告：`docs/reviews/audit-2026-12-10/`
+
+> **README 维护约定**：本文件只写"稳定的、可验证的"事实。状态类数字一律指向 Issues；凡引用具体文件、命令、路径，改动该文件时须同步本文件（CI 不检查，靠评审）。
+
+---
+
+## 相关文档
+
+- [AGENTS.md](AGENTS.md) —— 操作契约（协作角色、验证、发布门禁、清理硬约束）
+- [docs/README.md](docs/README.md) —— 文档索引
+- [docs/industry-benchmark.md](docs/industry-benchmark.md) —— 行业指标对标
+- [docs/acceptance-contract.md](docs/acceptance-contract.md) —— 验收契约（客户端 302 P95 < 200ms / 缓存精确失效 / Flow 过滤 / 转化对账 / CWV）
+- [docs/parity/reference-baseline.md](docs/parity/reference-baseline.md) —— Keitaro demo 几何/交互基线
+- [docs/keitaro-semantic-diff-2026-11-15.md](docs/keitaro-semantic-diff-2026-11-15.md) —— 语义差异表（**部分条目已过时，复核前先看评审报告第六节**）

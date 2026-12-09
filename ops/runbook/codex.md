@@ -1,6 +1,6 @@
 # Codex CLI：配置、工具验收与故障恢复
 
-本手册约束本仓的 Codex 工具链；交付状态跟踪 [Issue #181](https://github.com/isuyee88/keitaro-benchmark-cf/issues/181)。生产、D1 与 GitHub 门禁分别以 [deploy.md](deploy.md)、[cicd.md](cicd.md)、[GitHub workflow](../../docs/github-workflow.md) 为准。
+本手册约束本仓的 Codex 工具链；交付状态跟踪 [Issue #181](https://github.com/isuyee88/keitaro-benchmark-cf/issues/181)。生产 / D1 / DO 发布门禁以 [local-release.md](local-release.md) 与 `ops/run.mjs` 为准；CI 门禁以 `.github/workflows/ci.yml` 与 `ops/scripts/dev/delivery-gates.mjs` 为准（原引用的 `deploy.md`、`cicd.md`、`docs/github-workflow.md` 均不存在，已于 2026-12-10 清理）。
 
 ## 控制面与 PDCA
 
@@ -134,4 +134,4 @@ node ops/scripts/dev/handoff-ledger.mjs status --ledger <abs.jsonl> [--handoff-i
 - close：active → verified/rejected/released 单向；重复 close 同状态幂等；换状态/换候选拒收。
 - 台账行损坏即整体失败（fail closed），不允许跳过。
 
-A→B→C 候选流转边界（与 [三角色协作](../../docs/three-role-workflow.md) 一致）：A/B/C 各自显式绑定 checkout；C 使用冻结候选 + 实际路径/源码指纹核对（`agent-handoff verify`），路径、候选或前置状态不符即拒收；`threadId/runId` 与子任务终态必须来自真实执行服务观察。线程 settle、context transfer（t3_thread_transfer）与代码交接、worktree handoff（t3_worktree_handoff 结束活跃会话）是三种不同操作，不能互相冒充：merge/settle 只结线程状态，代码交接以候选 capture/verify + 台账为准，worktree handoff 之后原会话不再活跃。恢复/超时先查询原 run 与子任务终态，再走台账去重；未实现自动重启恢复的能力时如实记录缺口，不声称故障恢复已通过。
+A→B→C 候选流转边界（与 [AGENTS.md](../../AGENTS.md) §4 / §5 一致；原三角色文档已于 2026-12-10 删除）：A/B/C 各自显式绑定 checkout；C 使用冻结候选 + 实际路径/源码指纹核对（`agent-handoff verify`），路径、候选或前置状态不符即拒收；`threadId/runId` 与子任务终态必须来自真实执行服务观察。线程 settle、context transfer（t3_thread_transfer）与代码交接、worktree handoff（t3_worktree_handoff 结束活跃会话）是三种不同操作，不能互相冒充：merge/settle 只结线程状态，代码交接以候选 capture/verify + 台账为准，worktree handoff 之后原会话不再活跃。恢复/超时先查询原 run 与子任务终态，再走台账去重；未实现自动重启恢复的能力时如实记录缺口，不声称故障恢复已通过。
