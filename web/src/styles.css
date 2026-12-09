@@ -469,6 +469,34 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* #1148：mantine-datatable 三支共用 token 桥接——TcDataTable / MantineEntityList / MantineLogTable
+   归一（此前实体/日志两家各自维护一份，TcDataTable 无桥接、退化为 mantine 默认色）。三类名均挂在
+   DataTable 根元素上（TcDataTable 在渲染 DataTable 时同样带 .tc-datatable），在 @layer 之外以非分层
+   author 样式覆盖 mantine-datatable（styles.layer.css）的默认变量；border-radius 对齐 Keitaro 表格外观。 */
+.tc-datatable,
+.tc-mantine-table,
+.tc-log-table {
+  --mantine-datatable-background-color: var(--tc-surface);
+  --mantine-datatable-color: var(--tc-text);
+  --mantine-datatable-border-color: var(--tc-border);
+  --mantine-datatable-row-border-color: var(--tc-divider);
+  --mantine-datatable-row-color: var(--tc-text);
+  --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
+  --mantine-datatable-pagination-active-background-color: var(--tc-accent);
+  --mantine-datatable-pagination-active-text-color: #ffffff;
+  border-radius: 4px;
+}
+
+.tc-datatable thead th,
+.tc-mantine-table thead th,
+.tc-log-table thead th {
+  position: relative;
+  background: var(--tc-surface-muted);
+  color: var(--tc-text-strong);
+  white-space: nowrap;
+}
+
 .tc-panel {
   border: 1px solid var(--tc-border);
   background: var(--tc-surface);

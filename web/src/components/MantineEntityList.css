@@ -1,25 +1,6 @@
-/* CampaignsMantine.css — Mantine DataTable 与现有 token 的桥接（竖切验证用）。 */
+/* CampaignsMantine.css — MantineEntityList 页面专属样式（datatable token 桥接已上移 styles.css #1148）。 */
 .tc-mantine-page {
   padding-bottom: 12px;
-}
-
-.tc-mantine-table {
-  --mantine-datatable-background-color: var(--tc-surface);
-  --mantine-datatable-color: var(--tc-text);
-  --mantine-datatable-border-color: var(--tc-border);
-  --mantine-datatable-row-border-color: var(--tc-divider);
-  --mantine-datatable-row-color: var(--tc-text);
-  --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
-  --mantine-datatable-pagination-active-background-color: var(--tc-accent, #1d94c4);
-  --mantine-datatable-pagination-active-text-color: #ffffff;
-  border-radius: 4px;
-}
-
-.tc-mantine-table thead th {
-  position: relative;
-  background: var(--tc-surface-muted);
-  color: var(--tc-text-strong);
-  white-space: nowrap;
 }
 
 /* 名称列：占满可用列宽，超出省略；hover 全文由 title 承载；三动作固定在名称右侧。 */
@@ -58,7 +39,7 @@
 }
 
 .tc-col-drag-over {
-  box-shadow: inset 2px 0 0 var(--tc-accent, #1d94c4);
+  box-shadow: inset 2px 0 0 var(--tc-accent);
 }
 
 .tc-col-drag .tc-col-drag-handle {
