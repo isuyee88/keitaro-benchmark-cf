@@ -178,7 +178,7 @@ describe("locked runtime attribution", () => {
       const payload = { ...makePayload(), sourceId: "source-original", attributionLocked: true };
       const env = envOver();
       const token = await ct3.sign(payload, SECRET);
-      const res = await postBody({ clickId: token, conversionId: "locked", [field]: "different" }, env);
+      const res = await postBody({ clickId: token, conversionId: "locked", status: "sale", [field]: "different" }, env);
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: "signed attribution cannot be overridden" });
       expect((env.DB as unknown as { __calls: unknown[] }).__calls).toEqual([]);
@@ -189,7 +189,10 @@ describe("locked runtime attribution", () => {
     const payload = { ...makePayload(), offerId: "fallback-offer", sourceId: "s1", attributionLocked: true };
     const env = envOver();
     const token = await ct3.sign(payload, SECRET);
-    const res = await postBody({ clickId: token, conversionId: "locked", offerId: "fallback-offer" }, env);
+    const res = await postBody(
+      { clickId: token, conversionId: "locked", status: "sale", offerId: "fallback-offer" },
+      env,
+    );
     expect(res.status).toBe(200);
     const calls = (env.DB as unknown as { __calls: string[][] }).__calls;
     expect(calls.find((call) => call[0].includes("INSERT INTO conversions"))).toContain("fallback-offer");
@@ -217,7 +220,10 @@ describe("#290 Offer payout 结算策略消费", () => {
         { payout: 2.5, currency: "EUR", payout_type: "CPA", payout_auto: 0 },
       ),
     });
-    const res = await postBody({ clickId: await tokenFor(), conversionId: "fixed-1", payout: 9, currency: "USD" }, env);
+    const res = await postBody(
+      { clickId: await tokenFor(), conversionId: "fixed-1", status: "sale", payout: 9, currency: "USD" },
+      env,
+    );
     expect(res.status).toBe(200);
     const call = insertCall(env);
     expect(call?.[11]).toBe("2.5"); // payout 用 offer 配置，不是回报的 9
@@ -232,7 +238,10 @@ describe("#290 Offer payout 结算策略消费", () => {
         { payout: 2.5, currency: "EUR", payout_type: "CPA", payout_auto: 1 },
       ),
     });
-    const res = await postBody({ clickId: await tokenFor(), conversionId: "auto-1", payout: 7, currency: "GBP" }, env);
+    const res = await postBody(
+      { clickId: await tokenFor(), conversionId: "auto-1", status: "sale", payout: 7, currency: "GBP" },
+      env,
+    );
     expect(res.status).toBe(200);
     const call = insertCall(env);
     expect(call?.[11]).toBe("7");
@@ -247,14 +256,20 @@ describe("#290 Offer payout 结算策略消费", () => {
         { payout: null, currency: null, payout_type: "CPA", payout_auto: 0 },
       ),
     });
-    const res = await postBody({ clickId: await tokenFor(), conversionId: "unset-1", payout: 0.9 }, env);
+    const res = await postBody(
+      { clickId: await tokenFor(), conversionId: "unset-1", status: "sale", payout: 0.9 },
+      env,
+    );
     expect(res.status).toBe(200);
     expect(insertCall(env)?.[11]).toBe("0.9");
   });
 
   it("offer 缺失/归档（策略行 null）→ 请求金额原样入账", async () => {
     const env = envOver();
-    const res = await postBody({ clickId: await tokenFor(), conversionId: "missing-1", payout: 1.25 }, env);
+    const res = await postBody(
+      { clickId: await tokenFor(), conversionId: "missing-1", status: "sale", payout: 1.25 },
+      env,
+    );
     expect(res.status).toBe(200);
     expect(insertCall(env)?.[11]).toBe("1.25");
   });
@@ -267,7 +282,7 @@ describe("#290 Offer payout 结算策略消费", () => {
         { payout: 3.5, currency: "USD", payout_type: "CPC", payout_auto: 0 },
       ),
     });
-    const res = await postBody({ clickId: await tokenFor(), conversionId: "cpc-1", payout: 9 }, env);
+    const res = await postBody({ clickId: await tokenFor(), conversionId: "cpc-1", status: "sale", payout: 9 }, env);
     expect(res.status).toBe(200);
     expect(insertCall(env)?.[11]).toBe("3.5");
   });
@@ -604,6 +619,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       aff_click: clickToken,
       txn: "conv-payout-alias",
       commission: "5.25",
+      status: "sale",
     });
 
     const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
@@ -654,7 +670,10 @@ describe("POST /api/postback 回传（M4 真写）", () => {
         return results;
       },
     };
-    const res = await postBody({ clickId: clickToken, conversionId: "conv-attr-fail" }, envOver({ DB: db }));
+    const res = await postBody(
+      { clickId: clickToken, conversionId: "conv-attr-fail", status: "sale" },
+      envOver({ DB: db }),
+    );
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ ok: false, status: 502, error: "conversion write unavailable" });
     expect(calls.some(([sql]) => sql.includes("conversion_attribution"))).toBe(true);
@@ -666,8 +685,8 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     // mock 第二次返回 changes:0（ON CONFLICT 命中既有行）
     const env = envOver({ DB: makeDb([{ meta: { changes: 0 } }]) });
     // 同一 conversionId 重复回传两个请求（各自走 mock 的 0-change）
-    const r1 = await postBody({ clickId: clickToken, conversionId: "dup-1" }, env);
-    const r2 = await postBody({ clickId: clickToken, conversionId: "dup-1" }, env);
+    const r1 = await postBody({ clickId: clickToken, conversionId: "dup-1", status: "sale" }, env);
+    const r2 = await postBody({ clickId: clickToken, conversionId: "dup-1", status: "sale" }, env);
     const b1 = (await r1.json()) as { meta: { inserted: boolean } };
     const b2 = (await r2.json()) as { meta: { inserted: boolean } };
     expect(b1.meta.inserted).toBe(false); // mock 恒 0-change → 等价重复命中不覆盖
@@ -678,7 +697,15 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
     const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
     const res = await postBody(
-      { clickId: clickToken, conversionId: "conv-f5", revenue: "9.5", cost: 2.5, currency: "eur", isUnique: true },
+      {
+        clickId: clickToken,
+        conversionId: "conv-f5",
+        status: "sale",
+        revenue: "9.5",
+        cost: 2.5,
+        currency: "eur",
+        isUnique: true,
+      },
       env,
     );
     expect(res.status).toBe(200);
@@ -703,7 +730,10 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       expect((env as any).DB.__calls.length).toBe(0);
     }
     const ok = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
-    const okRes = await postBody({ clickId: clickToken, conversionId: "conv-neg", cost: -1, payout: -1 }, ok);
+    const okRes = await postBody(
+      { clickId: clickToken, conversionId: "conv-neg", status: "sale", cost: -1, payout: -1 },
+      ok,
+    );
     expect(okRes.status).toBe(200);
   });
 
@@ -819,7 +849,11 @@ describe("#666 A2 每 Network 回传密钥", () => {
       {
         method: "POST",
         headers: { ...(key ? { "x-postback-key": key } : {}), "content-type": "application/json" },
-        body: JSON.stringify({ clickId, conversionId: `net-${Math.random().toString(36).slice(2)}` }),
+        body: JSON.stringify({
+          clickId,
+          conversionId: `net-${Math.random().toString(36).slice(2)}`,
+          status: "sale",
+        }),
       },
       env,
     );
@@ -1034,7 +1068,7 @@ it.each([{}, [], 1, true, "x".repeat(129)])("rejects malformed attribution field
 it("protects signed attribution in legacy tokens too", async () => {
   const token = await ct3.sign(makePayload(), SECRET);
   const response = await postBody(
-    { clickId: token, conversionId: "legacy-override", campaignId: "different" },
+    { clickId: token, conversionId: "legacy-override", status: "sale", campaignId: "different" },
     envOver(),
   );
   expect(response.status).toBe(400);
@@ -1050,9 +1084,11 @@ it("returns 409 for a tid replay with different signed click attribution", async
   const env = envOver({ DB: db });
   const first = makePayload();
   const token = await ct3.sign(first, SECRET);
-  expect((await postBody({ clickId: token, conversionId: "immutable-tid", revenue: 10 }, env)).status).toBe(200);
+  expect(
+    (await postBody({ clickId: token, conversionId: "immutable-tid", status: "sale", revenue: 10 }, env)).status,
+  ).toBe(200);
   const other = await ct3.sign({ ...first, clickId: "another-click" }, SECRET);
-  const response = await postBody({ clickId: other, conversionId: "immutable-tid", revenue: 99 }, env);
+  const response = await postBody({ clickId: other, conversionId: "immutable-tid", status: "sale", revenue: 99 }, env);
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({ ok: false, status: 409, error: "conversion attribution conflict" });
   expect(

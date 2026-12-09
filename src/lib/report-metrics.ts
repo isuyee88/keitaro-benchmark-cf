@@ -38,6 +38,8 @@ export interface ConversionCounts {
   sales?: number;
   leads?: number;
   rejected?: number;
+  // #1189 续费转化计数（approved 且 conversion_type='rebill'）；与 sales/leads 同为 D1 派生计数。
+  rebills?: number;
 }
 
 export interface ConversionMetricRow extends ConversionCounts {
@@ -50,6 +52,8 @@ export interface ConversionMetricRow extends ConversionCounts {
   revenueLead?: number;
   revenueRejected?: number;
   revenueTrash?: number;
+  // #1189 续费收入分桶（独立于 settings 是否启用 rebill，保证续费口径至少可见）。
+  revenueRebill?: number;
 }
 
 export interface ConversionBucketRow extends ConversionCounts {
@@ -105,7 +109,9 @@ SELECT
   COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN revenue ELSE 0 END), 0) AS revenue_sale,
   COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN revenue ELSE 0 END), 0) AS revenue_lead,
   COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'rejected' THEN revenue ELSE 0 END), 0) AS revenue_rejected,
-  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'trash' THEN revenue ELSE 0 END), 0) AS revenue_trash
+  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'trash' THEN revenue ELSE 0 END), 0) AS revenue_trash,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN revenue ELSE 0 END), 0) AS revenue_rebill
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}`,
@@ -156,6 +162,7 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
   COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
   COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
@@ -190,6 +197,8 @@ export async function queryConversionDimension(
     revenueLead: Number(r.revenue_lead) || 0,
     revenueRejected: Number(r.revenue_rejected) || 0,
     revenueTrash: Number(r.revenue_trash) || 0,
+    rebills: Number(r.rebills) || 0,
+    revenueRebill: Number(r.revenue_rebill) || 0,
   }));
 }
 
@@ -211,6 +220,7 @@ export async function queryConversionBuckets(
     sales: Number(r.sales) || 0,
     leads: Number(r.leads) || 0,
     rejected: Number(r.rejected) || 0,
+    rebills: Number(r.rebills) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));
@@ -305,6 +315,8 @@ export function mergeDimensionMetrics(rows: ReportRow[], metrics: ConversionMetr
       revenueLead: m?.revenueLead ?? 0,
       revenueRejected: m?.revenueRejected ?? 0,
       revenueTrash: m?.revenueTrash ?? 0,
+      rebills: m?.rebills ?? 0,
+      revenueRebill: m?.revenueRebill ?? 0,
     });
   });
 }
@@ -342,6 +354,7 @@ export function mergeBucketMetrics(rows: ReportRow[], metrics: ConversionBucketR
         sales: m?.sales ?? 0,
         leads: m?.leads ?? 0,
         rejected: m?.rejected ?? 0,
+        rebills: m?.rebills ?? 0,
         revenue: m?.revenue ?? 0,
         payout: m?.payout ?? 0,
       });
@@ -413,6 +426,7 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
   COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
   COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
@@ -471,6 +485,7 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
   COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
   COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
 FROM conversions
@@ -497,6 +512,7 @@ export async function queryConversionCurrencies(
     sales: Number(r.sales) || 0,
     leads: Number(r.leads) || 0,
     rejected: Number(r.rejected) || 0,
+    rebills: Number(r.rebills) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));
@@ -520,6 +536,7 @@ export async function queryGroupedConversions(
     sales: Number(r.sales) || 0,
     leads: Number(r.leads) || 0,
     rejected: Number(r.rejected) || 0,
+    rebills: Number(r.rebills) || 0,
     revenue: Number(r.revenue) || 0,
     payout: Number(r.payout) || 0,
   }));

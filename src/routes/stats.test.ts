@@ -223,8 +223,8 @@ describe("GET /api/stats/summary", () => {
 
   it("#346 多币种窗口透出 currencies 与逐币种 breakdown（不做静默换汇）", async () => {
     const breakdown = [
-      { currency: "EUR", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 5, payout: 0 },
-      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 0, revenue: 2.5, payout: 0 },
+      { currency: "EUR", conversions: 1, sales: 1, leads: 0, rejected: 0, rebills: 0, revenue: 5, payout: 0 },
+      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 0, rebills: 0, revenue: 2.5, payout: 0 },
     ];
     const db = mockDb({ conversions: 2, rejected: 0, revenue: 7.5, payout: 0 }, breakdown);
     const query = vi.fn().mockResolvedValue({ data: [] });

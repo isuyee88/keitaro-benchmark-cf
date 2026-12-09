@@ -14,6 +14,7 @@ export const LOG_REASONS: Record<string, string> = {
   click_storage_unavailable: "Click routing storage unavailable",
   // —— 回传接收链路（src/routes/postback.ts 的真实响应分支）——
   postback_accepted: "Postback accepted",
+  postback_status_ignored: "Postback ignored: missing or untrained status",
   postback_invalid_request: "Postback payload failed validation",
   postback_auth_failed: "Postback authentication failed",
   postback_attribution_conflict: "Postback rejected: attribution conflict",
@@ -64,6 +65,8 @@ export function requestLogReason(route: string, status: number): LogReason {
   if (route === "/api/postback") {
     // 与 src/routes/postback.ts 的分支一一对应。
     if (status === 200) return reason("postback_accepted");
+    // #1188 P0-1：缺 status / 未训练 status → 202 忽略（Keitaro 语义），不冒充 accepted。
+    if (status === 202) return reason("postback_status_ignored");
     if (status === 400) return reason("postback_invalid_request");
     if (status === 401) return reason("postback_auth_failed");
     if (status === 409) return reason("postback_attribution_conflict");

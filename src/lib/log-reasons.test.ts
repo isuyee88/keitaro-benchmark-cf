@@ -24,8 +24,13 @@ describe("request log reasons (#298)", () => {
   });
 
   it("maps each postback ingest branch to a stable code", () => {
-    // src/routes/postback.ts 的真实分支（429/401/400/422/409/502/503/200）。
+    // src/routes/postback.ts 的真实分支（429/401/400/422/409/502/503/202/200）。
     expect(requestLogReason("/api/postback", 200).code).toBe("postback_accepted");
+    // #1188：缺 status / 未训练 status → 202 忽略（Keitaro 语义），不冒充 accepted。
+    expect(requestLogReason("/api/postback", 202)).toEqual({
+      code: "postback_status_ignored",
+      text: "Postback ignored: missing or untrained status",
+    });
     expect(requestLogReason("/api/postback", 400).code).toBe("postback_invalid_request");
     expect(requestLogReason("/api/postback", 401).code).toBe("postback_auth_failed");
     expect(requestLogReason("/api/postback", 409).code).toBe("postback_attribution_conflict");

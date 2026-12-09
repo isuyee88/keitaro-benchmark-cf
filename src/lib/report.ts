@@ -53,6 +53,9 @@ export interface ReportRow {
   revenueLead?: number;
   revenueRejected?: number;
   revenueTrash?: number;
+  // #1189 续费口径：rebill 独立计数与收入分桶（硬编码 conversion_type='rebill'，不依赖设置是否启用）。
+  rebills?: number;
+  revenueRebill?: number;
   profit?: number; // revenue - cost（已确认）
   cr?: number; // conversions / clicks
   epc?: number; // revenue / clicks
@@ -190,6 +193,9 @@ WHERE ${where.join("\n  AND ")}`;
 }
 
 // D1 位置参数（?），与 AE 的命名参数分开维护。
+// 注意 #1189：本模板保持「无配置回落」口径且不引用 conversion_type，以便继续走
+// idx_conversions_created_status_amounts 覆盖索引（indexes.test.ts 守卫）；rebills/revenue_rebill
+// 归入 conversionsSummarySql（生产路径，DOMAIN_CONFIG_CACHE 存在时）与 report-metrics.ts。
 export const SUMMARY_CONVERSIONS_SQL = `
 SELECT
   COUNT(*)                                                        AS total,
@@ -228,8 +234,10 @@ SELECT
   COUNT(*)                                                        AS total,
   SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END)                    AS conversions,
   SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END)            AS rejected,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
   COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0)  AS revenue,
-  COALESCE(SUM(CASE WHEN ${revCase} THEN payout  ELSE 0 END), 0)  AS payout
+  COALESCE(SUM(CASE WHEN ${revCase} THEN payout  ELSE 0 END), 0)  AS payout,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN revenue ELSE 0 END), 0) AS revenue_rebill
 FROM conversions
 WHERE created_at >= ?${withUntil ? "\n  AND created_at < ?" : ""}`;
 }

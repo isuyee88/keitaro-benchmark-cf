@@ -382,6 +382,20 @@ export const conversionTypesSchema = z.object({
         sendPostback: false,
         nextStatuses: [],
       },
+      // #1189 P0-2：rebill（续费）默认纳入转化与收入口径。此前只有枚举没有默认类型 →
+      // 回传落 conversion_type='custom' → 报表 CASE 白名单不含 custom → 续费收入恒为 0。
+      // Keitaro 把 rebill 作为独立转化类型并单独出 rebills 指标；续费无新增点击成本，
+      // 与首单混算会让 EPC/ROI 失真，故单列但默认计入 conversions/revenue。
+      // 不占用 Offer 容量（offerCapacity 缺省 → shared/conversion-capacity.ts 视为 ignore）。
+      {
+        id: "rebill",
+        name: "Rebill",
+        values: ["rebill", "recurring", "renewal"],
+        includeInConversions: true,
+        includeInRevenue: true,
+        sendPostback: false,
+        nextStatuses: [],
+      },
     ]),
 });
 

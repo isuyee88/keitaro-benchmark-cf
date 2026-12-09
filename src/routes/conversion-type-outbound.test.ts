@@ -62,7 +62,13 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     return items;
   }
 
-  async function postback(id: string, status?: string, transport = "GET", revenue = 2) {
+  async function postback(
+    id: string,
+    status?: string,
+    transport = "GET",
+    revenue = 2,
+    envOverride: Record<string, unknown> = {},
+  ) {
     const token = await createCt3().sign(
       {
         clickId: `${id}-click`,
@@ -78,6 +84,7 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
       SECRET,
     );
     const payload = { clickId: token, conversionId: id, ...(status === undefined ? {} : { status }), revenue };
+    const bindings = { ...env, ...envOverride } as unknown as Env;
     if (transport === "JSON")
       return app.request(
         "/api/postback",
@@ -86,7 +93,7 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
           headers: { "x-postback-key": KEY, "content-type": "application/json" },
           body: JSON.stringify(payload),
         },
-        env,
+        bindings,
       );
     const query = new URLSearchParams(Object.entries(payload).map(([key, value]) => [key, String(value)]));
     if (transport === "FORM")
@@ -97,9 +104,9 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
           headers: { "x-postback-key": KEY, "content-type": "application/x-www-form-urlencoded" },
           body: query,
         },
-        env,
+        bindings,
       );
-    return app.request(`/api/postback?${query}`, { headers: { "x-postback-key": KEY } }, env);
+    return app.request(`/api/postback?${query}`, { headers: { "x-postback-key": KEY } }, bindings);
   }
 
   const queued = () =>
@@ -148,21 +155,38 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     expect(queued()).toEqual([expect.objectContaining({ conversion_id: "campaign", entity_type: "campaign_id" })]);
   });
 
-  it("uses the persisted default sale type when status is omitted", async () => {
+  // #1188 P0-1：缺 status 不再被记成 approved sale —— Keitaro 语义是「忽略并记日志」。
+  it("ignores a postback without status by default and records the audit trail", async () => {
     await types({ sale: { sendPostback: false } });
-    expect((await postback("missing-status")).status).toBe(200);
+    const response = await postback("missing-status");
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "missing_status" });
+    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 0 });
+    expect(db.raw.prepare("SELECT category, action FROM admin_logs WHERE action='ignored'").all()).toEqual([
+      { category: "postback", action: "ignored" },
+    ]);
+    expect(queued()).toEqual([]);
+  });
+
+  // 旧行为保留在 POSTBACK_STATUS_MODE=allow 回滚开关下（缺 status → 内置默认 sale 类型）。
+  it("restores the legacy missing-status → sale path when POSTBACK_STATUS_MODE=allow", async () => {
+    await types({ sale: { sendPostback: false } });
+    const response = await postback("missing-status-allow", undefined, "GET", 2, { POSTBACK_STATUS_MODE: "allow" });
+    expect(response.status).toBe(200);
     expect(db.raw.prepare("SELECT conversion_type FROM conversions").get()).toEqual({ conversion_type: "sale" });
     expect(queued()).toEqual([]);
   });
 
   it("uses the persisted built-in type when a partner value only matches the legacy status rules", async () => {
     await types({ sale: { sendPostback: false } });
-    expect((await postback("legacy-sale", "purchase-confirmed")).status).toBe(200);
+    expect(
+      (await postback("legacy-sale", "purchase-confirmed", "GET", 2, { POSTBACK_STATUS_MODE: "allow" })).status,
+    ).toBe(200);
     expect(db.raw.prepare("SELECT conversion_type FROM conversions").get()).toEqual({ conversion_type: "sale" });
     expect(queued()).toEqual([]);
   });
 
-  it("uses an aliased custom type's switch while keeping unconfigured legacy types compatible", async () => {
+  it("ignores unconfigured partner statuses by default while an aliased custom type still applies its switch", async () => {
     await types({}, [
       {
         id: "confirmed",
@@ -175,11 +199,14 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
       },
     ]);
     expect((await postback("custom-disabled", "PARTNER-OK")).status).toBe(200);
-    expect((await postback("legacy-unknown", "unmapped-event")).status).toBe(200);
+    const unmapped = await postback("unmapped-event", "unmapped-event");
+    expect(unmapped.status).toBe(202);
+    expect(await unmapped.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
     expect(
       db.raw.prepare("SELECT conversion_type FROM conversions WHERE conversion_id='custom-disabled'").get(),
     ).toEqual({ conversion_type: "confirmed" });
-    expect(queued()).toEqual([expect.objectContaining({ conversion_id: "legacy-unknown" })]);
+    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 1 });
+    expect(queued()).toEqual([]);
   });
 
   it("applies the same switch to real imported rows and never creates Source requests for disabled rows", async () => {

@@ -86,6 +86,15 @@ describe("conversionsSummarySql (#49)", () => {
     expect(sql).toContain("FROM conversions");
     expect(sql).toContain("WHERE created_at >= ?");
   });
+
+  // #1189 P0-2：rebill 曾有枚举无指标 → 续费收入在所有报表恒为 0。汇总口径必须自带 rebills 计数与
+  // revenue_rebill 分桶（硬编码 status='approved' AND conversion_type='rebill'，不依赖设置是否启用）。
+  it("rebill 续费口径：rebills 计数与 revenue_rebill 分桶始终可用", () => {
+    const sql = conversionsSummarySql(types([{ id: "sale" }, { id: "rebill" }]));
+    expect(sql).toContain("AS rebills");
+    expect(sql).toContain("AS revenue_rebill");
+    expect(sql.match(/status = 'approved' AND conversion_type = 'rebill'/g)?.length).toBe(2);
+  });
 });
 
 // —— #49 isLegalTransition 流转矩阵 ——
