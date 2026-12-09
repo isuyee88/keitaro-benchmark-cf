@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setDisplayTimezone } from "./display-timezone";
 import { logDatePart } from "./log-columns";
 import { fmtDateTime } from "./report";
 
@@ -47,5 +48,15 @@ describe("UTC log timestamps", () => {
     for (const part of ["year", "month", "day", "hour"] as const) {
       expect.soft(logDatePart(timestamp, part)).toBe("—");
     }
+  });
+});
+
+describe("fmtDateTime honors the Settings -> Main report timezone", () => {
+  it("renders UTC by default and shifts to Asia/Shanghai when selected", () => {
+    setDisplayTimezone("UTC");
+    expect(fmtDateTime("2026-12-06T12:00:00.000Z")).toBe("2026-12-06 12:00:00");
+    setDisplayTimezone("Asia/Shanghai");
+    expect(fmtDateTime("2026-12-06T12:00:00.000Z")).toBe("2026-12-06 20:00:00");
+    setDisplayTimezone("UTC");
   });
 });

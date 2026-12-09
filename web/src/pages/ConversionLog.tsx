@@ -263,7 +263,9 @@ function ConversionLogView({
   return (
     <section>
       <h1 className="page-title">Conversions log</h1>
-      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">Times are UTC. Open a record to view details.</p>
+      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
+        Times follow the Settings → Main timezone. Open a record to view details.
+      </p>
 
       <div className="mt-[24px] flex flex-wrap items-center gap-2">
         <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
