@@ -1,12 +1,14 @@
 # Phase 0 交付报告 — 2026-11-23
 
-> **复核更正：** 下文保留原始采集记录，但六个管理页的双视口采集实际都落到了匿名登录壳（例如 [Campaign Editor 的桌面 DOM](../tmp/parity-baseline-20261123/campaign-editor/dom-ours-desktop.html#L27)）；截图数量不构成功能页或交互对标验收。[Lighthouse 原始报告](../tmp/lighthouse-report-1795382432084.json#L2-L9) 是生产 `/` 的单次匿名移动导航，不代表已登录后台、桌面或当前候选版本。原 i18n 冒烟脚本只断言 [登录页标题](../ops/scripts/dev/i18n-smoke.mjs#L17-L48)，并未验证 Dashboard 整页双语。主题功能以[后续本机复验](theme-mode-evidence.md)为准。302 P95 和已登录桌面/移动 Lighthouse 门槛仍待按同一套固定任务取证。
+> 📦 **已归档**：历史快照，保留原文与当时证据，不再维护、不再作为当前事实来源。归档策略与旧→新映射见 [archive/README.md](README.md)。
+
+> **复核更正：** 下文保留原始采集记录，但六个管理页的双视口采集实际都落到了匿名登录壳（例如 Campaign Editor 的桌面 DOM 快照 `tmp/parity-baseline-20261123/campaign-editor/dom-ours-desktop.html#L27`，临时产物已清理）；截图数量不构成功能页或交互对标验收。Lighthouse 原始报告 `tmp/lighthouse-report-1795382432084.json#L2-L9`（临时产物已清理）是生产 `/` 的单次匿名移动导航，不代表已登录后台、桌面或当前候选版本。原 i18n 冒烟脚本只断言 [登录页标题](../../ops/scripts/dev/i18n-smoke.mjs#L17-L48)，并未验证 Dashboard 整页双语。主题功能以[后续本机复验](../theme-mode-evidence.md)为准。302 P95 和已登录桌面/移动 Lighthouse 门槛仍待按同一套固定任务取证。
 
 ## 后续核验：登录双语与 Flow Bot UA
 
-- [登录双语检查点](i18n-migration-tracking.md#2026-11-23-login-checkpoint) 已通过本机测试；整个管理台尚未完成双语迁移。
+- [登录双语检查点](../i18n-migration-tracking.md#2026-11-23-login-checkpoint) 已通过本机测试；整个管理台尚未完成双语迁移。
 - Flow UA 现在从 D1 配置和兼容 KV 发布链进入点击运行时。规则只支持有界的 ASCII 字面匹配、有限分支与锚点；旧不支持规则保留原配置但不执行。普通 Flow 写入会拒绝新增或改动后启用的不支持规则。选中后的终端分类同步写入 Click API 与 AE 投影，不改变选流、点击成本、父 Campaign 或共享原始点击上下文。
-- 本机 SQLite + Hono 的 [Flow 回归](../src/routes/click-integrated.test.ts#L106) 实际走管理 API 保存、重开，再验证 paired/independent 的点击结果、Bot 分类、相同点击 ID 与成本。五个相关 Vitest 文件共 103 项通过，AE 在此为测试采集器，不是真实 Analytics Engine 验收。
+- 本机 SQLite + Hono 的 [Flow 回归](../../src/routes/click-integrated.test.ts#L106) 实际走管理 API 保存、重开，再验证 paired/independent 的点击结果、Bot 分类、相同点击 ID 与成本。五个相关 Vitest 文件共 103 项通过，AE 在此为测试采集器，不是真实 Analytics Engine 验收。
 - `npm run build` 和 `npm run check:bundle` 通过：仓库守卫报告入口 gzip 186.21 kB，低于 200 kB 预算；这不是 Lighthouse 分数。真实绑定仍未启动，无 stage 或发布证据。
 
 ## 后续核验：Source S2S 状态映射

@@ -194,8 +194,8 @@ Tracking URL/Pixel/JS 片段仍未实现，不能据此关闭整个 #296。
 自动/手动重试都在最终 fetch 前复验目标；不允许的目标记录 `invalid_outbound_url` 并终态失败，
 不实际 fetch 或自动重试。配置模板仍限 2048 字符，参数追加后的合法长 URL 不受该模板限制。
 请求继续使用 `redirect: manual`。完整本地证据和未上线边界见
-[图库实施记录 §10](evidence-gallery-implementation-2026-11-13.md#10-续批source-国家契约与同类排查)
-及[§11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
+[图库实施记录 §10](README.md#已移除条目)
+及[§11](README.md#已移除条目)。
 
 #### 历史列表分页（#193 / #194，2026-11-13 本地实现）
 
@@ -212,7 +212,7 @@ Tracking URL/Pixel/JS 片段仍未实现，不能据此关闭整个 #296。
 Maintenance Received/Traffic使用已有复合timestamp+ID游标，固定七天since/until窗口，
 Received另保留context_snapshot_iso；Reload/切tab重建窗口并回首页。搜索和摘要明确只计算
 当前页；System可翻全部保留历史，不限制七天。失败页可重试，不能显示成空数据。
-完整证据见[图库实施记录 §11](evidence-gallery-implementation-2026-11-13.md#11-续批历史分页与-conversion-type-回传开关)。
+完整证据见[图库实施记录 §11](README.md#已移除条目)。
 
 #### Favourite Flow 共享与插入（#259）
 

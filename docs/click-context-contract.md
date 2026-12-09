@@ -50,7 +50,7 @@ ClickContextShard 与 UV DO 独立。clickId 的 SHA-256 前两位确定 256 个
 
 ## 3.1 出站短 subid 归因记录（click-attr:v1）
 
-2026-11-25 起出站 `subid` 是 26 位 Crockford Base32 点击引用（见 [短 outbound subid 设计](superpowers/specs/2026-11-25-short-outbound-subid-design.md)）；2026-12-01 起 `CLICK_ID_FORMAT=unified` 时出站 subid 与内部 clickId 是同一串点分两段统一 ID（见 [统一 ID 设计](superpowers/specs/2026-12-01-unified-click-id-design.md)），归因记录键 = clickId 原串。回传按归因键阶梯（统一 ID 原串 → 短引用解码 click UUID → UUID → ct3）读取独立归因记录。归因记录与入口点击上下文共用 `CLICK_CONTEXT_DO` 绑定，但分片前缀和记录键独立：
+2026-11-25 起出站 `subid` 是 26 位 Crockford Base32 点击引用（见 [短 outbound subid 设计](README.md#已移除条目)）；2026-12-01 起 `CLICK_ID_FORMAT=unified` 时出站 subid 与内部 clickId 是同一串点分两段统一 ID（见 [统一 ID 设计](README.md#已移除条目)），归因记录键 = clickId 原串。回传按归因键阶梯（统一 ID 原串 → 短引用解码 click UUID → UUID → ct3）读取独立归因记录。归因记录与入口点击上下文共用 `CLICK_CONTEXT_DO` 绑定，但分片前缀和记录键独立：
 
 | 项 | 规则 |
 | --- | --- |

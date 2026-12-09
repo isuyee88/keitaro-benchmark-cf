@@ -1,5 +1,7 @@
 # Campaigns Page Mantine Migration — Execution Plan
 
+> 📦 **已归档**：历史快照，保留原文与当时证据，不再维护、不再作为当前事实来源。归档策略与旧→新映射见 [archive/README.md](../README.md)。
+
 Date: 2026-11-24
 Spec: `docs/frontend-stack-adr-2026-11-24.md` (Accepted: Mantine 9), Issue #556, user request 2026-11-24
 Worktree: `D:/suyee/affiliate/track-mantine` (branch `feat/mantine-table-base`, base origin/main 815cc4b)

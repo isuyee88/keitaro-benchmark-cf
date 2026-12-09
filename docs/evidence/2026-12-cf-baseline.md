@@ -1,6 +1,6 @@
 # M0 Cloudflare 成本与延迟基线（2026-11-30）
 
-计划：[docs/superpowers/plans/2026-11-30-cloudflare-storage-convergence.md](../superpowers/plans/2026-11-30-cloudflare-storage-convergence.md) Task 4。
+计划：[docs/superpowers/plans/2026-11-30-cloudflare-storage-convergence.md](../README.md#已移除条目) Task 4。
 代码基线：`origin/main@09c16cbf`。生产版本：执行时线上运行的版本（本报告不改动生产）。
 所有数据均为只读采集。生产当前是**模拟流量**，不能代表真实流量下的业务结论。
 

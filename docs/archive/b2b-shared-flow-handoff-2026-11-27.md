@@ -1,5 +1,7 @@
 # B2b 共享 Flow 模块候选交接（2026-11-27）
 
+> 📦 **已归档**：历史快照，保留原文与当时证据，不再维护、不再作为当前事实来源。归档策略与旧→新映射见 [archive/README.md](README.md)。
+
 本候选继续 #589 的完整共享 Flow 模块，范围为 Flow 页面、Campaign 内关联编辑、API、存储及运行时一致性。它是供主线程独立审查和统一认证的本地候选，尚未完成真实远端模块 stage、PR 或发布。
 
 ## 基线与整合
@@ -140,7 +142,7 @@ git diff --check
 
 ## 供下一次真实远端 stage 使用的 fixture 与端点
 
-最终候选完成统一 preflight 后，在该工作树运行 [Shared Flow stage](../ops/scripts/dev/shared-flow-stage.mjs)。脚本自行启动回环 remote Vite，核对 HEAD、tree 和生成的 D1/KV/AE 绑定配置。Chromium 必须已安装，端口 `8816` 须空闲。Vite 按仓库的常规 remote 模式读取本工作树的秘密。
+最终候选完成统一 preflight 后，在该工作树运行 [Shared Flow stage](../../ops/scripts/dev/shared-flow-stage.mjs)。脚本自行启动回环 remote Vite，核对 HEAD、tree 和生成的 D1/KV/AE 绑定配置。Chromium 必须已安装，端口 `8816` 须空闲。Vite 按仓库的常规 remote 模式读取本工作树的秘密。
 
 ```powershell
 $env:B2B_STAGE_RUN_ID = [guid]::NewGuid().ToString()
@@ -150,7 +152,7 @@ node ops/scripts/dev/stage-verify.mjs --base http://127.0.0.1:8816 --check ops/s
 
 凭据文件使用 dotenv 格式，含 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `POSTBACK_KEY`。脚本只对本次新建的对象执行写入，每步先在 Git common directory 的 `shared-flow-stage/<run-id>/` 写入待确认记录，收到并校验预期响应才记为完成。若出现 `journal_locked` 或 `journal_unresolved`，先确认上一进程是否仍在运行，再用记录中的唯一名称或 ID 到远端对账。只有在对账和记录结果后处理陈旧锁或未决记录。进程或主机中断时，结合 `B2b-stage-<run-id>` 对象及点击、转化记录核对最后一步。已消费的 run ID 不可再次执行。
 
-隔离 workerd 上的 [浏览器回归](../e2e/flow-shared-stage-fixture.spec.ts) 已通过 27 项检查，journal 的 25 个待确认记录均有对应的完成记录。隔离环境核对真实本地转换归因。正式 stage 另要求 AE 点击查询证实同一笔记录，远程验收待执行。
+隔离 workerd 上的 [浏览器回归](../../e2e/flow-shared-stage-fixture.spec.ts) 已通过 27 项检查，journal 的 25 个待确认记录均有对应的完成记录。隔离环境核对真实本地转换归因。正式 stage 另要求 AE 点击查询证实同一笔记录，远程验收待执行。
 
 标准 Playwright 配置通过 `FLOW_LOCAL_FIXTURE=1` 选择此单项旅程，自行启动 `dev:local` 于 `http://127.0.0.1:8811`，拒绝复用已有服务器或其他 base URL。运行命令：
 
