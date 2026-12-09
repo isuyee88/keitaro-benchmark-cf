@@ -109,11 +109,17 @@ describe("click attribution in real workerd SQLite Durable Objects", () => {
   const put = (record: ClickAttributionV1, shardName?: string) => rpc<ClickAttributionCapture>({ record, shardName });
   const get = (clickId: string, shardName?: string) => rpc<ClickAttributionLookup>({ clickId, shardName });
   const inspect = (clickId: string, shardName?: string) => rpc<InspectState>({ clickId, inspect: true, shardName });
-  const seedCount = (clickId: string, count: number) => rpc<{ ok: boolean }>({ clickId, seedCount: count });
-  const seedAttr = (record: ClickAttributionV1) => rpc<{ ok: boolean }>({ clickId: record.clickId, seedAttr: record });
+  const seedCount = (clickId: string, count: number, shardName?: string) =>
+    rpc<{ ok: boolean }>({ clickId, seedCount: count, shardName });
+  const seedAttr = (record: ClickAttributionV1, shardName?: string) =>
+    rpc<{ ok: boolean }>({ clickId: record.clickId, seedAttr: record, shardName });
   const seedContext = (context: ClickContext, shardName: string) =>
     rpc<{ ok: boolean }>({ clickId: context.clickId, shardName, seedContext: context });
+  // Each test uses a dedicated shard name so the 256-shard space (Phase-2 convergence) can never
+  // hand two tests the same shard; a shared random shard could leak an attr: key or a count and
+  // make a later test's isolation assertions flaky.
   it("captures and reads an attribution record", async () => {
+    const shardName = "attr-test-read";
     const record = buildClickAttribution({
       clickId: crypto.randomUUID(),
       campaignId: "12",
@@ -122,11 +128,12 @@ describe("click attribution in real workerd SQLite Durable Objects", () => {
       landingId: "67",
       sourceId: "fb-ads",
     });
-    expect(await put(record)).toBe("captured");
-    expect(await get(record.clickId)).toEqual({ status: "captured", record });
-    expect(await get(crypto.randomUUID())).toEqual({ status: "pending" });
+    expect(await put(record, shardName)).toBe("captured");
+    expect(await get(record.clickId, shardName)).toEqual({ status: "captured", record });
+    expect(await get(crypto.randomUUID(), shardName)).toEqual({ status: "pending" });
   });
   it("overwrites the same clickId with the final offer and preserves the first capturedAt/expiresAt", async () => {
+    const shardName = "attr-test-overwrite";
     const clickId = crypto.randomUUID();
     const first = buildClickAttribution({
       clickId,
@@ -135,33 +142,35 @@ describe("click attribution in real workerd SQLite Durable Objects", () => {
       capturedAt: new Date(Date.now() - 60_000).toISOString(),
     });
     const final = buildClickAttribution({ clickId, campaignId: "12", offerId: "99", flowId: "5", sourceId: "cta" });
-    expect(await put(first)).toBe("captured");
-    expect(await put(final)).toBe("captured");
-    expect(await get(clickId)).toEqual({
+    expect(await put(first, shardName)).toBe("captured");
+    expect(await put(final, shardName)).toBe("captured");
+    expect(await get(clickId, shardName)).toEqual({
       status: "captured",
       record: { ...final, capturedAt: first.capturedAt, expiresAt: first.expiresAt },
     });
-    const state = await inspect(clickId);
+    const state = await inspect(clickId, shardName);
     expect(state.count).toBe(1);
     expect(state.keys.filter((key) => key.startsWith("attr:"))).toHaveLength(1);
     expect(state.keys.filter((key) => key.startsWith("aexpiry:"))).toHaveLength(1);
   });
   it("returns expired after the seven-day TTL", async () => {
+    const shardName = "attr-test-expired";
     const clickId = crypto.randomUUID();
     const stale = buildClickAttribution({
       clickId,
       campaignId: "1",
       capturedAt: new Date(Date.now() - CLICK_ATTRIBUTION_TTL_MS - 1000).toISOString(),
     });
-    expect(await put(stale)).toBe("expired");
-    await seedAttr(stale);
-    expect(await get(clickId)).toEqual({ status: "expired" });
+    expect(await put(stale, shardName)).toBe("expired");
+    await seedAttr(stale, shardName);
+    expect(await get(clickId, shardName)).toEqual({ status: "expired" });
   });
   it("returns capacity when meta:count is already at 4096", async () => {
+    const shardName = "attr-test-capacity";
     const clickId = crypto.randomUUID();
-    await seedCount(clickId, 4096);
-    expect(await put(buildClickAttribution({ clickId, campaignId: "1" }))).toBe("capacity");
-    const state = await inspect(clickId);
+    await seedCount(clickId, 4096, shardName);
+    expect(await put(buildClickAttribution({ clickId, campaignId: "1" }), shardName)).toBe("capacity");
+    const state = await inspect(clickId, shardName);
     expect(state.count).toBe(4096);
     expect(state.keys.some((key) => key.startsWith("attr:"))).toBe(false);
   });
