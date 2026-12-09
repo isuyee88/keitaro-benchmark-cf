@@ -133,6 +133,8 @@ export default function BotUaCatalog({
           rows={filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)}
           getKey={(rule) => rule.id}
           emptyText="No matching rules."
+          resizableColumns
+          storeColumnsKey="bot-ua-catalog.columns.v1"
           columns={
             [
               {

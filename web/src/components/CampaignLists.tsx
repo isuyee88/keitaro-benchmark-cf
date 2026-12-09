@@ -92,6 +92,8 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
           rows={rows.map((rule, i) => ({ ...rule, __i: i }))}
           getKey={(rule) => String(rule.__i)}
           emptyText="No rules."
+          resizableColumns
+          storeColumnsKey="campaign-lists.columns.v1"
           columns={
             [
               {
