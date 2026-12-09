@@ -151,7 +151,7 @@ test("review role must retain read-only sandbox", () => {
   f.files.set(".codex/agents/cloudflare-reviewer.toml", 'sandbox_mode = "workspace-write"');
   assert.ok(codes(inspectRepository("/fixture", { read: f.reader })).includes("cloudflare-reviewer.sandbox"));
 });
-test("three-role workflow requires bounded, model-inheriting roles", () => {
+test("workflow roles require bounded, model-inheriting sandbox policy", () => {
   const f = fixture();
   f.files.set(
     ".codex/config.toml",
@@ -209,7 +209,7 @@ test("three-role workflow requires bounded, model-inheriting roles", () => {
     f.files.set(path, previous);
   }
 });
-test("three-role workflow rejects missing, unknown and duplicate capabilities", () => {
+test("workflow roles reject missing, unknown and duplicate capabilities", () => {
   for (const [name, policy] of Object.entries(WORKFLOW_ROLES)) {
     const f = fixture();
     const path = `.codex/agents/${name}.toml`;

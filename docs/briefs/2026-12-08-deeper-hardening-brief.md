@@ -43,7 +43,7 @@
 
 ### (4) 除了你和我，什么能证明结果正确
 - **自动化测量输出**（命令 + 退出码 + 数字）写入 evidence 文档（如 docs/evidence/2026-12-xx-*.md），任何人可复跑；
-- **三个独立评审角色 APPROVED**（仓库既有 three-role quality contract）；
+- **三个独立评审方 APPROVED**（按仓库验收契约 `docs/acceptance-contract.md`；原文所指三角色文档已于 2026-12-10 删除）；
 - **生产对账全绿**：AE clicks == D1 clicks、S2S delivered/failed、postback 200、reconciliation violation=0；
 - **回归测试改前红/改后绿**（正确性 + 性能双向），往返测试通过；
 - 发布门禁收据（preflight / local-preflight / release.json evidenceMode=strict）、`/api/health` 版本核验、GitHub PR 状态。

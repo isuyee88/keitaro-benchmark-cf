@@ -5,7 +5,7 @@ description: Route tracker roles to current standards, affiliate domain contract
 
 # Tracker Quality and Acceptance
 
-Use this skill for discovery, implementation and independent review. Read `docs/three-role-quality-contract.md` for capability mapping and metrics, and `docs/three-role-workflow.md` for handoffs. `AGENTS.md`, `track-delivery` and guarded release entrypoints retain authority. These are targets, not a product certification.
+Use this skill for discovery, implementation and independent review. Read `docs/acceptance-contract.md` for the four measurable acceptance metrics (client first-hop 302 P95 < 200ms, cache-exact invalidation, Flow filtering, conversion attribution) and the evidence discipline. `AGENTS.md`, `track-delivery` and guarded release entrypoints retain authority. These are targets, not a product certification.
 
 1. Read the existing Issue, current main, deployed identity and exact candidate. Load only the skills and official references needed by the role/module. Record unavailable skills and blocked MCP/browser access; never claim a skill ran merely because it appears in a table.
 2. Freeze a requirement-to-case matrix with module scope, owner, dependencies, environment, source/artifact identity, traffic budget, sample plan, expected results, latency/freshness/recovery bounds and exclusions. Distinguish user requirements, project targets and external standards.

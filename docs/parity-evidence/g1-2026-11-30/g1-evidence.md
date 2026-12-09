@@ -12,7 +12,7 @@
 | `ops/runbook/codex.md` | 新增「T3 provider 路由与三角色交接」节（映射三层、探针 SOP、台账用法、边界） |
 | `ops/runbook/local-release.md` | #453 门禁补齐与 302 P95 复测基线节 |
 | `docs/local-remote-development.md` | #443 2026-11-30 直连对照与绑定链路根因更新 |
-| `docs/three-role-workflow.md` | 交接台账 + 路由门禁引用 |
+| `AGENTS.md` | 操作契约与路由门禁引用（原文引 `docs/three-role-workflow.md`，该文件已于 2026-12-10 删除） |
 | `docs/parity-evidence/g1-2026-11-30/` | 本证据 + 原始 probe 收据 JSON |
 
 ## 1. #605 T3 provider 路由实测
@@ -73,7 +73,7 @@ node ops/scripts/dev/latency-probe.mjs "https://p.isuyee.com/c/41" 100 20000 "ht
 # 100/100 次 302；客户端 TTFB p50=465ms p95=1235ms p99=1555ms；Worker dur p95=332ms
 ```
 
-- **Worker 侧达标**（/c/22 p95=198ms < 300ms，较 #453 历史 355ms 下降，受益于缓存代次失效合入）；**客户端 302 P95 <300ms（契约口径 200ms）仍未达标**，保留给性能模块；历史 300ms 口径有效期结束后按契约同步探针阈值（见 three-role-quality-contract）。
+- **Worker 侧达标**（/c/22 p95=198ms < 300ms，较 #453 历史 355ms 下降，受益于缓存代次失效合入）；**客户端 302 P95 <300ms（契约口径 200ms）仍未达标**，保留给性能模块；历史 300ms 口径有效期结束后按契约同步探针阈值（见 acceptance-contract）。
 - `click-302-perf.mjs`（Playwright 口径，#443 验收命令 2）结果见 §7 补记。
 
 ## 4. #453 发布证据路径恢复

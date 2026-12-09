@@ -1,91 +1,204 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 目录下所有有效设计、契约、运行手册与审计文档（共 140 篇 `.md`，解决 `#669` 无入链文档索引问题；数字由 `Get-ChildItem docs -Recurse -Filter *.md` 实测，随新增文档更新）。
+本索引列出 `docs/` 下**全部有效文档**：共 **122 篇** `.md`。
+**最后核对**：2026-12-10 · **基线**：`3695ebd7` · 计数口径：排除本文件自身。
 
-## 核心契约与架构文档
+> **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
+> 1. 新增文档必须在本索引对应分组登记；
+> 2. 删除 / 重命名文档必须同步清链（本文件、其他文档、AGENTS.md、Issue 正文）；
+> 3. 引用具体文件前先确认路径存在；
+> 4. 验收类文档必须带基线 commit、核对日期、观测口径、样本量。
 
-- [0057-users-reconcile-plan-2026-11-23.md](./0057-users-reconcile-plan-2026-11-23.md)
-- [90-PLAN.md](./90-PLAN.md)
-- [CHANGELOG.md](./CHANGELOG.md)
-- [agile-delivery-plan-2026-11-27.md](./agile-delivery-plan-2026-11-27.md)
-- [api-plan.md](./api-plan.md)
-- [benchmark-brief.md](./benchmark-brief.md)
-- [bold-iterations-plan-2026-11-23.md](./bold-iterations-plan-2026-11-23.md)
-- [cicd-automation-plan.md](./cicd-automation-plan.md)
-- [click-context-contract.md](./click-context-contract.md)
-- [cloudflare-architecture-research.md](./cloudflare-architecture-research.md)
-- [cloudflare-integration-plan-2026-11-22.md](./cloudflare-integration-plan-2026-11-22.md)
-- [cloudflare-native-advantage-plan.md](./cloudflare-native-advantage-plan.md)
-- [d1-retention-and-outbox-proposal.md](./d1-retention-and-outbox-proposal.md)
-- [db-plan.md](./db-plan.md)
-- [design-interaction-cloudflare-review-plan-2026-12-02.md](./design-interaction-cloudflare-review-plan-2026-12-02.md)
-- [fb-tiktok-capi-integration-plan-2026-11-23.md](./fb-tiktok-capi-integration-plan-2026-11-23.md)
-- [frontend-plan.md](./frontend-plan.md)
-- [github-workflow.md](./github-workflow.md)
-- [i18n-implementation-plan.md](./i18n-implementation-plan.md)
-- [industry-benchmark.md](./industry-benchmark.md)
-- [m1-plan.md](./m1-plan.md)
-- [m2-plan.md](./m2-plan.md)
-- [m3-plan.md](./m3-plan.md)
-- [m5-rollup-plan.md](./m5-rollup-plan.md)
-- [module-delivery-plan.md](./module-delivery-plan.md)
-- [perf-ssr-plan.md](./perf-ssr-plan.md)
-- [phase0-delivery-report-20261123.md](./phase0-delivery-report-20261123.md)
-- [platform-capability-parity-plan-2026-11-12.md](./platform-capability-parity-plan-2026-11-12.md)
-- [platform-improvement-plan-2026-11-11.md](./platform-improvement-plan-2026-11-11.md)
-- [project-optimization-plan-2026-11-29.md](./project-optimization-plan-2026-11-29.md)
-- [renovation-review-2026-12-04.md](./renovation-review-2026-12-04.md)
-- [schema-alignment-plan.md](./schema-alignment-plan.md)
-- [sdd-plan-8modules-2026-12-03.md](./sdd-plan-8modules-2026-12-03.md)
-- [three-role-quality-contract.md](./three-role-quality-contract.md)
-- [three-role-workflow-plan-2026-11-28.md](./three-role-workflow-plan-2026-11-28.md)
-- [three-role-workflow.md](./three-role-workflow.md)
-- [traffic-intelligence-plan.md](./traffic-intelligence-plan.md)
-- [traffic-replay-kernel-r0-plan.md](./traffic-replay-kernel-r0-plan.md)
+## 建议入口
 
-## 专项设计与审计记录
+新接手先读这 6 篇，其余按需检索：
 
-- [acceptance-evidence-2026-11-24.md](./acceptance-evidence-2026-11-24.md)
-- [ae-json-capacity-assessment.md](./ae-json-capacity-assessment.md)
-- [audit-db-cache-ops-2026-12-04.md](./audit-db-cache-ops-2026-12-04.md)
-- [audit-remediation-results-2026-11-11.md](./audit-remediation-results-2026-11-11.md)
-- [authority-triage-2026-12-03.md](./authority-triage-2026-12-03.md)
-- [b2b-shared-flow-handoff-2026-11-27.md](./b2b-shared-flow-handoff-2026-11-27.md)
-- [bot-ua-catalog-2026-11-28.md](./bot-ua-catalog-2026-11-28.md)
-- [bot-ua-source-notices.md](./bot-ua-source-notices.md)
-- [brief-deep-verification-2026-11-15.md](./brief-deep-verification-2026-11-15.md)
-- [campaign-click-api.md](./campaign-click-api.md)
-- [campaign-editor-ux-review.md](./campaign-editor-ux-review.md)
-- [campaign-visitor-binding.md](./campaign-visitor-binding.md)
-- [cicd-guard-drill.md](./cicd-guard-drill.md)
-- [click-302-p95-2026-11-26.md](./click-302-p95-2026-11-26.md)
-- [click-hot-path-latency-2026-11-16.md](./click-hot-path-latency-2026-11-16.md)
-- [evidence-gallery-implementation-2026-11-13.md](./evidence-gallery-implementation-2026-11-13.md)
-- [flow-filters-network-fields.md](./flow-filters-network-fields.md)
-- [frontend-stack-adr-2026-11-24.md](./frontend-stack-adr-2026-11-24.md)
-- [goal-compliance-review-2026-11-22.md](./goal-compliance-review-2026-11-22.md)
-- [host-policy-rollout-incident-2026-11-16.md](./host-policy-rollout-incident-2026-11-16.md)
-- [i18n-migration-tracking.md](./i18n-migration-tracking.md)
-- [inbound-parameters.md](./inbound-parameters.md)
-- [keitaro-core-business-manual-checklist.md](./keitaro-core-business-manual-checklist.md)
-- [keitaro-recon-settings.md](./keitaro-recon-settings.md)
-- [keitaro-semantic-diff-2026-11-15.md](./keitaro-semantic-diff-2026-11-15.md)
-- [local-fixture-development.md](./local-fixture-development.md)
-- [local-remote-development.md](./local-remote-development.md)
-- [m6-ui-parity-brief.md](./m6-ui-parity-brief.md)
-- [mobile-checklist.md](./mobile-checklist.md)
-- [money-data-gaps-decision-2026-11-26.md](./money-data-gaps-decision-2026-11-26.md)
-- [ops-blockers-top10-2026-11-23.md](./ops-blockers-top10-2026-11-23.md)
-- [p0-execution-revised.md](./p0-execution-revised.md)
-- [parity-execution-todo.md](./parity-execution-todo.md)
-- [parity-sweep-coverage-2026-11-24.md](./parity-sweep-coverage-2026-11-24.md)
-- [parity-todo.md](./parity-todo.md)
-- [pending-changes-triage-2026-11-30.md](./pending-changes-triage-2026-11-30.md)
-- [priority-753-719-2026-12-04.md](./priority-753-719-2026-12-04.md)
-- [progression-metrics.md](./progression-metrics.md)
-- [report-metrics.md](./report-metrics.md)
-- [repository-audit-2026-11-11.md](./repository-audit-2026-11-11.md)
-- [sdd-session-ledger.md](./sdd-session-ledger.md)
-- [six-dimension-t3-handoffs-2026-11-29.md](./six-dimension-t3-handoffs-2026-11-29.md)
-- [theme-mode-evidence.md](./theme-mode-evidence.md)
-- [uniqueness-three-layer-design-2026-11-15.md](./uniqueness-three-layer-design-2026-11-15.md)
+| 文档 | 为什么先读 |
+|---|---|
+| [../README.md](../README.md) | 仓库是什么 / 不是什么、技术栈、快速开始 |
+| [../AGENTS.md](../AGENTS.md) | 操作契约；**§0 事实基线与已知偏差** 必须先读 |
+| [acceptance-contract.md](acceptance-contract.md) | 验收口径（302 P95、缓存精确失效、Flow 过滤、转化对账、CWV） |
+| [industry-benchmark.md](industry-benchmark.md) | 行业对标与平台预期 |
+| [reviews/audit-2026-12-10/SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md) | 最近一次全平台评审：7×P0 + 38×P1 + 四波路线 |
+| [module-delivery-plan.md](module-delivery-plan.md) | 模块归属、交付粒度与交接 |
+
+## 分区统计
+
+| 区域 | 篇数 | 用途 |
+|---|---|---|
+| `docs/*.md` | 72 | 顶层：设计、契约、计划、审计记录 |
+| `docs/briefs/` | 5 | 任务简报 |
+| `docs/evidence/` | 6 | 运行期证据快照 |
+| `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
+| `docs/parity-evidence/` | 1 | 对标采集证据 |
+| `docs/plans/` | 2 | 实施计划 |
+| `docs/reviews/` | 16 | 评审报告（按日期） |
+
+---
+
+## 评审报告（`docs/reviews/`，最新优先，16 篇）
+
+> 2026-12-10 全平台评审：总报告为 [SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md)，
+> 并已建成 GitHub Issue 体系——父 [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185)，
+> 子项 #1186–#1198 通过 Sub-issues 嵌套（BRIEF + D1–D12）。
+
+- [reviews/audit-2026-12-10/SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md)
+- [reviews/audit-2026-12-10/D9.md](reviews/audit-2026-12-10/D9.md)
+- [reviews/audit-2026-12-10/D8.md](reviews/audit-2026-12-10/D8.md)
+- [reviews/audit-2026-12-10/D7.md](reviews/audit-2026-12-10/D7.md)
+- [reviews/audit-2026-12-10/D6.md](reviews/audit-2026-12-10/D6.md)
+- [reviews/audit-2026-12-10/D5.md](reviews/audit-2026-12-10/D5.md)
+- [reviews/audit-2026-12-10/D4.md](reviews/audit-2026-12-10/D4.md)
+- [reviews/audit-2026-12-10/D3.md](reviews/audit-2026-12-10/D3.md)
+- [reviews/audit-2026-12-10/D2.md](reviews/audit-2026-12-10/D2.md)
+- [reviews/audit-2026-12-10/D12.md](reviews/audit-2026-12-10/D12.md)
+- [reviews/audit-2026-12-10/D11.md](reviews/audit-2026-12-10/D11.md)
+- [reviews/audit-2026-12-10/D10.md](reviews/audit-2026-12-10/D10.md)
+- [reviews/audit-2026-12-10/D1.md](reviews/audit-2026-12-10/D1.md)
+- [reviews/audit-2026-12-10/BRIEF.md](reviews/audit-2026-12-10/BRIEF.md)
+- [reviews/2026-12-06-automation-ai-strategy-review.md](reviews/2026-12-06-automation-ai-strategy-review.md)
+- [reviews/2026-11-28-uncommitted-and-issue-audit.md](reviews/2026-11-28-uncommitted-and-issue-audit.md)
+
+## 对标契约（`docs/parity/`，20 篇）
+
+> 定义与 Keitaro 的逐项契约：跟踪入口、Flow schema/filters/monitoring、Landing 交付、S2S 日志、运行时版本。
+> 卡片（`parity/cards/`）是 M6 各线的验收卡。
+
+- [parity/campaign-transfer-contract.md](parity/campaign-transfer-contract.md)
+- [parity/entity-display-labels-contract.md](parity/entity-display-labels-contract.md)
+- [parity/flow-click-ledger-contract.md](parity/flow-click-ledger-contract.md)
+- [parity/flow-failure-boundaries.md](parity/flow-failure-boundaries.md)
+- [parity/flow-filters-contract.md](parity/flow-filters-contract.md)
+- [parity/flow-monitoring-contract.md](parity/flow-monitoring-contract.md)
+- [parity/flow-schema-contract.md](parity/flow-schema-contract.md)
+- [parity/landing-delivery-contract.md](parity/landing-delivery-contract.md)
+- [parity/landing-qa-acceptance.md](parity/landing-qa-acceptance.md)
+- [parity/network-offer-contract.md](parity/network-offer-contract.md)
+- [parity/reference-baseline.md](parity/reference-baseline.md)
+- [parity/runtime-version-contract.md](parity/runtime-version-contract.md)
+- [parity/s2s-log-contract.md](parity/s2s-log-contract.md)
+- [parity/tracking-entry-contract.md](parity/tracking-entry-contract.md)
+- [parity/ui-tokens.md](parity/ui-tokens.md)
+- [parity/user-tasks.md](parity/user-tasks.md)
+
+### 验收卡片（`parity/cards/`）
+
+- [parity/cards/m6.1-shell.md](parity/cards/m6.1-shell.md)
+- [parity/cards/m6.2-reports.md](parity/cards/m6.2-reports.md)
+- [parity/cards/m6.3-objects.md](parity/cards/m6.3-objects.md)
+- [parity/cards/m6.4-settings-users.md](parity/cards/m6.4-settings-users.md)
+
+## 证据快照（7 篇）
+
+> 运行期/采集期原始证据。数字若缺「基线 commit + 核对日期 + 观测口径 + 样本量」，不可直接引用（见 AGENTS.md §9）。
+
+- [evidence/2026-11-25-geo-ip-dbs.md](evidence/2026-11-25-geo-ip-dbs.md)
+- [evidence/2026-12-06-cf-baseline-v2.md](evidence/2026-12-06-cf-baseline-v2.md)
+- [evidence/2026-12-07-capacity-propagation.md](evidence/2026-12-07-capacity-propagation.md)
+- [evidence/2026-12-cf-baseline.md](evidence/2026-12-cf-baseline.md)
+- [evidence/2026-12-m1-release.md](evidence/2026-12-m1-release.md)
+- [evidence/2026-12-security-release-685-686.md](evidence/2026-12-security-release-685-686.md)
+- [parity-evidence/g1-2026-11-30/g1-evidence.md](parity-evidence/g1-2026-11-30/g1-evidence.md)
+
+## 简报与计划（7 篇）
+
+- [briefs/2026-12-08-deeper-hardening-brief.md](briefs/2026-12-08-deeper-hardening-brief.md)
+- [briefs/2026-12-08-issue-stewardship-and-ttl-audit.md](briefs/2026-12-08-issue-stewardship-and-ttl-audit.md)
+- [briefs/2026-12-09-smart-placement-enable-kit.md](briefs/2026-12-09-smart-placement-enable-kit.md)
+- [briefs/2026-12-09-steering-brief-v2.md](briefs/2026-12-09-steering-brief-v2.md)
+- [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
+- [plans/2026-11-24-campaigns-mantine-migration.md](plans/2026-11-24-campaigns-mantine-migration.md)
+- [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
+
+## 顶层文档（`docs/*.md`，72 篇，按字母序）
+
+- [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
+- [CHANGELOG.md](CHANGELOG.md)
+- [acceptance-contract.md](acceptance-contract.md)
+- [acceptance-evidence-2026-11-24.md](acceptance-evidence-2026-11-24.md)
+- [ae-json-capacity-assessment.md](ae-json-capacity-assessment.md)
+- [api-plan.md](api-plan.md)
+- [audit-db-cache-ops-2026-12-04.md](audit-db-cache-ops-2026-12-04.md)
+- [audit-remediation-results-2026-11-11.md](audit-remediation-results-2026-11-11.md)
+- [authority-triage-2026-12-03.md](authority-triage-2026-12-03.md)
+- [b2b-shared-flow-handoff-2026-11-27.md](b2b-shared-flow-handoff-2026-11-27.md)
+- [benchmark-brief.md](benchmark-brief.md)
+- [bot-ua-catalog-2026-11-28.md](bot-ua-catalog-2026-11-28.md)
+- [bot-ua-source-notices.md](bot-ua-source-notices.md)
+- [brief-deep-verification-2026-11-15.md](brief-deep-verification-2026-11-15.md)
+- [cache-hit-rate.md](cache-hit-rate.md)
+- [campaign-click-api.md](campaign-click-api.md)
+- [campaign-editor-ux-review.md](campaign-editor-ux-review.md)
+- [campaign-visitor-binding.md](campaign-visitor-binding.md)
+- [click-302-p95-2026-11-26.md](click-302-p95-2026-11-26.md)
+- [click-context-contract.md](click-context-contract.md)
+- [click-hot-path-latency-2026-11-16.md](click-hot-path-latency-2026-11-16.md)
+- [cloudflare-architecture-research.md](cloudflare-architecture-research.md)
+- [cloudflare-integration-plan-2026-11-22.md](cloudflare-integration-plan-2026-11-22.md)
+- [cloudflare-native-advantage-plan.md](cloudflare-native-advantage-plan.md)
+- [cloudflare-smart-placement-eval-2026-12-09.md](cloudflare-smart-placement-eval-2026-12-09.md)
+- [d1-retention-and-outbox-proposal.md](d1-retention-and-outbox-proposal.md)
+- [db-plan.md](db-plan.md)
+- [design-interaction-cloudflare-review-plan-2026-12-02.md](design-interaction-cloudflare-review-plan-2026-12-02.md)
+- [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
+- [flow-filters-network-fields.md](flow-filters-network-fields.md)
+- [frontend-plan.md](frontend-plan.md)
+- [frontend-stack-adr-2026-11-24.md](frontend-stack-adr-2026-11-24.md)
+- [goal-compliance-review-2026-11-22.md](goal-compliance-review-2026-11-22.md)
+- [handoff-2026-12-08.md](handoff-2026-12-08.md)
+- [host-policy-rollout-incident-2026-11-16.md](host-policy-rollout-incident-2026-11-16.md)
+- [i18n-implementation-plan.md](i18n-implementation-plan.md)
+- [i18n-migration-tracking.md](i18n-migration-tracking.md)
+- [inbound-parameters.md](inbound-parameters.md)
+- [industry-benchmark.md](industry-benchmark.md)
+- [issue-master-tracker-2026-12-06.md](issue-master-tracker-2026-12-06.md)
+- [keitaro-core-business-manual-checklist.md](keitaro-core-business-manual-checklist.md)
+- [keitaro-recon-settings.md](keitaro-recon-settings.md)
+- [keitaro-semantic-diff-2026-11-15.md](keitaro-semantic-diff-2026-11-15.md)
+- [local-fixture-development.md](local-fixture-development.md)
+- [local-remote-development.md](local-remote-development.md)
+- [m1-plan.md](m1-plan.md)
+- [m2-plan.md](m2-plan.md)
+- [m3-plan.md](m3-plan.md)
+- [m5-rollup-plan.md](m5-rollup-plan.md)
+- [m6-ui-parity-brief.md](m6-ui-parity-brief.md)
+- [mobile-checklist.md](mobile-checklist.md)
+- [module-delivery-plan.md](module-delivery-plan.md)
+- [money-data-gaps-decision-2026-11-26.md](money-data-gaps-decision-2026-11-26.md)
+- [ops-blockers-top10-2026-11-23.md](ops-blockers-top10-2026-11-23.md)
+- [parity-sweep-coverage-2026-11-24.md](parity-sweep-coverage-2026-11-24.md)
+- [pending-changes-triage-2026-11-30.md](pending-changes-triage-2026-11-30.md)
+- [perf-ssr-plan.md](perf-ssr-plan.md)
+- [phase0-delivery-report-20261123.md](phase0-delivery-report-20261123.md)
+- [priority-753-719-2026-12-04.md](priority-753-719-2026-12-04.md)
+- [progression-metrics.md](progression-metrics.md)
+- [renovation-review-2026-12-04.md](renovation-review-2026-12-04.md)
+- [report-metrics.md](report-metrics.md)
+- [repository-audit-2026-11-11.md](repository-audit-2026-11-11.md)
+- [schema-alignment-plan.md](schema-alignment-plan.md)
+- [sdd-plan-8modules-2026-12-03.md](sdd-plan-8modules-2026-12-03.md)
+- [sdd-session-ledger.md](sdd-session-ledger.md)
+- [six-dimension-t3-handoffs-2026-11-29.md](six-dimension-t3-handoffs-2026-11-29.md)
+- [theme-mode-evidence.md](theme-mode-evidence.md)
+- [traffic-intelligence-plan.md](traffic-intelligence-plan.md)
+- [traffic-replay-kernel-r0-plan.md](traffic-replay-kernel-r0-plan.md)
+- [uniqueness-three-layer-design-2026-11-15.md](uniqueness-three-layer-design-2026-11-15.md)
+- [verification-probes.md](verification-probes.md)
+
+## 已移除条目（文件已不存在，保留追溯）
+
+以下条目曾在本索引中出现，但对应文件已被删除或改名。保留记录是为了让历史引用可追溯；**不要重新添加为有效链接**。
+
+- ~~90-PLAN.md~~ — 文件不存在
+- ~~agile-delivery-plan-2026-11-27.md~~ — 文件不存在
+- ~~bold-iterations-plan-2026-11-23.md~~ — 文件不存在
+- ~~cicd-automation-plan.md~~ — 文件不存在
+- ~~github-workflow.md~~ — 文件不存在
+- ~~platform-capability-parity-plan-2026-11-12.md~~ — 文件不存在
+- ~~platform-improvement-plan-2026-11-11.md~~ — 文件不存在
+- ~~project-optimization-plan-2026-11-29.md~~ — 文件不存在
+- ~~cicd-guard-drill.md~~ — 文件不存在
+- ~~evidence-gallery-implementation-2026-11-13.md~~ — 文件不存在
+- ~~p0-execution-revised.md~~ — 文件不存在
+- ~~parity-execution-todo.md~~ — 文件不存在
+- ~~parity-todo.md~~ — 文件不存在

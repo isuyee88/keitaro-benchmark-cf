@@ -1,4 +1,4 @@
-// Acceptance contract for the client first-hop 302 probe (three-role-quality-contract):
+// Acceptance contract for the client first-hop 302 probe (docs/acceptance-contract.md):
 // nearest-rank client P95 strictly below 200ms over at least 200 successful samples.
 export const STRICT_P95_MS = 200;
 export const MIN_ACCEPTANCE_SAMPLES = 200;
