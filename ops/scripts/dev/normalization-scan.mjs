@@ -73,7 +73,7 @@ const mdFiles = walk("docs", (p) => p.endsWith(".md")).filter((p) => !rel(p).end
 const docs = mdFiles.map((p) => {
   const text = read(p);
   const path = rel(p);
-  const title = (text.match(/^#\s+(.+)$/m) ?? [, ""])[1].trim();
+  const title = (text.match(/^#\s+(.+)$/m) ?? ["", ""])[1].trim();
   const dated = /20\d\d-\d\d-\d\d/.test(path);
   const archiveHint = ARCHIVE_HINT.some((re) => re.test(path));
   const liveHint = LIVE_PATTERNS.some((re) => re.test(path));
@@ -94,7 +94,7 @@ const routeFiles = walk("src/routes", (p) => p.endsWith(".ts") && !p.includes(".
 const endpoints = [];
 for (const p of routeFiles) {
   const text = read(p);
-  const router = (text.match(/const\s+(\w+)\s*=\s*new\s+Hono/) ?? [, ""])[1];
+  const router = (text.match(/const\s+(\w+)\s*=\s*new\s+Hono/) ?? ["", ""])[1];
   const mount = mountMap.get(router) ?? `?(${router})`;
   for (const m of text.matchAll(/\.(get|post|put|patch|delete)\(\s*["'`]([^"'`]+)["'`]/g)) {
     const path = m[2];
