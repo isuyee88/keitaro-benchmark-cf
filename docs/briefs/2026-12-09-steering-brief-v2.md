@@ -23,7 +23,7 @@
 ### Q4 除你我之外，什么能证明结果正确
 - 每条 issue 的**终态证据**（PR 链接/合并记录/证据注释/关闭理由）；
 - 产线可复跑探针（docs/verification-probes.md）；
-- `docs/briefs/stewardship-ledger-*.md` 台账；/api/health 版本与 tag。
+- `docs/issue-master-tracker-2026-12-06.md` 台账；/api/health 版本与 tag。
 
 ## 3. Cloudflare 模块最佳实践导入（分模块）
 - 版本与元数据（已做：CF_VERSION_METADATA + 版本观测 + 三档 TTL 变体）；扩展：版本 tag 写入点击 AE（按版本 AB 评估已完成 x-cf-version/requestContext.v）。
