@@ -1375,14 +1375,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     undefined,
     flowOpen,
   );
-  // #1148 E1：整页编辑器（PAGE_EDITOR_ENTITIES）不注册 dialog layer——Escape 不再关闭并跳回列表；
-  // 仅真正的 modal 布局（ui.editor === "modal" 且不在整页集内）才由 layer 接管 Escape/焦点。
-  const entityModalLayer = useDialogLayer(
-    entityModalDialogRef,
-    close,
-    entityModalCloseRef,
-    ui.editor === "modal" && !PAGE_EDITOR_ENTITIES.has(name),
-  );
+  // #1148 E1（修订）：Escape 语义统一——所有整页/普通编辑器按 Esc 即“关闭并离开”（经 SingleLeaveBlocker 草稿守卫确认）。
+  // 内嵌子弹窗（Flow/Create/Attach/日期选择等）各自 useDialogLayer 叠加为更高层并独占 Escape（dialog-layer isTop 判定，
+  // 且其 keydown 用 capture 先于本层），所以本层不会抢走嵌套弹窗的 Esc；campaigns 由上方自身 keydown 处理
+  // （带 flowOverlayId/flowOpen/attachOpen 守卫）。这样 offers/flows/landings/sources/networks/domains/groups/campaigns
+  // 行为一致（e2e entity-dirty-leave 编码的预期）：Esc → leaveTo → 脏时弹确认。
+  const entityModalLayer = useDialogLayer(entityModalDialogRef, close, entityModalCloseRef, ui.editor !== "campaign");
 
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");

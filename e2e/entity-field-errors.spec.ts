@@ -20,7 +20,7 @@ test.describe("#621 实体保存字段级错误映射", () => {
         { path: "unknown_field", message: "Unknown veto" },
       ]);
     await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-offers-name").fill("My Offer");
     await page.getByTestId("field-offers-url").fill("https://example.com/x");
     await page.getByRole("button", { name: "Create", exact: true }).click();
@@ -42,7 +42,7 @@ test.describe("#621 实体保存字段级错误映射", () => {
     const fixture = await mockEditorApi(page);
     fixture.saveHook = async () => ({ status: 400, body: { ok: false, status: 400, error: "out of stock" } });
     await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-offers-name").fill("My Offer");
     await page.getByTestId("field-offers-url").fill("https://example.com/x");
     await page.getByRole("button", { name: "Create", exact: true }).click();
@@ -58,7 +58,7 @@ test.describe("#621 实体保存字段级错误映射", () => {
       body: { ok: false, status: 409, error: "unique constraint violated" },
     });
     await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-offers-name").fill("dup");
     await page.getByTestId("field-offers-url").fill("https://example.com/dup");
     await page.getByRole("button", { name: "Create", exact: true }).click();
