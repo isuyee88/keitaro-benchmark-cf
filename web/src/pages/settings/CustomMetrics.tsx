@@ -76,6 +76,8 @@ export default function CustomMetrics({
           rows={items}
           getKey={(item) => item.id}
           emptyText="No data"
+          resizableColumns
+          storeColumnsKey="custom-metrics.columns.v1"
           columns={
             [
               { accessor: "id", title: "ID", width: 80 },

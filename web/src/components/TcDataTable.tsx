@@ -33,6 +33,14 @@ interface TcDataTableProps<T> {
    * `ipdb-row-<id>`) so e2e can reach a whole row, not just a cell inside it.
    */
   getRowAttributes?: (record: T, index: number) => Record<string, unknown>;
+  /**
+   * #1148「自适应宽度」统一能力：开启 mantine-datatable 原生列宽拖拽并将列
+   * 顺序/宽度/显隐持久化到 localStorage（需同时提供稳定的 `storeColumnsKey`）。
+   * 与旗舰 MantineEntityList 的列宽自适应/持久化对齐，各调用页按需开启。
+   */
+  resizableColumns?: boolean;
+  /** storeColumnsKey：持久化键（每个表的稳定唯一值）；开启 resizableColumns 时必填。 */
+  storeColumnsKey?: string;
 }
 
 /** Drill a (possibly dot-notation, e.g. "profile.name") accessor into a record. */
@@ -103,6 +111,29 @@ export function nextSortStatus<T>(
  * columns whose accessor starts with `__` (e.g. `__actions`) are never sortable either: they carry no
  * row data to compare, and a false sort arrow would signal an action that does not exist.
  */
+/**
+ * Decorate consumer columns with the primitive's defaults: client-side sortability on every
+ * accessor column (except `__`-prefixed action columns), optional resizable widths, and the
+ * loading skeleton render (no DOM in headless render — pure data shaping, exported-adjacent helper).
+ */
+function decorateColumns<T>(
+  columns: DataTableColumn<T>[],
+  skeletonActive: boolean,
+  resizableColumns: boolean,
+): DataTableColumn<T>[] {
+  return columns.map((col) => {
+    const base =
+      col.sortable === false || col.accessor == null || !col.title || String(col.accessor).startsWith("__")
+        ? col
+        : { ...col, sortable: true };
+    // #1148：自适应宽度/持久化——开启后每个有 accessor 的列可拖拽调宽，storeColumnsKey 持久化。
+    const withResize = resizableColumns && col.accessor != null ? { ...base, resizable: true } : base;
+    return skeletonActive
+      ? { ...withResize, render: () => <Skeleton height={16} radius="sm" width="70%" /> }
+      : withResize;
+  });
+}
+
 const SORT_ICONS = {
   sorted: (
     <svg
@@ -139,6 +170,7 @@ const SORT_ICONS = {
   ),
 };
 
+// eslint-disable-next-line complexity -- 单一表格原语：按 opt-in 汇聚 sort/row-attrs/resizable/density 一簇能力，分支即独立能力入口
 export default function TcDataTable<T>({
   rows,
   columns,
@@ -152,6 +184,8 @@ export default function TcDataTable<T>({
   initialSort,
   rowClassName,
   getRowAttributes,
+  resizableColumns = false,
+  storeColumnsKey,
 }: TcDataTableProps<T>) {
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<T> | null>(() =>
     initialSort ? { columnAccessor: initialSort.key, direction: initialSort.dir } : null,
@@ -164,15 +198,8 @@ export default function TcDataTable<T>({
     : sortedRows;
 
   const sortableColumns = useMemo(
-    () =>
-      columns.map((col) => {
-        const base =
-          col.sortable === false || col.accessor == null || !col.title || String(col.accessor).startsWith("__")
-            ? col
-            : { ...col, sortable: true };
-        return skeletonActive ? { ...base, render: () => <Skeleton height={16} radius="sm" width="70%" /> } : base;
-      }),
-    [columns, skeletonActive],
+    () => decorateColumns(columns, skeletonActive, resizableColumns),
+    [columns, skeletonActive, resizableColumns],
   );
 
   const handleSort = (next: DataTableSortStatus<T>) =>
@@ -200,6 +227,7 @@ export default function TcDataTable<T>({
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}
         {...(getRowAttributes ? { customRowAttributes: getRowAttributes } : {})}
+        {...(resizableColumns && storeColumnsKey ? { storeColumnsKey } : {})}
         sortIcons={SORT_ICONS}
         {...(sortProps as object)}
       />

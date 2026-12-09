@@ -100,6 +100,8 @@ export default function ConversionTypes({
           rows={items}
           getKey={(item) => item.id}
           emptyText={t("settings.conversionTypes.noData")}
+          resizableColumns
+          storeColumnsKey="conversion-types.columns.v1"
           columns={
             [
               {

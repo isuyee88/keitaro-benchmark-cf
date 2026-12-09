@@ -292,6 +292,8 @@ export default function GeoDbs({
               getKey={(row) => row.key}
               getRowAttributes={(row) => (row.rowId ? { "data-testid": `ipdb-row-${row.rowId}` } : {})}
               emptyText="No data"
+              resizableColumns
+              storeColumnsKey="geo-dbs.columns.v1"
               fetching={q.isFetching}
               columns={
                 [

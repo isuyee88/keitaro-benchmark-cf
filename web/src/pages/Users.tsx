@@ -93,6 +93,8 @@ export default function Users() {
           rows={rows}
           getKey={(row) => (row.kind === "environment-admin" ? "environment-admin" : String(row.user.id))}
           emptyText="No data"
+          resizableColumns
+          storeColumnsKey="users.columns.v1"
           columns={
             [
               {

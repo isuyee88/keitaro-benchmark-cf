@@ -105,6 +105,8 @@ export default function GeoProfiles() {
           rows={items}
           getKey={(item) => item.id}
           emptyText={q.isLoading ? "Loading…" : "No data"}
+          resizableColumns
+          storeColumnsKey="geo-profiles.columns.v1"
           columns={
             [
               {
