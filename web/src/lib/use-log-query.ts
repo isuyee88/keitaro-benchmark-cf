@@ -64,12 +64,14 @@ export function useLogQuery<C extends LogCursor>(
     const next = resetLogObservation(params);
     const freshSnapshot = new Date().toISOString();
     next.set("snapshot", freshSnapshot);
-    // A fixed clock or a custom range still needs a fresh request, even when its URL is unchanged.
-    if (freshSnapshot === snapshotIso) setRevision(crypto.randomUUID());
+    // Always bump revision so custom/historical ranges also refetch without remounting the page.
+    setRevision(crypto.randomUUID());
     void navigate(writeLogLocation(next), { replace: true });
   };
   const changeQuery = (next: URLSearchParams, replace = false) => {
-    const location = writeLogLocation(next);
+    const nextWithSnapshot = new URLSearchParams(next);
+    nextWithSnapshot.set("snapshot", new Date().toISOString());
+    const location = writeLogLocation(nextWithSnapshot);
     if (location.search === search && location.hash === hash) refresh();
     else void navigate(location, { replace });
   };

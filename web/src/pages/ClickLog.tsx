@@ -15,7 +15,7 @@ import EntityRefLink from "../components/EntityRefLink";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { logEntityForColumn } from "../lib/entity-link";
 import { useLogQuery } from "../lib/use-log-query";
-import { parseClickCursor, resetLogObservation } from "../lib/log-query";
+import { parseClickCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
@@ -48,8 +48,8 @@ import {
 type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ClickLog() {
-  const [params, setParams] = useSearchParams();
-  const { hash } = useLocation();
+  const [params] = useSearchParams();
+  const { search, hash } = useLocation();
   const navigate = useNavigate();
   // #141 余项：排序入 URL——刷新/分享/后退恢复；白名单校验失败回落默认排序（表示层状态 fail-open）。
   // parse 返回的 key 是 string，此处用 CLICK_SORTABLE_KEYS 的字面量类型收窄（白名单本身即 ClickColumnKey 子集）。
@@ -59,30 +59,15 @@ export default function ClickLog() {
       ? { key: parsed.key as ClickColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ClickLogSort) => {
-    setParams(appendLogSortParams(resetLogObservation(params), next));
+    const nextParams = appendLogSortParams(resetLogObservation(readLogLocation(search, hash)), next);
+    nextParams.set("snapshot", new Date().toISOString());
+    void navigate(writeLogLocation(nextParams));
   };
-  // #170：可见列随 params 进 URL。key 变化会重挂载视图，故初值读 URL cols，本地存储作后备。
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
     void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
-  return (
-    <ClickLogView
-      /* #447：列选择也写进 URL，若把它计入重挂载 key，每次勾选都会重挂载整个视图、
-         列选择面板随即关闭（用户刚点的选择看不见）。分页/游标只需在筛选与排序变化时重置。 */
-      key={(() => {
-        const k = new URLSearchParams(params);
-        k.delete("cols");
-        k.delete("page");
-        k.delete("cursors");
-        return k.toString();
-      })()}
-      sort={sort}
-      onSortChange={onSortChange}
-      urlCols={urlCols}
-      onColsChange={onColsChange}
-    />
-  );
+  return <ClickLogView sort={sort} onSortChange={onSortChange} urlCols={urlCols} onColsChange={onColsChange} />;
 }
 
 function ClickLogView({

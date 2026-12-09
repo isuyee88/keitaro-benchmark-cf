@@ -13,7 +13,7 @@ import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
-import { parseConversionCursor, resetLogObservation } from "../lib/log-query";
+import { parseConversionCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import FilterDialog from "../components/FilterDialog";
@@ -45,8 +45,8 @@ import {
 type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | null;
 
 export default function ConversionLog() {
-  const [params, setParams] = useSearchParams();
-  const { hash } = useLocation();
+  const [params] = useSearchParams();
+  const { search, hash } = useLocation();
   const navigate = useNavigate();
   // #141-B：排序入 URL（与 ClickLog 同一契约）——刷新/分享/后退恢复；白名单外回落默认排序。
   const parsed = parseLogSortParams(params, CONVERSION_SORTABLE_KEYS);
@@ -55,29 +55,15 @@ export default function ConversionLog() {
       ? { key: parsed.key as ConversionColumnKey, dir: parsed.dir }
       : null;
   const onSortChange = (next: ConversionLogSort) => {
-    setParams(appendLogSortParams(resetLogObservation(params), next));
+    const nextParams = appendLogSortParams(resetLogObservation(readLogLocation(search, hash)), next);
+    nextParams.set("snapshot", new Date().toISOString());
+    void navigate(writeLogLocation(nextParams));
   };
   const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
     void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
   };
-  return (
-    <ConversionLogView
-      /* #447：列选择也写进 URL，若把它计入重挂载 key，每次勾选都会重挂载整个视图、
-         列选择面板随即关闭（用户刚点的选择看不见）。分页/游标只需在筛选与排序变化时重置。 */
-      key={(() => {
-        const k = new URLSearchParams(params);
-        k.delete("cols");
-        k.delete("page");
-        k.delete("cursors");
-        return k.toString();
-      })()}
-      sort={sort}
-      onSortChange={onSortChange}
-      urlCols={urlCols}
-      onColsChange={onColsChange}
-    />
-  );
+  return <ConversionLogView sort={sort} onSortChange={onSortChange} urlCols={urlCols} onColsChange={onColsChange} />;
 }
 
 function ConversionLogView({

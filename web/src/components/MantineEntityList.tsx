@@ -2711,13 +2711,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             setSelected([...new Set([...kept, ...records.map((row) => String(row.id))])]);
           }}
           emptyState={
-            <div data-testid="entity-empty">
-              <Text data-testid={`${name}-mantine-empty`} style={{ color: "var(--tc-text)" }}>
-                {L("No data")}
-              </Text>
-            </div>
+            listQ.isLoading || listQ.isFetching || listQ.isError ? (
+              <></>
+            ) : (
+              <div data-testid="entity-empty">
+                <Text data-testid={`${name}-mantine-empty`} style={{ color: "var(--tc-text)" }}>
+                  {L("No data")}
+                </Text>
+              </div>
+            )
           }
-          noRecordsText={L("No data")}
+          noRecordsText={listQ.isLoading || listQ.isFetching || listQ.isError ? "" : L("No data")}
         />
       </div>
 
