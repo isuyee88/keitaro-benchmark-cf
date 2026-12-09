@@ -166,4 +166,13 @@ describe("TcDataTable (#676 primitive)", () => {
     expect(html).toContain('data-testid="ipdb-row-1"');
     expect(html).toContain('data-testid="ipdb-row-2"');
   });
+
+  it("does not render a sort arrow for pseudo-operation columns (accessor starting with __)", () => {
+    const rows = [{ id: "1" }] as never;
+    const html = renderTable(rows, {
+      columns: [{ accessor: "__actions", title: "Actions", render: () => "edit" }] as never,
+    });
+    expect(html).toContain("Actions");
+    expect(html).not.toMatch(/data-sort-icon=/);
+  });
 });

@@ -99,7 +99,9 @@ export function nextSortStatus<T>(
  * Every column with an accessor that is not explicitly `sortable: false` is made sortable; clicking
  * a header cycles asc -> desc -> none and re-orders rows via `sortRows` (numbers numeric, strings
  * localeCompare, nulls last). Passing `sortable: false` on a column keeps it non-sortable, and
- * columns without an accessor are never sortable (there is no value key to compare).
+ * columns without an accessor are never sortable (there is no value key to compare). Pseudo-operation
+ * columns whose accessor starts with `__` (e.g. `__actions`) are never sortable either: they carry no
+ * row data to compare, and a false sort arrow would signal an action that does not exist.
  */
 const SORT_ICONS = {
   sorted: (
@@ -164,7 +166,10 @@ export default function TcDataTable<T>({
   const sortableColumns = useMemo(
     () =>
       columns.map((col) => {
-        const base = col.sortable === false || col.accessor == null || !col.title ? col : { ...col, sortable: true };
+        const base =
+          col.sortable === false || col.accessor == null || !col.title || String(col.accessor).startsWith("__")
+            ? col
+            : { ...col, sortable: true };
         return skeletonActive ? { ...base, render: () => <Skeleton height={16} radius="sm" width="70%" /> } : base;
       }),
     [columns, skeletonActive],
@@ -179,6 +184,7 @@ export default function TcDataTable<T>({
   return (
     <div data-testid={testId} className="tc-datatable" aria-busy={skeletonActive || undefined}>
       <DataTable<T>
+        className="tc-datatable"
         idAccessor={skeletonActive ? ("__skeletonId" as unknown as (r: T) => string) : getKey}
         records={displayRows}
         columns={sortableColumns}
