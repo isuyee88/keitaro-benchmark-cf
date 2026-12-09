@@ -46,6 +46,47 @@ export async function mockDashboardApi(page: Page): Promise<void> {
       },
     }),
   );
+  await page.route("**/api/dashboard/bootstrap**", (r) => {
+    const url = new URL(r.request().url());
+    const since = url.searchParams.get("since_iso") ?? "2026-11-01T00:00:00Z";
+    const dims = (url.searchParams.get("dims") ?? "")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const panels = Object.fromEntries(dims.map((dim) => [dim, { ok: true, data: { ok: true, dim, since, rows: [] } }]));
+    const summaryData = {
+      ok: true,
+      since,
+      clicks: 0,
+      uniques: 0,
+      conversions: 0,
+      rejected: 0,
+      cost: 0,
+      revenue: 0,
+      payout: 0,
+      profit: 0,
+      roi: 0,
+      conversionRate: 0,
+    };
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        since,
+        bucket: url.searchParams.get("bucket") ?? "hour",
+        ...(url.searchParams.get("include_summary") === "0" ? {} : { summary: { ok: true, data: summaryData } }),
+        series: { ok: true, data: { ok: true, since, rows: [] } },
+        panels,
+        ...(url.searchParams.get("include_recent") === "0"
+          ? {}
+          : { recent: { ok: true, data: { ok: true, since, limit: 10, rows: [], next_before: null } } }),
+        ...(url.searchParams.get("include_campaigns") === "1"
+          ? { campaigns: { ok: true, data: { rows: [], truncated: false } } }
+          : {}),
+      }),
+    });
+  });
   await page.route("**/api/runtime/custom-metrics**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),

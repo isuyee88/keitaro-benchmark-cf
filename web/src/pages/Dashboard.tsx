@@ -13,8 +13,9 @@ import DateRange, { rangeBounds } from "../components/DateRange";
 import KpiCards, { DASHBOARD_KPIS } from "../components/KpiCards";
 import ReportGrid, { type GridColumn } from "../components/ReportGrid";
 import { Icon } from "../components/icons";
-import { CLICK_COLUMNS, fetchClicks, type ClickRow } from "../lib/clicks";
+import { CLICK_COLUMNS, fetchClicks, type ClickPage, type ClickRow } from "../lib/clicks";
 import { listAllEntities } from "../lib/entities";
+import { fetchDashboardBootstrap, type BootstrapSection, type CampaignOption } from "../lib/dashboard-bootstrap";
 import {
   DASHBOARD_COMPARE_FACTORS,
   DASHBOARD_PANEL_COLUMN_OPTIONS,
@@ -149,6 +150,10 @@ function DashboardPanel({
   until,
   campaignId,
   selectedColumns,
+  bootstrapPending,
+  bootstrapError,
+  bootstrapSection,
+  fallbackEnabled,
 }: {
   dim: DashboardPanelKey;
   title: string;
@@ -156,24 +161,44 @@ function DashboardPanel({
   until?: string;
   campaignId: string;
   selectedColumns: DashboardPanelColumnKey[];
+  bootstrapPending: boolean;
+  bootstrapError?: Error | null;
+  bootstrapSection?: BootstrapSection<ReportRow[]>;
+  fallbackEnabled: boolean;
 }) {
+  const shouldFetchStandalone =
+    selectedColumns.length > 0 && !bootstrapPending && (fallbackEnabled || (!bootstrapError && !bootstrapSection));
   const q = useQuery({
     queryKey: ["dash", "panel", dim, since, until, campaignId],
     queryFn: () =>
       fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
-    enabled: selectedColumns.length > 0,
+    enabled: shouldFetchStandalone,
   });
+  const isPending =
+    selectedColumns.length > 0 &&
+    (shouldFetchStandalone ? q.isPending : bootstrapPending || (!bootstrapError && !bootstrapSection));
+  const errorMessage = shouldFetchStandalone
+    ? q.isError
+      ? q.error.message
+      : undefined
+    : bootstrapError
+      ? bootstrapError.message
+      : bootstrapSection && !bootstrapSection.ok
+        ? bootstrapSection.error
+        : undefined;
+  const rows = shouldFetchStandalone ? (q.data ?? []) : bootstrapSection?.ok ? bootstrapSection.data : [];
+
   return (
     <section className="tc-panel" data-testid={`panel-${dim}`}>
-      {selectedColumns.length === 0 || q.isPending || q.isError ? (
+      {selectedColumns.length === 0 || isPending || errorMessage ? (
         <>
           <h2 className="border-b border-[var(--tc-border)] px-3 py-2 text-sm">{title}</h2>
           {selectedColumns.length === 0 ? (
             <p className="p-3 text-sm text-[var(--tc-muted)]">No top block columns selected.</p>
-          ) : q.isError ? (
+          ) : errorMessage ? (
             <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-              {title} failed: {q.error.message}
+              {title} failed: {errorMessage}
             </p>
           ) : (
             <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
@@ -182,10 +207,46 @@ function DashboardPanel({
           )}
         </>
       ) : (
-        <PanelTable dim={dim} title={title} rows={q.data} selectedColumns={selectedColumns} />
+        <PanelTable dim={dim} title={title} rows={rows} selectedColumns={selectedColumns} />
       )}
     </section>
   );
+}
+
+interface ResolvedSection<T> {
+  isPending: boolean;
+  isError: boolean;
+  error: Error | null;
+  data?: T;
+}
+
+function resolveBootstrapSection<T>(
+  enabled: boolean,
+  useStandalone: boolean,
+  bootstrapPending: boolean,
+  bootstrapError: Error | null,
+  bootstrapSection: BootstrapSection<T> | undefined,
+  standalone: { isPending: boolean; isError: boolean; error: unknown; data?: T },
+): ResolvedSection<T> {
+  if (!enabled) return { isPending: false, isError: false, error: null };
+  if (useStandalone) {
+    return {
+      isPending: standalone.isPending,
+      isError: standalone.isError,
+      error:
+        standalone.error instanceof Error
+          ? standalone.error
+          : standalone.error
+            ? new Error(String(standalone.error))
+            : null,
+      data: standalone.data,
+    };
+  }
+  if (bootstrapPending) return { isPending: true, isError: false, error: null };
+  if (bootstrapError) return { isPending: false, isError: true, error: bootstrapError };
+  if (!bootstrapSection) return { isPending: true, isError: false, error: null };
+  if (!bootstrapSection.ok) return { isPending: false, isError: true, error: new Error(bootstrapSection.error) };
+  return { isPending: false, isError: false, error: null, data: bootstrapSection.data };
 }
 
 export default function Dashboard() {
@@ -255,6 +316,16 @@ export default function Dashboard() {
           ? "month"
           : "day";
 
+  const selectedPanels = DASHBOARD_PANEL_OPTIONS.filter((panel) => preferences.panels.includes(panel.key));
+  const recentColumns = RECENT_COLUMNS.filter((column) => preferences.recentColumns.some((key) => key === column.key));
+  const needSummary = preferences.metrics.length > 0;
+  const needRecent = recentColumns.length > 0;
+  const panelDims = useMemo(
+    () => (preferences.panelColumns.length > 0 ? selectedPanels.map((panel) => panel.key) : []),
+    [preferences.panelColumns.length, selectedPanels],
+  );
+  const panelDimsKey = panelDims.join(",");
+
   const compareSinceIso = useMemo(() => {
     if (compare === "off") return null;
     // 对比区间 = [since - window*factor, since)：同长窗口，终点即主区间起点。
@@ -265,12 +336,81 @@ export default function Dashboard() {
     const windowMs = until ? Date.parse(until) - Date.parse(since) : rangeHours(range) * 3600_000;
     return new Date(Date.parse(since) - windowMs * factor).toISOString();
   }, [compare, since, until, range, compareFactor]);
+
+  const bootstrapScopeKey = JSON.stringify([
+    since,
+    until ?? "",
+    campaignId,
+    bucket,
+    panelDimsKey,
+    needSummary,
+    needRecent,
+    compareSinceIso ?? "",
+  ]);
+  const [retryFlags, setRetryFlags] = useState<{
+    scope: string;
+    summary?: boolean;
+    series?: boolean;
+    campaigns?: boolean;
+  }>({ scope: "" });
+  const activeRetries = retryFlags.scope === bootstrapScopeKey ? retryFlags : { scope: bootstrapScopeKey };
+
+  const bootstrapQuery = useQuery({
+    queryKey: [
+      "dash",
+      "bootstrap",
+      since,
+      until,
+      campaignId,
+      bucket,
+      panelDimsKey,
+      needSummary,
+      needRecent,
+      compareSinceIso,
+    ],
+    queryFn: ({ signal }) =>
+      fetchDashboardBootstrap({
+        sinceIso: since,
+        untilIso: until,
+        campaignId: campaignId || undefined,
+        bucket,
+        dims: panelDims,
+        includeSummary: needSummary,
+        includeRecent: needRecent,
+        recentLimit: 10,
+        includeCampaigns: !qc.getQueryData(["dash", "campaigns"]),
+        compareSinceIso,
+        signal,
+      }),
+    retry: false,
+  });
+
+  const bootstrapData = bootstrapQuery.data?.supported ? bootstrapQuery.data : undefined;
+  const fallbackEnabled = bootstrapQuery.data?.supported === false;
+  const bootstrapError = bootstrapQuery.isError ? (bootstrapQuery.error as Error) : null;
+  const campaignsTruncated = Boolean(bootstrapData?.campaigns?.ok && bootstrapData.campaigns.data.truncated);
+
+  useEffect(() => {
+    if (bootstrapData?.campaigns?.ok && !bootstrapData.campaigns.data.truncated) {
+      qc.setQueryData(["dash", "campaigns"], bootstrapData.campaigns.data.rows);
+    }
+  }, [bootstrapData, qc]);
+
+  const useStandaloneCompareSummary =
+    !!compareSinceIso &&
+    !bootstrapQuery.isPending &&
+    (fallbackEnabled || (!bootstrapError && !bootstrapData?.compareSummary));
   const compareSummaryQuery = useQuery({
     queryKey: ["dash", "summary", compareSinceIso, since, campaignId],
     queryFn: () => fetchSummary(compareSinceIso!, { untilIso: since, campaignId: campaignId || undefined }),
     retry: false,
-    enabled: !!compareSinceIso,
+    enabled: useStandaloneCompareSummary,
   });
+
+  const useStandaloneCompareSeries =
+    !!compareSinceIso &&
+    !bootstrapQuery.isPending &&
+    (fallbackEnabled || (!bootstrapError && !bootstrapData?.compareSeries));
   const compareSeriesQuery = useQuery({
     queryKey: ["dash", "compare-series", bucket, compareSinceIso, since, campaignId],
     queryFn: () =>
@@ -280,62 +420,141 @@ export default function Dashboard() {
         untilIso: since,
       }),
     retry: false,
-    enabled: !!compareSinceIso,
+    enabled: useStandaloneCompareSeries,
   });
 
+  const cachedCampaigns = qc.getQueryData<CampaignOption[]>(["dash", "campaigns"]);
+  const useStandaloneCampaigns =
+    Boolean(activeRetries.campaigns) ||
+    fallbackEnabled ||
+    campaignsTruncated ||
+    (!bootstrapQuery.isPending && !bootstrapError && !bootstrapData?.campaigns && !cachedCampaigns);
   const campaignsQuery = useQuery({
     queryKey: ["dash", "campaigns"],
     queryFn: () => listAllEntities("campaigns"),
     retry: false,
+    enabled: useStandaloneCampaigns,
   });
 
+  const useStandaloneSummary =
+    needSummary &&
+    (Boolean(activeRetries.summary) ||
+      (!bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.summary))));
   const summaryQuery = useQuery({
     queryKey: ["dash", "summary", since, until, campaignId],
     queryFn: () => fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
     retry: false,
+    enabled: useStandaloneSummary,
   });
 
-  const deltas = useMemo(
-    () =>
-      summaryDeltas(
-        summaryQuery.isSuccess ? summaryQuery.data : undefined,
-        compareSummaryQuery.isSuccess ? compareSummaryQuery.data : undefined,
-      ),
-    [summaryQuery.isSuccess, summaryQuery.data, compareSummaryQuery.isSuccess, compareSummaryQuery.data],
-  );
-  const comparePoints: TimeSeriesPoint[] = compareSeriesQuery.data ?? [];
-
+  const useStandaloneSeries =
+    Boolean(activeRetries.series) ||
+    (!bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.series)));
   const seriesQuery = useQuery({
     queryKey: ["dash", "series", bucket, since, until, campaignId],
     queryFn: () =>
       fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
+    enabled: useStandaloneSeries,
   });
 
+  const useStandaloneRecent =
+    needRecent && !bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.recent));
   const recentQuery = useQuery({
     queryKey: ["dash", "recent", since, until, campaignId],
     queryFn: () => fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
     retry: false,
-    enabled: preferences.recentColumns.length > 0,
+    enabled: useStandaloneRecent,
   });
+
+  const summaryState = resolveBootstrapSection(
+    needSummary,
+    useStandaloneSummary,
+    bootstrapQuery.isPending,
+    bootstrapError,
+    bootstrapData?.summary,
+    summaryQuery,
+  );
+  const compareSummaryState = resolveBootstrapSection(
+    !!compareSinceIso && needSummary,
+    useStandaloneCompareSummary,
+    bootstrapQuery.isPending,
+    bootstrapError,
+    bootstrapData?.compareSummary,
+    compareSummaryQuery,
+  );
+  const seriesState = resolveBootstrapSection(
+    true,
+    useStandaloneSeries,
+    bootstrapQuery.isPending,
+    bootstrapError,
+    bootstrapData?.series
+      ? bootstrapData.series.ok
+        ? { ok: true, data: bootstrapData.series.data.rows }
+        : bootstrapData.series
+      : undefined,
+    seriesQuery,
+  );
+  const compareSeriesState = resolveBootstrapSection(
+    !!compareSinceIso,
+    useStandaloneCompareSeries,
+    bootstrapQuery.isPending,
+    bootstrapError,
+    bootstrapData?.compareSeries
+      ? bootstrapData.compareSeries.ok
+        ? { ok: true, data: bootstrapData.compareSeries.data.rows }
+        : bootstrapData.compareSeries
+      : undefined,
+    compareSeriesQuery,
+  );
+  const recentState = resolveBootstrapSection<ClickPage>(
+    needRecent,
+    useStandaloneRecent,
+    bootstrapQuery.isPending,
+    bootstrapError,
+    bootstrapData?.recent,
+    recentQuery,
+  );
+  const campaignOptions: CampaignOption[] = useStandaloneCampaigns
+    ? (campaignsQuery.data ?? []).map((row) => ({ id: String(row.id), name: String(row.name ?? row.id) }))
+    : bootstrapData?.campaigns?.ok && !bootstrapData.campaigns.data.truncated
+      ? bootstrapData.campaigns.data.rows
+      : (cachedCampaigns ?? []);
+  const campaignsError = useStandaloneCampaigns
+    ? campaignsQuery.isError
+      ? campaignsQuery.error
+      : null
+    : bootstrapData?.campaigns && !bootstrapData.campaigns.ok
+      ? new Error(bootstrapData.campaigns.error)
+      : null;
+
+  const deltas = useMemo(
+    () =>
+      summaryDeltas(
+        !summaryState.isPending && !summaryState.isError ? summaryState.data : undefined,
+        !compareSummaryState.isPending && !compareSummaryState.isError ? compareSummaryState.data : undefined,
+      ),
+    [summaryState, compareSummaryState],
+  );
+  const comparePoints: TimeSeriesPoint[] =
+    !compareSeriesState.isPending && !compareSeriesState.isError ? (compareSeriesState.data ?? []) : [];
 
   const refresh = () => {
     if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
     const nextNow = Date.now();
     const nextBounds = rangeBounds(dateValue, nextNow);
     if (nextBounds.since === since && nextBounds.until === until) {
+      setRetryFlags({ scope: bootstrapScopeKey });
       void qc.invalidateQueries({ queryKey: ["dash"] });
     } else {
       setManualClock({ snapshot: querySnapshot, now: nextNow });
     }
   };
 
-  const points: TimeSeriesPoint[] = seriesQuery.data ?? [];
+  const points: TimeSeriesPoint[] = !seriesState.isPending && !seriesState.isError ? (seriesState.data ?? []) : [];
   const hiddenKpis = DASHBOARD_KPIS.filter((metric) => !preferences.metrics.some((key) => key === metric.key)).map(
     (metric) => metric.key,
   );
-  const selectedPanels = DASHBOARD_PANEL_OPTIONS.filter((panel) => preferences.panels.includes(panel.key));
-  const recentColumns = RECENT_COLUMNS.filter((column) => preferences.recentColumns.some((key) => key === column.key));
 
   return (
     <section>
@@ -351,12 +570,12 @@ export default function Dashboard() {
             onChange={(e) => updateQuery({ campaignId: e.target.value })}
           >
             <option value="">Campaigns</option>
-            {campaignId && !campaignsQuery.data?.some((campaign) => String(campaign.id) === campaignId) && (
+            {campaignId && !campaignOptions.some((campaign) => campaign.id === campaignId) && (
               <option value={campaignId}>Campaign {campaignId}</option>
             )}
-            {(campaignsQuery.data ?? []).map((c) => (
-              <option key={String(c.id)} value={String(c.id)}>
-                {String(c.name ?? c.id)}
+            {campaignOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name || c.id}
               </option>
             ))}
           </select>
@@ -440,10 +659,20 @@ export default function Dashboard() {
           {preferenceState.error}
         </p>
       )}
-      {campaignsQuery.isError && (
+      {campaignsError && (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>Campaign list failed: {campaignsQuery.error.message}</span>
-          <button type="button" className="tc-btn" onClick={() => void campaignsQuery.refetch()}>
+          <span>Campaign list failed: {campaignsError.message}</span>
+          <button
+            type="button"
+            className="tc-btn"
+            onClick={() => {
+              setRetryFlags((prev) => ({
+                ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
+                campaigns: true,
+              }));
+              void campaignsQuery.refetch();
+            }}
+          >
             Retry
           </button>
         </p>
@@ -455,39 +684,67 @@ export default function Dashboard() {
             Configure dashboard
           </button>
         </div>
-      ) : summaryQuery.isError ? (
+      ) : summaryState.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>Summary failed: {summaryQuery.error.message}</span>
-          <button type="button" className="tc-btn" onClick={() => void summaryQuery.refetch()}>
+          <span>Summary failed: {summaryState.error?.message}</span>
+          <button
+            type="button"
+            className="tc-btn"
+            onClick={() => {
+              if (bootstrapError) {
+                void bootstrapQuery.refetch();
+              } else {
+                setRetryFlags((prev) => ({
+                  ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
+                  summary: true,
+                }));
+                void summaryQuery.refetch();
+              }
+            }}
+          >
             Retry
           </button>
         </p>
-      ) : summaryQuery.isPending ? (
+      ) : summaryState.isPending || !summaryState.data ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
           Loading metrics…
         </p>
       ) : (
         <div className="overflow-x-auto">
           <div style={{ minWidth: Math.min(preferences.metrics.length * 92, 640) }}>
-            <KpiCards summary={summaryQuery.data} hidden={hiddenKpis} deltas={deltas} />
+            <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
           </div>
         </div>
       )}
-      {compare !== "off" && compareSummaryQuery.isError && (
+      {compare !== "off" && compareSummaryState.isError && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
-          Comparison summary failed: {compareSummaryQuery.error.message}
+          Comparison summary failed: {compareSummaryState.error?.message}
         </p>
       )}
 
       <div className="mt-[40px]">
-        {seriesQuery.isError ? (
+        {seriesState.isError ? (
           <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-            <span>Chart failed: {seriesQuery.error.message}</span>
-            <button type="button" className="tc-btn" onClick={() => void seriesQuery.refetch()}>
+            <span>Chart failed: {seriesState.error?.message}</span>
+            <button
+              type="button"
+              className="tc-btn"
+              onClick={() => {
+                if (bootstrapError) {
+                  void bootstrapQuery.refetch();
+                } else {
+                  setRetryFlags((prev) => ({
+                    ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
+                    series: true,
+                  }));
+                  void seriesQuery.refetch();
+                }
+              }}
+            >
               Retry
             </button>
           </p>
-        ) : seriesQuery.isPending ? (
+        ) : seriesState.isPending ? (
           <p role="status" className="text-sm text-[var(--tc-muted)]">
             Loading chart…
           </p>
@@ -499,12 +756,16 @@ export default function Dashboard() {
             untilIso={until}
             compareSinceIso={compareSinceIso ?? undefined}
             compareUntilIso={since}
-            comparePoints={compare === "off" || !compareSeriesQuery.isSuccess ? undefined : comparePoints}
+            comparePoints={
+              compare === "off" || compareSeriesState.isPending || compareSeriesState.isError
+                ? undefined
+                : comparePoints
+            }
           />
         )}
-        {compare !== "off" && compareSeriesQuery.error && (
+        {compare !== "off" && compareSeriesState.error && (
           <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
-            Comparison failed: {(compareSeriesQuery.error as Error).message}
+            Comparison failed: {compareSeriesState.error.message}
           </p>
         )}
       </div>
@@ -519,6 +780,10 @@ export default function Dashboard() {
             until={until}
             campaignId={campaignId}
             selectedColumns={preferences.panelColumns}
+            bootstrapPending={bootstrapQuery.isPending}
+            bootstrapError={bootstrapError}
+            bootstrapSection={bootstrapData?.panels[panel.key]}
+            fallbackEnabled={fallbackEnabled}
           />
         ))}
         {selectedPanels.length === 0 && (
@@ -533,17 +798,17 @@ export default function Dashboard() {
         </h2>
         {recentColumns.length === 0 ? (
           <p className="p-3 text-sm text-[var(--tc-muted)]">No recent click columns selected.</p>
-        ) : recentQuery.isError ? (
+        ) : recentState.isError ? (
           <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-            Recent clicks failed: {recentQuery.error.message}
+            Recent clicks failed: {recentState.error?.message}
           </p>
-        ) : recentQuery.isPending ? (
+        ) : recentState.isPending || !recentState.data ? (
           <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
             Loading recent clicks…
           </p>
         ) : (
           <ReportGrid
-            rows={recentQuery.data.rows}
+            rows={recentState.data.rows}
             getKey={(r) => r.clickId}
             testId="recent-clicks"
             columns={recentColumns}

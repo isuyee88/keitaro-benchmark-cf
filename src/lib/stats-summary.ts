@@ -1,0 +1,168 @@
+import type { Env } from "../types";
+import { queryOne } from "../infra/db";
+import { statsCacheTtlSeconds } from "./env-tuning";
+import {
+  SUMMARY_CONVERSIONS_SQL,
+  conversionsSummarySql,
+  queryReport,
+  summaryClicksQuery,
+  type MetricConversionType,
+} from "./report";
+import { queryConversionCurrencies, type ConversionCurrencyRow } from "./report-metrics";
+import { loadRuntimeSettings } from "./runtime-settings";
+import { clickAeDataset } from "./ae-dataset";
+import { reportCacheKey } from "./report-cache-key";
+import type { EdgeJsonCache } from "./edge-cache";
+
+interface ClickRow {
+  clicks: number | string;
+  uniques: number | string;
+  cost?: number | string;
+}
+
+interface ConversionRow {
+  total?: number;
+  conversions?: number;
+  rejected?: number;
+  revenue?: number;
+  payout?: number;
+}
+
+export interface StatsSummaryPayload {
+  ok: true;
+  since: string;
+  until?: string;
+  campaignId?: string;
+  clicks: number;
+  uniques: number;
+  conversions: number;
+  rejected: number;
+  cost: number;
+  revenue: number;
+  payout: number;
+  profit: number;
+  roi: number;
+  conversionRate: number;
+  currencies: string[];
+  currencyBreakdown: ConversionCurrencyRow[];
+}
+
+/** Normalize explicit ISO bounds so D1 text timestamps and AE share the same UTC interval. */
+export function parseSummaryBound(value: string): string | null {
+  if (
+    value.length > 64 ||
+    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+      value,
+    )
+  )
+    return null;
+  const calendarDay = new Date(`${value.slice(0, 10)}T00:00:00.000Z`);
+  const ms = Date.parse(value);
+  if (
+    !Number.isFinite(ms) ||
+    !Number.isFinite(calendarDay.getTime()) ||
+    calendarDay.toISOString().slice(0, 10) !== value.slice(0, 10)
+  )
+    return null;
+  return new Date(ms).toISOString();
+}
+
+export function isValidCampaignIdParam(campaignId: string): boolean {
+  return (
+    Boolean(campaignId.trim()) &&
+    campaignId.length <= 128 &&
+    ![...campaignId].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+  );
+}
+
+async function readCachedSummary(kv: EdgeJsonCache | undefined, cacheKey: string): Promise<StatsSummaryPayload | null> {
+  if (!kv) return null;
+  try {
+    return (await kv.get(cacheKey, "json")) as StatsSummaryPayload | null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedSummary(
+  kv: EdgeJsonCache | undefined,
+  cacheKey: string,
+  body: StatsSummaryPayload,
+  ttl: number,
+): Promise<void> {
+  if (!kv) return;
+  try {
+    await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: ttl });
+  } catch {
+    /* 缓存写失败不阻汇总返回 */
+  }
+}
+
+function asNumber(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function buildSummaryPayload(
+  params: { since: string; until?: string; campaignId?: string },
+  click: ClickRow | undefined,
+  conv: ConversionRow | null,
+  currencyRows: ConversionCurrencyRow[],
+): StatsSummaryPayload {
+  const clicks = asNumber(click?.clicks);
+  const uniques = asNumber(click?.uniques);
+  const cost = asNumber(click?.cost);
+  const conversions = asNumber(conv?.conversions);
+  const rejected = asNumber(conv?.rejected);
+  const revenue = asNumber(conv?.revenue);
+  const payout = asNumber(conv?.payout);
+  const profit = revenue - cost;
+  return {
+    ok: true,
+    since: params.since,
+    ...(params.until ? { until: params.until } : {}),
+    ...(params.campaignId ? { campaignId: params.campaignId } : {}),
+    clicks,
+    uniques,
+    conversions,
+    rejected,
+    cost,
+    revenue,
+    payout,
+    profit,
+    roi: cost > 0 ? Math.round((profit / cost) * 10000) / 10000 : 0,
+    conversionRate: clicks > 0 ? Math.round((conversions / clicks) * 10000) / 10000 : 0,
+    currencies: currencyRows.map((row) => row.currency),
+    // 逐币种核对口径；单币种窗口仍返回（通常只有 ["USD"]），不伪造缺失。
+    currencyBreakdown: currencyRows,
+  };
+}
+
+/** Compute or read-through cached summary metrics across AE clicks and D1 conversions. */
+export async function loadStatsSummary(
+  env: Env,
+  params: { since: string; until?: string; campaignId?: string },
+  options: { kv?: EdgeJsonCache; conversionTypes?: MetricConversionType[] } = {},
+): Promise<StatsSummaryPayload> {
+  const { since, until, campaignId } = params;
+  const dataset = clickAeDataset(env.ENVIRONMENT);
+  const cacheKey = await reportCacheKey("summary", env.ENVIRONMENT, [since, until ?? null, campaignId ?? null]);
+  const cached = await readCachedSummary(options.kv, cacheKey);
+  if (cached) return cached;
+
+  // #49 口径开关：conversion types 的 includeInConversions / includeInRevenue 接入汇总。
+  // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
+  const types =
+    options.conversionTypes ?? (env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env)).conversionTypes : undefined);
+  const baseSql = types !== undefined ? conversionsSummarySql(types) : SUMMARY_CONVERSIONS_SQL;
+  const filteredSummarySql = `${baseSql}${until ? "\n  AND created_at < ?" : ""}${campaignId ? "\n  AND campaign_id = ?" : ""}`;
+  const bindings = [since, ...(until ? [until] : []), ...(campaignId ? [campaignId] : [])];
+  const [clickRows, conv, currencyRows] = await Promise.all([
+    queryReport<ClickRow>(env.ANALYTICS_SQL, summaryClicksQuery(since, until, campaignId, dataset)),
+    queryOne<ConversionRow>(env.DB, filteredSummarySql, bindings),
+    queryConversionCurrencies(env.DB, since, until, campaignId, types),
+  ]);
+  const body = buildSummaryPayload(params, clickRows[0], conv, currencyRows);
+  await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env));
+  return body;
+}

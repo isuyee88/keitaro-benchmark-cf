@@ -93,7 +93,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   if (callerSignal?.aborted) abortFromCaller();
   const token = getToken();
 
-  const usesD1Session = path.startsWith("/api/admin/") || path.startsWith("/api/report");
+  const usesD1Session =
+    path.startsWith("/api/admin/") || path.startsWith("/api/report") || path.startsWith("/api/dashboard");
   let res: Response;
   let text: string;
   try {

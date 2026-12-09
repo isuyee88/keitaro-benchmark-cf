@@ -288,6 +288,34 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
         : DIM_ROWS;
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows }) });
   });
+  await page.route(/\/api\/dashboard\/bootstrap\?/, (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const since = q.get("since_iso") ?? "2026-11-04T00:00:00.000Z";
+    const dims = (q.get("dims") ?? "")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const panels = Object.fromEntries(
+      dims.map((dim) => {
+        const names = DIM_NAMES[dim];
+        const rows = DIM_ROWS.map((row, i) => ({ ...row, [dim]: names?.[i] ?? row.name }));
+        return [dim, { ok: true, data: { ok: true, dim, since, rows } }];
+      }),
+    );
+    return r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        since,
+        bucket: q.get("bucket") ?? "hour",
+        summary: { ok: true, data: SUMMARY },
+        series: { ok: true, data: { ok: true, since, rows: [{ bucket: "2026-11-04T00:00:00.000Z", ...DIM_ROWS[0] }] } },
+        panels,
+        recent: { ok: true, data: { ok: true, since, limit: 10, rows: [], has_more: false, next_before: null } },
+      }),
+    });
+  });
   await page.route(/\/api\/report\/networks\?/, (r) =>
     r.fulfill({
       status: 200,

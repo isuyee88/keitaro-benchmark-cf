@@ -36,6 +36,37 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
       body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
     }),
   );
+  await page.route("**/api/dashboard/bootstrap**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        since: "",
+        bucket: "hour",
+        summary: {
+          ok: true,
+          data: {
+            ok: true,
+            clicks: 0,
+            uniques: 0,
+            conversions: 0,
+            rejected: 0,
+            cost: 0,
+            revenue: 0,
+            payout: 0,
+            profit: 0,
+            roi: 0,
+            conversionRate: 0,
+          },
+        },
+        series: { ok: true, data: { ok: true, rows: [] } },
+        panels: {},
+        recent: { ok: true, data: { ok: true, since: "", limit: 10, rows: [], next_before: null } },
+        campaigns: { ok: true, data: { rows: [], truncated: false } },
+      }),
+    }),
+  );
   await mockEntityApi(page);
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
