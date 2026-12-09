@@ -368,15 +368,27 @@ export default function Trends() {
             label: DIM_LABEL[groupDim],
             render: (row: TrendRow) =>
               trendDimensionLabel(groupDim, (row as TrendDimensionPoint).dimValue ?? "", labels),
+            sortValue: (row: TrendRow) =>
+              trendDimensionLabel(groupDim, (row as TrendDimensionPoint).dimValue ?? "", labels),
           },
         ]
       : []),
-    { key: "day", label: "Day", render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket) },
+    {
+      key: "day",
+      label: "Day",
+      render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket),
+      sortValue: (row: TrendRow) => row.bucket,
+    },
     ...shown.map((m) => ({
       key: m.key,
       label: m.label,
       align: "right" as const,
       render: m.render,
+      // #1148 排序：趋势指标按原始数值排序（空/缺省归 null 沉底）。
+      sortValue: (r: TrendMetricRow) => {
+        const v = (r as unknown as Record<string, number>)[m.key];
+        return typeof v === "number" && Number.isFinite(v) ? v : null;
+      },
     })),
   ];
   const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;
