@@ -33,7 +33,7 @@ test.describe("实体编辑模块连贯业务链", () => {
     await page.goto("/offers");
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/offers\/new$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible(); // modal 真正挂载后再操作
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible(); // modal 真正挂载后再操作
     await page.getByTestId("field-offers-name").fill("Journey Offer");
     await page.getByTestId("field-offers-url").fill("https://bad.example/x");
     await page.getByRole("button", { name: "Create", exact: true }).click();
@@ -56,7 +56,7 @@ test.describe("实体编辑模块连贯业务链", () => {
     // 3) 重开编辑
     await page.getByRole("link", { name: "Journey Offer" }).click();
     await expect(page).toHaveURL(/\/offers\/[^/]+$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
 
     // 4) 未保存离开保护：改 Name 后关闭 → confirm 放弃 → 离开；不做任何写
     const seen: string[] = [];
@@ -65,7 +65,7 @@ test.describe("实体编辑模块连贯业务链", () => {
       void dialog.accept();
     });
     await page.getByTestId("field-offers-name").fill("Journey Offer Edited");
-    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
     expect(seen).toEqual(["blocked"]);
     await expect(page).toHaveURL(/\/offers$/);
@@ -77,7 +77,7 @@ test.describe("实体编辑模块连贯业务链", () => {
     await page.goto("/offers");
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/offers\/new$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible(); // modal 挂载后再 Esc（负控）
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible(); // modal 挂载后再 Esc（负控）
     // 未改动直接 Esc：无 confirm
     const seen: string[] = [];
     page.on("dialog", (dialog) => {
@@ -92,7 +92,7 @@ test.describe("实体编辑模块连贯业务链", () => {
     // 成功保存：无 confirm 且单次写
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/offers\/new$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-offers-name").fill("Clean Save");
     await page.getByTestId("field-offers-url").fill("https://example.com/clean");
     await page.getByRole("button", { name: "Create", exact: true }).click();

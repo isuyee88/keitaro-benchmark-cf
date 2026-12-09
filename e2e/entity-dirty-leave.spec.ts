@@ -12,7 +12,7 @@ async function openNewOffer(page: Page) {
   await expect(page.getByTestId("object-list-offers")).toBeVisible();
   await page.getByTestId("object-create").click();
   await expect(page).toHaveURL(/\/offers\/new$/);
-  await expect(page.getByTestId("entity-modal")).toBeVisible();
+  await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
 }
 
 function dialogs(page: Page) {
@@ -63,7 +63,7 @@ test.describe("#612 未保存草稿离开保护", () => {
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
     dialogs(page);
-    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
   });
@@ -73,7 +73,7 @@ test.describe("#612 未保存草稿离开保护", () => {
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
     dialogsAutoAccept(page);
-    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(page).toHaveURL(/\/offers$/);
   });
 
@@ -98,15 +98,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await expect(page).toHaveURL(/\/offers$/);
   });
 
-  test("遮罩点击 + 继续编辑：留在弹窗", async ({ page }) => {
-    await mockEditorApi(page);
-    await openNewOffer(page);
-    await page.getByTestId("field-offers-name").fill("Draft Name");
-    dialogs(page);
-    await page.getByTestId("entity-modal-backdrop").click({ position: { x: 6, y: 6 } });
-    await expect(page).toHaveURL(/\/offers\/new$/);
-    await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
-  });
+  // #1148：整页编辑器无 modal 遮罩（不再有点击外部关闭的语义）；遮罩出口测试随旧弹层布局移除，
+  // 三个离开出口仍覆盖：Esc / Cancel(关闭按钮) / 浏览器后退。
 
   test("干净关闭（未改动）：无确认直接离开", async ({ page }) => {
     await mockEditorApi(page);
@@ -206,12 +199,12 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     });
     // 真实入口打开 ?flow=f1 内嵌编辑（不是伪造 popstate）。
     await page.getByTestId("campaign-flow-edit-f1").click();
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.waitForTimeout(200);
     expect(seen).toEqual([]); // 父脏但未离开编辑树：不提示
     // 干净子 Esc 关闭回父：仍不提示（父仍挂载、子不脏）。
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("entity-modal")).toBeHidden();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
     await expect(page).toHaveURL(/\/campaigns\/1$/);
     await page.waitForTimeout(200);
     expect(seen).toEqual([]);
@@ -222,7 +215,7 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     await mockEditorApi(page, SEED);
     await page.goto("/campaigns/1");
     await page.getByTestId("campaign-flow-edit-f1").click(); // 真实入口（父干净）
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-flows-name").fill("Flow A"); // 子脏
     const seen: string[] = [];
     page.on("dialog", (dialog) => {
@@ -233,7 +226,7 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
     expect(seen).toEqual(["blocked"]);
     await expect(page).toHaveURL(/\/campaigns\/1$/);
-    await expect(page.getByTestId("entity-modal")).toBeHidden();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
   });
 
   test("真离开编辑树：脏父点导航仍提示（组合树仅离开时拦）", async ({ page }) => {
@@ -259,7 +252,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
     await page.goto("/domains");
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/domains\/new$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     const seen: string[] = [];
     page.on("dialog", (dialog) => {
@@ -274,7 +267,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
     // 有效追加行：离开被拦截，dismiss 后行保留。
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/domains\/new$/);
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     await page.getByLabel("Add more domain 2").fill("b.example.com");
     await page.keyboard.press("Escape");
@@ -295,7 +288,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
       return undefined;
     };
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByTestId("field-domains-hostname").fill("ok.example.com");
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     await page.getByLabel("Add more domain 2").fill("fail.example.com");
@@ -322,7 +315,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
   test("primary 为空 + 首行空白：只消费首个非空追加行一次（无重复 POST）", async ({ page }) => {
     const fixture = await mockEditorApi(page);
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click(); // 行2 空白
     await page.getByRole("button", { name: "Add more", exact: true }).click(); // 行3 空白
     await page.getByLabel("Add more domain 3").fill("only.example.com"); // 首行为空、第三行有效
@@ -350,7 +343,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
       return undefined;
     };
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     await page.getByLabel("Add more domain 2").fill("dup.example.com");
     await page.getByRole("button", { name: "Add more", exact: true }).click();
@@ -374,7 +367,7 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
     const fixture = await mockEditorApi(page);
     // 场景 1：仅主域名（无追加行）——恢复普通单条保存路径。
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByTestId("field-domains-hostname").fill("primary-only.example.com");
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect
@@ -385,11 +378,11 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
       name: "domains",
       body: { hostname: "primary-only.example.com" },
     });
-    await expect(page.getByTestId("entity-modal")).toBeHidden(); // 正常成功退出
+    await expect(page.getByTestId("object-editor")).toBeHidden(); // 正常成功退出
     await expect(page).toHaveURL(/\/domains$/);
     // 场景 2：主域名 + 仅空白追加行——原生 validity 不受空白行影响，实际只 POST 主域名一次。
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByTestId("field-domains-hostname").fill("primary-with-blank.example.com");
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     await expect(page.getByLabel("Add more domain 2")).toHaveValue("");
@@ -402,12 +395,12 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
       name: "domains",
       body: { hostname: "primary-with-blank.example.com" },
     });
-    await expect(page.getByTestId("entity-modal")).toBeHidden();
+    await expect(page.getByTestId("object-editor")).toBeHidden();
   });
   test("全部为空（主域名与追加行均空）：Add 禁用且不发请求", async ({ page }) => {
     const fixture = await mockEditorApi(page);
     await page.goto("/domains/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    await expect(page.getByTestId("object-editor")).toBeVisible();
     const add = page.getByRole("button", { name: "Add", exact: true });
     await expect(add).toBeDisabled(); // 初始全空
     await page.getByRole("button", { name: "Add more", exact: true }).click(); // 仅空白追加行
