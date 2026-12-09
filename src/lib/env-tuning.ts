@@ -17,16 +17,15 @@ export function parseEnvInt(raw: string | number | undefined, fallback: number, 
 }
 
 /**
- * 18. live-config / Landing **内容键** KV 读的边缘缓存 TTL（秒），默认 3600s，允许 30..86400s。
+ * 18. live-config / Landing **内容键** KV 读的边缘缓存 TTL（秒），默认 3600s，允许 30..2_592_000s（30 天）。
  *
  * 依据 Cloudflare 官方文档：KV `get()` 结果默认就在访问它的边缘位置缓存 60 秒且无法关闭；
- * `cacheTtl` 只能调长（最小 30）。在 ≈6 点击/小时的低流量下，60 秒边缘缓存等于没有——每次点击
- * 都是冷读（回中心存储 ~180ms）。内容键名已含 version+epoch，因此把 cacheTtl 调长**不引入额外陈旧**：
- * 陈旧上界仍由选择器（version/epoch，默认 60s 边缘缓存 + 5s isolate memo）决定。
- * 选择器键**故意不调长**，以保持编辑后的传播上界不变。
+ * `cacheTtl` 只能调长（最小 30）。内容键名已含 version+epoch，新版本=新 key，因此把 cacheTtl 调长
+ * **不引入新陈旧**（只沉淀旧 key），且能显著降低「低访问量 colo 在 TTL 到期后的二次回源」——
+ * 陈旧上界仍由选择器（version/epoch，selector 边缘缓存 30s + 5s isolate memo）决定，与本值无关。
  */
 export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_KV_CACHE_TTL_SEC">>): number {
-  return parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 86_400);
+  return parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 2_592_000);
 }
 
 /**
@@ -58,11 +57,12 @@ export function configL1SnapshotEnabled(env?: Partial<Pick<Env, "CLICK_CONFIG_L1
 }
 
 /**
- * 15. L1 快照条目 TTL（s），默认 3600s，允许 5..86400s。
+ * 15. L1 快照条目 TTL（s），默认 3600，允许 5..2_592_000（30 天）。
  * 仅作「该 colo 完全没有后续点击」时的兜底上界；实际陈旧窗口由后台重验决定（见 live-config-l1.ts）。
+ * 调长让低访问量 colo 的 L1 存续更久（版本化后旧快照不会命中新点击；长时间无点击也不产生回源）。
  */
 export function configL1SnapshotTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_L1_TTL_SEC">>): number {
-  return parseEnvInt(env?.CLICK_CONFIG_L1_TTL_SEC, 3_600, 5, 86_400);
+  return parseEnvInt(env?.CLICK_CONFIG_L1_TTL_SEC, 3_600, 5, 2_592_000);
 }
 
 /** 16. Cron live-config 预热开关：默认 on；设 off/0/false 停止定时预热（仍保留保存时预热）。 */

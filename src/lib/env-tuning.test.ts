@@ -4,6 +4,7 @@ import {
   clickRawContextMode,
   closedClicksCacheTtlSeconds,
   configSelectorMemoMs,
+  contentKvCacheTtlSeconds,
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
   flowClickCountTtlMs,
@@ -96,6 +97,11 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "120000" })).toBe(120_000);
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "100" })).toBe(60_000);
     expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "nope" })).toBe(60_000);
+  });
+  it("contentKvCacheTtlSeconds defaults 3600 and supports up to 30 days", () => {
+    expect(contentKvCacheTtlSeconds()).toBe(3_600);
+    expect(contentKvCacheTtlSeconds({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "2592000" })).toBe(2_592_000);
+    expect(contentKvCacheTtlSeconds({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "99999999" })).toBe(3_600); // 越界回落默认
   });
   it("selectorEdgeCacheTtlSeconds defaults 0 (disabled) and only accepts >=30", () => {
     expect(selectorEdgeCacheTtlSeconds()).toBe(0);
