@@ -1,6 +1,7 @@
 // GeoDbs.tsx —— Settings → Geo & IP DBs：数据库目录/状态（GET /api/admin/ip-dbs）+ 自动更新设置（PUT ip_dbs）。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Tabs } from "@mantine/core";
 
 import {
   IP_DB_SOURCES,
@@ -242,33 +243,19 @@ export default function GeoDbs({
       error={error}
       onSave={() => onSave({ ...draft, sources: sourceOverrides(draft.sources) }, rep)}
     >
-      <div className="mb-4 flex gap-6 border-b border-[var(--tc-border)] text-sm">
-        {(["databases", "settings"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={`-mb-px border-b-2 px-1 pb-2 capitalize ${
-              tab === t
-                ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
-                : "border-transparent text-[var(--tc-muted)]"
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      {/* #1148：手写 tab → Mantine Tabs（role=tab，e2e 同步为 getByRole("tab")）。 */}
+      <Tabs value={tab} onChange={(value) => setTab(String(value) as Tab)}>
+        <Tabs.List className="mb-4" variant="default">
+          <Tabs.Tab value="databases">databases</Tabs.Tab>
+          <Tabs.Tab value="settings">settings</Tabs.Tab>
+        </Tabs.List>
+      </Tabs>
 
       {tab === "databases" ? (
         <>
-          <button
-            type="button"
-            className="tc-btn"
-            onClick={() => update.mutate(undefined)}
-            disabled={update.isPending || !anyEnabled}
-          >
+          <Button variant="default" onClick={() => update.mutate(undefined)} disabled={update.isPending || !anyEnabled}>
             {update.isPending && pendingId === null ? "Updating…" : "Update all"}
-          </button>
+          </Button>
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[var(--tc-text-muted)]">
             <span data-testid="ipdb-index-status">
@@ -277,9 +264,9 @@ export default function GeoDbs({
                 ? `${q.data.index.generation} · ${q.data.index.buckets?.v4 ?? 0} v4 / ${q.data.index.buckets?.v6 ?? 0} v6 buckets`
                 : "not built"}
             </span>
-            <button type="button" className="tc-btn" onClick={() => rebuild.mutate()} disabled={rebuild.isPending}>
+            <Button variant="default" onClick={() => rebuild.mutate()} disabled={rebuild.isPending}>
               {rebuild.isPending ? "Rebuilding…" : "Rebuild index"}
-            </button>
+            </Button>
           </div>
 
           {!anyEnabled && (

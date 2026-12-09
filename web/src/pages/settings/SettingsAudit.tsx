@@ -2,14 +2,47 @@
 // 数据来自服务端 view 投影（白名单顶层字段名、无值）；读失败展示错误 + Retry，绝不伪装空列表。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Button, Table } from "@mantine/core";
 
-import { fetchSettingsAudit } from "../../lib/settings";
+import { fetchSettingsAudit, type SettingsAuditEntry } from "../../lib/settings";
 import { formatSettingsError } from "../../lib/settings-retry";
 import { SettingsShell } from "./SettingsShell";
 
 function fmtTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/** #1148：审计只读列表用共享 Mantine Table（替代手写 ul），testid/文案与 e2e 契约不变。 */
+function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
+  return (
+    <Table data-testid="settings-audit-list" horizontalSpacing="sm">
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Time</Table.Th>
+          <Table.Th>Field</Table.Th>
+          <Table.Th>Actor</Table.Th>
+          <Table.Th />
+          <Table.Th>Changed fields</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {rows.map((r) => (
+          <Table.Tr key={r.id}>
+            <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">{fmtTime(r.changedAt)}</Table.Td>
+            <Table.Td className="font-medium">{r.key}</Table.Td>
+            <Table.Td>{r.actor}</Table.Td>
+            <Table.Td>
+              {r.firstSave && <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">First save</span>}
+            </Table.Td>
+            <Table.Td className="text-[var(--tc-muted)]">
+              {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
 }
 
 export default function SettingsAudit() {
@@ -51,9 +84,9 @@ export default function SettingsAudit() {
           {q.error ? formatSettingsError(q.error) : "Failed to load settings audit."}
         </p>
         <div className="mt-3">
-          <button type="button" className="tc-btn" onClick={() => setRetryTick((n) => n + 1)}>
+          <Button variant="default" onClick={() => setRetryTick((n) => n + 1)}>
             Retry
-          </button>
+          </Button>
         </div>
       </SettingsShell>
     );
@@ -71,19 +104,7 @@ export default function SettingsAudit() {
           No settings changes recorded yet.
         </p>
       ) : (
-        <ul data-testid="settings-audit-list" className="divide-y divide-[var(--tc-border)] text-sm">
-          {rows.map((r) => (
-            <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
-              <span className="text-[var(--tc-muted)]">{fmtTime(r.changedAt)}</span>
-              <span className="font-medium">{r.key}</span>
-              <span>{r.actor}</span>
-              {r.firstSave && <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">First save</span>}
-              <span className="text-[var(--tc-muted)]">
-                {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <AuditRows rows={rows} />
       )}
     </SettingsShell>
   );

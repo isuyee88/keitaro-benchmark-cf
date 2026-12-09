@@ -172,7 +172,7 @@ test("Update 行 → POST {ids:[id]}，按钮转 Updating 后恢复", async ({ p
 
 test("settings：取消源 + 改 cadence → Save PUT ip_dbs 载荷", async ({ page }) => {
   const h = await openGeoIp(page);
-  await page.getByRole("button", { name: "settings", exact: true }).click();
+  await page.getByRole("tab", { name: "settings", exact: true }).click();
 
   await expect(page.getByText("iplogs.com (CC BY 4.0)")).toBeVisible();
   await page.getByRole("checkbox", { name: "IPLogs Tor exits" }).uncheck();
