@@ -958,6 +958,17 @@ function entityClicksLogUrl(name: EntityName, id: string | undefined): string | 
   return `/reports/clicks?filters=${encodeURIComponent(filters)}`;
 }
 
+/** #1148 页面布局统一化：这些对象实体在 /:name/new 与 /:name/:id 渲染整页编辑器（保留左侧导航），
+ *  取代 800px 居中弹窗；campaigns（自带整页分栏）与 flows（专用创建流弹窗）暂不并入。 */
+const PAGE_EDITOR_ENTITIES: ReadonlySet<string> = new Set([
+  "networks",
+  "offers",
+  "sources",
+  "landings",
+  "groups",
+  "domains",
+]);
+
 export default function EntityEditor(props: EntityEditorProps) {
   // 路由变化时重新取当前身份；换账号后整棵 Offer 表单重建，丢弃上一身份的草稿与加载基线。
   useLocation();
@@ -3657,7 +3668,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       <section>
         <h1 className="sr-only">{config.singular} 编辑器</h1>
         <DialogDepth value={entityModalLayer.depth}>
-          {name === "networks" ? (
+          {PAGE_EDITOR_ENTITIES.has(name) ? (
             <section className="mx-auto w-full max-w-[920px] py-5" data-testid="object-editor">
               {editorBody}
             </section>
