@@ -796,9 +796,31 @@ export function fmtInt(v: number): string {
   return Math.round(v || 0).toLocaleString();
 }
 
-/** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"（UTC，去掉 ISO 的 T/Z/毫秒）。 */
-export function fmtDateTime(v: string): string {
-  return logTimestampUtc(v)?.slice(0, 19).replace("T", " ") ?? "";
+/** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"。时区以 Settings -> Main reportTimezone 为唯一真相源（缺省 UTC）。 */
+export function fmtDateTime(v: string, zone = getDisplayTimezone()): string {
+  const iso = logTimestampUtc(v);
+  if (!iso) return "";
+  const instant = Date.parse(iso);
+  if (!Number.isFinite(instant)) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en", {
+      timeZone: zone,
+      hour12: false,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).formatToParts(new Date(instant));
+    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    // Intl 对 <1000 年返回非补零形式（如 "99"），补零到 4 位以对齐原 ISO 切片的 4 位年份语义。
+    const year = part("year").padStart(4, "0");
+    return `${year}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
+  } catch {
+    return iso.slice(0, 19).replace("T", " ");
+  }
 }
 
 /** Networks deliberately report by current D1 offer membership, including archived offers. */

@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import Modal from "./Modal";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
+import { useDisplayTimezone, utcOffsetLabel } from "../lib/display-timezone";
 
 const COPY_KEYS = new Set(["clickId", "ip", "userAgent", "inboundUrl", "secFetchDest", "secFetchSite"]);
 
@@ -77,6 +78,7 @@ export default function LogRecordDetails({
 }) {
   const [copyStatus, setCopyStatus] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const zoneLabel = utcOffsetLabel(useDisplayTimezone()) ?? "UTC";
   async function copy(field: LogDetailField) {
     try {
       await navigator.clipboard.writeText(field.value);
@@ -92,7 +94,7 @@ export default function LogRecordDetails({
   const context = fields.find((field) => field.key === "contextState");
   return (
     <Modal title={title} onClose={onClose}>
-      <p className="mb-3 text-sm text-[var(--tc-text)]">Details reflect the displayed record. Times are UTC.</p>
+      <p className="mb-3 text-sm text-[var(--tc-text)]">Details reflect the displayed record. Times are {zoneLabel}.</p>
       <p role="status" className={copyStatus ? "mb-2 text-sm text-[var(--tc-text)]" : "sr-only"}>
         {copyStatus}
       </p>
