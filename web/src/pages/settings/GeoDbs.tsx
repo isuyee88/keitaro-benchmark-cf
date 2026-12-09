@@ -9,8 +9,10 @@ import {
   type IpDbSourceSetting,
 } from "../../../../shared/ip-db-sources";
 import type { IpProxyClass, IpReputationSettings } from "../../../../shared/ip-reputation";
+import type { DataTableColumn } from "mantine-datatable";
 import { formatBytes } from "../../lib/exports";
 import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry, type IpDbState } from "../../lib/settings";
+import TcDataTable from "../../components/TcDataTable";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
 type Tab = "databases" | "settings";
@@ -97,6 +99,58 @@ function formatUpdated(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toISOString().slice(0, 19).replace("T", " ");
+}
+
+/** 目录表的归一化行：Cloudflare 能力行 + 可更新源行共用同一个 TcDataTable 数据模型。 */
+interface GeoDbRow {
+  key: string;
+  /** 有值则在 <tr> 上挂 data-testid="ipdb-row-<id>"（e2e 依赖整行可达）。 */
+  rowId?: string;
+  name: string;
+  nameSub?: string;
+  status: string;
+  statusClass: string;
+  type: string;
+  updated: string;
+  size: string;
+  records: string;
+  /** Records 列下方的弱说明（如 record count unavailable）。 */
+  recordsSub?: string;
+  /** 目录源行携带 id，供 Actions 列触发单源 Update。 */
+  entryId?: string;
+}
+
+function geoDbRows(cloudflare: typeof CLOUDFLARE_ROWS, catalog: IpDbCatalogEntry[], now: number): GeoDbRow[] {
+  return [
+    ...cloudflare.map((row) => ({
+      key: row.name,
+      name: row.name,
+      status: row.status,
+      statusClass: row.statusClass,
+      type: row.type,
+      updated: row.updated,
+      size: "—" as const,
+      records: "—" as const,
+    })),
+    ...catalog.map((entry) => {
+      const status = statusOf(entry, now);
+      const st = entry.state;
+      return {
+        key: entry.id,
+        rowId: entry.id,
+        name: entry.name,
+        nameSub: entry.attribution,
+        status: STATUS_LABEL[status],
+        statusClass: STATUS_CLASS[status],
+        type: KIND_LABEL[entry.kind],
+        updated: formatUpdated(st.lastSuccessAt),
+        size: typeof st.bytes === "number" ? formatBytes(st.bytes) : "—",
+        records: typeof st.records === "number" ? st.records.toLocaleString() : "—",
+        recordsSub: st.error?.startsWith("count:") ? "record count unavailable" : undefined,
+        entryId: entry.id,
+      };
+    }),
+  ];
 }
 
 /** spec §7：sources 只保存覆盖项——丢弃等于目录默认与未知 id 的条目。 */
@@ -245,65 +299,71 @@ export default function GeoDbs({
             </p>
           )}
 
-          <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]">
-            <table className="tc-table" data-testid="geo-dbs-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th className="w-[130px]">Status</th>
-                  <th className="w-[150px]">Type</th>
-                  <th className="w-[170px]">Updated</th>
-                  <th className="w-[90px]">Size</th>
-                  <th className="w-[100px]">Records</th>
-                  <th className="w-[120px]">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {CLOUDFLARE_ROWS.map((r) => (
-                  <tr key={r.name}>
-                    <td>{r.name}</td>
-                    <td className={r.statusClass}>{r.status}</td>
-                    <td>{r.type}</td>
-                    <td>{r.updated}</td>
-                    <td>—</td>
-                    <td>—</td>
-                    <td />
-                  </tr>
-                ))}
-                {catalog.map((entry) => {
-                  const status = statusOf(entry, now);
-                  const st = entry.state;
-                  return (
-                    <tr key={entry.id} data-testid={`ipdb-row-${entry.id}`}>
-                      <td>
-                        <div>{entry.name}</div>
-                        <div className="text-xs text-[var(--tc-text-muted)]">{entry.attribution}</div>
-                      </td>
-                      <td className={STATUS_CLASS[status]}>{STATUS_LABEL[status]}</td>
-                      <td>{KIND_LABEL[entry.kind]}</td>
-                      <td>{formatUpdated(st.lastSuccessAt)}</td>
-                      <td>{typeof st.bytes === "number" ? formatBytes(st.bytes) : "—"}</td>
-                      <td>
-                        {typeof st.records === "number" ? st.records.toLocaleString() : "—"}
-                        {st.error?.startsWith("count:") ? (
-                          <div className="text-xs text-[var(--tc-text-muted)]">record count unavailable</div>
-                        ) : null}
-                      </td>
-                      <td>
+          <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="geo-dbs-table">
+            <TcDataTable<GeoDbRow>
+              rows={geoDbRows(CLOUDFLARE_ROWS, catalog, now)}
+              getKey={(row) => row.key}
+              getRowAttributes={(row) => (row.rowId ? { "data-testid": `ipdb-row-${row.rowId}` } : {})}
+              emptyText="No data"
+              fetching={q.isFetching}
+              columns={
+                [
+                  {
+                    accessor: "name",
+                    title: "Name",
+                    render: (row) =>
+                      row.nameSub ? (
+                        <div>
+                          <div>{row.name}</div>
+                          <div className="text-xs text-[var(--tc-text-muted)]">{row.nameSub}</div>
+                        </div>
+                      ) : (
+                        row.name
+                      ),
+                  },
+                  {
+                    accessor: "status",
+                    title: "Status",
+                    width: 130,
+                    render: (row) => <span className={row.statusClass}>{row.status}</span>,
+                  },
+                  { accessor: "type", title: "Type", width: 150, render: (row) => row.type },
+                  { accessor: "updated", title: "Updated", width: 170, render: (row) => row.updated },
+                  { accessor: "size", title: "Size", width: 90, render: (row) => row.size },
+                  {
+                    accessor: "records",
+                    title: "Records",
+                    width: 100,
+                    render: (row) =>
+                      row.recordsSub ? (
+                        <>
+                          {row.records}
+                          <div className="text-xs text-[var(--tc-text-muted)]">{row.recordsSub}</div>
+                        </>
+                      ) : (
+                        row.records
+                      ),
+                  },
+                  {
+                    accessor: "__actions",
+                    title: "Actions",
+                    width: 120,
+                    sortable: false,
+                    render: (row) =>
+                      row.entryId ? (
                         <button
                           type="button"
                           className="tc-btn"
-                          onClick={() => update.mutate([entry.id])}
+                          onClick={() => update.mutate([row.entryId!])}
                           disabled={update.isPending}
                         >
-                          {pendingId === entry.id ? "Updating…" : "Update"}
+                          {pendingId === row.entryId ? "Updating…" : "Update"}
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      ) : null,
+                  },
+                ] satisfies DataTableColumn<GeoDbRow>[]
+              }
+            />
           </div>
         </>
       ) : (

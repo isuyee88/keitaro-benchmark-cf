@@ -154,4 +154,16 @@ describe("TcDataTable (#676 primitive)", () => {
     expect(desc.indexOf("Charlie")).toBeLessThan(desc.indexOf("Beta"));
     expect(desc.indexOf("Beta")).toBeLessThan(desc.indexOf("Alpha"));
   });
+
+  it("forwards getRowAttributes to each rendered <tr> (e.g. per-row data-testid)", () => {
+    const rows = [
+      { id: "1", name: "Alpha" },
+      { id: "2", name: "Beta" },
+    ] as never;
+    const html = renderTable(rows, {
+      getRowAttributes: (row: { id: string }) => ({ "data-testid": `ipdb-row-${row.id}` }),
+    });
+    expect(html).toContain('data-testid="ipdb-row-1"');
+    expect(html).toContain('data-testid="ipdb-row-2"');
+  });
 });
