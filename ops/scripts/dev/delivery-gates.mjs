@@ -13,7 +13,17 @@
 /** 阻塞门禁的 canonical key（与 CI job 一一对应）。 */
 export const REQUIRED_GATES = ["quality", "ops", "qa", "unit", "cloudflare"];
 
-/** 非阻塞（已知 flake/慢）：e2e/perf/codex。 */
+/**
+ * 非阻塞（已知 flake/慢）：e2e / perf / codex。
+ *
+ * `e2e` 自 2026-12-10 起**真实存在**于 `ci.yml`（此前该 gate 指向一个不存在的 job，
+ * 使 106 个 spec / 992 条断言零执行 —— 见 #1185 / #1195 P1-v）。
+ * 当前为灰度观察期：CI job 带 `continue-on-error: true`。
+ * 转阻塞的三个前置：
+ *   1. 连续 3 次 main 绿；
+ *   2. 删除 `ci.yml` e2e job 的 `continue-on-error`；
+ *   3. 把 `e2e` 移入 `REQUIRED_GATES`，并同步 `ci.yml` ci-summary 的阻塞循环。
+ */
 export const NON_BLOCKING = ["e2e", "perf", "codex"];
 
 /**
