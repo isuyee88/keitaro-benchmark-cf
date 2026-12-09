@@ -1,7 +1,7 @@
 // SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
 // 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
 import type { ReactNode } from "react";
-import { Button } from "@mantine/core";
+import { Button, Checkbox, NumberInput, Radio } from "@mantine/core";
 
 import { Icon } from "../../components/icons";
 import { useHelp } from "../../components/HelpPanel";
@@ -131,6 +131,8 @@ export function CheckLine({
   children: ReactNode;
   hint?: string;
 }) {
+  // #1148：手写 checkbox → Mantine Checkbox。label 即启动按文案保持 getByLabel("Enable …")
+  // 的可访问名；hint 走 description，保持既有「选中描边 + 弱字说明」的外观。
   return (
     <div
       className={`rounded-md border px-3 py-2 transition-[background-color,border-color] duration-150 ${
@@ -139,18 +141,12 @@ export function CheckLine({
           : "border-transparent hover:bg-[var(--tc-surface-muted)]"
       }`}
     >
-      <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-        <input
-          type="checkbox"
-          className="mt-[2px] h-4 w-4 shrink-0 cursor-pointer accent-[var(--tc-accent)]"
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-        <span className={checked ? "font-medium text-[var(--tc-text-strong)]" : "text-[var(--tc-text)]"}>
-          {children}
-        </span>
-      </label>
-      {hint && <p className="mt-1 ml-6.5 text-xs text-[var(--tc-text-muted)]">{hint}</p>}
+      <Checkbox
+        checked={checked}
+        onChange={(e) => onChange(e.currentTarget.checked)}
+        label={children}
+        description={hint}
+      />
     </div>
   );
 }
@@ -170,21 +166,19 @@ export function UnitInput({
   min?: number;
   max?: number;
 }) {
+  // #1148：手写 input+单位盒 → Mantine NumberInput（保留 id 供 e2e #settings-* 定位，unit 走 suffix）。
   return (
-    <div className="inline-flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)]">
-      <input
-        id={id}
-        type="number"
-        className="w-[62px] border-0 px-3 text-sm outline-none"
-        value={value}
-        min={min}
-        max={max}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
-      <span className="grid min-w-[76px] place-items-center border-l border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 text-sm text-[var(--tc-muted)]">
-        {unit}
-      </span>
-    </div>
+    <NumberInput
+      id={id}
+      value={value}
+      onChange={(v) => onChange(Number(v) || 0)}
+      min={min}
+      max={max}
+      suffix={` ${unit}`}
+      w={150}
+      size="sm"
+      hideControls={false}
+    />
   );
 }
 
@@ -201,10 +195,15 @@ export function RadioLine({
   onChange: (v: string) => void;
   children: ReactNode;
 }) {
+  // #1148：手写 radio → Mantine Radio（保留 name/value/checked 语义与可访问名，theme.spec 依赖）。
   return (
-    <label className="mr-7 inline-flex items-center gap-2 text-sm">
-      <input type="radio" name={name} value={value} checked={current === value} onChange={() => onChange(value)} />
-      {children}
-    </label>
+    <Radio
+      name={name}
+      value={value}
+      checked={current === value}
+      onChange={() => onChange(value)}
+      label={children}
+      className="mr-7"
+    />
   );
 }
