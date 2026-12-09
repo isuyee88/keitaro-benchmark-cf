@@ -27,6 +27,12 @@ interface TcDataTableProps<T> {
    */
   initialSort?: { key: string; dir: "asc" | "desc" };
   rowClassName?: (record: T, index: number) => string | undefined;
+  /**
+   * Optional per-row extra DOM attributes, forwarded to mantine-datatable `customRowAttributes`
+   * (landing on the rendered `<tr>`). Used to keep stable per-row `data-testid` hooks (e.g.
+   * `ipdb-row-<id>`) so e2e can reach a whole row, not just a cell inside it.
+   */
+  getRowAttributes?: (record: T, index: number) => Record<string, unknown>;
 }
 
 /** Drill a (possibly dot-notation, e.g. "profile.name") accessor into a record. */
@@ -143,6 +149,7 @@ export default function TcDataTable<T>({
   pinFirst = false,
   initialSort,
   rowClassName,
+  getRowAttributes,
 }: TcDataTableProps<T>) {
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<T> | null>(() =>
     initialSort ? { columnAccessor: initialSort.key, direction: initialSort.dir } : null,
@@ -186,6 +193,7 @@ export default function TcDataTable<T>({
         {...(maxHeight ? { maxHeight } : {})}
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}
+        {...(getRowAttributes ? { customRowAttributes: getRowAttributes } : {})}
         sortIcons={SORT_ICONS}
         {...(sortProps as object)}
       />
