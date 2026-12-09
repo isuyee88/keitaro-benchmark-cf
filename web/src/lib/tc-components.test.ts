@@ -175,4 +175,11 @@ describe("TcDataTable (#676 primitive)", () => {
     expect(html).toContain("Actions");
     expect(html).not.toMatch(/data-sort-icon=/);
   });
+
+  it("supports optional resizable columns with a persisted store key (smoke: renders, no crash)", () => {
+    const rows = [{ id: "1", name: "Alpha" }] as never;
+    const html = renderTable(rows, { resizableColumns: true, storeColumnsKey: "users.columns.v1" });
+    expect(html).toContain("Alpha");
+    expect(html).toContain("Name");
+  });
 });

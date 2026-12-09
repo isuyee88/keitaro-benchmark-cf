@@ -500,6 +500,8 @@ export default function Logs() {
               rows={filtered}
               getKey={(r) => `${r.ts}-${r.level}-${r.context}-${r.message}`}
               emptyText="No data"
+              resizableColumns
+              storeColumnsKey="logs.columns.v1"
               fetching={loading}
               // e2e（maintenance-pagination）以 role=cell 的 "No data" 区分空历史与失败首载：
               // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。

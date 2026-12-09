@@ -187,6 +187,8 @@ export default function S2SLogs() {
             <TcDataTable<S2SLogRow>
               rows={data.rows}
               getKey={(row) => String(row.id)}
+              resizableColumns
+              storeColumnsKey="s2s-logs.columns.v1"
               emptyText={
                 view === "queue"
                   ? "No delivery tasks match these filters."
