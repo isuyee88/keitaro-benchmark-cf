@@ -61,25 +61,39 @@ const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
         </span>
       );
     },
+    sortValue: (row) => RECENT_CLICK_UUID.value(row),
   },
-  { key: "ts", label: "Date and time", render: (row) => fmtDateTime(row.ts) },
+  { key: "ts", label: "Date and time", render: (row) => fmtDateTime(row.ts), sortValue: (row) => row.ts },
   {
     key: "campaign",
     label: "Campaign",
     // #677：管理首页的 Campaign 引用直达编辑页；标签沿用服务端 labels 回退。
     render: (row) => <EntityRefLink entity="campaigns" id={row.campaignId} label={row.labels?.campaign} />,
+    sortValue: (row) => row.labels?.campaign ?? row.campaignId ?? "",
   },
-  { key: "os", label: "OS Logo", render: (row) => <DimensionValue kind="os" value={row.os} /> },
-  { key: "browser", label: "Browser", render: (row) => <DimensionValue kind="browser" value={row.browser} /> },
+  {
+    key: "os",
+    label: "OS Logo",
+    render: (row) => <DimensionValue kind="os" value={row.os} />,
+    sortValue: (row) => row.os,
+  },
+  {
+    key: "browser",
+    label: "Browser",
+    render: (row) => <DimensionValue kind="browser" value={row.browser} />,
+    sortValue: (row) => row.browser,
+  },
   {
     key: "ip",
     label: RECENT_CLICK_IP.label,
     render: (row) => <span className="whitespace-nowrap font-mono text-xs">{RECENT_CLICK_IP.value(row)}</span>,
+    sortValue: (row) => RECENT_CLICK_IP.value(row),
   },
   {
     key: "dest",
     label: "Destination",
     render: (row) => <EntityRefLink entity="offers" id={row.offerId} label={row.labels?.offer} />,
+    sortValue: (row) => row.labels?.offer ?? row.offerId ?? "",
   },
 ];
 
