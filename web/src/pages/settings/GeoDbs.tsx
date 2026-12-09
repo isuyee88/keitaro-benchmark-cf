@@ -294,6 +294,7 @@ export default function GeoDbs({
               emptyText="No data"
               resizableColumns
               storeColumnsKey="geo-dbs.columns.v1"
+              columnToggleKey="geo-dbs.columns-visible.v1"
               fetching={q.isFetching}
               columns={
                 [

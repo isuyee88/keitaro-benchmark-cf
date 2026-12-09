@@ -102,6 +102,7 @@ export default function ConversionTypes({
           emptyText={t("settings.conversionTypes.noData")}
           resizableColumns
           storeColumnsKey="conversion-types.columns.v1"
+          columnToggleKey="conversion-types.columns-visible.v1"
           columns={
             [
               {

@@ -189,6 +189,7 @@ export default function S2SLogs() {
               getKey={(row) => String(row.id)}
               resizableColumns
               storeColumnsKey="s2s-logs.columns.v1"
+              columnToggleKey="s2s-logs.columns-visible.v1"
               emptyText={
                 view === "queue"
                   ? "No delivery tasks match these filters."

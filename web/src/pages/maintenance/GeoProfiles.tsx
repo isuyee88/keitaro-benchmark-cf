@@ -107,6 +107,7 @@ export default function GeoProfiles() {
           emptyText={q.isLoading ? "Loading…" : "No data"}
           resizableColumns
           storeColumnsKey="geo-profiles.columns.v1"
+          columnToggleKey="geo-profiles.columns-visible.v1"
           columns={
             [
               {
