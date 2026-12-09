@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { BOT_UA_RULE_LIMIT, importUaRules, validateUaRules, type BotUaRule } from "../../../shared/bot-ua";
 import type { DataTableColumn } from "mantine-datatable";
+import { Button, Checkbox, NativeSelect, Textarea, TextInput } from "@mantine/core";
 
+import CursorPager from "./CursorPager";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
 
@@ -86,17 +88,24 @@ export default function BotUaCatalog({
         disabled.
       </p>
       <div className="mb-3 flex flex-wrap gap-2">
-        <button
+        <Button
+          size="xs"
+          variant="default"
           type="button"
-          className="tc-btn"
           onClick={importRules}
           disabled={!missingCount || mergedCount > BOT_UA_RULE_LIMIT}
         >
           Import recommended rules
-        </button>
-        <button type="button" className="tc-btn" onClick={beginAdd} disabled={value.length >= BOT_UA_RULE_LIMIT}>
+        </Button>
+        <Button
+          size="xs"
+          variant="default"
+          type="button"
+          onClick={beginAdd}
+          disabled={value.length >= BOT_UA_RULE_LIMIT}
+        >
           Add UA rule
-        </button>
+        </Button>
       </div>
       <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
         {value.length} rules, {value.filter((rule) => rule.enabled).length} enabled. Import adds missing entries and
@@ -117,14 +126,14 @@ export default function BotUaCatalog({
       {mergedCount > BOT_UA_RULE_LIMIT && missingCount > 0 && (
         <p role="alert">Import would exceed {BOT_UA_RULE_LIMIT} rules.</p>
       )}
-      <input
+      <TextInput
         type="search"
         aria-label="Search UA rules"
-        className="tc-input mb-3 w-full"
+        className="mb-3"
         value={query}
         placeholder="Search pattern, category, source or notes"
         onChange={(event) => {
-          setQuery(event.target.value);
+          setQuery(event.currentTarget.value);
           setPage(0);
         }}
       />
@@ -171,24 +180,28 @@ export default function BotUaCatalog({
                 title: "Actions",
                 render: (rule) => (
                   <>
-                    <button
+                    <Button
+                      size="xs"
+                      variant="default"
                       type="button"
-                      className="tc-btn"
                       onClick={() => {
                         setAdding(false);
                         setEditing({ ...rule });
                       }}
                     >
                       Edit
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      color="red"
                       type="button"
-                      className="tc-btn ml-1"
+                      ml={4}
                       aria-label={`Remove UA rule ${rule.pattern}`}
                       onClick={() => onChange(value.filter((item) => item.id !== rule.id))}
                     >
                       Remove
-                    </button>
+                    </Button>
                   </>
                 ),
               },
@@ -198,72 +211,62 @@ export default function BotUaCatalog({
       </div>
       {filtered.length > PAGE_SIZE && (
         <div className="mt-3 flex items-center gap-2">
-          <button type="button" className="tc-btn" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>
-            Previous
-          </button>
-          <span>
-            {currentPage + 1} / {Math.ceil(filtered.length / PAGE_SIZE)}
-          </span>
-          <button
-            type="button"
-            className="tc-btn"
-            disabled={(currentPage + 1) * PAGE_SIZE >= filtered.length}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            Next
-          </button>
+          <CursorPager
+            onPrevious={() => setPage(currentPage - 1)}
+            previousDisabled={!currentPage}
+            onNext={() => setPage(currentPage + 1)}
+            nextDisabled={(currentPage + 1) * PAGE_SIZE >= filtered.length}
+            textPrevious="Previous"
+            textNext="Next"
+            separator={
+              <span>
+                {currentPage + 1} / {Math.ceil(filtered.length / PAGE_SIZE)}
+              </span>
+            }
+          />
         </div>
       )}
       {editing && (
         <Modal title={adding ? "Add UA rule" : "Edit UA rule"} width={500} onClose={() => setEditing(null)}>
-          <label className="mb-3 block text-sm">
-            User-Agent pattern
-            <input
-              className="tc-input mt-1 w-full"
-              value={editing.pattern}
-              maxLength={256}
-              onChange={(event) => update("pattern", event.target.value)}
-            />
-          </label>
-          <label className="mb-3 block text-sm">
-            Match type
-            <select
-              className="tc-select mt-1 w-full"
-              value={editing.match}
-              onChange={(event) => update("match", event.target.value as BotUaRule["match"])}
-            >
-              <option value="exact">Exact</option>
-              <option value="prefix">Prefix</option>
-              <option value="contains">Contains</option>
-            </select>
-          </label>
-          <label className="mb-3 flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={editing.enabled}
-              onChange={(event) => update("enabled", event.target.checked)}
-            />
-            Enabled
-          </label>
-          <label className="mb-3 block text-sm">
-            Category
-            <input
-              className="tc-input mt-1 w-full"
-              value={editing.category}
-              maxLength={100}
-              onChange={(event) => update("category", event.target.value)}
-            />
-          </label>
+          <TextInput
+            label="User-Agent pattern"
+            mb="md"
+            maxLength={256}
+            value={editing.pattern}
+            onChange={(event) => update("pattern", event.currentTarget.value)}
+          />
+          <NativeSelect
+            label="Match type"
+            mb="md"
+            value={editing.match}
+            onChange={(event) => update("match", event.currentTarget.value as BotUaRule["match"])}
+            data={[
+              { value: "exact", label: "Exact" },
+              { value: "prefix", label: "Prefix" },
+              { value: "contains", label: "Contains" },
+            ]}
+          />
+          <Checkbox
+            label="Enabled"
+            mb="md"
+            checked={editing.enabled}
+            onChange={(event) => update("enabled", event.currentTarget.checked)}
+          />
+          <TextInput
+            label="Category"
+            mb="md"
+            maxLength={100}
+            value={editing.category}
+            onChange={(event) => update("category", event.currentTarget.value)}
+          />
           <p className="mb-3 text-xs">Source: {editing.source}</p>
-          <label className="mb-3 block text-sm">
-            Notes
-            <textarea
-              className="tc-input mt-1 w-full"
-              value={editing.comment}
-              maxLength={500}
-              onChange={(event) => update("comment", event.target.value)}
-            />
-          </label>
+          <Textarea
+            label="Notes"
+            mb="md"
+            maxLength={500}
+            value={editing.comment}
+            onChange={(event) => update("comment", event.currentTarget.value)}
+          />
           <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
             Matching ignores letter case. Patterns are literal text. Exact matching is recommended for short client
             names.
@@ -273,9 +276,10 @@ export default function BotUaCatalog({
               {editError}
             </p>
           )}
-          <button
+          <Button
+            size="xs"
+            variant="default"
             type="button"
-            className="tc-btn"
             disabled={Boolean(editError)}
             onClick={() => {
               onChange(pending);
@@ -283,7 +287,7 @@ export default function BotUaCatalog({
             }}
           >
             Apply
-          </button>
+          </Button>
         </Modal>
       )}
     </section>
