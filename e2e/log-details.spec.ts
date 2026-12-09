@@ -331,7 +331,7 @@ for (const kind of ["clicks", "conversions"] as const) {
         encodeURIComponent(filters),
     );
     if (kind === "clicks") await page.getByRole("button", { name: "按 Date and time 排序", exact: true }).click();
-    await page.getByRole("button", { name: "下一页" }).click();
+    await page.getByRole("button", { name: /下一页|Next page/ }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–26");
     const url = page.url();
     const query = requests.at(-1)!.search;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -80,6 +81,7 @@ function ConversionLogView({
 }) {
   // #1148：订阅展示时区（同 ClickLog）。
   useDisplayTimezone();
+  const { t } = useTranslation();
   const [savedColumns] = useState(loadConversionColumns);
   const columnSource = urlCols?.join(",") ?? "";
   const [columnState, setColumnState] = useState(() => ({
@@ -266,7 +268,7 @@ function ConversionLogView({
 
   return (
     <section>
-      <h1 className="page-title">Conversions log</h1>
+      <h1 className="page-title">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
         Times follow the Settings → Main timezone. Open a record to view details.
       </p>

@@ -108,7 +108,7 @@ test("conversions: legacy context snapshot survives paging, browser history and 
     expect(new URL(page.url()).searchParams.get("snapshot")).toBe(INITIAL);
   };
   expectSnapshot();
-  await page.getByRole("button", { name: "上一页" }).click();
+  await page.getByRole("button", { name: /上一页|Previous page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   expectSnapshot();
   await page.goBack();
@@ -203,7 +203,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     const document = await page.goto(`/reports/${kind}?${params}#${fragment}`);
     expect(document?.status()).toBe(200);
     await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
-    const next = page.getByRole("button", { name: "下一页" });
+    const next = page.getByRole("button", { name: /下一页|Next page/ });
     await next.click();
     await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
     await expect(next).toBeDisabled();
@@ -214,7 +214,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     expect(reopened?.status()).toBe(200);
     await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
     expect(requests.at(-1)?.searchParams.get("before")).toBe(rows[24999].ts);
-    await page.getByRole("button", { name: "上一页" }).click();
+    await page.getByRole("button", { name: /上一页|Previous page/ }).click();
     await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
     await page.goBack();
     await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
@@ -239,12 +239,12 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect(page.getByTestId("page-range")).toHaveText("25001–25025");
     expect(requests.at(-1)!.searchParams.get("offset")).toBe("25000");
     expect(new URL(page.url()).searchParams.get("page")).toBe("1000");
-    await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
-    const previous = page.getByRole("button", { name: "上一页" });
+    await expect(page.getByRole("button", { name: /下一页|Next page/ })).toBeDisabled();
+    const previous = page.getByRole("button", { name: /上一页|Previous page/ });
     await expect(previous).toBeEnabled();
     await previous.click();
     await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
-    await expect(page.getByRole("button", { name: "下一页" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /下一页|Next page/ })).toBeEnabled();
   });
 
   for (const invalidSnapshot of [false, true]) {
@@ -281,7 +281,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     const table = page.getByTestId(kind === "clicks" ? "click-table" : "conversion-table");
     await page.goto(`/reports/${kind}?cols=${identity}`);
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
-    await page.getByRole("button", { name: "下一页" }).click();
+    await page.getByRole("button", { name: /下一页|Next page/ }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
     const count = requests.length;
     await page.getByTestId("column-picker").click();
@@ -314,7 +314,7 @@ for (const kind of ["clicks", "conversions"] as const) {
         });
       await expect(record(0)).toBeVisible();
       const initialSince = requests.at(-1)!.searchParams.get("since_iso");
-      await page.getByRole("button", { name: "下一页" }).click();
+      await page.getByRole("button", { name: /下一页|Next page/ }).click();
       await expect(page.getByTestId("page-range")).toHaveText("26–31");
       await expect(record(25)).toBeVisible();
       await expect(record(0)).toHaveCount(0);
@@ -344,7 +344,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     const { requests } = await mockLog(page, kind);
     await page.goto(`/reports/${kind}`);
     await expect(page.getByTestId("page-range")).toHaveText("1–25");
-    await page.getByRole("button", { name: "下一页" }).click();
+    await page.getByRole("button", { name: /下一页|Next page/ }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
     await page.getByTestId("filters").click();
     const dialog = page.getByRole("dialog", { name: "Filters", exact: true });
@@ -415,7 +415,7 @@ for (const kind of ["clicks", "conversions"] as const) {
       ts: "2026-11-10T20:35:00.000Z",
       createdAt: "2026-11-10T20:35:00.000Z",
     });
-    await page.getByRole("button", { name: "下一页", exact: true }).click();
+    await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe(INITIAL);
     if (kind === "conversions") expect(requests.at(-1)!.searchParams.get("context_snapshot_iso")).toBe(INITIAL);

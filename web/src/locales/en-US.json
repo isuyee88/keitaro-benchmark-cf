@@ -647,5 +647,16 @@
   "privacy.allow.label": "Allow collecting data",
   "privacy.allow.help": "Collect inbound click data (deduplication, context capture, and report dimensions) used for stats and attribution. Turning this off disables click-path data collection — redirects keep working, but click-level stats will be missing. Already-collected historical data is retained.",
   "privacy.allow.note": "Off = no click-path data is collected (click deduplication, context capture, and report data). The redirect itself and conversion attribution writes are unaffected. Historical data is kept.",
-  "privacy.learnMore": "Learn more"
+  "privacy.learnMore": "Learn more",
+  "ui.Previous page": "Previous page",
+  "ui.Next page": "Next page",
+  "ui.Items per page": "Items per page",
+  "ui.Domain changed during recheck": "Domain changed during recheck",
+  "ui.Count temporarily unavailable": "Count temporarily unavailable",
+  "ui.Recheck": "Recheck",
+  "ui.Jump to page": "Jump to page",
+  "pageTitle.clicksLog": "Clicks log",
+  "pageTitle.conversionsLog": "Conversions log",
+  "pageTitle.users": "Users",
+  "pageTitle.settings": "Settings"
 }

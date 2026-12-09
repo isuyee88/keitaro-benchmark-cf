@@ -193,8 +193,8 @@ test("pager keeps cursor mode with Mantine controls", async ({ page }) => {
   await mockClicks(page);
   await page.goto("/reports/clicks");
   await expect(page.getByTestId("pagination")).toHaveAttribute("data-mantine-pager", "cursor");
-  await expect(page.getByTestId("pagination").getByRole("button", { name: "下一页" })).toBeVisible();
-  await expect(page.getByTestId("pagination").getByLabel("每页条数")).toBeVisible();
+  await expect(page.getByTestId("pagination").getByRole("button", { name: /下一页|Next page/ })).toBeVisible();
+  await expect(page.getByTestId("pagination").getByLabel(/每页条数|Items per page/)).toBeVisible();
 });
 
 test("sticky header and pinned detail column are active", async ({ page }) => {
@@ -216,7 +216,7 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   await expect(firstId).toBeVisible();
   await expect(firstId).toHaveText("c60");
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   // 第二页请求带复合游标：第 25/26 行同秒，必须靠 clickId 才能不漏掉后者。
   const second = requests[1];
@@ -228,11 +228,11 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   await expect(secondPageId).toBeVisible();
   await expect(secondPageId).toHaveText(PAGED_ROWS[25].clickId);
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("51–60");
-  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /下一页|Next page/ })).toBeDisabled();
 
-  await page.getByRole("button", { name: "上一页" }).click();
+  await page.getByRole("button", { name: /上一页|Previous page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
 
   expect(errors).toEqual([]);
@@ -244,7 +244,7 @@ test("cursor page is restored after reload", async ({ page }) => {
   await page.goto("/reports/clicks");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   const initialSince = requests[0].searchParams.get("since_iso");
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
   expect(requests.at(-1)?.searchParams.get("since_iso")).toBe(initialSince);
@@ -359,7 +359,7 @@ test("applying filters resets a later cursor page and preserves the rule on foll
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await page.getByTestId("filters").click();
   const dialog = page.getByRole("dialog", { name: "Filters" });
@@ -369,7 +369,7 @@ test("applying filters resets a later cursor page and preserves the rule on foll
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   expect(requests[requests.length - 1].searchParams.get("before")).toBeNull();
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–40");
   expect(JSON.parse(requests[requests.length - 1].searchParams.get("filters")!)).toEqual([
     { field: "country", operator: "EQUALS", values: ["JP"] },
@@ -558,7 +558,7 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
 
   // 走到第 2 页（cursor 模式）
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   expect(requests[1].searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
 
@@ -573,7 +573,7 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   expect(sortReq.searchParams.get("until_iso")).not.toBeNull();
 
   // 排序模式翻页走 offset 而非游标
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   const paged = requests[requests.length - 1];
   expect(paged.searchParams.get("offset")).toBe("25");
@@ -588,7 +588,7 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
   await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   const previous = requests.at(-1)!.searchParams.get("until_iso")!;
   await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
@@ -604,9 +604,9 @@ test("changing page size or filters preserves the selected sort while resetting 
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
   await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
-  await page.getByRole("combobox", { name: "每页条数" }).click();
+  await page.getByRole("combobox", { name: /每页条数|Items per page/ }).click();
   await page.getByRole("option", { name: "100", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("100");
   expect(requests.at(-1)!.searchParams.get("sort")).toBe("clickId");

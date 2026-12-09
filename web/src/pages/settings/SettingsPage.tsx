@@ -1,6 +1,7 @@
 // SettingsPage.tsx —— M6.4 Settings 8 个二级页（侧栏子导航驱动，页面内不再重复左标签）。
 // 模板库没有独立页：Source/Network 编辑器里就地搜索选择（见 components/TemplateCombobox.tsx）。
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -36,6 +37,7 @@ const VALID = [
 type Section = (typeof VALID)[number];
 
 export default function SettingsPage() {
+  const { t } = useTranslation();
   const { section = "main" } = useParams();
   const qc = useQueryClient();
   const isAudit = section === "audit";
@@ -80,7 +82,7 @@ export default function SettingsPage() {
   if (q.error) {
     return (
       <section>
-        <h1 className="page-title">Settings</h1>
+        <h1 className="page-title">{t("pageTitle.settings", "Settings")}</h1>
         <p role="alert" className="text-sm text-[var(--tc-neg)]">
           {formatSettingsError(q.error)}
         </p>
