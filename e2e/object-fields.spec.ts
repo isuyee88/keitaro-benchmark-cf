@@ -332,7 +332,7 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
   });
 
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   await pickRelation(page, "Group", "Group O");
   await pickRelation(page, "Affiliate network ID", "Network 1");
   await expect(page.getByLabel("Redirect type")).toHaveCount(0);
@@ -365,11 +365,12 @@ test("#16 Offer Settings/Values 与 #18/#19 Source/Network 字段保存后读回
     page.getByRole("button", { name: "Save", exact: true }).click(),
   ]);
   expect(offerWrite.postDataJSON().redirect_type).toBe("301");
-  await expect(page).toHaveURL(/\/offers$/);
+  // #1148：整页编辑器编辑保存后停留（仅 isNew 返回列表）；断言仍在编辑器路由。
+  await expect(page).toHaveURL(/\/offers\/[^/]+$/);
   expect(store.offers[0].redirect_type).toBe("301");
 
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByLabel("Group")).toHaveValue("Group O");
   await expect(page.getByLabel("Redirect type")).toHaveValue("301");
   await expect(page.getByLabel("Redirect type").locator("option:checked")).toHaveText("HTTP 301 — Permanent redirect");
@@ -1199,7 +1200,7 @@ test("#69 Domains 批量创建：Add more 两 hostname → 两条 POST → 列�
   const store = await mockEntities(page, { groups: [] });
 
   await page.goto("/domains/new");
-  const dialog = page.getByTestId("entity-modal");
+  const dialog = page.getByTestId("object-editor");
   await expect(dialog).toBeVisible();
 
   // 首 hostname 走主表单；Add more 追加第 2 行。
@@ -1366,7 +1367,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
 
   // offers：payout 结算口径 + capacity + country。
   await page.goto("/offers/new");
-  const offerDialog = page.getByTestId("entity-modal");
+  const offerDialog = page.getByTestId("fullpage-entity-editor");
   await expect(offerDialog).toBeVisible();
   await offerDialog.getByLabel("Offer name", { exact: true }).fill("Offer Align");
   await offerDialog.getByLabel("URL", { exact: true }).fill("https://align.example");
@@ -1431,7 +1432,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
 
   // landings：state 三态（#144）。
   await page.goto("/landings/new");
-  const landingDialog = page.getByTestId("entity-modal");
+  const landingDialog = page.getByTestId("landing-page-editor");
   await expect(landingDialog).toBeVisible();
   await landingDialog.getByLabel("Name", { exact: true }).fill("Landing Align");
   await landingDialog.getByLabel("Status").selectOption("paused");
@@ -1442,7 +1443,7 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
 
   // domains：404 兜底成对字段 + 索引卫生（#147 面一）。
   await page.goto("/domains/new");
-  const domainDialog = page.getByTestId("entity-modal");
+  const domainDialog = page.getByTestId("object-editor");
   await expect(domainDialog).toBeVisible();
   await domainDialog.getByLabel("Domain", { exact: true }).fill("align.example.com");
   await domainDialog.getByLabel("Catch not found").check();

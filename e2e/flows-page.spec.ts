@@ -57,7 +57,7 @@ test("creating a Flow is reachable without choosing a Campaign first", async ({ 
   await mockFlows(page);
   await page.goto("/flows");
   await page.getByTestId("object-create").click();
-  await expect(page.getByTestId("entity-modal")).toBeVisible();
+  await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
   // Campaign 字段仍然可选（历史归属），但不是必填——保存不被它阻断。
   await expect(page.getByRole("dialog")).toBeVisible();
 });

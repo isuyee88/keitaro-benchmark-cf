@@ -134,5 +134,6 @@ test("capture m6.3 object line", async ({ page }) => {
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: false });
   }
-  await expect(page.getByTestId("entity-modal")).toBeVisible();
+  // #1148：最后一张 /flows/new 整页编辑器已挂载（旧 entity-modal 已不再渲染）。
+  await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
 });
