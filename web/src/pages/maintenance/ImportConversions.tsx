@@ -395,6 +395,8 @@ export default function ImportConversions() {
             <TcDataTable<ImportInput & { __i: number }>
               rows={rows.slice(0, 5).map((r, i) => ({ ...r, __i: i }))}
               getKey={(r) => String(r.__i)}
+              resizableColumns
+              storeColumnsKey="import-conversions.columns.v1"
               emptyText="No rows to preview."
               columns={
                 [
@@ -517,6 +519,8 @@ export default function ImportConversions() {
               <TcDataTable<LocalIssue & { __i: number }>
                 rows={shownErrors.slice(0, 50).map((e, i) => ({ ...e, __i: i }))}
                 getKey={(e) => String(e.__i)}
+                resizableColumns
+                storeColumnsKey="import-conversions-issues.columns.v1"
                 emptyText="No issues found."
                 columns={
                   [

@@ -160,6 +160,8 @@ export default function Archive() {
           getKey={(row) => row.id}
           testId="archive-table"
           emptyText=""
+          resizableColumns
+          storeColumnsKey="archive.columns.v1"
           columns={
             [
               {

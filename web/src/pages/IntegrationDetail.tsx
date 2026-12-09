@@ -37,6 +37,8 @@ export default function IntegrationDetail() {
           rows={[] as Array<{ id: string; name: string; status: string; nextUpdate: string }>}
           getKey={(row) => row.id}
           emptyText="No accounts connected."
+          resizableColumns
+          storeColumnsKey="integration-detail.columns.v1"
           columns={[
             { accessor: "name", title: "Name" },
             { accessor: "status", title: "Status" },
