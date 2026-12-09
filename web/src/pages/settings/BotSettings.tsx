@@ -2,6 +2,8 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Grid } from "@mantine/core";
+
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
 import BotUaCatalog from "../../components/BotUaCatalog";
@@ -130,154 +132,165 @@ export default function BotSettings({
       title={t("settings.bots.title")}
       help={t("settings.bots.help")}
       helpTopic="botlists"
+      wide
       dirty={dirty}
       saving={saving}
       saved={saved}
       error={error}
       onSave={saveWithNormalizedIps}
     >
-      <CheckCard>
-        <CheckLine checked={draft.enableUserAgentList} onChange={(v) => set("enableUserAgentList", v)}>
-          {t("settings.bots.enableUaList")}
-        </CheckLine>
-        <CheckLine checked={draft.enableIpList} onChange={(v) => set("enableIpList", v)}>
-          {t("settings.bots.enableIpList")}
-        </CheckLine>
-        <CheckLine checked={draft.emptyUaAsBot} onChange={(v) => set("emptyUaAsBot", v)}>
-          {t("settings.bots.emptyUaAsBot")}
-        </CheckLine>
-        <CheckLine
-          checked={draft.skipBotCost}
-          onChange={(v) => set("skipBotCost", v)}
-          hint={t("settings.bots.skipBotCostHint")}
-        >
-          {t("settings.bots.skipBotCost")}
-        </CheckLine>
-      </CheckCard>
+      <Grid gap="md">
+        <Grid.Col span={{ base: 12, lg: 7 }}>
+          <CheckCard>
+            <CheckLine checked={draft.enableUserAgentList} onChange={(v) => set("enableUserAgentList", v)}>
+              {t("settings.bots.enableUaList")}
+            </CheckLine>
+            <CheckLine checked={draft.enableIpList} onChange={(v) => set("enableIpList", v)}>
+              {t("settings.bots.enableIpList")}
+            </CheckLine>
+            <CheckLine checked={draft.emptyUaAsBot} onChange={(v) => set("emptyUaAsBot", v)}>
+              {t("settings.bots.emptyUaAsBot")}
+            </CheckLine>
+            <CheckLine
+              checked={draft.skipBotCost}
+              onChange={(v) => set("skipBotCost", v)}
+              hint={t("settings.bots.skipBotCostHint")}
+            >
+              {t("settings.bots.skipBotCost")}
+            </CheckLine>
+          </CheckCard>
 
-      <div className="mb-2 text-sm">{t("settings.bots.connectIpList")}</div>
-      <EntryEditor
-        label={t("settings.bots.connectIpList")}
-        placeholder={t("settings.bots.ipListPlaceholder")}
-        inputLabel={t("settings.bots.newIp")}
-        addLabel={t("settings.bots.addIp")}
-        removeLabel={t("settings.bots.removeIp")}
-        value={draft.extraIpList}
-        onChange={(v) => set("extraIpList", v)}
-      />
-      <p className="mb-6 text-xs text-[var(--tc-text-muted)]" data-testid="settings-bots-ip-note">
-        {t("settings.bots.ipListHint")}
-      </p>
-
-      <div className="mb-2 text-sm">{t("settings.bots.connectSignatures")}</div>
-      <EntryEditor
-        label={t("settings.bots.connectSignatures")}
-        placeholder={t("settings.bots.signaturesPlaceholder")}
-        inputLabel={t("settings.bots.newSignature")}
-        addLabel={t("settings.bots.addSignature")}
-        removeLabel={t("settings.bots.removeSignature")}
-        value={draft.extraSignatures}
-        onChange={(v) => set("extraSignatures", v)}
-      />
-      <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.signaturesHint")}</p>
-
-      <BotUaCatalog
-        value={draft.uaRules ?? []}
-        extraSignatures={draft.extraSignatures}
-        onChange={(rules, extraSignatures) =>
-          setDraft((current) => ({
-            ...current,
-            uaRules: rules,
-            ...(extraSignatures === undefined ? {} : { extraSignatures }),
-          }))
-        }
-      />
-
-      {/* #446/#500：多信号证据档位 + enforce 前的回放报告入口（只读 CLI，样本量限制见文案）。 */}
-      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">{t("settings.bots.multiSignalTitle")}</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.multiSignalDesc")}</p>
-        <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
-          {t("settings.bots.evidenceModeLabel")}
-        </label>
-        <select
-          id="bot-evidence-mode"
-          className="tc-select w-[220px]"
-          value={draft.evidenceMode}
-          onChange={(e) => set("evidenceMode", e.target.value as "shadow" | "enforce")}
-        >
-          <option value="shadow">{t("settings.bots.evidenceModeShadow")}</option>
-          <option value="enforce">{t("settings.bots.evidenceModeEnforce")}</option>
-        </select>
-        <div className="mb-1 mt-2 text-sm">{t("settings.bots.thresholdLabel")}</div>
-        <input
-          type="number"
-          className="tc-input w-[120px]"
-          min={1}
-          max={100}
-          aria-label={t("settings.bots.thresholdLabel")}
-          value={draft.evidenceThreshold}
-          onChange={(e) => set("evidenceThreshold", Number(e.target.value))}
-        />
-        <div className="mt-3 rounded-md bg-[var(--tc-active)] px-3 py-2" data-testid="bot-replay-entry">
-          <div className="text-sm font-medium">{t("settings.bots.replayTitle")}</div>
-          <p className="mt-1 text-xs text-[var(--tc-text-muted)]">
-            {t("settings.bots.replayDesc")}{" "}
-            <code className="rounded bg-[var(--tc-surface)] px-1.5 py-0.5">node ops/scripts/dev/bot-replay.mjs</code>
+          <div className="mb-2 text-sm">{t("settings.bots.connectIpList")}</div>
+          <EntryEditor
+            label={t("settings.bots.connectIpList")}
+            placeholder={t("settings.bots.ipListPlaceholder")}
+            inputLabel={t("settings.bots.newIp")}
+            addLabel={t("settings.bots.addIp")}
+            removeLabel={t("settings.bots.removeIp")}
+            value={draft.extraIpList}
+            onChange={(v) => set("extraIpList", v)}
+          />
+          <p className="mb-6 text-xs text-[var(--tc-text-muted)]" data-testid="settings-bots-ip-note">
+            {t("settings.bots.ipListHint")}
           </p>
-        </div>
-      </div>
 
-      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">{t("settings.bots.datacenterTitle")}</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.datacenterDesc")}</p>
-        <CheckLine checked={draft.enableDatacenterAsnList} onChange={(v) => set("enableDatacenterAsnList", v)}>
-          {t("settings.bots.enableDatacenterAsn")}
-        </CheckLine>
-        <div className="mb-1 mt-2 text-sm">{t("settings.bots.additionalAsnsTitle")}</div>
-        <EntryEditor
-          label={t("settings.bots.additionalAsns")}
-          placeholder={t("settings.bots.asnPlaceholder")}
-          inputLabel={t("settings.bots.newAsn")}
-          addLabel={t("settings.bots.addAsn")}
-          removeLabel={t("settings.bots.removeAsn")}
-          value={draft.customAsnList}
-          onChange={(v) => set("customAsnList", v)}
-        />
-        <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.asnHint")}</p>
-      </div>
+          <div className="mb-2 text-sm">{t("settings.bots.connectSignatures")}</div>
+          <EntryEditor
+            label={t("settings.bots.connectSignatures")}
+            placeholder={t("settings.bots.signaturesPlaceholder")}
+            inputLabel={t("settings.bots.newSignature")}
+            addLabel={t("settings.bots.addSignature")}
+            removeLabel={t("settings.bots.removeSignature")}
+            value={draft.extraSignatures}
+            onChange={(v) => set("extraSignatures", v)}
+          />
+          <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.signaturesHint")}</p>
+        </Grid.Col>
 
-      <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
-        <div className="mb-1 text-sm font-medium">{t("settings.bots.trustedTitle")}</div>
-        <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.trustedDesc")}</p>
-        <CheckLine checked={draft.enableTrustedBotList} onChange={(v) => set("enableTrustedBotList", v)}>
-          {t("settings.bots.enableTrustedList")}
-        </CheckLine>
-        <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedAsnsTitle")}</div>
-        <EntryEditor
-          label={t("settings.bots.trustedAsns")}
-          placeholder={t("settings.bots.trustedAsnPlaceholder")}
-          inputLabel={t("settings.bots.newTrustedAsn")}
-          addLabel={t("settings.bots.addAsn")}
-          removeLabel={t("settings.bots.removeAsn")}
-          value={draft.trustedAsnList}
-          onChange={(v) => set("trustedAsnList", v)}
-        />
-        <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedIpsTitle")}</div>
-        <EntryEditor
-          label={t("settings.bots.trustedIpsTitle")}
-          placeholder={t("settings.bots.trustedIpPlaceholder")}
-          inputLabel={t("settings.bots.newTrustedIp")}
-          addLabel={t("settings.bots.addTrustedIp")}
-          removeLabel={t("settings.bots.removeTrustedIp")}
-          value={draft.trustedIpList}
-          onChange={(v) => set("trustedIpList", v)}
-        />
-      </div>
+        <Grid.Col span={{ base: 12, lg: 5 }}>
+          {/* #446/#500：多信号证据档位 + enforce 前的回放报告入口（只读 CLI，样本量限制见文案）。 */}
+          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+            <div className="mb-1 text-sm font-medium">{t("settings.bots.multiSignalTitle")}</div>
+            <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.multiSignalDesc")}</p>
+            <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
+              {t("settings.bots.evidenceModeLabel")}
+            </label>
+            <select
+              id="bot-evidence-mode"
+              className="tc-select w-[220px]"
+              value={draft.evidenceMode}
+              onChange={(e) => set("evidenceMode", e.target.value as "shadow" | "enforce")}
+            >
+              <option value="shadow">{t("settings.bots.evidenceModeShadow")}</option>
+              <option value="enforce">{t("settings.bots.evidenceModeEnforce")}</option>
+            </select>
+            <div className="mb-1 mt-2 text-sm">{t("settings.bots.thresholdLabel")}</div>
+            <input
+              type="number"
+              className="tc-input w-[120px]"
+              min={1}
+              max={100}
+              aria-label={t("settings.bots.thresholdLabel")}
+              value={draft.evidenceThreshold}
+              onChange={(e) => set("evidenceThreshold", Number(e.target.value))}
+            />
+            <div className="mt-3 rounded-md bg-[var(--tc-active)] px-3 py-2" data-testid="bot-replay-entry">
+              <div className="text-sm font-medium">{t("settings.bots.replayTitle")}</div>
+              <p className="mt-1 text-xs text-[var(--tc-text-muted)]">
+                {t("settings.bots.replayDesc")}{" "}
+                <code className="rounded bg-[var(--tc-surface)] px-1.5 py-0.5">
+                  node ops/scripts/dev/bot-replay.mjs
+                </code>
+              </p>
+            </div>
+          </div>
 
-      <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        {t("settings.bots.runtimeNote")}
-      </p>
+          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+            <div className="mb-1 text-sm font-medium">{t("settings.bots.datacenterTitle")}</div>
+            <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.datacenterDesc")}</p>
+            <CheckLine checked={draft.enableDatacenterAsnList} onChange={(v) => set("enableDatacenterAsnList", v)}>
+              {t("settings.bots.enableDatacenterAsn")}
+            </CheckLine>
+            <div className="mb-1 mt-2 text-sm">{t("settings.bots.additionalAsnsTitle")}</div>
+            <EntryEditor
+              label={t("settings.bots.additionalAsns")}
+              placeholder={t("settings.bots.asnPlaceholder")}
+              inputLabel={t("settings.bots.newAsn")}
+              addLabel={t("settings.bots.addAsn")}
+              removeLabel={t("settings.bots.removeAsn")}
+              value={draft.customAsnList}
+              onChange={(v) => set("customAsnList", v)}
+            />
+            <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.asnHint")}</p>
+          </div>
+
+          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+            <div className="mb-1 text-sm font-medium">{t("settings.bots.trustedTitle")}</div>
+            <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.trustedDesc")}</p>
+            <CheckLine checked={draft.enableTrustedBotList} onChange={(v) => set("enableTrustedBotList", v)}>
+              {t("settings.bots.enableTrustedList")}
+            </CheckLine>
+            <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedAsnsTitle")}</div>
+            <EntryEditor
+              label={t("settings.bots.trustedAsns")}
+              placeholder={t("settings.bots.trustedAsnPlaceholder")}
+              inputLabel={t("settings.bots.newTrustedAsn")}
+              addLabel={t("settings.bots.addAsn")}
+              removeLabel={t("settings.bots.removeAsn")}
+              value={draft.trustedAsnList}
+              onChange={(v) => set("trustedAsnList", v)}
+            />
+            <div className="mb-1 mt-2 text-sm">{t("settings.bots.trustedIpsTitle")}</div>
+            <EntryEditor
+              label={t("settings.bots.trustedIpsTitle")}
+              placeholder={t("settings.bots.trustedIpPlaceholder")}
+              inputLabel={t("settings.bots.newTrustedIp")}
+              addLabel={t("settings.bots.addTrustedIp")}
+              removeLabel={t("settings.bots.removeTrustedIp")}
+              value={draft.trustedIpList}
+              onChange={(v) => set("trustedIpList", v)}
+            />
+          </div>
+
+          <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
+            {t("settings.bots.runtimeNote")}
+          </p>
+        </Grid.Col>
+
+        <Grid.Col span={12}>
+          <BotUaCatalog
+            value={draft.uaRules ?? []}
+            extraSignatures={draft.extraSignatures}
+            onChange={(rules, extraSignatures) =>
+              setDraft((current) => ({
+                ...current,
+                uaRules: rules,
+                ...(extraSignatures === undefined ? {} : { extraSignatures }),
+              }))
+            }
+          />
+        </Grid.Col>
+      </Grid>
     </SettingsShell>
   );
 }
