@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, NativeSelect, TextInput } from "@mantine/core";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
 import S2sCallbackUrl from "./S2sCallbackUrl";
 
@@ -101,76 +102,83 @@ export default function S2sPostbacksEditor({
         return (
           <div key={idx} className="rounded border border-[var(--tc-border)] p-3 space-y-2">
             <div className="flex items-center gap-2">
-              <input
+              <TextInput
                 aria-label={`${label} name ${idx + 1}`}
-                className="tc-input w-[30%]"
+                w="30%"
                 placeholder="name"
                 value={row.name}
-                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.currentTarget.value } : r)))}
               />
-              <input
+              <TextInput
                 aria-label={`${label} URL ${idx + 1}`}
-                className="tc-input min-w-0 flex-1"
+                style={{ flex: 1 }}
                 placeholder="https://…"
                 value={row.value}
-                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+                onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.currentTarget.value } : r)))}
               />
-              <select
+              <NativeSelect
                 aria-label={`${label} Method ${idx + 1}`}
-                className="tc-input w-[80px]"
+                w={80}
                 value={row.method}
                 onChange={(e) =>
                   commit(
                     rows.map((r, i) =>
                       i === idx
-                        ? { ...r, method: e.target.value === "POST" ? ("POST" as const) : ("GET" as const) }
+                        ? { ...r, method: e.currentTarget.value === "POST" ? ("POST" as const) : ("GET" as const) }
                         : r,
                     ),
                   )
                 }
-              >
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-              </select>
-              <button
+                data={[
+                  { value: "GET", label: "GET" },
+                  { value: "POST", label: "POST" },
+                ]}
+              />
+              <Button
+                size="xs"
+                variant="default"
                 type="button"
-                className="tc-btn"
                 aria-label={`Remove ${label} ${idx + 1}`}
                 onClick={() => commit(rows.filter((_, i) => i !== idx))}
               >
                 Remove
-              </button>
+              </Button>
             </div>
             <div className="space-y-1">
-              <button
+              <Button
+                size="xs"
+                variant={isOpen ? "filled" : "default"}
                 type="button"
-                className="tc-btn"
                 aria-pressed={isOpen}
                 aria-label={`Toggle ${label} ${idx + 1} params`}
                 onClick={() => setExpanded((s) => (isOpen ? s.filter((i) => i !== idx) : [...s, idx]))}
               >
                 {isOpen ? "Hide params" : "Show params"}
-              </button>
+              </Button>
               {isOpen && (
                 <div className="space-y-2" aria-label={`${label} params ${idx + 1}`}>
                   <div className="flex flex-wrap gap-1">
-                    {S2S_PARAM_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        className="tc-btn"
-                        aria-pressed={row.params.some((p) => p.name === preset)}
-                        onClick={() => toggleParam(idx, preset)}
-                      >
-                        {preset}
-                      </button>
-                    ))}
+                    {S2S_PARAM_PRESETS.map((preset) => {
+                      const active = row.params.some((p) => p.name === preset);
+                      return (
+                        <Button
+                          key={preset}
+                          size="xs"
+                          variant={active ? "filled" : "default"}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleParam(idx, preset)}
+                        >
+                          {preset}
+                        </Button>
+                      );
+                    })}
                   </div>
                   {row.params.map((p, pIdx) => (
                     <div key={pIdx} className="flex items-center gap-2">
-                      <input
+                      <TextInput
                         aria-label={`${label} param name ${idx + 1}.${pIdx + 1}`}
-                        className="tc-input w-[40%]"
+                        w="40%"
                         placeholder="parameter"
                         value={p.name}
                         onChange={(e) =>
@@ -179,16 +187,18 @@ export default function S2sPostbacksEditor({
                               i === idx
                                 ? {
                                     ...r,
-                                    params: r.params.map((q, j) => (j === pIdx ? { ...q, name: e.target.value } : q)),
+                                    params: r.params.map((q, j) =>
+                                      j === pIdx ? { ...q, name: e.currentTarget.value } : q,
+                                    ),
                                   }
                                 : r,
                             ),
                           )
                         }
                       />
-                      <input
+                      <TextInput
                         aria-label={`${label} param value ${idx + 1}.${pIdx + 1}`}
-                        className="tc-input min-w-0 flex-1"
+                        style={{ flex: 1 }}
                         placeholder="placeholder or value"
                         value={p.value}
                         onChange={(e) =>
@@ -197,16 +207,19 @@ export default function S2sPostbacksEditor({
                               i === idx
                                 ? {
                                     ...r,
-                                    params: r.params.map((q, j) => (j === pIdx ? { ...q, value: e.target.value } : q)),
+                                    params: r.params.map((q, j) =>
+                                      j === pIdx ? { ...q, value: e.currentTarget.value } : q,
+                                    ),
                                   }
                                 : r,
                             ),
                           )
                         }
                       />
-                      <button
+                      <Button
+                        size="xs"
+                        variant="default"
                         type="button"
-                        className="tc-btn"
                         aria-label={`Remove ${label} param ${idx + 1}.${pIdx + 1}`}
                         onClick={() =>
                           commit(
@@ -217,7 +230,7 @@ export default function S2sPostbacksEditor({
                         }
                       >
                         Remove
-                      </button>
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -226,38 +239,43 @@ export default function S2sPostbacksEditor({
             <div className="space-y-1" aria-label={`${label} ${idx + 1} statuses`}>
               <span className="block text-sm text-[var(--tc-text)]">Statuses</span>
               <div className="flex flex-wrap gap-1">
-                {S2S_STATUSES.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    className="tc-btn"
-                    aria-pressed={row.statuses.includes(s)}
-                    onClick={() =>
-                      commit(
-                        rows.map((r, i) =>
-                          i === idx
-                            ? {
-                                ...r,
-                                statuses: r.statuses.includes(s)
-                                  ? r.statuses.filter((x) => x !== s)
-                                  : [...r.statuses, s],
-                              }
-                            : r,
-                        ),
-                      )
-                    }
-                  >
-                    {s}
-                  </button>
-                ))}
+                {S2S_STATUSES.map((s) => {
+                  const active = row.statuses.includes(s);
+                  return (
+                    <Button
+                      key={s}
+                      size="xs"
+                      variant={active ? "filled" : "default"}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        commit(
+                          rows.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  statuses: r.statuses.includes(s)
+                                    ? r.statuses.filter((x) => x !== s)
+                                    : [...r.statuses, s],
+                                }
+                              : r,
+                          ),
+                        )
+                      }
+                    >
+                      {s}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           </div>
         );
       })}
-      <button
+      <Button
+        size="xs"
+        variant="default"
         type="button"
-        className="tc-btn"
         aria-label={`Add ${label}`}
         onClick={() => {
           setRows([...rows, { name: "", value: "", method: "GET", statuses: [], params: [] }]);
@@ -265,7 +283,7 @@ export default function S2sPostbacksEditor({
         }}
       >
         Add row
-      </button>
+      </Button>
     </div>
   );
 }
