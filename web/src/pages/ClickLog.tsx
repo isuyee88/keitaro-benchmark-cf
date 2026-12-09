@@ -26,6 +26,7 @@ import { Icon } from "../components/icons";
 import { beginCsvExport, downloadRowsCsvAndRecord } from "../lib/exports";
 import { collectClicksForExport, downloadServerClicksExport } from "../lib/log-export";
 import { useDisplayCurrency } from "../lib/display-currency";
+import { useDisplayTimezone } from "../lib/display-timezone";
 import {
   ALL_COLUMN_KEYS,
   CLICK_COLUMNS,
@@ -82,6 +83,8 @@ function ClickLogView({
   onColsChange: (cols: string[] | null) => void;
 }) {
   useDisplayCurrency();
+  // #1148：订阅展示时区——异步加载/设置变化后重渲染，时间列不再停留在 UTC。
+  useDisplayTimezone();
   const [savedColumns] = useState(loadVisibleColumns);
   const columnSource = urlCols?.join(",") ?? "";
   const [columnState, setColumnState] = useState(() => ({

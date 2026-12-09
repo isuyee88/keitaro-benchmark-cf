@@ -13,6 +13,7 @@ import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
+import { useDisplayTimezone } from "../lib/display-timezone";
 import { parseConversionCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
@@ -77,6 +78,8 @@ function ConversionLogView({
   urlCols: string[] | null;
   onColsChange: (cols: string[] | null) => void;
 }) {
+  // #1148：订阅展示时区（同 ClickLog）。
+  useDisplayTimezone();
   const [savedColumns] = useState(loadConversionColumns);
   const columnSource = urlCols?.join(",") ?? "";
   const [columnState, setColumnState] = useState(() => ({
