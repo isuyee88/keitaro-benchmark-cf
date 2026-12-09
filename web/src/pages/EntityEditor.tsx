@@ -3381,307 +3381,321 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         });
     } else save.mutate();
   };
+  const editorBody = (
+    <>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
+        <h2 className="min-w-0 flex-1 truncate text-[18px] font-medium">
+          {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+        </h2>
+        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+          {!isNew && entityClicksLogUrl(name, id) && (
+            <button
+              type="button"
+              className="tc-btn"
+              title="View raw click logs for this item"
+              onClick={() => {
+                const target = entityClicksLogUrl(name, id);
+                if (target) void navigate(target);
+              }}
+            >
+              Log
+            </button>
+          )}
+          <a
+            className="tc-link inline-flex items-center gap-1 text-sm"
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              help.open(entityHelpTopic(name));
+            }}
+          >
+            <Icon name="external" width={14} height={14} />
+            Documentation
+          </a>
+          <button
+            ref={entityModalCloseRef}
+            type="button"
+            aria-label={t("_24")}
+            className="grid h-11 w-11 place-items-center rounded text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
+            onClick={close}
+          >
+            <Icon name="close" width={18} height={18} />
+          </button>
+        </div>
+      </header>
+
+      {ui.tabs && (
+        <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
+          {ui.tabs
+            .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
+            .map((t) => (
+              <EditorTabButton
+                key={t}
+                label={t}
+                active={tab === t}
+                count={
+                  name === "flows"
+                    ? t === "Filters"
+                      ? savedFilterCount
+                      : t === "Monitoring"
+                        ? savedMonitoringCount
+                        : undefined
+                    : undefined
+                }
+                onClick={() => setTab(t)}
+              />
+            ))}
+        </div>
+      )}
+
+      {!isNew && !q.isError && seenQData === null ? (
+        <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
+      ) : q.isError ? (
+        <>
+          {detailError}
+          {footer("Save")}
+        </>
+      ) : (
+        <form
+          id={formId}
+          data-testid="entity-form"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          noValidate={name === "flows" && isNew}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!selectorCatalogBlocked) void submit();
+          }}
+        >
+          <div className="min-h-0 overflow-y-auto px-6 py-5">
+            {selectorCatalogBlocked && (
+              <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                A selector catalog is still loading or unavailable. Retry it before saving.
+              </p>
+            )}
+            {err && (
+              <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
+                {(err as Error).message}
+              </p>
+            )}
+            {(flowRulesError || inboundError || landingError) && (
+              <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                {flowRulesError || inboundError || landingError}{" "}
+                {name === "flows" &&
+                  flowType.isDefault &&
+                  flowRulesError &&
+                  "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."}
+              </p>
+            )}
+            {schemaError && tab !== "Schema" && (
+              <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
+                {schemaError} Open the Schema tab to review its targets.
+              </p>
+            )}
+            {batchResult && name === "domains" && (
+              <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
+                {batchResult.created.length > 0 && (
+                  <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
+                )}
+                {batchResult.failed.map((f) => (
+                  <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
+                    Failed: {f.hostname} — {f.reason}
+                  </p>
+                ))}
+              </div>
+            )}
+            {name === "offers" && !isNew && tab === "Main" && (
+              <OfferCapacityStatus
+                offerId={id!}
+                enabled={Number(q.data?.conversion_cap_enabled) === 1}
+                identity={offersIdentity!}
+              />
+            )}
+            {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
+            <fieldset
+              disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
+              className="min-w-0 border-0 p-0"
+            >
+              {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+              {name === "flows" && isNew && tab === "Monitoring" && (
+                <div className="mt-4">
+                  <FlowMonitoringDrafts
+                    tasks={monitoringDrafts}
+                    onChange={setMonitoringDrafts}
+                    validate={validateMonitoring}
+                  />
+                </div>
+              )}
+              {name === "flows" && (
+                <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
+                  <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+                  <FlowFiltersEditor
+                    value={String(form.filters ?? "")}
+                    active={flowType.showFilters && tab === "Filters"}
+                    onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+                    onCountChange={setFilterDraftCount}
+                  />
+                </div>
+              )}
+              {name === "flows" && (
+                <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
+                  <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
+                  <FlowBotUaEditor
+                    value={String(form.custom_bot_ua_patterns ?? "")}
+                    active={flowType.showFilters && tab === "Filters"}
+                    onChange={(custom_bot_ua_patterns) =>
+                      setForm((current) => ({
+                        ...current,
+                        custom_bot_ua_patterns: custom_bot_ua_patterns ?? "",
+                      }))
+                    }
+                  />
+                </div>
+              )}
+              {name === "flows" && !isNew && (
+                <div hidden={tab !== "Monitoring"} className="mt-4">
+                  <FlowMonitoringPanel
+                    flowId={id!}
+                    active={tab === "Monitoring"}
+                    tasks={monitoringTasks}
+                    flowChanged={monitoringFlowChanged}
+                    onFlowChanged={() => {
+                      setMonitoringFlowChanged(true);
+                      setSchemaLoadError(
+                        "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
+                      );
+                      void refreshEntityCache(qc, "flows", [id!]).then(() =>
+                        qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
+                      );
+                    }}
+                    onReloadFlow={async () => {
+                      const result = await q.refetch();
+                      if (result.error) throw result.error;
+                      setSeenQData(null);
+                    }}
+                  />
+                </div>
+              )}
+              {name === "domains" && isNew && (
+                <div className="mt-4 space-y-2" data-testid="domain-add-more">
+                  {moreHosts.map((row, i) => (
+                    <div key={row.id} className="flex items-center gap-2">
+                      <input
+                        aria-label={`Add more domain ${i + 2}`}
+                        className="tc-input w-full"
+                        placeholder="domain.com"
+                        value={row.value}
+                        onChange={(e) =>
+                          setMoreHosts((s) => s.map((x) => (x.id === row.id ? { ...x, value: e.target.value } : x)))
+                        }
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove more domain ${i + 2}`}
+                        className="tc-btn"
+                        onClick={() => setMoreHosts((s) => s.filter((x) => x.id !== row.id))}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="tc-btn"
+                    aria-label="Add more"
+                    onClick={() => setMoreHosts((s) => [...s, { id: crypto.randomUUID(), value: "" }])}
+                  >
+                    Add more
+                  </button>
+                </div>
+              )}
+            </fieldset>
+            {name === "landings" && form.type === "local" && !isNew && (
+              <LandingZipPanel id={id!} html={String(form.html ?? "")} />
+            )}
+            {name === "landings" && form.type === "redirect" && (
+              <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
+                <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
+                <p className="text-xs text-[var(--tc-muted)]">
+                  Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL or
+                  take the tracker origin from query parameters. Keep the no-referrer policy on the external page.
+                </p>
+                <pre
+                  className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
+                  data-testid="external-landing-offer-example"
+                >
+                  {externalLandingOfferExample(window.location.origin)}
+                </pre>
+                <button
+                  type="button"
+                  className="tc-btn"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(externalLandingOfferExample(window.location.origin))
+                      .then(() => setLandingExampleCopied(true))
+                      .catch(() => setLandingExampleCopied(false));
+                  }}
+                >
+                  {landingExampleCopied ? "Copied" : "Copy Offer link code"}
+                </button>
+              </details>
+            )}
+            {name === "domains" && (
+              <p className="mt-4 text-xs text-[var(--tc-muted)]">
+                DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
+              </p>
+            )}
+          </div>
+          {footer(isNew ? ui.submitLabel : "Save")}
+        </form>
+      )}
+    </>
+  );
+
   return (
     <>
       {!embedded && <SingleLeaveBlocker />}
       <section>
         <h1 className="sr-only">{config.singular} 编辑器</h1>
         <DialogDepth value={entityModalLayer.depth}>
-          <MantineModal.Root
-            opened
-            onClose={close}
-            size={840}
-            padding={0}
-            centered
-            transitionProps={{ transition: "pop", duration: 180 }}
-            zIndex={entityModalLayer.zIndex}
-            lockScroll={false}
-            closeOnEscape={false}
-            trapFocus={false}
-            returnFocus={false}
-          >
-            <MantineModal.Overlay backgroundOpacity={0.4} onClick={close} data-testid="entity-modal-backdrop" />
-            <MantineModal.Content
-              ref={entityModalDialogRef}
-              tabIndex={-1}
-              role="dialog"
-              aria-modal="true"
-              aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-              style={{ display: "flex", flexDirection: "column", maxHeight: "calc(100dvh - 1rem)", overflow: "hidden" }}
-              className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-              data-testid="entity-modal"
+          {name === "networks" ? (
+            <section className="mx-auto w-full max-w-[920px] py-5" data-testid="object-editor">
+              {editorBody}
+            </section>
+          ) : (
+            <MantineModal.Root
+              opened
+              onClose={close}
+              size={840}
+              padding={0}
+              centered
+              transitionProps={{ transition: "pop", duration: 180 }}
+              zIndex={entityModalLayer.zIndex}
+              lockScroll={false}
+              closeOnEscape={false}
+              trapFocus={false}
+              returnFocus={false}
             >
-              <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
-                <h2 className="min-w-0 flex-1 truncate text-[18px] font-medium">
-                  {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-                </h2>
-                <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-                  {!isNew && entityClicksLogUrl(name, id) && (
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      title="View raw click logs for this item"
-                      onClick={() => {
-                        const target = entityClicksLogUrl(name, id);
-                        if (target) void navigate(target);
-                      }}
-                    >
-                      Log
-                    </button>
-                  )}
-                  <a
-                    className="tc-link inline-flex items-center gap-1 text-sm"
-                    href="#"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      help.open(entityHelpTopic(name));
-                    }}
-                  >
-                    <Icon name="external" width={14} height={14} />
-                    Documentation
-                  </a>
-                  <button
-                    ref={entityModalCloseRef}
-                    type="button"
-                    aria-label={t("_24")}
-                    className="grid h-11 w-11 place-items-center rounded text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
-                    onClick={close}
-                  >
-                    <Icon name="close" width={18} height={18} />
-                  </button>
-                </div>
-              </header>
-
-              {ui.tabs && (
-                <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
-                  {ui.tabs
-                    .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
-                    .map((t) => (
-                      <EditorTabButton
-                        key={t}
-                        label={t}
-                        active={tab === t}
-                        count={
-                          name === "flows"
-                            ? t === "Filters"
-                              ? savedFilterCount
-                              : t === "Monitoring"
-                                ? savedMonitoringCount
-                                : undefined
-                            : undefined
-                        }
-                        onClick={() => setTab(t)}
-                      />
-                    ))}
-                </div>
-              )}
-
-              {!isNew && !q.isError && seenQData === null ? (
-                <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
-              ) : q.isError ? (
-                <>
-                  {detailError}
-                  {footer("Save")}
-                </>
-              ) : (
-                <form
-                  id={formId}
-                  data-testid="entity-form"
-                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
-                  noValidate={name === "flows" && isNew}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!selectorCatalogBlocked) void submit();
-                  }}
-                >
-                  <div className="min-h-0 overflow-y-auto px-6 py-5">
-                    {selectorCatalogBlocked && (
-                      <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                        A selector catalog is still loading or unavailable. Retry it before saving.
-                      </p>
-                    )}
-                    {err && (
-                      <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
-                        {(err as Error).message}
-                      </p>
-                    )}
-                    {(flowRulesError || inboundError || landingError) && (
-                      <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                        {flowRulesError || inboundError || landingError}{" "}
-                        {name === "flows" &&
-                          flowType.isDefault &&
-                          flowRulesError &&
-                          "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."}
-                      </p>
-                    )}
-                    {schemaError && tab !== "Schema" && (
-                      <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
-                        {schemaError} Open the Schema tab to review its targets.
-                      </p>
-                    )}
-                    {batchResult && name === "domains" && (
-                      <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
-                        {batchResult.created.length > 0 && (
-                          <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
-                        )}
-                        {batchResult.failed.map((f) => (
-                          <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
-                            Failed: {f.hostname} — {f.reason}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                    {name === "offers" && !isNew && tab === "Main" && (
-                      <OfferCapacityStatus
-                        offerId={id!}
-                        enabled={Number(q.data?.conversion_cap_enabled) === 1}
-                        identity={offersIdentity!}
-                      />
-                    )}
-                    {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
-                    <fieldset
-                      disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
-                      className="min-w-0 border-0 p-0"
-                    >
-                      {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
-                      {name === "flows" && isNew && tab === "Monitoring" && (
-                        <div className="mt-4">
-                          <FlowMonitoringDrafts
-                            tasks={monitoringDrafts}
-                            onChange={setMonitoringDrafts}
-                            validate={validateMonitoring}
-                          />
-                        </div>
-                      )}
-                      {name === "flows" && (
-                        <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
-                          <span className="block text-sm text-[var(--tc-text)]">Filters</span>
-                          <FlowFiltersEditor
-                            value={String(form.filters ?? "")}
-                            active={flowType.showFilters && tab === "Filters"}
-                            onChange={(filters) => setForm((current) => ({ ...current, filters }))}
-                            onCountChange={setFilterDraftCount}
-                          />
-                        </div>
-                      )}
-                      {name === "flows" && (
-                        <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
-                          <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
-                          <FlowBotUaEditor
-                            value={String(form.custom_bot_ua_patterns ?? "")}
-                            active={flowType.showFilters && tab === "Filters"}
-                            onChange={(custom_bot_ua_patterns) =>
-                              setForm((current) => ({
-                                ...current,
-                                custom_bot_ua_patterns: custom_bot_ua_patterns ?? "",
-                              }))
-                            }
-                          />
-                        </div>
-                      )}
-                      {name === "flows" && !isNew && (
-                        <div hidden={tab !== "Monitoring"} className="mt-4">
-                          <FlowMonitoringPanel
-                            flowId={id!}
-                            active={tab === "Monitoring"}
-                            tasks={monitoringTasks}
-                            flowChanged={monitoringFlowChanged}
-                            onFlowChanged={() => {
-                              setMonitoringFlowChanged(true);
-                              setSchemaLoadError(
-                                "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
-                              );
-                              void refreshEntityCache(qc, "flows", [id!]).then(() =>
-                                qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
-                              );
-                            }}
-                            onReloadFlow={async () => {
-                              const result = await q.refetch();
-                              if (result.error) throw result.error;
-                              setSeenQData(null);
-                            }}
-                          />
-                        </div>
-                      )}
-                      {name === "domains" && isNew && (
-                        <div className="mt-4 space-y-2" data-testid="domain-add-more">
-                          {moreHosts.map((row, i) => (
-                            <div key={row.id} className="flex items-center gap-2">
-                              <input
-                                aria-label={`Add more domain ${i + 2}`}
-                                className="tc-input w-full"
-                                placeholder="domain.com"
-                                value={row.value}
-                                onChange={(e) =>
-                                  setMoreHosts((s) =>
-                                    s.map((x) => (x.id === row.id ? { ...x, value: e.target.value } : x)),
-                                  )
-                                }
-                              />
-                              <button
-                                type="button"
-                                aria-label={`Remove more domain ${i + 2}`}
-                                className="tc-btn"
-                                onClick={() => setMoreHosts((s) => s.filter((x) => x.id !== row.id))}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          ))}
-                          <button
-                            type="button"
-                            className="tc-btn"
-                            aria-label="Add more"
-                            onClick={() => setMoreHosts((s) => [...s, { id: crypto.randomUUID(), value: "" }])}
-                          >
-                            Add more
-                          </button>
-                        </div>
-                      )}
-                    </fieldset>
-                    {name === "landings" && form.type === "local" && !isNew && (
-                      <LandingZipPanel id={id!} html={String(form.html ?? "")} />
-                    )}
-                    {name === "landings" && form.type === "redirect" && (
-                      <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
-                        <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
-                        <p className="text-xs text-[var(--tc-muted)]">
-                          Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer
-                          URL or take the tracker origin from query parameters. Keep the no-referrer policy on the
-                          external page.
-                        </p>
-                        <pre
-                          className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
-                          data-testid="external-landing-offer-example"
-                        >
-                          {externalLandingOfferExample(window.location.origin)}
-                        </pre>
-                        <button
-                          type="button"
-                          className="tc-btn"
-                          onClick={() => {
-                            void navigator.clipboard
-                              .writeText(externalLandingOfferExample(window.location.origin))
-                              .then(() => setLandingExampleCopied(true))
-                              .catch(() => setLandingExampleCopied(false));
-                          }}
-                        >
-                          {landingExampleCopied ? "Copied" : "Copy Offer link code"}
-                        </button>
-                      </details>
-                    )}
-                    {name === "domains" && (
-                      <p className="mt-4 text-xs text-[var(--tc-muted)]">
-                        DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.
-                      </p>
-                    )}
-                  </div>
-                  {footer(isNew ? ui.submitLabel : "Save")}
-                </form>
-              )}
-            </MantineModal.Content>
-          </MantineModal.Root>
+              <MantineModal.Overlay backgroundOpacity={0.4} onClick={close} data-testid="entity-modal-backdrop" />
+              <MantineModal.Content
+                ref={entityModalDialogRef}
+                tabIndex={-1}
+                role="dialog"
+                aria-modal="true"
+                aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  maxHeight: "calc(100dvh - 1rem)",
+                  overflow: "hidden",
+                }}
+                className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+                data-testid="entity-modal"
+              >
+                {editorBody}
+              </MantineModal.Content>
+            </MantineModal.Root>
+          )}
         </DialogDepth>
         {editorConfirm && (
           <ConfirmDialog
