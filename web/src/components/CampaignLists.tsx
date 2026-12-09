@@ -94,6 +94,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
           emptyText="No rules."
           resizableColumns
           storeColumnsKey="campaign-lists.columns.v1"
+          columnToggleKey="campaign-lists.columns-visible.v1"
           columns={
             [
               {

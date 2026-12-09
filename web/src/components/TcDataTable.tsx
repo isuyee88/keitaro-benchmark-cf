@@ -151,11 +151,13 @@ function decorateColumns<T>(
 function ColumnToggleMenu({
   columnsToggle,
   setColumnsToggle,
+  resetColumnsToggle,
   columnTitles,
   testId,
 }: {
   columnsToggle: DataTableColumnToggle[];
   setColumnsToggle: (toggle: DataTableColumnToggle[]) => void;
+  resetColumnsToggle: () => void;
   columnTitles: Map<string, string>;
   testId?: string;
 }) {
@@ -186,6 +188,16 @@ function ColumnToggleMenu({
                   }
                 />
               ))}
+            <Button
+              size="xs"
+              variant="subtle"
+              color="gray"
+              mt={4}
+              onClick={resetColumnsToggle}
+              data-testid={`${testId ?? "datatable"}-columns-reset`}
+            >
+              {L("Reset columns")}
+            </Button>
           </Stack>
         </Menu.Dropdown>
       </Menu>
@@ -253,7 +265,7 @@ export default function TcDataTable<T>({
 
   // #1148「自定义列」：勾选即切换列可见性，经 useDataTableColumns 按 columnToggleKey 持久化。
   // key 未提供时行为与直接使用 columns 一致（hook 无条件调用，遵守钩子规则）。
-  const { effectiveColumns, columnsToggle, setColumnsToggle } = useDataTableColumns<T>({
+  const { effectiveColumns, columnsToggle, setColumnsToggle, resetColumnsToggle } = useDataTableColumns<T>({
     key: columnToggleKey,
     columns,
   });
@@ -289,6 +301,7 @@ export default function TcDataTable<T>({
         <ColumnToggleMenu
           columnsToggle={columnsToggle}
           setColumnsToggle={setColumnsToggle}
+          resetColumnsToggle={resetColumnsToggle}
           columnTitles={columnTitles}
           testId={testId}
         />

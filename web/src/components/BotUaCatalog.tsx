@@ -135,6 +135,7 @@ export default function BotUaCatalog({
           emptyText="No matching rules."
           resizableColumns
           storeColumnsKey="bot-ua-catalog.columns.v1"
+          columnToggleKey="bot-ua-catalog.columns-visible.v1"
           columns={
             [
               {

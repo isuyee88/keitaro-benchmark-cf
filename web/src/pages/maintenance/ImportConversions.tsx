@@ -397,6 +397,7 @@ export default function ImportConversions() {
               getKey={(r) => String(r.__i)}
               resizableColumns
               storeColumnsKey="import-conversions.columns.v1"
+              columnToggleKey="import-conversions.columns-visible.v1"
               emptyText="No rows to preview."
               columns={
                 [
@@ -521,6 +522,7 @@ export default function ImportConversions() {
                 getKey={(e) => String(e.__i)}
                 resizableColumns
                 storeColumnsKey="import-conversions-issues.columns.v1"
+                columnToggleKey="import-conversions-issues.columns-visible.v1"
                 emptyText="No issues found."
                 columns={
                   [
