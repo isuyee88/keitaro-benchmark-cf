@@ -64,8 +64,11 @@ export interface EntityUi {
   filters: ToolbarFilter[];
   columns: ListColumn[];
   tabs?: string[];
-  /** 参考实测宽度：普通对象居中宽弹层，campaign / landings / flows / offers 为整页工作区。 */
-  editor: "modal" | "campaign" | "landing" | "fullpage";
+  /** 布局标签（E3 单一真相）：#1148 起全部对象实体均为整页编辑器——
+   *  sources/networks/domains/groups 标 "page"（EntityEditor 尾部 PAGE_EDITOR_ENTITIES 分支），
+   *  offers/flows 标 "fullpage"，landings 标 "landing"，campaigns 标 "campaign"。
+   *  "modal" 仅作历史回退标签保留（EntityEditor 尾部 modal 分支守卫），当前无实体使用。 */
+  editor: "modal" | "campaign" | "landing" | "fullpage" | "page";
   submitLabel: string;
 }
 
@@ -238,7 +241,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       },
       { key: "revenueTrash", label: "Revenue (trash)", metric: "revenueTrash", align: "right", defaultVisible: false },
     ],
-    editor: "modal",
+    editor: "page",
     submitLabel: "Create",
   },
   networks: {
@@ -268,7 +271,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "reportPayout", label: "Payout", metric: "payout", align: "right", defaultVisible: false },
       { key: "offers", label: "Offers", metric: "offers", align: "right" },
     ],
-    editor: "modal",
+    editor: "page",
     submitLabel: "Create",
   },
   domains: {
@@ -309,7 +312,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "next_check_at", label: "Next check", kind: "text", defaultVisible: false },
       { key: "admin_dashboard", label: "Admin dashboard", kind: "text", defaultVisible: false },
     ],
-    editor: "modal",
+    editor: "page",
     submitLabel: "Add",
   },
   flows: {
@@ -356,7 +359,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "name", label: "Name", kind: "name" },
       { key: "notes", label: "Notes" },
     ],
-    editor: "modal",
+    editor: "page",
     submitLabel: "Create",
   },
 };

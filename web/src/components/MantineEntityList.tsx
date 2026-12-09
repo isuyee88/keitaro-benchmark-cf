@@ -1702,6 +1702,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     );
   };
 
+  // #1148 E2：表头 tooltip 优先展示 column.hint（列口径说明）；无 hint 才回退 label + drag to reorder。
   const columns: DataTableColumn<EntityRow>[] = visibleColumns.map((column, index) => ({
     accessor: column.key,
     title: (
@@ -1709,7 +1710,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         draggable
         data-testid={`${name}-col-header-${column.key}`}
         data-col-key={column.key}
-        title={`${L(column.label)} — drag to reorder`}
+        title={column.hint ? L(column.hint) : `${L(column.label)} — drag to reorder`}
         className={`tc-col-drag ${dragOverColumn === column.key ? "tc-col-drag-over" : ""}`}
         onDragStart={(event) => {
           setDragColumn(column.key);
@@ -2254,7 +2255,16 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                     return (
                       <Group key={column.key} gap={4} wrap="nowrap">
                         <Checkbox
-                          label={L(column.label)}
+                          label={
+                            <span>
+                              {L(column.label)}
+                              {column.hint && (
+                                <span className="block text-xs" style={{ color: "var(--tc-text-muted)" }}>
+                                  {L(column.hint)}
+                                </span>
+                              )}
+                            </span>
+                          }
                           checked={position >= 0}
                           data-testid={`${name}-column-option-${column.key}`}
                           onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
