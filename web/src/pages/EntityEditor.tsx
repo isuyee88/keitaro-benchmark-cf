@@ -1,6 +1,7 @@
 // EntityEditor.tsx —— M6.3 对象编辑器。
-// 普通对象：800px 居中弹层（参考 Create Offer/Source/Network/Domain/Landing/Flow）。
-// Campaign：整页分栏（左 tabs 表单 400px + 右 Flows 面板），对齐参考 campaign 编辑器。
+// 全部对象实体均为整页编辑器（保留左侧导航）；campaigns 为整页分栏（左 tabs 表单 400px + 右 Flows 面板）。
+// offers/landings/flows 各自走 editor==="fullpage" / "landing" 分支提前 return。
+// 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal as MantineModal } from "@mantine/core";
@@ -959,15 +960,10 @@ function entityClicksLogUrl(name: EntityName, id: string | undefined): string | 
 }
 
 /** #1148 页面布局统一化：这些对象实体在 /:name/new 与 /:name/:id 渲染整页编辑器（保留左侧导航），
- *  取代 800px 居中弹窗；campaigns（自带整页分栏）与 flows（专用创建流弹窗）暂不并入。 */
-const PAGE_EDITOR_ENTITIES: ReadonlySet<string> = new Set([
-  "networks",
-  "offers",
-  "sources",
-  "landings",
-  "groups",
-  "domains",
-]);
+ *  取代 800px 居中弹窗；campaigns（自带整页分栏）暂不并入。
+ *  offers/landings/flows 各自通过 editor==="fullpage" / "landing" 分支提前 return、永不进入下方 modal 分支；
+ *  本 Set（E3 布局单一真相）仅为实际生效的 sources/networks/domains/groups。 */
+const PAGE_EDITOR_ENTITIES: ReadonlySet<string> = new Set(["networks", "sources", "groups", "domains"]);
 
 export default function EntityEditor(props: EntityEditorProps) {
   // 路由变化时重新取当前身份；换账号后整棵 Offer 表单重建，丢弃上一身份的草稿与加载基线。
@@ -1379,7 +1375,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     undefined,
     flowOpen,
   );
-  const entityModalLayer = useDialogLayer(entityModalDialogRef, close, entityModalCloseRef, ui.editor !== "campaign");
+  // #1148 E1：整页编辑器（PAGE_EDITOR_ENTITIES）不注册 dialog layer——Escape 不再关闭并跳回列表；
+  // 仅真正的 modal 布局（ui.editor === "modal" 且不在整页集内）才由 layer 接管 Escape/焦点。
+  const entityModalLayer = useDialogLayer(
+    entityModalDialogRef,
+    close,
+    entityModalCloseRef,
+    ui.editor === "modal" && !PAGE_EDITOR_ENTITIES.has(name),
+  );
 
   const listsInvalid =
     name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
@@ -1474,7 +1477,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           autoClose: 3000,
         });
       }
-      if (isNew || ui.editor === "modal") navigate(leaveTo);
+      // #1148 E3：整页编辑器编辑保存后停留（与 offers/landings/campaigns 一致），仅新建返回列表。
+      if (isNew) navigate(leaveTo);
     },
     onError: (err) => {
       if (typeof document !== "undefined") {
@@ -3668,6 +3672,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       <section>
         <h1 className="sr-only">{config.singular} 编辑器</h1>
         <DialogDepth value={entityModalLayer.depth}>
+          {/* 布局单一真相：PAGE_EDITOR_ENTITIES 走整页；modal 回退分支保留 data-testid 契约（当前无实体到达）。 */}
           {PAGE_EDITOR_ENTITIES.has(name) ? (
             <section className="mx-auto w-full max-w-[920px] py-5" data-testid="object-editor">
               {editorBody}
