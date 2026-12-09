@@ -130,6 +130,7 @@ function ConversionLogView({
   });
 
   const rows = log.error || !log.ready ? [] : (query.data?.rows ?? []);
+  const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
     JSON.stringify([since, until, filters, pageSize, page, cursor, log.revision]),
@@ -339,7 +340,7 @@ function ConversionLogView({
             label: (row) => "View conversion details " + row.conversionId,
           }}
           loading={query.isFetching}
-          emptyText={query.isLoading || query.isFetching ? "Loading…" : "No conversions"}
+          emptyText={query.isLoading || query.isFetching ? "Loading…" : hasError ? "" : "No conversions"}
         />
       </div>
 
