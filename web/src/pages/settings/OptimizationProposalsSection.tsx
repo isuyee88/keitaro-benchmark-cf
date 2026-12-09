@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Group, Table } from "@mantine/core";
 import { apiFetch } from "../../lib/api";
 
 interface ProposalItem {
@@ -26,34 +27,28 @@ function ProposalsList({
 }) {
   if (items.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No pending optimization proposals.</p>;
   return (
-    <ul className="divide-y divide-[var(--tc-divider)] rounded border border-[var(--tc-border)] text-xs">
-      {items.map((p) => (
-        <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <strong className="uppercase">{p.action}</strong> · Campaign #{p.campaignId} · {p.targetType}{" "}
-            <code className="font-mono">{p.targetId}</code> — {p.reason}
-          </div>
-          <div className="flex shrink-0 gap-1">
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary px-2 py-0.5 text-xs"
-              disabled={busy}
-              onClick={() => onDecide(p.id, "approved")}
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              className="tc-btn px-2 py-0.5 text-xs"
-              disabled={busy}
-              onClick={() => onDecide(p.id, "rejected")}
-            >
-              Reject
-            </button>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
+      <Table.Tbody>
+        {items.map((p) => (
+          <Table.Tr key={p.id}>
+            <Table.Td>
+              <strong className="uppercase">{p.action}</strong> · Campaign #{p.campaignId} · {p.targetType}{" "}
+              <code className="font-mono">{p.targetId}</code> — {p.reason}
+            </Table.Td>
+            <Table.Td w={170} style={{ textAlign: "right" }}>
+              <Group gap={4} justify="flex-end" wrap="nowrap">
+                <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
+                  Approve
+                </Button>
+                <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
+                  Reject
+                </Button>
+              </Group>
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
   );
 }
 
@@ -103,15 +98,9 @@ export default function OptimizationProposalsSection() {
             Evaluates materialized zone performance and queues stop-loss / scale-up proposals for manual approval.
           </p>
         </div>
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary text-xs"
-          disabled={scan.isPending}
-          onClick={() => scan.mutate()}
-          data-testid="proposals-scan-zones"
-        >
+        <Button size="sm" disabled={scan.isPending} onClick={() => scan.mutate()} data-testid="proposals-scan-zones">
           {scan.isPending ? "Scanning…" : "Scan Zones (24h)"}
-        </button>
+        </Button>
       </div>
       {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
       {error && (

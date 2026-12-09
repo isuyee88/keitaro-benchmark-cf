@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Group, NumberInput, Select, Table, TextInput } from "@mantine/core";
 import { apiFetch } from "../../lib/api";
 
 export interface AlarmRuleDto {
@@ -48,26 +49,27 @@ function ChannelCooldownField({
   onCooldown: (v: string) => void;
 }) {
   return (
-    <label className="text-xs text-[var(--tc-text-muted)]">
-      Channel / Cooldown (m)
-      <div className="mt-1 flex gap-1">
-        <select
-          className="tc-input w-24"
-          value={channel}
-          onChange={(e) => onChannel(e.target.value as AlarmRuleDto["channel"])}
-        >
-          <option value="feishu">Feishu</option>
-          <option value="console">Console</option>
-        </select>
-        <input
-          type="number"
-          min={1}
-          className="tc-input w-16"
-          value={cooldownMin}
-          onChange={(e) => onCooldown(e.target.value)}
-        />
-      </div>
-    </label>
+    <Group gap="xs" align="flex-end" wrap="wrap">
+      <Select
+        label="Channel / Cooldown (m)"
+        size="xs"
+        w={120}
+        data={[
+          { value: "feishu", label: "Feishu" },
+          { value: "console", label: "Console" },
+        ]}
+        value={channel}
+        onChange={(v) => onChannel((v as AlarmRuleDto["channel"]) ?? "console")}
+      />
+      <NumberInput
+        aria-label="Cooldown minutes"
+        size="xs"
+        min={1}
+        w={84}
+        value={cooldownMin === "" ? undefined : Number(cooldownMin)}
+        onChange={(v) => onCooldown(v == null ? "" : String(v))}
+      />
+    </Group>
   );
 }
 
@@ -90,43 +92,30 @@ function RuleCreateForm({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:grid-cols-5">
-      <label className="text-xs text-[var(--tc-text-muted)]">
-        Rule ID
-        <input
-          type="text"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          value={id}
-          onChange={(e) => setId(e.target.value)}
-          data-testid="alarm-rule-id"
-        />
-      </label>
-      <label className="text-xs text-[var(--tc-text-muted)]">
-        Metric
-        <select
-          className="tc-input mt-1 w-full"
-          value={metric}
-          onChange={(e) => handleMetricChange(e.target.value as AlarmRuleDto["metric"])}
-          data-testid="alarm-rule-metric"
-        >
-          {Object.entries(METRIC_LABELS).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="text-xs text-[var(--tc-text-muted)]">
-        Threshold
-        <input
-          type="number"
-          step="any"
-          className="tc-input mt-1 w-full"
-          value={threshold}
-          onChange={(e) => setThreshold(e.target.value)}
-          data-testid="alarm-rule-threshold"
-        />
-      </label>
+    <div className="grid grid-cols-1 gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:grid-cols-2 lg:grid-cols-5">
+      <TextInput
+        label="Rule ID"
+        size="xs"
+        data-testid="alarm-rule-id"
+        className="font-mono"
+        value={id}
+        onChange={(e) => setId(e.currentTarget.value)}
+      />
+      <Select
+        label="Metric"
+        size="xs"
+        data-testid="alarm-rule-metric"
+        data={Object.entries(METRIC_LABELS).map(([k, label]) => ({ value: k, label }))}
+        value={metric}
+        onChange={(v) => handleMetricChange((v as AlarmRuleDto["metric"]) ?? "roi")}
+      />
+      <NumberInput
+        label="Threshold"
+        size="xs"
+        data-testid="alarm-rule-threshold"
+        value={threshold === "" ? undefined : Number(threshold)}
+        onChange={(v) => setThreshold(v == null ? "" : String(v))}
+      />
       <ChannelCooldownField
         channel={channel}
         cooldownMin={cooldownMin}
@@ -134,9 +123,8 @@ function RuleCreateForm({
         onCooldown={setCooldownMin}
       />
       <div className="flex items-end">
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary w-full"
+        <Button
+          fullWidth
           disabled={busy || !id.trim()}
           onClick={() =>
             onCreate(id.trim(), buildRulePayload(metric, channel, Number(threshold), Number(cooldownMin) || 60))
@@ -144,7 +132,7 @@ function RuleCreateForm({
           data-testid="alarm-rule-save"
         >
           Save Rule
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -200,25 +188,29 @@ export default function AlarmRulesSection() {
       {rules.length === 0 ? (
         <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>
       ) : (
-        <ul className="divide-y divide-[var(--tc-divider)] rounded border border-[var(--tc-border)] text-xs">
-          {rules.map((r) => (
-            <li key={r.id} className="flex items-center justify-between gap-2 px-3 py-2">
-              <span>
-                <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
-                {Math.round(r.cooldownMs / 60_000)}m cooldown
-              </span>
-              <button
-                type="button"
-                className="tc-btn"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(r.id)}
-                data-testid={`alarm-rule-delete-${r.id}`}
-              >
-                Delete
-              </button>
-            </li>
-          ))}
-        </ul>
+        <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
+          <Table.Tbody>
+            {rules.map((r) => (
+              <Table.Tr key={r.id}>
+                <Table.Td>
+                  <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
+                  {Math.round(r.cooldownMs / 60_000)}m cooldown
+                </Table.Td>
+                <Table.Td w={90} style={{ textAlign: "right" }}>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(r.id)}
+                    data-testid={`alarm-rule-delete-${r.id}`}
+                  >
+                    Delete
+                  </Button>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
       )}
     </section>
   );
