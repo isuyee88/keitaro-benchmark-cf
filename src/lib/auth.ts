@@ -51,6 +51,7 @@ const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   groups: "groups",
   report: "reports",
   reports: "reports",
+  dashboard: "reports",
   exports: "reports",
   conversions: "reports",
   clicks: "reports",
@@ -65,6 +66,7 @@ const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
 
 function adminSegment(path: string): string {
   if (path === "/api/report" || path.startsWith("/api/report/")) return "report";
+  if (path === "/api/dashboard" || path.startsWith("/api/dashboard/")) return "dashboard";
   const rest = path.startsWith("/api/admin/") ? path.slice("/api/admin/".length) : path;
   return rest.split(/[/?]/)[0] ?? "";
 }

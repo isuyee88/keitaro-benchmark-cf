@@ -15,6 +15,7 @@ const protectedPaths = [
   "/api/report/networks",
   "/api/report/range?dim=country",
   "/api/stats/summary",
+  "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z",
   "/api/attribution?clickId=nonexistent-test-click",
   "/api/runtime/custom-metrics",
   "/api/runtime/geo-profiles",

@@ -77,7 +77,7 @@ export interface ClickQueryArgs {
   limit?: number;
 }
 
-interface RawClickPage {
+export interface RawClickPage {
   ok: true;
   since: string;
   limit: number;
@@ -85,6 +85,15 @@ interface RawClickPage {
   has_more?: boolean;
   next_before: string | null;
   next_before_id?: string | null;
+}
+
+export function normalizeClickPage(data: RawClickPage): ClickPage {
+  return {
+    rows: data.rows ?? [],
+    nextBefore: data.next_before ?? null,
+    nextBeforeId: data.next_before_id ?? null,
+    hasMore: data.has_more ?? data.next_before != null,
+  };
 }
 
 export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
@@ -106,12 +115,7 @@ export async function fetchClicks(args: ClickQueryArgs): Promise<ClickPage> {
   if (args.subId) qs.set("sub_id", args.subId);
   if (args.limit) qs.set("limit", String(args.limit));
   const data = await apiFetch<RawClickPage>(`/api/admin/clicks?${qs.toString()}`);
-  return {
-    rows: data.rows ?? [],
-    nextBefore: data.next_before ?? null,
-    nextBeforeId: data.next_before_id ?? null,
-    hasMore: data.has_more ?? data.next_before != null,
-  };
+  return normalizeClickPage(data);
 }
 
 /** 参考 Click log 默认 20 列；AE 未采集的列显式标记 missing，不伪造值。 */

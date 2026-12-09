@@ -14,6 +14,7 @@ import { postback } from "./routes/postback";
 import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
 import { stats } from "./routes/stats";
+import { dashboard } from "./routes/dashboard";
 import { clicks } from "./routes/clicks";
 import { conversions } from "./routes/conversions";
 import { adminRollup } from "./routes/admin-rollup";
@@ -211,6 +212,7 @@ app.route("/api/report", report);
 app.route("/api/report/progression", reportProgression);
 app.route("/api/attribution", attribution);
 app.route("/api/stats", stats);
+app.route("/api/dashboard", dashboard);
 app.route("/api/branding", branding);
 app.route("/api/runtime", runtime);
 // #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。

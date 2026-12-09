@@ -57,6 +57,127 @@ async function dashboardApi(page: Page, fail?: (url: URL) => boolean) {
         json: { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
       });
     }
+    if (path === "/api/dashboard/bootstrap") {
+      requests.push(url);
+      const sinceIso = url.searchParams.get("since_iso") ?? SINCE;
+      const untilIso = url.searchParams.get("until_iso") ?? UNTIL;
+      const cmpSince = url.searchParams.get("compare_since_iso");
+      const cid = url.searchParams.get("campaign_id") ?? "22";
+      const dims = (url.searchParams.get("dims") ?? "")
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean);
+      const sectionUrl = (p: string, q: Record<string, string> = {}) => {
+        const u = new URL(`https://local.test${p}`);
+        u.searchParams.set("since_iso", sinceIso);
+        if (untilIso) u.searchParams.set("until_iso", untilIso);
+        if (cid) u.searchParams.set("campaign_id", cid);
+        for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+        return u;
+      };
+      const failSummary = fail?.(sectionUrl("/api/stats/summary"));
+      const failSeries = fail?.(sectionUrl("/api/report/over", { bucket: url.searchParams.get("bucket") ?? "hour" }));
+      const failRecent = fail?.(sectionUrl("/api/admin/clicks"));
+      const failCompareSummary = cmpSince
+        ? fail?.(
+            new URL(
+              `https://local.test/api/stats/summary?since_iso=${encodeURIComponent(cmpSince)}&until_iso=${encodeURIComponent(sinceIso)}&campaign_id=${encodeURIComponent(cid)}`,
+            ),
+          )
+        : false;
+      const failCompareSeries = cmpSince
+        ? fail?.(
+            new URL(
+              `https://local.test/api/report/over?bucket=${encodeURIComponent(url.searchParams.get("bucket") ?? "hour")}&since_iso=${encodeURIComponent(cmpSince)}&until_iso=${encodeURIComponent(sinceIso)}&campaign_id=${encodeURIComponent(cid)}`,
+            ),
+          )
+        : false;
+      const panels = Object.fromEntries(
+        dims.map((dim) => [
+          dim,
+          fail?.(sectionUrl("/api/report/over", { dim }))
+            ? { ok: false, error: "fixture unavailable" }
+            : {
+                ok: true,
+                data: {
+                  ok: true,
+                  dim,
+                  since: sinceIso,
+                  rows: [{ [dim]: dim === "country" ? "US" : "22", ...summary }],
+                },
+              },
+        ]),
+      );
+      return route.fulfill({
+        json: {
+          ok: true,
+          since: sinceIso,
+          until: untilIso,
+          campaignId: cid,
+          bucket: url.searchParams.get("bucket") ?? "hour",
+          ...(url.searchParams.get("include_summary") === "0"
+            ? {}
+            : {
+                summary: failSummary ? { ok: false, error: "fixture unavailable" } : { ok: true, data: summary },
+              }),
+          series: failSeries
+            ? { ok: false, error: "fixture unavailable" }
+            : { ok: true, data: { ok: true, since: sinceIso, rows: [{ bucket: sinceIso, ...summary }] } },
+          panels,
+          ...(url.searchParams.get("include_recent") === "0"
+            ? {}
+            : {
+                recent: failRecent
+                  ? { ok: false, error: "fixture unavailable" }
+                  : {
+                      ok: true,
+                      data: {
+                        ok: true,
+                        since: sinceIso,
+                        limit: 10,
+                        rows: [
+                          {
+                            clickId: "original-click-uuid",
+                            ts: SINCE,
+                            campaignId: cid,
+                            offerId: "23",
+                            os: "Windows",
+                            browser: "Chrome",
+                            requestContext: { ip: IP },
+                          },
+                        ],
+                        has_more: false,
+                        next_before: null,
+                      },
+                    },
+              }),
+          ...(url.searchParams.get("include_campaigns") === "1"
+            ? {
+                campaigns: {
+                  ok: true,
+                  data: {
+                    rows: [
+                      { id: "22", name: "Campaign A" },
+                      { id: "23", name: "Campaign B" },
+                    ],
+                    truncated: false,
+                  },
+                },
+              }
+            : {}),
+          ...(cmpSince
+            ? {
+                compareSummary: failCompareSummary
+                  ? { ok: false, error: "fixture unavailable" }
+                  : { ok: true, data: summary },
+                compareSeries: failCompareSeries
+                  ? { ok: false, error: "fixture unavailable" }
+                  : { ok: true, data: { ok: true, since: cmpSince, rows: [{ bucket: cmpSince, ...summary }] } },
+              }
+            : {}),
+        },
+      });
+    }
     if (["/api/stats/summary", "/api/report/over", "/api/admin/clicks"].includes(path)) {
       requests.push(url);
       if (path === "/api/stats/summary") return route.fulfill({ json: summary });
@@ -105,16 +226,18 @@ test("Dashboard restores a shared exact scope and sends it to every data section
   await expect(page.getByLabel("Campaigns", { exact: true })).toHaveValue("22");
   await expect(page.getByLabel("对比区间长度", { exact: true })).toHaveValue("3");
   await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
-  await expect.poll(() => api.requests.length).toBeGreaterThanOrEqual(9);
+  await expect.poll(() => api.requests.filter((u) => u.pathname === "/api/dashboard/bootstrap").length).toBe(1);
   const comparisonSince = new Date(Date.parse(SINCE) - (Date.parse(UNTIL) - Date.parse(SINCE)) * 3).toISOString();
-  for (const request of api.requests) {
-    expect(request.searchParams.get("campaign_id"), request.pathname).toBe("22");
-    const comparison = request.searchParams.get("since_iso") === comparisonSince;
-    expect(request.searchParams.get("since_iso")).toBe(comparison ? comparisonSince : SINCE);
-    expect(request.searchParams.get("until_iso")).toBe(comparison ? SINCE : UNTIL);
-    if (comparison) expect(["/api/stats/summary", "/api/report/over"]).toContain(request.pathname);
-  }
-  expect(api.requests.filter((u) => u.searchParams.get("since_iso") === comparisonSince)).toHaveLength(2);
+  const req = api.requests.find((u) => u.pathname === "/api/dashboard/bootstrap")!;
+  expect(req.searchParams.get("campaign_id")).toBe("22");
+  expect(req.searchParams.get("since_iso")).toBe(SINCE);
+  expect(req.searchParams.get("until_iso")).toBe(UNTIL);
+  expect(req.searchParams.get("compare_since_iso")).toBe(comparisonSince);
+  expect(req.searchParams.get("include_summary")).toBe("1");
+  expect(req.searchParams.get("include_recent")).toBe("1");
+  expect(req.searchParams.get("dims")?.split(",")).toEqual(
+    expect.arrayContaining(["campaignId", "offerId", "sourceId"]),
+  );
   expect(new URL(page.url()).searchParams.get("keep")).toBe("bookmark");
   expect(api.unexpected).toEqual([]);
 });
@@ -270,12 +393,9 @@ test("Preferences use draft Apply/Cancel, persist all four sections, and restore
   await page.reload();
   await expect(page.getByTestId("panel-country")).toBeVisible();
   await expect(page.getByTestId("kpi-clicks")).toHaveCount(0);
-  expect(
-    api.requests
-      .slice(previousRequests)
-      .filter((u) => u.searchParams.has("dim"))
-      .map((u) => u.searchParams.get("dim")),
-  ).toEqual(["country"]);
+  const reloadedBootstrap = api.requests.slice(previousRequests).find((u) => u.pathname === "/api/dashboard/bootstrap");
+  expect(reloadedBootstrap?.searchParams.get("dims")).toBe("country");
+  expect(reloadedBootstrap?.searchParams.get("include_summary")).toBe("0");
   await open();
   await dialog.getByRole("button", { name: "Restore to default", exact: true }).click();
   await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
@@ -335,6 +455,10 @@ test("Empty selections have honest empty states and avoid hidden panel requests"
   await expect(page.getByText(/No metrics selected/i)).toBeVisible();
   await expect(page.getByText(/No top blocks selected/i)).toBeVisible();
   await expect(page.getByText(/No recent click columns selected/i)).toBeVisible();
+  const emptyReq = api.requests.find((u) => u.pathname === "/api/dashboard/bootstrap");
+  expect(emptyReq?.searchParams.get("dims")).toBe("");
+  expect(emptyReq?.searchParams.get("include_summary")).toBe("0");
+  expect(emptyReq?.searchParams.get("include_recent")).toBe("0");
   expect(api.requests.filter((u) => u.searchParams.has("dim"))).toEqual([]);
   expect(api.unexpected).toEqual([]);
 });

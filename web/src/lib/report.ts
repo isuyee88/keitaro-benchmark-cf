@@ -177,7 +177,7 @@ export interface TimeSeriesPoint extends ReportRow {
   conversionMetricsAvailable?: boolean;
 }
 
-interface RawReport {
+export interface RawReportPayload {
   ok: true;
   dim?: Dim;
   since: string;
@@ -249,6 +249,10 @@ export function buildQs(params: Record<string, string | undefined>): string {
   return qs.toString();
 }
 
+export function normalizeDimensionReportRows(data: Pick<RawReportPayload, "rows">, dim: Dim): ReportRow[] {
+  return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
+}
+
 /** 调用 /api/report/over 并把「维度值 + 指标」归一成图表/表格行。 */
 export async function fetchDimensionReport(
   dim: Dim,
@@ -269,8 +273,11 @@ export async function fetchDimensionReport(
     source: opts.entityFilter?.source,
     network: opts.entityFilter?.network,
   });
-  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
-  return (data.rows ?? []).map((r) => normalizeReportRow(r, dim));
+  const data = await apiFetch<RawReportPayload>(
+    `/api/report/over?${qs}`,
+    opts.signal ? { signal: opts.signal } : undefined,
+  );
+  return normalizeDimensionReportRows(data, dim);
 }
 
 /**
@@ -293,6 +300,23 @@ export interface TimeSeriesReportPage {
   coverageRetentionDays?: number;
 }
 
+export function normalizeTimeSeriesReportPage(
+  data: Pick<RawReportPayload, "rows" | "conversion_metrics_available" | "currencies" | "coverage">,
+  opts: Pick<ReportQueryOptions, "metrics" | "filters"> = {},
+): TimeSeriesReportPage {
+  const conversionMetricsAvailable =
+    data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([], opts.filters));
+  const rows = (data.rows ?? [])
+    .filter((r) => r.bucket != null)
+    .map((r) => ({
+      ...normalizeReportRow(r, "campaignId"),
+      bucket: String(r.bucket),
+      conversionMetricsAvailable,
+    }))
+    .sort((a, b) => a.bucket.localeCompare(b.bucket));
+  return { rows, conversionMetricsAvailable, currencies: data.currencies, ...reportCoverage(data) };
+}
+
 /** Preserve response-level capabilities even when a query returns no buckets. */
 export async function fetchTimeSeriesReportPage(
   bucket: Bucket,
@@ -312,18 +336,11 @@ export async function fetchTimeSeriesReportPage(
   for (const [dim, value] of Object.entries(opts.filters ?? {})) {
     if (value) qs.set(`filter_${dim}`, value);
   }
-  const data = await apiFetch<RawReport>(`/api/report/over?${qs}`, opts.signal ? { signal: opts.signal } : undefined);
-  const conversionMetricsAvailable =
-    data.conversion_metrics_available ?? (opts.metrics === true && hasConversionMetrics([], opts.filters));
-  const rows = (data.rows ?? [])
-    .filter((r) => r.bucket != null)
-    .map((r) => ({
-      ...normalizeReportRow(r, "campaignId"),
-      bucket: String(r.bucket),
-      conversionMetricsAvailable,
-    }))
-    .sort((a, b) => a.bucket.localeCompare(b.bucket));
-  return { rows, conversionMetricsAvailable, currencies: data.currencies, ...reportCoverage(data) };
+  const data = await apiFetch<RawReportPayload>(
+    `/api/report/over?${qs}`,
+    opts.signal ? { signal: opts.signal } : undefined,
+  );
+  return normalizeTimeSeriesReportPage(data, opts);
 }
 
 export interface GroupedRow {
@@ -801,7 +818,7 @@ export async function fetchNetworkReport(
     source: entityFilter?.source,
     network: entityFilter?.network,
   });
-  const data = await apiFetch<RawReport>("/api/report/networks?" + qs);
+  const data = await apiFetch<RawReportPayload>("/api/report/networks?" + qs);
   return (data.rows ?? []).map((r) => normalizeReportRow(r, "networkId"));
 }
 

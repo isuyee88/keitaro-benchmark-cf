@@ -33,6 +33,38 @@ async function mockDashboardClock(page: Page) {
         json: { ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] },
       });
     }
+    if (path === "/api/dashboard/bootstrap") {
+      requests.push(url);
+      const sinceIso = url.searchParams.get("since_iso") ?? "";
+      const cmpSince = url.searchParams.get("compare_since_iso");
+      const dims = (url.searchParams.get("dims") ?? "")
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean);
+      const zeroSummary = { ok: true, clicks: 0, uniques: 0, conversions: 0, cost: 0, revenue: 0, profit: 0, roi: 0 };
+      return route.fulfill({
+        json: {
+          ok: true,
+          since: sinceIso,
+          bucket: url.searchParams.get("bucket") ?? "hour",
+          summary: { ok: true, data: zeroSummary },
+          series: { ok: true, data: { ok: true, since: sinceIso, rows: [] } },
+          panels: Object.fromEntries(
+            dims.map((dim) => [dim, { ok: true, data: { ok: true, dim, since: sinceIso, rows: [] } }]),
+          ),
+          recent: { ok: true, data: { ok: true, since: sinceIso, limit: 10, rows: [], has_more: false } },
+          ...(url.searchParams.get("include_campaigns") === "1"
+            ? { campaigns: { ok: true, data: { rows: [{ id: "22", name: "Clock campaign" }], truncated: false } } }
+            : {}),
+          ...(cmpSince
+            ? {
+                compareSummary: { ok: true, data: zeroSummary },
+                compareSeries: { ok: true, data: { ok: true, since: cmpSince, rows: [] } },
+              }
+            : {}),
+        },
+      });
+    }
     if (path === "/api/stats/summary") {
       requests.push(url);
       return route.fulfill({
@@ -60,16 +92,19 @@ async function selectPreset(page: Page, label: string) {
 async function expectUnifiedBounds(requests: URL[], since: string, until: string, after = 0) {
   const comparisonSince = new Date(Date.parse(since) - (Date.parse(until) - Date.parse(since))).toISOString();
   await expect
-    .poll(() => requests.slice(after).filter((url) => url.searchParams.get("since_iso") === since).length)
-    .toBeGreaterThanOrEqual(7);
-  await expect
-    .poll(() => requests.slice(after).filter((url) => url.searchParams.get("since_iso") === comparisonSince).length)
-    .toBeGreaterThanOrEqual(2);
+    .poll(
+      () =>
+        requests
+          .slice(after)
+          .filter((url) => url.pathname === "/api/dashboard/bootstrap" && url.searchParams.get("since_iso") === since)
+          .length,
+    )
+    .toBe(1);
   for (const request of requests.slice(after)) {
-    const comparison = request.searchParams.get("since_iso") === comparisonSince;
     expect(request.searchParams.get("campaign_id"), request.pathname).toBe("22");
-    expect(request.searchParams.get("since_iso"), request.pathname).toBe(comparison ? comparisonSince : since);
-    expect(request.searchParams.get("until_iso"), request.pathname).toBe(comparison ? since : until);
+    expect(request.searchParams.get("since_iso"), request.pathname).toBe(since);
+    expect(request.searchParams.get("until_iso"), request.pathname).toBe(until);
+    expect(request.searchParams.get("compare_since_iso"), request.pathname).toBe(comparisonSince);
   }
 }
 

@@ -66,40 +66,59 @@ test("dashboard current and previous windows keep the same campaign across every
     route.fulfill({ json: { ok: true, rows: [{ id: "audit-campaign", name: "Audit campaign" }] } }),
   );
   const requests: URL[] = [];
-  await page.route(/\/api\/(stats\/summary|report\/over|admin\/clicks)\?/, (route) => {
+  await page.route("**/api/dashboard/bootstrap**", (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.get("campaign_id") === "audit-campaign") requests.push(url);
+    const dims = (url.searchParams.get("dims") ?? "")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const emptySummary = {
+      ok: true,
+      clicks: 0,
+      uniques: 0,
+      conversions: 0,
+      rejected: 0,
+      cost: 0,
+      revenue: 0,
+      payout: 0,
+      profit: 0,
+      roi: 0,
+      conversionRate: 0,
+    };
     return route.fulfill({
       json: {
         ok: true,
-        rows: [],
-        clicks: 0,
-        uniques: 0,
-        conversions: 0,
-        rejected: 0,
-        cost: 0,
-        revenue: 0,
-        payout: 0,
-        profit: 0,
-        roi: 0,
-        conversionRate: 0,
+        since: url.searchParams.get("since_iso") ?? "",
+        bucket: url.searchParams.get("bucket") ?? "day",
+        summary: { ok: true, data: emptySummary },
+        series: { ok: true, data: { ok: true, rows: [] } },
+        panels: Object.fromEntries(dims.map((dim) => [dim, { ok: true, data: { ok: true, dim, rows: [] } }])),
+        recent: { ok: true, data: { ok: true, rows: [], has_more: false } },
+        campaigns: { ok: true, data: { rows: [{ id: "audit-campaign", name: "Audit campaign" }], truncated: false } },
+        ...(url.searchParams.has("compare_since_iso")
+          ? {
+              compareSummary: { ok: true, data: emptySummary },
+              compareSeries: { ok: true, data: { ok: true, rows: [] } },
+            }
+          : {}),
       },
     });
   });
   await page.goto("/?since=2026-11-02&until=2026-11-05&compare=prev");
   await page.getByLabel("Campaigns", { exact: true }).selectOption("audit-campaign");
-  await expect.poll(() => requests.length).toBe(9);
+  await expect.poll(() => requests.length).toBe(1);
   const currentSince = "2026-11-01T16:00:00.000Z";
   const currentUntil = "2026-11-05T16:00:00.000Z";
   const previousSince = "2026-10-28T16:00:00.000Z";
-  const current = requests.filter((url) => url.searchParams.get("since_iso") === currentSince);
-  const previous = requests.filter((url) => url.searchParams.get("since_iso") === previousSince);
-  expect(current).toHaveLength(7);
-  expect(previous).toHaveLength(2);
-  for (const url of current) expect(url.searchParams.get("until_iso")).toBe(currentUntil);
-  for (const url of previous) expect(url.searchParams.get("until_iso")).toBe(currentSince);
-  expect(current.some((url) => url.pathname === "/api/admin/clicks")).toBe(true);
-  expect(previous.some((url) => url.pathname === "/api/stats/summary")).toBe(true);
+  const req = requests[0];
+  expect(req.searchParams.get("campaign_id")).toBe("audit-campaign");
+  expect(req.searchParams.get("since_iso")).toBe(currentSince);
+  expect(req.searchParams.get("until_iso")).toBe(currentUntil);
+  expect(req.searchParams.get("compare_since_iso")).toBe(previousSince);
+  expect(req.searchParams.get("include_summary")).toBe("1");
+  expect(req.searchParams.get("include_recent")).toBe("1");
+  expect(req.searchParams.get("dims")).toBeTruthy();
 });
 
 for (const mode of ["later page failure", "limit exceeded"] as const) {

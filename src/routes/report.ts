@@ -1,4 +1,4 @@
-import { reportCacheKey, stableJsonHash } from "../lib/report-cache-key";
+import { reportCacheKey } from "../lib/report-cache-key";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { deleteSavedReport, listSavedReports, saveSavedReport, savedReportInputSchema } from "../lib/saved-reports";
 // routes/report.ts —— 管理员 AE 报表读引擎 HTTP 路由（只读）。
@@ -11,14 +11,12 @@ import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { safeQueryError } from "../lib/query-error";
 import { hasConversionMetrics } from "../../shared/report-capabilities";
 import type { Env } from "../types";
-import { rangeHistoricalCacheTtlSeconds, rangeLiveCacheTtlSeconds, reportCacheTtlSeconds } from "../lib/env-tuning";
+import { rangeHistoricalCacheTtlSeconds, rangeLiveCacheTtlSeconds } from "../lib/env-tuning";
 import { requireAdmin } from "../lib/auth";
 import { isValidSince, sinceFromQuery, startOfReportDay } from "../lib/time";
 import {
   networkReport,
-  overlayCosts,
   queryAllClickGroups,
-  queryAllDimensionClicks,
   queryTrendDimensionPage,
   readWorkbenchIds,
   readWorkbenchMetrics,
@@ -32,14 +30,10 @@ import { adminReadMode, adminReadSession, parseD1Bookmark } from "../lib/hot-pat
 import { dimensionRange } from "../lib/stats-range";
 import {
   campaignReportQuery,
-  dimensionReportQuery,
-  dimensionRangeQuery,
   groupedDimensionQuery,
   isGroupingDim,
-  timeSeriesReportQuery,
   queryReport,
   mapRows,
-  mapDimensionRows,
   mapGroupRows,
   type GroupedRow,
   type GroupingDim,
@@ -51,18 +45,16 @@ import {
   TIME_DIMS,
   BUCKETS,
 } from "../lib/report";
-import {
-  mergeBucketMetrics,
-  mergeDimensionMetrics,
-  mergeGroupedMetrics,
-  queryConversionBuckets,
-  queryConversionCurrencies,
-  queryConversionDimension,
-  queryGroupedConversions,
-  type ConversionTimeBasis,
-} from "../lib/report-metrics";
+import { mergeGroupedMetrics, queryGroupedConversions, type ConversionTimeBasis } from "../lib/report-metrics";
 import { clickAeDataset } from "../lib/ae-dataset";
-import { AE_RETENTION_DAYS } from "../lib/reconciliation";
+import {
+  aeCoverage,
+  filterCacheKey,
+  loadDimensionOverReport,
+  loadTimeSeriesOverReport,
+  readReportCurrencies,
+  reportTtlForWindow,
+} from "../lib/report-over";
 import {
   edgeCache,
   observeEdgeCache,
@@ -131,49 +123,6 @@ function parseTimeBasis(raw: string | undefined): ConversionTimeBasis | null {
   return null;
 }
 
-async function readReportCurrencies(
-  db: D1Database | undefined,
-  since: string,
-  until: string | undefined,
-  campaignId: string | undefined,
-  types: Parameters<typeof queryConversionCurrencies>[4],
-  timeBasis: ConversionTimeBasis,
-): Promise<string[]> {
-  if (!db) return [];
-  try {
-    const rows = await queryConversionCurrencies(db, since, until, campaignId, types, timeBasis);
-    return rows.map((r) => r.currency).filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-function aeCoverage(sinceIso: string, nowMs = Date.now()) {
-  const retentionSince = new Date(nowMs - AE_RETENTION_DAYS * 86_400_000).toISOString();
-  const truncated = Date.parse(sinceIso) < Date.parse(retentionSince);
-  const effectiveSince = truncated ? retentionSince : sinceIso;
-  return { retentionDays: AE_RETENTION_DAYS, truncated, requestedSince: sinceIso, effectiveSince };
-}
-
-// M3.5：把一次聚合结果缓存进 ae-stats-cache。键含 dim+bucket+since（不同时间窗/桶各自缓存）。
-// F4：metrics=1 的富化结果单独缓存，避免与旧的精简 rows 互撞。
-// 读密集、容忍陈旧款（90-PLAN §4.1 红线：不缓存点击 302/postback/鉴权——聚合缓存不在其列）。
-// 分层缓存 L3：KV 命中直接回（容忍陈旧 ≤ttl），miss 回源后回填；KV 故障不阻报表。
-// #36：泛型放宽为 T（group 端点缓存 { page, hasMore } 对象，其余调用方仍是行数组）。
-/**
- * #899 Phase 3：1 小时前（留 10m AE 写入缓冲 = now - 70m）已封口历史区间的冻结缓存 TTL：
- * - 纯点击指标（!metrics）不可变，Edge Cache API 冻结 3600s；
- * - 含转化指标（metrics）可能存在晚到 S2S postback，给 300s 缓冲；
- * - 当前未封口小时保持 CACHE_TTL.reportKv。
- */
-function reportTtlForWindow(untilIso?: string, metrics = false, env?: Env): number {
-  const base = reportCacheTtlSeconds(env);
-  if (!untilIso) return base;
-  const untilMs = Date.parse(untilIso);
-  if (!Number.isFinite(untilMs) || untilMs > Date.now() - 70 * 60_000) return base;
-  return metrics ? rangeLiveCacheTtlSeconds(env) : rangeHistoricalCacheTtlSeconds(env);
-}
-
 async function cachedRows<T>(
   kv: EdgeJsonCache | undefined,
   key: string,
@@ -181,24 +130,6 @@ async function cachedRows<T>(
   compute: () => Promise<T>,
 ): Promise<T> {
   return readThroughEdgeJson(kv, key, ttl, compute);
-}
-
-async function cachedDimension(
-  kv: EdgeJsonCache | undefined,
-  dim: string,
-  since: string,
-  compute: () => Promise<ReportRow[]>,
-  bucket?: string,
-  metrics = false,
-  environment?: string,
-  env?: Env,
-): Promise<ReportRow[]> {
-  return cachedRows(
-    kv,
-    await reportCacheKey("dimension", environment, [dim, since, bucket, metrics]),
-    reportTtlForWindow(undefined, metrics, env),
-    compute,
-  );
 }
 
 report.get("/", async (c) => {
@@ -340,43 +271,13 @@ report.get("/over", async (c) => {
     }
     const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
     try {
-      const { rows, currencies } = await cachedRows<{ rows: ReportRow[]; currencies: string[] }>(
-        reportCache(c),
-        await reportCacheKey("timeseries", c.env.ENVIRONMENT, [
-          bucket,
-          since,
-          until,
-          metrics,
-          timeBasis,
-          await filterCacheKey(selectedFilters),
-        ]),
-        reportTtlForWindow(until, metrics, c.env),
-        async () => {
-          const ae = await queryReport<ReportRow>(
-            c.env.ANALYTICS_SQL,
-            timeSeriesReportQuery(querySince, bucket, until, selectedFilters, dataset),
-          );
-          if (!metrics || !c.env.DB) return { rows: ae, currencies: [] };
-          const convTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
-          const [conv, curList] = await Promise.all([
-            queryConversionBuckets(c.env.DB, bucket, since, until, selectedFilters, convTypes, timeBasis),
-            readReportCurrencies(c.env.DB, since, until, selectedFilters.campaignId, convTypes, timeBasis),
-          ]);
-          return { rows: mergeBucketMetrics(ae, conv), currencies: curList };
-        },
+      return c.json(
+        await loadTimeSeriesOverReport(
+          c.env,
+          { bucket, since, until, metrics, timeBasis, filters: selectedFilters },
+          { kv: reportCache(c) },
+        ),
       );
-      return c.json({
-        ok: true,
-        bucket,
-        since,
-        until: until ?? null,
-        timeBasis,
-        ...(currencies.length > 0 ? { currencies } : {}),
-        coverage,
-        metrics,
-        conversion_metrics_available: metrics && Boolean(c.env.DB) && hasConversionMetrics([], selectedFilters),
-        rows: mapRows(rows),
-      });
     } catch {
       return c.json({ ok: false, ...safeQueryError(c) }, 502);
     }
@@ -459,83 +360,14 @@ report.get("/over", async (c) => {
       );
     }
   }
-  // 可选 until_iso（#53 共用上界）：设了上界走左闭右开 range 分支（只查 AE，不切换数据源）；
-  // 无上界保持旧行为（cachedDimension 旧行为分支）。
-  if (until) {
-    try {
-      const { rows, currencies } = await cachedRows<{ rows: ReportRow[]; currencies: string[] }>(
-        reportCache(c),
-        await reportCacheKey("dimension-range", c.env.ENVIRONMENT, [dim, since, until, campaignId, metrics, timeBasis]),
-        reportTtlForWindow(until, metrics, c.env),
-        async () => {
-          const ae = metrics
-            ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, querySince, until, campaignId, dataset)
-            : mapDimensionRows(
-                await queryReport<Record<string, unknown>>(
-                  c.env.ANALYTICS_SQL,
-                  dimensionRangeQuery(dim, querySince, until, campaignId, undefined, dataset),
-                ),
-                dim,
-              );
-          if (!metrics || !c.env.DB) return { rows: ae, currencies: [] };
-          const convTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
-          const [conv, curList] = await Promise.all([
-            queryConversionDimension(c.env.DB, dim, since, until, campaignId, convTypes, timeBasis),
-            readReportCurrencies(c.env.DB, since, until, campaignId, convTypes, timeBasis),
-          ]);
-          return {
-            rows: mergeDimensionMetrics(await overlayCosts(ae, dim, c.env.DB, since, until), conv, dim),
-            currencies: curList,
-          };
-        },
-      );
-      return c.json({
-        ok: true,
-        dim,
-        since,
-        until,
-        timeBasis,
-        ...(currencies.length > 0 ? { currencies } : {}),
-        coverage,
-        metrics,
-        rows: mapRows(rows),
-      });
-    } catch {
-      return c.json({ ok: false, ...safeQueryError(c) }, 502);
-    }
-  }
-  // 报表维度聚合：ae-stats-cache 缓存（命中回陈旧，miss 合并刷新一次）。ANALYTICS_SQL 或 KV 异常→502。
   try {
-    const rows = await cachedDimension(
-      reportCache(c),
-      campaignId ? `${dim}@${campaignId}` : dim,
-      since,
-      async () => {
-        const ae = metrics
-          ? await queryAllDimensionClicks(c.env.ANALYTICS_SQL, dim, querySince, undefined, campaignId, dataset)
-          : mapDimensionRows(
-              await queryReport<Record<string, unknown>>(
-                c.env.ANALYTICS_SQL,
-                dimensionReportQuery(dim, querySince, campaignId, undefined, dataset),
-              ),
-              dim,
-            );
-        if (!metrics || !c.env.DB) return ae;
-        const conv = await queryConversionDimension(
-          c.env.DB,
-          dim as Dim,
-          since,
-          undefined,
-          campaignId,
-          c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined,
-        );
-        return mergeDimensionMetrics(await overlayCosts(ae, dim as Dim, c.env.DB, since), conv, dim as Dim);
-      },
-      undefined,
-      metrics,
-      c.env.ENVIRONMENT,
+    return c.json(
+      await loadDimensionOverReport(
+        c.env,
+        { dim, since, until, campaignId, metrics, timeBasis },
+        { kv: reportCache(c) },
+      ),
     );
-    return c.json({ ok: true, dim, since, coverage, metrics, rows: mapRows(rows) });
   } catch {
     return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
@@ -551,10 +383,6 @@ function parseFilters(c: { req: { query: (k: string) => string | undefined } }):
     out[dim] = v;
   }
   return out;
-}
-
-async function filterCacheKey(filters: ReportFilters): Promise<string> {
-  return stableJsonHash(Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 // Create report：多维度分组 + 可选过滤 + F4 指标。
