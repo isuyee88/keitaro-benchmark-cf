@@ -75,9 +75,9 @@ export default function MantinePager({
         : "";
   const pages = total != null ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const cursor = total == null || !page || !onPage;
-  const previous = prevLabel ?? L("上一页");
-  const following = nextLabel ?? L("下一页");
-  const sizeLabel = pageSizeLabel ?? L("每页条数");
+  const previous = prevLabel ?? L("Previous page");
+  const following = nextLabel ?? L("Next page");
+  const sizeLabel = pageSizeLabel ?? L("Items per page");
 
   return (
     <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>

@@ -60,7 +60,7 @@ export default function Users() {
   if (users.error) {
     return (
       <section data-testid="users-page">
-        <h1 className="page-title">Users</h1>
+        <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
         <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           Load failed: {(users.error as Error).message}
         </p>
@@ -70,7 +70,7 @@ export default function Users() {
 
   return (
     <section data-testid="users-page">
-      <h1 className="page-title">Users</h1>
+      <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
 
       {isAdmin && (
         <button

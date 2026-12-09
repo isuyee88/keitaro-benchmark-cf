@@ -647,5 +647,16 @@
   "privacy.allow.label": "允许采集数据",
   "privacy.allow.help": "采集入站点击数据（判重、上下文捕获与报表维度），用于统计与归因。关闭即停用点击路径的数据采集——跳转仍正常工作，但点击级统计将缺失；已采集的历史数据保留。",
   "privacy.allow.note": "关闭 = 不再采集点击路径数据（点击判重、上下文捕获与报表数据）。跳转本身与转化归因写入不受影响；历史数据保留。",
-  "privacy.learnMore": "了解更多"
+  "privacy.learnMore": "了解更多",
+  "ui.Previous page": "上一页",
+  "ui.Next page": "下一页",
+  "ui.Items per page": "每页条数",
+  "ui.Domain changed during recheck": "检查期间域名被修改，请重试",
+  "ui.Count temporarily unavailable": "关联计数暂不可用",
+  "ui.Recheck": "重新检查",
+  "ui.Jump to page": "跳页",
+  "pageTitle.clicksLog": "点击日志",
+  "pageTitle.conversionsLog": "转化日志",
+  "pageTitle.users": "用户",
+  "pageTitle.settings": "设置"
 }

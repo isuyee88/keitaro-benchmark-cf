@@ -1629,7 +1629,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       await qc.invalidateQueries({ queryKey: ["entities", "domains"] });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        setRecheckError(L("检查期间域名被修改，请重试"));
+        setRecheckError(L("Domain changed during recheck"));
       } else {
         setRecheckError((error as Error).message || "domain check failed");
       }
@@ -1793,8 +1793,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         const status = row.flow_count_status;
         if (status === "unavailable") {
           return (
-            <span data-testid={`${name}-count-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
-              {L("关联计数暂不可用")}
+            <span data-testid={`${name}-count-unavailable-${row.id}`} title={L("Count temporarily unavailable")}>
+              {L("Count temporarily unavailable")}
             </span>
           );
         }
@@ -1832,8 +1832,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           // #620：失败≠真实 0——用可区分文案而非“—”/0，title 说明可经刷新（既有重试）恢复。
           if (row[`${column.key}_status`] === "unavailable") {
             return (
-              <span data-testid={`${name}-count-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
-                {L("关联计数暂不可用")}
+              <span data-testid={`${name}-count-unavailable-${row.id}`} title={L("Count temporarily unavailable")}>
+                {L("Count temporarily unavailable")}
               </span>
             );
           }
@@ -1894,7 +1894,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             render: (row) => {
               if (row["occupancy_status"] === "unavailable") {
                 return (
-                  <span data-testid={`group-occupancy-unavailable-${row.id}`} title={L("关联计数暂不可用")}>
+                  <span
+                    data-testid={`group-occupancy-unavailable-${row.id}`}
+                    title={L("Count temporarily unavailable")}
+                  >
                     —
                   </span>
                 );
@@ -1943,7 +1946,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               size={narrow ? "md" : "sm"}
               variant="subtle"
               color="gray"
-              aria-label={`${L("重新检查")} ${row.id}`}
+              aria-label={`${L("Recheck")} ${row.id}`}
               data-testid={`row-recheck-${row.id}`}
               loading={recheckBusyIds.includes(String(row.id))}
               disabled={recheckBusyIds.includes(String(row.id)) || row.status === "archived"}
@@ -2768,7 +2771,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               {L("Go to page")}
             </Text>
             <NumberInput
-              aria-label={L("跳页")}
+              aria-label={L("Jump to page")}
               data-testid="page-jump-input"
               min={1}
               max={pages}

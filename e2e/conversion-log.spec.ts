@@ -212,7 +212,7 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   // 第二页请求带复合游标：第 25/26 行同毫秒，必须靠 id 才能不漏掉后者。
   const second = requests[1];
@@ -224,15 +224,15 @@ test("cursor pagination moves back and forward without dropping rows", async ({ 
   await expect(secondPageId).toBeVisible();
   await expect(secondPageId).toHaveText(PAGED_ROWS[25].conversionId);
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("51–75"); // 120 行 ÷ 25 = 5 页
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("76–100");
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("101–120");
-  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled(); // 真末页
+  await expect(page.getByRole("button", { name: /下一页|Next page/ })).toBeDisabled(); // 真末页
 
-  await page.getByRole("button", { name: "上一页" }).click();
+  await page.getByRole("button", { name: /上一页|Previous page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("76–100");
 
   expect(errors).toEqual([]);
@@ -244,7 +244,7 @@ test("browser back and forward restore conversion cursor pages", async ({ page }
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
 
@@ -264,7 +264,7 @@ test("changing conversion sort on a later cursor page resets pagination", async 
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("conversion-table")).toBeVisible();
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
   await expect.poll(() => requests.at(-1)?.searchParams.has("before")).toBe(true);
@@ -293,7 +293,7 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await page.getByRole("button", { name: "按 Revenue 排序" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
 
-  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");

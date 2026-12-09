@@ -80,7 +80,7 @@ for (const log of ["clicks", "conversions"] as const) {
 
   test(`${log}: export declares matching rows and downloads all matching pages`, async ({ page }) => {
     await openLog(page, log);
-    await page.getByRole("button", { name: "下一页", exact: true }).click();
+    await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–50");
     await expect(page.getByTestId("export")).toHaveText("Export matching rows");
     const download = page.waitForEvent("download");

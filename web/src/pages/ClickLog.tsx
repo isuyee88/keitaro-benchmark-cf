@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Button, Group } from "@mantine/core";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -85,6 +86,7 @@ function ClickLogView({
   useDisplayCurrency();
   // #1148：订阅展示时区——异步加载/设置变化后重渲染，时间列不再停留在 UTC。
   useDisplayTimezone();
+  const { t } = useTranslation();
   const [savedColumns] = useState(loadVisibleColumns);
   const columnSource = urlCols?.join(",") ?? "";
   const [columnState, setColumnState] = useState(() => ({
@@ -272,7 +274,7 @@ function ClickLogView({
 
   return (
     <section>
-      <h1 className="page-title">Clicks log</h1>
+      <h1 className="page-title">{t("pageTitle.clicksLog", "Clicks log")}</h1>
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
         Times follow the Settings → Main timezone. Open a record to view details.
       </p>
