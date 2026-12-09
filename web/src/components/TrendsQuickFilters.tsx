@@ -1,8 +1,7 @@
-// #874 / #881：Trends 桌面端常用维度快捷筛选（Campaign / Country），与 FilterDialog 共享 URL filters 状态；交互时才惰性加载实体列表。
-import { useState } from "react";
+// #874 / #881：Trends 桌面端常用维度快捷筛选（Campaign / Country），与 FilterDialog 共享 URL filters 状态。
+// #1148：Campaign 改为远程搜索（服务端 q=），不再全量拉取实体目录。
 import { Select } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
-import { listAllEntities } from "../lib/entities";
+import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
 
 const QUICK_COUNTRIES = ["US", "GB", "CA", "DE", "FR", "AU", "BR", "IN", "JP", "SG", "NL", "ID", "TH", "VN"] as const;
 
@@ -20,25 +19,10 @@ export default function TrendsQuickFilters({
   filters: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
 }) {
-  const [loadEntities, setLoadEntities] = useState(false);
-  const campaignsQ = useQuery({
-    queryKey: ["quick-filter-entities", "campaigns"],
-    queryFn: () => listAllEntities("campaigns"),
-    enabled: loadEntities,
-    staleTime: 60_000,
-  });
-
-  const campaignOpts = (campaignsQ.data ?? []).map((row) => ({
-    value: String(row.id),
-    label: String(row.name ?? row.id),
-  }));
+  const campaigns = useRemoteEntityOptions("campaigns", filters.campaignId ?? null);
 
   return (
-    <div
-      className="hidden items-center gap-2 md:flex"
-      onFocus={() => setLoadEntities(true)}
-      onPointerDown={() => setLoadEntities(true)}
-    >
+    <div className="hidden items-center gap-2 md:flex">
       <Select
         size="xs"
         w={160}
@@ -48,7 +32,11 @@ export default function TrendsQuickFilters({
         data-testid="trends-quick-campaign"
         placeholder="All Campaigns"
         comboboxProps={{ zIndex: 350 }}
-        data={campaignOpts}
+        data={campaigns.options}
+        searchValue={campaigns.search}
+        onSearchChange={campaigns.setSearch}
+        filter={(input) => input.options}
+        loading={campaigns.isFetching}
         value={filters.campaignId ?? null}
         onChange={(val) => onChange(patchFilter(filters, "campaignId", val))}
       />
