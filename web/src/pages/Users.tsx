@@ -8,7 +8,7 @@ import type { DataTableColumn } from "mantine-datatable";
 
 import TcDataTable from "../components/TcDataTable";
 import Modal from "../components/Modal";
-import { fetchMe } from "../lib/session";
+import { useMe } from "../lib/use-me";
 import {
   AUTH_OBJECTS,
   archiveUser,
@@ -33,9 +33,9 @@ type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind:
 export default function Users() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const me = useQuery({ queryKey: ["me"], queryFn: fetchMe, retry: false });
+  const { me, loaded: meLoaded } = useMe();
   const users = useQuery({ queryKey: ["users"], queryFn: fetchUsers, retry: false });
-  const isAdmin = !me.isLoading && me.data?.role === "administrator";
+  const isAdmin = meLoaded && me?.role === "administrator";
   const [editor, setEditor] = useState<EditorState>(null);
   const [apiKeyModal, setApiKeyModal] = useState<ApiKeyModalState>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +56,7 @@ export default function Users() {
     rows.push({ kind: "user", user });
   }
 
-  if (me.isLoading || users.isLoading) return <section data-testid="users-page">Loading…</section>;
+  if (!meLoaded || users.isLoading) return <section data-testid="users-page">Loading…</section>;
   if (users.error) {
     return (
       <section data-testid="users-page">

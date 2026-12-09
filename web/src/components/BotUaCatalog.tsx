@@ -1,12 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BOT_UA_RULE_LIMIT, importUaRules, validateUaRules, type BotUaRule } from "../../../shared/bot-ua";
 import type { DataTableColumn } from "mantine-datatable";
 
-import seed from "../../../shared/bot-ua-seed.json";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
 
-const recommended = seed.rules as BotUaRule[];
+type BotUaSeedModule = { version: string; rules: BotUaRule[] };
 const PAGE_SIZE = 25;
 
 export default function BotUaCatalog({
@@ -18,6 +17,17 @@ export default function BotUaCatalog({
   extraSignatures: string;
   onChange: (rules: BotUaRule[], extraSignatures?: string) => void;
 }) {
+  const [seed, setSeed] = useState<BotUaSeedModule | null>(null);
+  useEffect(() => {
+    let active = true;
+    void import("../../../shared/bot-ua-seed.json").then((mod) => {
+      if (active) setSeed((mod.default ?? mod) as BotUaSeedModule);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const recommended = seed?.rules ?? [];
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<BotUaRule | null>(null);
@@ -71,8 +81,9 @@ export default function BotUaCatalog({
         traffic. Campaign and Flow rules control how clicks are handled.
       </p>
       <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
-        Recommended snapshot: {seed.version}. Sources: Arcjet well-known-bots (MIT), NGINX Ultimate Bad Bot Blocker
-        (selected scanners, MIT), and locally confirmed tests. Ambiguous application identities start disabled.
+        Recommended snapshot: {seed?.version ?? "loading…"}. Sources: Arcjet well-known-bots (MIT), NGINX Ultimate Bad
+        Bot Blocker (selected scanners, MIT), and locally confirmed tests. Ambiguous application identities start
+        disabled.
       </p>
       <div className="mb-3 flex flex-wrap gap-2">
         <button

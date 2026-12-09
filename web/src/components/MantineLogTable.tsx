@@ -72,11 +72,20 @@ export default function MantineLogTable<T>({
     const startX = event.clientX;
     const startWidth = widths[key] ?? columns.find((column) => column.key === key)?.width ?? DEFAULT_WIDTH;
     let latest = Math.round(startWidth);
+    let rafId = 0;
     const onMove = (moveEvent: PointerEvent) => {
       latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
-      onWidthsChange({ ...widths, [key]: latest });
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        onWidthsChange({ ...widths, [key]: latest });
+      });
     };
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       onWidthsChange({ ...widths, [key]: latest });
