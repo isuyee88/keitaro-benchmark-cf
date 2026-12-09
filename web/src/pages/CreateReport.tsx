@@ -82,6 +82,8 @@ interface MetricColumn {
   /** CSV 导出用纯文本（display 走 render，可含条件格式标记）。 */
   text: (r: GroupedRow) => string;
   render: (r: GroupedRow) => ReactNode;
+  /** #1148 报表列排序：行值提取器（内置列用 compute、自定义列用 metricValue）。 */
+  sortValue: (r: GroupedRow) => number | string | null;
 }
 
 /** 指标目录 → 列：数值格式按 kind，revenue/profit/roi 走条件染色（ToneValue 红绿+▲▼ 双通道）。
@@ -95,7 +97,11 @@ function catalogColumn(metric: ReportMetric, t: TFunction): MetricColumn {
   const prof = metric.key === "profit" || metric.key === "roi";
   const render = (r: GroupedRow) =>
     tonal ? <ToneValue value={metric.compute(r)} text={text(r)} prof={prof} /> : text(r);
-  return { key: metric.key, label, text, render };
+  const sortValue = (r: GroupedRow) => {
+    const v = metric.compute(r);
+    return Number.isFinite(v) ? v : null;
+  };
+  return { key: metric.key, label, text, render, sortValue };
 }
 
 // #46：报表 Σ 聚合尾行由指标目录统一驱动（metricTotalValue：计数/金额求和、比率按分子分母重算）。
@@ -136,6 +142,7 @@ function customColumn(metric: CompiledMetric): MetricColumn {
     label: metric.error ? `${metric.name} (invalid formula)` : metric.name,
     text,
     render,
+    sortValue: (r: GroupedRow) => metricValue(metric, r),
   };
 }
 
@@ -1043,6 +1050,7 @@ export default function CreateReport() {
             ...(activeApplied?.dims ?? []).map((d, i) => ({
               key: `dim-${d}`,
               label: dimLabel(d, t),
+              sortValue: (r: GroupedRow) => r.values[i] ?? "",
               width: estimateAutoColumnWidth(d, dimLabel(d, t), pageRows, (r) =>
                 query.data?.labels?.[d]?.[r.values[i]]
                   ? entityLabel(query.data.labels[d][r.values[i]], r.values[i])
@@ -1072,6 +1080,7 @@ export default function CreateReport() {
               key: m.key,
               label: m.label,
               align: "right" as const,
+              sortValue: m.sortValue,
               width: estimateAutoColumnWidth(m.key, m.label, pageRows, (r) => m.text(r)),
               render: m.render,
             })),
