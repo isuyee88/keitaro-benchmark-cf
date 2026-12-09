@@ -120,6 +120,55 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - run: npm run test:qa
 
+  # #1185 / #1195 P1-v：`e2e/` 下 106 个 spec / 992 条 test() 此前在任何 workflow 中都不执行，
+  # 导致 UI / 可访问性 / 双语 / 窄屏验收全部零覆盖。本 job 让它们真正在 CI 上跑起来。
+  #
+  # 路由与执行：未设 PLAYWRIGHT_BASE_URL 且 CI=1 → playwright.config.ts 用 `npm run preview`
+  # 作 webServer（同源 Worker + SPA），不依赖本机代理。
+  #
+  # 阻塞策略（灰度）：先以 continue-on-error 观察，连续 3 次绿后删除该行转为阻塞。
+  # 注意：ci-summary 的阻塞循环当前**不含** e2e，因此即使转阻塞也需同步加入该循环与
+  # ops/scripts/dev/delivery-gates.mjs 的 REQUIRED_GATES。
+  e2e:
+    name: e2e (playwright)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Build
+        run: npm run build
+      - name: Run Playwright suite
+        run: npx playwright test
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   cloudflare:
     name: cloudflare-ops + bundle
     needs: changes
@@ -243,7 +292,7 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    needs: [changes, quality, unit, ops-gate, qa, cloudflare, perf, perf-gate, codex]
+    needs: [changes, quality, unit, ops-gate, qa, e2e, cloudflare, perf, perf-gate, codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -260,6 +309,7 @@ jobs:
           | `unit` (vitest) | **Blocking** | `${{ needs.unit.result }}` |
           | `ops-gate` (release-gate self-tests, 590) | **Blocking** | `${{ needs.ops-gate.result }}` |
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
+          | `e2e` (playwright, 106 spec / 992 test) | Non-blocking（灰度） | `${{ needs.e2e.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
           | `perf-gate` (302 P95 + cache-hit, hermetic) | **Blocking** | `${{ needs.perf-gate.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
