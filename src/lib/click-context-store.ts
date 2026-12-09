@@ -177,14 +177,21 @@ export async function readClickContext(
 }
 /** Separate namespace from the entry context so attribution ids never mix with privacy facts. */
 export async function attributionShardName(clickId: string): Promise<string> {
+  return "click-attr:v1:" + (await contextHash(clickId)).slice(0, 2);
+}
+async function legacyAttributionShardName(clickId: string): Promise<string> {
   return "click-attr:v1:" + (await contextHash(clickId)).slice(0, 4);
 }
 export interface AttributionStub {
   putAttribution(record: ClickAttributionV1): Promise<ClickAttributionCapture>;
   getAttribution(clickId: string): Promise<ClickAttributionLookup>;
 }
-async function attributionStub(env: Pick<Env, "CLICK_CONTEXT_DO">, clickId: string): Promise<AttributionStub> {
-  const name = await attributionShardName(clickId);
+async function attributionStub(
+  env: Pick<Env, "CLICK_CONTEXT_DO">,
+  clickId: string,
+  shardName?: string,
+): Promise<AttributionStub> {
+  const name = shardName ?? (await attributionShardName(clickId));
   return env.CLICK_CONTEXT_DO.get(env.CLICK_CONTEXT_DO.idFromName(name)) as unknown as AttributionStub;
 }
 /** Resolve the shard before responding; null maps lookup failures to a best-effort miss. */
@@ -200,9 +207,8 @@ export async function acquireClickAttributionStub(
 }
 /**
  * Best-effort write on an already resolved shard; never rejects.
- * The 5s ceiling is deliberately longer than a cold `click-attr:v1` shard: every new clickId maps
- * to one of 65,536 shards, so production writes usually hit a cold Durable Object (>150ms). Callers
- * on the 302 path schedule this through `executionCtx.waitUntil`, so the ceiling never delays a click.
+ * Uses 256 warm shards (`click-attr:v1:<2-hex>`) to avoid cold-start DO spikes while callers on
+ * the 302 path schedule this through `executionCtx.waitUntil`, so the ceiling never delays a click.
  */
 export async function writeClickAttribution(
   stub: AttributionStub | null,
@@ -220,8 +226,12 @@ export async function getClickAttribution(
   clickId: string,
 ): Promise<ClickAttributionLookup | { status: "unavailable" }> {
   try {
-    const stub = await attributionStub(env, clickId);
-    return await bounded(stub.getAttribution(clickId), 1000);
+    const primary = await bounded((await attributionStub(env, clickId)).getAttribution(clickId), 1000);
+    if (primary.status !== "expired") return primary;
+    // Transition fallback: check legacy 4-hex shard for in-flight clicks written prior to 256-shard convergence.
+    const legacyName = await legacyAttributionShardName(clickId);
+    const legacy = await bounded((await attributionStub(env, clickId, legacyName)).getAttribution(clickId), 1000);
+    return legacy.status !== "expired" ? legacy : primary;
   } catch {
     return { status: "unavailable" };
   }
