@@ -280,8 +280,10 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
     offerEpochMemo.clear();
     return;
   }
+  let bumped = false;
   try {
     await cache.put(liveConfigVersionKey, token);
+    bumped = true;
     versionMemo = { at: Date.now(), value: token };
     liveConfigMemo.clear();
     landingMemo.clear();
@@ -296,6 +298,14 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
     epochMemo.clear();
     landingEpochMemo.clear();
     offerEpochMemo.clear();
+  }
+  if (bumped && env.DB) {
+    // 方案 2 兜底（2026-12-09）：全局/fallback bump 出现在「影响面无法确定」的路径（conservative fallback、
+    // CLICK_CACHE_INVALIDATION=global、archive/settings 等），此时**没有**定向路径的即时预热；
+    // 这里 fire-and-forget 预热全部 active campaign 到 KV，把「等 cron（≤5min）的空窗」缩到管理请求内，
+    // 避免全局换代后其它 campaign 的新键首击回 D1（PH→WNAM 双 D1 可达 1.7s）。
+    // 动态 import 以断开 live-config-prewarm → 本模块的循环依赖。
+    void import("./live-config-prewarm").then((m) => m.prewarmActiveCampaignConfigs(env)).catch(() => {});
   }
 }
 
