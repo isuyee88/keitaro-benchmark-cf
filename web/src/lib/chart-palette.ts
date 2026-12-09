@@ -1,4 +1,4 @@
-// #59 图表色板：recharts 的 stroke/fill 是 SVG presentation attribute，不支持 var()，
+// #59 图表色板：SVG 的 stroke/fill 是 presentation attribute，不支持 var()，
 // 因此系列色不走 CSS token，而是本模块按解析主题给出字面量；组件经 useChartTheme()
 // 在主题切换时重渲染。light = Keitaro v11 实测基线（KPI 7 序列与 brief §9.4 逐字一致，
 // 「不得退化」由 chart-palette.test.ts 字面量相等断言锁定）；dark/dark-hc = 提亮变体

@@ -14,7 +14,7 @@ export function finiteChartValue(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** Recharts receives normalized values; display only the separately retained source values. */
+/** Chart plots receive normalized values; display only the separately retained source values. */
 export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Record<string, unknown>>): string {
   if (typeof dataKey !== "string") return "—";
   const value = finiteChartValue(values?.[dataKey]);

@@ -12,6 +12,9 @@ async function mockChartApi(page: Page, conversionsAvailable = true): Promise<vo
         body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
       });
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/dashboard/bootstrap") {
+      return route.fulfill({ status: 404, json: { ok: false } });
+    }
     if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) {
       const since = url.searchParams.get("since_iso")!;
       const previous = since < CURRENT_SINCE;
@@ -58,7 +61,7 @@ async function mockChartApi(page: Page, conversionsAvailable = true): Promise<vo
 
 async function hoverFirstBucket(page: Page): Promise<Locator> {
   const chart = page.getByTestId("dashboard-chart");
-  const curve = chart.locator(".recharts-line-curve").first();
+  const curve = chart.locator(".tc-chart-line").first();
   await expect(curve).toBeVisible();
   const position = await curve.evaluate((element) => {
     const path = element as SVGPathElement;
@@ -69,23 +72,23 @@ async function hoverFirstBucket(page: Page): Promise<Locator> {
     return { x: screen.x, y: screen.y };
   });
   await page.mouse.move(position.x, position.y);
-  const tooltip = chart.locator(".recharts-tooltip-wrapper");
+  const tooltip = chart.locator(".tc-chart-tooltip");
   await expect(tooltip).toBeVisible();
   return tooltip;
 }
 
 function value(page: Page, tooltip: Locator, label: string): Locator {
   return tooltip
-    .locator(".recharts-tooltip-item")
+    .locator(".tc-chart-tooltip-item")
     .filter({ has: page.getByText(label, { exact: true }) })
-    .locator(".recharts-tooltip-item-value");
+    .locator(".tc-chart-tooltip-item-value");
 }
 
 async function expectUncovered(tooltipValue: Locator): Promise<void> {
   const uncovered = await tooltipValue.evaluate((element) => {
-    const wrapper = element.closest<HTMLElement>(".recharts-tooltip-wrapper")!;
+    const wrapper = element.closest<HTMLElement>(".tc-chart-tooltip")!;
     const bounds = element.getBoundingClientRect();
-    // Recharts ignores pointer events; temporarily enable them to inspect actual stacking.
+    // Chart tooltips ignore pointer events; temporarily enable them to inspect actual stacking.
     const previous = wrapper.style.pointerEvents;
     wrapper.style.pointerEvents = "auto";
     try {
@@ -104,7 +107,7 @@ test("Dashboard tooltip shows current and comparison business values on normaliz
   await page.setViewportSize({ width: 1600, height: 1000 });
   await mockChartApi(page);
   await page.goto(`/?${WINDOW}&compare=prev`);
-  await expect(page.getByTestId("dashboard-chart").locator(".recharts-legend-item")).toHaveCount(14);
+  await expect(page.getByTestId("dashboard-chart").locator(".tc-chart-legend-item")).toHaveCount(14);
   const tooltip = await hoverFirstBucket(page);
 
   await expect(value(page, tooltip, "Clicks")).toHaveText("2");
@@ -131,7 +134,7 @@ for (const available of [true, false]) {
     await mockChartApi(page, available);
     await page.goto(`/reports/trends?${WINDOW}`);
     const chart = page.getByTestId("dashboard-chart");
-    await expect(chart.locator(".recharts-legend-item")).toHaveCount(available ? 7 : 3);
+    await expect(chart.locator(".tc-chart-legend-item")).toHaveCount(available ? 7 : 3);
     const tooltip = await hoverFirstBucket(page);
 
     await expect(value(page, tooltip, "Clicks")).toHaveText("2");
@@ -142,7 +145,7 @@ for (const available of [true, false]) {
       await expect(value(page, tooltip, "CR")).toHaveText("50.00%");
       await expectUncovered(value(page, tooltip, "UC (campaign)"));
     } else {
-      await expect(tooltip.locator(".recharts-tooltip-item")).toHaveCount(3);
+      await expect(tooltip.locator(".tc-chart-tooltip-item")).toHaveCount(3);
       await expect(tooltip).not.toContainText("Conv.");
       await expect(tooltip).not.toContainText("Revenue");
       await expect(tooltip).not.toContainText("ROI");

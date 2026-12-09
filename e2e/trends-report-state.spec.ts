@@ -59,7 +59,7 @@ async function mockTrends(page: Page) {
 /** 以横轴桶位计算位置，在图形网格内触发 tooltip。 */
 async function hoverBucket(page: Page, index: number): Promise<Locator> {
   const chart = page.getByTestId("dashboard-chart");
-  const curve = chart.locator(".recharts-line-curve").first();
+  const curve = chart.locator(".tc-chart-line").first();
   await expect(curve).toBeVisible();
   await chart.scrollIntoViewIfNeeded();
   const position = await curve.evaluate((element, index) => {
@@ -74,7 +74,7 @@ async function hoverBucket(page: Page, index: number): Promise<Locator> {
     return { x: screen.x + 2, y: plot.top + plot.height / 2 };
   }, index);
   await page.mouse.move(position.x, position.y);
-  const tooltip = chart.locator(".recharts-tooltip-wrapper");
+  const tooltip = chart.locator(".tc-chart-tooltip");
   await expect(tooltip).toBeVisible();
   return tooltip;
 }
@@ -87,7 +87,7 @@ test("#498：Trends 图例/表头/tooltip 同一 all 口径；Cost 表格 4 位�
 
   // 图例口径：Trends 为 all（无任何 (confirmed) 后缀），Revenue/Profit-Loss (all)/ROI (all) 可见
   await expect(page.getByText("(confirmed)")).toHaveCount(0);
-  const legend = page.getByTestId("dashboard-chart").locator(".recharts-legend-wrapper");
+  const legend = page.getByTestId("dashboard-chart").locator(".tc-chart-legend");
   await expect(legend.getByText("Profit/Loss (all)", { exact: true })).toBeVisible();
   await expect(legend.getByText("ROI (all)", { exact: true })).toBeVisible();
   await expect(legend.getByText("Revenue", { exact: true })).toBeVisible();
@@ -109,7 +109,7 @@ test("#498：Trends 图例/表头/tooltip 同一 all 口径；Cost 表格 4 位�
   const expectedTooltip = ["$0.0000", "$0.0042", "$-0.0042", "$123.4500"];
   for (let i = 0; i < 4; i++) {
     const tooltip = await hoverBucket(page, i);
-    const cost = tooltip.locator(".recharts-tooltip-item").filter({ hasText: "Cost" });
+    const cost = tooltip.locator(".tc-chart-tooltip-item").filter({ hasText: "Cost" });
     await expect(cost).toContainText(expectedTooltip[i]);
     // tooltip 口径同样无 confirmed 后缀（Revenue 项存在且名称不带 confirmed）
     await expect(tooltip).not.toContainText("(confirmed)");

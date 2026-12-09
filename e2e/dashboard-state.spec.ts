@@ -498,7 +498,7 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   await page.goto(exactUrl());
   await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
   const chart = page.getByTestId("dashboard-chart");
-  const gridLine = chart.locator(".recharts-cartesian-grid-horizontal line").first();
+  const gridLine = chart.locator(".tc-chart-grid-line").first();
   await gridLine.waitFor({ state: "attached" });
   const desktopPlot = await gridLine.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
@@ -507,7 +507,7 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   const desktopHoverX = desktopPlot.x + desktopPlot.width * 0.8;
   expect(desktopHoverX).toBeGreaterThan(390);
   await page.mouse.move(desktopHoverX, desktopPlot.y + 10);
-  const tooltip = chart.locator(".recharts-tooltip-wrapper");
+  const tooltip = chart.locator(".tc-chart-tooltip");
   await expect(tooltip).toBeVisible();
   await page.mouse.move(0, 0);
   await expect(tooltip).toBeHidden();
@@ -516,9 +516,7 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   const sidebar = page.getByLabel("切换侧栏", { exact: true });
   if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-  await expect
-    .poll(async () => (await chart.locator(".recharts-wrapper").boundingBox())?.width ?? Infinity)
-    .toBeLessThanOrEqual(390);
+  await expect.poll(async () => (await chart.locator("svg").boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(390);
   const widths = await page.evaluate(
     () =>
       new Promise<{ scrollWidth: number; viewportWidth: number }[]>((resolve) => {
@@ -539,7 +537,7 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   ).toEqual([]);
 
   await chart.scrollIntoViewIfNeeded();
-  const curve = chart.locator(".recharts-line-curve").first();
+  const curve = chart.locator(".tc-chart-line").first();
   const position = await curve.evaluate((element) => {
     const path = element as SVGPathElement;
     const first = path.getPointAtLength(0);
@@ -553,9 +551,9 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   for (const label of ["Clicks", "Comparison · Clicks"]) {
     await expect(
       tooltip
-        .locator(".recharts-tooltip-item")
+        .locator(".tc-chart-tooltip-item")
         .filter({ has: page.getByText(label, { exact: true }) })
-        .locator(".recharts-tooltip-item-value"),
+        .locator(".tc-chart-tooltip-item-value"),
     ).toHaveText("12");
   }
   expect(api.unexpected).toEqual([]);

@@ -1,7 +1,8 @@
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import DashboardChart from "../components/DashboardChart";
+import { buildDashboardChartModel, buildMonotonePath, formatChartSeriesValue } from "./chart-model";
 import type { TimeSeriesPoint } from "./report";
 
 // The standalone Vitest config uses the classic JSX transform; the application
@@ -14,26 +15,6 @@ vi.mock("./chart-palette", () => ({
   CHART_SERIES: { light: ["blue", "purple", "red", "gold", "orange", "green", "cyan"] },
   CHART_CHROME: { light: { grid: "gray", tick: "gray", axisLine: "gray" } },
 }));
-const captured = vi.hoisted(() => ({ data: [] as Array<Record<string, string | number>> }));
-
-vi.mock("recharts", async () => {
-  const React = await import("react");
-  const container = ({ children }: { children?: ReactNode }) => React.createElement("div", null, children);
-  return {
-    ResponsiveContainer: container,
-    LineChart: ({ children, data }: { children?: ReactNode; data: typeof captured.data }) => {
-      captured.data = data;
-      return container({ children });
-    },
-    CartesianGrid: () => null,
-    Legend: () => null,
-    Tooltip: () => null,
-    XAxis: () => null,
-    YAxis: ({ yAxisId }: { yAxisId: string }) => React.createElement("span", { "data-axis": yAxisId }),
-    Line: ({ dataKey, name, stroke }: { dataKey: string; name: string; stroke: string }) =>
-      React.createElement("span", { "data-series": dataKey, "data-color": stroke }, name),
-  };
-});
 
 const point: TimeSeriesPoint = {
   name: "",
@@ -69,7 +50,7 @@ describe("unavailable conversion chart output", () => {
       expect(html).not.toContain('data-series="' + key + '"');
       expect(html).not.toContain('data-series="prev_' + key + '"');
     }
-    expect(html).not.toContain('data-axis="right"');
+    expect(html).not.toContain(">CR</text>");
     expect(html).toContain('data-series="clicks"');
     expect(html).toContain('data-series="uniques"');
     expect(html).toContain('data-series="cost" data-color="gold"');
@@ -79,65 +60,119 @@ describe("unavailable conversion chart output", () => {
     const html = renderToStaticMarkup(createElement(DashboardChart, { points: [point], bucket: "day" }));
     expect(html).toContain('data-series="conversions"');
     expect(html).toContain('data-series="revenue"');
-    expect(html).toContain('data-axis="right"');
+    expect(html).toContain(">CR</text>");
   });
 });
 
 describe("chart normalization and sparse comparisons", () => {
   it("preserves all-negative profit and ROI instead of turning losses into zero", () => {
-    renderToStaticMarkup(createElement(DashboardChart, { points: [point], bucket: "day" }));
-    expect(captured.data[0].profit).toBe(-1);
-    expect(captured.data[0].roi).toBe(-1);
+    const model = buildDashboardChartModel({ points: [point], bucket: "day", theme: "light" });
+    expect(model.rows[0].values.profit).toBe(-1);
+    expect(model.rows[0].values.roi).toBe(-1);
+    expect(model.hasNegative).toBe(true);
+    expect(model.leftDomain).toEqual([-1, 1]);
   });
 
   it("fills missing day buckets before aligning comparison series", () => {
-    renderToStaticMarkup(
-      createElement(DashboardChart, {
-        points: [point, { ...point, bucket: "2026-11-03", clicks: 20 }],
-        comparePoints: [
-          { ...point, bucket: "2026-10-29", clicks: 2 },
-          { ...point, bucket: "2026-10-30", clicks: 4 },
-          { ...point, bucket: "2026-10-31", clicks: 8 },
-        ],
-        bucket: "day",
-      }),
-    );
-    expect(captured.data).toHaveLength(3);
-    expect(captured.data[1].clicks).toBe(0);
-    expect(captured.data[1].prev_clicks).toBe(0.5);
-    expect(captured.data[2].prev_clicks).toBe(1);
+    const model = buildDashboardChartModel({
+      points: [point, { ...point, bucket: "2026-11-03", clicks: 20 }],
+      comparePoints: [
+        { ...point, bucket: "2026-10-29", clicks: 2 },
+        { ...point, bucket: "2026-10-30", clicks: 4 },
+        { ...point, bucket: "2026-10-31", clicks: 8 },
+      ],
+      bucket: "day",
+      theme: "light",
+    });
+    expect(model.rows).toHaveLength(3);
+    expect(model.rows[1].values.clicks).toBe(0);
+    expect(model.rows[1].values.prev_clicks).toBe(0.5);
+    expect(model.rows[2].values.prev_clicks).toBe(1);
   });
 });
 
 it("aligns a partial first day and fills leading missing comparison buckets from the requested bounds", () => {
-  renderToStaticMarkup(
-    createElement(DashboardChart, {
-      points: [point, { ...point, bucket: "2026-11-02", clicks: 20 }],
-      comparePoints: [{ ...point, bucket: "2026-10-31", clicks: 5 }],
-      bucket: "day",
-      sinceIso: "2026-11-01T04:00:00Z",
-      untilIso: "2026-11-02T04:00:00Z",
-      compareSinceIso: "2026-10-30T04:00:00Z",
-      compareUntilIso: "2026-10-31T04:00:00Z",
-    }),
-  );
-  expect(captured.data).toHaveLength(2);
-  expect(captured.data[0].clicks).toBe(0.5);
-  expect(captured.data[0].prev_clicks).toBe(0);
-  expect(captured.data[1].prev_clicks).toBe(1);
+  const model = buildDashboardChartModel({
+    points: [point, { ...point, bucket: "2026-11-02", clicks: 20 }],
+    comparePoints: [{ ...point, bucket: "2026-10-31", clicks: 5 }],
+    bucket: "day",
+    sinceIso: "2026-11-01T04:00:00Z",
+    untilIso: "2026-11-02T04:00:00Z",
+    compareSinceIso: "2026-10-30T04:00:00Z",
+    compareUntilIso: "2026-10-31T04:00:00Z",
+    theme: "light",
+  });
+  expect(model.rows).toHaveLength(2);
+  expect(model.rows[0].values.clicks).toBe(0.5);
+  expect(model.rows[0].values.prev_clicks).toBe(0);
+  expect(model.rows[1].values.prev_clicks).toBe(1);
 });
 
 it("uses the API's UTC bucket keys when filling a report-timezone window", () => {
-  renderToStaticMarkup(
-    createElement(DashboardChart, {
-      points: [{ ...point, bucket: "2026-11-01 16:00:00", clicks: 10 }],
-      bucket: "hour",
-      sinceIso: "2026-11-01T16:00:00Z",
-      untilIso: "2026-11-01T18:00:00Z",
-    }),
-  );
-  expect(captured.data).toHaveLength(2);
-  expect(captured.data[0].clicks).toBe(1);
-  expect(captured.data[0].bucket).toBe("16:00");
-  expect(captured.data[1].clicks).toBe(0);
+  const model = buildDashboardChartModel({
+    points: [{ ...point, bucket: "2026-11-01 16:00:00", clicks: 10 }],
+    bucket: "hour",
+    sinceIso: "2026-11-01T16:00:00Z",
+    untilIso: "2026-11-01T18:00:00Z",
+    theme: "light",
+  });
+  expect(model.rows).toHaveLength(2);
+  expect(model.rows[0].values.clicks).toBe(1);
+  expect(model.rows[0].bucket).toBe("16:00");
+  expect(model.rows[1].values.clicks).toBe(0);
+});
+
+describe("buildMonotonePath", () => {
+  it("handles 0, 1, 2, and 3+ points without NaN or empty endpoints", () => {
+    expect(buildMonotonePath([])).toBe("");
+    expect(buildMonotonePath([{ x: 10, y: 20 }])).toBe("M10.00,20.00L10.01,20.00");
+    expect(
+      buildMonotonePath([
+        { x: 0, y: 10 },
+        { x: 50, y: 30 },
+      ]),
+    ).toBe("M0.00,10.00L50.00,30.00");
+    const spline = buildMonotonePath([
+      { x: 0, y: 100 },
+      { x: 50, y: 20 },
+      { x: 100, y: 80 },
+    ]);
+    expect(spline).toMatch(/^M0\.00,100\.00C/);
+    expect(spline).toMatch(/100\.00,80\.00$/);
+  });
+});
+
+describe("groupSeries mode", () => {
+  it("normalizes each dimension group independently, preserves negative axis, and hides CR axis", () => {
+    const model = buildDashboardChartModel({
+      points: [],
+      bucket: "day",
+      theme: "light",
+      groupMetricKey: "profit",
+      groupSeries: [
+        { id: "us", name: "United States", points: [point, { ...point, bucket: "2026-11-02", profit: 8 }] },
+        {
+          id: "de",
+          name: "Germany",
+          points: [
+            { ...point, profit: 2 },
+            { ...point, bucket: "2026-11-02", profit: 4 },
+          ],
+        },
+      ],
+    });
+    expect(model.groupMode).toBe(true);
+    expect(model.showRightAxis).toBe(false);
+    expect(model.hasNegative).toBe(true);
+    expect(model.plotSeries.map((s) => [s.key, s.label])).toEqual([
+      ["us", "United States"],
+      ["de", "Germany"],
+    ]);
+    expect(model.rows[0].values.us).toBeCloseTo(-0.5);
+    expect(model.rows[1].values.us).toBe(1);
+    expect(model.rows[0].values.de).toBeCloseTo(0.5);
+    expect(formatChartSeriesValue("us", model.rows[0].tooltipValues, model.groupMode, model.groupMetricKey)).toBe(
+      "$-4.00",
+    );
+  });
 });
