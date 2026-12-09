@@ -108,6 +108,7 @@ function PanelTable({
           </span>
         );
       },
+      sortValue: (row) => row.name,
     },
     ...DASHBOARD_PANEL_COLUMN_OPTIONS.filter((column) => selectedColumns.includes(column.key)).map((column) => ({
       key: column.key,
@@ -116,6 +117,11 @@ function PanelTable({
       render: (row: ReportRow) => {
         const value = dashboardPanelMetricValue(dim, column.key, row);
         return typeof value === "number" ? fmtInt(value) : <span title={CONVERSION_METRICS_NOTICE}>{value}</span>;
+      },
+      // #1148 排序：面板指标按数值排序（不可用值归 null 沉底）。
+      sortValue: (row: ReportRow) => {
+        const value = dashboardPanelMetricValue(dim, column.key, row);
+        return typeof value === "number" ? value : null;
       },
     })),
   ];
