@@ -1,46 +1,228 @@
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
-import { fillChartBuckets } from "../lib/chart-series";
-import { bucketLabel, fmtMetricMoney, fmtPct } from "../lib/report";
-import { CHART_CHROME, CHART_SERIES, useChartTheme } from "../lib/chart-palette";
-import { finiteChartValue, formatChartTooltipValue } from "../lib/chart-tooltip";
+import { CHART_CHROME, useChartTheme } from "../lib/chart-palette";
 import { useDisplayCurrency } from "../lib/display-currency";
-import { isReportMetricAvailable } from "../../../shared/report-capabilities";
 import { useDisplayTimezone } from "../lib/display-timezone";
+import {
+  buildDashboardChartModel,
+  buildMonotonePath,
+  formatChartSeriesValue,
+  type ChartDataRow,
+  type ChartSeriesDescriptor,
+  type DashboardChartModel,
+  type GroupSeriesInput,
+  type SeriesKey,
+} from "../lib/chart-model";
 
-const SERIES = [
-  { key: "clicks", label: "Clicks" },
-  { key: "uniques", label: "UC (campaign)" },
-  { key: "conversions", label: "Conv." },
-  { key: "cost", label: "Cost" },
-  { key: "revenue", label: "Revenue (confirmed)" },
-  { key: "profit", label: "Profit/Loss (confirmed)" },
-  { key: "roi", label: "ROI (confirmed)" },
-] as const;
-
-type SeriesKey = (typeof SERIES)[number]["key"];
-
-/** #498 分组模式：单个指标（tooltip 口径由 baseMetric 决定）跨维度值对比。 */
-function formatGroupMetricValue(metric: SeriesKey, value: unknown): string {
-  const v = finiteChartValue(value);
-  if (v === null) return "—";
-  if (metric === "cost") return fmtMetricMoney(v, "cost");
-  if (metric === "revenue") return fmtMetricMoney(v, "revenue");
-  if (metric === "profit") return fmtMetricMoney(v, "profit");
-  if (metric === "roi") return fmtPct(v);
-  return v.toLocaleString(undefined, { maximumFractionDigits: 20 });
+interface PlotBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
 }
 
-/**
- * 7 序列双轴图。参考左轴 0–1「Volume or %」，但 7 个指标量纲不同：
- * 每条序列按窗口内最大绝对值归一（保留负值）（全 0 保持 0），右轴画每个桶的 CR（-1..1，与参考轴一致）。
- * 归一化只是为了同图可读，提示框通过独立元数据展示原始业务值。
- * #51 对比序列：comparePoints 同 key 叠加为虚线（"prev" 前缀），图例标注 Comparison；
- * 对比窗口按自身最大值独立归一（两窗口量级差异不吞曲线），虚线次色取调色板下一位。
- * #498 分组模式：groupSeries（≥1 条维度值序列）+ groupMetricKey 时，按单个指标对每个维度值画一条线
- * （每条按自身最大绝对值归一，取色循环主色板），图例/提示框显示维度值名称与其原始业务值。
- */
+function getPlotBounds(svgWidth: number, plotHeight: number, showRightAxis: boolean): PlotBounds {
+  const left = 50;
+  const right = Math.max(left + 40, svgWidth - (showRightAxis ? 46 : 12));
+  const top = 10;
+  const bottom = Math.max(top + 40, plotHeight - 24);
+  return { left, right, top, bottom, width: right - left, height: bottom - top };
+}
+
+function mapX(index: number, count: number, bounds: PlotBounds): number {
+  if (count <= 1) return bounds.left + bounds.width / 2;
+  return bounds.left + (index / (count - 1)) * bounds.width;
+}
+
+function mapY(value: number, domain: readonly [number, number], bounds: PlotBounds): number {
+  const span = domain[1] - domain[0] || 1;
+  const ratio = (value - domain[0]) / span;
+  return bounds.bottom - ratio * bounds.height;
+}
+
+function pickXAxisIndices(count: number, plotWidth: number): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [0];
+  const maxLabels = Math.max(2, Math.floor(plotWidth / 76));
+  if (count <= maxLabels) return Array.from({ length: count }, (_, i) => i);
+  const step = Math.ceil((count - 1) / (maxLabels - 1));
+  const indices: number[] = [];
+  for (let i = 0; i < count - 1; i += step) {
+    if (count - 1 - i >= step * 0.45) indices.push(i);
+  }
+  indices.push(count - 1);
+  return indices;
+}
+
+function ChartGridAndAxes({
+  model,
+  bounds,
+  chrome,
+}: {
+  model: DashboardChartModel;
+  bounds: PlotBounds;
+  chrome: { grid: string; tick: string; axisLine: string };
+}) {
+  const xIndices = pickXAxisIndices(model.rows.length, bounds.width);
+  return (
+    <g>
+      {[...model.leftTicks].reverse().map((tick) => {
+        const y = mapY(tick, model.leftDomain, bounds);
+        return (
+          <g key={`left-${tick}`}>
+            <line
+              className="tc-chart-grid-line"
+              x1={bounds.left}
+              x2={bounds.right}
+              y1={y}
+              y2={y}
+              stroke={chrome.grid}
+              strokeWidth={1}
+            />
+            <text x={bounds.left - 6} y={y + 3.5} textAnchor="end" fontSize={10} fill={chrome.tick}>
+              {tick}
+            </text>
+          </g>
+        );
+      })}
+      <line x1={bounds.left} x2={bounds.left} y1={bounds.top} y2={bounds.bottom} stroke={chrome.axisLine} />
+      <text
+        className="tc-chart-axis-label"
+        x={14}
+        y={bounds.top + bounds.height / 2}
+        textAnchor="middle"
+        fontSize={11}
+        fill={chrome.tick}
+        transform={`rotate(-90 14 ${bounds.top + bounds.height / 2})`}
+      >
+        Volume or %
+      </text>
+      {model.showRightAxis && (
+        <g>
+          <line x1={bounds.right} x2={bounds.right} y1={bounds.top} y2={bounds.bottom} stroke={chrome.axisLine} />
+          {model.rightTicks.map((tick) => {
+            const y = mapY(tick, model.rightDomain, bounds);
+            return (
+              <text
+                key={`right-${tick}`}
+                x={bounds.right + 6}
+                y={y + 3.5}
+                textAnchor="start"
+                fontSize={10}
+                fill={chrome.tick}
+              >
+                {tick}
+              </text>
+            );
+          })}
+          <text
+            className="tc-chart-axis-label"
+            x={bounds.right + 34}
+            y={bounds.top + bounds.height / 2}
+            textAnchor="middle"
+            fontSize={11}
+            fill={chrome.tick}
+            transform={`rotate(-90 ${bounds.right + 34} ${bounds.top + bounds.height / 2})`}
+          >
+            CR
+          </text>
+        </g>
+      )}
+      <line x1={bounds.left} x2={bounds.right} y1={bounds.bottom} y2={bounds.bottom} stroke={chrome.axisLine} />
+      {xIndices.map((idx) => {
+        const x = mapX(idx, model.rows.length, bounds);
+        const anchor =
+          idx === 0 && model.rows.length > 1
+            ? "start"
+            : idx === model.rows.length - 1 && model.rows.length > 1
+              ? "end"
+              : "middle";
+        return (
+          <text key={`x-${idx}`} x={x} y={bounds.bottom + 15} textAnchor={anchor} fontSize={11} fill={chrome.tick}>
+            {model.rows[idx]?.bucket ?? ""}
+          </text>
+        );
+      })}
+    </g>
+  );
+}
+
+function ChartTooltip({
+  row,
+  series,
+  groupMode,
+  groupMetricKey,
+  activeX,
+  svgWidth,
+  containerWidth,
+}: {
+  row: ChartDataRow;
+  series: ChartSeriesDescriptor[];
+  groupMode: boolean;
+  groupMetricKey?: SeriesKey;
+  activeX: number;
+  svgWidth: number;
+  containerWidth: number;
+}) {
+  const alignRight = activeX > svgWidth * 0.55;
+  const posStyle = alignRight ? { right: Math.max(4, svgWidth - activeX + 12) } : { left: Math.max(4, activeX + 12) };
+  return (
+    <div
+      className="tc-chart-tooltip pointer-events-none absolute top-2 z-30 rounded border px-2.5 py-2 text-xs shadow-md"
+      style={{
+        background: "var(--tc-surface)",
+        borderColor: "var(--tc-border)",
+        color: "var(--tc-text)",
+        maxWidth: Math.min(280, Math.max(180, containerWidth - 16)),
+        ...posStyle,
+      }}
+    >
+      <div className="mb-1 font-medium" style={{ color: "var(--tc-text)" }}>
+        {row.bucket}
+      </div>
+      <div className="flex flex-col gap-0.5">
+        {series.map((s) => (
+          <div key={s.key} className="tc-chart-tooltip-item flex items-center justify-between gap-3 leading-5">
+            <span className="truncate" style={{ color: s.color }}>
+              {s.label}
+            </span>
+            <span
+              className="tc-chart-tooltip-item-value shrink-0 font-medium tabular-nums"
+              style={{ color: "var(--tc-text)" }}
+            >
+              {formatChartSeriesValue(s.key, row.tooltipValues, groupMode, groupMetricKey)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ChartLegend({ series }: { series: ChartSeriesDescriptor[] }) {
+  return (
+    <div className="tc-chart-legend flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-[13px]">
+      {series.map((s) => (
+        <span
+          key={s.key}
+          className="tc-chart-legend-item inline-flex items-center gap-1.5 whitespace-nowrap"
+          data-series={s.key}
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block h-2.5 w-2.5 shrink-0 rounded-[1px]"
+            style={{ backgroundColor: s.color, opacity: s.strokeOpacity ?? 1 }}
+          />
+          <span style={{ color: s.color }}>{s.label}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function DashboardChart({
   points,
   bucket,
@@ -66,201 +248,167 @@ export default function DashboardChart({
   compareSinceIso?: string;
   compareUntilIso?: string;
   /** 图例口径覆盖（#498）：Trends 传 all 口径与表头一致；Dashboard 不传保持 confirmed 默认。 */
-  seriesLabels?: Partial<Record<(typeof SERIES)[number]["key"], string>>;
+  seriesLabels?: Partial<Record<SeriesKey, string>>;
   /** #498 维度分组对比：每条 = 一个维度值的时间序列（name 为图例/提示框显示名）。 */
-  groupSeries?: Array<{ id: string; name: string; points: TimeSeriesPoint[] }>;
+  groupSeries?: GroupSeriesInput[];
   /** #498 分组模式下要对比的单个指标（必须是 SERIES 键）。 */
   groupMetricKey?: SeriesKey;
 }) {
   useDisplayCurrency();
   useDisplayTimezone();
   const theme = useChartTheme();
-  const palette = CHART_SERIES[theme];
   const chrome = CHART_CHROME[theme];
-  // 取色依赖 SERIES.indexOf 原始引用（#498：#59 基线语义），克隆会破坏索引 → 此处用 filter 保留原引用，
-  // label 覆盖单独经 seriesLabel() 作用于图例/tooltip/对比序列。
-  const series = SERIES.filter((s) => isReportMetricAvailable(s.key, conversionsAvailable));
-  const seriesLabel = (s: (typeof SERIES)[number]): string => seriesLabels?.[s.key] ?? s.label;
-  const filled = fillChartBuckets(points, bucket, sinceIso, untilIso);
-  const comparison = comparePoints ? fillChartBuckets(comparePoints, bucket, compareSinceIso, compareUntilIso) : [];
-  const max = Object.fromEntries(
-    series.map((s) => [s.key, filled.reduce((max, p) => Math.max(max, Math.abs(finiteChartValue(p[s.key]) ?? 0)), 0)]),
-  ) as Record<(typeof SERIES)[number]["key"], number>;
-  const compareMax = Object.fromEntries(
-    series.map((s) => [
-      s.key,
-      comparison.reduce((max, p) => Math.max(max, Math.abs(finiteChartValue(p[s.key]) ?? 0)), 0),
-    ]),
-  ) as Record<(typeof SERIES)[number]["key"], number>;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [containerWidth, setContainerWidth] = useState(800);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
-  // —— #498 分组模式：单指标 × 维度值序列 ——
-  const groupMode = groupSeries !== undefined && groupMetricKey !== undefined;
-  const groupFilled = groupMode
-    ? groupSeries!.map((g) => ({ ...g, filled: fillChartBuckets(g.points, bucket, sinceIso, untilIso) }))
-    : [];
-  const groupMax = Object.fromEntries(
-    groupFilled.map((g) => [
-      g.id,
-      g.filled.reduce((m, p) => Math.max(m, Math.abs(finiteChartValue(p[groupMetricKey!]) ?? 0)), 0),
-    ]),
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? el.clientWidth);
+      if (next > 0) setContainerWidth((prev) => (prev === next ? prev : next));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const model = useMemo(
+    () =>
+      buildDashboardChartModel({
+        points,
+        bucket,
+        theme,
+        comparePoints,
+        conversionsAvailable,
+        sinceIso,
+        untilIso,
+        compareSinceIso,
+        compareUntilIso,
+        seriesLabels,
+        groupSeries,
+        groupMetricKey,
+      }),
+    [
+      points,
+      bucket,
+      theme,
+      comparePoints,
+      conversionsAvailable,
+      sinceIso,
+      untilIso,
+      compareSinceIso,
+      compareUntilIso,
+      seriesLabels,
+      groupSeries,
+      groupMetricKey,
+    ],
   );
-  const groupNegative = groupFilled.some((g) => g.filled.some((p) => (finiteChartValue(p[groupMetricKey!]) ?? 0) < 0));
-  const groupData =
-    groupFilled.length === 0
-      ? []
-      : Array.from({ length: groupFilled.reduce((n, g) => Math.max(n, g.filled.length), 0) }, (_, index) => {
-          const bucketRow: string = groupFilled[0].filled[index]?.bucket ?? "";
-          const tooltipValues: Record<string, number> = {};
-          const normalized: Record<string, number> = {};
-          for (const g of groupFilled) {
-            const point = g.filled[index];
-            if (!point) continue;
-            const value = finiteChartValue(point[groupMetricKey!]);
-            if (value !== null) tooltipValues[g.id] = value;
-            normalized[g.id] = groupMax[g.id] > 0 ? (value ?? 0) / groupMax[g.id] : 0;
-          }
-          return { bucket: bucketLabel(bucketRow, bucket), tooltipValues, ...normalized };
-        });
 
-  const hasCompare = !!comparePoints;
-  // 归一化后是否出现负值（profit 等）——决定左轴是否需要负半轴。
-  const hasNegative = groupMode
-    ? groupNegative
-    : series.some((s) => filled.some((p) => (finiteChartValue(p[s.key]) ?? 0) < 0));
-  type ChartRow = { bucket: string; tooltipValues: Record<string, number | null | undefined> } & {
-    [key: string]: unknown;
+  const svgWidth = Math.max(240, containerWidth);
+  const plotHeight = Math.max(150, height - 28);
+  const bounds = getPlotBounds(svgWidth, plotHeight, model.showRightAxis);
+
+  const handleMouseMove = (event: MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg || model.rows.length === 0) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const svgX = ((event.clientX - rect.left) / rect.width) * svgWidth;
+    const svgY = ((event.clientY - rect.top) / rect.height) * plotHeight;
+    if (svgX < bounds.left - 6 || svgX > bounds.right + 6 || svgY < bounds.top - 6 || svgY > bounds.bottom + 6) {
+      setActiveIndex(null);
+      return;
+    }
+    if (model.rows.length === 1) {
+      setActiveIndex(0);
+      return;
+    }
+    const ratio = (svgX - bounds.left) / bounds.width;
+    const idx = Math.max(0, Math.min(model.rows.length - 1, Math.round(ratio * (model.rows.length - 1))));
+    setActiveIndex(idx);
   };
-  const data: ChartRow[] = groupMode
-    ? groupData
-    : filled.map((p, index) => {
-        const cp = comparison[index];
-        const values: Readonly<Record<string, number | null>> = Object.fromEntries(
-          series.map((s) => [s.key, finiteChartValue(p[s.key])]),
-        );
-        const previous: Readonly<Record<string, number | null>> = cp
-          ? Object.fromEntries(series.map((s) => [`prev_${s.key}`, finiteChartValue(cp[s.key])]))
-          : {};
-        const clicks = finiteChartValue(p.clicks);
-        const conversions = finiteChartValue(p.conversions);
-        const cr =
-          clicks === null || conversions === null ? null : clicks > 0 ? finiteChartValue(conversions / clicks) : 0;
-        return {
-          bucket: bucketLabel(p.bucket, bucket),
-          tooltipValues: { ...values, ...previous, ...(conversionsAvailable ? { cr } : {}) },
-          ...Object.fromEntries(series.map((s) => [s.key, max[s.key] > 0 ? (values[s.key] ?? 0) / max[s.key] : 0])),
-          ...(cp
-            ? Object.fromEntries(
-                series.map((s) => [
-                  `prev_${s.key}`,
-                  compareMax[s.key] > 0 ? (previous[`prev_${s.key}`] ?? 0) / compareMax[s.key] : 0,
-                ]),
-              )
-            : {}),
-          ...(conversionsAvailable ? { cr: cr ?? 0 } : {}),
-        };
-      });
+
+  const activeRow = activeIndex !== null ? model.rows[activeIndex] : undefined;
+  const activeX = activeIndex !== null ? mapX(activeIndex, model.rows.length, bounds) : 0;
 
   return (
-    <div style={{ height }} className="tc-dashboard-chart w-full" data-testid="dashboard-chart">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke={chrome.grid} vertical={false} />
-          <XAxis
-            dataKey="bucket"
-            tick={{ fontSize: 11, fill: chrome.tick }}
-            tickLine={false}
-            axisLine={{ stroke: chrome.axisLine }}
-            interval="preserveStartEnd"
-          />
-          <YAxis
-            yAxisId="left"
-            /* #463：序列按 value/max 归一化。计数类非负 → 轴从 0 起，不浪费一半画布；
-               profit 等可为负的序列才需要 [-1,1]。按实际数据自适应，不写死。 */
-            domain={hasNegative ? [-1, 1] : [0, 1]}
-            ticks={hasNegative ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]}
-            tick={{ fontSize: 10, fill: chrome.tick }}
-            width={44}
-            label={{ value: "Volume or %", angle: -90, position: "insideLeft", fontSize: 11, fill: chrome.tick }}
-          />
-          {!groupMode && conversionsAvailable && (
-            <YAxis
-              yAxisId="right"
-              orientation="right"
-              domain={[-1, 1]}
-              tick={{ fontSize: 10, fill: chrome.tick }}
-              width={32}
-              label={{ value: "CR", angle: -90, position: "insideRight", fontSize: 11, fill: chrome.tick }}
-            />
-          )}
-          <Tooltip
-            formatter={(_value, _name, item) =>
-              groupMode && groupMetricKey
-                ? formatGroupMetricValue(groupMetricKey, item.payload?.tooltipValues?.[item.dataKey as string])
-                : formatChartTooltipValue(item.dataKey, item.payload?.tooltipValues)
-            }
-            wrapperStyle={{ zIndex: 30 }}
-          />
-          <Legend verticalAlign="bottom" iconType="square" wrapperStyle={{ fontSize: 13 }} itemSorter={null} />
-          {!groupMode &&
-            series.map((s) => (
-              <Line
+    <div
+      ref={containerRef}
+      style={{ minHeight: height }}
+      className="tc-dashboard-chart relative flex w-full flex-col select-none"
+      data-testid="dashboard-chart"
+    >
+      <div className="relative w-full" style={{ height: plotHeight }}>
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${svgWidth} ${plotHeight}`}
+          className="block h-full w-full overflow-hidden"
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setActiveIndex(null)}
+        >
+          <ChartGridAndAxes model={model} bounds={bounds} chrome={chrome} />
+          {model.plotSeries.map((s) => {
+            const coords = model.rows.map((row, idx) => ({
+              x: mapX(idx, model.rows.length, bounds),
+              y: mapY(row.values[s.key] ?? 0, model.leftDomain, bounds),
+            }));
+            const d = buildMonotonePath(coords);
+            return (
+              <path
                 key={s.key}
-                yAxisId="left"
-                type="monotone"
-                dataKey={s.key}
-                name={seriesLabel(s)}
-                stroke={palette[SERIES.indexOf(s)]}
-                dot={false}
-                strokeWidth={2}
-                isAnimationActive={false}
+                className="tc-chart-line"
+                data-series={s.key}
+                data-color={s.color}
+                d={d}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={s.strokeWidth}
+                strokeDasharray={s.strokeDasharray}
+                strokeOpacity={s.strokeOpacity}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
-            ))}
-          {!groupMode &&
-            hasCompare &&
-            series.map((s) => (
-              <Line
-                key={`prev_${s.key}`}
-                yAxisId="left"
-                type="monotone"
-                dataKey={`prev_${s.key}`}
-                name={`Comparison · ${seriesLabel(s)}`}
-                stroke={palette[SERIES.indexOf(s)]}
-                strokeDasharray="4 4"
-                strokeOpacity={0.65}
-                dot={false}
-                strokeWidth={1.5}
-                isAnimationActive={false}
+            );
+          })}
+          {activeRow && (
+            <g>
+              <line
+                x1={activeX}
+                x2={activeX}
+                y1={bounds.top}
+                y2={bounds.bottom}
+                stroke={chrome.axisLine}
+                strokeDasharray="3 3"
               />
-            ))}
-          {groupMode &&
-            groupFilled.map((g, index) => (
-              <Line
-                key={g.id}
-                yAxisId="left"
-                type="monotone"
-                dataKey={g.id}
-                name={g.name}
-                stroke={palette[index % palette.length]}
-                dot={false}
-                strokeWidth={2}
-                isAnimationActive={false}
-              />
-            ))}
-          {!groupMode && conversionsAvailable && (
-            <Line
-              yAxisId="right"
-              type="monotone"
-              dataKey="cr"
-              name="CR"
-              stroke={chrome.tick}
-              strokeOpacity={0}
-              dot={false}
-              legendType="none"
-              isAnimationActive={false}
-            />
+              {model.plotSeries.map((s) => (
+                <circle
+                  key={`dot-${s.key}`}
+                  cx={activeX}
+                  cy={mapY(activeRow.values[s.key] ?? 0, model.leftDomain, bounds)}
+                  r={3}
+                  fill={s.color}
+                  stroke="var(--tc-surface)"
+                  strokeWidth={1.5}
+                />
+              ))}
+            </g>
           )}
-        </LineChart>
-      </ResponsiveContainer>
+        </svg>
+        {activeRow && (
+          <ChartTooltip
+            row={activeRow}
+            series={model.tooltipSeries}
+            groupMode={model.groupMode}
+            groupMetricKey={model.groupMetricKey}
+            activeX={activeX}
+            svgWidth={svgWidth}
+            containerWidth={containerWidth}
+          />
+        )}
+      </div>
+      <ChartLegend series={model.legendSeries} />
     </div>
   );
 }

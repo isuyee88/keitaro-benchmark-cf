@@ -1,8 +1,9 @@
-import React, { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Line, LineChart, Tooltip } from "recharts";
 
 import DashboardChart from "../components/DashboardChart";
+import { buildDashboardChartModel, formatChartSeriesValue } from "./chart-model";
 import { setDisplayCurrency } from "./display-currency";
 import { formatChartTooltipValue, REPORT_COST_PRECISION } from "./chart-tooltip";
 import type { TimeSeriesPoint } from "./report";
@@ -45,31 +46,17 @@ function point(bucket: string, overrides: Partial<TimeSeriesPoint> = {}): TimeSe
   };
 }
 
-function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
-  return Children.toArray(node).flatMap((child) => {
-    if (!isValidElement<Record<string, unknown>>(child)) return [];
-    return [child, ...elements(child.props.children as ReactNode)];
-  });
-}
-
 function chart(props: Parameters<typeof DashboardChart>[0]) {
-  const tree = elements(DashboardChart(props));
-  const plot = tree.find((element) => element.type === LineChart)!;
-  const tooltip = tree.find((element) => element.type === Tooltip)!;
-  const lines = tree.filter((element) => element.type === Line);
-  const data = plot.props.data as Record<string, unknown>[];
+  const model = buildDashboardChartModel({ ...props, theme: "light" });
+  const data = model.rows.map((row) => ({ bucket: row.bucket, tooltipValues: row.tooltipValues, ...row.values }));
   return {
-    data,
-    lines,
-    display(index: number, dataKey: string): unknown {
-      const line = lines.find((element) => element.props.dataKey === dataKey)!;
-      const value = data[index][dataKey];
-      const name = line.props.name;
-      const formatter = tooltip.props.formatter as
-        ((value: unknown, name: unknown, item: unknown, index: number, payload: unknown[]) => unknown) | undefined;
-      const item = { value, name, dataKey, payload: data[index], graphicalItemId: dataKey };
-      const formatted = formatter ? formatter(value, name, item, 0, [item]) : value;
-      return Array.isArray(formatted) ? formatted[0] : formatted;
+    data: data as Array<Record<string, unknown>>,
+    lines: model.plotSeries,
+    display(index: number, dataKey: string): string {
+      return formatChartSeriesValue(dataKey, model.rows[index]?.tooltipValues, model.groupMode, model.groupMetricKey);
+    },
+    renderHtml(): string {
+      return renderToStaticMarkup(React.createElement(DashboardChart, props));
     },
   };
 }
@@ -98,6 +85,7 @@ describe("DashboardChart business-value tooltips", () => {
     expect(result.display(0, "clicks")).toBe("2");
     expect(result.display(0, "prev_clicks")).toBe("20");
     expect(result.display(1, "clicks")).toBe("3");
+    expect(result.renderHtml()).toContain('data-testid="dashboard-chart"');
   });
 
   it("formats source money, negative ROI and actual CR without exposing plot ratios", () => {
@@ -105,7 +93,7 @@ describe("DashboardChart business-value tooltips", () => {
       bucket: "day",
       points: [
         point("2026-11-11", { clicks: 3, conversions: 2, cost: 0.0035, revenue: 12.5, profit: -3.5, roi: -0.25 }),
-        point("2026-11-12", { clicks: 30, cost: 7, revenue: 100, profit: 10, roi: 2 }),
+        point("2026-11-12", { clicks: 3, conversions: 2, cost: 7, revenue: 100, profit: 10, roi: 2 }),
       ],
       comparePoints: [point("2026-11-09", { revenue: 99.5, profit: -1.25, roi: -0.5 })],
     });
@@ -161,7 +149,7 @@ describe("DashboardChart business-value tooltips", () => {
       comparePoints: [point("2026-11-10", { clicks: 30, ...hidden })],
     });
 
-    expect(result.lines.map((line) => line.props.dataKey)).toEqual([
+    expect(result.lines.map((line) => line.key)).toEqual([
       "clicks",
       "uniques",
       "cost",
@@ -218,18 +206,18 @@ describe("DashboardChart business-value tooltips", () => {
 
   it("#498：Trends 可选 seriesLabels 覆盖图例口径（all），Dashboard 默认保持 confirmed", () => {
     const plain = chart({ bucket: "day", points: [point("2026-11-11", { revenue: 1, profit: 1, roi: 1 })] });
-    expect(plain.lines.find((line) => line.props.dataKey === "revenue")?.props.name).toBe("Revenue (confirmed)");
-    expect(plain.lines.find((line) => line.props.dataKey === "profit")?.props.name).toBe("Profit/Loss (confirmed)");
-    expect(plain.lines.find((line) => line.props.dataKey === "roi")?.props.name).toBe("ROI (confirmed)");
+    expect(plain.lines.find((line) => line.key === "revenue")?.label).toBe("Revenue (confirmed)");
+    expect(plain.lines.find((line) => line.key === "profit")?.label).toBe("Profit/Loss (confirmed)");
+    expect(plain.lines.find((line) => line.key === "roi")?.label).toBe("ROI (confirmed)");
 
     const trends = chart({
       bucket: "day",
       points: [point("2026-11-11", { revenue: 1, profit: 1, roi: 1 })],
       seriesLabels: { revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" },
     });
-    expect(trends.lines.find((line) => line.props.dataKey === "revenue")?.props.name).toBe("Revenue");
-    expect(trends.lines.find((line) => line.props.dataKey === "profit")?.props.name).toBe("Profit/Loss (all)");
-    expect(trends.lines.find((line) => line.props.dataKey === "roi")?.props.name).toBe("ROI (all)");
+    expect(trends.lines.find((line) => line.key === "revenue")?.label).toBe("Revenue");
+    expect(trends.lines.find((line) => line.key === "profit")?.label).toBe("Profit/Loss (all)");
+    expect(trends.lines.find((line) => line.key === "roi")?.label).toBe("ROI (all)");
   });
 
   it("#498：取色按原始指标索引（同指标当前/对比同色、不同指标不同色），label 覆盖不破坏取色", () => {
@@ -239,16 +227,14 @@ describe("DashboardChart business-value tooltips", () => {
       comparePoints: [point("2026-11-10", { revenue: 9, profit: 2, roi: 1, clicks: 30 })],
     });
     const lines = result.lines;
-    // 前 7 条为当前业务曲线（CR 轴序列附加在末尾），各自必须取到调色板字面色（E10 曾全部 #3182bd）。
-    const currentColors = lines.slice(0, 7).map((line) => line.props.stroke as string);
+    const currentColors = lines.slice(0, 7).map((line) => line.color);
     for (const color of currentColors) expect(color).toMatch(/^#/);
     expect(new Set(currentColors).size).toBe(7);
-    const metricColor = (key: string) => lines.find((l) => l.props.dataKey === key)!.props.stroke as string;
+    const metricColor = (key: string) => lines.find((l) => l.key === key)!.color;
     expect(metricColor("revenue")).not.toBe(metricColor("profit"));
     expect(metricColor("clicks")).not.toBe(metricColor("revenue"));
-    // 对比序列与当前同指标同色（虚线由 strokeDasharray/strokeOpacity 区分），前缀保留 label 覆盖语义。
-    const prevRevenue = lines.find((l) => l.props.dataKey === "prev_revenue")!;
-    expect(prevRevenue.props.stroke).toBe(metricColor("revenue"));
-    expect(prevRevenue.props.name).toBe("Comparison · Revenue (confirmed)");
+    const prevRevenue = lines.find((l) => l.key === "prev_revenue")!;
+    expect(prevRevenue.color).toBe(metricColor("revenue"));
+    expect(prevRevenue.label).toBe("Comparison · Revenue (confirmed)");
   });
 });

@@ -730,8 +730,8 @@ test("Trends Filters apply, cancel, reset, and persist across time segments", as
     page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
   ).toBeVisible();
   const chart = page.getByTestId("dashboard-chart");
-  await expect(chart.locator(".recharts-legend-item")).toHaveCount(3);
-  await expect(chart.locator(".recharts-label").filter({ hasText: /^CR$/ })).toHaveCount(0);
+  await expect(chart.locator(".tc-chart-legend-item")).toHaveCount(3);
+  await expect(chart.locator(".tc-chart-axis-label").filter({ hasText: /^CR$/ })).toHaveCount(0);
   await expect(chart.getByText("Revenue (confirmed)", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("trends-table").locator("tbody tr").first().locator("td").nth(3)).toHaveText("—");
   await page.getByRole("button", { name: "Hours", exact: true }).click();
@@ -750,8 +750,8 @@ test("Trends Filters apply, cancel, reset, and persist across time segments", as
   await expect(
     page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
   ).toHaveCount(0);
-  await expect(chart.locator(".recharts-legend-item")).toHaveCount(7);
-  await expect(chart.locator(".recharts-label").filter({ hasText: /^CR$/ })).toHaveCount(1);
+  await expect(chart.locator(".tc-chart-legend-item")).toHaveCount(7);
+  await expect(chart.locator(".tc-chart-axis-label").filter({ hasText: /^CR$/ })).toHaveCount(1);
 });
 
 test("Trends preserves response-level unavailable-metrics notice even with no rows", async ({ page }) => {
@@ -776,7 +776,7 @@ test("Trends preserves response-level unavailable-metrics notice even with no ro
   await expect(
     page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
   ).toBeVisible();
-  await expect(page.getByTestId("dashboard-chart").locator(".recharts-legend-item")).toHaveCount(3);
+  await expect(page.getByTestId("dashboard-chart").locator(".tc-chart-legend-item")).toHaveCount(3);
   const filters = page.getByRole("button", { name: /^Filters/ });
   await filters.click();
   const dialog = page.getByRole("dialog", { name: "Filters" });
@@ -789,7 +789,7 @@ test("Trends preserves response-level unavailable-metrics notice even with no ro
   await expect(
     page.getByRole("status").filter({ hasText: "Conversion and financial metrics are unavailable" }),
   ).toBeVisible();
-  await expect(page.getByTestId("dashboard-chart").locator(".recharts-legend-item")).toHaveCount(3);
+  await expect(page.getByTestId("dashboard-chart").locator(".tc-chart-legend-item")).toHaveCount(3);
 });
 
 test("unsupported conversion dimensions show unavailable cells, totals and CSV without hiding click metrics", async ({
