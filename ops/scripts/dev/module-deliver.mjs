@@ -565,6 +565,23 @@ function autopilot() {
     console.log(`[autopilot] receipt -> ${receiptPath}`);
   };
 
+  // 0) 先落盘未提交改动（2026-12-10 修）：autopilot 允许从**脏工作树**启动，
+  //    而 baseline --rebase 要求干净树。此前顺序是「baseline → commit」，
+  //    于是任何未提交改动都会被误报成「落后 origin/main 或 rebase 冲突」。
+  const dirty0 = run("git", ["status", "--porcelain"], dir, { allowFail: true }).out.trim();
+  if (dirty0) {
+    run("git", ["add", "-A"], dir, { allowFail: true });
+    const pre = run("git", ["commit", "-m", title], dir, { allowFail: true, quiet: true });
+    receipt.steps.preCommit = pre.code === 0 ? "ok" : "fail";
+    const still = run("git", ["status", "--porcelain"], dir, { allowFail: true }).out.trim();
+    if (still) {
+      fail("preCommit", "工作树仍有未提交改动（pre-commit 钩子失败？）：\n" + still.slice(0, 600), 1);
+    }
+    console.log("[autopilot] 已把未提交改动落盘为一个提交");
+  } else {
+    receipt.steps.preCommit = "clean";
+  }
+
   // 1) 基线：worktree 落后 origin 会产生「假删除」diff；干净树自动 rebase。
   const b = self(["baseline", "--dir", dir, "--rebase"]);
   receipt.steps.baseline = b.code === 0 ? "ok" : "fail";
