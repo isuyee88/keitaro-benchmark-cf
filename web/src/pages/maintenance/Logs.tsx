@@ -12,6 +12,7 @@ import { fmtDateTime } from "../../lib/report";
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
 import type { DataTableColumn } from "mantine-datatable";
 import Modal from "../../components/Modal";
+import CursorPager from "../../components/CursorPager";
 import TcDataTable from "../../components/TcDataTable";
 import S2SLogs from "./S2SLogs";
 import { useHelp } from "../../components/HelpPanel";
@@ -564,24 +565,16 @@ export default function Logs() {
           </div>
           {active && (
             <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
-              <button
-                type="button"
-                className="tc-btn"
-                aria-label="Previous log page"
-                disabled={window.page === 0 || active.isFetching}
-                onClick={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="tc-btn"
-                aria-label="Next log page"
-                disabled={!nextCursor || active.isFetching || !!error}
-                onClick={next}
-              >
-                Next
-              </button>
+              <CursorPager
+                onPrevious={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
+                previousDisabled={window.page === 0 || active.isFetching}
+                onNext={next}
+                nextDisabled={!nextCursor || active.isFetching || !!error}
+                textPrevious="Previous"
+                textNext="Next"
+                ariaPrevious="Previous log page"
+                ariaNext="Next log page"
+              />
               <span data-testid="logs-page-range" className="text-sm text-[var(--tc-muted)]">
                 {!loading && !error && rows.length > 0
                   ? `${window.page * pageSize + 1}–${window.page * pageSize + rows.length}`
