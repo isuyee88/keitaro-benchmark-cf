@@ -1,9 +1,9 @@
 // 日志页工具栏快捷过滤区（DateRange Presets/日历直出 + 桌面端 Mantine 9 Select 3 维快捷筛选），与 FilterDialog 共享 filters / dateRange 状态。
+// #1148：Campaign/Offer 改为远程搜索（服务端 q=），替换 listAllEntities 全量目录拉取。
 import { useState } from "react";
 import { Select } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
 import type { FilterRule } from "../../../shared/table-filters";
-import { listAllEntities } from "../lib/entities";
+import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
 import { RANGES } from "../lib/report";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import { Icon } from "./icons";
@@ -27,10 +27,6 @@ function dateButtonLabel(value: DateRangeValue): string {
   return RANGES.find((r) => r.key === value.key)?.label ?? "Last 24 hours";
 }
 
-function toOpts(rows?: Array<Record<string, unknown>>) {
-  return (rows ?? []).map((row) => ({ value: String(row.id), label: String(row.name ?? row.id) }));
-}
-
 function DesktopQuickSelects({
   scope,
   filters,
@@ -42,19 +38,8 @@ function DesktopQuickSelects({
   dateRange: DateRangeValue;
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
 }) {
-  const [loadEntities, setLoadEntities] = useState(false);
-  const campaignsQ = useQuery({
-    queryKey: ["quick-filter-entities", "campaigns"],
-    queryFn: () => listAllEntities("campaigns"),
-    enabled: loadEntities,
-    staleTime: 60_000,
-  });
-  const offersQ = useQuery({
-    queryKey: ["quick-filter-entities", "offers"],
-    queryFn: () => listAllEntities("offers"),
-    enabled: loadEntities,
-    staleTime: 60_000,
-  });
+  const campaigns = useRemoteEntityOptions("campaigns", currentEqualsValue(filters, "campaignId"));
+  const offers = useRemoteEntityOptions("offers", currentEqualsValue(filters, "offerId"));
 
   const thirdField = scope === "clicks" ? "country" : "status";
   const thirdData =
@@ -66,11 +51,7 @@ function DesktopQuickSelects({
         ];
 
   return (
-    <div
-      className="hidden items-center gap-2 md:flex"
-      onFocus={() => setLoadEntities(true)}
-      onPointerDown={() => setLoadEntities(true)}
-    >
+    <div className="hidden items-center gap-2 md:flex">
       <Select
         size="xs"
         w={160}
@@ -80,7 +61,11 @@ function DesktopQuickSelects({
         data-testid="quick-filter-campaign"
         placeholder="All Campaigns"
         comboboxProps={{ zIndex: 350 }}
-        data={toOpts(campaignsQ.data)}
+        data={campaigns.options}
+        searchValue={campaigns.search}
+        onSearchChange={campaigns.setSearch}
+        filter={(input) => input.options}
+        loading={campaigns.isFetching}
         value={currentEqualsValue(filters, "campaignId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "campaignId", val), dateRange)}
       />
@@ -93,7 +78,11 @@ function DesktopQuickSelects({
         data-testid="quick-filter-offer"
         placeholder="All Offers"
         comboboxProps={{ zIndex: 350 }}
-        data={toOpts(offersQ.data)}
+        data={offers.options}
+        searchValue={offers.search}
+        onSearchChange={offers.setSearch}
+        filter={(input) => input.options}
+        loading={offers.isFetching}
         value={currentEqualsValue(filters, "offerId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "offerId", val), dateRange)}
       />
