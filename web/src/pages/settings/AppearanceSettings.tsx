@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   ACCENT_CHANGE_EVENT,
+  ACCENT_VALUES,
   loadAccent,
   loadThemeMode,
   setAccent,
@@ -17,11 +18,9 @@ import {
 import { RadioLine, SettingsShell, SettingsRow } from "./SettingsShell";
 
 const PRESETS: readonly ThemeMode[] = ["auto", "light", "soft", "dark", "dark-hc"];
-const ACCENTS: ReadonlyArray<{ value: AccentKey; swatch: string }> = [
-  { value: "blue", swatch: "#1d94c4" },
-  { value: "green", swatch: "#2f9e63" },
-  { value: "violet", swatch: "#8b5cf6" },
-];
+// #1148：色板圆点取 theme.ts ACCENT_VALUES 单一真源（浅色档取值与原硬编码逐字相等），
+// 本页不再保存第二份 accent 色值。
+const ACCENTS: readonly AccentKey[] = ["blue", "green", "violet"];
 
 export default function AppearanceSettings() {
   const { t } = useTranslation();
@@ -72,11 +71,11 @@ export default function AppearanceSettings() {
       </SettingsRow>
       <SettingsRow responsive label={t("_46")} hint={t("_45")}>
         <div role="radiogroup" aria-label={t("_46")} data-testid="appearance-accent-group">
-          {ACCENTS.map((a) => (
-            <div key={a.value} className="mb-3">
+          {ACCENTS.map((accentKey) => (
+            <div key={accentKey} className="mb-3">
               <RadioLine
                 name="tc-accent-key"
-                value={a.value}
+                value={accentKey}
                 current={accent}
                 onChange={(v) => {
                   const k = v as AccentKey;
@@ -88,12 +87,12 @@ export default function AppearanceSettings() {
                   <span
                     aria-hidden="true"
                     className="inline-block h-3 w-3 rounded-full"
-                    style={{ backgroundColor: a.swatch }}
+                    style={{ backgroundColor: ACCENT_VALUES[accentKey].light.accent }}
                   />
-                  {t(`appearance.accent.${a.value}`)}
+                  {t(`appearance.accent.${accentKey}`)}
                 </span>
               </RadioLine>
-              <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${a.value}`)}</p>
+              <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${accentKey}`)}</p>
             </div>
           ))}
         </div>
