@@ -95,6 +95,7 @@ export default function Users() {
           emptyText="No data"
           resizableColumns
           storeColumnsKey="users.columns.v1"
+          columnToggleKey="users.columns-visible.v1"
           columns={
             [
               {

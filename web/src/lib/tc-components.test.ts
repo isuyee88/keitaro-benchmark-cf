@@ -182,4 +182,10 @@ describe("TcDataTable (#676 primitive)", () => {
     expect(html).toContain("Alpha");
     expect(html).toContain("Name");
   });
+
+  it("renders the column-visibility toggle when columnToggleKey is set (自定义列入口)", () => {
+    const rows = [{ id: "1", name: "Alpha" }] as never;
+    const html = renderTable(rows, { columnToggleKey: "users.columns-visible.v1" });
+    expect(html).toContain('data-testid="tc-demo-columns-toggle"');
+  });
 });

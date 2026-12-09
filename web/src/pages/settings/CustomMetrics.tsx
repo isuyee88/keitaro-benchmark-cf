@@ -78,6 +78,7 @@ export default function CustomMetrics({
           emptyText="No data"
           resizableColumns
           storeColumnsKey="custom-metrics.columns.v1"
+          columnToggleKey="custom-metrics.columns-visible.v1"
           columns={
             [
               { accessor: "id", title: "ID", width: 80 },

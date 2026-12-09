@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from "react";
-import { Skeleton } from "@mantine/core";
-import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
+import { Button, Checkbox, Group, Menu, Skeleton, Stack } from "@mantine/core";
+import {
+  DataTable,
+  useDataTableColumns,
+  type DataTableColumn,
+  type DataTableColumnToggle,
+  type DataTableSortStatus,
+} from "mantine-datatable";
+import { L } from "../lib/ui-label";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 
@@ -41,6 +48,12 @@ interface TcDataTableProps<T> {
   resizableColumns?: boolean;
   /** storeColumnsKey：持久化键（每个表的稳定唯一值）；开启 resizableColumns 时必填。 */
   storeColumnsKey?: string;
+  /**
+   * #1148「自定义列」统一能力：开启「列显隐切换」菜单，用 mantine-datatable
+   * `useDataTableColumns` 把每列可见性持久化到 `columnToggleKey` localStorage。
+   * 与旗舰 MantineEntityList 的自定义列体验对齐，各调用页按需开启。
+   */
+  columnToggleKey?: string;
 }
 
 /** Drill a (possibly dot-notation, e.g. "profile.name") accessor into a record. */
@@ -134,6 +147,52 @@ function decorateColumns<T>(
   });
 }
 
+/** #1148「自定义列」菜单：勾选切换列可见性（经 useDataTableColumns 持久化），独立组件保持 TcDataTable ≤80 行。 */
+function ColumnToggleMenu({
+  columnsToggle,
+  setColumnsToggle,
+  columnTitles,
+  testId,
+}: {
+  columnsToggle: DataTableColumnToggle[];
+  setColumnsToggle: (toggle: DataTableColumnToggle[]) => void;
+  columnTitles: Map<string, string>;
+  testId?: string;
+}) {
+  return (
+    <Group justify="flex-end" mb={6}>
+      <Menu shadow="md" width={260} position="bottom-end" withinPortal={false}>
+        <Menu.Target>
+          <Button size="xs" variant="default" data-testid={`${testId ?? "datatable"}-columns-toggle`}>
+            {L("Columns")}
+          </Button>
+        </Menu.Target>
+        <Menu.Dropdown p="xs">
+          <Stack gap={6}>
+            {columnsToggle
+              .filter((toggle) => toggle.toggleable)
+              .map((toggle) => (
+                <Checkbox
+                  key={toggle.accessor}
+                  label={columnTitles.get(toggle.accessor) ?? toggle.accessor}
+                  checked={toggle.toggled}
+                  data-testid={`column-toggle-${toggle.accessor}`}
+                  onChange={(event) =>
+                    setColumnsToggle(
+                      columnsToggle.map((item) =>
+                        item.accessor === toggle.accessor ? { ...item, toggled: event.currentTarget.checked } : item,
+                      ),
+                    )
+                  }
+                />
+              ))}
+          </Stack>
+        </Menu.Dropdown>
+      </Menu>
+    </Group>
+  );
+}
+
 const SORT_ICONS = {
   sorted: (
     <svg
@@ -186,10 +245,26 @@ export default function TcDataTable<T>({
   getRowAttributes,
   resizableColumns = false,
   storeColumnsKey,
+  columnToggleKey,
 }: TcDataTableProps<T>) {
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<T> | null>(() =>
     initialSort ? { columnAccessor: initialSort.key, direction: initialSort.dir } : null,
   );
+
+  // #1148「自定义列」：勾选即切换列可见性，经 useDataTableColumns 按 columnToggleKey 持久化。
+  // key 未提供时行为与直接使用 columns 一致（hook 无条件调用，遵守钩子规则）。
+  const { effectiveColumns, columnsToggle, setColumnsToggle } = useDataTableColumns<T>({
+    key: columnToggleKey,
+    columns,
+  });
+  const columnTitles = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const column of columns) {
+      const accessor = String(column.accessor);
+      map.set(accessor, typeof column.title === "string" ? column.title : accessor);
+    }
+    return map;
+  }, [columns]);
 
   const sortedRows = useMemo(() => sortRows<T>(rows, sortStatus), [rows, sortStatus]);
   const skeletonActive = Boolean(fetching && sortedRows.length === 0);
@@ -198,8 +273,8 @@ export default function TcDataTable<T>({
     : sortedRows;
 
   const sortableColumns = useMemo(
-    () => decorateColumns(columns, skeletonActive, resizableColumns),
-    [columns, skeletonActive, resizableColumns],
+    () => decorateColumns(effectiveColumns, skeletonActive, resizableColumns),
+    [effectiveColumns, skeletonActive, resizableColumns],
   );
 
   const handleSort = (next: DataTableSortStatus<T>) =>
@@ -210,6 +285,14 @@ export default function TcDataTable<T>({
 
   return (
     <div data-testid={testId} className="tc-datatable" aria-busy={skeletonActive || undefined}>
+      {columnToggleKey && !skeletonActive && (
+        <ColumnToggleMenu
+          columnsToggle={columnsToggle}
+          setColumnsToggle={setColumnsToggle}
+          columnTitles={columnTitles}
+          testId={testId}
+        />
+      )}
       <DataTable<T>
         className="tc-datatable"
         idAccessor={skeletonActive ? ("__skeletonId" as unknown as (r: T) => string) : getKey}
