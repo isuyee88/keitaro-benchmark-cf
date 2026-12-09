@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { MultiSelect, SegmentedControl } from "@mantine/core";
+import { Button, MultiSelect, NativeSelect, SegmentedControl, TextInput } from "@mantine/core";
 import {
   FLOW_FILTER_CATALOG,
   flowFilterDefinition,
@@ -90,14 +90,16 @@ export default function FlowFiltersEditor({
       ) : profiles.isError ? (
         <div role="alert" className="text-sm text-[var(--tc-neg)]">
           Geo profiles could not be loaded. Manual filters remain available.
-          <button
+          <Button
+            size="xs"
+            variant="default"
             type="button"
-            className="tc-btn ml-2"
+            className="ml-2"
             disabled={profiles.isFetching}
             onClick={() => void profiles.refetch()}
           >
             Reload Geo profiles
-          </button>
+          </Button>
         </div>
       ) : geoProfiles.length === 0 ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
@@ -168,15 +170,15 @@ export default function FlowFiltersEditor({
               >
                 <legend className="px-1 text-xs">Condition {number}</legend>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <NativeSelect
                     aria-label={`Filter type ${number}`}
-                    className="tc-select min-w-40 flex-1"
+                    className="min-w-40 flex-1"
                     value={row.type}
                     disabled={unavailable}
                     onChange={(event) =>
                       commit(
                         draft.rows.map((current, position) =>
-                          position === index ? newRow(event.target.value) : current,
+                          position === index ? newRow(event.currentTarget.value) : current,
                         ),
                       )
                     }
@@ -197,36 +199,36 @@ export default function FlowFiltersEditor({
                         ))}
                       </optgroup>
                     ))}
-                  </select>
-                  <select
+                  </NativeSelect>
+                  <NativeSelect
                     aria-label={`Filter mode ${number}`}
-                    className="tc-select"
                     value={row.mode === "IS_NOT" ? "reject" : "accept"}
                     disabled={unavailable}
-                    onChange={(event) => update(index, { mode: event.target.value === "reject" ? "IS_NOT" : "IS" })}
+                    onChange={(event) =>
+                      update(index, { mode: event.currentTarget.value === "reject" ? "IS_NOT" : "IS" })
+                    }
                   >
                     <option value="accept">IS</option>
                     <option value="reject">IS NOT</option>
-                  </select>
-                  <button
+                  </NativeSelect>
+                  <Button
+                    size="xs"
+                    variant="default"
                     type="button"
                     aria-label={`Remove filter ${number}`}
-                    className="tc-btn"
                     onClick={() => commit(draft.rows.filter((_, position) => position !== index))}
                   >
                     Remove
-                  </button>
+                  </Button>
                 </div>
                 {row.type === "parameter" && (
-                  <label className="block space-y-1 text-xs">
-                    <span>Query parameter or canonical field name</span>
-                    <input
-                      aria-label={`Filter parameter ${number}`}
-                      className="tc-input w-full"
-                      value={row.parameter ?? ""}
-                      onChange={(event) => update(index, { parameter: event.target.value })}
-                    />
-                  </label>
+                  <TextInput
+                    label="Query parameter or canonical field name"
+                    size="xs"
+                    aria-label={`Filter parameter ${number}`}
+                    value={row.parameter ?? ""}
+                    onChange={(event) => update(index, { parameter: event.currentTarget.value })}
+                  />
                 )}
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="min-w-40 flex-1 space-y-1 text-xs">
@@ -281,14 +283,14 @@ export default function FlowFiltersEditor({
                         </div>
                       );
                     })()}
-                    <input
+                    <TextInput
                       id={`filter-values-${number}`}
                       aria-label={`Filter values ${number}`}
                       type={row.type === "limit_clicks" ? "number" : "text"}
                       min={row.type === "limit_clicks" ? 1 : undefined}
                       step={row.type === "limit_clicks" ? 1 : undefined}
                       disabled={unavailable}
-                      className="tc-input w-full"
+                      size="xs"
                       value={row.text}
                       placeholder={
                         row.type === "country"
@@ -299,48 +301,45 @@ export default function FlowFiltersEditor({
                       }
                       onChange={(event) =>
                         update(index, {
-                          text: event.target.value,
-                          values: normalizeFilterValues(event.target.value),
+                          text: event.currentTarget.value,
+                          values: normalizeFilterValues(event.currentTarget.value),
                         })
                       }
                     />
                   </div>
                   <label className="space-y-1 text-xs">
                     <span>Relation within values</span>
-                    <select
+                    <NativeSelect
                       aria-label={`Filter value relation ${number}`}
-                      className="tc-select"
                       disabled={unavailable}
                       value={row.valueMode}
-                      onChange={(event) => update(index, { valueMode: event.target.value as FilterRelation })}
+                      onChange={(event) => update(index, { valueMode: event.currentTarget.value as FilterRelation })}
                     >
                       <option value="OR">OR</option>
                       <option value="AND">AND</option>
-                    </select>
+                    </NativeSelect>
                   </label>
                   {textMatching && (
                     <label className="space-y-1 text-xs">
                       <span>Match</span>
-                      <select
+                      <NativeSelect
                         aria-label={`Filter match ${number}`}
-                        className="tc-select"
                         value={row.match}
-                        onChange={(event) => update(index, { match: event.target.value as FilterMatch })}
+                        onChange={(event) => update(index, { match: event.currentTarget.value as FilterMatch })}
                       >
                         <option value="exact">Exact</option>
                         <option value="contains">Contains</option>
                         <option value="mask">Safe mask (*, ?)</option>
-                      </select>
+                      </NativeSelect>
                     </label>
                   )}
                   {numericMatching && (
                     <label className="space-y-1 text-xs">
                       <span>Comparison</span>
-                      <select
+                      <NativeSelect
                         aria-label={`Filter comparison ${number}`}
-                        className="tc-select"
                         value={row.match}
-                        onChange={(event) => update(index, { match: event.target.value as FilterMatch })}
+                        onChange={(event) => update(index, { match: event.currentTarget.value as FilterMatch })}
                       >
                         <option value="exact">=</option>
                         <option value="neq">≠</option>
@@ -348,7 +347,7 @@ export default function FlowFiltersEditor({
                         <option value="gte">≥</option>
                         <option value="lt">&lt;</option>
                         <option value="lte">≤</option>
-                      </select>
+                      </NativeSelect>
                     </label>
                   )}
                 </div>
@@ -362,12 +361,12 @@ export default function FlowFiltersEditor({
                   </p>
                 )}
                 {row.type === "country" && geoProfiles.length > 0 && (
-                  <select
+                  <NativeSelect
                     aria-label={`Insert from a list ${number}`}
-                    className="tc-select w-full"
+                    size="xs"
                     value=""
                     onChange={(event) => {
-                      const profile = geoProfiles.find((item) => item.id === event.target.value);
+                      const profile = geoProfiles.find((item) => item.id === event.currentTarget.value);
                       if (!profile) return;
                       const insertion = countryProfileInsertion(row.values, profile.countries);
                       setInsertionError(insertion.ok ? "" : insertion.error);
@@ -380,19 +379,17 @@ export default function FlowFiltersEditor({
                         {profile.name}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 )}
                 {["date", "day_of_week", "time_of_day"].includes(row.type) && (
-                  <label className="block space-y-1 text-xs">
-                    <span>Timezone (IANA)</span>
-                    <input
-                      aria-label={`Filter timezone ${number}`}
-                      className="tc-input w-full"
-                      value={row.timezone ?? "UTC"}
-                      placeholder="UTC or Asia/Shanghai"
-                      onChange={(event) => update(index, { timezone: event.target.value })}
-                    />
-                  </label>
+                  <TextInput
+                    label="Timezone (IANA)"
+                    size="xs"
+                    aria-label={`Filter timezone ${number}`}
+                    value={row.timezone ?? "UTC"}
+                    placeholder="UTC or Asia/Shanghai"
+                    onChange={(event) => update(index, { timezone: event.currentTarget.value })}
+                  />
                 )}
                 {row.type === "date" && (
                   <p className="text-xs text-[var(--tc-muted)]">YYYY-MM-DD or inclusive YYYY-MM-DD..YYYY-MM-DD.</p>
@@ -417,16 +414,16 @@ export default function FlowFiltersEditor({
                   <>
                     <label className="block space-y-1 text-xs">
                       <span>Click-count window</span>
-                      <select
+                      <NativeSelect
                         aria-label={`Filter click window ${number}`}
-                        className="tc-select w-full"
+                        size="xs"
                         value={row.window ?? "rolling_24h"}
-                        onChange={(event) => update(index, { window: event.target.value as LimitClicksWindow })}
+                        onChange={(event) => update(index, { window: event.currentTarget.value as LimitClicksWindow })}
                       >
                         <option value="per_hour">Previous 60 minutes</option>
                         <option value="rolling_24h">Rolling 24 hours</option>
                         <option value="all_time">Lifetime total</option>
-                      </select>
+                      </NativeSelect>
                     </label>
                     <p data-testid={`flow-click-limit-help-${number}`} className="text-xs text-[var(--tc-muted)]">
                       {row.window === "per_hour"
@@ -450,16 +447,17 @@ export default function FlowFiltersEditor({
               </fieldset>
             );
           })}
-          <button
+          <Button
+            size="xs"
+            variant="default"
             type="button"
-            className="tc-btn"
             aria-label="Add filter"
             data-testid="flow-filters-add"
             disabled={draft.rows.length >= 50}
             onClick={() => commit([...draft.rows, newRow()])}
           >
             Add filter
-          </button>
+          </Button>
           <p className="text-xs text-[var(--tc-muted)]">
             Up to 50 rows; duplicate filter types are allowed. Supported rows with no values are ignored.
           </p>
