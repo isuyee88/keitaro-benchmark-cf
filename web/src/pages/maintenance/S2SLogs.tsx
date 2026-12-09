@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
+import { Button, NativeSelect, TextInput } from "@mantine/core";
 import {
   ATTEMPT_STATES,
   ENTITY_TYPES,
@@ -9,6 +10,7 @@ import {
   type S2SLogRow,
   type S2SView,
 } from "../../../../shared/postback-log";
+import CursorPager from "../../components/CursorPager";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 
@@ -54,17 +56,24 @@ export default function S2SLogs() {
   return (
     <section aria-label="S2S delivery logs">
       <div className="mb-3 flex gap-2">
-        <button type="button" className="tc-btn" aria-pressed={view === "queue"} onClick={() => switchView("queue")}>
-          Delivery tasks
-        </button>
-        <button
+        <Button
+          size="xs"
+          variant={view === "queue" ? "filled" : "default"}
           type="button"
-          className="tc-btn"
+          aria-pressed={view === "queue"}
+          onClick={() => switchView("queue")}
+        >
+          Delivery tasks
+        </Button>
+        <Button
+          size="xs"
+          variant={view === "attempts" ? "filled" : "default"}
+          type="button"
           aria-pressed={view === "attempts"}
           onClick={() => switchView("attempts")}
         >
           Attempt history
-        </button>
+        </Button>
       </div>
       <p className="mb-3 text-sm text-[var(--tc-muted)]">
         {view === "queue"
@@ -107,50 +116,33 @@ export default function S2SLogs() {
             onChange={(event) => setDraft({ ...draft, until: event.target.value })}
           />
         </label>
-        <label className="text-sm">
-          Entity type
-          <select
-            className="tc-input block"
-            value={draft.entity_type}
-            onChange={(event) => setDraft({ ...draft, entity_type: event.target.value })}
-          >
-            <option value="">All types</option>
-            {ENTITY_TYPES.map((value) => (
-              <option key={value} value={value}>
-                {value.replace("_id", "")}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm">
-          Entity ID
-          <input
-            className="tc-input block"
-            maxLength={128}
-            value={draft.entity_id}
-            onChange={(event) => setDraft({ ...draft, entity_id: event.target.value })}
-          />
-        </label>
-        <label className="text-sm">
-          Delivery state
-          <select
-            className="tc-input block"
-            value={draft.state}
-            onChange={(event) => setDraft({ ...draft, state: event.target.value })}
-          >
-            <option value="">All states</option>
-            {states.map((value) => (
-              <option key={value} value={value}>
-                {LABELS[value]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="tc-btn" type="submit">
+        <NativeSelect
+          label="Entity type"
+          value={draft.entity_type}
+          onChange={(event) => setDraft({ ...draft, entity_type: event.currentTarget.value })}
+          data={[
+            { value: "", label: "All types" },
+            ...ENTITY_TYPES.map((value) => ({ value, label: value.replace("_id", "") })),
+          ]}
+        />
+        <TextInput
+          label="Entity ID"
+          maxLength={128}
+          value={draft.entity_id}
+          onChange={(event) => setDraft({ ...draft, entity_id: event.currentTarget.value })}
+        />
+        <NativeSelect
+          label="Delivery state"
+          value={draft.state}
+          onChange={(event) => setDraft({ ...draft, state: event.currentTarget.value })}
+          data={[{ value: "", label: "All states" }, ...states.map((value) => ({ value, label: LABELS[value] }))]}
+        />
+        <Button size="xs" variant="default" type="submit">
           Apply filters
-        </button>
-        <button
-          className="tc-btn"
+        </Button>
+        <Button
+          size="xs"
+          variant="default"
           type="button"
           disabled={query.isFetching}
           onClick={() => {
@@ -159,15 +151,15 @@ export default function S2SLogs() {
           }}
         >
           Refresh S2S logs
-        </button>
+        </Button>
       </form>
       {validation && <p role="alert">{validation}</p>}
       {query.isError && (
         <div role="alert" className="mb-4">
           Load failed: {query.error.message}{" "}
-          <button className="tc-btn" type="button" onClick={() => void query.refetch()}>
+          <Button size="xs" variant="outline" type="button" onClick={() => void query.refetch()}>
             Retry
-          </button>
+          </Button>
         </div>
       )}
       {query.isFetching && <p role="status">Loading…</p>}
@@ -270,25 +262,15 @@ export default function S2SLogs() {
         </>
       )}
       <div className="mt-3 flex items-center gap-3">
-        <button
-          className="tc-btn"
-          type="button"
-          disabled={cursors.length === 1 || query.isFetching}
-          onClick={() => setCursors(cursors.slice(0, -1))}
-        >
-          Previous page
-        </button>
-        <span>Page {cursors.length}</span>
-        <button
-          className="tc-btn"
-          type="button"
-          disabled={!data?.nextCursor || query.isFetching}
-          onClick={() => {
+        <CursorPager
+          onPrevious={() => setCursors(cursors.slice(0, -1))}
+          previousDisabled={cursors.length === 1 || query.isFetching}
+          onNext={() => {
             if (data?.nextCursor) setCursors([...cursors, data.nextCursor]);
           }}
-        >
-          Next page
-        </button>
+          nextDisabled={!data?.nextCursor || query.isFetching}
+          separator={<span>Page {cursors.length}</span>}
+        />
       </div>
     </section>
   );
