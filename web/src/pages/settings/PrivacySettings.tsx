@@ -1,6 +1,7 @@
 // PrivacySettings.tsx —— Settings → Privacy。
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Switch } from "@mantine/core";
 
 import type { PrivacySettings as PrivacyValue } from "../../lib/settings";
 import { SettingsShell } from "./SettingsShell";
@@ -37,19 +38,12 @@ export default function PrivacySettings({
       error={error}
       onSave={() => onSave(draft)}
     >
-      <label className="flex cursor-pointer items-center gap-3 text-sm">
-        <span className="relative inline-flex">
-          <input
-            type="checkbox"
-            className="peer sr-only"
-            checked={draft.allowCollectingData}
-            onChange={(e) => setDraft({ allowCollectingData: e.target.checked })}
-          />
-          <span className="h-[26px] w-[48px] rounded-full bg-[var(--tc-border-strong)] transition peer-checked:bg-[var(--tc-success)]" />
-          <span className="absolute left-[3px] top-[3px] h-5 w-5 rounded-full bg-[var(--tc-surface)] transition peer-checked:translate-x-[22px]" />
-        </span>
-        {t("privacy.allow.label")}
-      </label>
+      {/* #1148：手写 CSS 开关 → Mantine Switch（随 --mantine-* / accent 主题统一）。 */}
+      <Switch
+        checked={draft.allowCollectingData}
+        onChange={(e) => setDraft({ allowCollectingData: e.currentTarget.checked })}
+        label={t("privacy.allow.label")}
+      />
       <p className="mt-6 text-sm leading-6 text-[var(--tc-text-muted)]">{t("privacy.allow.help")}</p>
       <a
         className="tc-link mt-4 inline-block"
