@@ -6,7 +6,8 @@ import { z } from "zod";
 
 import type { Env } from "../types";
 import { executeSql, isUniqueError, queryAll, queryOne } from "../infra/db";
-import { bearerToken } from "../lib/auth";
+import { adminClaimsOf, bearerToken } from "../lib/auth";
+import { writeAuditLogs } from "../lib/admin-logs";
 import { verifyJwt } from "../lib/jwt";
 import {
   AUTH_OBJECTS,
@@ -15,6 +16,7 @@ import {
   countUsers,
   generateApiKey,
   hashPassword,
+  parsePermissions,
   userPublic,
   type ApiKeyRow,
   type Role,
@@ -102,7 +104,10 @@ async function adminCount(c: { env: { DB: Env["DB"] } }): Promise<number> {
 async function currentUsername(c: {
   req: { header(name: string): string | undefined };
   env: Env;
+  get?: (key: string) => unknown;
 }): Promise<string | null> {
+  const fromCtx = adminClaimsOf(c as Parameters<typeof adminClaimsOf>[0])?.sub;
+  if (fromCtx) return fromCtx;
   const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
   return claims?.sub ?? null;
 }
@@ -172,6 +177,27 @@ users.post("/", async (c) => {
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE username = ?",
     [parsed.data.username],
   );
+  const actor = (await currentUsername(c)) ?? "unknown";
+  if (row) {
+    await writeAuditLogs(c, [
+      {
+        category: "user",
+        entityType: "user",
+        entityId: String(row.id),
+        action: "user.create",
+        method: "POST",
+        url: "/api/admin/users",
+        status: 201,
+        metadata: JSON.stringify({
+          actor,
+          targetUserId: row.id,
+          username: row.username,
+          role: row.role,
+          permissions: parsePermissions(row.permissions),
+        }),
+      },
+    ]);
+  }
   return c.json({ ok: true, user: row ? publicUser(row) : null }, 201);
 });
 
@@ -229,6 +255,49 @@ users.put("/:id", async (c) => {
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ?",
     [id],
   );
+  const actor = (await currentUsername(c)) ?? "unknown";
+  if (savedRow) {
+    const beforePermissions = parsePermissions(existing.permissions);
+    const afterPermissions = parsePermissions(savedRow.permissions);
+    const roleChanged = existing.role !== savedRow.role;
+    const permissionsChanged = JSON.stringify(beforePermissions) !== JSON.stringify(afterPermissions);
+    const entries = [
+      {
+        category: "user",
+        entityType: "user",
+        entityId: String(id),
+        action: "user.update",
+        method: "PUT",
+        url: `/api/admin/users/${id}`,
+        status: 200,
+        metadata: JSON.stringify({
+          actor,
+          targetUserId: id,
+          before: { username: existing.username, role: existing.role, permissions: beforePermissions },
+          after: { username: savedRow.username, role: savedRow.role, permissions: afterPermissions },
+          passwordChanged: Boolean(body.password),
+        }),
+      },
+    ];
+    if (roleChanged || permissionsChanged) {
+      entries.push({
+        category: "user",
+        entityType: "user",
+        entityId: String(id),
+        action: "user.permission_change",
+        method: "PUT",
+        url: `/api/admin/users/${id}`,
+        status: 200,
+        metadata: JSON.stringify({
+          actor,
+          targetUserId: id,
+          before: { role: existing.role, permissions: beforePermissions },
+          after: { role: savedRow.role, permissions: afterPermissions },
+        }),
+      });
+    }
+    await writeAuditLogs(c, entries);
+  }
   return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
 });
 
@@ -252,6 +321,23 @@ users.delete("/:id", async (c) => {
     "UPDATE users SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), token_version = token_version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
     [id],
   );
+  await writeAuditLogs(c, [
+    {
+      category: "user",
+      entityType: "user",
+      entityId: String(id),
+      action: "user.archive",
+      method: "DELETE",
+      url: `/api/admin/users/${id}`,
+      status: 200,
+      metadata: JSON.stringify({
+        actor: me ?? "unknown",
+        targetUserId: id,
+        username: existing.username,
+        role: existing.role,
+      }),
+    },
+  ]);
   return c.json({ ok: true, archived: id });
 });
 

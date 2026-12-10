@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { bearerToken, safeEqual } from "../lib/auth";
+import { writeAuditLogs } from "../lib/admin-logs";
 import { signJwt, verifyJwt } from "../lib/jwt";
 import { countAdministrators, findUserByUsername, parsePermissions, verifyPassword } from "../lib/users";
 
@@ -60,6 +61,24 @@ auth.post("/login", async (c) => {
     const user = await findUserByUsername(env.DB, body.username);
     const passwordOk = user ? await verifyPassword(body.password, user.password_hash) : false;
     if (!user || !passwordOk) {
+      await writeAuditLogs(c, [
+        {
+          category: "auth",
+          entityType: "user",
+          entityId: user ? String(user.id) : body.username,
+          action: "auth.login.failed",
+          method: "POST",
+          url: "/api/admin/auth/login",
+          status: 401,
+          error: "invalid credentials",
+          metadata: JSON.stringify({
+            username: body.username,
+            ip,
+            source: "users_table",
+            userFound: Boolean(user),
+          }),
+        },
+      ]);
       return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
     }
     const { token, expiresIn } = await signJwt(user.username, env.ADMIN_JWT_SECRET, Date.now(), {
@@ -68,6 +87,23 @@ auth.post("/login", async (c) => {
       // #666 A3：登录签发当前 token_version；后续吊销比对基于它。
       tokenVersion: user.token_version,
     });
+    await writeAuditLogs(c, [
+      {
+        category: "auth",
+        entityType: "user",
+        entityId: String(user.id),
+        action: "auth.login.success",
+        method: "POST",
+        url: "/api/admin/auth/login",
+        status: 200,
+        metadata: JSON.stringify({
+          username: user.username,
+          role: user.role,
+          ip,
+          source: "users_table",
+        }),
+      },
+    ]);
     return c.json({
       ok: true,
       token,
@@ -82,12 +118,46 @@ auth.post("/login", async (c) => {
   const userOk = safeEqual(body.username, env.ADMIN_USERNAME);
   const passOk = safeEqual(body.password, env.ADMIN_PASSWORD);
   if (!userOk || !passOk) {
+    await writeAuditLogs(c, [
+      {
+        category: "auth",
+        entityType: "user",
+        entityId: body.username,
+        action: "auth.login.failed",
+        method: "POST",
+        url: "/api/admin/auth/login",
+        status: 401,
+        error: "invalid credentials",
+        metadata: JSON.stringify({
+          username: body.username,
+          ip,
+          source: "env_admin",
+        }),
+      },
+    ]);
     return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
   }
 
   const { token, expiresIn } = await signJwt(env.ADMIN_USERNAME, env.ADMIN_JWT_SECRET, Date.now(), {
     role: "administrator",
   });
+  await writeAuditLogs(c, [
+    {
+      category: "auth",
+      entityType: "user",
+      entityId: env.ADMIN_USERNAME,
+      action: "auth.login.success",
+      method: "POST",
+      url: "/api/admin/auth/login",
+      status: 200,
+      metadata: JSON.stringify({
+        username: env.ADMIN_USERNAME,
+        role: "administrator",
+        ip,
+        source: "env_admin",
+      }),
+    },
+  ]);
   return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn, role: "administrator" });
 });
 

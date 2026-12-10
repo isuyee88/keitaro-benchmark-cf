@@ -2,7 +2,8 @@
  * credential-vault.ts —— Traffic Source / Affiliate Network 外部平台 API 凭证加密存储库。
  *
  * 安全设计：
- * - 使用 Web Crypto HKDF-SHA256 从 Worker 主密钥（CREDENTIALS_ENC_KEY || ADMIN_JWT_SECRET）派生专用 AES-256-GCM 密钥；
+ * - 使用 Web Crypto HKDF-SHA256 从独立主密钥（CONNECTOR_VAULT_KEY 优先，兼容 CREDENTIALS_ENC_KEY，未配时向后兼容回退 ADMIN_JWT_SECRET）派生专用 AES-256-GCM 密钥；
+ * - 解密支持 CONNECTOR_VAULT_KEY / CONNECTOR_VAULT_KEY_PREVIOUS / CREDENTIALS_ENC_KEY / ADMIN_JWT_SECRET 多密钥平滑轮换；
  * - 每次写入生成独立随机 96-bit IV，密文格式 `v1:<base64(iv + ciphertext)>`；
  * - 任何管理端 GET 接口只允许返回脱敏提示 `hint`（例如 `••••7f2a`）与 `hasStoredCredential`，绝不回传明文。
  */
@@ -10,6 +11,12 @@ import type { Env } from "../types";
 import { executeSql, queryOne, type DbLike } from "../infra/db";
 
 export type CredentialEntityType = "source" | "network";
+
+export type VaultEnv = Partial<
+  Pick<Env, "ADMIN_JWT_SECRET" | "CONNECTOR_VAULT_KEY" | "CONNECTOR_VAULT_KEY_PREVIOUS">
+> & {
+  CREDENTIALS_ENC_KEY?: string;
+};
 
 export interface StoredCredentialPayload {
   apiToken?: string;
@@ -27,10 +34,22 @@ const ENC_PREFIX = "v1:";
 const HKDF_SALT = new TextEncoder().encode("keitaro-cf-connector-vault-v1");
 const HKDF_INFO = new TextEncoder().encode("aes-256-gcm-credentials");
 
-function masterSecret(env: Partial<Pick<Env, "ADMIN_JWT_SECRET">> & { CREDENTIALS_ENC_KEY?: string }): string {
-  const key = (env.CREDENTIALS_ENC_KEY || env.ADMIN_JWT_SECRET || "").trim();
+function masterSecret(env: VaultEnv): string {
+  const key = env.CONNECTOR_VAULT_KEY?.trim() || env.CREDENTIALS_ENC_KEY?.trim() || env.ADMIN_JWT_SECRET?.trim() || "";
   if (!key) throw new Error("credential encryption key unavailable");
   return key;
+}
+
+function candidateDecryptSecrets(env: VaultEnv): string[] {
+  const ordered = [
+    env.CONNECTOR_VAULT_KEY?.trim(),
+    env.CONNECTOR_VAULT_KEY_PREVIOUS?.trim(),
+    env.CREDENTIALS_ENC_KEY?.trim(),
+    env.ADMIN_JWT_SECRET?.trim(),
+  ].filter((v): v is string => Boolean(v));
+  const unique = [...new Set(ordered)];
+  if (unique.length === 0) throw new Error("credential encryption key unavailable");
+  return unique;
 }
 
 async function deriveAesKey(secret: string): Promise<CryptoKey> {
@@ -65,7 +84,7 @@ export function maskSecretHint(payload: StoredCredentialPayload): string {
 }
 
 export async function encryptCredential(
-  env: Partial<Pick<Env, "ADMIN_JWT_SECRET">> & { CREDENTIALS_ENC_KEY?: string },
+  env: VaultEnv,
   payload: StoredCredentialPayload,
 ): Promise<{ ciphertext: string; hint: string }> {
   const key = await deriveAesKey(masterSecret(env));
@@ -78,20 +97,25 @@ export async function encryptCredential(
   return { ciphertext: `${ENC_PREFIX}${toBase64(combined)}`, hint: maskSecretHint(payload) };
 }
 
-export async function decryptCredential(
-  env: Partial<Pick<Env, "ADMIN_JWT_SECRET">> & { CREDENTIALS_ENC_KEY?: string },
-  ciphertext: string,
-): Promise<StoredCredentialPayload | null> {
+export async function decryptCredential(env: VaultEnv, ciphertext: string): Promise<StoredCredentialPayload | null> {
   if (!ciphertext || !ciphertext.startsWith(ENC_PREFIX)) return null;
   try {
-    const key = await deriveAesKey(masterSecret(env));
     const combined = fromBase64(ciphertext.slice(ENC_PREFIX.length));
     if (combined.length <= 12) return null;
     const iv = combined.slice(0, 12);
     const data = combined.slice(12);
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
-    const parsed = JSON.parse(new TextDecoder().decode(plain)) as StoredCredentialPayload;
-    return parsed && typeof parsed === "object" ? parsed : null;
+    const secrets = candidateDecryptSecrets(env);
+    for (const secret of secrets) {
+      try {
+        const key = await deriveAesKey(secret);
+        const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+        const parsed = JSON.parse(new TextDecoder().decode(plain)) as StoredCredentialPayload;
+        if (parsed && typeof parsed === "object") return parsed;
+      } catch {
+        // 尝试下一候选密钥（支持新旧双密钥平滑轮换）
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -99,7 +123,7 @@ export async function decryptCredential(
 
 export async function saveConnectorCredential(
   db: DbLike,
-  env: Partial<Pick<Env, "ADMIN_JWT_SECRET">> & { CREDENTIALS_ENC_KEY?: string },
+  env: VaultEnv,
   entityType: CredentialEntityType,
   entityId: string,
   kind: string,
@@ -152,7 +176,7 @@ export async function readConnectorCredentialMeta(
 
 export async function readConnectorCredentialSecret(
   db: DbLike,
-  env: Partial<Pick<Env, "ADMIN_JWT_SECRET">> & { CREDENTIALS_ENC_KEY?: string },
+  env: VaultEnv,
   entityType: CredentialEntityType,
   entityId: string,
 ): Promise<StoredCredentialPayload | null> {

@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 
 import { app } from "../app";
 import { signJwt, verifyJwt } from "../lib/jwt";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { hashPassword } from "../lib/users";
 
 const SECRET = "test-admin-secret-0123456789abcdef";
@@ -282,5 +283,56 @@ describe("A3 revocation (token_version) + #680 refresh", () => {
       e,
     );
     expect(r.status).toBe(429);
+  });
+});
+
+describe("F5 auth audit logs (admin_logs)", () => {
+  it("writes auth.login.success and auth.login.failed to admin_logs without plaintext password or token", async () => {
+    const DB = await createTestD1();
+    try {
+      const password = "super-secret-password-999";
+      const password_hash = await hashPassword(password);
+      await DB.prepare(
+        "INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, 'administrator', '{}')",
+      )
+        .bind("audit-admin", password_hash)
+        .run();
+
+      const e = env({ DB });
+      const okRes = await login({ username: "audit-admin", password }, e);
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { token: string };
+
+      const badPass = "wrong-secret-password-111";
+      const failRes = await login({ username: "audit-admin", password: badPass }, e);
+      expect(failRes.status).toBe(401);
+
+      const rows = (
+        await DB.prepare(
+          "SELECT category, entity_type, entity_id, action, status, error, metadata FROM admin_logs WHERE category = 'auth' ORDER BY id ASC",
+        ).all()
+      ).results as Array<Record<string, unknown>>;
+
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        category: "auth",
+        entity_type: "user",
+        action: "auth.login.success",
+        status: 200,
+      });
+      expect(rows[1]).toMatchObject({
+        category: "auth",
+        entity_type: "user",
+        action: "auth.login.failed",
+        status: 401,
+      });
+      const serialized = JSON.stringify(rows);
+      expect(serialized).not.toContain(password);
+      expect(serialized).not.toContain(badPass);
+      expect(serialized).not.toContain(okBody.token);
+      expect(serialized).not.toContain(SECRET);
+    } finally {
+      DB.close();
+    }
   });
 });

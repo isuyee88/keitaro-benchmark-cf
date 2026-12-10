@@ -48,10 +48,55 @@ export async function batchInsertAdminLogs(db: D1Database, entries: AdminLogEntr
   try {
     await executeBatch(db, stmts);
     return entries.length;
-  } catch {
-    // 软指标表写入失败不阻断主流程（转化已幂等落库）
+  } catch (err) {
+    // 软指标表写入失败不阻断主流程，但不静默：打结构化告警便于运维巡检。
+    console.warn("[admin_logs] batch insert failed", {
+      count: entries.length,
+      actions: entries.map((e) => e.action),
+      error: err instanceof Error ? err.message : String(err),
+    });
     return 0;
   }
+}
+
+export interface AuditContextLike {
+  env: { DB?: D1Database };
+  executionCtx?: { waitUntil(promise: Promise<unknown>): void };
+}
+
+/**
+ * 写入单条/多条审计日志：
+ * - 有 executionCtx.waitUntil 时异步挂载（不阻塞主响应）；
+ * - 测试环境或无 executionCtx 时直接 await；
+ * - 写入失败或 DB 不可用时不阻断主流程，但打印 console.warn 告警（不静默）。
+ */
+export async function writeAuditLogs(c: AuditContextLike, entries: AdminLogEntry[]): Promise<void> {
+  if (entries.length === 0 || !c.env?.DB) return;
+  const db = c.env.DB;
+  const task = batchInsertAdminLogs(db, entries)
+    .then((inserted) => {
+      if (inserted === 0) {
+        console.warn("[audit] admin_logs write inserted 0 rows", {
+          actions: entries.map((e) => e.action),
+        });
+      }
+    })
+    .catch((err) => {
+      console.warn("[audit] admin_logs write failed", {
+        actions: entries.map((e) => e.action),
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+
+  try {
+    if (c.executionCtx && typeof c.executionCtx.waitUntil === "function") {
+      c.executionCtx.waitUntil(task);
+      return;
+    }
+  } catch {
+    // Hono 在无 executionCtx 的测试环境中访问 c.executionCtx 会抛错，回退直接 await。
+  }
+  await task;
 }
 
 /** postback 出站结果 → admin_logs 条目（category=postback, action=outbound_fetch）。 */
