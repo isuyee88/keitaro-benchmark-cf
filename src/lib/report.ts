@@ -12,6 +12,7 @@
 // blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
 import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
+import { utcOffsetMs } from "./time";
 
 export interface ReportRow {
   campaignId: string;
@@ -156,12 +157,72 @@ LIMIT ${opts ? (opts.limit ?? 2000) + 1 : 200}${opts?.offset ? "\nOFFSET " + opt
 
 export type Bucket = "hour" | "day" | "month" | "weekday";
 export const BUCKETS: Bucket[] = ["hour", "day", "month", "weekday"];
-const BUCKET_EXPR: Record<Bucket, string> = {
-  hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR)",
-  day: "toStartOfInterval(timestamp, INTERVAL '1' DAY)",
-  month: "toStartOfMonth(timestamp)",
-  weekday: "toDayOfWeek(timestamp)",
-};
+
+/**
+ * Validate an IANA timezone name via Intl and return its integer UTC offset in minutes at `atMs`.
+ * Returns 0 (UTC) when `tzIana` is omitted, `"UTC"`, or invalid — never interpolates raw `tzIana` into SQL.
+ */
+export function reportTimezoneOffsetMinutes(tzIana?: string, atMs = Date.now()): number {
+  const trimmed = tzIana?.trim();
+  if (!trimmed || trimmed.toUpperCase() === "UTC" || trimmed === "Etc/UTC" || trimmed === "GMT") return 0;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: trimmed }).format(0);
+  } catch {
+    return 0;
+  }
+  return Math.round(utcOffsetMs(trimmed, atMs) / 60_000);
+}
+
+/**
+ * AE SQL timestamp expression shifted by validated `tzIana` offset.
+ * Only integer minutes/hours derived from Intl are emitted — zero user-string interpolation.
+ */
+export function aeShiftedTimestamp(tzIana?: string, atMs = Date.now()): string {
+  const offsetMinutes = reportTimezoneOffsetMinutes(tzIana, atMs);
+  if (offsetMinutes === 0) return "timestamp";
+  if (offsetMinutes % 60 === 0) {
+    const hours = offsetMinutes / 60;
+    return `(timestamp + INTERVAL '${hours}' HOUR)`;
+  }
+  return `(timestamp + INTERVAL '${offsetMinutes}' MINUTE)`;
+}
+
+/**
+ * Parameterized AE SQL bucket expression aligned to `reportTimezone`.
+ * Emits local calendar bucket strings (`YYYY-MM-DD HH:MM:SS` / `YYYY-MM-01 00:00:00` / `1..7`) matching D1 shifted buckets.
+ */
+export function shiftedBucketExpr(bucket: Bucket, tzIana?: string, atMs = Date.now()): string {
+  const ts = aeShiftedTimestamp(tzIana, atMs);
+  switch (bucket) {
+    case "hour":
+      return `toStartOfInterval(${ts}, INTERVAL '1' HOUR)`;
+    case "day":
+      return `toStartOfInterval(${ts}, INTERVAL '1' DAY)`;
+    case "month":
+      return `toStartOfMonth(${ts})`;
+    case "weekday":
+      return `toDayOfWeek(${ts})`;
+  }
+}
+
+/** Parameterized AE SQL expression for `TimeDim` (`year | month | week | weekday | day | hour`). */
+export function shiftedTimeDimExpr(dim: TimeDim, tzIana?: string, atMs = Date.now()): string {
+  const ts = aeShiftedTimestamp(tzIana, atMs);
+  switch (dim) {
+    case "year":
+      return `toYear(${ts})`;
+    case "month":
+      return `toStartOfMonth(${ts})`;
+    case "week":
+      return `toStartOfWeek(${ts})`;
+    case "weekday":
+      return `toDayOfWeek(${ts})`;
+    case "day":
+      return `toStartOfInterval(${ts}, INTERVAL '1' DAY)`;
+    case "hour":
+      return `toStartOfInterval(${ts}, INTERVAL '1' HOUR)`;
+  }
+}
 
 // G7 汇总：点击侧走 AE 加权口径（与维度报表一致）；转化侧走 D1 conversions（转化只进 D1）。
 export function summaryClicksQuery(
@@ -250,6 +311,7 @@ export function timeSeriesReportQuery(
   untilISO?: string,
   filters?: ReportFilters,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  reportTimezone?: string,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params), BLOCKED_INDEX_EXCLUSION];
@@ -259,7 +321,7 @@ export function timeSeriesReportQuery(
   }
   const sql = `
 SELECT
-  ${BUCKET_EXPR[bucket]} AS bucket,
+  ${shiftedBucketExpr(bucket, reportTimezone)} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -415,6 +477,7 @@ export function groupedDimensionQuery(
   opts?: GroupQueryOptions,
   untilISO?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  reportTimezone?: string,
 ): ReportQuery {
   const params: Record<string, string> = { since: sinceISO };
   const where = ["timestamp >= $since", ...filterClause(filters, params), BLOCKED_INDEX_EXCLUSION];
@@ -425,7 +488,9 @@ export function groupedDimensionQuery(
   // Cloudflare AE SQL rejects aliasing a physical column (index1/blobN) when GROUP BY / ORDER BY
   // references that alias; keep physical column names bare while aliasing time-bucket expressions.
   const select = dims
-    .map((d, index) => (d in TIME_DIM_EXPR ? `${TIME_DIM_EXPR[d as TimeDim]} AS d${index}` : DIM_COL[d as Dim]))
+    .map((d, index) =>
+      d in TIME_DIM_EXPR ? `${shiftedTimeDimExpr(d as TimeDim, reportTimezone)} AS d${index}` : DIM_COL[d as Dim],
+    )
     .join(",\n  ");
   const groupBy = dims.map((d, index) => (d in TIME_DIM_EXPR ? `d${index}` : DIM_COL[d as Dim])).join(", ");
   const limit = opts?.limit ?? 500;

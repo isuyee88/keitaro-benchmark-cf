@@ -204,7 +204,9 @@ report.get("/over", async (c) => {
       return c.json({ ok: false, error: "conflicting campaign filters" }, 400);
     }
     const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
-    const conversionTypes = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).conversionTypes : undefined;
+    const runtimeSettings = c.env.DOMAIN_CONFIG_CACHE ? await loadRuntimeSettings(c.env) : undefined;
+    const conversionTypes = runtimeSettings?.conversionTypes;
+    const reportTz = runtimeSettings?.main.reportTimezone ?? "Asia/Shanghai";
     try {
       const { rows, values } = await cachedRows<{ rows: TrendDimensionRow[]; values: string[] }>(
         reportCache(c),
@@ -214,6 +216,7 @@ report.get("/over", async (c) => {
           since,
           until,
           metrics,
+          reportTz,
           await filterCacheKey(selectedFilters),
           limit,
         ]),
@@ -231,6 +234,7 @@ report.get("/over", async (c) => {
             limit,
             conversionTypes,
             dataset,
+            reportTz,
           ),
       );
       let labels: Record<string, Record<string, string>> = {};
@@ -270,11 +274,14 @@ report.get("/over", async (c) => {
       return c.json({ ok: false, error: "conflicting campaign filters" }, 400);
     }
     const selectedFilters = campaignId ? { ...filters, campaignId } : filters;
+    const reportTz = c.env.DOMAIN_CONFIG_CACHE
+      ? (await loadRuntimeSettings(c.env)).main.reportTimezone
+      : "Asia/Shanghai";
     try {
       return c.json(
         await loadTimeSeriesOverReport(
           c.env,
-          { bucket, since, until, metrics, timeBasis, filters: selectedFilters },
+          { bucket, since, until, metrics, timeBasis, filters: selectedFilters, reportTimezone: reportTz },
           { kv: reportCache(c) },
         ),
       );
@@ -436,6 +443,7 @@ report.get("/group", async (c) => {
     return c.json({ ok: false, error: "bad ?offset=, 0..100000" }, 400);
   }
 
+  const reportTz = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).main.reportTimezone : "Asia/Shanghai";
   const sortedFilters = await filterCacheKey(filters);
   const key = await reportCacheKey("group", c.env.ENVIRONMENT, [
     dims,
@@ -443,6 +451,7 @@ report.get("/group", async (c) => {
     until,
     metrics,
     timeBasis,
+    reportTz,
     sortedFilters,
     limit,
     offset,
@@ -461,7 +470,16 @@ report.get("/group", async (c) => {
           : undefined;
       const conv =
         metrics && c.env.DB
-          ? await queryGroupedConversions(c.env.DB, dims as GroupingDim[], since, filters, until, convTypes, timeBasis)
+          ? await queryGroupedConversions(
+              c.env.DB,
+              dims as GroupingDim[],
+              since,
+              filters,
+              until,
+              convTypes,
+              timeBasis,
+              reportTz,
+            )
           : null;
       const curList =
         metrics && c.env.DB
@@ -475,6 +493,7 @@ report.get("/group", async (c) => {
           filters,
           until,
           dataset,
+          reportTz,
         );
         const merged = mergeGroupedMetrics(clicks, conv).sort(
           (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
@@ -487,7 +506,7 @@ report.get("/group", async (c) => {
       }
       const ae = await queryReport<Record<string, unknown>>(
         c.env.ANALYTICS_SQL,
-        groupedDimensionQuery(dims as GroupingDim[], querySince, filters, { limit, offset }, until, dataset),
+        groupedDimensionQuery(dims as GroupingDim[], querySince, filters, { limit, offset }, until, dataset, reportTz),
       );
       const hasMore = ae.length > limit;
       const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);

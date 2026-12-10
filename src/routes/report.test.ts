@@ -271,7 +271,7 @@ describe("GET /api/report 路由", () => {
     expect(first.headers.get("server-timing")).toContain("rc;desc=miss");
     expect(second.headers.get("server-timing")).toContain("rc;desc=hit");
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:campaign:[a-f0-9]{64}$/), expect.any(String), {
+    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v7:campaign:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 120,
     });
   });

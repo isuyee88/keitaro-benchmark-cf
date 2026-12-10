@@ -14,6 +14,8 @@ import {
   type TrendDimensionRow,
 } from "../lib/report-object";
 import { DIMS, type Bucket, type Dim } from "../lib/report";
+import { CONVERSION_DIM_COL } from "../lib/report-metrics";
+import { CONVERSION_DIMENSIONS } from "../../shared/report-capabilities";
 import { CLICK_AE_DATASETS } from "../lib/ae-dataset";
 import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
 vi.mock("../lib/edge-cache", async (importOriginal) => ({
@@ -339,5 +341,58 @@ describe("GET /api/report/over with bucket+dim (dimension-grouped trends)", () =
     const keys = put.mock.calls.map((call) => call[0]);
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys[1]).not.toBe(keys[2]);
+  });
+
+  it("P1-e: aligns Trends D1 conversion dimensions with CONVERSION_DIM_COL and shared CONVERSION_DIMENSIONS", () => {
+    const convKeys = Object.keys(CONVERSION_DIM_COL).sort();
+    expect(convKeys).toEqual([...CONVERSION_DIMENSIONS].sort());
+    for (const dim of CONVERSION_DIMENSIONS) {
+      const q = trendDimensionConversionQuery(dim as Dim, "day", SINCE, undefined, undefined, undefined);
+      expect(q, `trendDimensionConversionQuery should support ${dim}`).not.toBeNull();
+      expect(q!.sql).toContain(CONVERSION_DIM_COL[dim as Dim]!);
+    }
+  });
+
+  it("P1-e: returns non-zero D1 conversions and revenue for country/device/subId1 trends with metrics=1", async () => {
+    const db = await createTestD1();
+    await writeConversion(db, {
+      conversionId: "c-geo",
+      clickId: "ck-geo",
+      campaignId: "1",
+      offerId: "o1",
+      revenue: 25,
+      payout: 10,
+      status: "sale",
+      createdAt: "2026-11-01T10:00:00.000Z",
+    });
+    await db
+      .prepare(
+        "UPDATE conversions SET country = 'US', device = 'mobile', sub_id_1 = 's1a' WHERE conversion_id = 'c-geo'",
+      )
+      .run();
+    const colMap: Record<string, string> = { country: "blob6", device: "blob7", subId1: "blob14" };
+    const valMap: Record<string, string> = { country: "US", device: "mobile", subId1: "s1a" };
+    for (const dim of ["country", "device", "subId1"] as const) {
+      const aeCol = colMap[dim];
+      const val = valMap[dim];
+      const env = mockAnalytics((sql) =>
+        sql.includes("bucket,")
+          ? [{ [aeCol]: val, bucket: "2026-11-01 00:00:00", clicks: 5, uniques: 4, cost: 2 }]
+          : [{ [aeCol]: val, clicks: 5 }],
+      );
+      const response = await adminRequest(
+        `/api/report/over?bucket=day&dim=${dim}&metrics=1&since_iso=${SINCE}`,
+        {},
+        { ...env, DB: db },
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        conversion_metrics_available: boolean;
+        rows: TrendDimensionRow[];
+      };
+      expect(body.conversion_metrics_available).toBe(true);
+      expect(body.rows).toHaveLength(1);
+      expect(body.rows[0]).toMatchObject({ dimValue: val, conversions: 1, revenue: 25, payout: 10 });
+    }
   });
 });

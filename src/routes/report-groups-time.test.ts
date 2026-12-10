@@ -29,7 +29,9 @@ describe("#492 time grouping dimensions on /api/report/group", () => {
     expect(body.dims).toEqual(["day"]);
     expect(body.rows[0].values).toEqual(["2026-11-01 00:00:00"]);
     expect(body.conversion_metrics_available).toBe(false); // 未绑 DB → 转化面关闭（与既有契约一致）
-    expect(query.mock.calls[0][0].query).toContain("toStartOfInterval(timestamp, INTERVAL '1' DAY) AS d0");
+    expect(query.mock.calls[0][0].query).toContain(
+      "toStartOfInterval((timestamp + INTERVAL '8' HOUR), INTERVAL '1' DAY) AS d0",
+    );
   });
 
   it("mixes time and entity dims in one grouping and keeps values in dims order", async () => {
@@ -46,7 +48,7 @@ describe("#492 time grouping dimensions on /api/report/group", () => {
     expect(body.dims).toEqual(["year", "offerId"]);
     expect(body.rows[0].values).toEqual(["2026", "camp-a"]);
     const sql = query.mock.calls[0][0].query as string;
-    expect(sql).toContain("toYear(timestamp) AS d0");
+    expect(sql).toContain("toYear((timestamp + INTERVAL '8' HOUR)) AS d0");
     expect(sql).toContain("blob2,");
     expect(sql).toContain("GROUP BY d0, blob2");
   });
