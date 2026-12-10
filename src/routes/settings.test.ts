@@ -77,6 +77,8 @@ describe("GET /api/admin/settings", () => {
       "Trash",
       "Registration",
       "Deposit",
+      // #1189：rebill 默认类型必须存在，否则续费收入落 custom 后不进任何报表口径。
+      "Rebill",
     ]);
     expect(body.postback).toEqual({ path: "/api/postback", key: "test-postback-key", method: "POST" });
   });

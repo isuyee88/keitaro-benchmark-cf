@@ -246,8 +246,8 @@ describe("#346 payout 负值对冲与币种分桶", () => {
     const rows = await queryConversionCurrencies(db, "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "camp");
     // 多币种窗口不混算：EUR = 10-4=6，USD approved = 2.5（rejected 行不计 revenue）。
     expect(rows).toEqual([
-      { currency: "EUR", conversions: 2, sales: 2, leads: 0, rejected: 0, revenue: 6, payout: 2 },
-      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 1, revenue: 2.5, payout: 1 },
+      { currency: "EUR", conversions: 2, sales: 2, leads: 0, rejected: 0, rebills: 0, revenue: 6, payout: 2 },
+      { currency: "USD", conversions: 1, sales: 1, leads: 0, rejected: 1, rebills: 0, revenue: 2.5, payout: 1 },
     ]);
     const q = conversionCurrencyQuery("2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "camp");
     expect(q.sql).toContain("GROUP BY currency");

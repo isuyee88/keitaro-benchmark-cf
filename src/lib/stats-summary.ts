@@ -24,6 +24,7 @@ interface ConversionRow {
   total?: number;
   conversions?: number;
   rejected?: number;
+  rebills?: number;
   revenue?: number;
   payout?: number;
 }
@@ -37,6 +38,8 @@ export interface StatsSummaryPayload {
   uniques: number;
   conversions: number;
   rejected: number;
+  /** #1189：续费转化计数（approved 且 conversion_type='rebill'）。 */
+  rebills: number;
   cost: number;
   revenue: number;
   payout: number;
@@ -114,6 +117,9 @@ function buildSummaryPayload(
   const cost = asNumber(click?.cost);
   const conversions = asNumber(conv?.conversions);
   const rejected = asNumber(conv?.rejected);
+  // #1189：SUMMARY_CONVERSIONS_SQL（无配置回落口径、覆盖索引）不含 rebills 列，
+  // 生产路径 conversionsSummarySql 才有 —— 缺失视为 0（该口径下本就无法区分续费）。
+  const rebills = asNumber(conv?.rebills);
   const revenue = asNumber(conv?.revenue);
   const payout = asNumber(conv?.payout);
   const profit = revenue - cost;
@@ -126,6 +132,7 @@ function buildSummaryPayload(
     uniques,
     conversions,
     rejected,
+    rebills,
     cost,
     revenue,
     payout,

@@ -17,7 +17,7 @@ import { AttributionConflictError, writePostbackConversion, type ConversionRecor
 import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
 import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
-import { normalizePostbackStatus } from "../lib/postback-status";
+import { normalizePostbackStatus, postbackStatusMode } from "../lib/postback-status";
 import {
   buildPostbackRequests,
   loadSourcePostback,
@@ -377,6 +377,40 @@ postback.on(["GET", "POST"], "/", async (c) => {
     if (!owner || owner.network_id == null || String(owner.network_id) !== authNetworkId) {
       return c.json({ ok: false, status: 403, error: "postback key not authorized for this click" }, 403);
     }
+  }
+
+  // #1188 P0-1（Keitaro Postback「Postback Processing / When a Postback is Ignored」）：
+  // status 缺失、或未被训练/未命中任何配置类型时，Keitaro 语义是**忽略请求并记日志**；
+  // 旧行为把它归一成 approved + sale 计入收入（假转化、污染 ROI 与 CAPI），属数据风险。
+  // POSTBACK_STATUS_MODE：ignore（默认）/ warn（同样不入账，额外结构化告警）/ allow（旧行为，一键回滚）。
+  // 判定放在鉴权 / 字段校验 / 归因解析 / Network 归属校验之后、写库之前：
+  // 既保住既有 4xx 语义（非法点击、跨 Network 伪造不被忽略分支吞掉），又绝不产生假转化。
+  const statusMode = postbackStatusMode(env.POSTBACK_STATUS_MODE);
+  if (!normalizedStatus.recognized && statusMode !== "allow") {
+    const reason = normalizedStatus.status === undefined ? "missing_status" : "unsupported_status";
+    // 软指标表（admin_logs）：写失败不阻断，忽略语义不受日志可用性影响。
+    await batchInsertAdminLogs(env.DB, [
+      {
+        category: "postback",
+        action: "ignored",
+        error: reason,
+        metadata: JSON.stringify({
+          reason,
+          status_raw: normalizedStatus.statusRaw ?? null,
+          mode: statusMode,
+          conversion_id: body.conversionId,
+          click_id: body.clickId.slice(0, 256),
+        }),
+      },
+    ]);
+    if (statusMode === "warn") {
+      console.warn("[postback] ignored untrained status", {
+        reason,
+        statusRaw: normalizedStatus.statusRaw ?? null,
+        conversionId: body.conversionId,
+      });
+    }
+    return c.json({ ok: true, status: 202, ignored: reason }, 202);
   }
 
   // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。

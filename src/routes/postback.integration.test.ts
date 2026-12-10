@@ -226,7 +226,7 @@ describe("Postback outbound integration", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
-        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "conv-source-token" }),
+        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "conv-source-token", status: "sale" }),
       },
       mockEnv,
     );
@@ -251,7 +251,12 @@ describe("Postback outbound integration", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
-        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "conv-timeout", campaignId: "camp1" }),
+        body: JSON.stringify({
+          clickId: "valid-ct3-token",
+          conversionId: "conv-timeout",
+          campaignId: "camp1",
+          status: "sale",
+        }),
       },
       mockEnv,
     );
@@ -281,7 +286,7 @@ describe("Postback outbound integration", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
-        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "slow-outbound" }),
+        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "slow-outbound", status: "sale" }),
       },
       mockEnv,
       { waitUntil: (promise: Promise<unknown>) => pending.push(promise), passThroughOnException() {} } as any,
@@ -309,7 +314,12 @@ describe("Postback outbound integration", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-postback-key": "test-key" },
-        body: JSON.stringify({ clickId: "valid-ct3-token", conversionId: "conv-replay", campaignId: "camp1" }),
+        body: JSON.stringify({
+          clickId: "valid-ct3-token",
+          conversionId: "conv-replay",
+          campaignId: "camp1",
+          status: "sale",
+        }),
       },
       mockEnv,
     );
@@ -366,6 +376,7 @@ describe("Postback outbound integration", () => {
           clickId: "valid-ct3-token",
           conversionId: "conv456",
           campaignId: "camp1",
+          status: "sale",
           revenue: 10.5,
           payout: 8.0,
           cost: 2.0,
@@ -420,6 +431,7 @@ describe("Postback outbound integration", () => {
           clickId: "valid-ct3-token",
           conversionId: "conv789",
           campaignId: "camp1",
+          status: "sale",
           revenue: 10.5,
           payout: 8.0,
           cost: 2.0,
@@ -452,6 +464,7 @@ describe("Postback outbound integration", () => {
           clickId: "valid-ct3-token",
           conversionId: "conv999",
           campaignId: "camp1",
+          status: "sale",
           revenue: 10.5,
           payout: 8.0,
           cost: 2.0,
@@ -483,6 +496,7 @@ describe("Postback outbound integration", () => {
           clickId: "valid-ct3-token",
           conversionId: "conv111",
           campaignId: "camp1",
+          status: "sale",
           sourceId: "src1",
           offerId: "offer1",
           revenue: 10.5,

@@ -14,6 +14,12 @@ describe("normalizeStatus", () => {
     ["registration", "approved", "registration"],
     ["signup", "approved", "registration"],
     ["deposit", "approved", "deposit"],
+    // #1189 P0-2：rebill（续费）是独立转化类型与指标，绝不能落 custom（custom 不在报表默认口径里）。
+    ["rebill", "approved", "rebill"],
+    ["Rebill", "approved", "rebill"],
+    ["recurring", "approved", "rebill"],
+    ["renewal", "approved", "rebill"],
+    ["subscription_rebill", "approved", "rebill"],
     ["rejected", "rejected", "rejected"],
     ["refund", "rejected", "rejected"],
     ["chargeback sale", "rejected", "rejected"],
@@ -30,6 +36,12 @@ describe("normalizeStatus", () => {
 
   it("refund 优先于 sale 关键词（顺序规则）", () => {
     expect(normalizeStatus("refund sale").conversion_type).toBe("rejected");
+  });
+
+  // #1189：rebill 规则必须排在 sale 之前、rejected 之后，避免「refund rebill」被误判成续费收入。
+  it("rejected 先于 rebill（refund rebill → rejected），rebill 先于 sale", () => {
+    expect(normalizeStatus("refund rebill").conversion_type).toBe("rejected");
+    expect(normalizeStatus("rebill sale").conversion_type).toBe("rebill");
   });
 
   it("原始值保留（trim 后）供审计", () => {

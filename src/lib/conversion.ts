@@ -1,15 +1,19 @@
 // 转化状态归一：Keitaro 官方转化类型 → 本仓「计量桶 + 规范类型」双字段。
 // - status：approved | rejected（计量口径，报表/汇总继续只按它统计，避免破坏既有查询）；
-// - conversion_type：sale | lead | registration | deposit | trash | rejected | custom（展示/筛选口径）。
+// - conversion_type：sale | lead | registration | deposit | trash | rejected | rebill | custom（展示/筛选口径）。
 // 口径出自 docs/api-plan.md §5.4 #4 + docs/db-plan.md §5（官方枚举 Lead/Sale/Rejected/
-// Registration/Deposit/Trash/Custom），status_raw 始终保留原始值供审计。
+// Registration/Deposit/Trash/Rebill/Custom），status_raw 始终保留原始值供审计。
+// #1189：rebill（续费）此前只有枚举没有规则 → 落 custom → 默认 conversion types 不含 custom
+// → 续费收入在所有报表恒为 0。现按独立转化类型归一（Keitaro 亦以 rebills 为独立指标）。
 
-export type ConversionType = "sale" | "lead" | "registration" | "deposit" | "trash" | "rejected" | "custom";
+export type ConversionType = "sale" | "lead" | "registration" | "deposit" | "trash" | "rejected" | "rebill" | "custom";
 
-/** 顺序重要：refund/chargeback 先于 sale，避免 "refund sale" 被判成 sale。 */
+/** 顺序重要：refund/chargeback 先于 sale/rebill，避免 "refund sale" / "refund rebill" 被判成入账类型；
+ *  rebill 先于 sale（"renewal"/"recurring" 与 sale 关键词无重叠，但语义上续费必须先于首单规则命中）。 */
 const TYPE_RULES: Array<[RegExp, ConversionType]> = [
   [/(trash|spam)/i, "trash"],
   [/(reject|refund|chargeback|declin|void)/i, "rejected"],
+  [/(rebill|recurring|renewal)/i, "rebill"],
   [/(deposit|topup|top-up)/i, "deposit"],
   [/(regist|signup|sign-up|subscribe)/i, "registration"],
   [/(lead|trial|optin|opt-in)/i, "lead"],
