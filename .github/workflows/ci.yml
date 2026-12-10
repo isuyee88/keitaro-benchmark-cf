@@ -161,6 +161,15 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
+      # 配置单一真源：e2e 用 `npm run preview` 起同源 Worker，需要 ADMIN_* / CLICK_TOKEN_SECRET* /
+      # POSTBACK_KEY 存在，而真实 `.dev.vars` 被 gitignore（CI 无此文件）→ 路由抛错，
+      # 日志高频 `[WebServer] reason: 'Request handler failed'`，制造大量环境性假红。
+      # 必须在 `npm run build` 之前物化 `.dev.vars`（vite build 才会将其复制到 dist/<worker>/.dev.vars），
+      # 并执行 `wrangler d1 migrations apply DB --local` 初始化本地 D1 表结构，避免未 mock 的端点落库报 500。
+      - name: Provision dev vars and local D1 schema for the preview server
+        run: |
+          cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+          npx wrangler d1 migrations apply DB --local
       - name: Build
         run: npm run build
       - name: Run Playwright suite (shard ${{ matrix.shard }}/4)

@@ -58,6 +58,26 @@ export async function mockNotificationsApi(page: Page): Promise<void> {
   );
 }
 
+/** 日志页（Click log / Conversion log）兜底空实体列表桩：
+ *  LogQuickFilterBar 的 RemoteEntitySelect 会拉取 campaigns / offers 下拉选项；
+ *  必须在专有桩之前注册，且绝不放进 mockNotificationsApi，以免覆盖 mockParityApi / mockEntityApi 的真实列表桩。 */
+export async function mockEntityFallbackLists(page: Page): Promise<void> {
+  await page.route("**/api/admin/campaigns?*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], total: 0, limit: 25, offset: 0 }),
+    }),
+  );
+  await page.route("**/api/admin/offers?*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, rows: [], total: 0, limit: 25, offset: 0 }),
+    }),
+  );
+}
+
 /** Mock Dashboard shell (stats, recent clicks/conversions, auth/me, health). */
 export async function mockDashboardApi(page: Page): Promise<void> {
   await mockNotificationsApi(page);
