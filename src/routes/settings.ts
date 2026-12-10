@@ -25,6 +25,8 @@ import { canAccess, parsePermissions, type Role } from "../lib/users";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 import { normalizeBotIpLists } from "./bot-ua-settings";
+import { loadFxRates, upsertFxRates } from "../lib/fx-rates";
+import { z } from "zod";
 
 export const settings = new Hono<{ Bindings: Env }>();
 
@@ -107,6 +109,67 @@ settings.get("/audit", async (c) => {
     return c.json({ ok: true, rows });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "audit query failed" }, 502);
+  }
+});
+
+const fxRateEntrySchema = z.object({
+  baseCurrency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/, "baseCurrency must be ISO-4217"),
+  quoteCurrency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/, "quoteCurrency must be ISO-4217"),
+  rate: z.number().finite().positive().max(1e9),
+  source: z.string().trim().min(1).max(32).optional(),
+});
+
+const fxRatesPutSchema = z.object({
+  rates: z.array(fxRateEntrySchema).min(1).max(200),
+});
+
+settings.get("/fx-rates", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    const { rows, rates } = await loadFxRates(c.env);
+    return c.json({ ok: true, rows, rates });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "fx-rates query failed" }, 502);
+  }
+});
+
+settings.put("/fx-rates", async (c) => {
+  c.header("Cache-Control", "no-store");
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+  }
+  const parsed = fxRatesPutSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        ok: false,
+        status: 400,
+        error: "validation failed",
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      },
+      400,
+    );
+  }
+  try {
+    const rows = await upsertFxRates(
+      c.env.DB,
+      parsed.data.rates,
+      c.env.DOMAIN_CONFIG_CACHE,
+      c.env.ENVIRONMENT || "production",
+    );
+    const { rates } = await loadFxRates(c.env);
+    return c.json({ ok: true, rows, rates });
+  } catch (e: any) {
+    return c.json({ ok: false, status: 502, error: e?.message || "fx-rates write failed" }, 502);
   }
 });
 

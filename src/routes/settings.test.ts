@@ -575,3 +575,30 @@ describe("#480 Conversion types 运行语义（nextStatuses 持久化 + 流转/�
     expect(isLegalTransition([], "ghost", "sale")).toBe(true);
   });
 });
+
+describe("#1188 F3 GET/PUT /api/admin/settings/fx-rates", () => {
+  it("支持管理端查看与更新汇率并校验非法输入", async () => {
+    const initRes = await call("GET", "/api/admin/settings/fx-rates");
+    expect(initRes.status).toBe(200);
+    expect(await initRes.json()).toMatchObject({ ok: true, rows: [], rates: {} });
+
+    const badRes = await call("PUT", "/api/admin/settings/fx-rates", {
+      rates: [{ baseCurrency: "INVALID", quoteCurrency: "USD", rate: -1 }],
+    });
+    expect(badRes.status).toBe(400);
+
+    const putRes = await call("PUT", "/api/admin/settings/fx-rates", {
+      rates: [{ baseCurrency: "eur", quoteCurrency: "usd", rate: 1.15, source: "manual" }],
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = (await putRes.json()) as { ok: boolean; rates: Record<string, number> };
+    expect(putBody.ok).toBe(true);
+    expect(putBody.rates["EUR->USD"]).toBe(1.15);
+
+    const getRes = await call("GET", "/api/admin/settings/fx-rates");
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as { rates: Record<string, number>; rows: Array<{ baseCurrency: string }> };
+    expect(getBody.rates["EUR->USD"]).toBe(1.15);
+    expect(getBody.rows[0].baseCurrency).toBe("EUR");
+  });
+});

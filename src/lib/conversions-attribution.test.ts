@@ -54,6 +54,75 @@ it("rolls conversion and outbox back if attribution writing fails", async () => 
   expect((await db.prepare("SELECT count(*) n FROM conversions").first()).n).toBe(0);
   expect((await db.prepare("SELECT count(*) n FROM postback_outbox").first()).n).toBe(0);
 });
+
+it("#1188 F2: scopes tid conflict check by networkScope so same tid across networks does not conflict", async () => {
+  const db = await createTestD1();
+  try {
+    const first = await writePostbackConversion(db, {
+      ...original,
+      conversionId: "shared-tid-100",
+      clickId: "click-net-a",
+      networkScope: "network:1",
+      revenue: 10,
+    });
+    expect(first).toMatchObject({ inserted: true, changes: 1 });
+
+    // 不同 networkScope 传入完全相同的 tid：两行必须同时共存，互不覆盖！
+    const second = await writePostbackConversion(db, {
+      ...original,
+      conversionId: "shared-tid-100",
+      clickId: "click-net-b",
+      networkScope: "network:2",
+      revenue: 25,
+    });
+    expect(second).toMatchObject({ inserted: true, changes: 1 });
+
+    const countRow = (await db.prepare("SELECT COUNT(*) AS n FROM conversions").first()) as { n: number };
+    expect(countRow.n).toBe(2);
+
+    // 各自独立更新互不影响
+    const updateA = await writePostbackConversion(db, {
+      ...original,
+      conversionId: "shared-tid-100",
+      clickId: "click-net-a",
+      networkScope: "network:1",
+      revenue: 15,
+    });
+    expect(updateA).toMatchObject({ inserted: false, changes: 1 });
+
+    const rows = (
+      await db
+        .prepare("SELECT conversion_id, click_id, revenue, network_scope FROM conversions ORDER BY conversion_id")
+        .all()
+    ).results as Array<{ conversion_id: string; click_id: string; revenue: number; network_scope: string }>;
+    expect(rows).toEqual([
+      {
+        conversion_id: "net:1:shared-tid-100",
+        click_id: "click-net-a",
+        revenue: 15,
+        network_scope: "network:1",
+      },
+      {
+        conversion_id: "net:2:shared-tid-100",
+        click_id: "click-net-b",
+        revenue: 25,
+        network_scope: "network:2",
+      },
+    ]);
+
+    // 同 networkScope 不同 clickId 仍触发归因冲突
+    await expect(
+      writePostbackConversion(db, {
+        ...original,
+        conversionId: "shared-tid-100",
+        clickId: "click-net-a-other",
+        networkScope: "network:1",
+      }),
+    ).rejects.toThrow("attribution conflict");
+  } finally {
+    db.close();
+  }
+});
 it("checks immutable attribution at batch execution time, not a racy pre-read", async () => {
   const db = await createTestD1();
   let pending: any[] = [];

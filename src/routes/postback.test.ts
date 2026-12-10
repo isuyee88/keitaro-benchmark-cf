@@ -1455,3 +1455,233 @@ describe("#UnifiedClickId resolution ladder", () => {
     expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
   });
 });
+
+describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
+  it("POSTBACK_OPTIONAL_TID=true 或 tid= 空值时派生稳定 auto:<clickId>:<status> 键", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const payload = makePayload();
+      const clickToken = await ct3.sign(payload, SECRET);
+      const env = envOver({ DB: db, POSTBACK_OPTIONAL_TID: "true" });
+
+      const first = await app.request(
+        "/api/postback",
+        {
+          method: "POST",
+          headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+          body: JSON.stringify({ clickId: clickToken, status: "sale", revenue: 12 }),
+        },
+        env,
+      );
+      expect(first.status).toBe(200);
+      const firstBody = (await first.json()) as { meta: { conversionId: string; inserted: boolean } };
+      expect(firstBody.meta.conversionId).toBe(`auto:${payload.clickId}:sale`);
+      expect(firstBody.meta.inserted).toBe(true);
+
+      // 显式传 ?tid= 且未开 POSTBACK_OPTIONAL_TID 也可按 subid+status 覆写
+      const envDefault = envOver({ DB: db });
+      const second = await app.request(
+        `/api/postback?tid=&clickId=${encodeURIComponent(clickToken)}&status=sale&revenue=18`,
+        {
+          method: "POST",
+          headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+          body: JSON.stringify({ clickId: clickToken, status: "sale", revenue: 18 }),
+        },
+        envDefault,
+      );
+      expect(second.status).toBe(200);
+      const secondBody = (await second.json()) as {
+        meta: { conversionId: string; inserted: boolean; changes: number };
+      };
+      expect(secondBody.meta.conversionId).toBe(`auto:${payload.clickId}:sale`);
+      expect(secondBody.meta.inserted).toBe(false);
+      expect(secondBody.meta.changes).toBe(1);
+
+      const row = db.raw
+        .prepare("SELECT conversion_id, revenue, network_scope FROM conversions WHERE conversion_id = ?")
+        .get(`auto:${payload.clickId}:sale`) as { conversion_id: string; revenue: number; network_scope: string };
+      expect(row).toEqual({
+        conversion_id: `auto:${payload.clickId}:sale`,
+        revenue: 18,
+        network_scope: "global",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("postback 双写原币与账户币种换算值（支持负值扣回；缺失汇率时 account 列写 null 不静默混算）", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      db.raw
+        .prepare(
+          "INSERT INTO fx_rates (base_currency, quote_currency, rate, source) VALUES ('EUR', 'USD', 1.2, 'manual')",
+        )
+        .run();
+      const payloadEur = makePayload();
+      const tokenEur = await ct3.sign(payloadEur, SECRET);
+      const resEur = await postBody(
+        {
+          clickId: tokenEur,
+          conversionId: "fx-eur-neg",
+          status: "rejected",
+          revenue: -10,
+          payout: -5,
+          currency: "EUR",
+        },
+        envOver({ DB: db }),
+      );
+      expect(resEur.status).toBe(200);
+      const eurRow = db.raw
+        .prepare(
+          "SELECT currency, revenue, payout, account_currency, revenue_account, payout_account FROM conversions WHERE conversion_id = ?",
+        )
+        .get("fx-eur-neg") as Record<string, unknown>;
+      expect(eurRow).toEqual({
+        currency: "EUR",
+        revenue: -10,
+        payout: -5,
+        account_currency: "USD",
+        revenue_account: -12,
+        payout_account: -6,
+      });
+
+      const payloadJpy = makePayload();
+      const tokenJpy = await ct3.sign(payloadJpy, SECRET);
+      const resJpy = await postBody(
+        {
+          clickId: tokenJpy,
+          conversionId: "fx-jpy-missing",
+          status: "sale",
+          revenue: 1000,
+          payout: 500,
+          currency: "JPY",
+        },
+        envOver({ DB: db }),
+      );
+      expect(resJpy.status).toBe(200);
+      const jpyRow = db.raw
+        .prepare(
+          "SELECT currency, revenue, account_currency, revenue_account, payout_account FROM conversions WHERE conversion_id = ?",
+        )
+        .get("fx-jpy-missing") as Record<string, unknown>;
+      expect(jpyRow).toEqual({
+        currency: "JPY",
+        revenue: 1000,
+        account_currency: "USD",
+        revenue_account: null,
+        payout_account: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("跨 Network 传入相同 tid 时两条转化在 conversions 共存、互不覆盖且同 Network 不同 click 仍报 409", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const keyA = "npk_network_a_key_0001";
+      const keyB = "npk_network_b_key_0002";
+      const hashA = await sha256Hex(keyA);
+      const hashB = await sha256Hex(keyB);
+
+      db.raw
+        .prepare("INSERT INTO networks (id, name, status, postback_key_hash) VALUES (?, ?, 'active', ?)")
+        .run(101, "Network A", hashA);
+      db.raw
+        .prepare("INSERT INTO networks (id, name, status, postback_key_hash) VALUES (?, ?, 'active', ?)")
+        .run(202, "Network B", hashB);
+      db.raw
+        .prepare("INSERT INTO offers (id, name, url, network_id, status) VALUES (?, ?, ?, ?, 'active')")
+        .run(1001, "Offer A", "https://example.com/a", "101");
+      db.raw
+        .prepare("INSERT INTO offers (id, name, url, network_id, status) VALUES (?, ?, ?, ?, 'active')")
+        .run(1002, "Offer B", "https://example.com/b", "202");
+
+      const env = envOver({ DB: db });
+      const tokenA1 = await ct3.sign({ ...makePayload(), offerId: "1001", clickId: "clk-a-1" }, SECRET);
+      const tokenA2 = await ct3.sign({ ...makePayload(), offerId: "1001", clickId: "clk-a-2" }, SECRET);
+      const tokenB1 = await ct3.sign({ ...makePayload(), offerId: "1002", clickId: "clk-b-1" }, SECRET);
+
+      const postWithKey = (key: string, body: Record<string, unknown>) =>
+        app.request(
+          "/api/postback",
+          {
+            method: "POST",
+            headers: { "x-postback-key": key, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+          env,
+        );
+
+      // Network A 写入 shared-tid
+      const resA1 = await postWithKey(keyA, {
+        clickId: tokenA1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 10,
+      });
+      expect(resA1.status).toBe(200);
+      expect(await resA1.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", clickId: "clk-a-1", inserted: true, changes: 1 },
+      });
+
+      // Network B 写入完全相同的 tid，不得覆盖 Network A
+      const resB1 = await postWithKey(keyB, {
+        clickId: tokenB1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 30,
+      });
+      expect(resB1.status).toBe(200);
+      expect(await resB1.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", clickId: "clk-b-1", inserted: true, changes: 1 },
+      });
+
+      const countRow = db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get() as { n: number };
+      expect(countRow.n).toBe(2);
+
+      // Network A 独立更新同一 tid 的金额，不影响 Network B
+      const resAUpdate = await postWithKey(keyA, {
+        clickId: tokenA1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 18,
+      });
+      expect(resAUpdate.status).toBe(200);
+      expect(await resAUpdate.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", inserted: false, changes: 1 },
+      });
+
+      const rows = db.raw
+        .prepare("SELECT conversion_id, click_id, revenue, network_scope FROM conversions ORDER BY conversion_id")
+        .all() as Array<{ conversion_id: string; click_id: string; revenue: number; network_scope: string }>;
+      expect(rows).toEqual([
+        { conversion_id: "net:101:shared-tid", click_id: "clk-a-1", revenue: 18, network_scope: "network:101" },
+        { conversion_id: "net:202:shared-tid", click_id: "clk-b-1", revenue: 30, network_scope: "network:202" },
+      ]);
+
+      // 同 Network A 下不同 click 复用相同 tid 仍返回 409
+      const resAConflict = await postWithKey(keyA, {
+        clickId: tokenA2,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 99,
+      });
+      expect(resAConflict.status).toBe(409);
+      expect(await resAConflict.json()).toEqual({
+        ok: false,
+        status: 409,
+        error: "conversion attribution conflict",
+      });
+    } finally {
+      db.close();
+    }
+  });
+});

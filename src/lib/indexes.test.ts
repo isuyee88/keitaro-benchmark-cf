@@ -64,9 +64,9 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.66.0（0080 offer status_source）", () => {
+  it("迁移链最终 schema_version == 1.67.0（0081 fx_rates 与 tid 作用域化）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.66.0");
+    expect(row.value).toBe("1.67.0");
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_db_state'").get(),
     ).toBeTruthy();
@@ -110,9 +110,21 @@ describe("schema_version", () => {
     }
   });
 
-  it("conversions 具备 currency/cost/is_unique/conversion_type 列", () => {
+  it("conversions 具备 currency/cost/is_unique/conversion_type 及 0081 多币种/作用域列", () => {
     const cols = (db.raw.prepare("PRAGMA table_info(conversions)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(["currency", "cost", "is_unique", "conversion_type"]));
+    expect(cols).toEqual(
+      expect.arrayContaining([
+        "currency",
+        "cost",
+        "is_unique",
+        "conversion_type",
+        "account_currency",
+        "revenue_account",
+        "payout_account",
+        "network_scope",
+      ]),
+    );
+    expect(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='fx_rates'").get()).toBeTruthy();
   });
 
   it("campaigns 具备 default_source_id 与黑名单列", () => {

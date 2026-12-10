@@ -278,8 +278,8 @@ function resolveMacroValue(
       // 基础宏忽略参数变体（{click_id:x} 等价 {click_id}），保持既有行为不变
       const values: Record<string, string> = {
         click_id: rec.clickId || "",
-        conversion_id: rec.conversionId || "",
-        tid: rec.conversionId || "",
+        conversion_id: rec.rawTid ?? rec.conversionId ?? "",
+        tid: rec.rawTid ?? rec.conversionId ?? "",
         payout: rec.payout !== undefined ? String(rec.payout) : "",
         cost: rec.cost !== undefined ? String(rec.cost) : "",
         offer_id: rec.offerId || "",
