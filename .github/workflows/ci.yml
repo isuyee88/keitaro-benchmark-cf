@@ -130,12 +130,19 @@ jobs:
   # 注意：ci-summary 的阻塞循环当前**不含** e2e，因此即使转阻塞也需同步加入该循环与
   # ops/scripts/dev/delivery-gates.mjs 的 REQUIRED_GATES。
   e2e:
-    name: e2e (playwright)
+    name: e2e (playwright, shard ${{ matrix.shard }}/4)
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     continue-on-error: true
+    # 分片理由（2026-12-10 实测）：单 job 跑全量 992 条 test 在 2 worker 下
+    # **超过 30 分钟被 cancelled**（run 48430367512：23:29:19 起、23:59:33 取消），
+    # 等于门禁永不产出结论。改为 4 shard 并行，每片约 1/4 用例量，25 分钟足够。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
@@ -156,13 +163,13 @@ jobs:
           fi
       - name: Build
         run: npm run build
-      - name: Run Playwright suite
-        run: npx playwright test
+      - name: Run Playwright suite (shard ${{ matrix.shard }}/4)
+        run: npx playwright test --shard=${{ matrix.shard }}/4
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
