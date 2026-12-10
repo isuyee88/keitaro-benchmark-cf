@@ -81,12 +81,35 @@ describe("配置与密钥边界", () => {
 });
 
 describe("事件映射", () => {
-  it("Facebook：event_id=conversion_id、value/currency、click 参数、无 PII user_data", () => {
-    const payload = facebookEventPayload([conversion()], "Purchase", "USD");
+  it("Facebook：event_id=conversion_id、value/currency、click 参数、填充 user_data 与 event_source_url", async () => {
+    const payload = facebookEventPayload(
+      [
+        conversion({
+          clientIp: "203.0.113.10",
+          clientUserAgent: "Mozilla/5.0 TestAgent",
+          eventSourceUrl: "https://track.example/c/123?fbclid=IwAR0abc",
+          fbclid: "IwAR0abc",
+          fbc: "fb.1.1700000000000.IwAR0abc",
+          fbp: "fb.1.1700000000000.123456",
+          externalId: "ext-user-1",
+        }),
+      ],
+      "Purchase",
+      "USD",
+    );
     const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
     expect(data.event_id).toBe("conv-1");
     expect(data.event_name).toBe("Purchase");
     expect(data.action_source).toBe("website");
+    expect(data.event_source_url).toBe("https://track.example/c/123?fbclid=IwAR0abc");
+    const ud = data.user_data as Record<string, unknown>;
+    expect(ud.client_ip_address).toBe("203.0.113.10");
+    expect(ud.client_user_agent).toBe("Mozilla/5.0 TestAgent");
+    expect(ud.fbc).toBe("fb.1.1700000000000.IwAR0abc");
+    expect(ud.fbp).toBe("fb.1.1700000000000.123456");
+    expect(typeof ud.external_id).toBe("string");
+    expect((ud.external_id as string).length).toBe(64);
+    expect(ud.external_id).not.toBe("ext-user-1");
     expect((data.custom_data as Record<string, unknown>).value).toBe(12.5);
     expect((data.custom_data as Record<string, unknown>).currency).toBe("USD");
     expect((data.custom_data as Record<string, unknown>).content_ids).toEqual(["20"]);
@@ -95,15 +118,48 @@ describe("事件映射", () => {
     expect(JSON.stringify(payload.raw)).not.toMatch(/Email|phone|token/i);
   });
 
-  it("TikTok：properties 含 value/currency/order_id/click_id", () => {
-    const payload = tiktokEventPayload([conversion()], "Purchase", "EUR");
+  it("Facebook：无任何身份字段时不传空 user_data: {}", () => {
+    const payload = facebookEventPayload([conversion()], "Purchase", "USD");
+    const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
+    expect(data.user_data).toBeUndefined();
+    expect(data.event_source_url).toBeUndefined();
+  });
+
+  it("TikTok：properties 含 value/currency/order_id/click_id，且按平台要求填充 user/page", () => {
+    const payload = tiktokEventPayload(
+      [
+        conversion({
+          clientIp: "203.0.113.11",
+          clientUserAgent: "TikTokUA/1.0",
+          eventSourceUrl: "https://track.example/c/456?ttclid=tt-123",
+          ttclid: "tt-123",
+          externalId: "ext-tt-1",
+        }),
+      ],
+      "Purchase",
+      "EUR",
+    );
     const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
     expect(data.event_id).toBe("conv-1");
     expect(data.event).toBe("Purchase");
+    const user = data.user as Record<string, unknown>;
+    expect(user.ip).toBe("203.0.113.11");
+    expect(user.user_agent).toBe("TikTokUA/1.0");
+    expect(user.ttclid).toBe("tt-123");
+    expect(typeof user.external_id).toBe("string");
+    expect((user.external_id as string).length).toBe(64);
+    expect((data.page as Record<string, unknown>).url).toBe("https://track.example/c/456?ttclid=tt-123");
     expect((data.properties as Record<string, unknown>).order_id).toBe("conv-1");
     expect((data.properties as Record<string, unknown>).click_id).toBe("click-1");
     expect((data.properties as Record<string, unknown>).currency).toBe("EUR");
     expect(payload.eventIds).toEqual(["conv-1"]);
+  });
+
+  it("TikTok：无任何身份字段时不传空 user: {}", () => {
+    const payload = tiktokEventPayload([conversion()], "Purchase", "EUR");
+    const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
+    expect(data.user).toBeUndefined();
+    expect(data.page).toBeUndefined();
   });
 
   it("buildPlatformPayload 按平台分发，test_event_code 仅 Facebook", () => {
@@ -320,6 +376,7 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
 
     const after = await readCapiConfig(db);
     expect(after.facebook.cursor).toBe("2026-11-30T01:00:00.000Z");
+    expect(after.facebook.cursorId).toBe("conv-d1");
 
     // 游标已推进：再次调度不带 since → 无新转化
     const again = await runCapiDispatch(TOKEN_ENV, "facebook", after, "USD", {}, store);
@@ -330,6 +387,112 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
     const rows = await db.prepare("SELECT category, action, status FROM admin_logs WHERE category = 'capi'").all();
     expect(rows.results).toHaveLength(1);
     expect((rows.results?.[0] as { action: string }).action).toBe("outbound_event");
+  });
+
+  it("复合游标 (created_at, conversion_id)：同时间戳分批拉取不漏发且推进 cursorId", async () => {
+    const db = await createTestD1();
+    const config = enabledConfig("facebook", "pixel-1");
+    await saveCapiConfig(db, config);
+
+    const ts = "2026-11-30T05:00:00.000Z";
+    for (const cid of ["conv-1", "conv-2", "conv-3"]) {
+      await db
+        .prepare(
+          `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+           VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+        )
+        .bind(cid, `click-${cid}`, "11", "21", 10, ts)
+        .run();
+    }
+
+    const store = createD1CapiStore(db);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+
+    // 第一批 limit=2：拿到 conv-1, conv-2
+    const s1 = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      config,
+      "USD",
+      { since: "2026-01-01T00:00:00.000Z", limit: 2, fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(s1.delivered).toBe(true);
+    expect(s1.conversions).toBe(2);
+
+    const cfg1 = await readCapiConfig(db);
+    expect(cfg1.facebook.cursor).toBe(ts);
+    expect(cfg1.facebook.cursorId).toBe("conv-2");
+
+    // 第二批不传 since：使用复合游标 (ts, 'conv-2')，应拿到同时间戳的 conv-3！
+    const s2 = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      cfg1,
+      "USD",
+      { limit: 2, fetchImpl: fetchMock as unknown as typeof fetch },
+      store,
+    );
+    expect(s2.delivered).toBe(true);
+    expect(s2.conversions).toBe(1);
+
+    const cfg2 = await readCapiConfig(db);
+    expect(cfg2.facebook.cursor).toBe(ts);
+    expect(cfg2.facebook.cursorId).toBe("conv-3");
+
+    const sentIds = fetchMock.mock.calls.flatMap((call) => {
+      const body = JSON.parse((call[1] as { body: string }).body) as { data: Array<{ event_id: string }> };
+      return body.data.map((d) => d.event_id);
+    });
+    expect(sentIds).toEqual(["conv-1", "conv-2", "conv-3"]);
+  });
+
+  it("D1 loadConversionsForDispatch 从 conversion_click_context 读取 ip/ua/event_source_url/fbc/fbp/ttclid", async () => {
+    const db = await createTestD1();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+      )
+      .bind("conv-ctx-1", "click-ctx-1", "11", "21", 25, "2026-11-30T06:00:00.000Z")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO conversion_click_context
+         (campaign_id, click_id, schema_version, captured_at, expires_at, payload_hash, network_json, client_json, dimensions_json, sub_ids_json, raw_cf_status)
+         VALUES (?, ?, 1, ?, 9999999999, 'h', ?, ?, ?, ?, 'absent')`,
+      )
+      .bind(
+        "11",
+        "click-ctx-1",
+        "2026-11-30T05:59:00.000Z",
+        JSON.stringify({ ip: "198.51.100.7" }),
+        JSON.stringify({
+          userAgent: "CtxBrowser/2.0",
+          externalId: "ext-ctx-1",
+          eventSourceUrl: "https://lp.example/offer?fbclid=IwAR999",
+          fbclid: "IwAR999",
+          fbp: "fb.1.1700000000000.9876",
+          ttclid: "tt-ctx-999",
+        }),
+        JSON.stringify({ referrer: "https://ref.example/page" }),
+        JSON.stringify(["s1"]),
+      )
+      .run();
+
+    const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 25);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      conversionId: "conv-ctx-1",
+      clientIp: "198.51.100.7",
+      clientUserAgent: "CtxBrowser/2.0",
+      eventSourceUrl: "https://lp.example/offer?fbclid=IwAR999",
+      fbclid: "IwAR999",
+      fbp: "fb.1.1700000000000.9876",
+      ttclid: "tt-ctx-999",
+      externalId: "ext-ctx-1",
+    });
+    expect(events[0].fbc).toMatch(/^fb\.1\.\d+\.IwAR999$/);
   });
 
   it("rejected 转化不进入调度窗口", async () => {

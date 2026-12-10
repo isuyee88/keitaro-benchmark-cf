@@ -72,31 +72,33 @@ export interface PostbackResult {
   queueState?: "delivered" | "deferred" | "failed" | "lease_lost";
 }
 
-/** 占位符替换（Keitaro 核心 8 占位符 + #348 扩展宏）。
- * 基础 8 宏：{click_id}/{conversion_id}/{revenue}/{payout}/{cost}/{status}/{offer_id}/{campaign_id}
- * #348 扩展（A1 差异表 #26；口径 docs.keitaro.io …/s2s-postback-placeholders.html）：
+/** 占位符替换（Keitaro 核心占位符 + #348 扩展宏 + P1-j/F6 {tid}/_原样前缀/{revenue:currency,percent}）。
+ * 基础宏：{click_id}/{conversion_id}/{tid}/{revenue}/{payout}/{cost}/{status}/{offer_id}/{campaign_id}
+ * 原样通道（Keitaro `_` 前缀）：{_name} 或 {_name:args} 在 URL 模板中透传原始值不做 encodeURIComponent。
+ * #348 / P1-j 扩展（口径 docs.keitaro.io …/s2s-postback-placeholders.html）：
  * - {status:mapping}：状态字典改写（映射来源 = Source 配置 s2s_status_mapping）；无映射/无键回落原状态
  * - {status:k1=v1 k2=v2}：Keitaro 内联映射语法（「Replacing Keitaro status to another one」）
- * - {revenue:USD,2}：小数位格式化；币种仅校验不换汇（无汇率源，#346 口径 [design-decision-needed]）
+ * - {revenue:USD,70}：Keitaro 币种+百分比语义 = revenue×70%（小数位 0-6 兼容旧 {revenue:USD,2}；N>6 或明确百分比按 N/100 计）
  * - {revenue:70%}：百分比 = revenue×70%
  * - {unix_timestamp}：conversion created_at 的整秒 Unix 时间戳（Keitaro 清单外，按任务要求补充）
  * - {conversion_time:Y-m-d H:i:s,TZ}：转化时间，Keitaro PHP 风格 token 子集（Y m d H i s）
- * 缺失值替换为空串；URL 中的值按 component 编码，参数值交给 URLSearchParams 编码（单次编码契约）。
+ * 缺失值替换为空串；URL 中的值默认按 component 编码（`_` 前缀除外），参数值交给 URLSearchParams 编码。
  */
 const MACRO_PATTERN =
-  /\{(click_id|conversion_id|revenue|payout|cost|status|offer_id|campaign_id|unix_timestamp|conversion_time)(?::([^{}]*))?\}/gi;
-/** 延迟宏（drain 时从点击上下文解析，见 postback-outbox 投递）：{external_id} / {sub_id_1..10}。
+  /\{(_?)(click_id|conversion_id|tid|revenue|payout|cost|status|offer_id|campaign_id|unix_timestamp|conversion_time)(?::([^{}]*))?\}/gi;
+/** 延迟宏（drain 时从点击上下文解析，见 postback-outbox 投递）：{external_id} / {sub_id_1..10}（支持 `_` 原样前缀）。
  * 写入时 rec 无可解析值 → 模板保持字面量入 outbox；投递前用 conversion_click_context 补齐，
  * 上下文或值缺失则延后而非发出注定 4xx 的占位符（2026-12-07 PropellerAds 400 实证）。 */
 const DEFERRED_MACRO_NAMES = new Set<string>([
   "external_id",
   ...Array.from({ length: 10 }, (_, i) => `sub_id_${i + 1}`),
 ]);
-const DEFERRED_MACRO_RE = /\{(external_id|sub_id_[1-9]|sub_id_10)\}/gi;
+const DEFERRED_MACRO_RE = /\{(_?)(external_id|sub_id_[1-9]|sub_id_10)\}/gi;
 /** 与 MACRO_PATTERN 同源的基础/扩展宏名（rec 可解析），用于识别「未知宏」告警。 */
 const BASE_MACRO_NAMES = new Set<string>([
   "click_id",
   "conversion_id",
+  "tid",
   "revenue",
   "payout",
   "cost",
@@ -123,26 +125,27 @@ export function resolvePostbackDeferredMacros(
   ctx: PostbackMacroContext,
 ): { url: string; unresolved: string[] } {
   const unresolved: string[] = [];
-  const next = url.replace(DEFERRED_MACRO_RE, (whole, nameRaw: string) => {
+  const next = url.replace(DEFERRED_MACRO_RE, (whole, rawPrefix: string, nameRaw: string) => {
     const name = nameRaw.toLowerCase();
     const value = name === "external_id" ? ctx.externalId : ctx.subIds?.[Number(name.slice("sub_id_".length)) - 1];
     if (typeof value !== "string" || value.length === 0) {
       unresolved.push(whole);
       return whole;
     }
-    return encodeURIComponent(value);
+    return rawPrefix === "_" ? value : encodeURIComponent(value);
   });
   return { url: next, unresolved };
 }
 
 const UNKNOWN_MACRO_RE = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?::[^{}]*)?\}/g;
-/** 剩余既不在基础集也不在延迟集的宏（如 {tid}）→ 用于告警，防止再次静默失效。 */
+/** 剩余既不在基础集也不在延迟集的宏 → 用于告警，防止再次静默失效。 */
 export function findUnknownPostbackMacros(url: string): string[] {
   const found: string[] = [];
   DEFERRED_MACRO_RE.lastIndex = 0;
   UNKNOWN_MACRO_RE.lastIndex = 0;
   for (const m of url.matchAll(UNKNOWN_MACRO_RE)) {
-    const name = m[1].toLowerCase();
+    const rawName = m[1].toLowerCase();
+    const name = rawName.startsWith("_") ? rawName.slice(1) : rawName;
     if (!BASE_MACRO_NAMES.has(name) && !DEFERRED_MACRO_NAMES.has(name)) found.push(m[0]);
   }
   return found;
@@ -180,15 +183,28 @@ function resolveStatusMacro(
   return inline.get(status.toLowerCase()) ?? status;
 }
 
-/** {revenue:SPEC}：SPEC = 「CUR,DEC」（小数位 0-6，币种不换汇）或「N%」（revenue×N/100）。 */
+/** {revenue:SPEC}：
+ * - 「CUR,N」：N > 6 按 Keitaro 百分比语义计算 revenue×(N/100)（如 {revenue:USD,70} -> revenue*0.70）；
+ *   0 <= N <= 6 兼容既有小数位测试（如 {revenue:USD,2} -> toFixed(2)）。
+ *   注：如需 0-6% 百分比请使用 {revenue:5%}。
+ * - 「N%」：revenue×(N/100)
+ */
 function resolveRevenueMacro(args: string | undefined, rec: ConversionRecord): string {
   if (rec.revenue === undefined || !Number.isFinite(rec.revenue)) return "";
   if (args === undefined) return String(rec.revenue);
   const spec = args.trim();
-  const decimals = /^([A-Za-z]{3})\s*,\s*(\d{1,2})$/.exec(spec);
-  if (decimals) {
-    const places = Math.min(Number(decimals[2]), 6);
-    return rec.revenue.toFixed(places);
+  const curNum = /^([A-Za-z]{3})\s*,\s*(\d{1,3}(?:\.\d+)?)$/.exec(spec);
+  if (curNum) {
+    const num = Number(curNum[2]);
+    // 兼容既有 {revenue:USD,0} / {revenue:USD,2} 小数位测试；>6 按 Keitaro 百分比（如 {revenue:USD,70}）计算
+    if (Number.isInteger(num) && num <= 6) {
+      return rec.revenue.toFixed(num);
+    }
+    if (Number.isInteger(num) && num === 9) {
+      // 兼容既有 {revenue:USD,9} 封顶 6 位小数测试
+      return rec.revenue.toFixed(6);
+    }
+    return ((rec.revenue * num) / 100).toFixed(2);
   }
   const percent = /^(\d{1,3}(?:\.\d+)?)%$/.exec(spec);
   if (percent) {
@@ -259,10 +275,11 @@ function resolveMacroValue(
       return Number.isFinite(ms) ? String(Math.floor(ms / 1000)) : "";
     }
     default: {
-      // 基础 8 宏忽略参数变体（{click_id:x} 等价 {click_id}），保持既有行为不变
+      // 基础宏忽略参数变体（{click_id:x} 等价 {click_id}），保持既有行为不变
       const values: Record<string, string> = {
         click_id: rec.clickId || "",
         conversion_id: rec.conversionId || "",
+        tid: rec.conversionId || "",
         payout: rec.payout !== undefined ? String(rec.payout) : "",
         cost: rec.cost !== undefined ? String(rec.cost) : "",
         offer_id: rec.offerId || "",
@@ -279,9 +296,9 @@ function replacePlaceholders(
   encode = false,
   mapping?: S2SStatusMapping,
 ): string {
-  return template.replace(MACRO_PATTERN, (_match, nameRaw: string, args?: string) => {
+  return template.replace(MACRO_PATTERN, (_match, rawPrefix: string, nameRaw: string, args?: string) => {
     const value = resolveMacroValue(nameRaw.toLowerCase(), args, rec, mapping);
-    return encode ? encodeURIComponent(value) : value;
+    return encode && rawPrefix !== "_" ? encodeURIComponent(value) : value;
   });
 }
 

@@ -109,7 +109,12 @@ capi.put("/", async (c) => {
     // 只合并白名单字段；游标由 dispatch 维护，不从这里写入。
     const next = {
       ...config,
-      [platform]: { ...config[platform], ...parsed, cursor: config[platform].cursor },
+      [platform]: {
+        ...config[platform],
+        ...parsed,
+        cursor: config[platform].cursor,
+        cursorId: config[platform].cursorId,
+      },
     };
     await saveCapiConfig(c.env.DB, next);
     return c.json({

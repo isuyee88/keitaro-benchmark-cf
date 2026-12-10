@@ -594,8 +594,80 @@ describe("postback deferred macros (external_id / sub_id_N)", () => {
   });
 
   it("findUnknownPostbackMacros ignores base and deferred macros, flags the rest", () => {
-    const url = "https://a.example?c={click_id}&e={external_id}&t={tid}&r={revenue:USD,2}";
-    expect(findUnknownPostbackMacros(url)).toEqual(["{tid}"]);
-    expect(findUnknownPostbackMacros("https://a.example?c={conversion_id}")).toEqual([]);
+    const url =
+      "https://a.example?c={click_id}&e={external_id}&t={tid}&_t={_status}&u={unknown_macro}&r={revenue:USD,2}";
+    expect(findUnknownPostbackMacros(url)).toEqual(["{unknown_macro}"]);
+    expect(findUnknownPostbackMacros("https://a.example?c={conversion_id}&t={tid}&rc={_click_id}")).toEqual([]);
+  });
+
+  describe("P1-j / F6: {tid}, {_raw} unescaped prefix, and {revenue:currency,percent}", () => {
+    const rec: ConversionRecord = {
+      conversionId: "conv+1&2=3",
+      clickId: "click+4&5",
+      campaignId: "camp_789",
+      offerId: "offer_abc",
+      flowId: "flow_def",
+      landingId: "land_ghi",
+      sourceId: "source_jkl",
+      revenue: 100,
+      payout: 50.25,
+      cost: 10.1,
+      currency: "USD",
+      isUnique: true,
+      status: "sale",
+    };
+    const postback = (value: string): CampaignEntity => ({
+      id: "camp_789",
+      s2s_postbacks: JSON.stringify([{ name: "pb", value, method: "GET" }]),
+    });
+
+    it("resolves {tid} identically to {conversion_id} and supports {_tid} / {_status} / {_click_id} raw unescaped prefix", () => {
+      const reqs = buildPostbackRequests(
+        rec,
+        postback(
+          "https://a.com/pb?tid={tid}&raw_tid={_tid}&raw_click={_click_id}&enc_click={click_id}&raw_st={_status:sale=s+1}",
+        ),
+        null,
+        null,
+      );
+      expect(reqs[0].url).toBe(
+        "https://a.com/pb?tid=conv%2B1%262%3D3&raw_tid=conv+1&2=3&raw_click=click+4&5&enc_click=click%2B4%265&raw_st=sale",
+      );
+    });
+
+    it("passes raw value without encodeURIComponent for {_raw_macro} in template and preserves raw in params", () => {
+      const reqs = buildPostbackRequests(
+        { ...rec, status: "sale" },
+        postback("https://a.com/pb?c={_conversion_id}&s={_status:sale=ok:1}"),
+        null,
+        null,
+      );
+      expect(reqs[0].url).toBe("https://a.com/pb?c=conv+1&2=3&s=ok:1");
+    });
+
+    it("computes {revenue:USD,70} as revenue * 0.70 (Keitaro percent semantics) while keeping {revenue:USD,2} decimal compatibility", () => {
+      // {revenue:USD,70} -> 100 * 0.7 = 70.00
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:USD,70}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=70.00",
+      );
+      // {revenue:EUR,25} -> 100 * 0.25 = 25.00
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:EUR,25}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=25.00",
+      );
+      // {revenue:USD,100} -> 100 * 1.00 = 100.00
+      expect(buildPostbackRequests(rec, postback("https://a.com/pb?r={revenue:USD,100}"), null, null)[0].url).toBe(
+        "https://a.com/pb?r=100.00",
+      );
+      // {revenue:USD,2} -> legacy 2 decimal places compatibility (100.5 -> 100.50)
+      expect(
+        buildPostbackRequests({ ...rec, revenue: 100.5 }, postback("https://a.com/pb?r={revenue:USD,2}"), null, null)[0]
+          .url,
+      ).toBe("https://a.com/pb?r=100.50");
+      // {revenue:70%} -> still works
+      expect(
+        buildPostbackRequests({ ...rec, revenue: 100.5 }, postback("https://a.com/pb?r={revenue:70%}"), null, null)[0]
+          .url,
+      ).toBe("https://a.com/pb?r=70.35");
+    });
   });
 });
