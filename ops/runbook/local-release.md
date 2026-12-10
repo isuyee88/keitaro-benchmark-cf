@@ -332,3 +332,16 @@ QA 上线只证明接收器可用。真实外部 LP → CTA → Offer → conver
 `ci.yml` 只承担 PR/push 校验；`deploy.yml` 于 2026-12-04 重新启用，但仅作为 strict 自动部署入口（见 §5.2），不改变本机发布授权链，其恒 `--bypass` 的旧实现已由 #1196 移除。`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml` 以及无人调用的 dispatch 校验脚本已移除。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
 
 不再自动触发 Preview、push-main 告警和 Issue 关闭；发布入口拒绝缺少正常合并 PR 的 main。独立审查、真实验收、Issue 更新由阶段负责人明确完成。恢复 Actions 属于另一项流程变更，不自动开启。
+
+## 9. 发布证据归档与远端同步（issue #1196）
+
+发布证据（`release.json` + `cloudflare-release.json` 等）默认只落本机 `<git-common-dir>/local-releases/<releaseId>/`，CI 无法读取。为让 CI 也能核验 exact receipts，`ops/run.mjs evidence` 把该证据树打包成**确定性**归档（同一输入 -> 同一 `treeSha256`），并存到 `<git-common-dir>/local-release-archives/<releaseId>/`，附 `MANIFEST.json`（逐文件 sha256 + treeSha256，仅由文件内容与相对路径决定，不受归档时间戳影响）：
+
+```powershell
+node ops/run.mjs evidence archive <releaseId|latest>   # 归档（deploy 成功后也会自动执行）
+node ops/run.mjs evidence list                         # 列出已归档 release
+node ops/run.mjs evidence read <releaseId>             # 回读并逐文件校验（供 CI exact-receipt 核验；失败即拒绝）
+node ops/run.mjs evidence sync <releaseId> --r2-bucket=<name> [--r2-prefix=release-evidence]
+```
+
+`evidence read` 只回读哈希与元信息，不把可能含平台响应/身份的原始字节外泄；归档内任一文件被篡改、缺失或 `treeSha256` 不符都会抛错退出（非 0）。`evidence sync` 是**尽力而为**的远端同步：仅当提供 `--r2-bucket` 或环境变量 `CLOUDFLARE_RELEASE_EVIDENCE_R2_BUCKET` 时，才会用 `wrangler r2 object put` 把归档（`MANIFEST.json` + 全部证据文件）上传到 `<prefix>/<releaseId>/…`；未配置 bucket 时安全跳过。未配置 R2 时，本地确定性归档本身即为可复现、可同步的校验证据。本功能是纯增量：不改动 `local-releases` 本体读写，不改变任何部署门禁判定。

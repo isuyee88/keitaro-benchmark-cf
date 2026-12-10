@@ -16,6 +16,14 @@ import { guardedMigration, manualRelease } from "./scripts/dev/manual-release.mj
 import { parseUploadConfirmationArgs } from "./scripts/dev/local-upload-confirmation.mjs";
 import { parseDeployFlags } from "./scripts/dev/deploy-cli.mjs";
 import { builtArtifactSha256 } from "./scripts/dev/local-deploy.mjs";
+import {
+  gitCommonDir,
+  archiveRelease,
+  readArchive,
+  listArchives,
+  syncToR2,
+  resolveReleaseId,
+} from "./scripts/dev/release-evidence-archive.mjs";
 
 const WRANGLER = resolve("node_modules/wrangler/bin/wrangler.js");
 const rest = process.argv.slice(2); // 去掉 node run.mjs
@@ -81,6 +89,15 @@ async function deployShared(target) {
   console.log(
     `[deploy] ${bypass ? "BYPASS" : "STRICT"} 发布通过 ${result.sha}；version=${result.version_id}；release=${result.releaseId}`,
   );
+  // issue #1196：deploy 成功后把最新发布证据归档到可同步位置（纯增量，不改门禁判定）。
+  try {
+    const archived = archiveRelease({ common: gitCommonDir(), releaseId: result.releaseId });
+    console.log(
+      `[deploy] 证据已归档 → ${archived.archiveDir}；treeSha256=${archived.manifest.treeSha256}（可用 ops/run.mjs evidence read ${result.releaseId} 回读）`,
+    );
+  } catch (e) {
+    console.warn(`[deploy] 发布证据归档失败（不影响部署结果）：${e.message}`);
+  }
 }
 
 async function confirmUpload(args) {
@@ -132,6 +149,32 @@ try {
     const { verifyReaderFloor } = await import("./scripts/dev/local-reader-floor-recovery-adapter.mjs");
     const result = await verifyReaderFloor(parseReaderFloorRecoveryArgs(rest.slice(1)));
     console.log(`[verify-reader-floor] ${result.outcome}; kind=${result.kind}; evidence=${result.evidenceSha256}`);
+  } else if (cmd === "evidence") {
+    const common = gitCommonDir();
+    const esub = rest[1];
+    const eargs = rest.slice(2);
+    if (esub === "archive") {
+      const releaseId = resolveReleaseId({ common, releaseId: eargs.find((a) => !a.startsWith("--")) ?? "latest" });
+      const r = archiveRelease({ common, releaseId });
+      console.log(`[evidence] ${r.manifest.count} 个文件 → ${r.archiveDir}；treeSha256=${r.manifest.treeSha256}`);
+    } else if (esub === "list") {
+      for (const id of listArchives({ common })) console.log(id);
+    } else if (esub === "read") {
+      const releaseId = eargs.find((a) => !a.startsWith("--"));
+      if (!releaseId) throw new Error("evidence read 需 <releaseId>");
+      console.log(JSON.stringify(readArchive({ common, releaseId }), null, 2));
+    } else if (esub === "sync") {
+      const bucket = eargs.find((a) => a.startsWith("--r2-bucket="))?.split("=")[1];
+      const prefix = eargs.find((a) => a.startsWith("--r2-prefix="))?.split("=")[1] ?? "release-evidence";
+      const releaseId = resolveReleaseId({ common, releaseId: eargs.find((a) => !a.startsWith("--")) });
+      const r = syncToR2({ common, releaseId, bucket, prefix, cwd: process.cwd() });
+      if (r.skipped) console.warn(`[evidence] sync 跳过：${r.reason}`);
+      else console.log(`[evidence] 已同步 ${r.objects.length} 个对象到 ${r.bucket}`);
+    } else {
+      throw new Error(
+        "evidence 用法: archive <id|latest> | list | read <id> | sync <id> [--r2-bucket=NAME] [--r2-prefix=PREFIX]",
+      );
+    }
   } else if (cmd === "d1") {
     const d1sub = rest[1]; // "migrate"
     const env = rest[2];
@@ -150,6 +193,10 @@ try {
   node ops/run.mjs recover-rollback <release-uuid> [--yes]
   node ops/run.mjs verify-reader-floor <original-release-uuid> --yes
   node ops/run.mjs d1 migrate staging|prod
+  node ops/run.mjs evidence archive <releaseId|latest>   # 归档发布证据到可同步位置（含 MANIFEST/treeSha256）
+  node ops/run.mjs evidence list                         # 列出已归档 release
+  node ops/run.mjs evidence read <releaseId>             # 回读/校验归档（供 CI exact-receipt 核验）
+  node ops/run.mjs evidence sync <releaseId> [--r2-bucket=NAME] [--r2-prefix=PREFIX]
   node ops/run.mjs health <base>`);
   }
 } catch (e) {
