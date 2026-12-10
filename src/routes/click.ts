@@ -86,7 +86,7 @@ import { newUnifiedClickId } from "../../shared/click-id";
 import { stableNetworkSignals } from "../lib/click-id-signals";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { requestFilterValues } from "../lib/request-filter-values";
-import { fetchFlowClickCounts } from "../lib/flow-click-counts";
+import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
 import {
   flowRuntimeUnavailable,
   loadCampaignConfig,
@@ -1391,6 +1391,7 @@ export async function executeClick(
   const flowCapReached = async (
     campaignId: string,
     flow: FlowConfig,
+    usedDegradedCounts = false,
   ): Promise<{ reached: boolean; reservationId: string | null }> => {
     // 模拟点击不占真实 Flow 名额：上限按“未满”继续评估，结果只用于展示。
     if (options.dryRun) return { reached: false, reservationId: null };
@@ -1407,7 +1408,9 @@ export async function executeClick(
     const stub = env.UNIQUE_DO
       ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
       : null;
-    if (!stub || typeof stub.reserveFlowClick !== "function") return { reached: false, reservationId: null };
+    if (!stub || typeof stub.reserveFlowClick !== "function") {
+      return { reached: usedDegradedCounts, reservationId: null };
+    }
     const caps = rows
       .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
       .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
@@ -1437,7 +1440,7 @@ export async function executeClick(
       };
     } catch (error) {
       console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
-      return { reached: false, reservationId: null };
+      return { reached: usedDegradedCounts, reservationId: null };
     }
   };
   // 中立对称退还：凭据非空且 DO 支持时，把某一 flow 的名额归还。失败只告警（与预留失败同口径，
@@ -1500,14 +1503,18 @@ export async function executeClick(
         );
       })
       .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
-    // Routing bypasses cross-request KV counts; AE itself remains an eventually aggregated estimate.
-    const flowClickCounts = flows.some((flow) => {
+    // P1-b: 启用 5s 缓存 + 短超时（≤60ms）+ 计数不可用时降级放行（由 DO reserveFlowClick 兜底硬容量）。
+    const hasLimitClicksFlows = flows.some((flow) => {
       if (flow.state !== "active" || flow.isDefault === 1) return false;
       const parsed = parseFlowFilters(flow.filters);
       return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
-    })
+    });
+    const rawFlowClickCounts = hasLimitClicksFlows
       ? await fetchFlowClickCounts(env, payload.campaignId, {
-          bypassCache: true,
+          bypassCache: false,
+          deadlineMs: hasExecutionCtx ? 60 : 200,
+          allowStaleOnFailure: true,
+          warnOnFailure: true,
           lifetimeFlows,
           waitUntil: (task) => {
             try {
@@ -1518,13 +1525,33 @@ export async function executeClick(
           },
         })
       : null;
+    // 当 AE 计数不可用（rawFlowClickCounts === null）时，仅在 env.UNIQUE_DO 可用且为非 OR 模式的非 IS_NOT limit_clicks 行降级放行（由后续 DO reserveFlowClick 兜底硬容量）；
+    // OR 模式不得注入 ZERO_FLOW_CLICKS（flowCapReached 对 OR 不做 DO 兜底），保持返回 null 让 limit_clicks 维持 unavailable，由其他已匹配分支决定；
+    // 对 IS_NOT limit_clicks 行或缺少 env.UNIQUE_DO 时同样保持 fail-closed（matchesNormalizedFlow 中 counts 为 null 时 unavailable）。
+    const degradedFlowIds = new Set<string>();
+    const effectiveCountsForFlow = (f: FlowConfig): FlowClickCountMap | null => {
+      if (rawFlowClickCounts !== null) return rawFlowClickCounts;
+      if (!env.UNIQUE_DO) return null;
+      const parsed = parseFlowFilters(f.filters);
+      if (!parsed.ok || parsed.config.mode === "OR") return null;
+      const hasIsNotLimit = parsed.config.rows.some(
+        (row) => row.type === "limit_clicks" && row.mode === "IS_NOT" && row.values.length > 0,
+      );
+      if (hasIsNotLimit) return null;
+      const hasPositiveLimit = parsed.config.rows.some(
+        (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
+      );
+      if (!hasPositiveLimit) return null;
+      degradedFlowIds.add(f.flowId);
+      return new Map([[f.flowId, ZERO_FLOW_CLICKS]]);
+    };
     const activeMatching = flows
       .filter(
         (f) =>
           f.state === "active" &&
           f.isDefault !== 1 &&
           !capped.has(f.flowId) &&
-          matchesNormalizedFlow(f, flowInput, unique, flowClickCounts, cookieRecentVisits),
+          matchesNormalizedFlow(f, flowInput, unique, effectiveCountsForFlow(f), cookieRecentVisits),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
     const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
@@ -1626,7 +1653,7 @@ export async function executeClick(
       depth < MAX_CAP_RESELECTIONS &&
       !capped.has(selectedFlow.flowId)
     ) {
-      const cap = await flowCapReached(payload.campaignId, selectedFlow);
+      const cap = await flowCapReached(payload.campaignId, selectedFlow, degradedFlowIds.has(selectedFlow.flowId));
       if (cap.reached) {
         return selectFlow(
           payload,
@@ -2056,11 +2083,17 @@ export async function executeClick(
           captureGeneration: options.dryRun
             ? null
             : ((
-                await readTrustedCapture(env, {
-                  campaignId: version.campaignId,
-                  flowId: version.flowId,
-                  schemaRevision: version.schemaRevision,
-                })
+                await timed(timingOn, c, "capture-authority", () =>
+                  readTrustedCapture(
+                    env,
+                    {
+                      campaignId: version.campaignId,
+                      flowId: version.flowId,
+                      schemaRevision: version.schemaRevision,
+                    },
+                    version.v === 2 ? { verifiedDeliveryVersion: version } : undefined,
+                  ),
+                )
               )?.generation ?? null),
           binding: targetBinding,
           defer,

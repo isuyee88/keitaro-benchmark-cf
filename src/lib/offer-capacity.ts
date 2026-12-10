@@ -250,6 +250,7 @@ export async function resolveCapacityOffer(
   | (OfferLandingMetadata & {
       offerId: string;
       url: string;
+      status?: string;
       redirectType: OfferRedirectType;
       networkOfferParameters?: NetworkOfferParameter[];
       capacity: OfferCapacity;
@@ -267,6 +268,7 @@ export async function resolveCapacityOffer(
         ...offerLandingMetadata(loaded.row),
         offerId: String(loaded.row.id),
         url: loaded.row.url,
+        status: loaded.row.status,
         redirectType: normalizeRedirectType(loaded.row.redirect_type),
         networkOfferParameters: parseNetworkOfferParameters(loaded.row.network_offer_parameters),
         capacity: loaded.capacity,

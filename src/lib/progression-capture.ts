@@ -8,7 +8,15 @@ import {
 } from "../../shared/progression-report-contract";
 import { progressionDataset } from "./progression-query";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
-import { dbSession, executeBatch, executeSql, prepareStmt, queryOne } from "../infra/db";
+import {
+  dbSession,
+  executeBatch,
+  executeSql,
+  hotPathReadMode,
+  hotPathSession,
+  prepareStmt,
+  queryOne,
+} from "../infra/db";
 import { flowVisibleForCampaignExprSql } from "./flow-visibility";
 
 export interface TrustedCapture {
@@ -21,7 +29,7 @@ export interface CaptureEpoch extends TrustedCapture {
   ingestionUntil: string | null;
   ingestionEvidence: string | null;
 }
-type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA">;
+type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA"> & Partial<Pick<Env, "CLICK_READ_MODE">>;
 type ControlResult = { ok: true } | { ok: false; code: "invalid_evidence" | "capture_unavailable" };
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -40,6 +48,11 @@ function primary(env: CaptureEnv): D1DatabaseSession {
   // Missing session support is an unknown authority, never a replica/fallback decision.
   if (typeof env.DB?.withSession !== "function") throw new Error("Capture primary unavailable");
   return dbSession(env.DB, "first-primary") as unknown as D1DatabaseSession;
+}
+function readSession(env: CaptureEnv): D1DatabaseSession {
+  // Missing session support is an unknown authority, never a replica/fallback decision.
+  if (typeof env.DB?.withSession !== "function") throw new Error("Capture read session unavailable");
+  return hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)) as unknown as D1DatabaseSession;
 }
 function servingVersion(env: CaptureEnv): { id: string; tag: string } | null {
   const version = env.CF_VERSION_METADATA;
@@ -225,10 +238,19 @@ export async function closeCaptureDeployment(env: CaptureEnv): Promise<ControlRe
   }
 }
 
-/** Primary current privacy/collect/state and the exact admitted serving version; callers preserve navigation on null. */
+/** Read current privacy/collect/state and the exact admitted serving version (replica by default, CLICK_READ_MODE=primary fallback); callers preserve navigation on null. */
 export async function readTrustedCapture(
   env: CaptureEnv,
   scope: ProgressionScope & { schemaRevision?: string },
+  options?: {
+    verifiedDeliveryVersion?: {
+      flowVersionId: string;
+      campaignId: string;
+      flowId: string;
+      schemaRevision: string;
+      mode: string;
+    } | null;
+  },
 ): Promise<TrustedCapture | null> {
   const version = servingVersion(env),
     role = progressionDataset(env.ENVIRONMENT);
@@ -241,7 +263,7 @@ export async function readTrustedCapture(
   )
     return null;
   try {
-    const db = primary(env);
+    const db = readSession(env);
     const current = (session: D1DatabaseSession) =>
       queryOne<Record<string, unknown>>(
         session,
@@ -255,14 +277,24 @@ export async function readTrustedCapture(
       AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
         [role, scope.campaignId, scope.flowId, version.id, version.tag],
       );
+    const preVerified = options?.verifiedDeliveryVersion;
     const row = await boundedRead(
       (async () => {
         const candidate = await current(db);
-        if (!candidate || !(await verifiedPublication(db, candidate, scope))) return null;
+        if (!candidate) return null;
+        const alreadyVerified =
+          candidate.delivery_mode === "paired" &&
+          preVerified &&
+          preVerified.mode === "paired" &&
+          preVerified.flowVersionId === candidate.delivery_version_id &&
+          preVerified.campaignId === scope.campaignId &&
+          preVerified.flowId === scope.flowId &&
+          preVerified.schemaRevision === candidate.schema_revision;
+        if (!alreadyVerified && !(await verifiedPublication(db, candidate, scope))) return null;
         if (candidate.delivery_mode === "independent") return candidate;
         // Hash reads yield to concurrent graph/privacy/release changes. Recheck
-        // current authority on a fresh primary, within the original deadline.
-        const confirmed = await current(primary(env));
+        // current authority on a fresh session within the original deadline.
+        const confirmed = await current(readSession(env));
         return confirmed &&
           confirmed.generation === candidate.generation &&
           confirmed.schema_revision === candidate.schema_revision &&

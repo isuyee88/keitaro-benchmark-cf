@@ -330,13 +330,44 @@ describe("full Flow filters at the real click boundary", () => {
   });
 
   it.each([undefined, { data: null }, { data: [{ flowId: "1", per_hour: -1, rolling_24h: 0, all_time: 0 }] }])(
-    "does not treat failed counters as zero: %j",
+    "fails closed for IS_NOT limit_clicks when counters are unavailable: %j",
     async (result) => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const filters = config([row("limit_clicks", ["10"], { mode: "IS_NOT", window: "per_hour" })]);
       expect((await hit(filters, { sql: vi.fn().mockResolvedValue(result) })).host).toBe("fallback.example");
     },
   );
+
+  it("admits IS limit_clicks flow when counters are unavailable (DO reserveFlowClick enforces hard cap)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const filters = config([row("limit_clicks", ["10"], { mode: "IS", window: "per_hour" })]);
+    const reserve = vi.fn().mockResolvedValue({ admitted: true, count: 1 });
+    expect((await hit(filters, { sql: vi.fn().mockResolvedValue(undefined), reserve })).host).toBe("matched.example");
+    expect(reserve).toHaveBeenCalledOnce();
+  });
+
+  it("does not misclassify OR limit_clicks as matched when AE counters are unavailable", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const reserve = vi.fn().mockResolvedValue({ admitted: true, count: 1 });
+    const sql = vi.fn().mockResolvedValue(undefined);
+    // OR + limit_clicks + unmatched country(CA): limit_clicks must stay unavailable so flow falls back without DO reserve
+    const unmatchedOr = config([row("limit_clicks", ["10"], { window: "per_hour" }), row("country", ["CA"])], "OR");
+    expect((await hit(unmatchedOr, { sql, reserve })).host).toBe("fallback.example");
+    expect(reserve).not.toHaveBeenCalled();
+
+    // OR + limit_clicks + matched country(US): admitted by country branch, still without DO cap reservation
+    const matchedOr = config([row("limit_clicks", ["10"], { window: "per_hour" }), row("country", ["US"])], "OR");
+    expect((await hit(matchedOr, { sql, reserve })).host).toBe("matched.example");
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it("fails closed for AND limit_clicks when AE counters are unavailable and DO reserveFlowClick throws", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const filters = config([row("limit_clicks", ["10"], { mode: "IS", window: "per_hour" })]);
+    const reserve = vi.fn().mockRejectedValue(new Error("DO down"));
+    expect((await hit(filters, { sql: vi.fn().mockResolvedValue(undefined), reserve })).host).toBe("fallback.example");
+    expect(reserve).toHaveBeenCalledOnce();
+  });
 });
 
 describe("real request input matrix at the click boundary (issue #190)", () => {

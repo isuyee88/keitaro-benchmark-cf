@@ -68,6 +68,23 @@ describe("#104 trusted capture authority and immutable epochs", () => {
     expect(DB.raw.prepare("SELECT COUNT(*) AS n FROM progression_capture_deployments").get().n).toBe(0);
   });
 
+  it("uses replica D1 by default for readTrustedCapture and supports primary fallback", async () => {
+    const { env, withSession } = await fixture();
+    expect(await registerVerifiedCaptureDeployment(env as never, proof())).toMatchObject({ ok: true });
+    expect(await enableProgressionCapture(env as never, scope)).toMatchObject({ ok: true });
+    withSession.mockClear();
+
+    const capture = await readTrustedCapture(env as never, scope);
+    expect(capture).toMatchObject({ evidence: `deployment:${deploymentId}` });
+    expect(withSession).toHaveBeenCalledWith("first-unconstrained");
+    expect(withSession).not.toHaveBeenCalledWith("first-primary");
+
+    withSession.mockClear();
+    const fallback = await readTrustedCapture({ ...env, CLICK_READ_MODE: "primary" } as never, scope);
+    expect(fallback).toMatchObject({ evidence: `deployment:${deploymentId}` });
+    expect(withSession).toHaveBeenCalledWith("first-primary");
+  });
+
   it("uses primary D1, creates a new current epoch and isolates scope and serving version", async () => {
     const { env, withSession } = await fixture();
     expect(await registerVerifiedCaptureDeployment(env as never, proof())).toMatchObject({ ok: true });

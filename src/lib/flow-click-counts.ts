@@ -13,6 +13,20 @@ export interface FlowClickCounts {
 export type FlowClickCountMap = ReadonlyMap<string, FlowClickCounts>;
 export const ZERO_FLOW_CLICKS: FlowClickCounts = Object.freeze({ per_hour: 0, rolling_24h: 0, all_time: null });
 const MAX_ROWS = 1000;
+const STALE_FALLBACK_MAX_MS = 60_000;
+const WARN_RATE_LIMIT_MS = 60_000;
+const lastWarnAt = new Map<string, number>();
+
+function warnCountUnavailable(campaignId: string, reason: string, now: number): void {
+  const prev = lastWarnAt.get(campaignId);
+  if (prev !== undefined && now - prev < WARN_RATE_LIMIT_MS) return;
+  if (lastWarnAt.size >= 512) {
+    const oldest = lastWarnAt.keys().next().value;
+    if (oldest !== undefined) lastWarnAt.delete(oldest);
+  }
+  lastWarnAt.set(campaignId, now);
+  console.warn({ event: "flow_click_counts_unavailable", campaignId, reason });
+}
 
 function parseRows(
   value: unknown,
@@ -43,12 +57,16 @@ function parseRows(
 }
 
 export interface FlowClickCountOptions {
-  /** Live routing must not reuse or publish cross-request KV count estimates. */
+  /** Bypass cross-request edge cache (false by default; routing uses 5s TTL + DO reserveFlowClick). */
   bypassCache?: boolean;
   now?: number;
   deadlineMs?: number;
   waitUntil?: (task: Promise<unknown>) => void;
   lifetimeFlows?: readonly FlowClickLifetimeFlow[];
+  /** Allow returning stale cached counts (up to 60s) when AE/SQL query fails or exceeds deadline. */
+  allowStaleOnFailure?: boolean;
+  /** Emit rate-limited warn log (at most once per 60s per campaign) on timeout/failure. */
+  warnOnFailure?: boolean;
 }
 
 /** Short-window AE estimates plus receipt-backed permanent history; unknown lifetime stays null. */
@@ -72,6 +90,7 @@ export async function fetchFlowClickCounts(
   const deadline = Date.now() + deadlineMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expired = false;
+  let staleFallback: FlowClickCountMap | null = null;
   const operation = async (): Promise<FlowClickCountMap | null> => {
     const identity = flows.length
       ? [
@@ -93,10 +112,17 @@ export async function fetchFlowClickCounts(
         const raw = await statsCache.get(cacheKey);
         if (raw && raw.length <= 1024 * 1024) {
           const cached = JSON.parse(raw);
-          if (Number.isFinite(cached.at) && cached.at <= now && now - cached.at < flowClickCountTtlMs(env)) {
-            const parsed = parseRows(cached.data, true, false);
-            if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
-              return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
+          if (Number.isFinite(cached.at) && cached.at <= now) {
+            const age = now - cached.at;
+            if (age < flowClickCountTtlMs(env)) {
+              const parsed = parseRows(cached.data, true, false);
+              if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
+                return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
+            } else if (options.allowStaleOnFailure && age <= STALE_FALLBACK_MAX_MS) {
+              const parsed = parseRows(cached.data, true, false);
+              if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
+                staleFallback = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
+            }
           }
         }
       } catch {
@@ -133,9 +159,9 @@ export async function fetchFlowClickCounts(
           )
         : Promise.resolve(null),
     ]);
-    if (expired) return null;
+    if (expired) return staleFallback;
     const parsed = parseRows(result?.data, false, flows.length > 0);
-    if (!parsed) return null;
+    if (!parsed) return staleFallback;
     for (const flow of flows) {
       const live = parsed.get(flow.flowId) ?? { ...ZERO_FLOW_CLICKS, tail: 0 };
       const historical = lifetime?.get(flow.flowId);
@@ -158,15 +184,21 @@ export async function fetchFlowClickCounts(
     return counts;
   };
   try {
-    return await Promise.race([
-      operation().catch(() => null),
-      new Promise<null>((resolve) => {
+    const res = await Promise.race([
+      operation().catch(() => {
+        if (options.warnOnFailure) warnCountUnavailable(campaignId, "query_failed", now);
+        return staleFallback;
+      }),
+      new Promise<FlowClickCountMap | null>((resolve) => {
         timer = setTimeout(() => {
           expired = true;
-          resolve(null);
+          if (options.warnOnFailure) warnCountUnavailable(campaignId, "deadline_exceeded", now);
+          resolve(staleFallback);
         }, deadlineMs);
       }),
     ]);
+    if (res === null && options.warnOnFailure) warnCountUnavailable(campaignId, "unavailable", now);
+    return res;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }

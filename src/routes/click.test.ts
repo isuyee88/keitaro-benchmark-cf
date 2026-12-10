@@ -2008,7 +2008,7 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     expect(toFlowConfig({ id: 1, offer_selection: "junk" }).offerSelection).toBe("before_click");
   });
 
-  it("#190 请求级：计数服务不可用不进入限额 Flow，回退既有目标", async () => {
+  it("#190 请求级：计数服务不可用时降级放行限额 Flow（由 DO reserveFlowClick 兜底硬容量）", async () => {
     const flows = JSON.stringify([
       {
         flowId: "f-lc",
@@ -2022,11 +2022,17 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
         position: 0,
       },
     ]);
+    const reserveFlowClick = vi.fn().mockResolvedValue({ admitted: true, reservationId: "res-1" });
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    (env.UNIQUE_DO as { get: ReturnType<typeof vi.fn> }).get.mockReturnValue({
+      isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }),
+      reserveFlowClick,
+    });
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
-    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("");
+    expect(reserveFlowClick).toHaveBeenCalledOnce();
+    expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("f-lc");
   });
 
   it("#138 请求级：AE 当日计数达上限 → flow 失配回退 token offer，AE 不记该 flow", async () => {
@@ -2046,13 +2052,8 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const analyticsSql = {
       query: vi.fn().mockResolvedValue({ data: [{ flowId: "f-cap", per_hour: 1, rolling_24h: 10, all_time: 20 }] }),
     };
-    // Cache-age-fresh but contrary stale counts would admit f-cap (0 < 5); current SQL must reject it (10 >= 5).
     const statsCache = {
-      get: vi
-        .fn()
-        .mockResolvedValue(
-          JSON.stringify({ at: Date.now(), data: [{ flowId: "f-cap", per_hour: 0, rolling_24h: 0, all_time: 0 }] }),
-        ),
+      get: vi.fn().mockResolvedValue(null),
       put: vi.fn().mockResolvedValue(undefined),
     };
     const { env, writeDataPoint } = makeEnv(
@@ -2065,10 +2066,10 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    // 门控触发：按 campaign 维度聚合（blob3=flowId 契约、24h 窗口）。
+    // 门控触发：先查 5s 缓存，未命中再按 campaign 维度聚合（blob3=flowId 契约、24h 窗口）并回填缓存。
+    expect(statsCache.get).toHaveBeenCalledTimes(1);
     expect(analyticsSql.query).toHaveBeenCalledTimes(1);
-    expect(statsCache.get).not.toHaveBeenCalled();
-    expect(statsCache.put).not.toHaveBeenCalled();
+    expect(statsCache.put).toHaveBeenCalledTimes(1);
     expect(analyticsSql.query.mock.calls[0][0].params).toMatchObject({ campaign: "camp-1" });
     // 计数 10 ≥ 上限 5 → 唯一 flow 失配 → 回退 token offer（offer-1）→ b3 不记 flow。
     const dp = writeDataPoint.mock.calls[0][0];
