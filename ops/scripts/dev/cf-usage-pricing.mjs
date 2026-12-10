@@ -72,14 +72,22 @@ export function unitCosts(usage, prices = PRICES) {
  *   4. 调优 fixedRatio：对照真实的 cron/alarm/admin 请求量占总请求的份额来更新。
  */
 export const CLASSIFICATION = Object.freeze({
-  workerRequests: Object.freeze({ bucket: "mixed", fixedRatio: 0.1, note: "点击/postback/报表为主; cron/alarm/管理端小占比" }),
+  workerRequests: Object.freeze({
+    bucket: "mixed",
+    fixedRatio: 0.1,
+    note: "点击/postback/报表为主; cron/alarm/管理端小占比",
+  }),
   workerCpuMs: Object.freeze({ bucket: "mixed", fixedRatio: 0.1, note: "同 workerRequests" }),
   doRequests: Object.freeze({ bucket: "variable", note: "UniqueShard/GlobalUniqueShard/ClickContextShard 去重路径" }),
   doRowsRead: Object.freeze({ bucket: "variable", note: "去重状态读取" }),
   doRowsWritten: Object.freeze({ bucket: "variable", note: "去重状态写入" }),
   kvReads: Object.freeze({ bucket: "mixed", fixedRatio: 0.05, note: "点击路径缓存读取为主; 预热/常驻小占比" }),
   kvWrites: Object.freeze({ bucket: "mixed", fixedRatio: 0.05, note: "同上" }),
-  d1RowsRead: Object.freeze({ bucket: "mixed", fixedRatio: 0.15, note: "postback 归因 + 报表查询为主; 管理端查询小占比" }),
+  d1RowsRead: Object.freeze({
+    bucket: "mixed",
+    fixedRatio: 0.15,
+    note: "postback 归因 + 报表查询为主; 管理端查询小占比",
+  }),
   d1RowsWritten: Object.freeze({ bucket: "variable", note: "转化+归因+outbox 同批原子写" }),
   logsEvents: Object.freeze({ bucket: "mixed", fixedRatio: 0.3, note: "告警/日志常驻; 其余随请求" }),
   aeWrites: Object.freeze({ bucket: "variable", note: "每个点击/回传采样写入" }),
@@ -108,10 +116,8 @@ export function costBreakdown(usage, prices = PRICES, classification = CLASSIFIC
     const cls = classification[metric] ?? {};
     const bucket = cls.bucket ?? "unclassified";
     const ratio = Number.isFinite(cls.fixedRatio) ? cls.fixedRatio : 0;
-    const fixedUsd =
-      bucket === "fixed" ? usd : bucket === "mixed" ? cents(usd * ratio) : 0;
-    const variableUsd =
-      bucket === "variable" ? usd : bucket === "mixed" ? cents(usd * (1 - ratio)) : 0;
+    const fixedUsd = bucket === "fixed" ? usd : bucket === "mixed" ? cents(usd * ratio) : 0;
+    const variableUsd = bucket === "variable" ? usd : bucket === "mixed" ? cents(usd * (1 - ratio)) : 0;
     buckets.fixed += fixedUsd;
     buckets.variable += variableUsd;
     if (bucket === "unclassified") buckets.unclassified += usd;
