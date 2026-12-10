@@ -33,6 +33,9 @@ import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
 import EntityRefLink from "../components/EntityRefLink";
+// #1148 C：/flows 列表恢复 ★ 收藏与「Favourite flows」过滤（与 Campaign 编辑器 Flows 面板共用同一后端语义）。
+import FlowFavouriteButton from "../components/FlowFavouriteButton";
+import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
 import {
@@ -54,6 +57,7 @@ import {
   type SelectionEpoch,
 } from "../lib/bulk-group";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { flowCampaignIds } from "../lib/flow-membership";
 import { entityHelpTopic } from "../lib/help";
 import { metricText, metricTone, totalsText } from "../lib/entity-metrics";
 import { L } from "../lib/ui-label";
@@ -316,6 +320,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [page, setPage] = useState(init.page);
   // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
   const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
+  // #1148 C：/flows「Favourite flows」过滤——URL favourite=1 恢复（刷新/深链保持），
+  // 服务端 ?favourite=1 与 Campaign 编辑器 Flows 面板同一语义。
+  const [favouriteOnly, setFavouriteOnly] = useState(() => init.favourite === "1");
   // #554：表格滚动视口可聚焦（方向键/PageUp/PageDown 键盘滚动），渲染后设置 tabIndex。
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -464,6 +471,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         landing: landing ?? "",
         dns: "",
         clicks: withClicks ? "1" : "",
+        favourite: favouriteOnly ? "1" : "",
         page,
         size: pageSize,
         sort,
@@ -486,6 +494,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     network,
     landing,
     withClicks,
+    favouriteOnly,
     page,
     pageSize,
     sort,
@@ -508,8 +517,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       landing: landing || undefined,
       // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
       clicks: withClicks || undefined,
+      // #1148 C：Flows 收藏过滤——服务端只返回 ★ 收藏的 Flow（URL favourite=1 可复现）。
+      favourite: favouriteOnly || undefined,
     }),
-    [deferredSearch, state, group, source, network, landing, withClicks],
+    [deferredSearch, state, group, source, network, landing, withClicks, favouriteOnly],
   );
   const sortOptions = useMemo(
     () => ({
@@ -538,6 +549,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           network: listFilters.network,
           landing: listFilters.landing,
           clicks: listFilters.clicks,
+          favourite: listFilters.favourite,
           sort,
           order,
           sinceIso: sortOptions.sinceIso,
@@ -557,6 +569,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       listFilters.network,
       listFilters.landing,
       listFilters.clicks,
+      listFilters.favourite,
       sort,
       order,
       sortOptions.sinceIso,
@@ -1589,6 +1602,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       case "group":
         // 纯文本口径（CSV/标签复用）；可点击版本见表格单元格 case "group"（#677）。
         return String(row.group_name ?? "—");
+      case "campaign_count":
+        // #1148 C：Flows 列表「Campaigns」列＝服务端按 campaign_flows 派生的 campaign_ids 长度
+        // （未关联显示 0，不显示“—”）。d4d5963e 退役 ObjectList 时该口径未接回，列表只剩“—”。
+        return String(flowCampaignIds(row).length);
       case "network_id":
         // #678：CSV 与单元格同口径输出联盟名称；联盟缺失时回落 ID。
         return (
@@ -1770,6 +1787,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         const label = String(name === "domains" ? (row.hostname ?? "") : (row.name ?? row.id));
         return (
           <Group gap={4} wrap="nowrap" className="tc-name-cell">
+            {/* #1148 C：Flows 列表名称列恢复 ★ 收藏开关（与 Campaign 编辑器 Flows 面板同一后端语义）。 */}
+            {name === "flows" && (
+              <FlowFavouriteButton
+                flowId={String(row.id)}
+                flowName={label}
+                isFavourite={Number(row.is_favourite) === 1}
+              />
+            )}
             <Link className="tc-link tc-campaign-name" to={`${config.path}/${row.id}`} title={label}>
               {label}
             </Link>
@@ -2084,6 +2109,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             w={200}
           />
         </div>
+        {/* #1148 C：Flows「Favourite flows」过滤——与 ★ 列同源（服务端 ?favourite=1），URL 可复现/可刷新。 */}
+        {name === "flows" && (
+          <div className="pt-7" data-testid={`${name}-filter-favourite`}>
+            <FlowFavouriteFilter
+              value={favouriteOnly}
+              onChange={(next) => {
+                setFavouriteOnly(next);
+                clearSelection();
+                resetPage();
+              }}
+            />
+          </div>
+        )}
         {ui.filters
           .filter((filter) => filter.enabled)
           .map((filter) => {
