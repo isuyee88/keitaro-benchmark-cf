@@ -724,7 +724,12 @@ async function readEntityEpoch(
       return null;
     }
     try {
-      const raw = await cache.get(keyFn(id));
+      // #1187（2026-12-10）：与 readLiveConfigVersion / readCampaignEpoch 保持一致——
+      // 实体 epoch 键同样遵守 CONFIG_SELECTOR_EDGE_TTL_SEC（默认 0=关闭，保持编辑后 5s 传播）。
+      // 此前这里是裸 `cache.get()`，只能吃 KV 默认 60s 边缘缓存；低流量 colo（点击间隔常 >60s）
+      // 每一击都会回中心存储，实测 US colo 比 AMS 多付 ~300ms。
+      const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+      const raw = edgeTtl > 0 ? await cache.get(keyFn(id), { cacheTtl: edgeTtl }) : await cache.get(keyFn(id));
       const token = raw && raw.trim() ? raw.trim() : null;
       memoMap.set(id, { token, at: Date.now() });
       return token;

@@ -1423,3 +1423,30 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     expect(newPuts.filter((k) => k.startsWith("livecfg:v1:offer-epoch:"))).toHaveLength(20);
   });
 });
+
+// #1187（2026-12-10）：实体 epoch（offer/landing）与 campaign epoch / 版本键必须同源遵守
+// CONFIG_SELECTOR_EDGE_TTL_SEC。此前实体 epoch 是裸 `cache.get()`，只能吃 KV 默认 60s 边缘缓存，
+// 低流量 colo（点击间隔常 >60s）每一击都回中心，实测 US colo 比 AMS 多付 ~300ms。
+describe("#1187 实体 epoch 边缘缓存一致性", () => {
+  it("配置了 CONFIG_SELECTOR_EDGE_TTL_SEC 时，offer epoch 读携带 cacheTtl", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_EDGE_TTL_SEC: "30" });
+    fakeCaches();
+    resetLiveConfigCacheMemos();
+    const { readOfferEpoch, offerEpochKey } = await import("./live-config-cache");
+    kv.store.set(offerEpochKey("offer-9"), "ep-9");
+    expect(await readOfferEpoch(env, "offer-9")).toBe("ep-9");
+    const call = kv.getMock.mock.calls.find(([k]) => String(k) === offerEpochKey("offer-9"));
+    expect(call?.[1]).toEqual({ cacheTtl: 30 });
+  });
+
+  it("未配置时保持裸读，不引入额外陈旧窗口", async () => {
+    const { kv, env } = makeEnv();
+    fakeCaches();
+    resetLiveConfigCacheMemos();
+    const { readOfferEpoch, offerEpochKey } = await import("./live-config-cache");
+    kv.store.set(offerEpochKey("offer-8"), "ep-8");
+    expect(await readOfferEpoch(env, "offer-8")).toBe("ep-8");
+    const call = kv.getMock.mock.calls.find(([k]) => String(k) === offerEpochKey("offer-8"));
+    expect(call).toHaveLength(1);
+  });
+});
