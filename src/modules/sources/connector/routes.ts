@@ -9,8 +9,6 @@
  */
 import type { Context, Hono } from "hono";
 import type { Env } from "../../../types";
-import { applyCostWriteback, type ClickCostInput, type CostWritebackRequest } from "../../../lib/cost-writeback";
-import { insertCostLedgerRow, toCostLedgerRow } from "../../../lib/cost-ledger";
 import {
   deleteConnectorCredential,
   readConnectorCredentialMeta,
@@ -19,6 +17,7 @@ import {
   type StoredCredentialPayload,
 } from "../../../lib/credential-vault";
 import { upsertSyncJob } from "../../../lib/sync-jobs";
+import { persistSyncedCosts, resolveCampaignMapPatch, type SourceCostSyncLedgerResult } from "./cost-sync";
 import {
   isTrafficSourceConnectorKind,
   readSourceConnectorConfig,
@@ -111,47 +110,10 @@ function summarizeCosts(rows: SourceCostRecord[]) {
   };
 }
 
-/** 把平台花费记录投影成幂等成本回写请求，复用既有 cost_writeback_ledger（零新表、零重复累加）。 */
-async function persistSyncedCosts(
-  env: Env,
-  sourceId: string,
-  cfg: TrafficSourceConnectorConfig,
-  range: CostSyncRange,
-  rows: SourceCostRecord[],
-): Promise<{ fingerprint: string; inserted: boolean; totalCorrected: number }> {
-  const totalSpend = rows.reduce((s, r) => s + r.spend, 0);
-  const totalClicks = rows.reduce((s, r) => s + r.clicks, 0);
-  const avgCpc = totalClicks > 0 ? Number((totalSpend / totalClicks).toFixed(6)) : 0;
-
-  const clicks: ClickCostInput[] = rows.map((r, i) => ({
-    clickId: `sync:${cfg.kind}:${sourceId}:${r.date}:${r.externalCampaignId}:${r.zoneId ?? "all"}:${i}`,
-    isBot: false,
-    originalCost: 0,
-    key: r.zoneId ? `${r.externalCampaignId}:${r.zoneId}` : r.externalCampaignId,
-  }));
-
-  const request: CostWritebackRequest = {
-    fromISO: `${range.from}T00:00:00.000Z`,
-    untilISO: `${range.to}T23:59:59.999Z`,
-    filters: { sourceId, connector: cfg.kind },
-    basis: { model: "cpc", staticCost: avgCpc, costAuto: false },
-    source: "explicit",
-    explicitCost: avgCpc,
-    skipBotCost: false,
-    operator: `source-connector:${cfg.kind}`,
-  };
-
-  const resolution = await applyCostWriteback(env.DB, request, clicks, {
-    basis: request.basis,
-    skipBotCost: false,
-  });
-  // 覆写账本汇总为真实平台花费（按行 spend 精准对齐，避免 avgCpc 舍入误差）。
-  const ledgerRow = toCostLedgerRow(resolution, { skipBotCost: false });
-  ledgerRow.totalCorrected = Number(totalSpend.toFixed(6));
-  ledgerRow.clicksCount = totalClicks;
-  const { inserted } = await insertCostLedgerRow(env.DB, ledgerRow);
-  return { fingerprint: resolution.fingerprint, inserted, totalCorrected: ledgerRow.totalCorrected };
-}
+/**
+ * #1193：平台花费 → 成本账本投影已迁至 ./cost-sync.ts（键对齐内部 campaignId、金额同源、
+ * 未映射汇总可见）。本文件只保留路由与配置校验。
+ */
 
 function parseOptionalBaseUrl(raw: unknown): { ok: true; value?: string } | { ok: false; error: string } {
   if (typeof raw !== "string" || !raw.trim()) return { ok: true };
@@ -203,6 +165,9 @@ function parseConnectorPayload(
   const baseUrl = parseOptionalBaseUrl(body.baseUrl);
   if (!baseUrl.ok) return baseUrl;
   const currency = parseOptionalCurrency(body.currency);
+  // 外部 campaign id → 内部 campaignId 映射：payload 省略时保留既有（UI 只提交部分字段）。
+  const campaignMap = resolveCampaignMapPatch(body.campaignMap, prev?.campaignMap);
+  if (!campaignMap.ok) return campaignMap;
   const [secretRef, usernameRef, passwordRef] = refs.map((r) => (r.ok ? r.value : undefined));
   return {
     ok: true,
@@ -213,6 +178,7 @@ function parseConnectorPayload(
       ...(usernameRef ? { usernameRef } : {}),
       ...(passwordRef ? { passwordRef } : {}),
       ...(currency ? { currency } : {}),
+      ...(campaignMap.value ? { campaignMap: campaignMap.value } : {}),
       ...parseSyncPolicy(body),
       ...preserveLastSync(prev),
     },
@@ -233,7 +199,7 @@ export interface SourceCostSyncOutcome {
   range: CostSyncRange;
   summary: ReturnType<typeof summarizeCosts>;
   rows?: SourceCostRecord[];
-  ledger?: Awaited<ReturnType<typeof persistSyncedCosts>>;
+  ledger?: SourceCostSyncLedgerResult;
 }
 
 export async function runSourceCostSync(
@@ -273,11 +239,14 @@ export async function runSourceCostSync(
     return { ok: true, dryRun: true, range, summary, rows: rows.slice(0, 100) };
   }
   const persisted = await persistSyncedCosts(env, sourceId, cfg, range, rows);
+  // 未映射金额进同步摘要（UI 的 Last sync 行可见），不静默丢。
+  const unmappedNote =
+    persisted.unmappedSpend > 0 ? ` · $${persisted.unmappedSpend} unmapped (${persisted.unmappedRows} rows)` : "";
   await writeSourceConnectorConfig(env.DOMAIN_CONFIG_CACHE, sourceId, {
     ...cfg,
     lastSyncedAt: new Date().toISOString(),
     lastSyncStatus: "ok",
-    lastSyncSummary: `${summary.rows} rows · $${summary.totalSpend}`,
+    lastSyncSummary: `${summary.rows} rows · $${summary.totalSpend}${unmappedNote}`,
   });
   return { ok: true, dryRun: false, range, summary, ledger: persisted };
 }

@@ -94,6 +94,12 @@ export interface CostWritebackScopeInput {
   filters?: Record<string, string>;
   basis: ClickCostBasis;
   skipBotCost?: boolean;
+  /**
+   * 数据摘要盐（#1193）：同一 scope 内「被回写的数据本身」发生变化时必须改变指纹。
+   * 否则 cost_writeback_ledger 的 INSERT OR IGNORE 幂等会保留旧金额，overlay 永久停留在首跑值。
+   * 人工逐点击回写不传（缺省 null，历史指纹保持稳定）。
+   */
+  fingerprintSalt?: string;
   /** 审计主体（谁；如 admin userId / api key 别名）。 */
   operator: string;
   /** 回写依据来源：'auto_param' | 'static' | 'explicit'（供审计明细）。 */
@@ -114,7 +120,7 @@ function stableString(v: unknown): string {
  * 任一方变化 → 不同指纹。用于审计去重与幂等判定（不依赖时间戳）。
  */
 export function costWritebackFingerprint(input: CostWritebackScopeInput): string {
-  const { fromISO, untilISO, filters, basis, skipBotCost, operator, source } = input;
+  const { fromISO, untilISO, filters, basis, skipBotCost, operator, source, fingerprintSalt } = input;
   const canonical = JSON.stringify({
     fromISO,
     untilISO: untilISO ?? null,
@@ -125,6 +131,7 @@ export function costWritebackFingerprint(input: CostWritebackScopeInput): string
       costAuto: basis.costAuto ?? false,
     },
     skipBotCost: skipBotCost ?? false,
+    fingerprintSalt: fingerprintSalt ?? null,
     operator,
     source,
   });

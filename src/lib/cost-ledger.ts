@@ -68,7 +68,8 @@ export function toCostLedgerRow(resolution: CostWritebackResolution, opts: { ski
     basisCostAuto: r.basis.costAuto ?? false,
     skipBotCost: r.skipBotCost ?? opts.skipBotCost ?? false,
     filtersJson: r.filters ? JSON.stringify(r.filters) : null,
-    clicksCount: corrections.length,
+    // #1193：点击数由输入条目的真实点击量汇总（平台账单行携带 clicks），不再事后覆写。
+    clicksCount: Number.isFinite(resolution.totalClicks) ? resolution.totalClicks : corrections.length,
     totalOriginal: resolution.totalOriginal,
     totalCorrected: resolution.totalCorrected,
     excludedBotsCount: corrections.filter((c) => c.excluded).length,
