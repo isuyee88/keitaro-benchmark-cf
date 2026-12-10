@@ -4,8 +4,11 @@ import { mockEditorApi } from "./entity-editor-helpers";
 
 // #612（C05）：编辑器关闭或离开前保护未保存草稿。9 例 = 3 出口（Esc/关闭/浏览器后退）
 // ×2（继续编辑/放弃）+ 干净关闭 + 成功保存 + 模拟保存失败；遮罩、慢保存期间继续编辑、
-// 顶层+内嵌 Flow 组合守卫（真实入口）附列。confirm 语义：OK=放弃并离开，Cancel=继续编辑。
-// dialog 事件异步到达：一律先 await expect.poll 等待真实事件再断言。
+// 顶层+内嵌 Flow 组合守卫（真实入口）附列。
+// 确认语义：(#718/#874) 离开确认已由原生 window.confirm 收敛为 Mantine ConfirmDialog——
+// role=dialog「未保存的更改」，confirm-accept=放弃并离开，confirm-cancel=继续编辑。
+// 因此不再有 page.on("dialog") 事件：一律等待真实弹窗再点击；「不应提示」也必须断言弹窗确实未出现
+// （否则原生 dialog 监听在 Mantine 弹窗下永远是空数组，会把误弹变成假绿）。
 
 async function openNewOffer(page: Page) {
   await page.goto("/offers");
@@ -15,24 +18,34 @@ async function openNewOffer(page: Page) {
   await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
 }
 
-function dialogs(page: Page) {
-  const seen: Array<"accepted" | "dismissed"> = [];
-  page.on("dialog", (dialog) => {
-    void dialog.message();
-    seen.push("dismissed");
-    void dialog.dismiss();
-  });
-  return seen;
+/** 编辑树离开确认（唯一：整棵编辑树只渲染一个 SingleLeaveBlocker）。 */
+function leaveConfirm(page: Page) {
+  return page.getByRole("dialog", { name: "未保存的更改", exact: true });
 }
 
-function dialogsAutoAccept(page: Page) {
-  const seen: Array<"accepted" | "dismissed"> = [];
-  page.on("dialog", (dialog) => {
-    void dialog.message();
-    seen.push("accepted");
-    void dialog.accept();
-  });
-  return seen;
+/** 导航被 useBlocker 拦住后才异步渲染弹窗：先等真实弹窗可见，再断言同一时刻只有一个。 */
+async function expectLeaveConfirm(page: Page) {
+  const dialog = leaveConfirm(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveCount(1);
+  return dialog;
+}
+
+/** 继续编辑：点 cancel（blocker.reset），留在编辑器。 */
+async function continueEditing(page: Page) {
+  await (await expectLeaveConfirm(page)).getByTestId("confirm-cancel").click();
+  await expect(leaveConfirm(page)).toBeHidden();
+}
+
+/** 放弃并离开：点 accept（blocker.proceed）。 */
+async function discardChanges(page: Page) {
+  await (await expectLeaveConfirm(page)).getByTestId("confirm-accept").click();
+}
+
+/** 「不应提示」必须能捕捉异步出现的弹窗：给渲染窗口后再断言 0 个。 */
+async function expectNoLeaveConfirm(page: Page) {
+  await page.waitForTimeout(250);
+  await expect(leaveConfirm(page)).toHaveCount(0);
 }
 
 test.describe("#612 未保存草稿离开保护", () => {
@@ -40,10 +53,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     const fixture = await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    const seen = dialogs(page);
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["dismissed"]);
+    await continueEditing(page);
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
     expect(fixture.saveRequests).toEqual([]);
@@ -53,8 +64,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    dialogsAutoAccept(page);
     await page.keyboard.press("Escape");
+    await discardChanges(page);
     await expect(page).toHaveURL(/\/offers$/);
   });
 
@@ -62,8 +73,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    dialogs(page);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await continueEditing(page);
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
   });
@@ -72,8 +83,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    dialogsAutoAccept(page);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await discardChanges(page);
     await expect(page).toHaveURL(/\/offers$/);
   });
 
@@ -81,10 +92,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    const seen = dialogs(page);
     await page.evaluate(() => history.back());
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["dismissed"]);
+    await continueEditing(page);
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
   });
@@ -93,8 +102,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await mockEditorApi(page);
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Draft Name");
-    dialogsAutoAccept(page);
     await page.evaluate(() => history.back());
+    await discardChanges(page);
     await expect(page).toHaveURL(/\/offers$/);
   });
 
@@ -104,11 +113,9 @@ test.describe("#612 未保存草稿离开保护", () => {
   test("干净关闭（未改动）：无确认直接离开", async ({ page }) => {
     await mockEditorApi(page);
     await openNewOffer(page);
-    const seen = dialogs(page);
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/offers$/);
+    await expect(leaveConfirm(page)).toHaveCount(0);
   });
 
   test("成功保存：无确认直接离开", async ({ page }) => {
@@ -116,11 +123,9 @@ test.describe("#612 未保存草稿离开保护", () => {
     await openNewOffer(page);
     await page.getByTestId("field-offers-name").fill("Saved Offer");
     await page.getByTestId("field-offers-url").fill("https://example.com/x");
-    const seen = dialogs(page);
     await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/offers$/);
+    await expect(leaveConfirm(page)).toHaveCount(0);
   });
 
   test("模拟保存失败：错误可见且仍停留，草稿保持，离开仍被保护", async ({ page }) => {
@@ -133,8 +138,8 @@ test.describe("#612 未保存草稿离开保护", () => {
     await expect(page.getByTestId("entity-form-error")).toContainText("boom");
     expect(fixture.saveRequests).toHaveLength(1);
     await expect(page).toHaveURL(/\/offers\/new$/);
-    dialogs(page);
     await page.keyboard.press("Escape");
+    await continueEditing(page);
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("field-offers-name")).toHaveValue("Draft Name");
   });
@@ -168,15 +173,9 @@ test.describe("#612 慢保存期间继续编辑（基线=提交瞬间快照）",
     await expect(page.getByTestId("entity-form-submit")).toBeEnabled(); // 成功回调完成、提交按钮恢复
     await expect.poll(() => fixture.saveRequests.length).toBe(1);
     expect(fixture.saveRequests[0]).toMatchObject({ method: "PUT", name: "campaigns", body: { name: "A" } });
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.dismiss();
-    });
     await page.keyboard.press("Escape"); // 整页 Esc：leaveTo=/campaigns
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["blocked"]);
-    await expect(page).toHaveURL(/\/campaigns\/1$/); // 取消后仍在编辑页
+    await continueEditing(page); // 取消后仍在编辑页（B 仍 dirty）
+    await expect(page).toHaveURL(/\/campaigns\/1$/);
     await expect(page.getByLabel("Campaign name")).toHaveValue("B");
   });
 });
@@ -192,22 +191,15 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     await page.goto("/campaigns/1");
     await expect(page.getByTestId("campaign-editor")).toBeVisible();
     await page.getByLabel("Campaign name").fill("Campaign A"); // 父脏
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.dismiss();
-    });
     // 真实入口打开 ?flow=f1 内嵌编辑（不是伪造 popstate）。
     await page.getByTestId("campaign-flow-edit-f1").click();
     await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
-    await page.waitForTimeout(200);
-    expect(seen).toEqual([]); // 父脏但未离开编辑树：不提示
+    await expectNoLeaveConfirm(page); // 父脏但未离开编辑树：不提示
     // 干净子 Esc 关闭回父：仍不提示（父仍挂载、子不脏）。
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
     await expect(page).toHaveURL(/\/campaigns\/1$/);
-    await page.waitForTimeout(200);
-    expect(seen).toEqual([]);
+    await expectNoLeaveConfirm(page);
     await expect(page.getByLabel("Campaign name")).toHaveValue("Campaign A");
   });
 
@@ -217,14 +209,8 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     await page.getByTestId("campaign-flow-edit-f1").click(); // 真实入口（父干净）
     await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
     await page.getByTestId("field-flows-name").fill("Flow A"); // 子脏
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.accept();
-    });
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["blocked"]);
+    await discardChanges(page);
     await expect(page).toHaveURL(/\/campaigns\/1$/);
     await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
   });
@@ -234,14 +220,8 @@ test.describe("#612 编辑树组合守卫（顶层 + 内嵌 Flow 实例，真实
     await page.goto("/campaigns/1");
     await expect(page.getByTestId("campaign-editor")).toBeVisible();
     await page.getByLabel("Campaign name").fill("Campaign A"); // 父脏
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.accept();
-    });
     await page.locator('a[href="/offers"]').first().click(); // 真实离开编辑树
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["blocked"]);
+    await discardChanges(page);
     await expect(page).toHaveURL(/\/offers$/);
   });
 });
@@ -254,25 +234,18 @@ test.describe("#612 Domains 批量追加（moreHosts 脏 + 稳定行身份清理
     await expect(page).toHaveURL(/\/domains\/new$/);
     await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click();
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.dismiss();
-    });
     // 仅空白追加行：非空有效草稿才 dirty，空白 UI 行不拦截。
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/domains$/);
-    // 有效追加行：离开被拦截，dismiss 后行保留。
+    await expect(leaveConfirm(page)).toHaveCount(0);
+    // 有效追加行：离开被拦截，继续编辑后行保留。
     await page.getByTestId("object-create").click();
     await expect(page).toHaveURL(/\/domains\/new$/);
     await expect(page.getByTestId("object-editor")).toBeVisible();
     await page.getByRole("button", { name: "Add more", exact: true }).click();
     await page.getByLabel("Add more domain 2").fill("b.example.com");
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length).toBe(1);
-    expect(seen).toEqual(["blocked"]);
+    await continueEditing(page);
     await expect(page).toHaveURL(/\/domains\/new$/);
     await expect(page.getByLabel("Add more domain 2")).toHaveValue("b.example.com");
   });
@@ -422,14 +395,8 @@ test.describe("#612 Flow 内嵌 Esc 抽检", () => {
     });
     await page.goto("/campaigns/1");
     await expect(page.getByTestId("campaign-editor")).toBeVisible();
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push(dialog.message());
-      void dialog.dismiss();
-    });
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/campaigns$/);
+    await expect(leaveConfirm(page)).toHaveCount(0);
   });
 });
