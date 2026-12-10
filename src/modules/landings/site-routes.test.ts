@@ -52,6 +52,10 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     const index = await request(router, kv, `http://tracker.example/site/${id}/`);
     expect(index.status).toBe(200);
     expect(index.headers.get("content-type")).toContain("text/html");
+    // #1194：HTML 含按请求的 CTA query / Offer 宏，必须 private,no-store（不得按站点缓存复用给别的访客）。
+    expect(index.headers.get("cache-control")).toBe("private, no-store");
+    expect(index.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(index.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await index.text()).toContain("<h1 id=s-title>Hello</h1>");
 
     const rootToo = await request(router, kv, `http://tracker.example/site/${id}`);
@@ -61,6 +65,8 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     const css = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`);
     expect(css.status).toBe(200);
     expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
+    // 非 HTML 资产不受宏/CTA 影响，保持既有公共缓存头。
+    expect(css.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(await css.text()).toBe("body{color:red}");
 
     const img = await request(router, kv, `http://tracker.example/site/${id}/assets/img/logo.webp`);
