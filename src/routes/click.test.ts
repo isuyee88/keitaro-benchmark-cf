@@ -2022,10 +2022,16 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
         position: 0,
       },
     ]);
+    const reserveFlowClick = vi.fn().mockResolvedValue({ admitted: true, reservationId: "res-1" });
     const { env, writeDataPoint } = makeEnv({}, OFFER_JSON, null, flows, { "offer:offer-t": OFFER_JSON });
+    (env.UNIQUE_DO as { get: ReturnType<typeof vi.fn> }).get.mockReturnValue({
+      isUnique: vi.fn().mockResolvedValue({ isUnique: true, dupe: "ip_ua" }),
+      reserveFlowClick,
+    });
     const token = await ct3.sign(makePayload({ flowId: "", landingId: "" }), SECRET);
     const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
     expect(res.status).toBe(302);
+    expect(reserveFlowClick).toHaveBeenCalledOnce();
     expect(writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2]).toBe("f-lc");
   });
 

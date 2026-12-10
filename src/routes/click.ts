@@ -1378,6 +1378,7 @@ export async function executeClick(
   const flowCapReached = async (
     campaignId: string,
     flow: FlowConfig,
+    usedDegradedCounts = false,
   ): Promise<{ reached: boolean; reservationId: string | null }> => {
     // 模拟点击不占真实 Flow 名额：上限按“未满”继续评估，结果只用于展示。
     if (options.dryRun) return { reached: false, reservationId: null };
@@ -1394,7 +1395,9 @@ export async function executeClick(
     const stub = env.UNIQUE_DO
       ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
       : null;
-    if (!stub || typeof stub.reserveFlowClick !== "function") return { reached: false, reservationId: null };
+    if (!stub || typeof stub.reserveFlowClick !== "function") {
+      return { reached: usedDegradedCounts, reservationId: null };
+    }
     const caps = rows
       .map((row) => ({ window: row.window ?? "rolling_24h", limit: Number(row.values[0]) }))
       .filter((cap) => Number.isSafeInteger(cap.limit) && cap.limit >= 1);
@@ -1424,7 +1427,7 @@ export async function executeClick(
       };
     } catch (error) {
       console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
-      return { reached: false, reservationId: null };
+      return { reached: usedDegradedCounts, reservationId: null };
     }
   };
   // 中立对称退还：凭据非空且 DO 支持时，把某一 flow 的名额归还。失败只告警（与预留失败同口径，
@@ -1509,12 +1512,15 @@ export async function executeClick(
           },
         })
       : null;
-    // 当 AE 计数不可用（rawFlowClickCounts === null）时，对非 IS_NOT 的 limit_clicks 行降级放行（由后续 DO reserveFlowClick 兜底硬容量）；
-    // 对 IS_NOT limit_clicks 行仍保持 fail-closed（matchesNormalizedFlow 中 counts 为 null 时 unavailable）。
+    // 当 AE 计数不可用（rawFlowClickCounts === null）时，仅在 env.UNIQUE_DO 可用且为非 OR 模式的非 IS_NOT limit_clicks 行降级放行（由后续 DO reserveFlowClick 兜底硬容量）；
+    // OR 模式不得注入 ZERO_FLOW_CLICKS（flowCapReached 对 OR 不做 DO 兜底），保持返回 null 让 limit_clicks 维持 unavailable，由其他已匹配分支决定；
+    // 对 IS_NOT limit_clicks 行或缺少 env.UNIQUE_DO 时同样保持 fail-closed（matchesNormalizedFlow 中 counts 为 null 时 unavailable）。
+    const degradedFlowIds = new Set<string>();
     const effectiveCountsForFlow = (f: FlowConfig): FlowClickCountMap | null => {
       if (rawFlowClickCounts !== null) return rawFlowClickCounts;
+      if (!env.UNIQUE_DO) return null;
       const parsed = parseFlowFilters(f.filters);
-      if (!parsed.ok) return null;
+      if (!parsed.ok || parsed.config.mode === "OR") return null;
       const hasIsNotLimit = parsed.config.rows.some(
         (row) => row.type === "limit_clicks" && row.mode === "IS_NOT" && row.values.length > 0,
       );
@@ -1522,7 +1528,9 @@ export async function executeClick(
       const hasPositiveLimit = parsed.config.rows.some(
         (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
       );
-      return hasPositiveLimit ? new Map([[f.flowId, ZERO_FLOW_CLICKS]]) : null;
+      if (!hasPositiveLimit) return null;
+      degradedFlowIds.add(f.flowId);
+      return new Map([[f.flowId, ZERO_FLOW_CLICKS]]);
     };
     const activeMatching = flows
       .filter(
@@ -1632,7 +1640,7 @@ export async function executeClick(
       depth < MAX_CAP_RESELECTIONS &&
       !capped.has(selectedFlow.flowId)
     ) {
-      const cap = await flowCapReached(payload.campaignId, selectedFlow);
+      const cap = await flowCapReached(payload.campaignId, selectedFlow, degradedFlowIds.has(selectedFlow.flowId));
       if (cap.reached) {
         return selectFlow(
           payload,
