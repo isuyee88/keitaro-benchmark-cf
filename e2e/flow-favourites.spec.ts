@@ -2,6 +2,17 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockSettingsApi } from "./helpers";
 
 // UI fixtures only. The real D1 write/filter contract is covered by flow-favourites.test.ts.
+//
+// ⚠️ 本文件仍有 3 条**真实产品缺陷**导致的红（2026-12-10 实测，勿改断言放行）：
+// d4d5963e（chore(ui): retire ObjectList … #719/#668/#752）在退役旧 /flows 列表（ObjectList.tsx）时，
+// 一并删掉了 flows 列表的 ★ 收藏列与「Favourite flows」过滤（旧实现里的 FlowFavouriteButton /
+// FlowFavouriteFilter / `favourite=1` 查询参数都没有迁到 MantineEntityList）。当前收藏能力只剩
+// Campaign 编辑器的 Flows 面板（CampaignFlowsTable）。所以本文件的第 1/2/3 条（在 /flows 列表上
+// 收藏、失败回滚、写入中禁用）保持红；第 4 条（Campaign 面板复用收藏态）仍绿。
+// 最小复现：npx playwright test e2e/flow-favourites.spec.ts -g "stars persist"
+// 修复方向（web/，超出本次 e2e 写集）：把 FlowFavouriteButton/FlowFavouriteFilter 与 favourite
+// 查询参数接回 MantineEntityList 的 flows 列表。
+
 async function favouriteApi(page: Page) {
   let flows = [1, 2].map((id) => ({
     id: String(id),

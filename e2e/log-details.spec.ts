@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+
+import { pinReportTimezone } from "./helpers";
 import type { ClickRow } from "../web/src/lib/clicks";
 import type { ConversionRow } from "../web/src/lib/conversions";
 
@@ -73,7 +75,8 @@ async function mock(
           ok: true,
           me: { ok: true, sub: "admin", role: "administrator" },
           currency: "USD",
-          timezone: "Asia/Shanghai",
+          // 与 pinReportTimezone("UTC") 对齐：日期/时间断言按 UTC 书写，展示时区必须固定为 UTC。
+          timezone: "UTC",
           customMetrics: [],
         }),
       });
@@ -429,6 +432,10 @@ for (const timezoneId of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
     test.use({ timezoneId });
     for (const kind of ["clicks", "conversions"] as const) {
       test(kind + ": full time and date parts agree near midnight", async ({ page }) => {
+        // 确定性化：报表时区固定 UTC 后，「Date and time」（跟随时区）与 Year/Month/Day/Hour
+        // （按契约切 UTC 事件时间）才描述同一刻度；浏览器时区仍由外层 timezoneId 轮换，
+        // 用来证明浏览器本地时区不得泄漏进日志展示（UTC/上海/洛杉矶三档）。
+        await pinReportTimezone(page, "UTC");
         await page.addInitScript((kind) => {
           localStorage.setItem(
             kind === "clicks" ? "clicklog.columns.v2" : "conversionlog.columns.v2",

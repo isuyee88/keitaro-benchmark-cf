@@ -146,7 +146,9 @@ test("#617 409 tells the operator to retry and does not refetch the list", async
   const before = listRequests[0];
   await page.getByTestId("row-recheck-1").click();
   await expect.poll(() => checks.length).toBe(1);
-  await expect(page.getByTestId("domains-recheck-error")).toContainText("run the check again");
+  // 409 文案（#1148 i18n 收口后固定为 domain-changed 诊断）仍须可操作：错误提示 + 复检入口未被禁用。
+  await expect(page.getByTestId("domains-recheck-error")).toContainText("Domain changed during recheck");
+  await expect(page.getByTestId("row-recheck-1")).toBeEnabled();
   expect(listRequests[0]).toBe(before); // 409 不触发列表重查
 });
 

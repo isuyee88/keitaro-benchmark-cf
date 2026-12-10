@@ -252,11 +252,21 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
       }),
     }),
   );
+  // #614 起列表/编辑器按 /auth/me 的 role/permissions 决定读写入口（use-me.ts canRead/canWrite）。
+  // 与真实 Worker 响应（src/routes/auth.ts:108-117）对齐：缺 role 会被当作无写权 member，
+  // 新建/编辑/删除入口全部隐藏，快照与用户任务会退化成只读态。
   await page.route("**/api/admin/auth/me**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ok: true, sub: "admin", iat: 1, exp: 9999999999 }),
+      body: JSON.stringify({
+        ok: true,
+        sub: "admin",
+        role: "administrator",
+        permissions: {},
+        iat: 1,
+        exp: 9999999999,
+      }),
     }),
   );
   await page.route("**/api/health", (r) =>

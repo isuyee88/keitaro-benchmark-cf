@@ -6,6 +6,32 @@ export async function seedLocale(page: Page, lng = "en-US"): Promise<void> {
   await page.addInitScript((value) => localStorage.setItem("i18nextLng", value), lng);
 }
 
+/** 固化「报表时区」（Settings → Main）——preview Worker 会在 HTML 头部内联当前 D1 设置
+ *  （`#__TC_BOOTSTRAP__`，本机默认 Asia/Shanghai），display-timezone store 在首帧就消费它，
+ *  因此 /api/admin/bootstrap 桩无法决定首屏时区。日期/时间断言必须与报表时区绑定，
+ *  否则「Date and time」（跟随时区，#463）与 Year/Month/Day/Hour（按契约切 UTC 事件时间）
+ *  会互相矛盾：断言只在报表时区 = UTC 时可读且确定。
+ *  用法：goto 之前调用；同时把 /api/admin/bootstrap 桩的 timezone 对齐成同一值。 */
+export async function pinReportTimezone(page: Page, timezone: string): Promise<void> {
+  await page.route("**/reports/**", async (route) => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const response = await route.fetch();
+    const html = await response.text();
+    const patched = html.replace(
+      /(<script type="application\/json" id="__TC_BOOTSTRAP__">)([\s\S]*?)(<\/script>)/,
+      (_match, open: string, json: string, close: string) => {
+        try {
+          const parsed = JSON.parse(json) as Record<string, unknown>;
+          return open + JSON.stringify({ ...parsed, timezone }) + close;
+        } catch {
+          return open + json + close; // 内联内容异常时保持原样，让断言暴露而非静默改写
+        }
+      },
+    );
+    await route.fulfill({ response, body: patched });
+  });
+}
+
 /** #541 通知中心默认空态桩：壳层在大多数页面都会拉一次只读通知列表；
  *  不桩的话 preview 对 /api/admin/notifications 真实 500 → 浏览器 console error，
  *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。 */

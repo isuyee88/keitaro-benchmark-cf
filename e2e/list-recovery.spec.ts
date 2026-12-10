@@ -252,12 +252,12 @@ for (const mode of ["mantine", "legacy"] as const) {
       await page.getByTestId("campaigns-columns").click();
       await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
       await page.getByTestId("campaigns-columns").click();
-      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count unavailable");
+      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count temporarily unavailable");
     } else {
       await page.getByTestId("column-picker").click();
       await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
       await page.getByTestId("column-picker").click();
-      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count unavailable");
+      await expect(page.getByTestId("campaigns-count-unavailable-7")).toHaveText("Count temporarily unavailable");
     }
     expect(flowsRequests).toBe(0);
     unavailable = false;
