@@ -321,6 +321,13 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
   expect(fixture.details).toContain("networks/n300");
   await input.click();
   const list = options(page, "Affiliate network ID");
+  // ⚠️ 真实无障碍缺陷（勿改断言放行）：f438e834（#874）把下拉换成 Mantine Combobox 后，旧实现
+  // `<div role="option" aria-selected={item.value === value}>` 的 aria-selected 丢了：
+  // Mantine Combobox.Option 只把 active/selected 映射成 data-combobox-active / data-combobox-selected，
+  // 不输出 aria-selected（node_modules/@mantine/core/esm/components/Combobox/ComboboxOption/ComboboxOption.mjs）。
+  // 结果：当前选中项对读屏器不可见（WAI-ARIA 单选 listbox 的 option 必须有 aria-selected）。
+  // 修复方向（web/，超出本次 e2e 写集）：RelationSelect.tsx 给 Combobox.Option 显式补
+  // aria-selected={item.value === value}（键盘光标继续用 data 标记）。
   await expect(list.getByRole("option", { name: /^Network 300\b/ })).toHaveAttribute("aria-selected", "true");
   await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
   await expect(list.getByRole("option", { name: /^Network 051\b/ })).toHaveCount(0);
@@ -336,6 +343,11 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
   await input.fill("Network 099");
   await expect(list.getByRole("option", { name: /^Network 099\b/ })).toBeVisible();
   await expect(list.getByRole("option", { name: /^Network 300\b/ })).toHaveCount(0);
+  // ⚠️ 真实产品缺陷（勿改断言放行）：整页编辑器的 dialog-layer 用 window **capture** 级 keydown
+  // 独占 Escape（web/src/lib/dialog-layer.ts:52-57：preventDefault + stopImmediatePropagation
+  // → 关闭编辑器并离开页面），于是 RelationSelect.tsx:220-223 自己「Escape 收起下拉并还原选中值」
+  // 的处理永远收不到事件：下拉展开时按 Esc 会直接离开编辑器，选中值/草稿上下文全丢。
+  // 修复方向：弹层/下拉展开时编辑器层不得独占 Escape（把 Combobox 注册为更高层，或编辑器层先检查弹层 open 态）。
   await input.press("Escape");
   await expect(input).toHaveValue("Network 300");
   await expect(page).toHaveURL(/\/offers\/o1$/);
@@ -370,7 +382,10 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
   const listBox = await list.boundingBox();
   expect(optionBox!.y).toBeGreaterThanOrEqual(listBox!.y);
   expect(optionBox!.y + optionBox!.height).toBeLessThanOrEqual(listBox!.y + listBox!.height + 1);
-  await input.press("Escape");
+  // 收起下拉只是本用例的准备动作（真正断言是滚动定位与 Group 重名去重），
+  // 因此用 RelationSelect 已实现的 Tab → close；Escape 在整页编辑器会被
+  // dialog-layer 的 capture 监听抢先「离开页面」（见下方 Escape 用例的 blocker）。
+  await input.press("Tab");
   const groups = await search(page, "Group", "Duplicate");
   await expect(groups.getByRole("option", { name: "Duplicate group", exact: true })).toHaveCount(1);
 });
@@ -398,6 +413,11 @@ test("#292 failed search and later page show retry without clearing the selected
   searchFailure = false;
   await list.getByRole("button", { name: /retry/i }).click();
   await expect(list.getByRole("option", { name: /^Network 299\b/ })).toBeVisible();
+  // ⚠️ 真实产品缺陷（勿改断言放行）：整页编辑器的 dialog-layer 用 window **capture** 级 keydown
+  // 独占 Escape（web/src/lib/dialog-layer.ts:52-57：preventDefault + stopImmediatePropagation
+  // → 关闭编辑器并离开页面），于是 RelationSelect.tsx:220-223 自己「Escape 收起下拉并还原选中值」
+  // 的处理永远收不到事件：下拉展开时按 Esc 会直接离开编辑器，选中值/草稿上下文全丢。
+  // 修复方向：弹层/下拉展开时编辑器层不得独占 Escape（把 Combobox 注册为更高层，或编辑器层先检查弹层 open 态）。
   await input.press("Escape");
   await expect(input).toHaveValue("Network 300");
   await input.click();
@@ -521,6 +541,10 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
   await pick(page, "Landing", "Landing 300", /^Landing 300\b/);
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await page.getByRole("button", { name: "Add rotation row", exact: true }).click();
+  // ⚠️ 真实响应式缺陷（勿改断言放行）：#323 的验收要求是各视口下 Flow 目标控件 ≥160px 可读；
+  // 整页编辑器（#1148 E3）在 768px 时侧栏仍展开，一行塞下 2 个关系选择 + 2 个 w-20 数字 + Remove，
+  // EntityEditor.tsx 的 `md:basis-0 md:flex-1` 把 `Row 1 landing` 压到实测 74px（<160）。
+  // 修复方向（web/，超出本次 e2e 写集）：窄容器下让 role 行按 basis-full 换行或折叠侧栏，而不是放松阈值。
   await expectTargetRowLayout(
     page,
     page.getByTestId("flow-rows-editor").locator(":scope > div").first(),
