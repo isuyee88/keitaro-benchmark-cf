@@ -191,8 +191,11 @@ app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route("/lp-redirect", createLandingBridgeRouter());
 app.route("/lp-go", createHostedMiddlewareRouter());
-// #543 K2：Landing 站点资源公开服务（解包后按相对路径提供）。动态 Offer 宏留空 → 字面量。
-app.route("/lp", createLandingSiteRouter({ resolveOffer: async () => null }));
+// #543 K2 / #1194：Landing 站点资源公开服务（解包后按相对路径提供）。
+// 直访 HTML 与 /lp/<alias> 共用同一渲染器：Offer 宏按该 LP 所属 Campaign 的默认 Offer 展开，
+// CTA 指向 Campaign 点击入口 /c/<campaignId>（保留入站 query）——不再把发布契约的
+// 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
+app.route("/lp", createLandingSiteRouter());
 app.route(
   "/cta",
   createCtaRouter({

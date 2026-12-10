@@ -7,7 +7,9 @@
  *    或命中未限定域名的全局 `alias` 着陆页时，在 `host-policy` 兜底前优先响应）。
  *
  * 交付策略（按 `landings.type` 复用现有逻辑）：
- * - `local`：直接 200 返回 HTML（保留 `landing_id` 的 ZIP 站点资源与 CTA 占位）；
+ * - `local`：经 `renderLandingForDirectVisit()` 渲染 —— 展开 Offer 宏，并把 CTA 的 `{offer}`
+ *   占位重写为所属 Campaign 的公开点击入口 `/c/<campaignId>`（携带入站 query）；
+ *   未关联 Campaign 时中和 CTA（不生成破损链接、也不吐字面量 `{offer}`）；
  * - `redirect`：按 `redirect_type`（`302` / `meta` / `js` / `without_referrer` / `middleware`）跳转目标 `url`；
  * - `action`：直接执行 `show_404` / `do_nothing` / `show_html` / `show_text`。
  */
@@ -21,6 +23,8 @@ import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
 import { writeClickDataPoint } from "./ae";
 import { extractDimensions } from "./dimensions";
+import { resolveLandingDirectTarget } from "./landing-site/direct-target";
+import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 
 export interface LandingAliasRow {
   id: number | string;
@@ -286,8 +290,13 @@ export async function deliverLandingByAlias(
   recordAliasClickAe(env, row, variantName, request);
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
-  return new Response(effective.html ?? "", {
-    status: 200,
-    headers: { ...NO_STORE_HEADERS, "Content-Type": "text/html; charset=utf-8" },
+  // #1194 P0-4：local LP 直访必须走统一渲染器 —— CTA 指向所属 Campaign 的 /c/<id>（保留入站 query），
+  // 否则发布契约强制的 `<a href="{offer}">` 会以字面量交付给访客（零转化零归因）。
+  // 无 Campaign 归属时返回空目标（不触库），由渲染器给出「明确未配置」而不是破损链接。
+  const target = await resolveLandingDirectTarget(env.DB, { campaignId: effective.campaign_id }).catch(() => null);
+  return renderLandingForDirectVisit(effective.html ?? "", {
+    campaignId: target?.campaignId ?? null,
+    search: request ? new URL(request.url).search : "",
+    offer: target?.offer ?? null,
   });
 }
