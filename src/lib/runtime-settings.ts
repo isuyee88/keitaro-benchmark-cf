@@ -18,6 +18,7 @@ import {
   type BotSettings,
   type ConversionType,
   type ConversionTypes,
+  type IpMode,
   type MainSettings,
   type PostbackAliases,
   type SystemSettings,
@@ -28,6 +29,7 @@ import { matchesConfiguredUa } from "../../shared/bot-ua";
 
 export interface PrivacySettings {
   allowCollectingData: boolean;
+  ipMode?: IpMode;
 }
 
 /** #14：报表页可消费的自定义指标定义（公式由客户端 shared/custom-metrics.ts 求值）。 */

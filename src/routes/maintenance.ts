@@ -7,6 +7,7 @@ import type { Env } from "../types";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 import { clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import { queryReport } from "../lib/report";
+import { auditRetentionDryRun } from "../lib/retention";
 
 export const maintenance = new Hono<{ Bindings: Env }>();
 
@@ -110,6 +111,21 @@ maintenance.get("/click-samples", async (c) => {
     ctx: parseCtx(r.ctx),
   }));
   return c.json({ ok: true, since, limit, samples });
+});
+
+/**
+ * #1198 P0-7 / F4：只读保留期审计（零删除风险，不自动在 cron 删数据）。
+ * 调用 `auditRetentionDryRun` 返回高增长 D1 表的过期行数预览。
+ */
+maintenance.get("/retention", async (c) => {
+  if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+  c.header("Cache-Control", "no-store");
+  try {
+    const report = await auditRetentionDryRun(c.env.DB);
+    return c.json({ ok: true, dryRun: true, ...report });
+  } catch {
+    return c.json({ ok: false, status: 502, error: "retention audit failed" }, 502);
+  }
 });
 
 function parseCtx(raw: unknown): Record<string, unknown> {

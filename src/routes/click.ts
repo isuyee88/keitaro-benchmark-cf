@@ -1,4 +1,4 @@
-import { extractClickRequestContext, type ClickRequestContext } from "../lib/click-request-context";
+import { extractClickRequestContextWithPrivacy, type ClickRequestContext } from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
 import { emitOutboundSubId, type DeferTask } from "../lib/outbound-subid";
 // Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
@@ -941,6 +941,17 @@ export async function executeClick(
     ipReputation && ipReputation.ipClass !== "unclassified" && !ipReputationSettings.observeOnly
       ? ipReputation.ipClass
       : undefined;
+  const privacyIpMode = runtime.privacy?.ipMode ?? "full";
+  const privacyIpSecret = env.CLICK_TOKEN_SECRET || env.ADMIN_JWT_SECRET;
+  const blockedRequestContext = await extractClickRequestContextWithPrivacy(
+    { headers: input.headers, cf: input.cf },
+    {
+      ipMode: privacyIpMode,
+      ipHashSecret: privacyIpSecret,
+      ipOverride: input.ip,
+      ipSource: input.ip ? "click_api_asserted" : "cloudflare_header",
+    },
+  );
   // 被名单拦截的点击仍计入 AE（独立 index `<campaign>:blocked`），现有报表/rollup 默认不读。
   const recordBlockedClick = (campaignId: string, reason: string) => {
     if (options.dryRun) return;
@@ -967,8 +978,7 @@ export async function executeClick(
         cost: 0,
         revenue: 0,
         requestContext: {
-          ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
-          ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
+          ...blockedRequestContext,
           ...(ipReputation ? ipReputationContext(ipReputation) : {}),
           blocked: true,
           blocked_reason: reason,
@@ -1040,9 +1050,8 @@ export async function executeClick(
   // shadow（默认）只写证据不改判定；enforce 且分数达阈值才改 isBot。
   // 环境变量 BOT_ENFORCEMENT=off 是无需改配置的 kill switch。
   const requestContext: ClickRequestContext = {
-    ...extractClickRequestContext({ headers: input.headers, cf: input.cf }),
-    ...(input.ip ? { ip: input.ip, ipSource: "click_api_asserted" } : { ipSource: "cloudflare_header" }),
-    ...(ipReputation ? ipReputationContext(ipReputation) : {}),
+    ...blockedRequestContext,
+    ...(ipReputation ? (ipReputationContext(ipReputation) as ClickRequestContext) : {}),
   };
   const botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting"> = {
     ua,
