@@ -23,6 +23,7 @@ async function hit(
     reserve?: ReturnType<typeof vi.fn>;
     db?: D1Database;
     flowCreatedAt?: string;
+    envOverrides?: Record<string, unknown>;
   } = {},
 ) {
   const DB = options.db ?? (await createTestD1());
@@ -100,6 +101,7 @@ async function hit(
       }),
     },
     ...(options.sql ? { ANALYTICS_SQL: { query: options.sql } } : {}),
+    ...options.envOverrides,
   };
   const token = await createCt3().sign(
     {
@@ -188,6 +190,24 @@ describe("full Flow filters at the real click boundary", () => {
     expect((await hit(filters, { query: "keyword=green-shoes" })).host).toBe("matched.example");
     expect((await hit(filters, { query: "keyword=green-hats" })).host).toBe("fallback.example");
     expect((await hit(config([row("creative_id", ["@empty"])]))).host).toBe("matched.example");
+  });
+
+  it("blocks match=regex flows as unavailable when FLOW_REGEX_ENABLED is off at the real /c boundary", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const filters = config([row("keyword", ["^green-[0-9]+$"], { match: "regex" })]);
+    expect((await hit(filters, { query: "keyword=green-42" })).host).toBe("matched.example");
+    const killed = await hit(filters, {
+      query: "keyword=green-42",
+      envOverrides: { FLOW_REGEX_ENABLED: "off" },
+    });
+    expect(killed.host).toBe("fallback.example");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "flow_filter_unavailable",
+        flowId: "1",
+        reasons: [expect.objectContaining({ type: "keyword", reason: "unsupported_pattern" })],
+      }),
+    );
   });
 
   it.each(["{bad json", '{"custom_filter":["x"]}', config([row("country", ["US"], { mode: "IS_NOT" })])])(

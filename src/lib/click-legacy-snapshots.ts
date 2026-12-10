@@ -94,6 +94,7 @@ export function matchesNormalizedFlow(
   unique: boolean,
   counts: FlowClickCountMap | null,
   recentVisits?: FlowRecentVisits,
+  env?: Pick<Env, "FLOW_REGEX_ENABLED">,
 ): boolean {
   const nowMs = Number.isFinite(input.now) ? input.now : Date.now();
   const parsed = parseFlowFilters(flow.filters);
@@ -112,6 +113,7 @@ export function matchesNormalizedFlow(
     unique,
     clickCounts: counts?.get(flow.flowId) ?? (counts ? ZERO_FLOW_CLICKS : undefined),
     ...(recentVisits ? { recentVisits } : {}),
+    ...(env ? { env } : {}),
   });
   const unavailable = result.rows.filter((row) => row.state === "unavailable");
   if (unavailable.length && shouldEmitFlowFilterUnavailableWarn(flow.campaignId, nowMs))

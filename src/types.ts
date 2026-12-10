@@ -116,6 +116,8 @@ export interface Env {
   /** #UnifiedClickId：点击身份格式。默认 uuid（crypto.randomUUID 现状）；设为 unified 启用点分两段统一 ID
    * （Click ID == 出站 SubID == 回传标识，≤32，见 shared/click-id.ts）。回传解析四种格式始终在线。 */
   CLICK_ID_FORMAT?: string;
+  /** #1190 D4：Flow `match: "regex"` kill-switch；默认开启，设为 off/false/0 立即阻断正则评估。 */
+  FLOW_REGEX_ENABLED?: string;
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
