@@ -8,9 +8,11 @@ import {
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
   flowClickCountTtlMs,
-  ipdbAsnMissingTtlMs,
-  ipdbGenerationTtlMs,
+  ipdbAsnMissingTtlSeconds,
+  ipdbBucketCacheTtlSeconds,
+  ipdbGenerationTtlSeconds,
   notificationsCacheTtlSeconds,
+  outboundAttributionMode,
   rangeHistoricalCacheTtlSeconds,
   rangeLiveCacheTtlSeconds,
   reportCacheBucketSeconds,
@@ -92,11 +94,16 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "999999" })).toBe(5_000);
     expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "nope" })).toBe(5_000);
   });
-  it("ipdbGenerationTtlMs defaults 60000 and clamps", () => {
-    expect(ipdbGenerationTtlMs()).toBe(60_000);
-    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "120000" })).toBe(120_000);
-    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "100" })).toBe(60_000);
-    expect(ipdbGenerationTtlMs({ IPDB_GENERATION_TTL_MS: "nope" })).toBe(60_000);
+  it("ipdbGenerationTtlSeconds defaults 86400 (24h), clamps 5..604800, and falls back to legacy MS", () => {
+    expect(ipdbGenerationTtlSeconds()).toBe(86_400);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_SEC: "120" })).toBe(120);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_SEC: "604800" })).toBe(604_800);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_SEC: "2" })).toBe(86_400);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_SEC: "nope" })).toBe(86_400);
+    // 兼容旧 IPDB_GENERATION_TTL_MS/1000
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_MS: "120000" })).toBe(120);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_SEC: "300", IPDB_GENERATION_TTL_MS: "120000" })).toBe(300);
+    expect(ipdbGenerationTtlSeconds({ IPDB_GENERATION_TTL_MS: "100" })).toBe(86_400);
   });
   it("contentKvCacheTtlSeconds defaults 3600 and clamps to KV platform max 86400", () => {
     expect(contentKvCacheTtlSeconds()).toBe(3_600);
@@ -111,10 +118,28 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "999" })).toBe(0); // >300 = disabled
     expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "bad" })).toBe(0);
   });
-  it("ipdbAsnMissingTtlMs defaults 15000 and clamps", () => {
-    expect(ipdbAsnMissingTtlMs()).toBe(15_000);
-    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "25000" })).toBe(25_000);
-    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "10" })).toBe(15_000);
-    expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "bad" })).toBe(15_000);
+  it("ipdbAsnMissingTtlSeconds defaults 15, clamps 1..86400, and falls back to legacy MS", () => {
+    expect(ipdbAsnMissingTtlSeconds()).toBe(15);
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_SEC: "25" })).toBe(25);
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_SEC: "0" })).toBe(15);
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_SEC: "bad" })).toBe(15);
+    // 兼容旧 IPDB_ASN_MISSING_TTL_MS/1000
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_MS: "25000" })).toBe(25);
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_SEC: "30", IPDB_ASN_MISSING_TTL_MS: "25000" })).toBe(30);
+    expect(ipdbAsnMissingTtlSeconds({ IPDB_ASN_MISSING_TTL_MS: "10" })).toBe(15);
+  });
+  it("ipdbBucketCacheTtlSeconds defaults 86400 (24h) and clamps 60..604800", () => {
+    expect(ipdbBucketCacheTtlSeconds()).toBe(86_400);
+    expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "3600" })).toBe(3_600);
+    expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "604800" })).toBe(604_800);
+    expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "30" })).toBe(86_400);
+    expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "bad" })).toBe(86_400);
+  });
+  it("outboundAttributionMode defaults to defer and supports sync override", () => {
+    expect(outboundAttributionMode()).toBe("defer");
+    expect(outboundAttributionMode({})).toBe("defer");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "sync" })).toBe("sync");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: " SYNC " })).toBe("sync");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "unknown" })).toBe("defer");
   });
 });

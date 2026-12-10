@@ -352,4 +352,37 @@ describe("#1187 IPDB KV 读的边缘缓存", () => {
     });
     expect(bare).toEqual([]);
   });
+
+  it("gen 指针 KV 读默认使用 86400s 边缘缓存并受 IPDB_GENERATION_TTL_SEC 控制", async () => {
+    resetIpReputationGenerationMemo();
+    resetAsnMemo();
+    resetBucketMemo();
+    const kv = kvWithIndex();
+    const envDefault = { IP_DB_CACHE: kv } as unknown as Env;
+    await classifyClickIp(envDefault, {
+      ip: "8.8.8.8",
+      asn: 16509,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    const genCallDefault = kv.get.mock.calls.find(([k]) => k === "ipdb:idx:gen") as [string, { cacheTtl?: number }];
+    expect(genCallDefault[1]).toEqual({ cacheTtl: 86_400 });
+
+    resetIpReputationGenerationMemo();
+    const kvCustom = kvWithIndex();
+    const envCustom = { IP_DB_CACHE: kvCustom, IPDB_GENERATION_TTL_SEC: "300" } as unknown as Env;
+    await classifyClickIp(envCustom, {
+      ip: "8.8.8.8",
+      asn: 16509,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    const genCallCustom = kvCustom.get.mock.calls.find(([k]) => k === "ipdb:idx:gen") as [
+      string,
+      { cacheTtl?: number },
+    ];
+    expect(genCallCustom[1]).toEqual({ cacheTtl: 300 });
+  });
 });

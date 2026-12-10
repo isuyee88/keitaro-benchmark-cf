@@ -802,7 +802,9 @@ export async function executeClick(
   let entryDeliveryControls: DeliverySideEffectControls | null = null;
   let deliveryControlsError = false;
   const entryDeliveryTask = entryHasV2
-    ? loadDeliverySideEffectControlsCached(env, entryPayload.campaignId).catch(() => {
+    ? timed(timingOn, c, "delivery-ctrl", () =>
+        loadDeliverySideEffectControlsCached(env, entryPayload.campaignId),
+      ).catch(() => {
         deliveryControlsError = true;
         return null;
       })
@@ -2313,14 +2315,23 @@ export async function executeClick(
         env.CLICK_TOKEN_SECRET,
       );
       // 出站 subid 只承载短点击引用；directToken 仍用于 reportDecision / Click API 输出。
-      const outboundSubId = await emitOutboundSubId(
-        env,
-        { clickId, campaignId: payload.campaignId, offerId: "", flowId: selectedFlow.flowId, landingId: "", sourceId },
-        directToken,
-        defer,
-        options.dryRun,
-        runtime.main.attributionWindowMinutes * 60_000,
-        entryCampaignCfg?.statePolicy === "edge" && entryStateTier.tier === "edge",
+      const outboundSubId = await timed(timingOn, c, "outbound-subid", () =>
+        emitOutboundSubId(
+          env,
+          {
+            clickId,
+            campaignId: payload.campaignId,
+            offerId: "",
+            flowId: selectedFlow.flowId,
+            landingId: "",
+            sourceId,
+          },
+          directToken,
+          defer,
+          options.dryRun,
+          runtime.main.attributionWindowMinutes * 60_000,
+          entryCampaignCfg?.statePolicy === "edge" && entryStateTier.tier === "edge",
+        ),
       );
       // 先定型 worker 耗时，再写 AE 与响应头，保证 d7 与 Server-Timing 严格同源（同一次取值）。
       const workerMsDirect = Math.max(0, Math.round(performance.now() - t0));
@@ -2634,21 +2645,23 @@ export async function executeClick(
       env.CLICK_TOKEN_SECRET,
     );
     // 出站 subid 换成短点击引用并落归因；clickToken 仍用于 reportDecision / Click API 输出与 CTA 能力令牌。
-    const outboundSubId = await emitOutboundSubId(
-      env,
-      {
-        clickId,
-        campaignId: payload.campaignId,
-        offerId,
-        flowId: resolvedFlowId,
-        landingId: resolvedLandingId,
-        sourceId,
-      },
-      clickToken,
-      defer,
-      options.dryRun,
-      runtime.main.attributionWindowMinutes * 60_000,
-      entryCampaignCfg?.statePolicy === "edge" && entryStateTier.tier === "edge",
+    const outboundSubId = await timed(timingOn, c, "outbound-subid", () =>
+      emitOutboundSubId(
+        env,
+        {
+          clickId,
+          campaignId: payload.campaignId,
+          offerId,
+          flowId: resolvedFlowId,
+          landingId: resolvedLandingId,
+          sourceId,
+        },
+        clickToken,
+        defer,
+        options.dryRun,
+        runtime.main.attributionWindowMinutes * 60_000,
+        entryCampaignCfg?.statePolicy === "edge" && entryStateTier.tier === "edge",
+      ),
     );
     mark("post-token-sign");
     // Validate the actual post-capacity delivery before recording a successful target or ct cookie.

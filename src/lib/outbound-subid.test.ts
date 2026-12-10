@@ -118,4 +118,22 @@ describe("emitOutboundSubId", () => {
       warn.mockRestore();
     }
   });
+
+  it("acquires DO stub synchronously before returning and defers putAttribution", async () => {
+    const put = vi.fn().mockResolvedValue("captured");
+    const idFromName = vi.fn(() => "shard");
+    const get = vi.fn(() => ({ putAttribution: put }));
+    const env = {
+      CLICK_CONTEXT_DO: { idFromName, get },
+      CLICK_ID_FORMAT: "unified",
+    } as unknown as Env;
+    const scheduled: Promise<unknown>[] = [];
+    const subId = await emitOutboundSubId(env, attr, "legacy", (task) => scheduled.push(task));
+    expect(subId).toBe(attr.clickId);
+    expect(idFromName).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(scheduled).toHaveLength(1);
+    await Promise.all(scheduled);
+  });
 });

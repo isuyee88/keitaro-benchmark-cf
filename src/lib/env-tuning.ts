@@ -155,13 +155,59 @@ export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_M
 export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">>): number {
   return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
 }
-/** #D-C 首批：IP 声誉代际指针 memo 重读间隔（ms，默认 60000）。 */
-export function ipdbGenerationTtlMs(env?: Partial<Pick<Env, "IPDB_GENERATION_TTL_MS">>): number {
-  return parseEnvInt(env?.IPDB_GENERATION_TTL_MS, 60_000, 5_000, 3_600_000);
+/**
+ * IP 声誉代际指针缓存 TTL（秒），默认 86400s（24 小时），允许 5..604800s；
+ * 未设 IPDB_GENERATION_TTL_SEC 时，兼容读取旧毫秒变量 IPDB_GENERATION_TTL_MS / 1000。
+ */
+export function ipdbGenerationTtlSeconds(
+  env?: Partial<Pick<Env, "IPDB_GENERATION_TTL_SEC" | "IPDB_GENERATION_TTL_MS">>,
+): number {
+  if (
+    env?.IPDB_GENERATION_TTL_SEC !== undefined &&
+    env.IPDB_GENERATION_TTL_SEC !== null &&
+    env.IPDB_GENERATION_TTL_SEC !== ""
+  ) {
+    return parseEnvInt(env.IPDB_GENERATION_TTL_SEC, 86_400, 5, 604_800);
+  }
+  const legacyMs = env?.IPDB_GENERATION_TTL_MS;
+  if (legacyMs !== undefined && legacyMs !== null && legacyMs !== "") {
+    const n = Number(legacyMs);
+    if (Number.isFinite(n)) {
+      const sec = Math.round(n / 1000);
+      if (sec >= 5 && sec <= 604_800) return sec;
+    }
+  }
+  return 86_400;
 }
-/** #D-C 首批：IP 声誉 ASN/运营商缺失重查间隔（ms，默认 15000）。 */
-export function ipdbAsnMissingTtlMs(env?: Partial<Pick<Env, "IPDB_ASN_MISSING_TTL_MS">>): number {
-  return parseEnvInt(env?.IPDB_ASN_MISSING_TTL_MS, 15_000, 1_000, 300_000);
+
+/**
+ * IP 声誉 ASN/运营商缺失重查间隔（秒），默认 15s，允许 1..86400s；
+ * 未设 IPDB_ASN_MISSING_TTL_SEC 时，兼容读取旧毫秒变量 IPDB_ASN_MISSING_TTL_MS / 1000。
+ */
+export function ipdbAsnMissingTtlSeconds(
+  env?: Partial<Pick<Env, "IPDB_ASN_MISSING_TTL_SEC" | "IPDB_ASN_MISSING_TTL_MS">>,
+): number {
+  if (
+    env?.IPDB_ASN_MISSING_TTL_SEC !== undefined &&
+    env.IPDB_ASN_MISSING_TTL_SEC !== null &&
+    env.IPDB_ASN_MISSING_TTL_SEC !== ""
+  ) {
+    return parseEnvInt(env.IPDB_ASN_MISSING_TTL_SEC, 15, 1, 86_400);
+  }
+  const legacyMs = env?.IPDB_ASN_MISSING_TTL_MS;
+  if (legacyMs !== undefined && legacyMs !== null && legacyMs !== "") {
+    const n = Number(legacyMs);
+    if (Number.isFinite(n)) {
+      const sec = Math.round(n / 1000);
+      if (sec >= 1 && sec <= 86_400) return sec;
+    }
+  }
+  return 15;
+}
+
+/** IP 声誉分桶 Cache API 边缘缓存 TTL（秒），默认 86400s（24 小时），允许 60..604800s。 */
+export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_CACHE_TTL_SEC">>): number {
+  return parseEnvInt(env?.IPDB_BUCKET_CACHE_TTL_SEC, 86_400, 60, 604_800);
 }
 /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
 export function slowRequestLogMs(env?: Partial<Pick<Env, "SLOW_REQUEST_LOG_MS">>): number {
@@ -179,6 +225,22 @@ export function clickStateModeOverride(env?: Partial<Pick<Env, "CLICK_STATE_MODE
     .trim()
     .toLowerCase();
   return raw === "exact" ? "exact" : "auto";
+}
+
+export type OutboundAttributionMode = "defer" | "sync";
+
+/**
+ * 20. 出站归因写入模式（#1187 / #1148）：
+ * - `defer`（默认）：连同 `acquireClickAttributionStub`（SHA-256 分片哈希 + DO stub 获取）与 `putAttribution` RPC 整体放入 `waitUntil` 异步执行，302 响应路径零 DO 开销；
+ * - `sync`：保留旧行为（响应前先 `acquireClickAttributionStub`，再 `defer` `putAttribution`），供一键回滚。
+ */
+export function outboundAttributionMode(
+  env?: Partial<Pick<Env, "OUTBOUND_ATTRIBUTION_MODE">>,
+): OutboundAttributionMode {
+  const raw = String(env?.OUTBOUND_ATTRIBUTION_MODE ?? "defer")
+    .trim()
+    .toLowerCase();
+  return raw === "sync" ? "sync" : "defer";
 }
 
 export function shouldCaptureRawClickContext(

@@ -43,8 +43,8 @@ export async function emitOutboundSubId(
   // #530/#1033：dry-run 或 edge 档不触 DO——跳过 attributionStub acquire（真实 get）与 putAttribution（真实写入）。
   if (dryRun || skipAttributionDo) return subId;
   const record = buildClickAttribution(attribution, windowMs);
-  // Only the fast shard lookup stays on the response path; the DO write itself is deferred so a
-  // cold shard (hundreds of ms) can never delay the click.
+  // acquireClickAttributionStub 只做本地 sha256Hex + CLICK_CONTEXT_DO.get(idFromName(...))，无网络 RPC；
+  // 必须同步获取 stub 后立即发起 putAttribution 并 defer，避免 waitUntil 内才 resolve stub 导致竞态/漏记。
   const stub = await acquireClickAttributionStub(env, record.clickId);
   const write = writeClickAttribution(stub, record).then((status) => {
     if (status !== "captured") console.warn({ event: "attribution_capture_failed", status });
