@@ -95,4 +95,39 @@ describe("#663 C3 retention dry-run audit", () => {
     // 零删除：原行仍在
     expect(((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs").first()) as { n: number }).n).toBe(1);
   });
+
+  it("supports env overrides for RETENTION_*_DAYS and falls back to 30/90/180/365", async () => {
+    const nowMs = Date.parse("2026-12-03T12:00:00.000Z");
+    const daysAgo = (d: number) => new Date(nowMs - d * 86_400_000).toISOString();
+    await db
+      .prepare("INSERT INTO admin_logs (category, action, created_at) VALUES ('postback', 'deliver', ?)")
+      .bind(daysAgo(10))
+      .run();
+
+    const defaultReport = await auditRetentionDryRun(db, { nowMs });
+    expect(defaultReport.tables.map((t) => [t.table, t.retentionDays])).toEqual([
+      ["admin_logs", 30],
+      ["conversion_click_context", 90],
+      ["conversion_status_history", 180],
+      ["click_stats_hourly", 365],
+    ]);
+    expect(defaultReport.totalExpired).toBe(0);
+
+    const customReport = await auditRetentionDryRun(db, {
+      nowMs,
+      env: {
+        RETENTION_ADMIN_LOGS_DAYS: "7",
+        RETENTION_CONTEXT_DAYS: "45",
+        RETENTION_STATUS_HISTORY_DAYS: "120",
+        RETENTION_ROLLUP_DAYS: "180",
+      },
+    });
+    expect(customReport.tables.map((t) => [t.table, t.retentionDays])).toEqual([
+      ["admin_logs", 7],
+      ["conversion_click_context", 45],
+      ["conversion_status_history", 120],
+      ["click_stats_hourly", 180],
+    ]);
+    expect(customReport.totalExpired).toBe(1);
+  });
 });

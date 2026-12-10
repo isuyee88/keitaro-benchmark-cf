@@ -50,6 +50,13 @@ function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } |
   const basisRaw = b.basis as Record<string, unknown>;
   if (typeof basisRaw.model !== "string" || !(COST_MODELS as readonly string[]).includes(basisRaw.model))
     return { ok: false, error: `basis.model must be one of ${COST_MODELS.join(",")}` };
+  // migration 0054: cost_writeback_ledger.basis_model CHECK (basis_model IN ('cpc','cpm','cpa','fixed')).
+  // 不支持 cpv 落账本，在入口明确校验拒绝，避免先写 admin_logs 再撞 SQLite CHECK 500 半写。
+  if (basisRaw.model === "cpv")
+    return {
+      ok: false,
+      error: "basis.model=cpv is not yet supported by cost_writeback_ledger (allowed: cpc,cpm,cpa,fixed)",
+    };
   const staticCost = basisRaw.staticCost === undefined ? 0 : (basisRaw.staticCost as number);
   if (!isFiniteNonNeg(staticCost)) return { ok: false, error: "basis.staticCost must be a non-negative finite number" };
   if (basisRaw.costAuto !== undefined && typeof basisRaw.costAuto !== "boolean")

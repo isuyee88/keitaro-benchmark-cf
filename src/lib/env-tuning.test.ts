@@ -20,6 +20,7 @@ import {
   rangeLiveCacheTtlSeconds,
   reportCacheBucketSeconds,
   reportCacheTtlSeconds,
+  retentionDaysFromEnv,
   rollupFreshnessSloHours,
   rollupLookbackHours,
   selectorEdgeCacheTtlSeconds,
@@ -174,5 +175,38 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "-1" })).toBe(24);
     expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "721" })).toBe(24);
     expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "bad" })).toBe(24);
+  });
+  it("retentionDaysFromEnv defaults 30/90/180/365 and clamps 1..3650", () => {
+    expect(retentionDaysFromEnv()).toEqual({
+      admin_logs: 30,
+      conversion_click_context: 90,
+      conversion_status_history: 180,
+      click_stats_hourly: 365,
+    });
+    expect(
+      retentionDaysFromEnv({
+        RETENTION_ADMIN_LOGS_DAYS: "14",
+        RETENTION_CONTEXT_DAYS: "60",
+        RETENTION_STATUS_HISTORY_DAYS: "240",
+        RETENTION_ROLLUP_DAYS: "730",
+      }),
+    ).toEqual({
+      admin_logs: 14,
+      conversion_click_context: 60,
+      conversion_status_history: 240,
+      click_stats_hourly: 730,
+    });
+    expect(
+      retentionDaysFromEnv({
+        RETENTION_ADMIN_LOGS_DAYS: "0",
+        RETENTION_CONTEXT_DAYS: "9999",
+        RETENTION_STATUS_HISTORY_DAYS: "bad",
+      }),
+    ).toEqual({
+      admin_logs: 30,
+      conversion_click_context: 90,
+      conversion_status_history: 180,
+      click_stats_hourly: 365,
+    });
   });
 });

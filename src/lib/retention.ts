@@ -1,7 +1,9 @@
 // retention.ts —— #663 C3 高增长 D1 表保留策略（只读 dry-run 审计）。
 // 严格遵循 AGENTS.md：任何自动删除/purge 须取得用户明确批准；本模块只做 SELECT COUNT(*) 过期行数统计。
 import type { D1Database } from "@cloudflare/workers-types";
+import type { Env } from "../types";
 import { queryOne } from "../infra/db";
+import { retentionDaysFromEnv } from "./env-tuning";
 
 export const DEFAULT_RETENTION_DAYS = {
   admin_logs: 30,
@@ -36,10 +38,23 @@ export interface RetentionDryRunReport {
 
 export async function auditRetentionDryRun(
   db: D1Database,
-  opts: { nowMs?: number; retentionDays?: Partial<Record<RetentionTable, number>> } = {},
+  opts: {
+    nowMs?: number;
+    retentionDays?: Partial<Record<RetentionTable, number>>;
+    env?: Partial<
+      Pick<
+        Env,
+        | "RETENTION_ADMIN_LOGS_DAYS"
+        | "RETENTION_CONTEXT_DAYS"
+        | "RETENTION_STATUS_HISTORY_DAYS"
+        | "RETENTION_ROLLUP_DAYS"
+      >
+    >;
+  } = {},
 ): Promise<RetentionDryRunReport> {
   const nowMs = opts.nowMs ?? Date.now();
   const checkedAt = new Date(nowMs).toISOString();
+  const envDefaults = retentionDaysFromEnv(opts.env);
   const tableNames = Object.keys(DEFAULT_RETENTION_DAYS) as RetentionTable[];
   const tables: RetentionTableAudit[] = [];
 
@@ -48,7 +63,7 @@ export async function auditRetentionDryRun(
     const retentionDays =
       typeof rawDays === "number" && Number.isFinite(rawDays) && rawDays >= 1
         ? Math.floor(rawDays)
-        : DEFAULT_RETENTION_DAYS[table];
+        : envDefaults[table];
     const cutoffISO = new Date(nowMs - retentionDays * 86_400_000).toISOString();
     const dateColumn = RETENTION_TABLE_DATE_COL[table];
     const row = await queryOne<{ expired: number | string }>(

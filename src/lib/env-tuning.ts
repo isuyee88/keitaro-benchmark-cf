@@ -151,6 +151,28 @@ export function rollupLookbackHours(env?: Partial<Pick<Env, "ROLLUP_LOOKBACK_HOU
   return parseEnvInt(env?.ROLLUP_LOOKBACK_HOURS, 3, 1, 24);
 }
 
+/** #1191 D5：高增长 D1 表保留天数环境变量覆盖（默认 30/90/180/365 天，允许 1..3650 天）。 */
+export function retentionDaysFromEnv(
+  env?: Partial<
+    Pick<
+      Env,
+      "RETENTION_ADMIN_LOGS_DAYS" | "RETENTION_CONTEXT_DAYS" | "RETENTION_STATUS_HISTORY_DAYS" | "RETENTION_ROLLUP_DAYS"
+    >
+  >,
+): {
+  admin_logs: number;
+  conversion_click_context: number;
+  conversion_status_history: number;
+  click_stats_hourly: number;
+} {
+  return {
+    admin_logs: parseEnvInt(env?.RETENTION_ADMIN_LOGS_DAYS, 30, 1, 3650),
+    conversion_click_context: parseEnvInt(env?.RETENTION_CONTEXT_DAYS, 90, 1, 3650),
+    conversion_status_history: parseEnvInt(env?.RETENTION_STATUS_HISTORY_DAYS, 180, 1, 3650),
+    click_stats_hourly: parseEnvInt(env?.RETENTION_ROLLUP_DAYS, 365, 1, 3650),
+  };
+}
+
 /** 10. Cron 单子任务超时隔离上限（ms），默认 20000ms，允许 3000..60000ms。 */
 export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS">>): number {
   return parseEnvInt(env?.CRON_TASK_TIMEOUT_MS, 20_000, 3_000, 60_000);

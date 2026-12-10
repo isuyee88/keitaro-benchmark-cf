@@ -109,6 +109,10 @@ describe("POST /api/admin/cost/writeback", () => {
     expect((await post({ ...body, fromISO: "2026-11-02T00:00:00Z", untilISO: "2026-11-01T00:00:00Z" })).status).toBe(
       400,
     );
+    expect((await post({ ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } })).status).toBe(400);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
+      0,
+    );
     expect((await post({ ...body, source: "arbitrary" })).status).toBe(400);
     expect((await post({ ...body, source: "explicit" })).status).toBe(400); // explicitCost 缺
     expect((await post({ ...body, clicks: [] })).status).toBe(400);

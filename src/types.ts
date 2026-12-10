@@ -102,6 +102,11 @@ export interface Env {
   CLOSED_CLICKS_CACHE_TTL?: string;
   ROLLUP_FRESHNESS_SLO_HOURS?: string; // Rollup 新鲜度 SLO 阈值小时数（默认 3）
   ROLLUP_LOOKBACK_HOURS?: string; // Cron Rollup 每次回看重算小时数（默认 3）
+  /** #1191 D5：高增长 D1 表保留审计天数覆盖（默认 30/90/180/365，允许 1..3650）。 */
+  RETENTION_ADMIN_LOGS_DAYS?: string;
+  RETENTION_CONTEXT_DAYS?: string;
+  RETENTION_STATUS_HISTORY_DAYS?: string;
+  RETENTION_ROLLUP_DAYS?: string;
   CRON_TASK_TIMEOUT_MS?: string; // Cron 单子任务超时隔离毫秒数（默认 20000）
   CAPACITY_HIGH_WATERMARK_TTL_SEC?: string; // Offer 容量用量 ≥90% 时动态收窄的缓存 TTL 秒数（默认 15）
   FLOW_CAP_EXHAUSTED_MEMO_MS?: string; // Flow limit_clicks 已满 isolate 熔断缓存毫秒数（默认 5000，0=关闭）

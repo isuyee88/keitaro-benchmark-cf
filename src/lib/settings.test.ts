@@ -1,8 +1,9 @@
 // settings.test.ts —— #304 影子期 settings 契约：botSettingsSchema 删死开关与 ASN/信任名单字段。
 import { describe, expect, it } from "vitest";
 
+import { BUILTIN_NETWORK_TEMPLATES, BUILTIN_SOURCE_TEMPLATES } from "./builtin-templates";
 import { buildRuntimeSettings } from "./runtime-settings";
-import { mergeStoredSettings, parseSettingsValue } from "./settings";
+import { defaultSettings, mergeStoredSettings, parseSettingsValue, type Templates } from "./settings";
 
 describe("#304 botSettingsSchema 影子期扩展", () => {
   it("删除 enableSpambotList 死开关：旧数据键被剥离不导致解析失败，默认值落到安全侧", () => {
@@ -81,5 +82,85 @@ describe("ip_dbs 设置 schema", () => {
   it("mergeStoredSettings 合并 autoUpdate 覆盖并补其余默认值", () => {
     const merged = mergeStoredSettings([{ key: "ip_dbs", value: JSON.stringify({ autoUpdate: true }) }]);
     expect(merged.ip_dbs).toEqual({ autoUpdate: true, updateHourUtc: 3, updateMinuteUtc: 37, sources: {} });
+  });
+});
+
+describe("builtin templates (#1193 D7 F6)", () => {
+  it("新部署空库默认返回 ≥12 个 Traffic Source 与 ≥10 个 Affiliate Network 内置模板", () => {
+    const merged = mergeStoredSettings([]) as { templates: Templates };
+    expect(merged.templates.sources.length).toBeGreaterThanOrEqual(12);
+    expect(merged.templates.networks.length).toBeGreaterThanOrEqual(10);
+    expect(defaultSettings("templates")).toEqual(merged.templates);
+  });
+
+  it("内置模板零邮箱（不含 @）且 id/name 均无重名", () => {
+    const serialized = JSON.stringify({ sources: BUILTIN_SOURCE_TEMPLATES, networks: BUILTIN_NETWORK_TEMPLATES });
+    expect(serialized).not.toContain("@");
+
+    const sourceIds = BUILTIN_SOURCE_TEMPLATES.map((t) => t.id);
+    const sourceNames = BUILTIN_SOURCE_TEMPLATES.map((t) => t.name.trim().toLowerCase());
+    expect(new Set(sourceIds).size).toBe(sourceIds.length);
+    expect(new Set(sourceNames).size).toBe(sourceNames.length);
+
+    const networkIds = BUILTIN_NETWORK_TEMPLATES.map((t) => t.id);
+    const networkNames = BUILTIN_NETWORK_TEMPLATES.map((t) => t.name.trim().toLowerCase());
+    expect(new Set(networkIds).size).toBe(networkIds.length);
+    expect(new Set(networkNames).size).toBe(networkNames.length);
+
+    expect(() =>
+      parseSettingsValue("templates", { sources: BUILTIN_SOURCE_TEMPLATES, networks: BUILTIN_NETWORK_TEMPLATES }),
+    ).not.toThrow();
+  });
+
+  it("D1 保存了自定义模板后优先返回自定义模板；空数组回退内置模板", () => {
+    const customSources = [
+      {
+        id: "custom-src",
+        name: "Custom Source",
+        transMode: "redirect",
+        tokenString: "cid={cid}",
+        slots: [
+          {
+            key: "src_clid",
+            parameter: "cid",
+            placeholder: "{cid}",
+            label: "Click ID",
+            role: "click_id",
+            enabled: true,
+          },
+        ],
+        basedOn: ["Custom Source"],
+      },
+    ];
+    const customNetworks = [
+      {
+        id: "custom-net",
+        name: "Custom Network",
+        preferMethod: "s2s",
+        autoClickId: { enable: true, suffix: "s1={click_id}", clidParam: "s1" },
+        postbackHolder: {
+          clid: "{s1}",
+          payout: "{pay}",
+          currency: null,
+          txid: null,
+          event: null,
+          status: null,
+          uri: null,
+        },
+        basedOn: ["Custom Network"],
+      },
+    ];
+
+    const customMerged = mergeStoredSettings([
+      { key: "templates", value: JSON.stringify({ sources: customSources, networks: customNetworks }) },
+    ]) as { templates: Templates };
+    expect(customMerged.templates.sources).toEqual(customSources);
+    expect(customMerged.templates.networks).toEqual(customNetworks);
+
+    const emptyMerged = mergeStoredSettings([
+      { key: "templates", value: JSON.stringify({ sources: [], networks: [] }) },
+    ]) as { templates: Templates };
+    expect(emptyMerged.templates.sources.length).toBeGreaterThanOrEqual(12);
+    expect(emptyMerged.templates.networks.length).toBeGreaterThanOrEqual(10);
   });
 });

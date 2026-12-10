@@ -228,9 +228,10 @@ describe("PUT /api/admin/settings/:key", () => {
     ).toBe("revenue / clicks");
   });
 
-  it("模板库默认为空并可保存来源/联盟模板", async () => {
+  it("新部署空库默认返回内置去敏模板，且可保存覆盖来源/联盟模板", async () => {
     const initial = (await (await call("GET", "/api/admin/settings")).json()) as any;
-    expect(initial.settings.templates).toEqual({ sources: [], networks: [] });
+    expect(initial.settings.templates.sources.length).toBeGreaterThanOrEqual(12);
+    expect(initial.settings.templates.networks.length).toBeGreaterThanOrEqual(10);
 
     const payload = {
       sources: [
