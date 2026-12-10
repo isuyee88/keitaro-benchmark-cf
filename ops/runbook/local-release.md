@@ -168,9 +168,20 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 
 历史 `verification.json` 的严格 8/0/0 继续按原口径解释，不能把四项冒烟伪记为八项。显式 `RELEASE_VERIFICATION_PROFILE=strict-eight` 仅保留旧严格检查的兼容入口；它才要求 `AUTH_VARS_FILE`、`SMOKE_CLICK_FIXTURE_FILE`，其中 fixture 字段为 `campaignId`、`flowId`、`offerId`、`expectedLocationOrigin`。不自动运行该配置，也不把它作为日常部署前提。新冒烟归档包含实际具名结果和可重算观测，计数或 profile 字符串本身不能授予资格。
 
+### 5.2 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）
+
+2026-12-04 重新启用 GitHub Actions 生产部署，但它**不是**第二套发布入口：workflow 只调用 `node ops/run.mjs deploy prod --yes`，自身不执行 `wrangler deploy`，也不改 tag/message。
+
+- 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 默认都走 **strict**。
+- 本 job 只补 strict 能补的那一段：按目标 main merge commit 反查 merged PR，核对 PR head tree 与 merge tree 相同，检出精确 PR head，用 `preflight-push.mjs` 真实跑 lint/typecheck/unit/ops/Codex 自检、归档 `preflight.json` 并发布 `local/preflight` commit status（该 head 已有唯一 success 时复用，不重复发布 —— strict 只接受恰好一条）。
+- strict 还要求 `<git-common-dir>/local-release-evidence/<head>/` 的 `stage.json`/`business.json` 归档与 reader floor 证据；这些证据只存在于发布本机，runner 上没有传输机制。因此自动部署会在该证据处**明确失败**并在 job summary 输出本机发布指引，不退回 bypass（2026-12-10 #1196）。要恢复自动上线，需先补「本机 stage 证据 → runner」的传输机制，或按 §8 退役自动触发。
+- 唯一 bypass 入口：手动 `workflow_dispatch` 且显式勾选 `bypass=true`（事故应急）。`release.json` 记录 `evidenceMode=bypass`，不能作为后续 strict 的 reader floor。
+
+对应实现：`.github/workflows/deploy.yml` 的 Preflight / Deploy via ops/run.mjs / Failure summary 三个步骤，strict 判据见 `ops/scripts/dev/manual-release.mjs:100-106` 与 `ops/scripts/dev/local-release-evidence.mjs:162-177,199-207`。
+
 ## 6. 并发、历史版本与恢复
 
-当前采用**单发布主机**。common-dir 锁防止同仓不同 worktree 并发发布，不是跨主机分布式锁；不得同时从另一台电脑或旧 CI 发版。Actions 已停用，仓库自动 workflow 已退役。遗留锁必须先核查 owner、进程和 Cloudflare 状态，不自动抢锁。
+当前采用**单发布主机**。common-dir 锁防止同仓不同 worktree 并发发布，不是跨主机分布式锁；不得同时从另一台电脑或旧 CI 发版。Actions 中的 `deploy.yml` 现仅作 strict 自动部署入口（见 §5.2），不是第二发布入口；它失败不会绕过本机发布链，也不能与本机发布并发。遗留锁必须先核查 owner、进程和 Cloudflare 状态，不自动抢锁。
 
 只有线上版本明确由 secret 更新创建、无 tag/message，且一个显式指定的更早合法版本与其完整资源一致（只排除 `secret_text` bindings），才接受历史来源证明。操作人可设置 `LOCAL_RELEASE_BASELINE_VERSION=<已核实参考 version UUID>`；未知字段、脚本、运行时、非 secret 绑定或 etag 不一致都阻断。保留真实现役 version/tag 原貌，回滚目标仍是实际部署前版本，不改成参考版本。
 
@@ -318,6 +329,6 @@ QA 上线只证明接收器可用。真实外部 LP → CTA → Offer → conver
 
 ## 8. 退役清单
 
-移除 `ci.yml`、`deploy.yml`、`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml`，以及无人调用的 dispatch 校验脚本。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
+`ci.yml` 只承担 PR/push 校验；`deploy.yml` 于 2026-12-04 重新启用，但仅作为 strict 自动部署入口（见 §5.2），不改变本机发布授权链，其恒 `--bypass` 的旧实现已由 #1196 移除。`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml` 以及无人调用的 dispatch 校验脚本已移除。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
 
 不再自动触发 Preview、push-main 告警和 Issue 关闭；发布入口拒绝缺少正常合并 PR 的 main。独立审查、真实验收、Issue 更新由阶段负责人明确完成。恢复 Actions 属于另一项流程变更，不自动开启。
