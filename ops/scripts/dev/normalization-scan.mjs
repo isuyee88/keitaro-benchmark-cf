@@ -120,26 +120,62 @@ const sameSemantics = endpoints
   .sort();
 
 // ---------------- C. UI 主题散落 ----------------
+//
+// 口径修正（2026-12-10，由并行 track 的实测推翻 v2）：
+//   朴素正则 `/#[0-9a-fA-F]{3,8}\b/` 会把 **GitHub Issue 引用**（#539 / #1148 / #97）
+//   当成色值。实测 MantineEntityList / EntityEditor / Trends / CreateReport 的"82/38/25/21 处 hex"
+//   里**真实色值全为 0**，全是 issue 引用。因此本工具同时输出四个口径，禁止只看 A：
+//     A hexNaive      朴素匹配（含 issue 引用与注释）——不可当工作量
+//     B hexRenderable 剥离注释 + 排除纯十进制 issue 引用（1–4 位且无 hex 字母）
+//     C hexEqualToToken  B 中与 styles.css 已声明 --tc-* 值**逐字相等**者——真正的可归一化面
+//   注意 B 的已知偏差：纯十进制三位灰阶（#000/#111）会被 issue 引用规则误排除，建议统一写 6 位形式。
+const stripComments = (src) =>
+  src
+    .replace(/\/\*[\s\S]*?\*\//g, " ") // block comment
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1 ") // line comment（避开 https://）
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, " "); // JSX comment
+
 const webFiles = walk("web/src", (p) => /\.(tsx?|css)$/.test(p) && !p.includes(".test."));
-let hexColors = 0,
+
+// styles.css 里声明的 token 值集合（用于口径 C）
+const stylesPath = webFiles.find((p) => rel(p).endsWith("web/src/styles.css"));
+const tokenValues = new Set();
+if (stylesPath) {
+  for (const m of read(stylesPath).matchAll(/--tc-[a-z0-9-]+\s*:\s*(#[0-9a-fA-F]{3,8})\b/g))
+    tokenValues.add(m[1].toLowerCase());
+}
+
+let hexNaive = 0,
+  hexRenderable = 0,
+  hexEqualToToken = 0,
   rawPx = 0,
   cssVarUses = 0,
   mantineProps = 0,
   inlineStyle = 0;
 const hexByFile = [];
 for (const p of webFiles) {
-  const text = read(p);
-  const hex = (text.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).length;
-  if (hex) {
-    hexColors += hex;
-    hexByFile.push({ file: rel(p), hex });
-  }
+  const raw = read(p);
+  const text0 = stripComments(raw);
+  // 口径 B/C 还要排除 **token 声明行本身**（`--tc-x: #fff` 是单一真源，不是重复）。
+  const text = text0.replace(/--(?:tc|mantine)-[a-z0-9-]+\s*:\s*#[0-9a-fA-F]{3,8}\b/gi, " ");
+  const all = raw.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+  hexNaive += all.length;
+  // 排除纯十进制 1–4 位（issue 引用），其余按可渲染色值计
+  const renderable = (text.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).filter((h) => {
+    const body = h.slice(1);
+    return !(/^\d{1,4}$/.test(body) && !/[a-f]/i.test(body));
+  });
+  hexRenderable += renderable.length;
+  const eq = renderable.filter((h) => tokenValues.has(h.toLowerCase())).length;
+  hexEqualToToken += eq;
+  if (renderable.length)
+    hexByFile.push({ file: rel(p), hexNaive: all.length, hexRenderable: renderable.length, hexEqualToToken: eq });
   rawPx += (text.match(/\b\d+px\b/g) ?? []).length;
   cssVarUses += (text.match(/var\(--mantine-|var\(--tc-/g) ?? []).length;
   mantineProps += (text.match(/\b(c|bg|color|radius|p|px|py|mt|mb|ml|mr|gap|fz|fw|lh|w|h)=/g) ?? []).length;
   inlineStyle += (text.match(/style=\{\{/g) ?? []).length;
 }
-hexByFile.sort((a, b) => b.hex - a.hex);
+hexByFile.sort((a, b) => b.hexRenderable - a.hexRenderable);
 
 const report = {
   generatedAt: new Date().toISOString(),
@@ -165,7 +201,9 @@ const report = {
   routes: { fileCount: routeFiles.length, endpointCount: endpoints.length, realDuplicates, sameSemantics },
   theme: {
     webFileCount: webFiles.length,
-    hexColors,
+    hexNaive,
+    hexRenderable,
+    hexEqualToToken,
     rawPx,
     cssVarUses,
     mantineProps,
@@ -189,9 +227,16 @@ console.log(
 );
 console.log(`semantic-similar=${sameSemantics.length}`);
 
-console.log("\n=== C. theme ===");
+console.log("\n=== C. theme（A 含 issue 引用，不可当工作量；C 才是可归一化面）===");
 const T = report.theme;
 console.log(
-  `webFiles=${T.webFileCount} hex=${T.hexColors} rawPx=${T.rawPx} cssVar=${T.cssVarUses} mantineProps=${T.mantineProps} inlineStyle=${T.inlineStyle}`,
+  `webFiles=${T.webFileCount}  A(naive)=${T.hexNaive}  B(renderable)=${T.hexRenderable}  C(=token)=${T.hexEqualToToken}  rawPx=${T.rawPx}  cssVar=${T.cssVarUses}  mantineProps=${T.mantineProps}  inlineStyle=${T.inlineStyle}`,
 );
+console.log("  注：C 仍包含 theme.ts / chart-palette.ts / kpi-card-contrast.ts 这类**合法单一真源**，");
+console.log("  真实可归一面需人工判定；A 绝不能当工作量（实测 82 处 hex 的组件真实色值为 0）。");
+for (const f of T.topHexFiles.slice(0, 10)) {
+  console.log(
+    `  A=${String(f.hexNaive).padStart(3)} B=${String(f.hexRenderable).padStart(3)} C=${String(f.hexEqualToToken).padStart(2)}  ${f.file}`,
+  );
+}
 console.log(`\nwrote ${OUT}`);
