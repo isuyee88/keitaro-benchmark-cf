@@ -293,6 +293,47 @@ describe("归档生命周期", () => {
     const res = await call("GET", "/api/admin/archive?entity=offers");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
+
+  it("writes archive.delete and archive.clear to admin_logs", async () => {
+    const offer1 = await create("offers", OFFER);
+    const offer2 = await create("offers", { ...OFFER, name: "Offer B" });
+    await call("DELETE", `/api/admin/offers/${offer1.id}`);
+    await call("DELETE", `/api/admin/offers/${offer2.id}`);
+
+    const delOne = await call("DELETE", `/api/admin/archive/offers/${offer1.id}`);
+    expect(delOne.status).toBe(200);
+
+    const clearAll = await call("DELETE", "/api/admin/archive");
+    expect(clearAll.status).toBe(200);
+
+    const rows = (
+      await DB.prepare(
+        "SELECT category, entity_type, entity_id, action, metadata FROM admin_logs WHERE category = 'maintenance' ORDER BY id ASC",
+      ).all()
+    ).results as Array<{
+      category: string;
+      entity_type: string;
+      entity_id: string;
+      action: string;
+      metadata: string;
+    }>;
+
+    expect(rows.map((r) => r.action)).toEqual(["archive.delete", "archive.clear"]);
+    expect(rows[0]).toMatchObject({
+      category: "maintenance",
+      entity_type: "offers",
+      entity_id: String(offer1.id),
+      action: "archive.delete",
+    });
+    expect(JSON.parse(rows[0].metadata)).toMatchObject({ actor: "admin", entityType: "offers" });
+    expect(rows[1]).toMatchObject({
+      category: "maintenance",
+      entity_type: "archive",
+      entity_id: "all",
+      action: "archive.clear",
+    });
+    expect(JSON.parse(rows[1].metadata)).toMatchObject({ actor: "admin", purgedTotal: 1 });
+  });
 });
 
 // #209：alternate 写路径（归档/恢复/永久删除）× landing 引用 campaign 的 flows 快照。

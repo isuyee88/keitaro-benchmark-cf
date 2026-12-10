@@ -154,4 +154,8 @@ export interface Env {
   POSTBACK_OPTIONAL_TID?: string;
   /** #1198 P0-6：IP 哈希模式（privacy.ipMode="hash"）专用 HMAC pepper；未配置时优先使用 CLICK_TOKEN_SECRET。 */
   IP_HASH_PEPPER?: string;
+  /** #1192 F6：第三方连接器凭据保险库独立主密钥（优先使用，未配置时向后兼容回退 ADMIN_JWT_SECRET）。 */
+  CONNECTOR_VAULT_KEY?: string;
+  /** #1192 F6：第三方连接器凭据保险库上一代主密钥（用于双密钥平滑轮换解密）。 */
+  CONNECTOR_VAULT_KEY_PREVIOUS?: string;
 }

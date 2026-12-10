@@ -137,6 +137,65 @@ describe("#70 /api/admin/users CRUD", () => {
     ).token;
     expect((await call("/api/admin/users", "GET", undefined, memberToken)).status).toBe(403);
   });
+
+  it("writes user.create, user.update, user.permission_change, and user.archive to admin_logs without password plaintext", async () => {
+    await seedAdmin("root-admin");
+    const secretPass = "InitPass!98765";
+    const nextPass = "RotatedPass!4321";
+
+    const created = await call("/api/admin/users", "POST", {
+      username: "audited-member",
+      password: secretPass,
+      role: "member",
+      permissions: { offers: ["read"] },
+    });
+    expect(created.status).toBe(201);
+    const id = ((await created.json()) as { user: { id: number } }).user.id;
+
+    const updated = await call(`/api/admin/users/${id}`, "PUT", {
+      role: "administrator",
+      permissions: { offers: ["read", "write"] },
+      password: nextPass,
+    });
+    expect(updated.status).toBe(200);
+
+    const archived = await call(`/api/admin/users/${id}`, "DELETE");
+    expect(archived.status).toBe(200);
+
+    const rows = (
+      await DB.prepare(
+        "SELECT category, entity_type, entity_id, action, metadata FROM admin_logs WHERE category = 'user' ORDER BY id ASC",
+      ).all()
+    ).results as Array<{
+      category: string;
+      entity_type: string;
+      entity_id: string;
+      action: string;
+      metadata: string;
+    }>;
+
+    expect(rows.map((r) => r.action)).toEqual(["user.create", "user.update", "user.permission_change", "user.archive"]);
+
+    const permRow = rows.find((r) => r.action === "user.permission_change")!;
+    expect(JSON.parse(permRow.metadata)).toMatchObject({
+      actor: "root-admin",
+      targetUserId: id,
+      before: { role: "member", permissions: { offers: ["read"] } },
+      after: { role: "administrator", permissions: { offers: ["read", "write"] } },
+    });
+
+    const archiveRow = rows.find((r) => r.action === "user.archive")!;
+    expect(JSON.parse(archiveRow.metadata)).toMatchObject({
+      actor: "root-admin",
+      targetUserId: id,
+      username: "audited-member",
+    });
+
+    const serialized = JSON.stringify(rows);
+    expect(serialized).not.toContain(secretPass);
+    expect(serialized).not.toContain(nextPass);
+    expect(serialized).not.toContain(SECRET);
+  });
 });
 
 describe("#468 /api/admin/users API keys", () => {

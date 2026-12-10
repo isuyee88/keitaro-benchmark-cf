@@ -6,6 +6,8 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
 import { readKvJson } from "../infra/cache";
+import { adminClaimsOf } from "../lib/auth";
+import { writeAuditLogs } from "../lib/admin-logs";
 import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings";
 import {
   ENTITY_NAMES,
@@ -234,6 +236,24 @@ archive.delete("/:entity/:id", async (c) => {
   if (name === "flows") await executeSql(c.env.DB, "DELETE FROM campaign_flows WHERE flow_id = ?", [c.req.param("id")]);
   await dropCache(c.env, name, row);
   if (ROUTING_ENTITIES.includes(name)) await bumpLiveConfigVersion(c.env);
+  const actor = adminClaimsOf(c)?.sub ?? "unknown";
+  await writeAuditLogs(c, [
+    {
+      category: "maintenance",
+      entityType: name,
+      entityId: String(c.req.param("id")),
+      action: "archive.delete",
+      method: "DELETE",
+      url: `/api/admin/archive/${name}/${c.req.param("id")}`,
+      status: 200,
+      metadata: JSON.stringify({
+        actor,
+        entityType: name,
+        entityId: String(c.req.param("id")),
+        name: typeof row.name === "string" ? row.name : undefined,
+      }),
+    },
+  ]);
   return c.json({ ok: true, purged: true });
 });
 
@@ -261,5 +281,22 @@ archive.delete("/", async (c) => {
   }
   const purgedTotal = Object.values(purged).reduce((sum, n) => sum + n, 0);
   if (purgedTotal > 0) await bumpLiveConfigVersion(c.env);
+  const actor = adminClaimsOf(c)?.sub ?? "unknown";
+  await writeAuditLogs(c, [
+    {
+      category: "maintenance",
+      entityType: "archive",
+      entityId: "all",
+      action: "archive.clear",
+      method: "DELETE",
+      url: "/api/admin/archive",
+      status: 200,
+      metadata: JSON.stringify({
+        actor,
+        purgedTotal,
+        purged,
+      }),
+    },
+  ]);
   return c.json({ ok: true, purged });
 });
