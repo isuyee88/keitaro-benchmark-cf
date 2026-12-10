@@ -71,11 +71,20 @@ function buildUpsertOfferStmt(
   networkId: string,
   offer: { name: string; url: string; status: string; payout?: number; currency?: string },
   match: ExistingOfferWithId | undefined,
-): { op: "created" | "updated"; id: string; statusSkippedLocal: boolean; stmt: ReturnType<typeof prepareStmt> } {
+): { op: "created" | "updated"; id: string; statusSkippedLocal: boolean; stmt: ReturnType<typeof prepareStmt> } | null {
   const payout = offer.payout ?? null;
   const currency = offer.currency ?? null;
   if (match) {
     const statusSkippedLocal = match.statusSource === "manual";
+    const sameNonStatusFields =
+      match.url === offer.url &&
+      (offer.payout === undefined || match.payout === offer.payout) &&
+      (offer.currency === undefined || match.currency === offer.currency);
+    // P1-o: status_source='manual' 且除 status 外 url/payout/currency 均未变化时，
+    // 跳过无效空写，只计入 statusSkippedLocal。
+    if (statusSkippedLocal && sameNonStatusFields) {
+      return null;
+    }
     const stmt = prepareStmt(
       db,
       `UPDATE offers
@@ -187,6 +196,10 @@ async function applyOfferPlan(
       continue;
     }
     const prepared = buildUpsertOfferStmt(env.DB, networkId, offer, existingByName.get(offer.name.toLowerCase()));
+    if (!prepared) {
+      state.statusSkippedLocal += 1;
+      continue;
+    }
     pending.push({ offer, ...prepared });
   }
 
@@ -284,10 +297,17 @@ export async function runNetworkOfferSync(
   const { page: pageIncoming, nextCursor } = sliceOffersPage(incoming, opts.cursor, opts.pageSize);
   const existing = await loadExistingOffers(env.DB, networkId);
   const rawPlan = planOfferSync(pageIncoming, existing);
+  // P1-p: 分页模式下 pageIncoming 只是切片，staleLocalOnly 必须基于全量 incoming 计算，
+  // 避免把其他页的本地 Offer 误计为 staleLocalOnly。
+  const isPaginated = pageIncoming.length !== incoming.length;
+  const incomingNames = isPaginated ? new Set(incoming.map((o) => o.name)) : null;
+  const staleLocalOnly = incomingNames
+    ? existing.filter((e) => !incomingNames.has(e.name)).length
+    : rawPlan.staleLocalOnly;
   const plan =
     cfg.updatePolicy === "create_only"
-      ? { ...rawPlan, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
-      : rawPlan;
+      ? { ...rawPlan, staleLocalOnly, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
+      : { ...rawPlan, staleLocalOnly };
   if (opts.apply === true && cfg.updatePolicy !== "preview_only") {
     const applied = await applyOfferPlan(env, networkId, plan, existing);
     const skippedNote = applied.statusSkippedLocal > 0 ? ` (${applied.statusSkippedLocal} local status kept)` : "";

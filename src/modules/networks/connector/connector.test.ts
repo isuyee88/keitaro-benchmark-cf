@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { app } from "../../../app";
+import { signJwt } from "../../../lib/jwt";
 import { num, parseCsv, pick, toObjects } from "./csv";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
 import { createGenericJsonConnector } from "./adapters/generic-json";
@@ -396,6 +398,109 @@ describe("connector/offer-sync D1 integration (P1-o & P1-q)", () => {
           payout: 2,
           status_source: "synced",
         });
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      DB.close();
+    }
+  });
+
+  it("sets status_source='manual' via admin PUT/bulk-state, skips no-op DB writes on sync, and computes staleLocalOnly against full incoming in paged mode", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    const secret = "test-admin-secret-0123456789abcdef";
+    const { token } = await signJwt("admin", secret);
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv, ADMIN_JWT_SECRET: secret } as never;
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net A', 'active')").run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, currency, network_id) VALUES (20, 'PutPaused', 'https://o20.example/', 'active', 'synced', 1.5, 'USD', '1')",
+      ).run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, currency, network_id) VALUES (21, 'BulkPaused', 'https://o21.example/', 'active', 'synced', 2.0, 'USD', '1')",
+      ).run();
+
+      // 1) Admin PUT /api/admin/offers/:id with status='paused' marks status_source='manual'
+      const putRes = await app.request(
+        "/api/admin/offers/20",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            name: "PutPaused",
+            url: "https://o20.example/",
+            status: "paused",
+            payout: 1.5,
+            currency: "USD",
+            network_id: "1",
+          }),
+        },
+        env,
+      );
+      expect(putRes.status).toBe(200);
+
+      // 2) Admin POST /api/admin/offers/bulk-state marks status_source='manual'
+      const bulkRes = await app.request(
+        "/api/admin/offers/bulk-state",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ids: ["21"], state: "paused" }),
+        },
+        env,
+      );
+      expect(bulkRes.status).toBe(200);
+
+      const beforeSync = await DB.prepare(
+        "SELECT id, status, status_source FROM offers WHERE id IN (20, 21) ORDER BY id",
+      ).all();
+      expect(beforeSync.results).toEqual([
+        { id: 20, status: "paused", status_source: "manual" },
+        { id: 21, status: "paused", status_source: "manual" },
+      ]);
+
+      await writeConnectorConfig(kv as never, "1", {
+        kind: "generic_csv",
+        offersUrl: "https://net.example/offers.csv",
+      });
+      // Network reports both as active with identical url/payout/currency
+      const csv = [
+        "name,url,status,payout,currency",
+        "PutPaused,https://o20.example/,active,1.5,USD",
+        "BulkPaused,https://o21.example/,active,2.0,USD",
+      ].join("\n");
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(csv, { status: 200 })) as typeof fetch;
+      try {
+        // Paged sync (pageSize=1, cursor='0') must NOT count BulkPaused on page 2 as staleLocalOnly
+        // and must NOT execute a no-op DB update for PutPaused (updated=0, statusSkippedLocal=1)
+        const page1 = await runNetworkOfferSync(env, "1", { apply: true, cursor: "0", pageSize: 1 });
+        expect(page1.ok).toBe(true);
+        if (!page1.ok) return;
+        expect(page1.staleLocalOnly).toBe(0);
+        expect(page1.updated).toBe(0);
+        expect(page1.statusSkippedLocal).toBe(1);
+        expect(page1.nextCursor).toBe("1");
+
+        // Page 2 (cursor='1') also skips no-op DB write for BulkPaused and stays paused
+        const page2 = await runNetworkOfferSync(env, "1", { apply: true, cursor: page1.nextCursor, pageSize: 1 });
+        expect(page2.ok).toBe(true);
+        if (!page2.ok) return;
+        expect(page2.staleLocalOnly).toBe(0);
+        expect(page2.updated).toBe(0);
+        expect(page2.statusSkippedLocal).toBe(1);
+        expect(page2.nextCursor).toBeNull();
+
+        const afterSync = await DB.prepare(
+          "SELECT id, status, status_source FROM offers WHERE id IN (20, 21) ORDER BY id",
+        ).all();
+        expect(afterSync.results).toEqual([
+          { id: 20, status: "paused", status_source: "manual" },
+          { id: 21, status: "paused", status_source: "manual" },
+        ]);
       } finally {
         globalThis.fetch = origFetch;
       }
