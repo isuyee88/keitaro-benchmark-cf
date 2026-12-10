@@ -55,6 +55,9 @@
     "CLICK_CONFIG_CACHE_TTL": "3600",
     // 可调运行时缓存与 Cron 阈值（均可在 Cloudflare Workers 控制台「设置 → 变量和机密」直接覆盖）：
     "CONFIG_SELECTOR_MEMO_MS": "5000",
+    // 选择器 SWR 宽限期（秒）：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。
+    // Cache API 不原生支持 stale-while-revalidate，由 Worker 应用层在 live-config-cache.ts 实现。
+    "CONFIG_SELECTOR_SWR_SEC": "30",
     // 点击热路径 colo-local L1 快照（#perf-P0-A）：冷 isolate 用 1 次 Cache API 读拿到「配置+选择器」，
     // 跳过跨区 KV 选择器往返（实测 ~180ms）。设 off 立即回退权威路径（零陈旧窗口一键回滚）。
     "CLICK_CONFIG_L1_SNAPSHOT": "on",

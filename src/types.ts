@@ -60,6 +60,8 @@ export interface Env {
   CLICK_CONFIG_CACHE_TTL?: string;
   /** 可调运行时参数（可在 Cloudflare Workers 控制台直接修改，非法/缺失回落默认值）： */
   CONFIG_SELECTOR_MEMO_MS?: string; // 版本/代次选择器 memo 重读间隔 ms（默认 5000）
+  /** 选择器（version/epoch）SWR 宽限期秒数：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。 */
+  CONFIG_SELECTOR_SWR_SEC?: string;
   /** 点击热路径 colo-local L1 快照开关：默认 on；off/0/false 回退权威路径（零陈旧窗口一键回滚）。 */
   CLICK_CONFIG_L1_SNAPSHOT?: string;
   /** L1 快照条目 TTL 秒数（默认 3600，允许 5..86400）；仅作无后续点击 colo 的兜底上界。 */

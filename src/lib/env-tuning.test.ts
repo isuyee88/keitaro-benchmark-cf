@@ -4,6 +4,7 @@ import {
   clickRawContextMode,
   closedClicksCacheTtlSeconds,
   configSelectorMemoMs,
+  configSelectorSwrSeconds,
   contentKvCacheTtlSeconds,
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
@@ -134,6 +135,16 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "604800" })).toBe(604_800);
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "30" })).toBe(86_400);
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "bad" })).toBe(86_400);
+  });
+  it("configSelectorSwrSeconds defaults 30, allows 0..300 (0 disables SWR)", () => {
+    expect(configSelectorSwrSeconds()).toBe(30);
+    expect(configSelectorSwrSeconds({})).toBe(30);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "0" })).toBe(0);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "45" })).toBe(45);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "300" })).toBe(300);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "-1" })).toBe(30);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "301" })).toBe(30);
+    expect(configSelectorSwrSeconds({ CONFIG_SELECTOR_SWR_SEC: "bad" })).toBe(30);
   });
   it("outboundAttributionMode defaults to defer and supports sync override", () => {
     expect(outboundAttributionMode()).toBe("defer");

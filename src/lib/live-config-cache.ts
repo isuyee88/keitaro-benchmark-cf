@@ -32,6 +32,7 @@ import {
   configL1SnapshotEnabled,
   configL1SnapshotTtlSeconds,
   configSelectorMemoMs,
+  configSelectorSwrSeconds,
   contentKvCacheTtlSeconds,
   selectorEdgeCacheTtlSeconds,
 } from "./env-tuning";
@@ -138,6 +139,12 @@ export const offerEpochKey = (offerId: string): string => `livecfg:v1:offer-epoc
 
 /** 单 isolate 冷回源 singleflight：同 key 并发只回源一次（防击穿，削 900ms 尖峰）。 */
 const inFlight = new Map<string, Promise<unknown>>();
+/** 选择器 SWR 后台刷新 singleflight（防惊群）。 */
+let versionRefreshInFlight: Promise<string | null> | null = null;
+const epochRefreshInFlight = new Map<
+  string,
+  Promise<{ status: "known"; token: string | null } | { status: "unavailable" }>
+>();
 
 /** #630 按 Campaign 的失效代次（KV，**持久**：不设 TTL，标记不能因到期回退旧键）。
  *  定向失效只改受影响 Campaign 的代次，旧代键与迟到旧填从此不可见，无关键层级原样保留。
@@ -156,6 +163,8 @@ export function resetLiveConfigCacheMemos(): void {
   offerEpochMemo.clear();
   l1RevalidatedAt.clear();
   l1RefreshedAt.clear();
+  versionRefreshInFlight = null;
+  epochRefreshInFlight.clear();
   epochRevision = 0;
   resetLiveConfigApiCache();
 }
@@ -239,29 +248,37 @@ export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promis
   const now = Date.now();
   const selectorMs = configSelectorMemoMs(env);
   if (versionMemo && now - versionMemo.at <= selectorMs) return versionMemo.value;
-  const refresh = async (): Promise<string | null> => {
-    const cache = kv(env);
-    let value: string | null = null;
-    if (cache && typeof cache.get === "function") {
-      try {
-        // #P-C2：可选 selector 边缘缓存——把冷 colo 的 selector 中心往返降为边缘命中（默认 0=不启用）。
-        const edgeTtl = selectorEdgeCacheTtlSeconds(env);
-        const raw =
-          edgeTtl > 0
-            ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl })
-            : await cache.get(liveConfigVersionKey);
-        value = raw && raw.trim() ? raw.trim() : null;
-      } catch {
-        value = null;
-      }
+  const refresh = (): Promise<string | null> => {
+    if (!versionRefreshInFlight) {
+      const p = (async () => {
+        const cache = kv(env);
+        let value: string | null = null;
+        if (cache && typeof cache.get === "function") {
+          try {
+            // #P-C2：可选 selector 边缘缓存——把冷 colo 的 selector 中心往返降为边缘命中（默认 0=不启用）。
+            const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+            const raw =
+              edgeTtl > 0
+                ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl })
+                : await cache.get(liveConfigVersionKey);
+            value = raw && raw.trim() ? raw.trim() : null;
+          } catch {
+            value = null;
+          }
+        }
+        versionMemo = { at: Date.now(), value };
+        return value;
+      })().finally(() => {
+        if (versionRefreshInFlight === p) versionRefreshInFlight = null;
+      });
+      versionRefreshInFlight = p;
     }
-    versionMemo = { at: Date.now(), value };
-    return value;
+    return versionRefreshInFlight;
   };
-  if (versionMemo && versionMemo.value !== null && defer) {
-    // 立即续期时间戳防并发击穿，后台静默回源 KV 校验最新 token
-    versionMemo = { at: now, value: versionMemo.value };
-    defer(refresh().catch(() => null));
+  const swrMs = configSelectorSwrSeconds(env) * 1000;
+  if (versionMemo && versionMemo.value !== null && defer && swrMs > 0 && now - versionMemo.at <= selectorMs + swrMs) {
+    // SWR 宽限期内：0ms 返回旧值，后台 waitUntil 异步刷新（in-flight 去重防惊群）
+    if (!versionRefreshInFlight) defer(refresh().catch(() => null));
     return versionMemo.value;
   }
   return refresh();
@@ -386,31 +403,41 @@ export async function readCampaignEpoch(
   if (cached && now - cached.at <= selectorMs) {
     return { status: "known", token: cached.token };
   }
-  const refresh = async (): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> => {
-    const cache = kv(env);
-    if (!cache || typeof cache.get !== "function") {
-      epochMemo.set(campaignId, { token: null, at: Date.now() });
-      return { status: "known", token: null };
+  const refresh = (): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> => {
+    let existing = epochRefreshInFlight.get(campaignId);
+    if (!existing) {
+      const p = (async (): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> => {
+        const cache = kv(env);
+        if (!cache || typeof cache.get !== "function") {
+          epochMemo.set(campaignId, { token: null, at: Date.now() });
+          return { status: "known", token: null };
+        }
+        try {
+          // #P-C2：可选 selector 边缘缓存（默认 0=不启用，保持编辑后 5s 传播）。
+          const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+          const raw =
+            edgeTtl > 0
+              ? await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: edgeTtl })
+              : await cache.get(liveConfigEpochKey(campaignId));
+          const token = raw && raw.trim() ? raw.trim() : null;
+          epochMemo.set(campaignId, { token, at: Date.now() });
+          return { status: "known", token };
+        } catch {
+          console.warn({ event: "livecfg_epoch_read_failed" });
+          return { status: "unavailable" };
+        }
+      })().finally(() => {
+        if (epochRefreshInFlight.get(campaignId) === p) epochRefreshInFlight.delete(campaignId);
+      });
+      epochRefreshInFlight.set(campaignId, p);
+      existing = p;
     }
-    try {
-      // #P-C2：可选 selector 边缘缓存（默认 0=不启用，保持编辑后 5s 传播）。
-      const edgeTtl = selectorEdgeCacheTtlSeconds(env);
-      const raw =
-        edgeTtl > 0
-          ? await cache.get(liveConfigEpochKey(campaignId), { cacheTtl: edgeTtl })
-          : await cache.get(liveConfigEpochKey(campaignId));
-      const token = raw && raw.trim() ? raw.trim() : null;
-      epochMemo.set(campaignId, { token, at: Date.now() });
-      return { status: "known", token };
-    } catch {
-      console.warn({ event: "livecfg_epoch_read_failed" });
-      return { status: "unavailable" };
-    }
+    return existing;
   };
-  if (cached && defer) {
-    // #976 SWR：热 isolate 已有旧 epoch 且在 302 热路径（有 defer）时 0ms 放行，后台 waitUntil 刷新。
-    epochMemo.set(campaignId, { token: cached.token, at: now });
-    defer(refresh().catch(() => null));
+  const swrMs = configSelectorSwrSeconds(env) * 1000;
+  if (cached && defer && swrMs > 0 && now - cached.at <= selectorMs + swrMs) {
+    // #976 SWR：热 isolate 已有旧 epoch 且在 SWR 宽限期内（有 defer）时 0ms 放行，后台 waitUntil 刷新（in-flight 去重防惊群）。
+    if (!epochRefreshInFlight.has(campaignId)) defer(refresh().catch(() => null));
     return { status: "known", token: cached.token };
   }
   return refresh();

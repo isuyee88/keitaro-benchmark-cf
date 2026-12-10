@@ -11,6 +11,7 @@ import {
   invalidateLiveClickConfig,
   bumpLiveConfigVersion,
   readLiveConfigVersion,
+  readCampaignEpoch,
   resetLiveConfigCacheMemos,
   liveConfigCacheKey,
   liveConfigEpochKey,
@@ -1479,6 +1480,161 @@ describe("#1187 实体 epoch 边缘缓存一致性", () => {
       });
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe("选择器 SWR（CONFIG_SELECTOR_SWR_SEC）", () => {
+  it("readLiveConfigVersion 在 SWR 宽限期内且有 defer 时 0ms 返回旧值，后台异步刷新生效且去重防惊群", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "30" });
+    await seedVersion(kv, "v1");
+    let nowMs = 100_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    try {
+      expect(await readLiveConfigVersion(env)).toBe("v1");
+      kv.getMock.mockClear();
+
+      // 远端 KV 已更新为 v2，且模拟 KV 读延迟
+      await kv.cache.put(liveConfigVersionKey, "v2");
+      let resolveKv!: (val: string | null) => void;
+      kv.getMock.mockImplementationOnce(
+        () =>
+          new Promise<string | null>((r) => {
+            resolveKv = r;
+          }),
+      );
+
+      // 超过 memo(5s)，仍在 SWR 宽限期(5s + 30s = 35s)内
+      nowMs = 100_000 + 10_000;
+      const bgTasks: Promise<unknown>[] = [];
+      const defer = vi.fn((p: Promise<unknown>) => {
+        bgTasks.push(p);
+      });
+
+      const results = await Promise.all([
+        readLiveConfigVersion(env, defer),
+        readLiveConfigVersion(env, defer),
+        readLiveConfigVersion(env, defer),
+        readLiveConfigVersion(env, defer),
+        readLiveConfigVersion(env, defer),
+      ]);
+      expect(results).toEqual(["v1", "v1", "v1", "v1", "v1"]);
+      expect(kv.getMock).toHaveBeenCalledTimes(1); // in-flight 去重防惊群
+      expect(defer).toHaveBeenCalledTimes(1);
+
+      resolveKv("v2");
+      await Promise.all(bgTasks);
+
+      // 后台刷新生效后，后续读取命中新版本 memo
+      kv.getMock.mockClear();
+      expect(await readLiveConfigVersion(env)).toBe("v2");
+      expect(kv.getMock).not.toHaveBeenCalled();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("readLiveConfigVersion 超出 SWR 宽限期、无 defer 或 SWR=0 时同步 await KV", async () => {
+    let nowMs = 200_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    try {
+      // 1) 超出 SWR 宽限期 (> 5s + 30s)
+      {
+        resetLiveConfigCacheMemos();
+        const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "30" });
+        await seedVersion(kv, "v1");
+        expect(await readLiveConfigVersion(env)).toBe("v1");
+        await kv.cache.put(liveConfigVersionKey, "v2");
+        nowMs = 200_000 + 35_001;
+        const defer = vi.fn();
+        expect(await readLiveConfigVersion(env, defer)).toBe("v2");
+        expect(defer).not.toHaveBeenCalled();
+      }
+      // 2) 宽限期内但无 defer
+      {
+        resetLiveConfigCacheMemos();
+        const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "30" });
+        nowMs = 200_000;
+        await seedVersion(kv, "v1");
+        expect(await readLiveConfigVersion(env)).toBe("v1");
+        await kv.cache.put(liveConfigVersionKey, "v2");
+        nowMs = 200_000 + 10_000;
+        expect(await readLiveConfigVersion(env)).toBe("v2");
+      }
+      // 3) CONFIG_SELECTOR_SWR_SEC=0 一键回滚严格同步回源
+      {
+        resetLiveConfigCacheMemos();
+        const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "0" });
+        nowMs = 200_000;
+        await seedVersion(kv, "v1");
+        expect(await readLiveConfigVersion(env)).toBe("v1");
+        await kv.cache.put(liveConfigVersionKey, "v2");
+        nowMs = 200_000 + 10_000;
+        const defer = vi.fn();
+        expect(await readLiveConfigVersion(env, defer)).toBe("v2");
+        expect(defer).not.toHaveBeenCalled();
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("readCampaignEpoch 在 SWR 宽限期命中、in-flight 去重，超窗或 SWR=0 同步回源", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "30" });
+    await kv.cache.put(liveConfigEpochKey("C-SWR"), "ep-1");
+    let nowMs = 300_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    try {
+      expect(await readCampaignEpoch(env, "C-SWR")).toEqual({ status: "known", token: "ep-1" });
+      kv.getMock.mockClear();
+
+      let resolveKv!: (val: string | null) => void;
+      kv.getMock.mockImplementationOnce(
+        () =>
+          new Promise<string | null>((r) => {
+            resolveKv = r;
+          }),
+      );
+
+      nowMs = 300_000 + 10_000; // SWR 宽限期内
+      const bgTasks: Promise<unknown>[] = [];
+      const defer = vi.fn((p: Promise<unknown>) => {
+        bgTasks.push(p);
+      });
+
+      const res = await Promise.all([
+        readCampaignEpoch(env, "C-SWR", defer),
+        readCampaignEpoch(env, "C-SWR", defer),
+        readCampaignEpoch(env, "C-SWR", defer),
+      ]);
+      expect(res).toEqual([
+        { status: "known", token: "ep-1" },
+        { status: "known", token: "ep-1" },
+        { status: "known", token: "ep-1" },
+      ]);
+      expect(kv.getMock).toHaveBeenCalledTimes(1);
+      expect(defer).toHaveBeenCalledTimes(1);
+
+      resolveKv("ep-2");
+      await Promise.all(bgTasks);
+      expect(await readCampaignEpoch(env, "C-SWR")).toEqual({ status: "known", token: "ep-2" });
+
+      // 超出 SWR 宽限期 → 同步回源
+      await kv.cache.put(liveConfigEpochKey("C-SWR"), "ep-3");
+      nowMs = Date.now() + 35_001;
+      const defer2 = vi.fn();
+      expect(await readCampaignEpoch(env, "C-SWR", defer2)).toEqual({ status: "known", token: "ep-3" });
+      expect(defer2).not.toHaveBeenCalled();
+
+      // SWR=0 → 严格同步回源
+      const envOff = { ...env, CONFIG_SELECTOR_SWR_SEC: "0" } as Env;
+      await kv.cache.put(liveConfigEpochKey("C-SWR"), "ep-4");
+      nowMs = Date.now() + 6_000;
+      const defer3 = vi.fn();
+      expect(await readCampaignEpoch(envOff, "C-SWR", defer3)).toEqual({ status: "known", token: "ep-4" });
+      expect(defer3).not.toHaveBeenCalled();
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 });
