@@ -56,6 +56,27 @@ async function mockDimensions(page: Page, rows = [CLICK]) {
       body = { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 };
     } else if (path === "/api/runtime/currency") {
       body = { currency: "USD" };
+    } else if (path === "/api/dashboard/bootstrap") {
+      // 仪表盘已收敛为单次 bootstrap（#1148 perf）：旧版逐面板桩（/api/admin/clicks、/api/stats/summary）
+      // 只在 bootstrap 返回 404/501 时作为 fallback 生效，未桩 bootstrap 会打到真实 Worker 并渲染错误态。
+      const since = url.searchParams.get("since_iso") ?? "2026-11-01T00:00:00Z";
+      const dims = (url.searchParams.get("dims") ?? "")
+        .split(",")
+        .map((dim) => dim.trim())
+        .filter(Boolean);
+      const panels = Object.fromEntries(
+        dims.map((dim) => [dim, { ok: true, data: { ok: true, dim, since, rows: [] } }]),
+      );
+      body = {
+        ok: true,
+        since,
+        bucket: url.searchParams.get("bucket") ?? "hour",
+        summary: { ok: true, data: { ok: true, since, ...METRICS, conversionRate: METRICS.cr } },
+        series: { ok: true, data: { ok: true, since, rows: [] } },
+        panels,
+        recent: { ok: true, data: { ok: true, since, limit: 10, rows, next_before: null } },
+        campaigns: { ok: true, data: { rows: [], truncated: false } },
+      };
     } else if (path === "/api/runtime/custom-metrics") {
       body = { ok: true, items: [] };
     } else if (path === "/api/stats/summary") {

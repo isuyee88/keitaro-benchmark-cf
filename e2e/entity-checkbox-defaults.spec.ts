@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockSettingsApi, pickRelation } from "./helpers";
+import { mockBrandingApi, mockSettingsApi, pickRelation, seedLocale } from "./helpers";
 
 type Row = Record<string, unknown>;
 
@@ -99,11 +99,15 @@ async function mockCheckboxEntities(page: Page) {
   return control;
 }
 
+// #1148：flows/offers 新建已从 800px 弹窗改为整页工作区（data-testid="fullpage-entity-editor"），
+// domains 等 page 编辑器为整页 object-editor；不再是 role=dialog。断言意图（未触碰的默认值随创建载荷提交）不变。
 test("#325 standalone Flow preserves untouched Collect clicks in its creation payload", async ({ page }) => {
   const control = await mockCheckboxEntities(page);
+  await seedLocale(page);
   await page.goto("/flows/new");
-  const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  const editor = page.getByTestId("fullpage-entity-editor");
   await expect(editor).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "Create Flow", exact: true })).toBeVisible();
   await expect(editor.getByRole("checkbox", { name: "Collect clicks", exact: true })).toBeChecked();
   await editor.getByLabel("Flow name", { exact: true }).fill("Untouched click collection");
   await editor.getByLabel("Status", { exact: true }).selectOption("inactive");
@@ -133,9 +137,11 @@ for (const batch of [false, true]) {
     page,
   }) => {
     const control = await mockCheckboxEntities(page);
+    await seedLocale(page);
     await page.goto("/domains/new");
-    const editor = page.getByRole("dialog", { name: "Add Domain", exact: true });
+    const editor = page.getByTestId("object-editor");
     await expect(editor).toBeVisible();
+    await expect(editor.getByRole("heading", { name: "Add Domain", exact: true })).toBeVisible();
     await expect(editor.getByRole("checkbox", { name: "Crawlers", exact: true })).toBeChecked();
     await expect(editor.getByRole("checkbox", { name: "HTTPS-only", exact: true })).toBeChecked();
     await expect(editor.getByRole("checkbox", { name: "Admin dashboard", exact: true })).not.toBeChecked();
