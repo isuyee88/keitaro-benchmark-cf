@@ -28,13 +28,22 @@ function generationKey(gen: string, base: string): string {
   return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
 }
 
-async function fetchGenerationFromKv(kv: KVNamespace): Promise<string | null> {
+/** gen 指针的边缘缓存 TTL：与 isolate memo(IPDB_GENERATION_TTL_MS，默认 60s) 对齐，不扩大陈旧窗口。 */
+const GENERATION_EDGE_TTL_SEC = 60;
+
+async function fetchGenerationFromKv(
+  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_KV_CACHE_TTL_SEC">,
+): Promise<string | null> {
+  const kv = env.IP_DB_CACHE;
   let value: string | null = null;
   try {
-    const gen = await kv.get(GENERATION_KEY);
+    // #1187：裸读会退回 KV 默认 60s 边缘缓存且冷 isolate 每击回中心（实测冷击 ipdb=365ms）。
+    // gen 指针 60s 边缘缓存后，冷 colo 的间隔点击不再逐击回中心。
+    const gen = await kv.get(GENERATION_KEY, { cacheTtl: GENERATION_EDGE_TTL_SEC });
     if (gen) {
       // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
-      const meta = await kv.get(`ipdb:idx:${gen}:meta`);
+      // meta 对每个代际不可变 → 可与内容键同源长缓存。
+      const meta = await kv.get(`ipdb:idx:${gen}:meta`, { cacheTtl: contentKvCacheTtlSeconds(env) });
       if (meta) {
         const parsed = JSON.parse(meta) as { version?: unknown; generation?: unknown; complete?: unknown };
         if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
@@ -57,10 +66,10 @@ async function readGeneration(
   // 消除每 60s 一次的 2 跳串行 KV（gen + meta）阻塞。
   if (generationMemo?.value && defer) {
     generationMemo = { value: generationMemo.value, at: now };
-    defer(fetchGenerationFromKv(env.IP_DB_CACHE).catch(() => null));
+    defer(fetchGenerationFromKv(env).catch(() => null));
     return generationMemo.value;
   }
-  return fetchGenerationFromKv(env.IP_DB_CACHE);
+  return fetchGenerationFromKv(env);
 }
 
 /** 测试/管理端可主动失效 isolate 内代际缓存。 */
