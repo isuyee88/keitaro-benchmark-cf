@@ -14,16 +14,28 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   const suppressTimer = useRef<number | null>(null);
-  useEffect(() => () => cleanup.current?.(), []);
-
-  const onPointerDown = (key: K, event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    // A new press is intentional, including a checkbox after a drag released outside the group.
+  const clearClickCleanup = useRef<(() => void) | null>(null);
+  const resetSuppressClick = () => {
     suppressClick.current = false;
     if (suppressTimer.current !== null) {
       window.clearTimeout(suppressTimer.current);
       suppressTimer.current = null;
     }
+    clearClickCleanup.current?.();
+    clearClickCleanup.current = null;
+  };
+  useEffect(
+    () => () => {
+      cleanup.current?.();
+      resetSuppressClick();
+    },
+    [],
+  );
+
+  const onPointerDown = (key: K, event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    // A new press is intentional, including a checkbox after a drag released outside the group.
+    resetSuppressClick();
     if (!keys.includes(key)) return;
     if ((event.target as Element).closest('input,select,textarea,[role="separator"]')) return;
     const group = event.currentTarget.closest("[data-column-order-group]");
@@ -56,25 +68,27 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     const clearOnNativeClick = (clickEvent: globalThis.MouseEvent) => {
       if (group.contains(clickEvent.target as Node)) {
-        window.removeEventListener("click", clearOnNativeClick, true);
-        if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
-        suppressTimer.current = null;
+        resetSuppressClick();
         clickEvent.preventDefault();
         clickEvent.stopPropagation();
-        suppressClick.current = false;
       }
+    };
+    const attachClickSuppressor = () => {
+      resetSuppressClick();
+      suppressClick.current = true;
+      window.addEventListener("click", clearOnNativeClick, true);
+      clearClickCleanup.current = () => {
+        window.removeEventListener("click", clearOnNativeClick, true);
+      };
     };
     const scheduleClear = () => {
       if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
       suppressTimer.current = window.setTimeout(() => {
-        window.removeEventListener("click", clearOnNativeClick, true);
-        suppressClick.current = false;
-        suppressTimer.current = null;
+        resetSuppressClick();
       }, 250);
     };
     const suppressReleaseClick = () => {
-      suppressClick.current = true;
-      window.addEventListener("click", clearOnNativeClick, true);
+      attachClickSuppressor();
       scheduleClear();
     };
     const cancel = () => {
@@ -83,15 +97,11 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       if (moved) {
         // Escape precedes pointerup by an arbitrary interval. Consume the release click,
         // and clear after pointerup so moving outside never leaks into the next click.
-        suppressClick.current = true;
-        window.addEventListener("click", clearOnNativeClick, true);
+        attachClickSuppressor();
         const clearOnUp = (upEvent: PointerEvent) => {
           window.removeEventListener("pointerup", clearOnUp, true);
           if (!group.contains(upEvent.target as Node)) {
-            window.removeEventListener("click", clearOnNativeClick, true);
-            if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
-            suppressTimer.current = null;
-            suppressClick.current = false;
+            resetSuppressClick();
             return;
           }
           scheduleClear();
@@ -128,11 +138,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
   };
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {
     if (!suppressClick.current) return;
-    suppressClick.current = false;
-    if (suppressTimer.current !== null) {
-      window.clearTimeout(suppressTimer.current);
-      suppressTimer.current = null;
-    }
+    resetSuppressClick();
     event.preventDefault();
     event.stopPropagation();
   };
