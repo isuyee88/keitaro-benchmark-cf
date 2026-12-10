@@ -89,6 +89,28 @@ jobs:
       - name: Run ops release-gate self-tests
         run: npm run test:ops
 
+  # D10 F4（#1196）：扩展 ops 守卫的信息性执行。全量 glob 会纳入需真实发布/完整 git blob/已装
+  # classifier 的深度证据测试（local-reader-floor-* / *asn*evidence* / fixture-stage real-stage），
+  # 在 CI 环境敏感；故作为**独立非阻塞** job（continue-on-error + 不入 ci-summary）执行，结果留痕但不阻塞
+  # 合并/部署。阻塞门禁仍由上方 ops-gate 的白名单稳定集担任。
+  ops-guard-extra:
+    name: ops guard extra (non-blocking)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-workspace
+      - name: Run extended ops guards (informational)
+        run: node --test "ops/**/*.test.mjs"
+      - name: Note failures (non-blocking)
+        if: failure()
+        run: echo "::warning::扩展 ops 守卫有失败（含需真实环境/完整 git blob 的深测）——不影响合并，详见 job 日志。"
+
   unit:
     name: unit (vitest)
     needs: changes
