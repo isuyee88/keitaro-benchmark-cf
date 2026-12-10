@@ -112,6 +112,34 @@ import type { BotSettings } from "../lib/settings";
 
 const ct3 = createCt3();
 
+/** #1198 F3：解析请求中的 tc_consent Cookie 与 GPC/DNT 信号，结合 privacy 设置判定是否允许采集/落 Cookie。 */
+export function resolvePrivacyCollectionAllowed(
+  privacy: RuntimeSettings["privacy"] | undefined,
+  header: (name: string) => string | undefined,
+): boolean {
+  if (privacy?.allowCollectingData !== true) return false;
+  if (privacy.consentMode !== "enforce") return true;
+
+  const cookieHeader = header("cookie") ?? "";
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const name = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (name === "tc_consent" && val.toLowerCase() === "denied") {
+      return false;
+    }
+  }
+
+  if (privacy.honorGpc) {
+    const gpc = header("sec-gpc")?.trim();
+    const dnt = header("dnt")?.trim();
+    if (gpc === "1" || dnt === "1") return false;
+  }
+
+  return true;
+}
+
 /** #304：把 settings.BotSettings 投影为影子证据所需的设置形状（避免 bot-evidence↔runtime 循环依赖）。 */
 function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
   return {
@@ -674,6 +702,7 @@ export async function executeClick(
   //   → 直接 await 已在 t0 并发启动的 rawIpdbTask，100% 精准决定 Offer / Landing / Block；
   // - 非路由消费者（observeOnly 或未配 ip_class/proxy）→ 0ms 不阻塞 302 跳转！
   //   若热桶在决策期间已就绪，直接同步合入；若冷桶仍在 KV 飞行中，则由 writeClick + captureContext 在 waitUntil 等完成后写入完整 AE/DO，绝不留空白。
+  const privacyCollectionAllowed = resolvePrivacyCollectionAllowed(runtime.privacy, header);
   const ipReputationSettings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
   lastKnownIpReputationEnabled = ipReputationSettings.enabled;
   ipReputationEnabledForClick = ipReputationSettings.enabled;
@@ -827,7 +856,7 @@ export async function executeClick(
   // #1033 点击状态分档：在入口快照确定本次点击档位（edge / tracked / exact），
   // 供热路径按档裁剪 DO/D1 I/O 并打入 Server-Timing 与 AE 上下文。
   const entryStateTier = classifyCampaignClickTier(entryCampaignCfg, entryFlows, {
-    allowCollectingData: runtime.privacy.allowCollectingData,
+    allowCollectingData: privacyCollectionAllowed,
     envOverride: clickStateModeOverride(env),
   });
   collectClickSpan(c, `state-tier:${entryStateTier.tier}`, 0);
@@ -851,7 +880,7 @@ export async function executeClick(
   if (
     !options.dryRun &&
     !entryHasV2 &&
-    runtime.privacy.allowCollectingData &&
+    privacyCollectionAllowed &&
     !preCheckNonIpBlock &&
     !entryUsesIpClassList &&
     (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
@@ -886,7 +915,7 @@ export async function executeClick(
   if (
     !options.dryRun &&
     !entryHasV2 &&
-    runtime.privacy.allowCollectingData &&
+    privacyCollectionAllowed &&
     !preCheckNonIpBlock &&
     !entryUsesIpClassList &&
     (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
@@ -959,7 +988,7 @@ export async function executeClick(
   // 被名单拦截的点击仍计入 AE（独立 index `<campaign>:blocked`），现有报表/rollup 默认不读。
   const recordBlockedClick = (campaignId: string, reason: string) => {
     if (options.dryRun) return;
-    if (!env.CLICK_AE || runtime.privacy?.allowCollectingData !== true) return;
+    if (!env.CLICK_AE || !privacyCollectionAllowed) return;
     try {
       writeClick({
         campaignId: `${campaignId}:blocked`,
@@ -1262,10 +1291,9 @@ export async function executeClick(
   };
   let cookieState: UniquenessCookieState = { c: {}, o: {}, f: {} };
   let shortCircuitedByCookie = false;
-  // #1033 点击收集闸门：只要隐私允许采集（allowCollectingData && entryDeliveryControls?.privacy !== false）
+  // #1033 点击收集闸门：只要隐私允许采集（privacyCollectionAllowed && entryDeliveryControls?.privacy !== false）
   // 且非 dryRun，即使 edge/cookie-only 跳过 UNIQUE_DO（uniqueStub === null），依然正常写 AE。
-  const canCollectClick =
-    !options.dryRun && runtime.privacy.allowCollectingData && entryDeliveryControls?.privacy !== false;
+  const canCollectClick = !options.dryRun && privacyCollectionAllowed && entryDeliveryControls?.privacy !== false;
   // Uniqueness feeds Campaign-wide filters: only global privacy can suppress it, never one Flow's collect flag.
   if (canCollectClick) {
     const visitorShard = visitorShardName(entryPayload.campaignId, String(requestContext.colo ?? ""), env.UNIQUE_SCOPE);
@@ -1639,7 +1667,8 @@ export async function executeClick(
         }),
       );
       selectedRegular = eligible.find((flow) => flow.flowId === result.flowId) ?? null;
-      if (selectedRegular) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+      if (selectedRegular && privacyCollectionAllowed)
+        c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
     }
     const selectedFlow =
       (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
@@ -1836,7 +1865,7 @@ export async function executeClick(
     let observedParents: readonly Selection[] = [];
     const captureContext = async (
       terminalAllowed = true,
-      privacyAllowed = runtime.privacy.allowCollectingData,
+      privacyAllowed = privacyCollectionAllowed,
       parentCampaignIds: readonly string[] = parents
         .filter((parent) => parent.selectedFlow?.collectClicks !== false)
         .map((parent) => parent.payload.campaignId),
@@ -1936,7 +1965,7 @@ export async function executeClick(
     const appendUniquenessCookie = async () => {
       if (
         options.dryRun ||
-        !runtime.privacy.allowCollectingData ||
+        !privacyCollectionAllowed ||
         entryDeliveryControls?.privacy === false ||
         shortCircuitedByCookie ||
         !env.CLICK_TOKEN_SECRET
@@ -1961,7 +1990,7 @@ export async function executeClick(
         "clickId" | "unique" | "streamUnique" | "globalUnique" | "isBot" | "cookiesTtlSeconds"
       >,
     ) => {
-      const collecting = runtime.privacy.allowCollectingData;
+      const collecting = privacyCollectionAllowed;
       // dryRun 未执行判重（不占 DO）；unique 相关字段一律 null，不伪造“判新”。
       const evaluated = collecting && !options.dryRun;
       // stream 层只对 entry campaign 内、本次批处理判定覆盖到的 flow 给出判定；转发链上非 entry campaign 的
@@ -2061,7 +2090,7 @@ export async function executeClick(
                   flowId: selectedFlow.flowId,
                   policy: campaignCfg.bindVisitors,
                   ttlSeconds: campaignCfg.cookiesTtl,
-                  privacy: runtime.privacy.allowCollectingData,
+                  privacy: privacyCollectionAllowed,
                   trackingCookies: runtime.main.trackingCookies,
                 },
               )
@@ -2076,7 +2105,7 @@ export async function executeClick(
           root: { ...payload, clickId, flowId: selectedFlow.flowId, sourceId, issuedAt: new Date().toISOString() },
           audience: requestUrl.origin,
           macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
-          privacy: runtime.privacy.allowCollectingData,
+          privacy: privacyCollectionAllowed,
           collectClicks: selectedFlow.collectClicks !== false,
           dimensions,
           // #530 ordinal11：dry-run 不读取 capture generation（本地 authority 探针也算读取，须为 0）。
@@ -2168,9 +2197,15 @@ export async function executeClick(
             revenue: 0,
           });
         }
-        if (browser && targetBinding && finalCookies)
+        if (browser && targetBinding && finalCookies && privacyCollectionAllowed)
           c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
-        if (runtime.main.trackingCookies && uniqueStub && selectedFlow.collectClicks !== false && finalCookies)
+        if (
+          runtime.main.trackingCookies &&
+          uniqueStub &&
+          selectedFlow.collectClicks !== false &&
+          finalCookies &&
+          privacyCollectionAllowed
+        )
           c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
         c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
         reportDecision({
@@ -2251,7 +2286,7 @@ export async function executeClick(
             flowId: selectedFlow.flowId,
             policy: campaignCfg.bindVisitors,
             ttlSeconds: campaignCfg.cookiesTtl,
-            privacy: runtime.privacy.allowCollectingData,
+            privacy: privacyCollectionAllowed,
             trackingCookies: runtime.main.trackingCookies,
           },
           selectedFlow,
@@ -2261,7 +2296,7 @@ export async function executeClick(
         );
         rowLandingId = pair.landingId;
         rowOfferId = pair.offerId;
-        c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+        if (privacyCollectionAllowed) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
       } catch {
         return c.json({ ok: false, status: 404 }, 404);
       }
@@ -2339,7 +2374,8 @@ export async function executeClick(
         });
       }
       await appendUniquenessCookie();
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      if (privacyCollectionAllowed)
+        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
@@ -2395,7 +2431,8 @@ export async function executeClick(
           campaignId: payload.campaignId,
           flowId: actionFlow.flowId,
         });
-        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+        if (privacyCollectionAllowed)
+          c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
         c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
         reportDecision({
           campaignId: payload.campaignId,
@@ -2447,7 +2484,8 @@ export async function executeClick(
         });
       }
       await appendUniquenessCookie();
-      c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+      if (privacyCollectionAllowed)
+        c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
       reportDecision({
         campaignId: payload.campaignId,
@@ -2726,7 +2764,7 @@ export async function executeClick(
     // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
     const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
     await appendUniquenessCookie();
-    c.header("Set-Cookie", cookieVal, { append: true });
+    if (privacyCollectionAllowed) c.header("Set-Cookie", cookieVal, { append: true });
 
     // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
     if (landingHtml) {

@@ -16,6 +16,7 @@ import {
   privacySettingsSchema,
   systemSettingsSchema,
   type BotSettings,
+  type ConsentMode,
   type ConversionType,
   type ConversionTypes,
   type IpMode,
@@ -30,6 +31,8 @@ import { matchesConfiguredUa } from "../../shared/bot-ua";
 export interface PrivacySettings {
   allowCollectingData: boolean;
   ipMode?: IpMode;
+  consentMode?: ConsentMode;
+  honorGpc?: boolean;
 }
 
 /** #14：报表页可消费的自定义指标定义（公式由客户端 shared/custom-metrics.ts 求值）。 */

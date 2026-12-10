@@ -156,7 +156,12 @@ it("marks oversized and unserializable optional values without losing the IP", (
 
 describe("P0-6 IP anonymization & round-trip contract", () => {
   it("defaults privacy.ipMode to full for backward compatibility and validates enum values", () => {
-    expect(privacySettingsSchema.parse({})).toEqual({ allowCollectingData: true, ipMode: "full" });
+    expect(privacySettingsSchema.parse({})).toEqual({
+      allowCollectingData: true,
+      ipMode: "full",
+      consentMode: "off",
+      honorGpc: false,
+    });
     for (const ipMode of ["full", "truncate", "hash", "none"] as const) {
       expect(privacySettingsSchema.parse({ allowCollectingData: true, ipMode }).ipMode).toBe(ipMode);
     }
