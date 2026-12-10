@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
-import { flowMatches } from "./click";
+import { clickPhaseSegments, collectClickMark, flowMatches } from "./click";
 import { toFlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
@@ -104,6 +104,28 @@ describe("click test environment isolation", () => {
     expect(earlier.uniqueStub).not.toBe(later.uniqueStub);
     expect(namespace(earlier.env).get({})).toBe(earlier.uniqueStub);
     expect(namespace(later.env).get({})).toBe(later.uniqueStub);
+  });
+});
+
+describe("#1187 分段耗时聚合（AE d14–d16 口径）", () => {
+  it("由已有 ph-* 检查点差值算出三段；完全缺失时三段均为 0 且不抛错", () => {
+    const context = {};
+    collectClickMark(context, "start", 4);
+    collectClickMark(context, "config-loaded", 31);
+    collectClickMark(context, "pre-uniqueness", 40);
+    collectClickMark(context, "post-uniqueness", 131);
+    expect(clickPhaseSegments(context)).toEqual({ configMs: 27, uniqueMs: 91, capacityMs: 0 });
+    collectClickMark(context, "pre-capacity-offer", 150);
+    collectClickMark(context, "post-capacity-offer", 173);
+    expect(clickPhaseSegments(context)).toEqual({ configMs: 27, uniqueMs: 91, capacityMs: 23 });
+    expect(clickPhaseSegments({})).toEqual({ configMs: 0, uniqueMs: 0, capacityMs: 0 });
+  });
+
+  it("只有一端标记时该段写 0（未采集），不把半段差值当成耗时", () => {
+    const context = {};
+    collectClickMark(context, "start", 5);
+    collectClickMark(context, "pre-capacity-offer", 9);
+    expect(clickPhaseSegments(context)).toEqual({ configMs: 0, uniqueMs: 0, capacityMs: 0 });
   });
 });
 
@@ -237,9 +259,26 @@ describe("GET /c/:token 点击热路径", () => {
     const workerDur = Number(/worker;dur=([\d.]+)/.exec(res.headers.get("server-timing") || "")?.[1]);
     expect(Number.isFinite(workerDur)).toBe(true);
     expect(dp.doubles[6]).toBe(Math.round(workerDur));
-    expect(dp.doubles[7]).toBe(7); // d8 schema v7
+    expect(dp.doubles[7]).toBe(8); // d8 schema v8
     expect(dp.doubles[10]).toBe(302); // d11 httpStatus
     expect(dp.doubles[12]).toBe(1); // d13 outboundActionCode=redirect
+    // #1187 d14–d16：分段耗时与 Server-Timing 的 ph-* 检查点严格同源（同一批 marks，
+    // 都由已有 performance.now() 采样点算出）。配置段两端标记必在；判重/容量段按本路径实际
+    // 标记存在与否推导（缺失 = 0 = 未采集），所以用同一批 marks 反推期望值。
+    const phaseMarks = Object.fromEntries(
+      [...(res.headers.get("server-timing") ?? "").matchAll(/(?:^|, )ph-([\w-]+);dur=([\d.]+)/g)].map((m) => [
+        m[1],
+        Number(m[2]),
+      ]),
+    );
+    const phaseSegments = (from: string, to: string) =>
+      phaseMarks[from] === undefined || phaseMarks[to] === undefined ? 0 : phaseMarks[to] - phaseMarks[from];
+    expect(phaseMarks.start).toBeGreaterThanOrEqual(0);
+    expect(phaseMarks["config-loaded"]).toBeGreaterThanOrEqual(phaseMarks.start);
+    expect(dp.doubles[13]).toBe(phaseSegments("start", "config-loaded"));
+    expect(dp.doubles[14]).toBe(phaseSegments("pre-uniqueness", "post-uniqueness"));
+    expect(dp.doubles[15]).toBe(phaseSegments("pre-capacity-offer", "post-capacity-offer"));
+    expect(dp.doubles.length).toBe(16); // d1–d16（v8 起固定 16 个 double）
     expect(dp.blobs[0]).not.toBe(payload.clickId); // 每击新 clickId，不复用 token 占位
     expect(dp.blobs[1]).toBe("offer-1"); // b2
     expect(dp.blobs[2]).toBe(""); // b3: no configured Flow for this Campaign-level link

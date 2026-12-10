@@ -8,7 +8,9 @@
 // v6（IP 信誉 B 阶段）：d9 = ip_score，d10 = blocked（正常点击 0）；b19 追加 ip_class/ip_proxy/ip_reason/ip_src。
 // v7（输入/输出归一化与增量 double 槽位）：d11 = httpStatus，d12 = botScore，d13 = outboundActionCode；
 //     b19 瘦身（移除冗余样板与 not_projected 噪音）；b20 扩至 6KB 并仅存 subId6-10 + 出站/追踪扩展字段。
-export const CLICK_SCHEMA_VERSION = 7;
+// v8（#1187 真实用户分段耗时）：d14 = configMs，d15 = uniqueMs，d16 = capacityMs（口径与「0=未采集」见
+//     src/lib/ae.ts ClickAnalyticsRow 注释）。只追加 double 槽位，不改写 d1–d13 / b1–b20。
+export const CLICK_SCHEMA_VERSION = 8;
 export const CLICK_BLOB_SOFT_LIMIT = 14 * 1024;
 export const CLICK_BLOB_HARD_LIMIT = 16 * 1024;
 export const CLICK_CONTEXT_MAX_BYTES = 6144;
