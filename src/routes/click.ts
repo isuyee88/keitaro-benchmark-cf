@@ -82,7 +82,7 @@ import { newUnifiedClickId } from "../../shared/click-id";
 import { stableNetworkSignals } from "../lib/click-id-signals";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { requestFilterValues } from "../lib/request-filter-values";
-import { fetchFlowClickCounts } from "../lib/flow-click-counts";
+import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
 import {
   flowRuntimeUnavailable,
   loadCampaignConfig,
@@ -1487,14 +1487,18 @@ export async function executeClick(
         );
       })
       .map((flow) => ({ flowId: flow.flowId, createdAt: flow.createdAt ?? "" }));
-    // Routing bypasses cross-request KV counts; AE itself remains an eventually aggregated estimate.
-    const flowClickCounts = flows.some((flow) => {
+    // P1-b: 启用 5s 缓存 + 短超时（≤60ms）+ 计数不可用时降级放行（由 DO reserveFlowClick 兜底硬容量）。
+    const hasLimitClicksFlows = flows.some((flow) => {
       if (flow.state !== "active" || flow.isDefault === 1) return false;
       const parsed = parseFlowFilters(flow.filters);
       return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length);
-    })
+    });
+    const rawFlowClickCounts = hasLimitClicksFlows
       ? await fetchFlowClickCounts(env, payload.campaignId, {
-          bypassCache: true,
+          bypassCache: false,
+          deadlineMs: hasExecutionCtx ? 60 : 200,
+          allowStaleOnFailure: true,
+          warnOnFailure: true,
           lifetimeFlows,
           waitUntil: (task) => {
             try {
@@ -1505,13 +1509,28 @@ export async function executeClick(
           },
         })
       : null;
+    // 当 AE 计数不可用（rawFlowClickCounts === null）时，对非 IS_NOT 的 limit_clicks 行降级放行（由后续 DO reserveFlowClick 兜底硬容量）；
+    // 对 IS_NOT limit_clicks 行仍保持 fail-closed（matchesNormalizedFlow 中 counts 为 null 时 unavailable）。
+    const effectiveCountsForFlow = (f: FlowConfig): FlowClickCountMap | null => {
+      if (rawFlowClickCounts !== null) return rawFlowClickCounts;
+      const parsed = parseFlowFilters(f.filters);
+      if (!parsed.ok) return null;
+      const hasIsNotLimit = parsed.config.rows.some(
+        (row) => row.type === "limit_clicks" && row.mode === "IS_NOT" && row.values.length > 0,
+      );
+      if (hasIsNotLimit) return null;
+      const hasPositiveLimit = parsed.config.rows.some(
+        (row) => row.type === "limit_clicks" && row.mode !== "IS_NOT" && row.values.length > 0,
+      );
+      return hasPositiveLimit ? new Map([[f.flowId, ZERO_FLOW_CLICKS]]) : null;
+    };
     const activeMatching = flows
       .filter(
         (f) =>
           f.state === "active" &&
           f.isDefault !== 1 &&
           !capped.has(f.flowId) &&
-          matchesNormalizedFlow(f, flowInput, unique, flowClickCounts, cookieRecentVisits),
+          matchesNormalizedFlow(f, flowInput, unique, effectiveCountsForFlow(f), cookieRecentVisits),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
     const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
@@ -2043,11 +2062,17 @@ export async function executeClick(
           captureGeneration: options.dryRun
             ? null
             : ((
-                await readTrustedCapture(env, {
-                  campaignId: version.campaignId,
-                  flowId: version.flowId,
-                  schemaRevision: version.schemaRevision,
-                })
+                await timed(timingOn, c, "capture-authority", () =>
+                  readTrustedCapture(
+                    env,
+                    {
+                      campaignId: version.campaignId,
+                      flowId: version.flowId,
+                      schemaRevision: version.schemaRevision,
+                    },
+                    version.v === 2 ? { verifiedDeliveryVersion: version } : undefined,
+                  ),
+                )
               )?.generation ?? null),
           binding: targetBinding,
           defer,

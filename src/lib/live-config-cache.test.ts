@@ -1449,4 +1449,36 @@ describe("#1187 实体 epoch 边缘缓存一致性", () => {
     const call = kv.getMock.mock.calls.find(([k]) => String(k) === offerEpochKey("offer-8"));
     expect(call).toHaveLength(1);
   });
+
+  it("offers/landings epoch 写失败时回退 conservativeInvalidationFallback（全局 version bump）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { kv, env } = makeEnv({
+        DB: {
+          prepare: (sql: string) => ({
+            bind: () => ({
+              all: async () => ({
+                success: true,
+                results: sql.includes("campaign_id") ? [{ campaign_id: "C1" }] : [{ id: "f1" }],
+              }),
+            }),
+          }),
+        },
+      });
+      await seedVersion(kv, "v1");
+      kv.putMock.mockImplementation(async (key: string, value: string) => {
+        if (String(key).startsWith("livecfg:v1:offer-epoch:")) throw new Error("kv write failed");
+        kv.store.set(key, value);
+      });
+      const { invalidateConfigForEntities } = await import("./live-config-cache");
+      await invalidateConfigForEntities(env, "offers", ["offer-1"]);
+      expect(kv.store.get(liveConfigVersionKey)).not.toBe("v1");
+      expect(warn).toHaveBeenCalledWith({
+        event: "livecfg_invalidation_incomplete",
+        stage: "entity-epoch-bump-failed",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

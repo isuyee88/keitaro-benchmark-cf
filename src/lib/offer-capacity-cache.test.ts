@@ -366,4 +366,26 @@ describe("#perf 容量判定边缘缓存", () => {
       resetLiveConfigCacheMemos();
     }
   });
+
+  it("容量快照包含 status 字段且兼容旧缓存条目缺失 status（按 active 处理）", async () => {
+    const { env, store } = makeEnv(DB, { noApiCache: true });
+    const first = await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    expect(first?.status).toBe("active");
+
+    // 模拟旧缓存条目缺失 status 字段，仍可被正常解析命中
+    const legacyKey = capacityCacheKey("v1", "1");
+    const legacyRaw = JSON.parse(store.get(legacyKey)!);
+    delete legacyRaw.value.status;
+    resetCapacityMemo();
+    store.set(legacyKey, JSON.stringify(legacyRaw));
+    const fromLegacy = await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    expect(fromLegacy).toMatchObject({ offerId: "1", status: "active" });
+
+    // 若缓存条目显式携带非 active status（例如 paused），resolveCapacityOfferCached 也能保留该字段供路由拦截
+    legacyRaw.value.status = "paused";
+    resetCapacityMemo();
+    store.set(legacyKey, JSON.stringify(legacyRaw));
+    const paused = await resolveCapacityOfferCached(env, "1", DB, "https://p.example");
+    expect(paused?.status).toBe("paused");
+  });
 });

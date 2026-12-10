@@ -768,15 +768,16 @@ async function bumpEntityEpoch(
   memoMap: Map<string, { token: string | null; at: number }>,
   keyFn: (id: string) => string,
   id: string,
-): Promise<void> {
+): Promise<boolean> {
   const cache = kv(env);
-  if (!cache || typeof cache.put !== "function") return;
+  if (!cache || typeof cache.put !== "function") return false;
   const token = crypto.randomUUID();
   try {
     await cache.put(keyFn(id), token);
     memoMap.set(id, { token, at: Date.now() });
+    return true;
   } catch {
-    /* best-effort：失败仍由后续 TTL/version 兜底 */
+    return false;
   }
 }
 
@@ -1182,10 +1183,10 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
  * 稳定原因事件（不含原始错误、参数、token/ID），已知子集绝不当作精准成功。
  * 显式 `CLICK_CACHE_INVALIDATION=global` 仍是 rollback 开关。
  *
- * 注意：定向失效**不**覆盖容量判定缓存（`<version>:cap:<offerId>`）。那是有意的——
- * 容量条目自带回源时间戳，陈旧上限严格等于自身 TTL（默认 2s），不需要跨 PoP purge；
- * 而在此处 `delete` 单个 cap 键既清不掉别的 PoP 的 Cache API/isolate memo，又会造成
- * 「改完立即生效」的错觉。要即时生效只能是全局 bump（`CLICK_CACHE_INVALIDATION=global`）。
+ * 注意：容量判定缓存（`<version>:cap:<offerEpoch>:<offerId>`）与路由配置/Landing HTML 共用
+ * `CLICK_CONFIG_CACHE_TTL`（默认 3600s，上限 86400s），不再是旧的 2s TTL。
+ * 定向失效在 `offers` 编辑/停用时会同步 bump `offerEpoch`，并在 `offerEpoch`/`landingEpoch`
+ * 写失败时回退 `conservativeInvalidationFallback`（全局 version bump），绝不静默放行陈旧条目。
  */
 export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
   return invalidateConfigForEntities(env, entity, [id]);
@@ -1215,9 +1216,11 @@ export async function invalidateConfigForEntities(env: Env, entity: string, rawI
   }
   if (mergedCampaigns.size === 0) return;
   if (entity === "offers") {
-    await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
+    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
+    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed");
   } else if (entity === "landings") {
-    await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
+    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
+    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed");
   }
   await invalidateCampaigns(env, [...mergedCampaigns]);
 }

@@ -330,13 +330,21 @@ describe("full Flow filters at the real click boundary", () => {
   });
 
   it.each([undefined, { data: null }, { data: [{ flowId: "1", per_hour: -1, rolling_24h: 0, all_time: 0 }] }])(
-    "does not treat failed counters as zero: %j",
+    "fails closed for IS_NOT limit_clicks when counters are unavailable: %j",
     async (result) => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const filters = config([row("limit_clicks", ["10"], { mode: "IS_NOT", window: "per_hour" })]);
       expect((await hit(filters, { sql: vi.fn().mockResolvedValue(result) })).host).toBe("fallback.example");
     },
   );
+
+  it("admits IS limit_clicks flow when counters are unavailable (DO reserveFlowClick enforces hard cap)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const filters = config([row("limit_clicks", ["10"], { mode: "IS", window: "per_hour" })]);
+    const reserve = vi.fn().mockResolvedValue({ admitted: true, count: 1 });
+    expect((await hit(filters, { sql: vi.fn().mockResolvedValue(undefined), reserve })).host).toBe("matched.example");
+    expect(reserve).toHaveBeenCalledOnce();
+  });
 });
 
 describe("real request input matrix at the click boundary (issue #190)", () => {

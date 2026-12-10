@@ -55,6 +55,7 @@ export type CapacityOffer =
   | (OfferLandingMetadata & {
       offerId: string;
       url: string;
+      status?: string;
       redirectType: OfferRedirectType;
       networkOfferParameters?: NetworkOfferParameter[];
       capacity: OfferCapacity;
@@ -159,7 +160,13 @@ function isCapacityOffer(value: unknown): value is CapacityOffer {
   if (value === null) return true; // 明确「不可服务」也要缓存（否则每击回源）
   if (!value || typeof value !== "object") return false;
   const o = value as Record<string, unknown>;
+  if (o.status !== undefined && typeof o.status !== "string") return false;
   return typeof o.offerId === "string" && typeof o.url === "string" && !!o.capacity && typeof o.capacity === "object";
+}
+
+function normalizeCapacityOffer(value: CapacityOffer): CapacityOffer {
+  if (!value) return value;
+  return value.status === undefined ? { ...value, status: "active" } : value;
 }
 
 /**
@@ -174,7 +181,7 @@ function parse(raw: string | null | undefined): { hit: true; entry: Entry } | { 
     const o = parsed as Record<string, unknown>;
     if (typeof o.at !== "number" || !Number.isFinite(o.at)) return { hit: false };
     if (!isCapacityOffer(o.value)) return { hit: false };
-    return { hit: true, entry: { at: o.at, value: o.value as CapacityOffer } };
+    return { hit: true, entry: { at: o.at, value: normalizeCapacityOffer(o.value as CapacityOffer) } };
   } catch {
     return { hit: false };
   }

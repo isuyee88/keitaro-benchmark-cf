@@ -419,4 +419,18 @@ describe("v2 public entry route and accounting", () => {
           expect(entry.headers.getSetCookie()).toEqual([]);
         },
       );
+
+  it("v2 path never calls first-primary on DB.withSession", async () => {
+    const f = await setup("paired", "before_click", "local", true, false);
+    const withSessionSpy = vi.fn((constraint: string) => ({
+      prepare: f.DB.prepare.bind(f.DB),
+      batch: f.DB.batch.bind(f.DB),
+      constraint,
+    }));
+    (f.DB as unknown as { withSession?: unknown }).withSession = withSessionSpy;
+    const entry = await f.app.request(`${runtimeOrigin}/c/1`, {}, f.env);
+    expect(entry.status).toBe(200);
+    const primaryCalls = withSessionSpy.mock.calls.filter(([constraint]) => constraint === "first-primary");
+    expect(primaryCalls).toHaveLength(0);
+  });
 });

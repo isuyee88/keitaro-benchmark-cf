@@ -146,6 +146,38 @@ describe("bounded multiwindow Flow counters", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(env.statsCache.put).not.toHaveBeenCalled();
   });
+  it("returns stale-while-error fallback within 60s when AE query times out or fails", async () => {
+    vi.useFakeTimers();
+    const env = setup();
+    // 1. Seed fresh cache at `now`
+    await fetchFlowClickCounts(env as never, "c1", { now });
+    const putPayload = env.statsCache.put.mock.calls[0][1];
+    // 2. Advance 10s (past 5s TTL, within 60s stale window) and simulate AE timeout
+    const later = now + 10_000;
+    env.statsCache.get.mockResolvedValue(putPayload);
+    env.ANALYTICS_SQL.query.mockReturnValue(new Promise(() => {}));
+    const res = fetchFlowClickCounts(env as never, "c1", { now: later, deadlineMs: 30, allowStaleOnFailure: true });
+    await vi.advanceTimersByTimeAsync(30);
+    expect((await res)?.get("f1")).toEqual({ per_hour: 2, rolling_24h: 10, all_time: null });
+  });
+  it("supports rate-limited warning helper without spamming", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = setup();
+    env.ANALYTICS_SQL.query.mockReturnValue(new Promise(() => {}));
+    await Promise.all([
+      (async () => {
+        const p = fetchFlowClickCounts(env as never, "c-rl", { now, deadlineMs: 10, warnOnFailure: true });
+        await vi.advanceTimersByTimeAsync(10);
+        return p;
+      })(),
+    ]);
+    const p2 = fetchFlowClickCounts(env as never, "c-rl", { now: now + 1000, deadlineMs: 10, warnOnFailure: true });
+    await vi.advanceTimersByTimeAsync(10);
+    await p2;
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
   it("does not start SQL after the deadline expires while cache is stalled", async () => {
     vi.useFakeTimers();
     const env = setup();
