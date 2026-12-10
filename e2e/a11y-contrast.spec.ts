@@ -24,12 +24,28 @@ function contrastOf(rgbA: string, rgbB: string): number {
 // Appearance 5 主题档冒烟。axe 规则限定 color-contrast（原票 serious 口径）。
 // 退修：全部页面使用代表性**非空**合成行（实体行/点击行/dashboard recent），
 // 等待实际 row 渲染后再 axe/computed——不用空页绿数代替整票。KPI（A02 已独立验收）不在此重复。
+//
+// ⚠️ 本文件仍有 5 条**真实无障碍缺陷**导致的红（2026-12-10 实测，勿改断言放行；缺陷修好后
+// 这些红应自然转绿，并删除本条注记）：
+// 1) Dashboard light/soft color-contrast、Recent Clicks 的 soft axe 复核：
+//    web/src/components/DashboardChart.tsx:219 图例文字用系列线色当**文本色**（13px normal 需 4.5:1）。
+//    light #f5f5f5 底实测：clicks 3.71 / uniques 4.31 / conversions 3.51 / cost 1.64 /
+//    revenue 3.31 / profit 2.47 / roi 2.62；soft #ececef 底 3.43/3.98/3.25/1.52/3.06/2.28/2.43。
+//    修法：图例文字改 `var(--tc-text)`，保留色块（aria-hidden 方块）继续标识系列色。
+// 2) soft /settings/main color-contrast：--tc-muted #6d7174 在 soft --tc-bg #ececef 上仅 4.17:1
+//    （web/src/styles.css:12 与 106-121：soft 档未覆盖 --tc-muted）；修法：soft 块补
+//    `--tc-muted: #5c6063`（#ececef/#f7f7f9/#e4e4e9 均 ≥4.5）。
+// 3) Settings Save 主按钮 computed：web/src/pages/settings/SettingsShell.tsx:61 已改为 Mantine
+//    <Button>（默认 filled 主色）→ 前景 #fff on #1d94c4 = 3.45:1，丢失 --tc-on-success 深前景
+//    （#65c367 上 8.95:1）。修法：恢复 `className="tc-btn tc-btn-primary min-w-[61px]"`。
 
+// 页面标题锚点 = 默认 locale（zh-CN，playwright.config.ts 固定）：Click log 标题已 i18n 化，
+// 渲染值为「点击日志」（原英文 "Clicks log" 锚点是页面双语化前的存量值）。
 const FIVE_PAGES: Array<{ path: string; testId?: string; heading?: string }> = [
   { path: "/", heading: "Dashboard" },
   { path: "/campaigns", testId: "object-list-campaigns" },
   { path: "/offers", testId: "object-list-offers" },
-  { path: "/reports/clicks", heading: "Clicks log" },
+  { path: "/reports/clicks", heading: "点击日志" },
   { path: "/settings/main", heading: "Main settings" },
 ];
 
@@ -99,32 +115,54 @@ async function stubApp(page: Page) {
   await mockArchiveApi(page);
   await mockEntityApi(page);
   await mockDashboardApi(page);
-  // 后注册优先：非空合成行覆盖 helpers 的空 rows 桩，且按各自页面契约形状提供：
-  // - clicks 同时满足 Dashboard recent（clickId/ts/campaignId/offerId/os/browser/requestContext）与
-  //   Clicks 日志页（id/created_at/…；next_before 兼容）；缺失字段由页面以 “—” 兜底。
+  // 后注册优先：非空合成行覆盖 helpers 的空 rows 桩，且按各自页面契约形状提供。
+  // Dashboard 自 dashboard-bootstrap 起改为单请求聚合（/api/dashboard/bootstrap?include_recent=1），
+  // recent 行由该响应的 recent 段承载；helpers 的 recent.rows=[] 桩会让首页显示 “No data”，
+  // 因此这里按 RawSection<RawClickPage> 形状覆写 recent（clickId/ts/campaignId/offerId/os/browser/ip）。
+  const RECENT_CLICK_ROW = {
+    clickId: "original-click-uuid-1",
+    id: "original-click-uuid-1",
+    ts: "2026-11-28T00:00:00Z",
+    created_at: "2026-11-28T00:00:00Z",
+    campaignId: "camp-a1",
+    campaign_id: "camp-a1",
+    offerId: "off-a1",
+    offer_id: "off-a1",
+    os: "Windows",
+    browser: "Chrome",
+    ip: "203.0.113.7",
+    country: "US",
+    requestContext: { ip: "203.0.113.7" },
+  };
+  await page.route("**/api/dashboard/bootstrap**", (r) => {
+    const url = new URL(r.request().url());
+    const since = url.searchParams.get("since_iso") ?? "2026-11-01T00:00:00Z";
+    const dims = (url.searchParams.get("dims") ?? "")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const panels = Object.fromEntries(dims.map((dim) => [dim, { ok: true, data: { ok: true, dim, since, rows: [] } }]));
+    r.fulfill({
+      json: {
+        ok: true,
+        since,
+        bucket: url.searchParams.get("bucket") ?? "hour",
+        series: { ok: true, data: { ok: true, since, rows: [] } },
+        panels,
+        recent: { ok: true, data: { ok: true, since, limit: 10, rows: [RECENT_CLICK_ROW], next_before: null } },
+        campaigns: { ok: true, data: { rows: [], truncated: false } },
+      },
+    });
+  });
+  // Clicks 日志页（/reports/clicks）仍走 /api/admin/clicks；字段同时满足两页契约，
+  // 缺失字段由页面以 “—” 兜底（id/created_at/next_before 兼容）。
   await page.route("**/api/admin/clicks**", (r) =>
     r.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
         ok: true,
-        rows: [
-          {
-            clickId: "original-click-uuid-1",
-            id: "original-click-uuid-1",
-            ts: "2026-11-28T00:00:00Z",
-            created_at: "2026-11-28T00:00:00Z",
-            campaignId: "camp-a1",
-            campaign_id: "camp-a1",
-            offerId: "off-a1",
-            offer_id: "off-a1",
-            os: "Windows",
-            browser: "Chrome",
-            ip: "203.0.113.7",
-            country: "US",
-            requestContext: { ip: "203.0.113.7" },
-          },
-        ],
+        rows: [RECENT_CLICK_ROW],
         has_more: false,
         next_before: null,
       }),
@@ -277,8 +315,10 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
 test.describe("#549 A10 Integrations 品牌名对比（4 主题 ≥3:1 大字口径；TikTok ≥4.5:1）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  // 卡片名锚点 = web/src/pages/Integrations.tsx CARDS[].name 的当前渲染值：
+  // google-ads 已改名 “Google Ads / GA4”（原 “Google Ads” 是 #549 A10 时的存量文案）。
   const CARDS = [
-    { slug: "google-ads", name: "Google Ads" },
+    { slug: "google-ads", name: "Google Ads / GA4" },
     { slug: "tiktok", name: "TikTok" },
     { slug: "facebook-cost", name: "Facebook" },
     { slug: "cloudflare", name: "Cloudflare" },
