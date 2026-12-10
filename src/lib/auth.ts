@@ -154,8 +154,8 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   if (role !== "administrator") {
     const segment = adminSegment(c.req.path);
     if (segment !== "auth") {
-      // #70：用户管理与隐私合规（DSAR）仅管理员；其余段按对象权限（未映射段 fail-closed）。
-      if (segment === "users" || segment === "privacy")
+      // #70：用户管理、隐私合规（DSAR）与 API 密钥签发/撤销仅管理员；其余段按对象权限（未映射段 fail-closed）。
+      if (segment === "users" || segment === "privacy" || segment === "api-keys")
         return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
       const object = OBJECT_BY_SEGMENT[segment];
       const action = ["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase()) ? "read" : "write";
