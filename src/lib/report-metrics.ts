@@ -75,6 +75,11 @@ export function conversionTimeExpr(basis: ConversionTimeBasis = "conversion"): s
   return basis === "click" ? "COALESCE(click_datetime, created_at)" : "created_at";
 }
 
+// #1188 F3 / #1189：报表聚合优先消费 0081 迁移写入的账户币种换算列（revenue_account / payout_account），
+// 缺失汇率时（列为 NULL）回落原币 revenue/payout 保持兼容；COALESCE 对负值（rejected 扣回）同样成立。
+const ACCOUNT_REVENUE_EXPR = "COALESCE(revenue_account, revenue)";
+const ACCOUNT_PAYOUT_EXPR = "COALESCE(payout_account, payout)";
+
 export function conversionDimensionQuery(
   dim: Dim,
   sinceISO: string,
@@ -105,14 +110,14 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout,
-  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN revenue ELSE 0 END), 0) AS revenue_sale,
-  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN revenue ELSE 0 END), 0) AS revenue_lead,
-  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'rejected' THEN revenue ELSE 0 END), 0) AS revenue_rejected,
-  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'trash' THEN revenue ELSE 0 END), 0) AS revenue_trash,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_PAYOUT_EXPR} ELSE 0 END), 0) AS payout,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue_sale,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue_lead,
+  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'rejected' THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue_rejected,
+  COALESCE(SUM(CASE WHEN status = 'rejected' AND conversion_type = 'trash' THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue_trash,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
-  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN revenue ELSE 0 END), 0) AS revenue_rebill
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue_rebill
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}`,
@@ -177,8 +182,8 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_PAYOUT_EXPR} ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
@@ -444,8 +449,8 @@ SELECT
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
   SUM(CASE WHEN status = 'rejected' AND conversion_type IN ('rejected', 'trash') THEN 1 ELSE 0 END) AS rejected,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN revenue ELSE 0 END), 0) AS revenue,
-  COALESCE(SUM(CASE WHEN ${revenue} THEN payout ELSE 0 END), 0) AS payout
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_REVENUE_EXPR} ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revenue} THEN ${ACCOUNT_PAYOUT_EXPR} ELSE 0 END), 0) AS payout
 FROM conversions
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${groupBy}`,

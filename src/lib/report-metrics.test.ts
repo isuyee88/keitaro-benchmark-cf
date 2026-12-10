@@ -409,8 +409,10 @@ describe("#491 per-status revenue (sources list)", () => {
     expect(q.sql).toContain("revenue_lead");
     expect(q.sql).toContain("revenue_rejected");
     expect(q.sql).toContain("revenue_trash");
-    expect(q.sql).toContain("status = 'approved' AND conversion_type = 'sale' THEN revenue");
-    expect(q.sql).toContain("status = 'rejected' AND conversion_type = 'trash' THEN revenue");
+    expect(q.sql).toContain("status = 'approved' AND conversion_type = 'sale' THEN COALESCE(revenue_account, revenue)");
+    expect(q.sql).toContain(
+      "status = 'rejected' AND conversion_type = 'trash' THEN COALESCE(revenue_account, revenue)",
+    );
   });
 
   it("queryConversionDimension 把 per-status 收入列映射为数字字段", async () => {
@@ -562,5 +564,150 @@ describe("P1-f D1 conversionBucketQuery & groupedConversionQuery timezone", () =
     );
     expect(shanghaiRows[0]?.bucket).toBe("2026-11-16 00:00:00");
     expect(nyRows[0]?.bucket).toBe("2026-11-15 00:00:00");
+  });
+});
+
+describe("#1188 F3 / #1189 报表消费账户币种换算值 (revenue_account / payout_account)", () => {
+  it("EUR + USD 混合转化写入后按 revenue_account/payout_account 聚合，缺失汇率时回落原币并保留 rejected 负值扣回", async () => {
+    const { createTestD1 } = await import("./testing/sqlite-d1");
+    const { upsertFxRates, convertAmount, loadFxRates, resetFxRatesCache } = await import("./fx-rates");
+    const { writeConversion } = await import("./conversions");
+    const { queryConversionBuckets, queryGroupedConversions } = await import("./report-metrics");
+
+    resetFxRatesCache();
+    const db = await createTestD1();
+    await upsertFxRates(db, [{ baseCurrency: "EUR", quoteCurrency: "USD", rate: 1.1, source: "test" }]);
+    const { rates } = await loadFxRates({ DB: db } as never);
+
+    // 1. EUR 转化：100 EUR -> 110 USD（payout 20 EUR -> 22 USD）
+    const eurRev = convertAmount(100, "EUR", "USD", rates);
+    const eurPay = convertAmount(20, "EUR", "USD", rates);
+    expect(eurRev).toMatchObject({ ok: true, amount: 110 });
+    expect(eurPay).toMatchObject({ ok: true, amount: 22 });
+    await writeConversion(db, {
+      conversionId: "fx-eur-1",
+      clickId: "fx-eur-1",
+      campaignId: "camp-fx",
+      offerId: "o1",
+      revenue: 100,
+      payout: 20,
+      currency: "EUR",
+      accountCurrency: "USD",
+      revenueAccount: eurRev.ok ? eurRev.amount : null,
+      payoutAccount: eurPay.ok ? eurPay.amount : null,
+      status: "sale",
+      createdAt: "2026-11-10T01:00:00.000Z",
+    });
+
+    // 2. USD 转化：50 USD（同币种，revenue_account = 50, payout_account = 10）
+    await writeConversion(db, {
+      conversionId: "fx-usd-1",
+      clickId: "fx-usd-1",
+      campaignId: "camp-fx",
+      offerId: "o1",
+      revenue: 50,
+      payout: 10,
+      currency: "USD",
+      accountCurrency: "USD",
+      revenueAccount: 50,
+      payoutAccount: 10,
+      status: "sale",
+      createdAt: "2026-11-10T02:00:00.000Z",
+    });
+
+    // 3. EUR rejected 负值扣回：-10 EUR -> -11 USD（payout -2 EUR -> -2.2 USD）
+    const rejRev = convertAmount(-10, "EUR", "USD", rates);
+    const rejPay = convertAmount(-2, "EUR", "USD", rates);
+    await writeConversion(db, {
+      conversionId: "fx-eur-rej",
+      clickId: "fx-eur-rej",
+      campaignId: "camp-fx",
+      offerId: "o1",
+      revenue: -10,
+      payout: -2,
+      currency: "EUR",
+      accountCurrency: "USD",
+      revenueAccount: rejRev.ok ? rejRev.amount : null,
+      payoutAccount: rejPay.ok ? rejPay.amount : null,
+      status: "rejected",
+      createdAt: "2026-11-10T03:00:00.000Z",
+    });
+
+    // 4. 缺失汇率（GBP -> USD 未配置，revenue_account 为 null）：COALESCE 回落原币 15 / 3
+    await writeConversion(db, {
+      conversionId: "fx-gbp-missing",
+      clickId: "fx-gbp-missing",
+      campaignId: "camp-fx",
+      offerId: "o1",
+      revenue: 15,
+      payout: 3,
+      currency: "GBP",
+      accountCurrency: "USD",
+      revenueAccount: null,
+      payoutAccount: null,
+      status: "sale",
+      createdAt: "2026-11-10T04:00:00.000Z",
+    });
+
+    // 含 rejected 扣回的 types（默认口径：sale 与 rejected 均 includeInRevenue=true）
+    const types = [
+      { id: "sale", includeInConversions: true, includeInRevenue: true },
+      { id: "rejected", includeInConversions: false, includeInRevenue: true },
+    ];
+    // 预期总账户收入 = 110 + 50 - 11 + 15 = 164；总账户 payout = 22 + 10 - 2.2 + 3 = 32.8
+    const dimRows = await queryConversionDimension(
+      db,
+      "campaignId",
+      "2026-11-10T00:00:00.000Z",
+      "2026-11-11T00:00:00.000Z",
+      "camp-fx",
+      types,
+    );
+    expect(dimRows).toHaveLength(1);
+    expect(dimRows[0].conversions).toBe(3);
+    expect(dimRows[0].sales).toBe(3);
+    expect(dimRows[0].rejected).toBe(1);
+    expect(dimRows[0].revenue).toBeCloseTo(164);
+    expect(dimRows[0].payout).toBeCloseTo(32.8);
+    expect(dimRows[0].revenueSale).toBeCloseTo(175); // 110 + 50 + 15
+    expect(dimRows[0].revenueRejected).toBeCloseTo(-11);
+
+    const bucketRows = await queryConversionBuckets(
+      db,
+      "day",
+      "2026-11-10T00:00:00.000Z",
+      "2026-11-11T00:00:00.000Z",
+      { campaignId: "camp-fx" },
+      types,
+    );
+    expect(bucketRows).toHaveLength(1);
+    expect(bucketRows[0].revenue).toBeCloseTo(164);
+    expect(bucketRows[0].payout).toBeCloseTo(32.8);
+
+    const groupedRows = await queryGroupedConversions(
+      db,
+      ["campaignId"],
+      "2026-11-10T00:00:00.000Z",
+      { campaignId: "camp-fx" },
+      "2026-11-11T00:00:00.000Z",
+      types,
+    );
+    expect(groupedRows).toHaveLength(1);
+    expect(groupedRows![0].revenue).toBeCloseTo(164);
+    expect(groupedRows![0].payout).toBeCloseTo(32.8);
+
+    // currencyBreakdown 仍按原币分组核对（EUR: 100 - 10 = 90, USD: 50, GBP: 15）
+    const currencies = await queryConversionCurrencies(
+      db,
+      "2026-11-10T00:00:00.000Z",
+      "2026-11-11T00:00:00.000Z",
+      "camp-fx",
+      types,
+    );
+    expect(currencies.map((c) => [c.currency, c.revenue])).toEqual([
+      ["EUR", 90],
+      ["GBP", 15],
+      ["USD", 50],
+    ]);
   });
 });
