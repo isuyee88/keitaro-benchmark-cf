@@ -32,7 +32,7 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
               modules: {
                 "index.js": {
                   type: "esm",
-                  contents: `${code}\nexport default {async fetch(req){const url=new URL(req.url);const offer=JSON.parse(url.searchParams.get('offer')||'null');const response=rewriteLandingCta(await req.text(), url.searchParams.has('legacy')?null:'https://tracker.example/cta/capability',offer);if(!url.searchParams.has('inspect'))return response;const html=await response.text();const elements=[];await new HTMLRewriter().on('*',{element(e){elements.push({tag:e.tagName,attributes:Object.fromEntries(e.attributes)});}}).transform(new Response(html)).text();return Response.json({html,elements});}}`,
+                  contents: `${code}\nexport default {async fetch(req){const url=new URL(req.url);const offer=JSON.parse(url.searchParams.get('offer')||'null');const macros=JSON.parse(url.searchParams.get('macros')||'null');const options=macros?{macros}:{};const response=rewriteLandingCta(await req.text(), url.searchParams.has('legacy')?null:'https://tracker.example/cta/capability',offer,options);if(!url.searchParams.has('inspect'))return response;const html=await response.text();const elements=[];await new HTMLRewriter().on('*',{element(e){elements.push({tag:e.tagName,attributes:Object.fromEntries(e.attributes)});}}).transform(new Response(html)).text();return Response.json({html,elements});}}`,
                 },
               },
             },
@@ -207,5 +207,62 @@ describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {
       offerValues: { brand: "Actual" },
     });
     expect(output).toBe(`<p>${prefix}Actual${suffix}</p>`);
+  });
+
+  it("expands high-frequency click/context macros and {random} in safe text/inert attributes only", async () => {
+    const macros = {
+      clickId: "clk.123",
+      campaignId: "11",
+      flowId: "22",
+      landingId: "33",
+      offerId: "44",
+      source: 'src<"x">',
+      keyword: "buy & save",
+      country: "US",
+      device: "mobile",
+      sub_id_1: "s1",
+      sub_id_10: "s10_<tag>",
+    };
+    const html = [
+      '<p title="{source}" aria-label="{keyword}">',
+      "{click_id}|{campaign_id}|{flow_id}|{landing_id}|{offer_id}|{source}|{keyword}|{country}|{device}|{sub_id_1}|{sub_id_10}|{random}",
+      "</p>",
+      '<script>const cid = "{click_id}"; const rnd = "{random}";</script>',
+      "<style>.c{content:'{keyword}'}</style>",
+      "<textarea>{sub_id_1}</textarea>",
+      '<a href="https://example.com/?c={click_id}" onclick="{source}">{click_id}</a>',
+    ].join("");
+    const url = `https://local.test/?macros=${encodeURIComponent(JSON.stringify(macros))}`;
+    const output = await (await runtime.dispatchFetch(url, { method: "POST", body: html })).text();
+    expect(output).toContain('title="src&lt;&quot;x&quot;&gt;"');
+    expect(output).toContain('aria-label="buy &amp; save"');
+    expect(output).toContain(
+      "clk.123|11|22|33|44|src&lt;&quot;x&quot;&gt;|buy &amp; save|US|mobile|s1|s10_&lt;tag&gt;|",
+    );
+    // {random} renders as 8 alphanumeric characters
+    const pMatch = output.match(/\|s10_&lt;tag&gt;\|([A-Za-z0-9]{8})<\/p>/);
+    expect(pMatch).not.toBeNull();
+    // Blocked elements & URL/event attributes remain untouched
+    expect(output).toContain('<script>const cid = "{click_id}"; const rnd = "{random}";</script>');
+    expect(output).toContain("<style>.c{content:'{keyword}'}</style>");
+    expect(output).toContain("<textarea>{sub_id_1}</textarea>");
+    expect(output).toContain('href="https://example.com/?c={click_id}" onclick="{source}">clk.123</a>');
+  });
+
+  it("blocks XSS payloads in context macros across text and inert attributes", async () => {
+    const xss = '"><img src=x onerror=alert(1)>';
+    const macros = { keyword: xss, sub_id_2: xss };
+    const url = `https://local.test/?inspect&macros=${encodeURIComponent(JSON.stringify(macros))}`;
+    const inspected = await runtime.dispatchFetch(url, {
+      method: "POST",
+      body: '<p title="{keyword}">{sub_id_2}</p><p><{keyword}></p>',
+    });
+    const { html, elements } = (await inspected.json()) as {
+      html: string;
+      elements: { tag: string; attributes: Record<string, string> }[];
+    };
+    expect(elements.map((e) => e.tag)).toEqual(["p", "p"]);
+    expect(elements.some((e) => Object.hasOwn(e.attributes, "onerror"))).toBe(false);
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
   });
 });

@@ -1,5 +1,5 @@
 // landing-alias.test.ts —— 着陆页独立绑定域名（domain_id）+ 自定义 URL 别名（alias）单测。
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 
 import { landingSchema } from "./entities";
@@ -89,5 +89,73 @@ describe("resolveLandingByAlias & 域名/别名路由交付", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://dest.example/path");
+  });
+
+  it("privacy.allowCollectingData=false 时别名直访不写 CLICK_AE", async () => {
+    const db = await setupDb();
+    db.raw.exec(`INSERT OR REPLACE INTO app_settings(key, value) VALUES ('privacy', '{"allowCollectingData":false}')`);
+    const writeDataPoint = vi.fn();
+    const row = await resolveLandingByAlias(db, "promo", "go.trk.example");
+    expect(row).not.toBeNull();
+    const res = await deliverLandingByAlias(
+      { DB: db, CLICK_AE: { writeDataPoint } } as unknown as Env,
+      row!,
+      new Request("https://go.trk.example/promo?sub_id_1=a"),
+    );
+    expect(res.status).toBe(200);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it("Bot UA 命中时标记 isBot='1' 与 device='bot'，且不伪造 isUnique=1", async () => {
+    const db = await setupDb();
+    db.raw.exec(`INSERT OR REPLACE INTO app_settings(key, value) VALUES ('privacy', '{"allowCollectingData":true}')`);
+    const writeDataPoint = vi.fn();
+    const row = await resolveLandingByAlias(db, "promo", "go.trk.example");
+    expect(row).not.toBeNull();
+
+    const botRes = await deliverLandingByAlias(
+      { DB: db, CLICK_AE: { writeDataPoint } } as unknown as Env,
+      row!,
+      new Request("https://go.trk.example/promo?sub_id_1=z1", {
+        headers: { "user-agent": "Googlebot/2.1 (+http://www.google.com/bot.html)" },
+      }),
+    );
+    expect(botRes.status).toBe(200);
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    const botPoint = writeDataPoint.mock.calls[0]![0] as { blobs: string[]; doubles: number[] };
+    expect(botPoint.blobs[6]).toBe("bot"); // device
+    expect(botPoint.blobs[9]).toBe("1"); // isBot
+    expect(botPoint.doubles[0]).toBe(0); // isUnique: 0（不伪造唯一）
+
+    const humanRes = await deliverLandingByAlias(
+      { DB: db, CLICK_AE: { writeDataPoint } } as unknown as Env,
+      row!,
+      new Request("https://go.trk.example/promo?sub_id_1=z2", {
+        headers: {
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+        },
+      }),
+    );
+    expect(humanRes.status).toBe(200);
+    expect(writeDataPoint).toHaveBeenCalledTimes(2);
+    const humanPoint = writeDataPoint.mock.calls[1]![0] as { blobs: string[]; doubles: number[] };
+    expect(humanPoint.blobs[6]).toBe("desktop");
+    expect(humanPoint.blobs[9]).toBe("0");
+    expect(humanPoint.doubles[0]).toBe(0);
+  });
+
+  it("action show_404 / do_nothing 不写 CLICK_AE", async () => {
+    const db = await setupDb();
+    db.raw.exec(`INSERT OR REPLACE INTO app_settings(key, value) VALUES ('privacy', '{"allowCollectingData":true}')`);
+    const writeDataPoint = vi.fn();
+    const row = await resolveLandingByAlias(db, "gone", "go.trk.example");
+    expect(row).not.toBeNull();
+    const res = await deliverLandingByAlias(
+      { DB: db, CLICK_AE: { writeDataPoint } } as unknown as Env,
+      row!,
+      new Request("https://go.trk.example/gone"),
+    );
+    expect(res.status).toBe(404);
+    expect(writeDataPoint).not.toHaveBeenCalled();
   });
 });

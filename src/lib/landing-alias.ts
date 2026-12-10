@@ -16,13 +16,13 @@
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
-import { loadRuntimeSettings } from "./runtime-settings";
+import { isConfiguredBot, loadRuntimeSettings, type RuntimeSettings } from "./runtime-settings";
 import { parseFlowFilters } from "../../shared/flow-filters";
 import { parseLandingRoutingRules, pickWeightedVariant, type LandingVariant } from "../../shared/landing-routing";
 import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
 import { writeClickDataPoint } from "./ae";
-import { extractDimensions } from "./dimensions";
+import { extractDimensions, isLikelyBot } from "./dimensions";
 import { resolveLandingDirectTarget } from "./landing-site/direct-target";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 
@@ -198,39 +198,90 @@ function queryParam(url: URL, ...keys: string[]): string {
   return "";
 }
 
-function recordAliasClickAe(env: Env, row: LandingAliasRow, variantName: string, request?: Request): void {
+async function loadAliasRuntimeSettings(env: Env): Promise<RuntimeSettings | null> {
+  if (env.DOMAIN_CONFIG_CACHE) {
+    const cached = await loadRuntimeSettings(env).catch(() => null);
+    if (cached) return cached;
+  }
+  return null;
+}
+
+async function resolveAllowCollectingData(env: Env, runtime: RuntimeSettings | null): Promise<boolean> {
+  if (env.DB) {
+    const row = await queryOne<{ value: string }>(env.DB, "SELECT value FROM app_settings WHERE key = 'privacy'").catch(
+      () => null,
+    );
+    if (row?.value) {
+      try {
+        const parsed = JSON.parse(row.value) as { allowCollectingData?: unknown };
+        if (typeof parsed?.allowCollectingData === "boolean") {
+          return parsed.allowCollectingData;
+        }
+      } catch {
+        // Malformed stored privacy row falls back to runtime settings/default.
+      }
+    }
+  }
+  return runtime?.privacy.allowCollectingData ?? true;
+}
+
+function buildAliasClickRow(
+  row: LandingAliasRow,
+  variantName: string,
+  request: Request,
+  runtime: RuntimeSettings | null,
+) {
+  const parsedUrl = new URL(request.url);
+  const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
+  const ua = request.headers.get("user-agent") ?? "";
+  const ip = request.headers.get("cf-connecting-ip") ?? "";
+  const referrer = request.headers.get("referer") ?? "";
+  const countryRaw = (cf?.country as string | undefined) ?? request.headers.get("cf-ipcountry") ?? "";
+  const dims = extractDimensions(ua, countryRaw, parsedUrl, referrer);
+  const isBot = isLikelyBot(ua) || (runtime ? isConfiguredBot(ua, ip, runtime) : false);
+  const subId1 = queryParam(parsedUrl, "sub_id_1", "sub1");
+  const subId2 = queryParam(parsedUrl, "sub_id_2", "sub2");
+  const subId3 = queryParam(parsedUrl, "sub_id_3", "sub3");
+  return {
+    campaignId: row.campaign_id ? String(row.campaign_id) : "0",
+    clickId: `direct:${crypto.randomUUID()}`,
+    offerId: "",
+    flowId: "",
+    landingId: String(row.id),
+    sourceId: queryParam(parsedUrl, "source"),
+    subId: subId1,
+    country: dims.country,
+    device: isBot ? "bot" : dims.device,
+    os: dims.os,
+    browser: dims.browser,
+    isBot: isBot ? "1" : "0",
+    referrer: dims.referrer,
+    ts: new Date().toISOString(),
+    // 直访无点击上下文与 DO 判重，不得伪造 isUnique=1；显式标为 0 并注明 attribution="none"。
+    isUnique: 0,
+    cost: 0,
+    revenue: 0,
+    subIds: [subId1, subId2, subId3, "", variantName],
+    requestContext: {
+      path: parsedUrl.pathname,
+      attribution: "none",
+      ...(row.alias ? { landingAlias: row.alias } : {}),
+    },
+  };
+}
+
+async function recordAliasClickAe(
+  env: Env,
+  row: LandingAliasRow,
+  variantName: string,
+  request: Request | undefined,
+  runtimePromise: Promise<RuntimeSettings | null>,
+): Promise<void> {
   if (!env.CLICK_AE || !request) return;
   try {
-    const parsedUrl = new URL(request.url);
-    const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
-    const ua = request.headers.get("user-agent") ?? "";
-    const referrer = request.headers.get("referer") ?? "";
-    const countryRaw = (cf?.country as string | undefined) ?? request.headers.get("cf-ipcountry") ?? "";
-    const dims = extractDimensions(ua, countryRaw, parsedUrl, referrer);
-    const subId1 = queryParam(parsedUrl, "sub_id_1", "sub1");
-    const subId2 = queryParam(parsedUrl, "sub_id_2", "sub2");
-    const subId3 = queryParam(parsedUrl, "sub_id_3", "sub3");
-    writeClickDataPoint(env.CLICK_AE, {
-      campaignId: row.campaign_id ? String(row.campaign_id) : "0",
-      clickId: crypto.randomUUID(),
-      offerId: "",
-      flowId: "",
-      landingId: String(row.id),
-      sourceId: queryParam(parsedUrl, "source"),
-      subId: subId1,
-      country: dims.country,
-      device: dims.device,
-      os: dims.os,
-      browser: dims.browser,
-      isBot: "0",
-      referrer: dims.referrer,
-      ts: new Date().toISOString(),
-      isUnique: 1,
-      cost: 0,
-      revenue: 0,
-      subIds: [subId1, subId2, subId3, "", variantName],
-      requestContext: { path: parsedUrl.pathname, ...(row.alias ? { landingAlias: row.alias } : {}) },
-    });
+    const runtime = await runtimePromise;
+    if (!(await resolveAllowCollectingData(env, runtime))) return;
+    writeClickDataPoint(env.CLICK_AE, buildAliasClickRow(row, variantName, request, runtime));
   } catch {
     /* AE 写入异常不阻塞着陆页交付 */
   }
@@ -287,7 +338,11 @@ export async function deliverLandingByAlias(
   rand?: number,
 ): Promise<Response> {
   const { effective, variantName } = resolveVariantOverride(row, request, rand);
-  recordAliasClickAe(env, row, variantName, request);
+  const shouldRecord =
+    effective.type !== "action" || (effective.action_type !== "show_404" && effective.action_type !== "do_nothing");
+  if (shouldRecord) {
+    await recordAliasClickAe(env, row, variantName, request, loadAliasRuntimeSettings(env));
+  }
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
   // #1194 P0-4：local LP 直访必须走统一渲染器 —— CTA 指向所属 Campaign 的 /c/<id>（保留入站 query），
