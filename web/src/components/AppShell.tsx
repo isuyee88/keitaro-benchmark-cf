@@ -333,7 +333,7 @@ export default function AppShell() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
       >
-        Skip to main content
+        {t("shell.skip.title", { defaultValue: "Skip to main content" })}
       </a>
       <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button

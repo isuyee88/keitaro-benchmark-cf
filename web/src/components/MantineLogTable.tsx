@@ -1,4 +1,5 @@
 import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Skeleton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
@@ -59,6 +60,7 @@ export default function MantineLogTable<T>({
   emptyText,
   pinFirst = true,
 }: MantineLogTableProps<T>) {
+  const { t } = useTranslation();
   const narrow = useMediaQuery("(max-width: 48em)") ?? false;
   const reorder = useColumnReorder(order, onOrderChange);
   // DataTable caches measured column widths after mount; remount once a drag ends.
@@ -114,7 +116,7 @@ export default function MantineLogTable<T>({
             <button
               type="button"
               className="tc-log-sort"
-              aria-label={`按 ${column.label} 排序`}
+              aria-label={t("ui.column.sortBy", { label: column.label, defaultValue: `按 ${column.label} 排序` })}
               onClick={() => onSort?.(column.key)}
             >
               {column.label}
@@ -130,7 +132,7 @@ export default function MantineLogTable<T>({
           <button
             type="button"
             className="tc-drag-handle"
-            aria-label={`调整列序 ${column.label}`}
+            aria-label={t("ui.column.reorder", { label: column.label, defaultValue: `调整列序 ${column.label}` })}
             title="Drag header to reorder; Alt+← / Alt+→"
             {...reorder.handleProps(column.key)}
           >
@@ -141,7 +143,7 @@ export default function MantineLogTable<T>({
               role="separator"
               tabIndex={0}
               aria-orientation="vertical"
-              aria-label={`调整列宽 ${column.label}`}
+              aria-label={t("ui.column.resize", { label: column.label, defaultValue: `调整列宽 ${column.label}` })}
               aria-valuemin={60}
               aria-valuemax={600}
               aria-valuenow={widths[column.key] ?? column.width ?? DEFAULT_WIDTH}

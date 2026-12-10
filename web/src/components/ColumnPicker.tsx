@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Icon } from "./icons";
 import DragHandle from "./DragHandle";
 import { orderedColumns } from "../lib/column-order";
@@ -30,6 +31,7 @@ export default function ColumnPicker<K extends string>({
   label?: string;
   align?: "start" | "end";
 }) {
+  const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [panelLeft, setPanelLeft] = useState<number>();
@@ -145,7 +147,7 @@ export default function ColumnPicker<K extends string>({
                 <button
                   type="button"
                   className="tc-drag-handle"
-                  aria-label={`调整列序 ${c.label}`}
+                  aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
                   title="Drag to reorder; Alt+↑ / Alt+↓"
                   {...reorder.handleProps(c.key)}
                 >

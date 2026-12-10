@@ -1,4 +1,5 @@
 import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Table } from "@mantine/core";
 
@@ -89,6 +90,7 @@ export default function ReportGrid<T>({
   onColumnOrderChange?: (keys: string[]) => void;
   columnOrder?: readonly string[];
 }) {
+  const { t } = useTranslation();
   const [order, setOrder] = useState<string[]>(() => loadGridOrder(testId));
   const orderedKeys = resolveGridOrder(
     columns.map((column) => column.key),
@@ -198,10 +200,10 @@ export default function ReportGrid<T>({
                         className="text-xs opacity-70 hover:opacity-100"
                         aria-label={
                           sortDirOf(c.key) === "asc"
-                            ? `按 ${c.label} 升序排序`
+                            ? t("ui.column.sortAsc", { label: c.label, defaultValue: `按 ${c.label} 升序排序` })
                             : sortDirOf(c.key) === "desc"
-                              ? `按 ${c.label} 降序排序`
-                              : `按 ${c.label} 排序`
+                              ? t("ui.column.sortDesc", { label: c.label, defaultValue: `按 ${c.label} 降序排序` })
+                              : t("ui.column.sortBy", { label: c.label, defaultValue: `按 ${c.label} 排序` })
                         }
                         data-sort-state={sortDirOf(c.key) ?? "none"}
                         onClick={(e) => {
@@ -219,7 +221,7 @@ export default function ReportGrid<T>({
                       <button
                         type="button"
                         className="tc-drag-handle"
-                        aria-label={`调整列序 ${c.label}`}
+                        aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
                         title="Drag header to reorder; Alt+← / Alt+→"
                         data-drag-key={c.key}
                         {...reorder.handleProps(c.key)}
@@ -236,7 +238,7 @@ export default function ReportGrid<T>({
                       role="separator"
                       tabIndex={0}
                       aria-orientation="vertical"
-                      aria-label={`调整列宽 ${c.label}`}
+                      aria-label={t("ui.column.resize", { label: c.label, defaultValue: `调整列宽 ${c.label}` })}
                       aria-valuemin={MIN_COL_WIDTH}
                       aria-valuemax={MAX_COL_WIDTH}
                       aria-valuenow={widths[c.key] ?? DEFAULT_COL_WIDTH}
