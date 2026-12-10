@@ -15,6 +15,7 @@ import { BOT_UA_RULE_LIMIT, BOT_SETTINGS_BYTE_LIMIT, validateUaRules } from "../
 import { isValidMiddlewareTemplate } from "./redirection-middleware";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
+import { cloneBuiltinTemplates } from "./builtin-templates";
 
 const bool = z.boolean();
 const nonNegInt = (max: number) => z.number().int().min(0).max(max);
@@ -685,6 +686,7 @@ export function isSettingsKey(key: string): key is SettingsKey {
 }
 
 export function defaultSettings(key: SettingsKey): unknown {
+  if (key === "templates") return cloneBuiltinTemplates();
   // 每个 schema 的所有字段都有 default，空对象即可得到完整默认值。
   return SETTINGS_SCHEMAS[key].parse({});
 }
@@ -705,7 +707,17 @@ export function mergeStoredSettings(rows: Array<{ key: string; value: string }>)
   for (const row of rows) {
     if (!isSettingsKey(row.key)) continue;
     try {
-      out[row.key] = parseSettingsValue(row.key, JSON.parse(row.value));
+      const parsed = parseSettingsValue(row.key, JSON.parse(row.value));
+      if (row.key === "templates") {
+        const t = parsed as Templates;
+        const builtin = cloneBuiltinTemplates();
+        out.templates = {
+          sources: t.sources.length > 0 ? t.sources : builtin.sources,
+          networks: t.networks.length > 0 ? t.networks : builtin.networks,
+        };
+      } else {
+        out[row.key] = parsed;
+      }
     } catch {
       /* 单行损坏：保留默认值，UI 仍可打开并重新保存 */
     }

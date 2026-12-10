@@ -103,6 +103,11 @@
     "IPDB_BUCKET_CACHE_TTL_SEC": "86400",
     "SLOW_REQUEST_LOG_MS": "1000",
     "CLOSED_CLICKS_CACHE_TTL": "3600",
+    // #1191 D5：高增长 D1 表保留审计天数（可在 Workers 控制台直接覆盖，默认 30/90/180/365 天）。
+    "RETENTION_ADMIN_LOGS_DAYS": "30",
+    "RETENTION_CONTEXT_DAYS": "90",
+    "RETENTION_STATUS_HISTORY_DAYS": "180",
+    "RETENTION_ROLLUP_DAYS": "365",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
