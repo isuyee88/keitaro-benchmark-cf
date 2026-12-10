@@ -1638,3 +1638,30 @@ describe("选择器 SWR（CONFIG_SELECTOR_SWR_SEC）", () => {
     }
   });
 });
+
+// #1187（2026-12-11）D1 F1：失效/重验路径的「权威直读」（readVersionForInvalidation /
+// readCampaignEpochAuthoritative）必须**保持裸读**，有意不携带 CONFIG_SELECTOR_EDGE_TTL_SEC：
+// 它们必须立即看到最新代次来构造/校验旧键，若像 readLiveConfigVersion 那样加 KV 边缘缓存，
+// 会把换代延迟到边缘 TTL，失效/重验形同虚设。同时它们是后台 waitUntil / 管理端路径（非 302
+// 每击热路径），无 F1 每击成本。反例：若未来给权威直读加 cacheTtl，本用例即红。
+describe("#1187 D1 F1 权威直读不携带选择器边缘缓存（有意裸读）", () => {
+  it("失效路径直读本地 version 不带 cacheTtl（即使配置了 CONFIG_SELECTOR_EDGE_TTL_SEC）", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_EDGE_TTL_SEC: "30", DB: undefined });
+    fakeCaches();
+    resetLiveConfigCacheMemos();
+    await seedVersion(kv, "vA");
+    await invalidateLiveClickConfig(env, "1");
+    const versionCall = kv.getMock.mock.calls.find(([k]) => String(k) === liveConfigVersionKey);
+    expect(versionCall).toBeTruthy(); // 失效路径确实直读了权威版本
+    expect(versionCall).toHaveLength(1); // 未携带 { cacheTtl } → 有意裸读
+  });
+
+  it("正例对照：readLiveConfigVersion 在配置边缘 TTL 时读版本携带 cacheTtl", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_EDGE_TTL_SEC: "30" });
+    resetLiveConfigCacheMemos();
+    kv.store.set(liveConfigVersionKey, "vA");
+    expect(await readLiveConfigVersion(env)).toBe("vA");
+    const call = kv.getMock.mock.calls.find(([k]) => String(k) === liveConfigVersionKey);
+    expect(call?.[1]).toEqual({ cacheTtl: 30 });
+  });
+});

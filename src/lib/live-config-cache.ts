@@ -377,7 +377,12 @@ async function revalidateL1Selector(
   await deleteL1Snapshot(campaignId, cacheBase);
 }
 
-/** 绕过 memo 直读 Campaign 代次 token：undefined=KV 不可用/读失败，null=无代次标记，string=当前代次。 */
+/**
+ * 绕过 memo 直读 Campaign 代次 token（**有意不携带** `CONFIG_SELECTOR_EDGE_TTL_SEC` 边缘缓存）：
+ * 仅供后台选择器重验（revalidateL1Selector）读取**权威**代次与快照对比——若吃 KV 边缘缓存，
+ * 会把「换代」延迟到边缘 TTL，重验形同虚设。非 302 热路径，无 F1 每击成本，
+ * 与 readVersionForInvalidation 同守「权威直读不缓存」不变量。
+ * undefined=KV 不可用/读失败，null=无代次标记，string=当前代次。 */
 async function readCampaignEpochAuthoritative(env: Env, campaignId: string): Promise<string | null | undefined> {
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") return undefined;
@@ -885,7 +890,14 @@ export async function loadLandingHtml(env: Env, landingId: string): Promise<Land
   return { available: true, html: await readKvText(env.DOMAIN_CONFIG_CACHE, landingConfigKey(landingId)) };
 }
 
-/** 直读版本（绕过 memo）：失效时不得用陈旧版本构造旧键。 */
+/**
+ * 直读全局版本（绕过 memo，**有意不携带** `CONFIG_SELECTOR_EDGE_TTL_SEC` 边缘缓存）：
+ * 仅用于失效/重验/预热等「必须立即看到最新代次」的路径——选错版本会拿陈旧代次去
+ * 构造/校验旧键，导致换代后仍服务旧配置。
+ * 这不是 302 点击热路径（均为后台 waitUntil / 管理端），无 F1 每击成本，因此不应像
+ * readLiveConfigVersion 那样加 `{ cacheTtl }`（KV 边缘命中会把失效窗口重新拉回边缘 TTL）。
+ * 若将来改造，须保持此「权威直读不缓存」不变量（见 readCampaignEpochAuthoritative）。
+ */
 async function readVersionForInvalidation(env: Env): Promise<string | null> {
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") return null;
