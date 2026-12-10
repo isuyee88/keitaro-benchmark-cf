@@ -15,9 +15,11 @@ export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as c
 export type LimitClicksWindow = (typeof LIMIT_CLICKS_WINDOWS)[number];
 export type FilterRelation = "AND" | "OR";
 export type FilterMode = "IS" | "IS_NOT";
-export type FilterMatch = "exact" | "contains" | "mask" | "gt" | "gte" | "lt" | "lte" | "neq";
+export type FilterMatch = "exact" | "contains" | "mask" | "regex" | "gt" | "gte" | "lt" | "lte" | "neq";
 export const NUMERIC_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "neq", "gt", "gte", "lt", "lte"]);
-export const TEXT_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "contains", "mask"]);
+export const TEXT_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "contains", "mask", "regex"]);
+export const FLOW_REGEX_MAX_PATTERN_LENGTH = 256;
+export const FLOW_REGEX_MAX_INPUT_LENGTH = 512;
 
 export interface FlowFilterDefinition {
   readonly type: string;
@@ -244,13 +246,120 @@ export function unsupportedFilterPattern(value: string): boolean {
   return /^@regexp\b/i.test(value) || /^\/.+\/[a-z]*$/is.test(value);
 }
 
+function readQuantifierEnd(pattern: string, start: number): number {
+  if (start >= pattern.length) return -1;
+  const ch = pattern[start];
+  if (ch === "*" || ch === "+" || ch === "?") {
+    return pattern[start + 1] === "?" ? start + 2 : start + 1;
+  }
+  if (ch === "{") {
+    const close = pattern.indexOf("}", start + 1);
+    if (close !== -1 && /^\{\d+(?:,\d*)?\}$/.test(pattern.slice(start, close + 1))) {
+      return pattern[close + 1] === "?" ? close + 2 : close + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Static ReDoS & safety validator for `match: "regex"`.
+ * Enforces pattern length <= 256, rejects nested quantifiers (e.g. `(a+)+`, `(.*)*`),
+ * backreferences (`\1`..`\9`, `\k<...>`), lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`),
+ * and invalid regex syntax.
+ */
+export function flowFilterRegexError(pattern: string): string | null {
+  if (!pattern) return "regex pattern must not be empty";
+  if (pattern.length > FLOW_REGEX_MAX_PATTERN_LENGTH) {
+    return `regex pattern exceeds ${FLOW_REGEX_MAX_PATTERN_LENGTH} characters`;
+  }
+  const groupStack: Array<{ hasQuantifierInside: boolean }> = [];
+  let inCharClass = false;
+  let lastAtomWasGroup = false;
+  let lastGroupHadQuantifier = false;
+
+  for (let i = 0; i < pattern.length;) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      if (i + 1 >= pattern.length) return "invalid regex pattern";
+      const next = pattern[i + 1];
+      if (!inCharClass && ((next >= "1" && next <= "9") || next === "k")) {
+        return "regex backreferences are not allowed";
+      }
+      lastAtomWasGroup = false;
+      lastGroupHadQuantifier = false;
+      i += 2;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      lastAtomWasGroup = false;
+      lastGroupHadQuantifier = false;
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      if (pattern[i + 1] === "?") {
+        const two = pattern.slice(i, i + 3);
+        const three = pattern.slice(i, i + 4);
+        if (two === "(?=" || two === "(?!" || three === "(?<=" || three === "(?<!") {
+          return "regex lookarounds are not allowed";
+        }
+      }
+      groupStack.push({ hasQuantifierInside: false });
+      lastAtomWasGroup = false;
+      lastGroupHadQuantifier = false;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      const popped = groupStack.pop();
+      if (!popped) return "invalid regex pattern";
+      lastAtomWasGroup = true;
+      lastGroupHadQuantifier = popped.hasQuantifierInside;
+      if (groupStack.length > 0 && popped.hasQuantifierInside) {
+        groupStack[groupStack.length - 1].hasQuantifierInside = true;
+      }
+      i++;
+      continue;
+    }
+    const qEnd = readQuantifierEnd(pattern, i);
+    if (qEnd !== -1) {
+      if (lastAtomWasGroup && lastGroupHadQuantifier) {
+        return "regex nested quantifiers are not allowed";
+      }
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].hasQuantifierInside = true;
+      }
+      lastAtomWasGroup = false;
+      lastGroupHadQuantifier = false;
+      i = qEnd;
+      continue;
+    }
+    lastAtomWasGroup = false;
+    lastGroupHadQuantifier = false;
+    i++;
+  }
+
+  try {
+    new RegExp(pattern, "i");
+  } catch {
+    return "invalid regex pattern";
+  }
+  return null;
+}
+
 const rowSchema = z
   .object({
     type: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
     values: z.array(z.string().max(2048)).max(50),
     mode: z.enum(["IS", "IS_NOT"]).default("IS"),
     valueMode: z.enum(["AND", "OR"]).default("OR"),
-    match: z.enum(["exact", "contains", "mask", "gt", "gte", "lt", "lte", "neq"]).optional(),
+    match: z.enum(["exact", "contains", "mask", "regex", "gt", "gte", "lt", "lte", "neq"]).optional(),
     parameter: z
       .string()
       .regex(/^[A-Za-z0-9_.~-]{1,64}$/)
@@ -277,6 +386,12 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
       return "numeric filter values must be finite numbers";
   } else if (definition.control === "text" || definition.control === "parameter") {
     if (!TEXT_FILTER_MATCHES.includes(row.match)) return "matching method is not supported by this filter";
+    if (row.match === "regex") {
+      for (const value of row.values) {
+        const regexError = flowFilterRegexError(value);
+        if (regexError) return regexError;
+      }
+    }
   } else if (row.match !== "exact") {
     return "matching method is not supported by this filter";
   }

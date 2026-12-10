@@ -65,6 +65,28 @@ export async function loadCampaignFlows(
   });
 }
 
+const FLOW_FILTER_UNAVAILABLE_WARN_WINDOW_MS = 60_000;
+const FLOW_FILTER_UNAVAILABLE_WARN_MAX_KEYS = 2_048;
+const flowFilterUnavailableWarnAt = new Map<string, number>();
+
+export function resetFlowFilterUnavailableWarnCacheForTest(): void {
+  flowFilterUnavailableWarnAt.clear();
+}
+
+function shouldEmitFlowFilterUnavailableWarn(campaignId: string | null | undefined, nowMs: number): boolean {
+  const key = campaignId || "__unknown__";
+  const last = flowFilterUnavailableWarnAt.get(key);
+  if (last !== undefined && nowMs - last < FLOW_FILTER_UNAVAILABLE_WARN_WINDOW_MS) {
+    return false;
+  }
+  if (flowFilterUnavailableWarnAt.size >= FLOW_FILTER_UNAVAILABLE_WARN_MAX_KEYS) {
+    const oldest = flowFilterUnavailableWarnAt.keys().next().value;
+    if (oldest !== undefined) flowFilterUnavailableWarnAt.delete(oldest);
+  }
+  flowFilterUnavailableWarnAt.set(key, nowMs);
+  return true;
+}
+
 /** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
 export function matchesNormalizedFlow(
   flow: FlowConfig,
@@ -73,9 +95,17 @@ export function matchesNormalizedFlow(
   counts: FlowClickCountMap | null,
   recentVisits?: FlowRecentVisits,
 ): boolean {
+  const nowMs = Number.isFinite(input.now) ? input.now : Date.now();
   const parsed = parseFlowFilters(flow.filters);
   if (!parsed.ok) {
-    console.warn({ event: "flow_filter_unavailable", flowId: flow.flowId, reason: "invalid_configuration" });
+    if (shouldEmitFlowFilterUnavailableWarn(flow.campaignId, nowMs)) {
+      console.warn({
+        event: "flow_filter_unavailable",
+        campaignId: flow.campaignId ?? null,
+        flowId: flow.flowId,
+        reason: "invalid_configuration",
+      });
+    }
     return false;
   }
   const result = evaluateFlowFilters(parsed.config, input, {
@@ -84,9 +114,10 @@ export function matchesNormalizedFlow(
     ...(recentVisits ? { recentVisits } : {}),
   });
   const unavailable = result.rows.filter((row) => row.state === "unavailable");
-  if (unavailable.length)
+  if (unavailable.length && shouldEmitFlowFilterUnavailableWarn(flow.campaignId, nowMs))
     console.warn({
       event: "flow_filter_unavailable",
+      campaignId: flow.campaignId ?? null,
       flowId: flow.flowId,
       reasons: unavailable.map((row) => ({ type: row.type, reason: row.reason })),
     });
