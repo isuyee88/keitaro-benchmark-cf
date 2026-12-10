@@ -1793,7 +1793,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             role="separator"
             tabIndex={0}
             aria-orientation="vertical"
-            aria-label={`调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`}
+            aria-label={i18n.t("ui.column.resizeWithWidth", {
+              label: L(column.label),
+              width: String(columnWidth(column.key)),
+              defaultValue: `调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`,
+            })}
             aria-valuenow={columnWidth(column.key)}
             aria-valuemin={60}
             aria-valuemax={600}
@@ -2360,7 +2364,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                               size="xs"
                               variant="subtle"
                               color="gray"
-                              aria-label={`调整列序 ${L(column.label)}`}
+                              aria-label={i18n.t("ui.column.reorder", {
+                                label: L(column.label),
+                                defaultValue: `调整列序 ${L(column.label)}`,
+                              })}
                               title="Drag to reorder; Alt+↑ / Alt+↓"
                               data-testid={`${name}-column-grip-${column.key}`}
                               {...pickerReorder.handleProps(column.key)}
