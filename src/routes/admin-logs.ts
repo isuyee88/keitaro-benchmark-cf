@@ -12,6 +12,8 @@ import type { Env } from "../types";
 import { executeSql, queryAll } from "../infra/db";
 import { parseLogFilters, readPostbackLogs } from "../lib/postback-log";
 import { parseLogSearch } from "../lib/log-search";
+import { retryPostbackOutboxItem } from "../lib/postback-outbox";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
 
 const escapeSqlLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
@@ -127,6 +129,49 @@ for (const [path, view] of [
     }
   });
 }
+
+// #1188 F10：S2S 终态失败人工重发入口（受 /api/admin/* 全局 requireAdmin 保护）。
+adminLogs.post("/s2s/:id/retry", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const rawId = c.req.param("id");
+  const id = Number(rawId);
+  if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(id)) {
+    return c.json({ ok: false, status: 400, error: "Invalid outbox id" }, 400);
+  }
+  try {
+    const result = await retryPostbackOutboxItem(c.env.DB, id);
+    if (!result.ok) {
+      if (result.code === "not_found") {
+        return c.json({ ok: false, status: 404, error: "Outbox task not found" }, 404);
+      }
+      return c.json(
+        {
+          ok: false,
+          status: 409,
+          error: `Outbox task in state '${result.currentState ?? "unknown"}' cannot be retried`,
+        },
+        409,
+      );
+    }
+    await batchInsertAdminLogs(c.env.DB, [
+      {
+        category: "s2s",
+        action: "manual_retry",
+        entityType: result.row.entityType ?? undefined,
+        entityId: result.row.entityId ?? undefined,
+        status: 200,
+        metadata: JSON.stringify({
+          outboxId: result.row.id,
+          conversionId: result.row.conversionId,
+          previousState: result.row.previousState,
+        }),
+      },
+    ]);
+    return c.json({ ok: true, id: result.row.id, state: result.row.state, attempts: result.row.attempts });
+  } catch {
+    return c.json({ ok: false, status: 502, error: "S2S retry failed" }, 502);
+  }
+});
 
 /** 此端点支持的清理范围；拒绝原因与各类历史的实际边界一致。 */
 const SCOPES = {

@@ -45,6 +45,70 @@ export interface DrainPostbackOutboxResult {
 }
 
 export const MAX_DRAIN_ITEMS = 25;
+
+export type RetryOutboxResult =
+  | {
+      ok: true;
+      row: {
+        id: number;
+        conversionId: string;
+        entityType: string | null;
+        entityId: string | null;
+        previousState: string;
+        state: "pending";
+        attempts: 0;
+      };
+    }
+  | { ok: false; code: "not_found" | "not_retryable"; currentState?: string };
+
+/** #1188 F10：人工重发单条终态失败（state IN ('failed', 'dead')）的 outbox 任务。
+ * 重置为 pending、attempts=0、清空 last_error 与租约，并设 available_at=now 以便下次 drain 立即领取。
+ * 对已成功（delivered/sent）或进行中/待投递的记录返回 not_retryable（路由映射 409）。 */
+export async function retryPostbackOutboxItem(db: D1Database, id: number, nowMs?: number): Promise<RetryOutboxResult> {
+  const existing = await queryOne<{
+    id: number;
+    conversion_id: string;
+    entity_type: string | null;
+    entity_id: string | null;
+    state: string;
+  }>(db, "SELECT id, conversion_id, entity_type, entity_id, state FROM postback_outbox WHERE id = ?", [id]);
+  if (!existing) return { ok: false, code: "not_found" };
+  if (existing.state !== "failed" && existing.state !== "dead") {
+    return { ok: false, code: "not_retryable", currentState: existing.state };
+  }
+  const nowIso = nowMs !== undefined ? new Date(nowMs).toISOString() : null;
+  const update = await executeSql(
+    db,
+    `UPDATE postback_outbox
+       SET state = 'pending',
+           attempts = 0,
+           last_error = NULL,
+           last_status = NULL,
+           lease_token = NULL,
+           lease_expires_at = NULL,
+           available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+           updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+     WHERE id = ? AND state IN ('failed', 'dead')`,
+    [nowIso, nowIso, id],
+  );
+  if (update.changes !== 1) {
+    const latest = await queryOne<{ state: string }>(db, "SELECT state FROM postback_outbox WHERE id = ?", [id]);
+    if (!latest) return { ok: false, code: "not_found" };
+    return { ok: false, code: "not_retryable", currentState: latest.state };
+  }
+  return {
+    ok: true,
+    row: {
+      id: existing.id,
+      conversionId: existing.conversion_id,
+      entityType: existing.entity_type,
+      entityId: existing.entity_id,
+      previousState: existing.state,
+      state: "pending",
+      attempts: 0,
+    },
+  };
+}
 /** 批量受限范围的上限 = 导入片 size（服务端硬限 200 行）。 */
 export const MAX_SCOPE_IDS = 200;
 const MAX_ATTEMPTS = 8;

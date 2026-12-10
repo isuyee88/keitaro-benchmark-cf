@@ -320,3 +320,95 @@ describe("S2S read APIs (#272)", () => {
     expect(countGroupBy()).toBe(2); // 无游标刷新重新计算准确总数
   });
 });
+
+describe("POST /api/admin/logs/s2s/:id/retry (#1188 F10)", () => {
+  const postRetry = (id: string | number, headers = auth) =>
+    app.request(`/api/admin/logs/s2s/${id}/retry`, { method: "POST", headers }, {
+      DB: db,
+      ADMIN_JWT_SECRET: SECRET,
+    } as never);
+
+  it("requires admin authentication and validates id", async () => {
+    expect((await postRetry(1, {} as never)).status).toBe(401);
+    expect((await postRetry(1, { authorization: "Bearer invalid" })).status).toBe(401);
+    expect((await postRetry("0")).status).toBe(400);
+    expect((await postRetry("abc")).status).toBe(400);
+  });
+
+  it("returns 404 when outbox record does not exist", async () => {
+    const res = await postRetry(99999);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("resets terminal failed outbox item to pending (attempts=0, clears last_error) and writes admin_logs", async () => {
+    await db
+      .prepare(
+        `INSERT INTO postback_outbox
+           (conversion_id, target_index, method, url, entity_type, entity_id, state, attempts, last_status, last_error, available_at)
+         VALUES ('conv-fail-1', 0, 'POST', 'https://partner.example/cb', 'campaign_id', '7', 'failed', 8, 503, 'HTTP 503', '2099-01-01T00:00:00.000Z')`,
+      )
+      .run();
+
+    const res = await postRetry(1);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ ok: true, id: 1, state: "pending", attempts: 0 });
+
+    const row = (await db
+      .prepare("SELECT state, attempts, last_error, last_status, available_at FROM postback_outbox WHERE id = 1")
+      .first()) as any;
+    expect(row).toMatchObject({
+      state: "pending",
+      attempts: 0,
+      last_error: null,
+      last_status: null,
+    });
+    expect(Date.parse(row.available_at)).toBeLessThanOrEqual(Date.now() + 5000);
+
+    const audit = (await db
+      .prepare(
+        "SELECT category, action, entity_type, entity_id, metadata FROM admin_logs WHERE category = 's2s' AND action = 'manual_retry'",
+      )
+      .first()) as any;
+    expect(audit).toBeTruthy();
+    expect(audit.entity_type).toBe("campaign_id");
+    expect(audit.entity_id).toBe("7");
+    expect(JSON.parse(audit.metadata)).toMatchObject({
+      outboxId: 1,
+      conversionId: "conv-fail-1",
+      previousState: "failed",
+    });
+  });
+
+  it("returns 409 for delivered/pending/in_flight outbox records and does not mutate or write audit log", async () => {
+    for (const [idx, state] of ["delivered", "pending", "in_flight"].entries()) {
+      await db
+        .prepare(
+          `INSERT INTO postback_outbox (conversion_id, target_index, method, url, state, attempts, last_error)
+           VALUES (?, 0, 'GET', 'https://partner.example/cb', ?, ?, ?)`,
+        )
+        .bind(`conv-${state}`, state, idx + 1, state === "delivered" ? null : "err")
+        .run();
+    }
+
+    for (const [id, state] of [
+      [1, "delivered"],
+      [2, "pending"],
+      [3, "in_flight"],
+    ] as const) {
+      const res = await postRetry(id);
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as any;
+      expect(body.ok).toBe(false);
+      expect(body.status).toBe(409);
+      const row = (await db.prepare("SELECT state FROM postback_outbox WHERE id = ?").bind(id).first()) as any;
+      expect(row.state).toBe(state);
+    }
+
+    const auditCount = (await db
+      .prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category = 's2s' AND action = 'manual_retry'")
+      .first()) as any;
+    expect(auditCount.n).toBe(0);
+  });
+});
