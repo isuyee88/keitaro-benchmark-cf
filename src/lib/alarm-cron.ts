@@ -13,12 +13,15 @@ export interface AlarmRuntime {
   readCooldown(ruleId: string): Promise<number>;
   /** 记录该规则本次触发时刻（ms）。 */
   saveCooldown(ruleId: string, firedAtMs: number): Promise<void>;
-  /** 推送一张飞书卡片（由 buildFeishuAlarmCard 生成；仅在有告警时调用）。 */
-  send(card: NonNullable<ReturnType<typeof buildFeishuAlarmCard>>): Promise<void>;
+  /** 推送一张飞书卡片（由 buildFeishuAlarmCard 生成；仅在有告警时调用）。返回是否投递成功。 */
+  send(card: NonNullable<ReturnType<typeof buildFeishuAlarmCard>>): Promise<boolean>;
+  /** 投递失败时记录告警投递失败日志（可选）。 */
+  onDeliveryFailed?(fires: AlarmFire[], nowMs: number): Promise<void>;
 }
 
 /**
- * 执行一轮告警评估：对每条规则加载指标 → 评估（含冷却）→ 命中则记录冷却 → 汇总一条飞书卡片并发送。
+ * 执行一轮告警评估：对每条规则加载指标 → 评估（含冷却）→ 汇总一条飞书卡片并发送。
+ * 只有投递成功（或非 webhook 通道/无需推送）才写入 cooldown；投递失败时不写 cooldown 并调用 onDeliveryFailed。
  * 返回命中的告警列表（便于调用方记日志）。任何单条失败不阻断其它规则。
  */
 export async function runAlarmEvaluation(runtime: AlarmRuntime, nowMs = Date.now()): Promise<AlarmFire[]> {
@@ -30,15 +33,35 @@ export async function runAlarmEvaluation(runtime: AlarmRuntime, nowMs = Date.now
       const view = await runtime.loadMetrics(rule);
       if (view == null) continue;
       const hit = evaluateAlarmRule(rule, view, { lastFiredAt }, nowMs);
-      if (hit) {
-        fired.push(hit);
-        await runtime.saveCooldown(rule.id, nowMs);
-      }
+      if (hit) fired.push(hit);
     } catch {
       /* 单条评估/取数失败不阻断其它规则 */
     }
   }
   const card = buildFeishuAlarmCard(fired, nowMs);
-  if (card) await runtime.send(card);
+  if (card) {
+    let delivered: boolean;
+    try {
+      delivered = await runtime.send(card);
+    } catch {
+      delivered = false;
+    }
+    if (delivered) {
+      for (const hit of fired) {
+        try {
+          await runtime.saveCooldown(hit.ruleId, nowMs);
+        } catch {
+          /* 冷却写入失败不阻断 */
+        }
+      }
+    } else {
+      try {
+        await runtime.onDeliveryFailed?.(fired, nowMs);
+      } catch {
+        /* 失败日志落痕出错不阻断 */
+      }
+      return [];
+    }
+  }
   return fired;
 }

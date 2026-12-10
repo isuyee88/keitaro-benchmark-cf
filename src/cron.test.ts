@@ -361,6 +361,50 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(mocks.runIpDbUpdatesDue).toHaveBeenCalledOnce();
   });
 
+  it("每 5 分钟槽（如 UTC 00:10）评估启用告警规则而不受分钟 5/7 小时门控阻塞 (#1196 P1-y)", async () => {
+    const preparedSqls: string[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        preparedSqls.push(sql);
+        return {
+          bind: () => ({
+            first: async () => null,
+          }),
+        };
+      },
+    };
+    const env = { DB: db, ENVIRONMENT: "test" } as unknown as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:10:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(preparedSqls.some((s) => s.includes("alarm_rules"))).toBe(true);
+    expect(mocks.runRollup).not.toHaveBeenCalled();
+  });
+
+  it("非 5 分钟槽（如 UTC 00:07）不触发告警评估，仅保留小时级 rollup/domain-check", async () => {
+    const preparedSqls: string[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        preparedSqls.push(sql);
+        return {
+          bind: () => ({
+            first: async () => null,
+          }),
+        };
+      },
+    };
+    const env = { DB: db, ENVIRONMENT: "test" } as unknown as Env;
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(preparedSqls.some((s) => s.includes("alarm_rules"))).toBe(false);
+    expect(mocks.runRollup).toHaveBeenCalledOnce();
+  });
+
   it("队列有活时仍执行 drain", async () => {
     const db = {
       prepare: (sql: string) => ({

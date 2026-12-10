@@ -311,52 +311,56 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // #975 兼容 */5 Cron（UTC 05 分触发）与旧测试夹具（UTC 07 分触发）。
+  // #1196 P1-y：每 5 分钟（utcMin % 5 === 0）评估指标告警，依赖 cooldown KV 防重复通知。
   const utcMin = new Date(nowMs).getUTCMinutes();
-  if (utcMin !== 5 && utcMin !== 7) return;
-  // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
   // #953/#954 指标告警：读启用规则 + 指标 → 评估（含冷却）。有启用规则即评估并落 admin_logs（#929 scope-2，
   // 通知中心可读）；FEISHU_WEBHOOK_URL 配置后才外发飞书卡片；未配置或无启用规则不做事。
-  try {
-    if (await queueHasLiveWork(env.DB, "SELECT 1 FROM alarm_rules WHERE enabled = 1 LIMIT 1")) {
-      const runtime = createAlarmRuntime({
-        db: env.DB,
-        kv: env.DOMAIN_CONFIG_CACHE,
-        listRules: () => listEnabledAlarmRules(env.DB),
-        feishuWebhook: env.FEISHU_WEBHOOK_URL ?? null,
-        cost: () =>
-          loadClickCost(
-            env.ANALYTICS_SQL,
-            clickAeDataset(env.ENVIRONMENT),
-            new Date(nowMs - 86_400_000).toISOString(),
-            new Date(nowMs).toISOString(),
-          ),
-      });
-      const fired = await runAlarmEvaluation(runtime, nowMs);
-      if (fired.length) {
-        // 评估结果落 admin_logs（软指标；失败不阻断）。
-        await batchInsertAdminLogs(
-          env.DB,
-          fired.map((f) => ({
-            category: "alarm",
-            entityType: "alarm_rule",
-            entityId: f.ruleId,
-            action: "rule_fired",
-            metadata: JSON.stringify({ metric: f.metric, message: f.message }),
-          })),
-        );
-        console.log(JSON.stringify({ event: "alarm", cron: controller.cron, fired: fired.map((f) => f.ruleId) }));
+  if (utcMin % 5 === 0) {
+    try {
+      if (await queueHasLiveWork(env.DB, "SELECT 1 FROM alarm_rules WHERE enabled = 1 LIMIT 1")) {
+        const runtime = createAlarmRuntime({
+          db: env.DB,
+          kv: env.DOMAIN_CONFIG_CACHE,
+          listRules: () => listEnabledAlarmRules(env.DB),
+          feishuWebhook: env.FEISHU_WEBHOOK_URL ?? null,
+          cost: () =>
+            loadClickCost(
+              env.ANALYTICS_SQL,
+              clickAeDataset(env.ENVIRONMENT),
+              new Date(nowMs - 86_400_000).toISOString(),
+              new Date(nowMs).toISOString(),
+            ),
+        });
+        const fired = await runAlarmEvaluation(runtime, nowMs);
+        if (fired.length) {
+          // 评估结果落 admin_logs（软指标；失败不阻断）。
+          await batchInsertAdminLogs(
+            env.DB,
+            fired.map((f) => ({
+              category: "alarm",
+              entityType: "alarm_rule",
+              entityId: f.ruleId,
+              action: "rule_fired",
+              metadata: JSON.stringify({ metric: f.metric, message: f.message }),
+            })),
+          );
+          console.log(JSON.stringify({ event: "alarm", cron: controller.cron, fired: fired.map((f) => f.ruleId) }));
+        }
       }
+    } catch (e) {
+      console.log(
+        JSON.stringify({
+          event: "alarm",
+          cron: controller.cron,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
     }
-  } catch (e) {
-    console.log(
-      JSON.stringify({
-        event: "alarm",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
   }
+
+  // #975 兼容 */5 Cron（UTC 05 分触发）与旧测试夹具（UTC 07 分触发）。
+  if (utcMin !== 5 && utcMin !== 7) return;
+  // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
   try {
     const ledger = await runWithTimeout(
       runFlowClickLedger(env, { nowMs }),

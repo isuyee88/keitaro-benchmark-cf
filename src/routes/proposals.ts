@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { adminClaimsOf } from "../lib/auth";
 import {
+  executeApprovedProposal,
   generateOptimizationProposals,
   listProposals,
   reviewProposal,
@@ -17,6 +18,10 @@ import { BUILTIN_SYNC_JOBS, listSyncJobs, upsertSyncJob } from "../lib/sync-jobs
 import { readZoneOptimizerInputs } from "../lib/zone-conv-rollup";
 import { buildFeishuProposalCard } from "../lib/feishu-proposal";
 import { sendFeishuAlarmCard } from "../lib/feishu-alarm";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
+import { syncCampaignFlows } from "../lib/flow-config";
+import { syncCampaignConfig } from "../lib/campaign-config";
+import { queryOne } from "../infra/db";
 
 const evaluateSchema = z.object({
   rows: z
@@ -75,9 +80,122 @@ proposals.post("/:id/review", async (c) => {
     return c.json({ ok: false, status: 400, error: "decision must be approved or rejected" }, 400);
   }
   const reviewer = adminClaimsOf(c)?.sub ?? "admin";
-  const updated = await reviewProposal(c.env.DB, c.req.param("id"), body.decision, reviewer);
+  const id = c.req.param("id");
+  const updated = await reviewProposal(c.env.DB, id, body.decision, reviewer);
   if (!updated) return c.json({ ok: false, status: 404, error: "pending proposal not found" }, 404);
-  return c.json({ ok: true, id: c.req.param("id"), decision: body.decision, reviewedBy: reviewer });
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "optimizer",
+      entityType: "optimization_proposal",
+      entityId: id,
+      action: `proposal_${body.decision}`,
+      metadata: JSON.stringify({ decision: body.decision, reviewedBy: reviewer }),
+    },
+  ]);
+  return c.json({ ok: true, id, decision: body.decision, reviewedBy: reviewer });
+});
+
+const APPLY_ERROR_STATUS: Record<string, 404 | 409 | 422> = {
+  not_found: 404,
+  target_not_found: 404,
+  invalid_state: 409,
+  unsupported_action: 422,
+};
+
+async function refreshProposalTargetCache(
+  env: Env,
+  proposal: StoredProposal,
+  defer?: (task: Promise<unknown>) => void,
+): Promise<void> {
+  const run = async () => {
+    if ((proposal.targetType === "zone" || proposal.targetType === "campaign") && env.DOMAIN_CONFIG_CACHE) {
+      await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, proposal.campaignId, env).catch(() => {});
+      const campRow = await queryOne<Record<string, unknown>>(
+        env.DB,
+        "SELECT * FROM campaigns WHERE id = ? AND archived_at IS NULL",
+        [proposal.campaignId],
+      ).catch(() => null);
+      if (campRow) await syncCampaignConfig(env.DOMAIN_CONFIG_CACHE, campRow).catch(() => {});
+    } else if (proposal.targetType === "flow") {
+      await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, proposal.campaignId, env).catch(() => {});
+    }
+  };
+  if (defer) {
+    defer(run());
+    return;
+  }
+  await run();
+}
+
+async function logRejectedProposalApply(
+  db: Env["DB"],
+  id: string,
+  executor: string,
+  result: Awaited<ReturnType<typeof executeApprovedProposal>>,
+  status: number,
+): Promise<void> {
+  const prop = result.proposal;
+  await batchInsertAdminLogs(db, [
+    {
+      category: "optimizer",
+      entityType: "optimization_proposal",
+      entityId: id,
+      action: "proposal_apply_rejected",
+      status,
+      error: result.code,
+      metadata: JSON.stringify({
+        executor,
+        proposalStatus: prop?.status ?? null,
+        targetType: prop?.targetType ?? null,
+        proposalAction: prop?.action ?? null,
+      }),
+    },
+  ]);
+}
+
+proposals.post("/:id/apply", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = c.req.param("id");
+  const executor = adminClaimsOf(c)?.sub ?? "admin";
+  const result = await executeApprovedProposal(c.env.DB, id, executor);
+  if (!result.ok) {
+    const status = APPLY_ERROR_STATUS[result.code] ?? 400;
+    await logRejectedProposalApply(c.env.DB, id, executor, result, status);
+    return c.json({ ok: false, status, error: result.code, currentStatus: result.proposal?.status }, status);
+  }
+
+  // 同步失效/发布受影响的 Campaign 缓存快照（失败不阻断已落库的 executed 状态，由后续发布/缓存兜底）。
+  const p = result.proposal!;
+  await refreshProposalTargetCache(c.env, p);
+
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "optimizer",
+      entityType: "optimization_proposal",
+      entityId: id,
+      action: "proposal_executed",
+      status: 200,
+      metadata: JSON.stringify({
+        campaignId: p.campaignId,
+        targetType: p.targetType,
+        targetId: p.targetId,
+        proposalAction: p.action,
+        executedBy: executor,
+        before: result.before,
+        after: result.after,
+      }),
+    },
+  ]);
+
+  return c.json({
+    ok: true,
+    id,
+    status: "executed",
+    executedBy: executor,
+    proposal: p,
+    before: result.before,
+    after: result.after,
+  });
 });
 
 proposals.post("/evaluate-zones", async (c) => {

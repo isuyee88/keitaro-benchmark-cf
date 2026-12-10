@@ -9,7 +9,7 @@
  *   2) 亏损止损：spend >= minSpendForRoiCheck 且 roi <= minRoiStopLoss（默认 -40%）；
  *   3) 扩量（scale_up）：conversions >= minConversionsForScale 且 roi >= minRoiScaleUp（默认 +30%）。
  */
-import { executeSql, queryAll, type DbLike } from "../infra/db";
+import { executeSql, queryAll, queryOne, type DbLike } from "../infra/db";
 
 export interface OptimizerInputRow {
   campaignId: string;
@@ -190,4 +190,174 @@ export async function reviewProposal(
     [decision, reviewer, id],
   );
   return res.changes > 0;
+}
+
+export async function getProposalById(db: DbLike, id: string): Promise<StoredProposal | null> {
+  const r = await queryOne<Record<string, unknown>>(
+    db,
+    `SELECT id, campaign_id, target_type, target_id, action, reason, metrics_json, status, reviewed_by, reviewed_at, created_at
+       FROM optimization_proposals WHERE id = ?`,
+    [id],
+  );
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    campaignId: String(r.campaign_id),
+    targetType: r.target_type as StoredProposal["targetType"],
+    targetId: String(r.target_id),
+    action: r.action as StoredProposal["action"],
+    reason: String(r.reason),
+    metrics: JSON.parse(String(r.metrics_json ?? "{}")) as StoredProposal["metrics"],
+    status: r.status as StoredProposal["status"],
+    reviewedBy: r.reviewed_by == null ? null : String(r.reviewed_by),
+    reviewedAt: r.reviewed_at == null ? null : String(r.reviewed_at),
+    createdAt: String(r.created_at),
+  };
+}
+
+export interface ExecuteProposalResult {
+  ok: boolean;
+  code: "executed" | "not_found" | "invalid_state" | "unsupported_action" | "target_not_found";
+  proposal?: StoredProposal;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+}
+
+type TargetApplyOutcome =
+  | { ok: true; before: Record<string, unknown>; after: Record<string, unknown> }
+  | { ok: false; code: "target_not_found" | "unsupported_action" };
+
+function parseBlacklistRules(raw: string | null): Array<{ type: string; value: string }> {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(String(raw));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function applyZoneBlacklist(db: DbLike, proposal: StoredProposal): Promise<TargetApplyOutcome> {
+  const campaign = await queryOne<{ id: number; blacklist: string | null }>(
+    db,
+    "SELECT id, blacklist FROM campaigns WHERE id = ? AND archived_at IS NULL",
+    [proposal.campaignId],
+  );
+  if (!campaign) return { ok: false, code: "target_not_found" };
+  const existing = parseBlacklistRules(campaign.blacklist);
+  const already = existing.some((r) => r.type === "sub_id_1" && r.value === proposal.targetId);
+  const next = already ? existing : [...existing, { type: "sub_id_1", value: proposal.targetId }];
+  if (!already) {
+    await executeSql(
+      db,
+      `UPDATE campaigns SET blacklist = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`,
+      [JSON.stringify(next), proposal.campaignId],
+    );
+  }
+  return {
+    ok: true,
+    before: { blacklistCount: existing.length },
+    after: { blacklistCount: next.length, added: !already, rule: { type: "sub_id_1", value: proposal.targetId } },
+  };
+}
+
+async function applyFlowPause(db: DbLike, proposal: StoredProposal): Promise<TargetApplyOutcome> {
+  const flow = await queryOne<{ id: number; state: string }>(
+    db,
+    "SELECT id, state FROM flows WHERE id = ? AND archived_at IS NULL",
+    [proposal.targetId],
+  );
+  if (!flow) return { ok: false, code: "target_not_found" };
+  await executeSql(
+    db,
+    `UPDATE flows SET state = 'inactive', runtime_revision = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`,
+    [crypto.randomUUID(), proposal.targetId],
+  );
+  return { ok: true, before: { state: flow.state }, after: { state: "inactive" } };
+}
+
+async function applyOfferPause(db: DbLike, proposal: StoredProposal): Promise<TargetApplyOutcome> {
+  const offer = await queryOne<{ id: number; status: string }>(
+    db,
+    "SELECT id, status FROM offers WHERE id = ? AND archived_at IS NULL",
+    [proposal.targetId],
+  );
+  if (!offer) return { ok: false, code: "target_not_found" };
+  await executeSql(
+    db,
+    `UPDATE offers SET status = 'paused', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`,
+    [proposal.targetId],
+  );
+  return { ok: true, before: { status: offer.status }, after: { status: "paused" } };
+}
+
+async function applyCampaignPause(db: DbLike, proposal: StoredProposal): Promise<TargetApplyOutcome> {
+  const campaign = await queryOne<{ id: number; state: string }>(
+    db,
+    "SELECT id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
+    [proposal.targetId],
+  );
+  if (!campaign) return { ok: false, code: "target_not_found" };
+  await executeSql(
+    db,
+    `UPDATE campaigns SET state = 'paused', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL`,
+    [proposal.targetId],
+  );
+  return { ok: true, before: { state: campaign.state }, after: { state: "paused" } };
+}
+
+const TARGET_ACTION_HANDLERS: Record<string, (db: DbLike, proposal: StoredProposal) => Promise<TargetApplyOutcome>> = {
+  "zone:blacklist": applyZoneBlacklist,
+  "flow:pause": applyFlowPause,
+  "offer:pause": applyOfferPause,
+  "campaign:pause": applyCampaignPause,
+};
+
+/**
+ * #1190 P1-m：执行已审批（status='approved'）的优化提案：
+ * - 安全校验：仅允许 `approved` 状态的提案执行（CAS `WHERE id = ? AND status = 'approved'`），防止重复/未审批执行；
+ * - 执行动作：
+ *   - `zone` + `blacklist` → 将 `sub_id_1`（zone）追加到所属 Campaign 的 `blacklist`（去重）；
+ *   - `flow` + `pause` → 将 Flow 状态置为 `inactive`（并更新 `campaign_flows` 覆盖）；
+ *   - `offer` + `pause` → 将 Offer 状态置为 `paused`；
+ *   - `campaign` + `pause` → 将 Campaign 状态置为 `paused`；
+ *   - 其它如 `scale_up` / `lower_bid` 属于人工媒体侧动作，不支持自动写库，安全拒绝（不误改状态）。
+ * - 状态流转：仅在写库成功后原子 CAS 将提案推进为 `executed`。
+ */
+export async function executeApprovedProposal(
+  db: DbLike,
+  id: string,
+  executor: string,
+): Promise<ExecuteProposalResult> {
+  const proposal = await getProposalById(db, id);
+  if (!proposal) return { ok: false, code: "not_found" };
+  if (proposal.status !== "approved") {
+    return { ok: false, code: "invalid_state", proposal };
+  }
+
+  const handler = TARGET_ACTION_HANDLERS[`${proposal.targetType}:${proposal.action}`];
+  if (!handler) return { ok: false, code: "unsupported_action", proposal };
+
+  const outcome = await handler(db, proposal);
+  if (!outcome.ok) return { ok: false, code: outcome.code, proposal };
+
+  const cas = await executeSql(
+    db,
+    `UPDATE optimization_proposals
+        SET status = 'executed',
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id = ? AND status = 'approved'`,
+    [id],
+  );
+  if (cas.changes === 0) {
+    return { ok: false, code: "invalid_state", proposal };
+  }
+  const updated = await getProposalById(db, id);
+  return {
+    ok: true,
+    code: "executed",
+    proposal: updated ?? { ...proposal, status: "executed" },
+    before: outcome.before,
+    after: { ...outcome.after, executedBy: executor },
+  };
 }

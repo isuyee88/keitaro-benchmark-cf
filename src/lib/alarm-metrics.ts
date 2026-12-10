@@ -14,6 +14,11 @@ export interface RoiMetric {
   roi: number | null;
 }
 
+export interface CapHitMetric {
+  capUsed: number;
+  capLimit: number;
+}
+
 const WINDOW_MS = 24 * 3_600_000;
 
 async function countConversions(db: DbLike, fromMs: number, toMs: number): Promise<number> {
@@ -78,4 +83,28 @@ export async function loadClickCost(
   if (!rows.length) return null;
   const cost = Number(rows[0]?.cost ?? 0);
   return Number.isFinite(cost) ? cost : null;
+}
+
+/**
+ * 加载「Offer 日容量」指标：O(1) 读取 `offer_capacity_counters.day_used` 与 `offers.daily_cap`
+ * （取已开启日 cap 的 Offer 中使用率 `day_used / daily_cap` 最高者）。无数据时安全返回 null。
+ */
+export async function loadCapHitMetric(db: DbLike): Promise<CapHitMetric | null> {
+  const row = await queryOne<{ day_used: number | null; daily_cap: number | null }>(
+    db,
+    `SELECT COALESCE(c.day_used, 0) AS day_used, o.daily_cap AS daily_cap
+       FROM offers o
+       LEFT JOIN offer_capacity_counters c ON c.offer_id = CAST(o.id AS TEXT)
+      WHERE o.archived_at IS NULL
+        AND o.conversion_cap_enabled = 1
+        AND o.daily_cap IS NOT NULL
+        AND o.daily_cap > 0
+      ORDER BY (CAST(COALESCE(c.day_used, 0) AS REAL) / o.daily_cap) DESC
+      LIMIT 1`,
+  );
+  if (!row || row.daily_cap == null || row.daily_cap <= 0) return null;
+  const capUsed = Number(row.day_used ?? 0);
+  const capLimit = Number(row.daily_cap);
+  if (!Number.isFinite(capUsed) || !Number.isFinite(capLimit) || capLimit <= 0) return null;
+  return { capUsed, capLimit };
 }
