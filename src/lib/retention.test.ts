@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { app } from "../app";
+import { signJwt } from "./jwt";
 import { auditRetentionDryRun, DEFAULT_RETENTION_DAYS } from "./retention";
 import { createTestD1 } from "./testing/sqlite-d1";
 
@@ -62,5 +64,35 @@ describe("#663 C3 retention dry-run audit", () => {
       { table: "conversion_status_history", expiredCount: 1 },
       { table: "click_stats_hourly", expiredCount: 1 },
     ]);
+  });
+
+  it("exposes GET /api/admin/maintenance/retention as read-only dryRun audit", async () => {
+    const secret = "retention-route-test-secret-0123456";
+    const token = (await signJwt("admin", secret, Date.now(), { role: "administrator" })).token;
+    const oldTs = new Date(Date.now() - (DEFAULT_RETENTION_DAYS.admin_logs + 10) * 86_400_000).toISOString();
+    await db
+      .prepare("INSERT INTO admin_logs (category, action, created_at) VALUES ('postback', 'deliver', ?)")
+      .bind(oldTs)
+      .run();
+
+    const res = await app.request(
+      "/api/admin/maintenance/retention",
+      { headers: { authorization: `Bearer ${token}` } },
+      { DB: db, ADMIN_JWT_SECRET: secret } as never,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as {
+      ok: boolean;
+      dryRun: boolean;
+      totalExpired: number;
+      tables: Array<{ table: string; expiredCount: number }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.dryRun).toBe(true);
+    expect(body.totalExpired).toBe(1);
+    expect(body.tables.find((t) => t.table === "admin_logs")?.expiredCount).toBe(1);
+    // 零删除：原行仍在
+    expect(((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs").first()) as { n: number }).n).toBe(1);
   });
 });

@@ -222,8 +222,12 @@ export function effectiveArchiveRetentionDays(raw: string | undefined): number |
   }
 }
 
+export const IP_MODES = ["full", "truncate", "hash", "none"] as const;
+export type IpMode = (typeof IP_MODES)[number];
+
 export const privacySettingsSchema = z.object({
   allowCollectingData: bool.default(true),
+  ipMode: z.enum(IP_MODES).default("full"),
 });
 
 export const postbackAliasesSchema = z.object({
