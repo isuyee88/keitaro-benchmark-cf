@@ -19,7 +19,8 @@
 // - 命中解析失败 → 删除该条目并回源。
 //
 // 热路径约束（配额）：
-// - 读顺序：isolate memo(≤2s) → Cache API → KV（仅 miss）→ D1。版本号独立 memo(≥5s)；
+// - 读顺序：isolate memo（内容键已含 version/epoch → 长 TTL=CLICK_CONFIG_CACHE_TTL；选择器 memo ≤5s）
+//   → Cache API → KV（仅 miss）→ D1。版本号独立 memo(≥5s)；
 //   #630 另读 Campaign 失效代次（memo ≤30s，与 KV cacheTtl 最小 30s 对齐）并并入三级键。
 // - 任何 KV/Cache 写都在点击响应路径上 fire-and-forget（不 await；内部 try/catch），绝无新增 KV 键
 //   （#630 的失效代次键只在管理保存路径写，不在点击路径写）。
@@ -130,7 +131,7 @@ const epochMemo = new Map<string, { token: string | null; at: number }>();
 /** 单 isolate 的 Landing HTML memo：键含 version(+epoch)（编辑或版本变更即换键失效），TTL 用 env。 */
 const landingMemo = new Map<string, { savedAt: number; value: LandingHtmlValue }>();
 
-/** 单 isolate 的 Landing / Offer 代次 memo（一致性守卫，≤2s 刷新）。 */
+/** 单 isolate 的 Landing / Offer 代次 memo（一致性守卫，按 configSelectorMemoMs 刷新，默认 5s）。 */
 const landingEpochMemo = new Map<string, { token: string | null; at: number }>();
 const offerEpochMemo = new Map<string, { token: string | null; at: number }>();
 
