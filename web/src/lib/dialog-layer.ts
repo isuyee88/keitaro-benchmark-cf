@@ -1,14 +1,36 @@
 import { createContext, useContext, useLayoutEffect, useRef, type RefObject } from "react";
 
 export const DialogDepth = createContext(0);
-type Layer = { depth: number; element: RefObject<HTMLElement | null> };
+/**
+ * 一个栈条目。两类消费者共用同一个「弹层栈」：
+ * - dialog：有自身容器，独占 Escape 与焦点（Tab 循环、焦点回收）；
+ * - popup：浮动面板（Combobox 下拉、日期面板等），只截获 Escape，不做焦点管理。
+ * 共用同一栈的原因：Escape 必须由**最上层**可交互层消费（WAI-ARIA / 嵌套弹层惯例），
+ * 否则下层（例如整页编辑器）的 window capture 监听会抢走上层下拉的 Escape 并直接关闭编辑器。
+ */
+type Layer = { depth: number; element: RefObject<HTMLElement | null> | null };
 let layers: Layer[] = [];
 const layerListeners = new Set<() => void>();
 const notifyLayerListeners = () => {
   for (const listener of layerListeners) listener();
 };
+
+/**
+ * 栈规则（纯函数，单测覆盖）：注册即压栈；depth 越大越靠上；同 depth 时稳定排序保留注册顺序，
+ * 即「后打开的浮层在上」——同层内不需要调用方自报优先级。
+ */
+export function pushLayer<T extends { depth: number }>(stack: readonly T[], layer: T): T[] {
+  return [...stack, layer].sort((a, b) => a.depth - b.depth);
+}
+
+/** 最上层：唯一有权消费 Escape 的层。 */
+export function topLayer<T>(stack: readonly T[]): T | undefined {
+  return stack.at(-1);
+}
+
+/** 是否存在打开的 dialog 层（popup 层不算：它没有需要回收焦点的容器）。 */
 export function hasActiveDialogLayer(): boolean {
-  return layers.length > 0;
+  return layers.some((layer) => layer.element !== null);
 }
 export function subscribeDialogLayers(listener: () => void): () => void {
   layerListeners.add(listener);
@@ -41,10 +63,10 @@ export function useDialogLayer(
   useLayoutEffect(() => {
     if (!active) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const layer = { depth, element };
-    layers = [...layers, layer].sort((a, b) => a.depth - b.depth);
+    const layer: Layer = { depth, element };
+    layers = pushLayer(layers, layer);
     notifyLayerListeners();
-    const isTop = () => layers.at(-1) === layer;
+    const isTop = () => topLayer(layers) === layer;
     const focusFirst = () => {
       const dialog = element.current;
       if (dialog) (initialFocus?.current ?? focusable(dialog)[0] ?? dialog).focus();
@@ -81,9 +103,42 @@ export function useDialogLayer(
       notifyLayerListeners();
       window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("focusin", onFocus);
-      const parent = layers.at(-1)?.element.current;
+      // 栈顶可能还压着 popup 层（element === null）：焦点回收应回到最近的 dialog 容器。
+      const parent = [...layers].reverse().find((candidate) => candidate.element !== null)?.element?.current;
       if (wasTop && trigger?.isConnected && (!parent || parent.contains(trigger))) trigger.focus();
     };
   }, [depth, element, initialFocus, active]);
   return { depth, zIndex: 300 + depth * 10 };
+}
+
+/**
+ * 把打开中的浮动面板（如 Combobox 下拉）注册为 dialog 栈里的更高层：只要它是最上层，Escape 就由它消费
+ * （收起下拉并还原选中值），下面的 dialog 层不得再抢（#1148：整页编辑器的 capture 级 Escape 会把用户直接带离页面）。
+ * 与 useDialogLayer 的区别：不做焦点陷阱 / 焦点回收 / z-index，输入框焦点与下拉定位仍归调用方。
+ */
+export function useEscapeLayer(onEscape: () => void, active = true) {
+  const depth = useContext(DialogDepth) + 1;
+  const close = useRef(onEscape);
+  useLayoutEffect(() => {
+    close.current = onEscape;
+  }, [onEscape]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const layer: Layer = { depth, element: null };
+    layers = pushLayer(layers, layer);
+    notifyLayerListeners();
+    const isTop = () => topLayer(layers) === layer;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !isTop()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      layers = layers.filter((candidate) => candidate !== layer);
+      notifyLayerListeners();
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [depth, active]);
 }
