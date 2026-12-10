@@ -10,7 +10,9 @@ import {
   evaluateConversionLedger,
   evaluateOutboxViolations,
   extractJsoncValue,
+  parseArgs,
   parseDevVars,
+  windowWithinAeRetention,
 } from "./reconciliation.mjs";
 
 const WINDOW = { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" };
@@ -150,4 +152,50 @@ test("窗口构建：默认最近 1 个完整 UTC 日；--end 校验", () => {
     to: "2026-11-10T00:00:00.000Z",
   });
   assert.throws(() => buildWindow(nowMs, 1, "2026-11-10T00:00:00Z"));
+});
+
+// D5 F4：默认窗口从 1 天扩到 7 天；保留期默认 90 天可调；窗口被夹紧到保留期内。
+test("parseArgs：默认 days=7 / retention=90；--retention-days 可调且 days 被夹紧", () => {
+  const def = parseArgs([]);
+  assert.equal(def.days, 7);
+  assert.equal(def.retentionDays, 90);
+
+  const multi = parseArgs(["--days", "30"]);
+  assert.equal(multi.days, 30);
+  assert.equal(multi.retentionDays, 90);
+
+  const shrunk = parseArgs(["--days", "120", "--retention-days", "45"]);
+  assert.equal(shrunk.retentionDays, 45);
+  assert.equal(shrunk.days, 45, "窗口不得长于保留期，超出的 days 被夹紧到 retentionDays");
+
+  const invalid = parseArgs(["--days", "0"]);
+  assert.equal(invalid.days, 7, "非法 days 回退默认 7");
+  const invalidRetention = parseArgs(["--retention-days", "-5"]);
+  assert.equal(invalidRetention.retentionDays, 90, "非法 retention 回退默认 90");
+});
+
+// D5 F4：窗口保留期边界（用 window.from 判定；from 恰等于 cutoff 视为不可比）。
+test("windowWithinAeRetention：保留期窗口边界", () => {
+  const nowMs = Date.parse("2026-11-15T04:17:00.000Z");
+  // 30 天窗口完全在 90 天保留期内 → true
+  assert.equal(windowWithinAeRetention(buildWindow(nowMs, 30), nowMs, 90), true);
+  // 90 天窗口 fully 到达保留期起点 → from 恰等于 cutoff → false（整窗不可比）
+  assert.equal(windowWithinAeRetention(buildWindow(nowMs, 90), nowMs, 90), false);
+  // 120 天窗口跨越保留期 → false
+  assert.equal(windowWithinAeRetention(buildWindow(nowMs, 120), nowMs, 90), false);
+  // 收窄保留期到 7 天：30 天窗口即不可比
+  assert.equal(windowWithinAeRetention(buildWindow(nowMs, 30), nowMs, 7), false);
+});
+
+test("I3：超出 AE 保留期的窗口带 skipReason=outside-ae-retention（不静默 pass）", () => {
+  const res = evaluateClickRollup({
+    window: WINDOW,
+    aeClicks: 0,
+    d1Clicks: 999,
+    rollupFailedHours: 0,
+    withinRetention: false,
+  });
+  assert.equal(res.skipped, true);
+  assert.equal(res.skipReason, "outside-ae-retention");
+  assert.equal(res.pass, true, "skipped 是「未验」而非失败，pass 保持 true 但 reason 显式透出");
 });

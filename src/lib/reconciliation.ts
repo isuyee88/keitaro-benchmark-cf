@@ -38,14 +38,18 @@ export const RECONCILIATION_UTC_MINUTE = 17;
 export const DEFAULT_AE_D1_DIFF_RATIO = 0.05;
 /** I2 僵死租约阈值：1h（任务定义）。正常租约 = max(2×timeout, 30s) ≤ 60s+预算，1h 足够保守。 */
 export const DEFAULT_OUTBOX_STALE_LEASE_MS = 3_600_000;
-/** Workers Analytics Engine 数据保留 90 天（Cloudflare 官方 limits）；窗口超出则无法对账，标记 skipped。 */
+/** Workers Analytics Engine 数据保留默认 90 天（Cloudflare 官方 limits）；窗口起点早于保留期边界则整窗无法对账，标记 skipped。
+ *   env RECON_AE_RETENTION_DAYS 可覆盖（≥1，按实际 AE 订阅的保留期设置）；report/stats 的「截断披露」仍引用本常量，
+ *   若生产实际保留期≠90（且无法改订阅），应在部署时显式设 RECON_AE_RETENTION_DAYS 与报表两端对齐——见 docs/reviews/audit-2026-12-10/D5.md F4。 */
 export const AE_RETENTION_DAYS = 90;
 /** #546/#662：AE 采样口径注解，带进 I3 对账结果与落痕，供运营明确 AE 数值是采样估算。
  *  常量便于单测锁定关键词（采样加权 + 14 KiB 丢弃须被同时提及）。 */
 export const AE_SAMPLING_DISCLOSURE =
   "AE 数值为采样加权估算（Analytics SQL 自动按 _sample_interval 加权）；单条点击投影超 14 KiB 的事件在入库前被整体丢弃。作为估算而非结算精确数参与 I3 差异判定。";
-/** 每日对账窗口默认回看天数（完整 UTC 日）。 */
-export const DEFAULT_RECONCILIATION_DAYS = 1;
+/** 每日对账窗口默认回看天数（完整 UTC 日）。D5 F4（docs/reviews/audit-2026-12-10/D5.md）：
+ *  从 1 天扩到 7 天，避免单日边界（rollup 深夜重算 / AE 小时边界）噪声掩盖间歇性 rollup 缺口；
+ *  env RECON_WINDOW_DAYS 可覆盖（整数，取值 1..retentionDays，超出被夹紧到 retentionDays）。 */
+export const DEFAULT_RECONCILIATION_DAYS = 7;
 
 export interface ReconWindow {
   from: string;
@@ -220,6 +224,8 @@ export interface I3Result {
   invariant: "ae-vs-rollup";
   pass: boolean;
   skipped: boolean;
+  /** D5 F4：skipped 不再静默 `pass:true`——显式标注原因（超出 AE 保留期 / 低流量），随结果与落痕透出。 */
+  skipReason?: "outside-ae-retention" | "low-volume";
   window: ReconWindow;
   aeClicks: number;
   d1Clicks: number;
@@ -256,8 +262,8 @@ export function evaluateClickRollup(input: {
     weightedDisclosure: AE_SAMPLING_DISCLOSURE,
   };
   if (!input.withinRetention) {
-    // 超出 AE 保留期的窗口无法用 AE 独立复核：标记 skipped，不判失败也不伪装通过。
-    return { ...base, pass: true, skipped: true, diff: 0, diffRatio: 0 };
+    // 超出 AE 保留期的窗口无法用 AE 独立复核：标记 skipped（原因显式，不伪装通过也不当作数据失败）。
+    return { ...base, pass: true, skipped: true, skipReason: "outside-ae-retention", diff: 0, diffRatio: 0 };
   }
   const diff = input.aeClicks - input.d1Clicks;
   const diffRatio = input.aeClicks === 0 && input.d1Clicks === 0 ? 0 : Math.abs(diff) / Math.max(input.aeClicks, 1);
@@ -298,6 +304,7 @@ export function reconciliationToLogs(report: ReconciliationReport): AdminLogEntr
     i3: {
       pass: report.i3.pass,
       skipped: report.i3.skipped,
+      skipReason: report.i3.skipReason,
       aeClicks: report.i3.aeClicks,
       d1Clicks: report.i3.d1Clicks,
       diffRatio: report.i3.diffRatio,
@@ -325,11 +332,19 @@ export type ReconciliationEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT"
     // 阈值 env 可配（不进 types.ts：对账专属的弱约束 vars，读取处本地声明）。
     RECON_AE_D1_DIFF_RATIO?: string;
     RECON_OUTBOX_STALE_LEASE_MS?: string;
+    // D5 F4：I3 窗口天数 / AE 保留期天数均可配（本地声明，弱约束；不写回 types.ts）。
+    RECON_WINDOW_DAYS?: string;
+    RECON_AE_RETENTION_DAYS?: string;
   };
 
 function parseThreshold(raw: string | undefined, fallback: number, min: number, max: number): number {
   const n = Number(raw);
   return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
+function parseIntClamp(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
 }
 
 /** 求最近 days 个完整 UTC 日窗口（不含今天：当天数据尚未 rollup 稳定）。 */
@@ -339,6 +354,13 @@ export function reconciliationWindow(nowMs: number, days: number): ReconWindow {
     from: new Date(todayStart - days * 86_400_000).toISOString(),
     to: new Date(todayStart).toISOString(),
   };
+}
+
+/** D5 F4：判定 I3 窗口是否完全落在 AE 保留期内。用窗口起点 window.from（文档 intent：
+ *  「窗口起点早于保留期边界则整窗 skipped」）；旧实现误用 window.to（完整日窗口的 to 恒为今天）
+ *  导致守卫从未触发。边界：from 恰等于 cutoff 时视为不可比（返回 false）。 */
+export function windowWithinAeRetention(window: ReconWindow, nowMs: number, retentionDays: number): boolean {
+  return Date.parse(window.from) > nowMs - retentionDays * 86_400_000;
 }
 
 const I1_LEDGER_SQL = `
@@ -403,7 +425,9 @@ export async function runDailyReconciliation(
   env: ReconciliationEnv,
   options: { nowMs: number; days?: number },
 ): Promise<ReconciliationReport> {
-  const days = options.days ?? DEFAULT_RECONCILIATION_DAYS;
+  const retentionDays = parseIntClamp(env.RECON_AE_RETENTION_DAYS, AE_RETENTION_DAYS, 1, 3650);
+  const defaultDays = options.days ?? DEFAULT_RECONCILIATION_DAYS;
+  const days = parseIntClamp(env.RECON_WINDOW_DAYS, defaultDays, 1, retentionDays);
   const window = reconciliationWindow(options.nowMs, days);
   const threshold = parseThreshold(env.RECON_AE_D1_DIFF_RATIO, DEFAULT_AE_D1_DIFF_RATIO, 0, 1);
   const staleMs = parseThreshold(env.RECON_OUTBOX_STALE_LEASE_MS, DEFAULT_OUTBOX_STALE_LEASE_MS, 60_000, 86_400_000);
@@ -490,11 +514,12 @@ export async function runDailyReconciliation(
     };
   }
 
-  // I3：AE（自动加权 COUNT()）vs D1 rollup。窗口超出 AE 90 天保留期时标记 skipped。
+  // I3：AE（自动加权 COUNT()）vs D1 rollup。窗口起点早于 AE 保留期边界时整窗标记 skipped。
   let i3: I3Result;
   try {
-    const retentionCutoffMs = options.nowMs - AE_RETENTION_DAYS * 86_400_000;
-    const inRetention = Date.parse(window.to) > retentionCutoffMs;
+    // D5 F4：保留期守卫判定用窗口起点 window.from（文档 intent 即「窗口起点早于保留期边界则整窗 skipped」）。
+    // 旧实现误用 window.to——完整日窗口的 to 恒为「今天」，守卫实际从未触发，>90 天数据被静默当作「已对账通过」。
+    const inRetention = windowWithinAeRetention(window, options.nowMs, retentionDays);
     const [aeRes, d1Res, runsRes] = await Promise.all([
       env.ANALYTICS_SQL.query<Record<string, unknown>>({
         query: `SELECT COUNT() AS clicks FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}\nWHERE timestamp >= $from\n  AND timestamp < $until\n  AND ${BLOCKED_INDEX_EXCLUSION}`,
