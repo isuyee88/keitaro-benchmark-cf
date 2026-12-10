@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
-import { pickRelation } from "../helpers";
+import { pickRelation, seedLocale } from "../helpers";
 import { mockParityApi, stabilize } from "./fixtures";
 
 // M6.5 PA-10：10 条标准用户任务（脚本化复跑）。
@@ -186,8 +186,12 @@ test.describe("M6.5 PA-10 用户任务", () => {
     await test.step("改名并保存", async () => {
       await page.getByLabel("Offer name").fill("New Name");
       await page.getByRole("button", { name: "Save", exact: true }).click();
+      // #1148 E3：整页编辑器保存后停留（仅新建返回列表），因此保存成功以通知 + 仍停留在该对象为证。
+      await expect(page.getByText("Offer saved", { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/offers\/offer-task-1$/);
     });
     await test.step("列表显示新名称", async () => {
+      await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
       await expect(page).toHaveURL(/\/offers$/);
       await expect(page.getByRole("link", { name: "New Name" })).toBeVisible();
     });
@@ -197,20 +201,34 @@ test.describe("M6.5 PA-10 用户任务", () => {
   test("任务 04 · 删除 Offer 后从列表消失", async ({ page }) => {
     const errors = watchConsole(page);
     await mockParityApi(page);
-    await statefulEntity(page, "offers", [
+    const offers = await statefulEntity(page, "offers", [
       row("offer-task-2", { name: "Doomed Offer", url: "https://example.com/doomed" }),
     ]);
-    page.on("dialog", (d) => void d.accept());
+    // #1148 E3：整页 Offer 编辑器不再提供行内 Delete（归档走列表批量操作），因此任务改走列表主路径：
+    // 选中行 → 批量 Delete（二次确认）→ 列表消失 + 空态。删除仍是归档语义，可从 Archive 恢复。
+    await page.route("**/api/admin/offers/bulk-delete", async (r) => {
+      const { ids } = (await r.request().postDataJSON()) as { ids: string[] };
+      const removed = new Set(ids);
+      for (let index = offers.length - 1; index >= 0; index -= 1) {
+        if (removed.has(offers[index].id)) offers.splice(index, 1);
+      }
+      return r.fulfill({ json: { ok: true, updated: ids.length, failed: [] } });
+    });
     await stabilize(page);
-    await test.step("打开 Offer 详情", async () => {
-      await page.goto("/offers/offer-task-2");
-      await expect(page.getByRole("heading", { name: "Offer #offer-task-2", exact: true })).toBeVisible();
+    await test.step("打开 Offers 并选中目标行", async () => {
+      await page.goto("/offers");
+      const target = page
+        .getByTestId("entity-table")
+        .getByRole("row")
+        .filter({ has: page.getByRole("link", { name: "Doomed Offer" }) });
+      await target.getByRole("checkbox").check();
+      await expect(page.getByTestId("offers-bulk-delete")).toBeVisible();
     });
     await test.step("确认删除（归档语义）", async () => {
-      await page.getByRole("button", { name: "Delete", exact: true }).click();
+      await page.getByTestId("offers-bulk-delete").click();
+      await page.getByRole("button", { name: /^(Archive|归档)$/ }).click();
     });
     await test.step("列表不再出现", async () => {
-      await expect(page).toHaveURL(/\/offers$/);
       await expect(page.getByRole("link", { name: "Doomed Offer" })).toHaveCount(0);
       // 空列表保留一行可见空态（M6.5 M-3），因此断言空态行而不是“tbody 无行”。
       await expect(page.getByTestId("entity-empty")).toBeVisible();
@@ -304,6 +322,9 @@ test.describe("M6.5 PA-10 用户任务", () => {
   test("任务 08 · 创建报表并导出 CSV", async ({ page }) => {
     const errors = watchConsole(page);
     await mockParityApi(page);
+    // 报表创建页的分组/创建按钮是 i18n 文案（report.create.*）；本任务沿用英文 UI 契约，
+    // 因此显式固定 en-US（应用默认跟随浏览器 locale，Playwright 配置为 zh-CN）。
+    await seedLocale(page);
     await stabilize(page);
     await test.step("选择分组维度", async () => {
       await page.goto("/reports/create");
