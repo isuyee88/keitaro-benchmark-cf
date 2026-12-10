@@ -266,7 +266,7 @@ describe("GET /api/stats/summary", () => {
       { ANALYTICS_SQL: { query }, DB: db, ...withEdgeCache(kv) },
     );
     expect(r.status).toBe(200);
-    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v6:summary:[a-f0-9]{64}$/), expect.any(String), {
+    expect(kv.put).toHaveBeenCalledWith(expect.stringMatching(/^stats:v7:summary:[a-f0-9]{64}$/), expect.any(String), {
       expirationTtl: 60,
     });
   });

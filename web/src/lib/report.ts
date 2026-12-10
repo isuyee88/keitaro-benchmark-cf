@@ -440,6 +440,79 @@ export interface GroupedReportPage {
   currencies?: string[];
   coverageTruncated: boolean;
   coverageRetentionDays?: number;
+  rangeSource?: "d1" | "ae" | "d1+ae";
+  rangeCoverageComplete?: boolean;
+}
+
+export const AE_RETENTION_WINDOW_MS = 90 * 86_400_000;
+
+/** Returns true when `sinceIso` predates the 90-day AE retention window (eligible for `/api/report/range`). */
+export function isOverAeRetentionWindow(sinceIso: string, nowMs = Date.now()): boolean {
+  const sinceMs = Date.parse(sinceIso);
+  return Number.isFinite(sinceMs) && sinceMs < nowMs - AE_RETENTION_WINDOW_MS;
+}
+
+export interface RangeReportPage {
+  source: "d1" | "ae" | "d1+ae";
+  rows: GroupedRow[];
+  hasMore: boolean;
+  coverageComplete: boolean;
+  coverageHours: number;
+  coverageRolled: number;
+  coverageTruncated: boolean;
+  coverageRetentionDays?: number;
+}
+
+/**
+ * #1189 P1-g: Layered historical report (`GET /api/report/range`) backed by `click_stats_hourly` (D1) + AE today.
+ */
+export async function fetchRangeReport(
+  dim: Dim,
+  sinceIso: string,
+  opts: { untilIso?: string; limit?: number; offset?: number; signal?: AbortSignal } = {},
+): Promise<RangeReportPage> {
+  const qs = new URLSearchParams({ dim, since_iso: sinceIso });
+  if (opts.untilIso) qs.set("until_iso", opts.untilIso);
+  if (opts.limit != null) qs.set("limit", String(opts.limit));
+  if (opts.offset != null) qs.set("offset", String(opts.offset));
+  const data = await apiFetch<{
+    ok: true;
+    dim: Dim;
+    source: "d1" | "ae" | "d1+ae";
+    rows: Array<{ value: string; clicks: number; uniques: number }>;
+    hasMore?: boolean;
+    coverage?: { hours?: number; rolled?: number; complete?: boolean };
+    retention?: { truncated?: boolean; retentionDays?: number };
+  }>(`/api/report/range?${qs.toString()}`, { signal: opts.signal });
+  const rows: GroupedRow[] = (data.rows ?? []).map((r) => ({
+    values: [String(r.value ?? "")],
+    clicks: num(r.clicks),
+    uniques: num(r.uniques),
+    cost: 0,
+    bots: 0,
+    sales: 0,
+    leads: 0,
+    rejected: 0,
+    cpc: 0,
+    offers: 0,
+    conversions: 0,
+    revenue: 0,
+    payout: 0,
+    profit: 0,
+    cr: 0,
+    epc: 0,
+    roi: 0,
+  }));
+  return {
+    source: data.source,
+    rows,
+    hasMore: Boolean(data.hasMore),
+    coverageComplete: data.coverage?.complete ?? true,
+    coverageHours: num(data.coverage?.hours),
+    coverageRolled: num(data.coverage?.rolled),
+    coverageTruncated: Boolean(data.retention?.truncated),
+    coverageRetentionDays: data.retention?.truncated ? (data.retention.retentionDays ?? 90) : undefined,
+  };
 }
 
 export async function fetchGroupedReport(
@@ -510,7 +583,50 @@ export async function fetchGroupedReportPages(
   currencies?: string[];
   coverageTruncated: boolean;
   coverageRetentionDays?: number;
+  rangeSource?: "d1" | "ae" | "d1+ae";
+  rangeCoverageComplete?: boolean;
 }> {
+  // #1189 P1-g: For >90 day single-dimension unfiltered reports (e.g. All time / Last year),
+  // read layered D1 click_stats_hourly + AE today via /api/report/range when eligible.
+  const hasFilters = Object.values(opts.filters ?? {}).some(Boolean);
+  if (dims.length === 1 && DIMS.includes(dims[0] as Dim) && !hasFilters && isOverAeRetentionWindow(sinceIso)) {
+    const dim = dims[0] as Dim;
+    const maxRows = opts.maxRows ?? 20_000;
+    const pageSize = Math.min(opts.pageSize ?? 1000, 2000);
+    let rows: GroupedRow[] = [];
+    let hasMore = true;
+    let source: "d1" | "ae" | "d1+ae" = "d1";
+    let coverageComplete = true;
+    let coverageTruncated = false;
+    let coverageRetentionDays: number | undefined;
+    while (hasMore && rows.length < maxRows) {
+      opts.signal?.throwIfAborted();
+      const page = await fetchRangeReport(dim, sinceIso, {
+        untilIso: opts.untilIso,
+        limit: Math.min(pageSize, maxRows - rows.length),
+        offset: rows.length,
+        signal: opts.signal,
+      });
+      opts.signal?.throwIfAborted();
+      if (page.hasMore && page.rows.length === 0) break;
+      rows = [...rows, ...page.rows];
+      source = page.source;
+      coverageComplete = coverageComplete && page.coverageComplete;
+      coverageTruncated = coverageTruncated || page.coverageTruncated;
+      if (page.coverageRetentionDays != null) coverageRetentionDays = page.coverageRetentionDays;
+      hasMore = page.hasMore;
+    }
+    return {
+      rows,
+      truncated: hasMore,
+      conversionMetricsAvailable: false,
+      labels: {},
+      coverageTruncated,
+      coverageRetentionDays: coverageTruncated ? coverageRetentionDays : undefined,
+      rangeSource: source,
+      rangeCoverageComplete: coverageComplete,
+    };
+  }
   const maxRows = opts.maxRows ?? 20_000;
   const pageSize = opts.pageSize ?? 1000;
   let rows: GroupedRow[] = [];
@@ -729,33 +845,10 @@ const WEEKDAY_LABEL: Record<string, string> = {
   "7": "Sunday",
 };
 
-/** 桶标签：month/day 取日期，weekday 取星期名，hour 只显示小时（参考 00:00 形式）。 */
+/** 桶标签：服务端已按 reportTimezone 产出本地日历桶键（YYYY-MM-DD HH:MM:SS / YYYY-MM-01 / 1..7），直接切片渲染。 */
 export function bucketLabel(bucket: string, kind: Bucket): string {
   if (kind === "weekday") return WEEKDAY_LABEL[bucket] ?? bucket;
   if (kind === "month") return bucket.slice(0, 7);
-  // #463：按报表时区渲染，而不是切 UTC 字符串——否则「今天」区间会显示成 16:00–23:00。
-  // API 的桶键形如 "2026-11-01 16:00:00"（空格分隔、无 Z），语义是 UTC；
-  // 直接 Date.parse 会按宿主本地时区解析，必须显式补 Z。
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(bucket) ? bucket.replace(" ", "T") + "Z" : bucket;
-  const ms = Date.parse(normalized);
-  if (Number.isFinite(ms)) {
-    try {
-      const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: getDisplayTimezone(),
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      }).formatToParts(new Date(ms));
-      const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-      if (kind === "hour") return `${get("hour")}:${get("minute")}`;
-      return `${get("year")}-${get("month")}-${get("day")}`;
-    } catch {
-      /* 时区非法时回落 UTC 切片 */
-    }
-  }
   if (kind === "hour") return bucket.slice(11, 16);
   return bucket.slice(0, 10);
 }

@@ -1,7 +1,13 @@
 // report.test.ts —— #49 / #48 报表口径与条件格式纯函数矩阵。
 import { describe, it, expect } from "vitest";
 
-import { conversionsSummarySql, dimensionReportQuery } from "./report";
+import {
+  conversionsSummarySql,
+  dimensionReportQuery,
+  groupedDimensionQuery,
+  shiftedBucketExpr,
+  timeSeriesReportQuery,
+} from "./report";
 import { isLegalTransition, type ConversionType } from "./settings";
 import { highlightTone, type HighlightRule } from "../../shared/custom-metrics";
 
@@ -163,5 +169,39 @@ describe("highlightTone (#48)", () => {
     expect(highlightTone(rule({ op: ">", threshold: 0 }), null as unknown as number)).toBeNull();
     expect(highlightTone(rule({ op: ">", threshold: 0 }), NaN)).toBeNull();
     expect(highlightTone(rule({ op: ">", threshold: 0 }), Infinity as unknown as number)).toBeNull();
+  });
+});
+
+describe("P1-f shiftedBucketExpr & reportTimezone bucketing", () => {
+  it("keeps UTC unshifted when tz is UTC or omitted", () => {
+    expect(shiftedBucketExpr("day", "UTC")).toBe("toStartOfInterval(timestamp, INTERVAL '1' DAY)");
+    expect(shiftedBucketExpr("day")).toBe("toStartOfInterval(timestamp, INTERVAL '1' DAY)");
+  });
+
+  it("shifts AE bucket expressions by valid IANA offset and rejects SQL injection in tz", () => {
+    const shanghaiDay = shiftedBucketExpr("day", "Asia/Shanghai");
+    expect(shanghaiDay).toContain("INTERVAL '8' HOUR");
+    const nyDay = shiftedBucketExpr("day", "America/New_York", Date.UTC(2026, 10, 15));
+    expect(nyDay).toContain("INTERVAL '-5' HOUR");
+
+    // SQL injection attempt falls back safely without interpolating raw input
+    const injected = shiftedBucketExpr("day", "UTC'; DROP TABLE clicks;--");
+    expect(injected).not.toContain("DROP TABLE");
+    expect(injected).toBe("toStartOfInterval(timestamp, INTERVAL '1' DAY)");
+  });
+
+  it("propagates reportTimezone into timeSeriesReportQuery and groupedDimensionQuery", () => {
+    const ts = timeSeriesReportQuery("2026-11-01T00:00:00Z", "day", undefined, undefined, undefined, "Asia/Shanghai");
+    expect(ts.sql).toContain("INTERVAL '8' HOUR");
+    const grp = groupedDimensionQuery(
+      ["day"],
+      "2026-11-01T00:00:00Z",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "Asia/Shanghai",
+    );
+    expect(grp.sql).toContain("INTERVAL '8' HOUR");
   });
 });

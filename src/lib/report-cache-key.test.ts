@@ -24,4 +24,15 @@ describe("reportCacheKey timestamp bucketing (#977)", () => {
 
     expect(bucketCacheTimestamp("2026-12-07T00:00:00.000Z")).toBe("2026-12-07T00:00:00.000Z");
   });
+
+  it("P1-f: includes bumped version prefix and differentiates keys by reportTimezone", async () => {
+    const kShanghai = await reportCacheKey("timeseries", "production", [
+      "day",
+      "2026-12-07T00:00:00Z",
+      "Asia/Shanghai",
+    ]);
+    const kNy = await reportCacheKey("timeseries", "production", ["day", "2026-12-07T00:00:00Z", "America/New_York"]);
+    expect(kShanghai).toMatch(/^stats:v7:/);
+    expect(kShanghai).not.toBe(kNy);
+  });
 });

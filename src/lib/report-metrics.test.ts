@@ -487,3 +487,80 @@ describe("#491 per-status revenue (sources list)", () => {
     expect(two).toMatchObject({ revenueSale: 0, revenueLead: 0, revenueRejected: 0, revenueTrash: 0 });
   });
 });
+
+describe("P1-f D1 conversionBucketQuery & groupedConversionQuery timezone", () => {
+  it("shifts day/weekday/month/week buckets by reportTimezone in D1 SQL", async () => {
+    const shanghai = conversionBucketQuery(
+      "day",
+      "2026-11-01T00:00:00Z",
+      undefined,
+      undefined,
+      undefined,
+      "conversion",
+      "Asia/Shanghai",
+    );
+    expect(shanghai.sql).toContain("'+480 minutes'");
+
+    const ny = conversionBucketQuery(
+      "day",
+      "2026-11-01T00:00:00Z",
+      undefined,
+      undefined,
+      undefined,
+      "conversion",
+      "America/New_York",
+    );
+    expect(ny.sql).toContain("'-300 minutes'");
+
+    const grp = groupedConversionQuery(
+      ["day"],
+      "2026-11-01T00:00:00Z",
+      undefined,
+      undefined,
+      undefined,
+      "conversion",
+      "Asia/Shanghai",
+    )!;
+    expect(grp.sql).toContain("'+480 minutes'");
+  });
+
+  it("changes day bucket boundaries across timezones on real SQLite D1", async () => {
+    const { createTestD1 } = await import("./testing/sqlite-d1");
+    const { writeConversion } = await import("./conversions");
+    const { queryConversionBuckets } = await import("./report-metrics");
+    const db = await createTestD1();
+    // 2026-11-15T18:00:00Z -> Asia/Shanghai (UTC+8) is 2026-11-16 02:00; America/New_York (UTC-5) is 2026-11-15 13:00
+    await writeConversion(db, {
+      conversionId: "tz-1",
+      clickId: "tz-1",
+      campaignId: "c1",
+      offerId: "o1",
+      revenue: 10,
+      payout: 5,
+      status: "sale",
+      createdAt: "2026-11-15T18:00:00.000Z",
+    });
+    const shanghaiRows = await queryConversionBuckets(
+      db,
+      "day",
+      "2026-11-15T00:00:00Z",
+      "2026-11-17T00:00:00Z",
+      undefined,
+      undefined,
+      "conversion",
+      "Asia/Shanghai",
+    );
+    const nyRows = await queryConversionBuckets(
+      db,
+      "day",
+      "2026-11-15T00:00:00Z",
+      "2026-11-17T00:00:00Z",
+      undefined,
+      undefined,
+      "conversion",
+      "America/New_York",
+    );
+    expect(shanghaiRows[0]?.bucket).toBe("2026-11-16 00:00:00");
+    expect(nyRows[0]?.bucket).toBe("2026-11-15 00:00:00");
+  });
+});

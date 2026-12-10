@@ -3,7 +3,13 @@
 // 以及两条披露文案（采样加权 / 14KiB 丢弃 / 保留期截断）在两种语言中都锁定关键词，防止口径漂移。
 import { afterEach, expect, it, vi } from "vitest";
 import { apiFetch } from "./api";
-import { fetchGroupedReportPages, fetchTimeSeriesReportPage, reportCoverage } from "./report";
+import {
+  fetchGroupedReportPages,
+  fetchRangeReport,
+  fetchTimeSeriesReportPage,
+  isOverAeRetentionWindow,
+  reportCoverage,
+} from "./report";
 import { fetchTrendDimensionReport } from "./report-dimension";
 import zh from "../locales/zh-CN.json";
 import en from "../locales/en-US.json";
@@ -20,9 +26,28 @@ it("fetchGroupedReportPages surfaces coverageTruncated + retentionDays when the 
     has_more: false,
     coverage: RETENTION,
   });
-  const result = await fetchGroupedReportPages(["offerId"], "2025-01-01T00:00:00.000Z");
+  const result = await fetchGroupedReportPages(["offerId", "campaignId"], "2025-01-01T00:00:00.000Z");
   expect(result.coverageTruncated).toBe(true);
   expect(result.coverageRetentionDays).toBe(90);
+});
+
+it("P1-g: fetchGroupedReportPages routes >90d unfiltered single-dim report through /api/report/range", async () => {
+  vi.mocked(apiFetch).mockResolvedValue({
+    ok: true,
+    dim: "country",
+    source: "d1+ae",
+    hasMore: false,
+    coverage: { hours: 24, rolled: 24, complete: true },
+    rows: [{ value: "US", clicks: 15, uniques: 10 }],
+  });
+  const result = await fetchGroupedReportPages(["country"], "2025-01-01T00:00:00.000Z");
+  expect(vi.mocked(apiFetch)).toHaveBeenCalledWith(
+    expect.stringMatching(/^\/api\/report\/range\?dim=country/),
+    expect.any(Object),
+  );
+  expect(result.rangeSource).toBe("d1+ae");
+  expect(result.rangeCoverageComplete).toBe(true);
+  expect(result.rows[0]).toMatchObject({ values: ["US"], clicks: 15, uniques: 10 });
 });
 
 it("fetchGroupedReportPages reports coverageTruncated=false for a recent window (no silent gap)", async () => {
@@ -71,4 +96,35 @@ it("locks the sampling / 14KiB and retention-truncation disclosure copy in both 
     expect(typeof msg).toBe("string");
     expect(msg.length).toBeGreaterThan(10);
   }
+});
+
+it("P1-g: fetchRangeReport calls /api/report/range and normalizes source/coverage/rows", async () => {
+  vi.mocked(apiFetch).mockResolvedValue({
+    ok: true,
+    dim: "country",
+    since: "2025-01-01T00:00:00.000Z",
+    until: "2026-12-10T00:00:00.000Z",
+    source: "d1+ae",
+    hasMore: false,
+    coverage: { hours: 100, rolled: 100, complete: true },
+    rows: [{ value: "US", clicks: 120, uniques: 80 }],
+  });
+  const res = await fetchRangeReport("country", "2025-01-01T00:00:00.000Z", {
+    untilIso: "2026-12-10T00:00:00.000Z",
+    limit: 500,
+    offset: 0,
+  });
+  expect(vi.mocked(apiFetch)).toHaveBeenCalledWith(
+    expect.stringMatching(/^\/api\/report\/range\?dim=country&since_iso=2025-01-01/),
+    expect.any(Object),
+  );
+  expect(res.source).toBe("d1+ae");
+  expect(res.coverageComplete).toBe(true);
+  expect(res.rows[0]).toMatchObject({ values: ["US"], clicks: 120, uniques: 80 });
+});
+
+it("P1-g: isOverAeRetentionWindow detects >90 day windows", () => {
+  const now = Date.UTC(2026, 11, 10);
+  expect(isOverAeRetentionWindow("2026-01-01T00:00:00.000Z", now)).toBe(true);
+  expect(isOverAeRetentionWindow("2026-12-01T00:00:00.000Z", now)).toBe(false);
 });

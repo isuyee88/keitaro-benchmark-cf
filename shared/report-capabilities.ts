@@ -1,7 +1,10 @@
 import type { MetricAst } from "./custom-metrics";
 
-/** Only these dimensions are captured in the D1 conversion snapshot (0077+ expanded). */
-const CONVERSION_DIMENSIONS = new Set([
+/**
+ * Only these dimensions are captured in the D1 conversion snapshot (0077+ expanded).
+ * Must stay 1:1 with `CONVERSION_DIM_COL` in `src/lib/report-metrics.ts` (consumed by both `/group` and Trends `/over`).
+ */
+export const CONVERSION_DIMENSIONS = new Set([
   "campaignId",
   "offerId",
   "flowId",

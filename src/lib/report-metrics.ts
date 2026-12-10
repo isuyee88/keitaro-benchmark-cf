@@ -6,6 +6,7 @@
 import { queryAll } from "../infra/db";
 import {
   conversionMetricConditions,
+  reportTimezoneOffsetMinutes,
   type Bucket,
   type Dim,
   type GroupedRow,
@@ -119,6 +120,18 @@ GROUP BY ${col}`,
   };
 }
 
+/** D1 SQLite timestamp shifted by validated `reportTimezone` offset (safe integer minutes). */
+export function d1ShiftedTimeExpr(timeCol: string, tzIana?: string, atMs = Date.now()): string {
+  const offsetMinutes = reportTimezoneOffsetMinutes(tzIana, atMs);
+  if (offsetMinutes === 0) return timeCol;
+  const sign = offsetMinutes > 0 ? "+" : "";
+  return `datetime(${timeCol}, '${sign}${offsetMinutes} minutes')`;
+}
+
+export function d1ShiftedBucketExpr(bucket: Bucket, timeCol: string, tzIana?: string, atMs = Date.now()): string {
+  return BUCKET_EXPR[bucket](d1ShiftedTimeExpr(timeCol, tzIana, atMs));
+}
+
 const BUCKET_EXPR: Record<Bucket, (timeCol: string) => string> = {
   hour: (col) => `strftime('%Y-%m-%d %H:00:00', ${col})`,
   day: (col) => `strftime('%Y-%m-%d 00:00:00', ${col})`,
@@ -134,6 +147,7 @@ export function conversionBucketQuery(
   filters?: ReportFilters,
   types?: MetricConversionType[],
   timeBasis: ConversionTimeBasis = "conversion",
+  reportTimezone?: string,
 ): MetricQuery {
   const { conversions, revenue } = conversionMetricConditions(types);
   const timeCol = conversionTimeExpr(timeBasis);
@@ -157,7 +171,7 @@ export function conversionBucketQuery(
   return {
     sql: `
 SELECT
-  ${BUCKET_EXPR[bucket](timeCol)} AS bucket,
+  ${d1ShiftedBucketExpr(bucket, timeCol, reportTimezone)} AS bucket,
   SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
@@ -210,9 +224,10 @@ export async function queryConversionBuckets(
   filters?: ReportFilters,
   types?: MetricConversionType[],
   timeBasis: ConversionTimeBasis = "conversion",
+  reportTimezone?: string,
 ): Promise<ConversionBucketRow[]> {
   if (Object.entries(filters ?? {}).some(([dim, value]) => value && !CONVERSION_DIM_COL[dim as Dim])) return [];
-  const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types, timeBasis);
+  const q = conversionBucketQuery(bucket, sinceISO, untilISO, filters, types, timeBasis, reportTimezone);
   const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
   return rows.map((r) => ({
     bucket: r.bucket == null ? "" : String(r.bucket),
@@ -376,9 +391,10 @@ const TIME_CONV_EXPR: Record<TimeDim, (timeCol: string) => string> = {
 export function conversionGroupingExpr(
   dim: GroupingDim,
   timeBasis: ConversionTimeBasis = "conversion",
+  reportTimezone?: string,
 ): string | undefined {
   if (dim in TIME_CONV_EXPR) {
-    return TIME_CONV_EXPR[dim as TimeDim](conversionTimeExpr(timeBasis));
+    return TIME_CONV_EXPR[dim as TimeDim](d1ShiftedTimeExpr(conversionTimeExpr(timeBasis), reportTimezone));
   }
   return CONVERSION_DIM_COL[dim as Dim];
 }
@@ -391,9 +407,10 @@ export function groupedConversionQuery(
   untilISO?: string,
   types?: MetricConversionType[],
   timeBasis: ConversionTimeBasis = "conversion",
+  reportTimezone?: string,
 ): MetricQuery | null {
   const { conversions, revenue } = conversionMetricConditions(types);
-  const cols = dims.map((d) => conversionGroupingExpr(d, timeBasis));
+  const cols = dims.map((d) => conversionGroupingExpr(d, timeBasis, reportTimezone));
   if (cols.some((c) => !c)) return null;
   if (filters) {
     for (const [dim, value] of Object.entries(filters)) {
@@ -526,8 +543,9 @@ export async function queryGroupedConversions(
   untilISO?: string,
   types?: MetricConversionType[],
   timeBasis: ConversionTimeBasis = "conversion",
+  reportTimezone?: string,
 ): Promise<GroupedConversionRow[] | null> {
-  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types, timeBasis);
+  const q = groupedConversionQuery(dims, sinceISO, filters, untilISO, types, timeBasis, reportTimezone);
   if (!q) return null;
   const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
   return rows.map((r) => ({

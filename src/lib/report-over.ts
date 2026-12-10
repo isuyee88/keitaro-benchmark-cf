@@ -105,10 +105,11 @@ export async function loadTimeSeriesOverReport(
     metrics: boolean;
     timeBasis: ConversionTimeBasis;
     filters: ReportFilters;
+    reportTimezone?: string;
   },
   options: { kv?: EdgeJsonCache; conversionTypes?: MetricConversionType[] } = {},
 ): Promise<TimeSeriesOverResult> {
-  const { bucket, since, until, metrics, timeBasis, filters } = params;
+  const { bucket, since, until, metrics, timeBasis, filters, reportTimezone } = params;
   const dataset = clickAeDataset(env.ENVIRONMENT);
   const coverage = aeCoverage(since);
   const querySince = coverage.truncated ? coverage.effectiveSince : since;
@@ -120,20 +121,21 @@ export async function loadTimeSeriesOverReport(
       until,
       metrics,
       timeBasis,
+      reportTimezone ?? "UTC",
       await filterCacheKey(filters),
     ]),
     reportTtlForWindow(until, metrics, env),
     async () => {
       const ae = await queryReport<ReportRow>(
         env.ANALYTICS_SQL,
-        timeSeriesReportQuery(querySince, bucket, until, filters, dataset),
+        timeSeriesReportQuery(querySince, bucket, until, filters, dataset, reportTimezone),
       );
       if (!metrics || !env.DB) return { rows: ae, currencies: [] };
       const convTypes =
         options.conversionTypes ??
         (env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env)).conversionTypes : undefined);
       const [conv, curList] = await Promise.all([
-        queryConversionBuckets(env.DB, bucket, since, until, filters, convTypes, timeBasis),
+        queryConversionBuckets(env.DB, bucket, since, until, filters, convTypes, timeBasis, reportTimezone),
         readReportCurrencies(env.DB, since, until, filters.campaignId, convTypes, timeBasis),
       ]);
       return { rows: mergeBucketMetrics(ae, conv), currencies: curList };

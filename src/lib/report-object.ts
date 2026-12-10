@@ -8,6 +8,7 @@ import {
   dimensionReportQuery,
   dimensionRangeQuery,
   mapDimensionRows,
+  shiftedBucketExpr,
   type ReportRow,
   mapGroupRows,
   queryReport,
@@ -18,6 +19,7 @@ import {
 import {
   applyCostCorrections,
   CONVERSION_DIM_COL,
+  d1ShiftedBucketExpr,
   mergeDimensionMetrics,
   mergeGroupedMetrics,
   queryConversionDimension,
@@ -58,12 +60,13 @@ export async function queryAllClickGroups(
   filters?: ReportFilters,
   until?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  reportTimezone?: string,
 ): Promise<GroupedRow[]> {
   const rows: GroupedRow[] = [];
   for (let offset = 0; offset <= MAX_GROUPS; offset += PAGE_SIZE) {
     const page = await queryReport<Record<string, unknown>>(
       ai,
-      groupedDimensionQuery(dims, since, filters, { limit: PAGE_SIZE, offset }, until, dataset),
+      groupedDimensionQuery(dims, since, filters, { limit: PAGE_SIZE, offset }, until, dataset, reportTimezone),
     );
     if (offset + page.length > MAX_GROUPS) throw new ReportGroupLimitError();
     rows.push(...mapGroupRows(page.slice(0, PAGE_SIZE), dims));
@@ -469,29 +472,10 @@ const TREND_DIM_COL: Record<Dim, string> = {
   browser: "blob9",
 };
 
-const TREND_BUCKET_EXPR: Record<Bucket, string> = {
-  hour: "toStartOfInterval(timestamp, INTERVAL '1' HOUR)",
-  day: "toStartOfInterval(timestamp, INTERVAL '1' DAY)",
-  month: "toStartOfMonth(timestamp)",
-  weekday: "toDayOfWeek(timestamp)",
-};
+// TREND_BUCKET_EXPR / TREND_D1_BUCKET 已收敛到 report.ts shiftedBucketExpr 与 report-metrics.ts d1ShiftedBucketExpr。
 
-/** D1 conversions 的归因列镜像（report-metrics.ts CONVERSION_DIM_COL）。 */
-const TREND_CONV_DIM_COL: Partial<Record<Dim, string>> = {
-  campaignId: "campaign_id",
-  offerId: "offer_id",
-  flowId: "flow_id",
-  landingId: "landing_id",
-  sourceId: "source_id",
-};
-
-/** D1 conversions 的桶表达式镜像（report-metrics.ts BUCKET_EXPR；%w 0=Sunday 归一到 1..7）。 */
-const TREND_D1_BUCKET: Record<Bucket, string> = {
-  hour: "strftime('%Y-%m-%d %H:00:00', created_at)",
-  day: "strftime('%Y-%m-%d 00:00:00', created_at)",
-  month: "strftime('%Y-%m-01 00:00:00', created_at)",
-  weekday: "CASE strftime('%w', created_at) WHEN '0' THEN 7 ELSE CAST(strftime('%w', created_at) AS INTEGER) END",
-};
+/** D1 conversions 的归因列（单一真源：report-metrics.ts CONVERSION_DIM_COL）。 */
+export const TREND_CONV_DIM_COL: Partial<Record<Dim, string>> = CONVERSION_DIM_COL;
 
 const TREND_OPS = new Set(["eq", "neq", "in", "not_in"]);
 
@@ -620,6 +604,7 @@ export function trendDimensionSeriesQuery(
   filters: ReportFilters | undefined,
   values: string[],
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  reportTimezone?: string,
 ): ReportQuery {
   const col = TREND_DIM_COL[dim];
   const params: Record<string, string> = { since: sinceISO };
@@ -638,7 +623,7 @@ export function trendDimensionSeriesQuery(
     sql: `
 SELECT
   ${col},
-  ${TREND_BUCKET_EXPR[bucket]} AS bucket,
+  ${shiftedBucketExpr(bucket, reportTimezone)} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
   SUM(double2)          AS cost
@@ -658,6 +643,7 @@ export function trendDimensionConversionQuery(
   untilISO: string | undefined,
   filters: ReportFilters | undefined,
   types: MetricConversionType[] | undefined,
+  reportTimezone?: string,
 ): MetricQuery | null {
   const col = TREND_CONV_DIM_COL[dim];
   if (!col) return null;
@@ -678,7 +664,7 @@ export function trendDimensionConversionQuery(
     sql: `
 SELECT
   COALESCE(${col}, '') AS dim_value,
-  ${TREND_D1_BUCKET[bucket]}              AS bucket,
+  ${d1ShiftedBucketExpr(bucket, "created_at", reportTimezone)}              AS bucket,
   SUM(CASE WHEN ${conversions} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'sale' THEN 1 ELSE 0 END) AS sales,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'lead' THEN 1 ELSE 0 END) AS leads,
@@ -700,6 +686,7 @@ export async function queryTrendDimensionConversions(
   untilISO: string | undefined,
   filters: ReportFilters | undefined,
   types: MetricConversionType[] | undefined,
+  reportTimezone?: string,
 ): Promise<
   Array<{
     dimValue: string;
@@ -712,7 +699,7 @@ export async function queryTrendDimensionConversions(
     payout: number;
   }>
 > {
-  const q = trendDimensionConversionQuery(dim, bucket, sinceISO, untilISO, filters, types);
+  const q = trendDimensionConversionQuery(dim, bucket, sinceISO, untilISO, filters, types, reportTimezone);
   if (!q) return [];
   const rows = await queryAll<Record<string, unknown>>(db, q.sql, q.params);
   return rows.map((r) => ({
@@ -855,6 +842,7 @@ export async function queryTrendDimensionPage(
   limit: number,
   types: MetricConversionType[] | undefined,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  reportTimezone?: string,
 ): Promise<{ rows: TrendDimensionRow[]; values: string[] }> {
   const col = TREND_DIM_COL[dim];
   const top = await queryReport<Record<string, unknown>>(
@@ -865,7 +853,7 @@ export async function queryTrendDimensionPage(
   if (values.length === 0) return { rows: [], values };
   const raw = await queryReport<Record<string, unknown>>(
     ai,
-    trendDimensionSeriesQuery(dim, bucket, since, until, filters, values, dataset),
+    trendDimensionSeriesQuery(dim, bucket, since, until, filters, values, dataset, reportTimezone),
   );
   const clicks = raw.map((row) => ({
     dimValue: String(row[col] ?? row.dim_value ?? ""),
@@ -876,7 +864,7 @@ export async function queryTrendDimensionPage(
   }));
   const conversions =
     metrics && db && TREND_CONV_DIM_COL[dim]
-      ? await queryTrendDimensionConversions(db, dim, bucket, since, until, filters, types)
+      ? await queryTrendDimensionConversions(db, dim, bucket, since, until, filters, types, reportTimezone)
       : null;
   return { rows: mergeTrendDimensionRows(clicks, conversions, values), values };
 }

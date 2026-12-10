@@ -24,5 +24,5 @@ export async function stableJsonHash(value: unknown): Promise<string> {
 /** Bounded ASCII keys include environment and dataset even when KV is shared. */
 export async function reportCacheKey(scope: string, environment: string | undefined, values: unknown): Promise<string> {
   const normalized = bucketCacheTimestamp(values);
-  return `stats:v6:${scope}:${await stableJsonHash([environment ?? "production", clickAeDataset(environment), normalized])}`;
+  return `stats:v7:${scope}:${await stableJsonHash([environment ?? "production", clickAeDataset(environment), normalized])}`;
 }

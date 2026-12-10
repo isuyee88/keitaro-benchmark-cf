@@ -961,6 +961,20 @@ export default function CreateReport() {
             {t("report.retention.truncated", { retentionDays: query.data.coverageRetentionDays ?? 90 })}
           </p>
         )}
+        {query.data?.rangeSource && (
+          <p
+            role="status"
+            data-testid="report-range-source"
+            className="mb-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2.5 text-xs text-[var(--tc-text-muted)]"
+          >
+            {query.data.rangeSource === "d1"
+              ? "Historical source: D1 hourly rollup (click_stats_hourly)"
+              : query.data.rangeSource === "d1+ae"
+                ? "Layered source: D1 hourly rollup (click_stats_hourly) + Analytics Engine (today)"
+                : "Source: Analytics Engine (live/recent)"}
+            {query.data.rangeCoverageComplete === false ? " · Rollup coverage incomplete" : ""}
+          </p>
+        )}
         <ReportBulkBlockBar
           items={Object.values(selectedRows)}
           onClear={() => setSelectedRows({})}
