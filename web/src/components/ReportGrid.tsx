@@ -165,96 +165,108 @@ export default function ReportGrid<T>({
         )}
         <thead>
           <tr data-column-order-group>
-            {shownColumns.map((c, index) => (
-              <th
-                key={c.key}
-                data-col-key={c.key}
-                aria-label={c.label}
-                {...reorder.headerProps(c.key)}
-                className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
-              >
-                <span className="flex items-center gap-2">
-                  {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
-                  <span
-                    className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
-                    title={c.label}
-                  >
-                    {c.label}
+            {shownColumns.map((c, index) => {
+              const dir = sortDirOf(c.key);
+              const ariaSort = c.sortValue
+                ? dir === "asc"
+                  ? "ascending"
+                  : dir === "desc"
+                    ? "descending"
+                    : "none"
+                : undefined;
+              return (
+                <th
+                  key={c.key}
+                  scope="col"
+                  data-col-key={c.key}
+                  aria-label={c.label}
+                  aria-sort={ariaSort}
+                  {...reorder.headerProps(c.key)}
+                  className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
+                >
+                  <span className="flex items-center gap-2">
+                    {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
+                    <span
+                      className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
+                      title={c.label}
+                    >
+                      {c.label}
+                    </span>
+                    {c.sortValue && (
+                      <button
+                        type="button"
+                        className="text-xs opacity-70 hover:opacity-100"
+                        aria-label={
+                          sortDirOf(c.key) === "asc"
+                            ? `按 ${c.label} 升序排序`
+                            : sortDirOf(c.key) === "desc"
+                              ? `按 ${c.label} 降序排序`
+                              : `按 ${c.label} 排序`
+                        }
+                        data-sort-state={sortDirOf(c.key) ?? "none"}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cycleSort(c.key);
+                        }}
+                      >
+                        <span aria-hidden>
+                          {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
+                        </span>
+                      </button>
+                    )}
+                    {handle && (
+                      <button
+                        type="button"
+                        className="tc-drag-handle"
+                        aria-label={`调整列序 ${c.label}`}
+                        title="Drag header to reorder; Alt+← / Alt+→"
+                        data-drag-key={c.key}
+                        {...reorder.handleProps(c.key)}
+                      >
+                        <DragHandle />
+                      </button>
+                    )}
                   </span>
-                  {c.sortValue && (
-                    <button
-                      type="button"
-                      className="text-xs opacity-70 hover:opacity-100"
-                      aria-label={
-                        sortDirOf(c.key) === "asc"
-                          ? `按 ${c.label} 升序排序`
-                          : sortDirOf(c.key) === "desc"
-                            ? `按 ${c.label} 降序排序`
-                            : `按 ${c.label} 排序`
-                      }
-                      data-sort-state={sortDirOf(c.key) ?? "none"}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        cycleSort(c.key);
-                      }}
-                    >
-                      <span aria-hidden>
-                        {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
-                      </span>
-                    </button>
-                  )}
-                  {handle && (
-                    <button
-                      type="button"
-                      className="tc-drag-handle"
-                      aria-label={`调整列序 ${c.label}`}
-                      title="Drag header to reorder; Alt+← / Alt+→"
-                      data-drag-key={c.key}
-                      {...reorder.handleProps(c.key)}
-                    >
-                      <DragHandle />
-                    </button>
-                  )}
-                </span>
-                {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。
+                  {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。
                     #463：手柄 right:-3px 会伸出最后一列右缘，令容器凭空多出 3px 横滚；
                     末列不渲染手柄（末列宽度由容器决定，本就不需要拖拽）。 */}
-                {index < shownColumns.length - 1 && (
-                  <span
-                    role="separator"
-                    tabIndex={0}
-                    aria-orientation="vertical"
-                    aria-label={`调整列宽 ${c.label}`}
-                    aria-valuemin={MIN_COL_WIDTH}
-                    aria-valuemax={MAX_COL_WIDTH}
-                    aria-valuenow={widths[c.key] ?? DEFAULT_COL_WIDTH}
-                    className="tc-col-resize"
-                    data-testid={`col-resize-${c.key}`}
-                    onPointerDown={(e) => startResize(c.key, e)}
-                    onDoubleClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const next = { ...widths };
-                      delete next[c.key];
-                      applyWidths(next);
-                    }}
-                    title="Drag to resize · Double-click to auto-fit"
-                    onKeyDown={(e) => {
-                      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const delta = e.key === "ArrowRight" ? 16 : -16;
-                      const currentW = widths[c.key] ?? DEFAULT_COL_WIDTH;
-                      const next = Math.round(Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, currentW + delta)));
-                      // 复用已有的 setWidths+onWidthsChange 组合封装（见上方 82-85 行），
-                      // 与指针拖拽路径保持同一条写入通道。
-                      applyWidths({ ...widths, [c.key]: next });
-                    }}
-                  />
-                )}
-              </th>
-            ))}
+                  {index < shownColumns.length - 1 && (
+                    <span
+                      role="separator"
+                      tabIndex={0}
+                      aria-orientation="vertical"
+                      aria-label={`调整列宽 ${c.label}`}
+                      aria-valuemin={MIN_COL_WIDTH}
+                      aria-valuemax={MAX_COL_WIDTH}
+                      aria-valuenow={widths[c.key] ?? DEFAULT_COL_WIDTH}
+                      className="tc-col-resize"
+                      data-testid={`col-resize-${c.key}`}
+                      onPointerDown={(e) => startResize(c.key, e)}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const next = { ...widths };
+                        delete next[c.key];
+                        applyWidths(next);
+                      }}
+                      title="Drag to resize · Double-click to auto-fit"
+                      onKeyDown={(e) => {
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const delta = e.key === "ArrowRight" ? 16 : -16;
+                        const currentW = widths[c.key] ?? DEFAULT_COL_WIDTH;
+                        const next = Math.round(Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, currentW + delta)));
+                        // 复用已有的 setWidths+onWidthsChange 组合封装（见上方 82-85 行），
+                        // 与指针拖拽路径保持同一条写入通道。
+                        applyWidths({ ...widths, [c.key]: next });
+                      }}
+                    />
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

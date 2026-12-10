@@ -245,6 +245,7 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
     // 初始 disabled（未 dirty）时禁用样式不反映正常状态配色：先真实编辑字段使 Save 启用。
     await page.locator("#settings-landing-path").fill("landings");
     await expect(save).toBeEnabled();
+    await expect(save).toHaveCSS("background-color", "rgb(101, 195, 103)");
     const css = await save.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { color: cs.color, backgroundColor: cs.backgroundColor };

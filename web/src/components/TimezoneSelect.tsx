@@ -43,14 +43,14 @@ export default function TimezoneSelect({
     combobox.closeDropdown();
   };
   return (
-    <Combobox store={combobox} withinPortal keepMounted={false} onOptionSubmit={(v) => choose(v)}>
-      <Combobox.Target>
+    <Combobox store={combobox} withinPortal onOptionSubmit={(v) => choose(v)}>
+      <Combobox.Target withExpandedAttribute>
         <input
           className="tc-input w-[280px]"
           autoComplete="off"
           role="combobox"
-          aria-expanded={open}
           aria-autocomplete="list"
+          aria-label="Timezone"
           data-testid={testId}
           placeholder={placeholder}
           value={open ? query : formatTimezoneOption(value)}

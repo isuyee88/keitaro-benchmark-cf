@@ -1,7 +1,7 @@
 // SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
 // 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
 import type { ReactNode } from "react";
-import { Button, Checkbox, NumberInput, Radio } from "@mantine/core";
+import { Checkbox, NumberInput, Radio } from "@mantine/core";
 
 import { Icon } from "../../components/icons";
 import { useHelp } from "../../components/HelpPanel";
@@ -58,9 +58,15 @@ export function SettingsShell({
         <div className="ml-auto flex items-center gap-3">
           {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">Saved</span>}
           {onSave && (
-            <Button className="min-w-[61px]" onClick={onSave} disabled={saving || !dirty} data-testid="settings-save">
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary min-w-[61px]"
+              onClick={onSave}
+              disabled={saving || !dirty}
+              data-testid="settings-save"
+            >
               {saving ? "Saving…" : "Save"}
-            </Button>
+            </button>
           )}
         </div>
       </header>
