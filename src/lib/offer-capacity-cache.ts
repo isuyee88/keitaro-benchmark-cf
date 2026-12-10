@@ -202,7 +202,14 @@ function isSameCapacityDay(entry: Entry, businessNowMs: number): boolean {
 }
 
 /** 高水位判据：开启 Cap 且尚未耗尽时，日上限或总上限任一用量 ≥90% 即自动收窄新鲜度窗口（默认 15s），
- *  兼顾平时 3600s 零 D1 读与临近打满时的精准止停。 */
+ *  兼顾平时 3600s 零 D1 读与临近打满时的精准止停。
+ *
+ *  #1187 D1 F3（不重复造）：容量「独立 cap 短 TTL」在此得出结论——**不加** CAPACITY_SLOT_TTL_SEC。
+ *  ① 近满快失效已由本高水位（≥90% → min(TTL, CAPACITY_HIGH_WATERMARK_TTL_SEC)=15s）覆盖；
+ *  ② Entry.value 从不携带 exhausted=true：触顶 Offer 经 resolveCapacityOffer 走替代链（exhausted=false）
+ *     或无替代返回 null 被缓存，故一个只对 exhausted 生效的短 TTL 在读路径上永不触发（死开关）；
+ *  ③ null 拒绝条目任意 TTL 都保持拒绝，恢复靠写回 epoch bump，不等 TTL。
+ *  见 env-tuning.ts #1187 注释。仅当未来缓存开始落 exhausted=true 快照时，才需在此补独立的 slot 短 TTL。 */
 export function isHighWatermarkCapacity(entry: Entry): boolean {
   const cap = entry.value?.capacity;
   if (!cap || !cap.enabled || cap.exhausted) return false;

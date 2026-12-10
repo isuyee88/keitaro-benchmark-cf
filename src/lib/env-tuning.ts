@@ -182,6 +182,15 @@ export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS"
 export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIGH_WATERMARK_TTL_SEC">>): number {
   return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, 15, 3, 300) * 1000;
 }
+// #1187 D1 F3：容量「独立 cap 短 TTL」判定为**不新增** CAPACITY_SLOT_TTL_SEC（等价已有机制，避免重复造死开关）：
+// 1) 近满（用量 ≥90%、未触顶）场景已被上方 capacityHighWatermarkTtlMs（默认 15s）覆盖——打满前的最后一段
+//    缓存新鲜度已收窄到秒级，转满跃迁 ≤15s 即可察觉并触发 epoch bump 全网传播；
+// 2) 关键事实：容量缓存（offer-capacity-cache.ts / capacity-cache-writeback.ts 的 Entry.value）**从不落 exhausted=true**——
+//    触顶 Offer 在 resolveCapacityOffer 中要么走替代链（返回替代 Offer，exhausted=false）、要么无替代返回 null 被缓存。
+//    因此一个只对 `capacity.exhausted` 生效的短 TTL 在读路径上永远不会生效，是空转的死开关；
+// 3) 已触顶的 null（无替代拒绝）条目任何 TTL 下都保持拒绝（恢复靠写回 epoch bump 重新放行，不等 TTL），
+//    故为 null 单独加短 TTL 也无收益。
+// 结论：现有 CAPACITY_HIGH_WATERMARK_TTL_SEC 已是「容量条目快速失效」的等价机制，不重复造；如需更敏锐只需调小它。
 
 /** 12. Flow limit_clicks 已满熔断 isolate memo 时长（ms），默认 5000ms，允许 0..60000ms（0=关闭）。 */
 export function flowCapExhaustedMemoMs(env?: Partial<Pick<Env, "FLOW_CAP_EXHAUSTED_MEMO_MS">>): number {
