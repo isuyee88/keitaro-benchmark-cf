@@ -11,6 +11,7 @@ import {
   type EntityName,
   type EntityRow,
 } from "../lib/entities";
+import { useEscapeLayer } from "../lib/dialog-layer";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { canSelectEntityReference } from "../lib/entity-reference";
 import Modal from "./Modal";
@@ -141,10 +142,14 @@ export default function RelationSelect({
     onChange(next);
     close();
   };
+  const dropdownOpen = open && !disabled;
   const combobox = useCombobox({
-    opened: open && !disabled,
+    opened: dropdownOpen,
     onDropdownClose: () => close(),
   });
+  // #1148：下拉是当前最上层可交互浮层，展开期间注册到 dialog 栈；Escape 由本层消费（收起下拉、还原选中值）。
+  // 否则整页/子弹窗在 window capture 级抢走 Escape 并直接关闭编辑器（见 lib/dialog-layer.ts）。
+  useEscapeLayer(close, dropdownOpen);
   const create = useMutation({
     mutationFn: () =>
       createEntity(
@@ -217,11 +222,9 @@ export default function RelationSelect({
               } else if (event.key === "Enter" && open) {
                 event.preventDefault();
                 if (!searching && !pages.isFetching && items[active]) choose(items[active].value);
-              } else if (event.key === "Escape" && open) {
-                event.preventDefault();
-                event.stopPropagation();
-                close();
               } else if (event.key === "Tab") close();
+              // Escape 不在这里处理：下拉展开时由 useEscapeLayer 作为栈顶消费（含 preventDefault +
+              // stopImmediatePropagation），避免下层 dialog 抢走事件；收起后 Escape 继续归下层（离开编辑器）。
             }}
           />
         </Combobox.Target>
@@ -241,6 +244,11 @@ export default function RelationSelect({
                     value={item.value || "__clear__"}
                     active={item.value === value}
                     selected={active === index}
+                    // WAI-ARIA 1.2 单选 listbox：选中态只能由 aria-selected 表达。
+                    // Mantine Combobox.Option 只输出 data-combobox-active / data-combobox-selected，
+                    // 从不输出 aria-selected（#874 迁移丢失的旧实现语义），因此这里显式补齐；
+                    // 键盘光标（selected/active）继续用 data 标记，不参与 aria-selected。
+                    aria-selected={item.value === value}
                     onMouseMove={() => setActive(index)}
                   >
                     <div className="flex w-full items-baseline justify-between gap-3 text-sm">
@@ -269,19 +277,22 @@ export default function RelationSelect({
                   </button>
                 </div>
               )}
+              {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
+                // 分页动作必须在 listbox 内（与 Retry 同处一条下拉列表）：#874 迁移把下拉拆成
+                // Combobox.Options + 兄弟节点后，「Load more」掉出了 role=listbox 容器，
+                // 验收契约（#292）要求下拉内的分页/重试控件仍在同一个列表容器里可得。
+                <button
+                  type="button"
+                  className="tc-link w-full px-3 py-2 text-left text-sm"
+                  disabled={pages.isFetchingNextPage}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void pages.fetchNextPage()}
+                >
+                  {pages.isFetchingNextPage ? "Loading…" : "Load more"}
+                </button>
+              )}
             </Combobox.Options>
           </ScrollArea.Autosize>
-          {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
-            <button
-              type="button"
-              className="tc-link w-full px-3 py-2 text-left text-sm"
-              disabled={pages.isFetchingNextPage}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => void pages.fetchNextPage()}
-            >
-              {pages.isFetchingNextPage ? "Loading…" : "Load more"}
-            </button>
-          )}
           {allowCreate && creatable.has(entity) && (
             <button
               type="button"
