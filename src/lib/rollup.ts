@@ -110,6 +110,19 @@ INSERT INTO click_stats_hourly (
 ON CONFLICT(hour_utc, ${ROLLUP_DIMS.map((d) => D1_COL[d]).join(", ")})
 DO UPDATE SET clicks = excluded.clicks, uniques = excluded.uniques, updated_at = excluded.updated_at`;
 
+const EXISTING_HOUR_SQL = `
+SELECT ${ROLLUP_DIMS.map((d) => `${D1_COL[d]} AS ${d}`).join(", ")}, clicks, uniques
+FROM click_stats_hourly
+WHERE hour_utc = ?`;
+
+const DELETE_TUPLE_SQL = `
+DELETE FROM click_stats_hourly
+WHERE hour_utc = ? AND ${ROLLUP_DIMS.map((d) => `${D1_COL[d]} = ?`).join(" AND ")}`;
+
+function rollupTupleKey(row: Pick<RollupRow, RollupDim>): string {
+  return JSON.stringify(ROLLUP_DIMS.map((dim) => row[dim]));
+}
+
 const RUN_SQL = `
 INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(hour_utc) DO UPDATE SET rows = excluded.rows, ok = excluded.ok, error = excluded.error, updated_at = excluded.updated_at`;
@@ -172,7 +185,7 @@ async function completeHourRows(
   return [...merged.values()];
 }
 
-/** 查完 AE 后在一个 D1 事务发布整小时。失败保留旧快照并记录 ok=0，交由调用方重试。 */
+/** 查完 AE 后在一个 D1 事务发布整小时（增量 upsert + 仅删消失行）。失败保留旧快照并记录 ok=0，交由调用方重试。 */
 export async function rollupHour(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hourISO: string,
@@ -181,18 +194,40 @@ export async function rollupHour(
   const { from, to } = hourRange(hourISO);
   const now = new Date().toISOString();
   try {
-    const rows = await completeHourRows(env, from, to);
-    // D1 batch is one transaction: a later insert or the success marker failing
-    // rolls back the deletion and every replacement row. Never split this commit.
-    // Each row statement has 14 bindings (< D1's 100); the entire batch is subject
-    // to D1's 30-second timeout, which must fail the whole hour rather than publish part.
-    await executeBatch(env.DB, [
-      prepareStmt(env.DB, "DELETE FROM click_stats_hourly WHERE hour_utc = ?", [hourISO]),
-      ...rows.map((r) =>
-        prepareStmt(env.DB, INSERT_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now]),
-      ),
-      prepareStmt(env.DB, RUN_SQL, [hourISO, rows.length, 1, null, now]),
+    const [rows, existingRaw] = await Promise.all([
+      completeHourRows(env, from, to),
+      queryAll<Record<string, unknown>>(env.DB, EXISTING_HOUR_SQL, [hourISO]),
     ]);
+    const existingByKey = new Map<string, RollupRow>();
+    for (const row of mapRollupRows(existingRaw)) {
+      existingByKey.set(rollupTupleKey(row), row);
+    }
+
+    const statements: D1PreparedStatement[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const r of rows) {
+      const key = rollupTupleKey(r);
+      seenKeys.add(key);
+      const prev = existingByKey.get(key);
+      if (prev && prev.clicks === r.clicks && prev.uniques === r.uniques) continue;
+      statements.push(
+        prepareStmt(env.DB, INSERT_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now]),
+      );
+    }
+
+    for (const [key, prev] of existingByKey) {
+      if (seenKeys.has(key)) continue;
+      statements.push(prepareStmt(env.DB, DELETE_TUPLE_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => prev[d])]));
+    }
+
+    statements.push(prepareStmt(env.DB, RUN_SQL, [hourISO, rows.length, 1, null, now]));
+
+    // D1 batch is one transaction: a later upsert/delete or the success marker failing
+    // rolls back all changes in this batch. Never split this commit.
+    // Each row statement has <= 14 bindings (< D1's 100); the entire batch is subject
+    // to D1's 30-second timeout, which must fail the whole hour rather than publish part.
+    await executeBatch(env.DB, statements);
     const result: RollupResult = { hour: hourISO, rows: rows.length, ok: true };
     return result;
   } catch (e: any) {

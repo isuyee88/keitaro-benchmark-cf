@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { app } from "../src/app";
 
 // M1 单元测试：health 路由（纯 Hono app.request，不落真实 DB）。
-// 注意：测试环境没有 c.env.DB binding → DB 走 catch 分支，应返回 degraded 且 200。
+// 注意：测试环境没有 c.env.DB binding → 返回 degraded(unbound) 且 200；DB 绑定存在但探测失败 → 503。
 describe("GET /api/health", () => {
   it("returns 200 with status field", async () => {
     const res = await app.request("/api/health", {}, { DB: null as never, ENVIRONMENT: "test" });
@@ -15,10 +15,25 @@ describe("GET /api/health", () => {
     expect(body["ts"]).toBeTruthy();
   });
 
-  it("degraded and still 200 when DB unreachable", async () => {
+  it("degraded and still 200 when DB binding is absent", async () => {
     const res = await app.request("/api/health", {}, { DB: null as never, ENVIRONMENT: "test" });
+    expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, string>;
-    expect(body["db"]).toBe("unreachable");
+    expect(body["status"]).toBe("degraded");
+    expect(body["db"]).toBe("unbound");
+  });
+
+  it("returns 503 degraded when DB binding is present but unreachable", async () => {
+    const failingDb = {
+      prepare: () => {
+        throw new Error("d1 down");
+      },
+    } as never;
+    const res = await app.request("/api/health", {}, { DB: failingDb, ENVIRONMENT: "test" });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as Record<string, string>;
+    expect(body["status"]).toBe("degraded");
+    expect(body["db"]).toBe("error");
   });
 
   it("responds 404 on unknown api path (not swallowed by assets)", async () => {

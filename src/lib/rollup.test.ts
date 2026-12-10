@@ -164,6 +164,70 @@ describe("rollupHour", () => {
     }
   });
 
+  it("skips unchanged rows on idempotent re-run without full-hour DELETE", async () => {
+    const db = await createTestD1();
+    try {
+      const rows = [row({ subId: "a", clicks: "3", uniques: "2" }), row({ subId: "b", clicks: "5", uniques: "4" })];
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv(rows) as any }, HOUR);
+
+      const preparedSqls: string[] = [];
+      const prepareSpy = vi.fn((sql: string) => {
+        preparedSqls.push(sql);
+        return db.prepare(sql);
+      });
+      const spiedDb = { ...db, prepare: prepareSpy, batch: db.batch.bind(db) };
+
+      const second = await rollupHour({ DB: spiedDb as any, ANALYTICS_SQL: aeEnv(rows) as any }, HOUR);
+      expect(second).toEqual({ hour: HOUR, rows: 2, ok: true });
+      expect(preparedSqls.some((s) => /DELETE\s+FROM\s+click_stats_hourly\s+WHERE\s+hour_utc\s*=\s*\?/i.test(s))).toBe(
+        false,
+      );
+      expect(preparedSqls.some((s) => /INSERT\s+INTO\s+click_stats_hourly/i.test(s))).toBe(false);
+      expect(await db.prepare("SELECT COUNT(*) n, SUM(clicks) clicks FROM click_stats_hourly").first()).toEqual({
+        n: 2,
+        clicks: 8,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("upserts only changed rows when re-running an hour with partial updates", async () => {
+    const db = await createTestD1();
+    try {
+      const initial = [
+        row({ subId: "unchanged", clicks: "3", uniques: "2" }),
+        row({ subId: "changed", clicks: "5", uniques: "4" }),
+      ];
+      await rollupHour({ DB: db, ANALYTICS_SQL: aeEnv(initial) as any }, HOUR);
+
+      const preparedSqls: string[] = [];
+      const prepareSpy = vi.fn((sql: string) => {
+        preparedSqls.push(sql);
+        return db.prepare(sql);
+      });
+      const spiedDb = { ...db, prepare: prepareSpy, batch: db.batch.bind(db) };
+
+      const updated = [
+        row({ subId: "unchanged", clicks: "3", uniques: "2" }),
+        row({ subId: "changed", clicks: "9", uniques: "4" }),
+      ];
+      await rollupHour({ DB: spiedDb as any, ANALYTICS_SQL: aeEnv(updated) as any }, HOUR);
+
+      const insertCount = preparedSqls.filter((s) => /INSERT\s+INTO\s+click_stats_hourly/i.test(s)).length;
+      expect(insertCount).toBe(1);
+      expect(preparedSqls.some((s) => /DELETE\s+FROM\s+click_stats_hourly\s+WHERE\s+hour_utc\s*=\s*\?/i.test(s))).toBe(
+        false,
+      );
+      expect(await db.prepare("SELECT COUNT(*) n, SUM(clicks) clicks FROM click_stats_hourly").first()).toEqual({
+        n: 2,
+        clicks: 12,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("写入 10 维行；重跑同小时覆盖计数（幂等）", async () => {
     const db = await createTestD1();
     const query = vi.fn().mockResolvedValueOnce({ data: [row({ clicks: "3", uniques: "2" })] });

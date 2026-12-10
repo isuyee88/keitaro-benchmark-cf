@@ -23,7 +23,7 @@ describe("GET /api/health", () => {
     const response = await health.request("/", {}, configured as never);
     expect(await response.json()).toMatchObject({ landingDeliveryProtocol: { reader: 2, publisher: 2 } });
   });
-  it("reports degraded health when the database request fails", async () => {
+  it("reports degraded 503 health when the database request fails", async () => {
     const response = await health.request("/", {}, {
       ENVIRONMENT: "preview",
       DB: {
@@ -33,8 +33,57 @@ describe("GET /api/health", () => {
       },
     } as never);
 
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ status: "degraded", db: "error" });
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("reports degraded 503 health when the SELECT 1 probe times out", async () => {
+    vi.useFakeTimers();
+    try {
+      const responsePromise = health.request("/", {}, {
+        ENVIRONMENT: "preview",
+        DB: {
+          prepare: () => ({
+            bind: () => ({ first: () => new Promise(() => {}) }),
+            first: () => new Promise(() => {}),
+          }),
+        },
+      } as never);
+      await vi.advanceTimersByTimeAsync(1000);
+      const response = await responsePromise;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ status: "degraded", db: "error" });
+      expect(response.headers.get("cache-control")).toContain("no-store");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("runs a lightweight SELECT 1 probe before reading schema_version", async () => {
+    const prepared: string[] = [];
+    const response = await health.request("/", {}, {
+      ENVIRONMENT: "preview",
+      DB: {
+        prepare: (sql: string) => {
+          prepared.push(sql);
+          return {
+            bind: () => ({ first: vi.fn().mockResolvedValue({ value: "1.4.0" }) }),
+            first: vi.fn().mockResolvedValue({ "1": 1 }),
+          };
+        },
+      },
+    } as never);
+
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "degraded", db: "unreachable" });
+    expect(prepared[0]).toBe("SELECT 1");
+    expect(await response.json()).toMatchObject({ status: "ok", db: "1.4.0" });
+  });
+
+  it("keeps 200 degraded response when DB binding is absent in stub environments", async () => {
+    const response = await health.request("/", {}, { ENVIRONMENT: "test" } as never);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "degraded", db: "unbound" });
     expect(response.headers.get("cache-control")).toContain("no-store");
   });
 
