@@ -292,6 +292,34 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # 只读探测：验证 Actions 具备 Cloudflare 远端只读能力（含 D1 SELECT）。
+  # 目的：strict 部署目前在 GHA 上因「stage 证据只在发布本机」而失败；
+  # 若本 job 通过，说明 CI 可做远端核验，从而能把证据生成也移交 CI、恢复自动部署。
+  # 非阻塞：失败只作能力探测信号，不拦合并。
+  cloudflare-read-probe:
+    name: cloudflare read probe (non-blocking)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Probe Cloudflare read access (D1 list + SELECT)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/scripts/dev/cloudflare-read-probe.mjs --json | tee cloudflare-read-probe.json
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-read-probe
+          path: cloudflare-read-probe.json
+          retention-days: 14
+          if-no-files-found: ignore
+
   codex:
     name: codex config check (non-blocking)
     runs-on: ubuntu-latest
