@@ -4,8 +4,18 @@ name: deploy
 #
 # 设计原则：**不绕过仓库既有发布门禁**。
 #   本 workflow 不是裸 `wrangler deploy`（AGENTS.md 明令禁止），而是调用仓库唯一发布入口
-#   `node ops/run.mjs deploy prod --yes`，并先在本 job 内跑出 `local/preflight` 收据并发布
-#   commit status，使 strict 模式**合法通过**，而不是靠 --bypass 蒙过门禁。
+#   `node ops/run.mjs deploy prod --yes`（strict）。strict 真实校验（2026-12-10 回代码核实）：
+#     1) 干净 checkout，HEAD 等于当前远端 main，且该 main 提交恰好对应一个已合并到 main 的 PR
+#        （`ops/scripts/dev/manual-release.mjs:53-59,100-106`）；
+#     2) 该 PR head 上**恰好一条** `local/preflight` success commit status
+#        （`ops/scripts/dev/local-release-evidence.mjs:162-177`）；
+#     3) `<git-common-dir>/local-release-evidence/<head>/` 下的 preflight.json / stage.json / business.json
+#        归档，且 PR head tree 与 main merge tree 一致（`local-release-evidence.mjs:92-104,199-207`）；
+#     4) 上一版 reader floor 的独立权威证据（`ops/scripts/dev/local-deploy.mjs`）。
+#   runner 内只能补第 2 项：检出精确 PR head → 跑仓库 preflight 脚本 → 归档收据 → 发布 status。
+#   第 3 项的 stage/business 归档只存在于发布本机，runner 上没有传输机制 → 自动部署会在 strict 门禁处
+#   **明确失败**并在 job summary 给出本机发布指引，绝不退回 `--bypass`。
+#   事故应急只保留手动 workflow_dispatch 且显式勾选 `bypass=true` 的入口（release.json 记录 evidenceMode=bypass）。
 #
 # 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（e2e/perf/codex）conclusion=failure，
 #   使自动部署不触发 → hotfix 合入后长时间不自动上线。故部署门禁与 merge 的 --early 对齐：
@@ -18,8 +28,9 @@ name: deploy
 #   （GITHUB_TOKEN 由 Actions 自动提供，用于 gh api 发布状态与查询已合并 PR）
 #
 # 触发：
-#   1) ci 在 main 上 completed（success 或「仅 flaky 非阻塞失败」）→ 自动部署（若 secrets 缺失则跳过并提示）
-#   2) 手动 workflow_dispatch（可选 emergency bypass，仅限事故）
+#   1) ci 在 main 上 completed（success 或「仅 flaky 非阻塞失败」）→ 自动 strict 部署
+#      （若 secrets 缺失、preflight 或 strict 证据不满足则明确失败并写 job summary；永不自动 bypass）
+#   2) 手动 workflow_dispatch（默认同样 strict；仅显式勾选 bypass=true 才是事故应急 bypass）
 
 on:
   workflow_run:
@@ -40,9 +51,11 @@ concurrency:
 
 permissions:
   contents: read
+  # 发布 local/preflight commit status（strict 的精确 head 证据）。
   statuses: write
   pull-requests: read
-  actions: write   # 允许 superseded 时自愈：dispatch 一个部署最新 main 的 run
+  # 允许 superseded 时自愈：dispatch 一个部署最新 main 的 run。
+  actions: write
 
 jobs:
   deploy:
@@ -60,7 +73,9 @@ jobs:
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 45
+    # strict 证据预生成会在 runner 内真实跑一遍 lint/typecheck/unit/ops/Codex 自检（与 ci.yml 的阻塞门禁同源），
+    # 叠加 build/上传/健康核验，留足 60 分钟。
+    timeout-minutes: 60
     steps:
       - name: Resolve target commit
         id: target
@@ -143,10 +158,97 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
 
-      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、build/bundle → D1/DO/上传/健康）。
-      # GitHub Actions 环境中不存在本机 .git/local-release-evidence stage 归档，按 AGENTS.md 2026-11-28
-      # 书面授权使用 --bypass（ci.yml 已通过全部阻塞门禁；若为 flaky 非阻塞失败亦经 deploy-gate 放行）。
+      # strict 门禁绑定的是「本次发布对应 merged PR 的 head commit」，不是 main 的 merge commit：
+      #   manual-release.mjs:100-106 → readLocalReleaseEvidence；local-release-evidence.mjs:162-177
+      #   要求 PR head 上恰好一条 local/preflight success；:92-104 要求 common-dir 下该 head 的
+      #   preflight.json / stage.json / business.json；:199-207 要求 head tree == merge tree。
+      # 故本步骤解析 merged PR 与精确 head/tree，检出该 head，用仓库既有脚本真实跑
+      # lint/typecheck/unit/ops/Codex 自检并归档收据、发布 commit status（若已有唯一 success 则复用，
+      # 不重复发布 —— strict 只接受恰好一条）。stage/business 归档只存在于发布本机，见失败摘要。
+      - name: Preflight — certify and publish local/preflight for the exact PR head
+        id: preflight
+        if: >-
+          steps.latest.outputs.is_latest == 'true' &&
+          steps.creds.outputs.ready == 'true' &&
+          github.event.inputs.bypass != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          target="${{ steps.target.outputs.sha }}"
+          pulls="$(gh api "repos/$repo/commits/$target/pulls?per_page=100")"
+          merged="$(printf '%s' "$pulls" | jq --arg sha "$target" \
+            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]')"
+          if [ "$(printf '%s' "$merged" | jq 'length')" -ne 1 ]; then
+            echo "::error::目标 main 提交 $target 必须恰好对应一个已合并到 main 的 PR（strict 要求 merged PR + 精确 head）。实际：$merged"
+            exit 1
+          fi
+          number="$(printf '%s' "$merged" | jq -r '.[0].number')"
+          head="$(printf '%s' "$merged" | jq -r '.[0].head.sha')"
+          merge_tree="$(gh api "repos/$repo/git/commits/$target" --jq .tree.sha)"
+          head_tree="$(gh api "repos/$repo/git/commits/$head" --jq .tree.sha)"
+          if [ -z "$head" ] || [ "$merge_tree" != "$head_tree" ]; then
+            echo "::error::PR #$number head tree ($head_tree) 与 main merge tree ($merge_tree) 不一致；strict 要求同树，请先把分支更新到最新 main 再合并。"
+            exit 1
+          fi
+          echo "strict 证据目标：main=$target pr=#$number head=$head tree=$head_tree"
+
+          statuses="$(gh api "repos/$repo/commits/$head/status?per_page=100")"
+          count="$(printf '%s' "$statuses" | jq '[.statuses[] | select(.context == "local/preflight")] | length')"
+          success="$(printf '%s' "$statuses" | jq '[.statuses[] | select(.context == "local/preflight" and .state == "success")] | length')"
+          publish=false
+          if [ "$count" -eq 0 ]; then
+            publish=true
+          elif [ "$count" -ne 1 ] || [ "$success" -ne 1 ]; then
+            echo "::error::PR head $head 上 local/preflight 状态数量=$count success=$success；strict 只接受恰好一条 success，重复或失败状态无法靠再发布一条修复（请用新提交重跑）。"
+            exit 1
+          fi
+
+          git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --no-tags origin "refs/pull/$number/head"
+          git checkout --detach "$head"
+          if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+            echo "::error::检出 PR head 后工作树不干净，无法认证精确 HEAD。"
+            git status --porcelain --untracked-files=normal
+            exit 1
+          fi
+          node ops/scripts/dev/preflight-push.mjs
+          if [ "$publish" = "true" ]; then
+            node ops/scripts/dev/preflight-push.mjs --publish
+          else
+            echo "复用 PR head 上已有的唯一 local/preflight success；只归档收据，不重复发布状态。"
+          fi
+
+          common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+          receipt="$common/local-release-evidence/$head/preflight.json"
+          if [ ! -f "$receipt" ]; then
+            echo "::error::未生成 $receipt；strict 发布要求精确 PR head 的 preflight 收据。"
+            exit 1
+          fi
+          git checkout --detach "$target"
+          test "$(git rev-parse HEAD)" = "$target"
+
+          {
+            echo "## strict 证据清单（PR #$number，head=$head）"
+            echo ""
+            echo "- ✅ local/preflight 收据：\`local-release-evidence/$head/preflight.json\`"
+            if [ "$publish" = "true" ]; then
+              echo "- ✅ local/preflight commit status：已发布 success"
+            else
+              echo "- ✅ local/preflight commit status：复用已有 success（未重复发布）"
+            fi
+            if [ -f "$common/local-release-evidence/$head/stage.json" ] && [ -f "$common/local-release-evidence/$head/business.json" ]; then
+              echo "- ✅ remote stage 归档（stage.json / business.json）：已存在"
+            else
+              echo "- ⚠️ remote stage 归档（stage.json / business.json）：本 runner 上不存在；strict 会在该证据处明确拒绝（本机发布指引见若部署失败时的 summary）。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、preflight/stage/floor 证据 → D1/DO/上传/健康）。
+      # strict 是默认路径；上一状态已为精确 PR head 生成/发布 local/preflight。
+      # 唯一例外：手动 workflow_dispatch 且显式勾选 bypass=true（事故应急，release.json 记录 evidenceMode=bypass）。
       - name: Deploy via ops/run.mjs
+        id: deploy
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -156,11 +258,20 @@ jobs:
           # 操作人设仓库变量 LOCAL_RELEASE_BASELINE_VERSION=<已核实 reference version UUID>，
           # 部署门禁按 proveSecretSuccessor 用该 reference 重建立 provenance 后放行；未设则不注入、行为不变。
           RELEASE_BASELINE: ${{ vars.LOCAL_RELEASE_BASELINE_VERSION }}
+          # 唯一 bypass 开关：仅手动 workflow_dispatch 且显式勾选 bypass=true 才是 true；
+          # 自动触发（workflow_run）恒为 false，永不走 bypass。
+          ALLOW_BYPASS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass == 'true' }}
         run: |
+          set -euo pipefail
           if [ -n "$RELEASE_BASELINE" ]; then
             export LOCAL_RELEASE_BASELINE_VERSION="$RELEASE_BASELINE"
           fi
-          node ops/run.mjs deploy prod --yes --bypass
+          if [ "$ALLOW_BYPASS" = "true" ]; then
+            echo "::warning::BYPASS 模式发布（workflow_dispatch 显式应急）：跳过 preflight/stage/floor 证据门禁，release.json 记录 evidenceMode=bypass；该发布不得作为后续 strict 的 reader floor。"
+            node ops/run.mjs deploy prod --yes --bypass
+          else
+            node ops/run.mjs deploy prod --yes
+          fi
 
       - name: Post-deploy health check
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
@@ -182,3 +293,49 @@ jobs:
         run: |
           echo "::error::自动部署已跳过：缺少 Cloudflare 凭据，未向 Cloudflare 发布新版本。"
           exit 1
+
+      # 可用性兜底（2026-12-10 #1196）：任何一步失败都必须显式失败并写清原因/下一步，
+      # 不允许「静默退回 bypass」。本步骤不改变 job 结论，只把失败原因和可操作指引落到 job summary。
+      - name: Failure summary — explain, never silently bypass
+        if: failure()
+        run: |
+          {
+            echo "## 生产部署失败（已显式失败，未退回 bypass）"
+            echo ""
+            echo "- 触发方式：\`${{ github.event_name }}\`"
+            echo "- 目标 main：\`${{ steps.target.outputs.sha }}\`"
+            echo "- preflight：\`${{ steps.preflight.outcome }}\`"
+            echo "- deploy：\`${{ steps.deploy.outcome }}\`"
+            echo ""
+            if [ "${{ steps.preflight.outcome }}" = "failure" ]; then
+              echo "### 原因：strict 证据预生成失败"
+              echo "本次运行无法为精确 PR head 生成/发布 \`local/preflight\`。常见原因："
+              echo "1. 目标 main 提交不是恰好一个已合并 main 的 PR 的 merge commit；"
+              echo "2. PR head tree 与 main merge tree 不一致（分支未同步到最新 main）；"
+              echo "3. PR head 上已有失败或重复的 \`local/preflight\` 状态（strict 只接受恰好一条 success）；"
+              echo "4. lint/typecheck/unit/ops/Codex 自检在 CI 内真实失败。"
+              echo ""
+              echo "**不要用 bypass 掩盖**：修复后重新触发；仅事故时可手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`。"
+            elif [ "${{ steps.deploy.outcome }}" = "failure" ] && [ "${{ github.event.inputs.bypass }}" = "true" ]; then
+              echo "### 原因：显式 bypass 发布失败"
+              echo "本次是 \`workflow_dispatch\` 显式 bypass；失败发生在仍保留的 D1/DO/单次上传/健康核验等安全步骤，查看上方日志。"
+            elif [ "${{ steps.deploy.outcome }}" = "failure" ]; then
+              echo "### 原因：strict 发布门禁拒绝（\`node ops/run.mjs deploy prod --yes\`）"
+              echo "strict 要求全部成立：merged PR + 精确 main/tree + PR head 恰好一条 \`local/preflight\` success +"
+              echo "本机 \`<git-common-dir>/local-release-evidence/<head>/\` 的 preflight/stage/business 归档 + reader floor。"
+              echo ""
+              echo "GitHub Actions runner 只能生成本次 preflight 收据/状态；remote stage 的 stage.json/business.json"
+              echo "归档只存在于发布本机，当前仓库没有把它上送到 runner 的机制，因此自动部署会在该证据处明确失败。"
+              echo ""
+              echo "**可操作**："
+              echo "1. 本机按 \`ops/runbook/local-release.md\` §3 对 PR head 跑 preflight + \`stage-verify\`，"
+              echo "   合并后在干净 exact-main 上执行 \`node ops/run.mjs deploy prod --yes\`（strict）；"
+              echo "2. 事故应急：手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`（唯一保留的 bypass 入口）；"
+              echo "3. 长期修复：为自动部署补上「本机 stage 证据 → runner」的传输机制，或按 runbook 退役本 workflow 的自动触发。"
+            else
+              echo "### 原因：部署前置步骤失败（deploy gate / superseded catch-up / 凭据 / setup-workspace）"
+              echo "查看对应步骤日志；凭据缺失时在 Settings → Secrets and variables → Actions 配置 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。"
+            fi
+            echo ""
+            echo "> 自动触发路径永不 bypass；本 workflow 不存在「静默退回 bypass」的路径。"
+          } >> "$GITHUB_STEP_SUMMARY"

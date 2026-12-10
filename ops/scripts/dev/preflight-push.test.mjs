@@ -107,6 +107,83 @@ test("GitHub workflows never run bare wrangler deploy and deploy.yml serializes 
     assert.match(deployText, /concurrency:/);
   }
 });
+test("deploy.yml certifies the exact PR head before deploying strict and confines --bypass to explicit dispatch", () => {
+  // strict 门禁校验的是 merged PR 的 head commit，不是 main 的 merge commit：
+  // local-release-evidence.mjs 先按 merge SHA 找到 PR，再要求该 PR head 上恰好一条
+  // local/preflight success 以及 common-dir/local-release-evidence/<head>/ 的 preflight/stage/business 归档。
+  // 因此 deploy.yml 必须先为 PR head 生成/发布证据，再以 strict 调用仓库唯一发布入口。
+  const workflow = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
+  const steps = [];
+  const lines = workflow.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const start = /^ {6}- (?:name|uses): (.*)$/.exec(lines[index]);
+    if (!start) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end += 1) {
+      if (/^ {6}- /.test(lines[end]) || /^ {0,4}\S/.test(lines[end])) break;
+      body.push(lines[end]);
+    }
+    steps.push({ title: start[1], text: body.join("\n") });
+    index = end - 1;
+  }
+  const preflightIndex = steps.findIndex(
+    (step) => /preflight/i.test(step.title) && /ops\/scripts\/dev\/preflight-push\.mjs/.test(step.text),
+  );
+  const deployIndex = steps.findIndex((step) => /Deploy via ops\/run\.mjs/i.test(step.title));
+  assert.ok(preflightIndex >= 0, "deploy.yml 必须包含生成 local/preflight 证据的步骤");
+  assert.ok(deployIndex >= 0, "deploy.yml 必须包含唯一的 ops/run.mjs 部署步骤");
+  assert.ok(preflightIndex < deployIndex, "preflight 证据步骤必须位于部署步骤之前");
+
+  const preflight = steps[preflightIndex];
+  assert.match(
+    preflight.text,
+    /^ {10}node ops\/scripts\/dev\/preflight-push\.mjs$/m,
+    "必须在 PR head 上真实跑 preflight",
+  );
+  assert.match(preflight.text, /preflight-push\.mjs --publish/, "必须发布 local/preflight commit status");
+  assert.match(preflight.text, /GH_TOKEN/, "发布 status 必须带 GH_TOKEN");
+  assert.match(preflight.text, /github\.event\.inputs\.bypass/, "preflight 必须显式区分事故 bypass 路径");
+  assert.match(
+    preflight.text,
+    /git checkout --detach/,
+    "preflight 必须检出精确 PR head（strict 绑定 PR head，不是 merge SHA）",
+  );
+
+  const deploy = steps[deployIndex];
+  const executed = deploy.text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+  const bypass = executed.map((line, index) => ({ line, index })).filter(({ line }) => /--bypass/.test(line));
+  const strict = executed
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /node ops\/run\.mjs deploy prod --yes\s*$/.test(line));
+  assert.equal(bypass.length, 1, "deploy.yml 只能保留一处 --bypass");
+  assert.equal(strict.length, 1, "deploy.yml 必须保留一处 strict 部署命令");
+  assert.match(bypass[0].line, /node ops\/run\.mjs deploy prod --yes --bypass/, "bypass 命令必须与 strict 命令同形");
+  const guard = executed.findIndex((line) => /if \[ "\$ALLOW_BYPASS" = "true" \]/.test(line));
+  assert.ok(guard >= 0 && guard < bypass[0].index, "--bypass 必须在显式守卫之后");
+  const fallback = executed.findIndex((line, index) => index > bypass[0].index && /^\s*else\s*$/.test(line));
+  assert.ok(
+    fallback > bypass[0].index && fallback < strict[0].index,
+    "strict 部署必须是守卫的 else 分支（自动触发永不 bypass）",
+  );
+  assert.match(
+    deploy.text,
+    /ALLOW_BYPASS: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.event\.inputs\.bypass == 'true' \}\}/,
+    "ALLOW_BYPASS 只能由 workflow_dispatch 且 inputs.bypass == true 打开",
+  );
+
+  const otherBypass = steps
+    .filter((_, index) => index !== deployIndex)
+    .some((step) => step.text.split(/\r?\n/).some((line) => /--bypass/.test(line) && !/^\s*#/.test(line)));
+  assert.equal(otherBypass, false, "除部署步骤外任何步骤都不得执行 --bypass");
+
+  const summary = steps.find((step) => /if: failure\(\)/.test(step.text) && /\$GITHUB_STEP_SUMMARY/.test(step.text));
+  assert.ok(summary, "失败时必须写 job summary，明确失败原因而不是静默退回 bypass");
+  assert.match(summary.text, /strict/i);
+  assert.match(summary.text, /bypass/i);
+  assert.doesNotMatch(workflow, /continue-on-error:\s*true/, "strict/preflight 步骤不得 continue-on-error");
+  assert.match(workflow, /^ {2}statuses: write$/m, "发布 local/preflight 需要 statuses: write 权限");
+});
 test("publish-after-push refuses to publish when the remote never advertises HEAD", (t) => {
   const { cwd } = repository(t);
   const bare = mkdtempSync(join(tmpdir(), "preflight-remote-"));
