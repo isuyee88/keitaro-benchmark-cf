@@ -203,7 +203,12 @@ export default function MantineLogTable<T>({
   });
 
   return (
-    <div data-column-order-group data-testid={tableId} aria-busy={skeletonActive || undefined}>
+    <div
+      data-column-order-group
+      data-testid={tableId}
+      aria-busy={skeletonActive || undefined}
+      onClickCapture={reorder.onClickCapture}
+    >
       {skeletonActive && <span className="sr-only">{emptyText}</span>}
       <DataTable<T>
         key={widthVersion}

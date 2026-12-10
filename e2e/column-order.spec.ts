@@ -48,8 +48,11 @@ test("Escape cancels a header drag without sorting and preserves the next intent
   await page.waitForTimeout(100);
   await page.mouse.up();
   await page.waitForTimeout(150);
-  expect(requests.some((url) => url.searchParams.has("sort"))).toBe(false);
+  expect(
+    requests.filter((url) => url.pathname === "/api/admin/logs/clicks").some((url) => url.searchParams.has("sort")),
+  ).toBe(false);
   await expect(page.getByTestId("click-table").locator("thead th")).toHaveText(before);
+  await page.waitForTimeout(300);
   await sortable.click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
 });

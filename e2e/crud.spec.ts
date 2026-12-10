@@ -132,6 +132,6 @@ test("服务端校验失败（409 唯一冲突）在表单上方显示", async (
   await page.getByTestId("field-offers-name").fill("dup");
   await page.getByTestId("field-offers-url").fill("https://example.com/dup");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("unique constraint violated");
+  await expect(page.getByTestId("entity-form-error")).toHaveText("unique constraint violated");
   await expect(page).toHaveURL(/\/offers\/new$/);
 });

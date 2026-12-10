@@ -57,7 +57,7 @@ export default function Modal({
       centered
       zIndex={300 + depth * 10}
       lockScroll={false}
-      closeOnEscape={false}
+      closeOnEscape
       trapFocus={false}
       returnFocus={false}
       closeButtonProps={{ "aria-label": t("_24") }}

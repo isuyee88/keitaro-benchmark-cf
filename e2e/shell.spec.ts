@@ -374,8 +374,8 @@ test("Maintenance/Status 是弹层且 Esc 可关", async ({ page }) => {
   await page.goto("/");
   const sidebar = page.getByLabel("主导航");
   await sidebar.getByRole("button", { name: "维护", exact: true }).click();
-  await sidebar.getByRole("button", { name: "状态", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "状态" });
+  await sidebar.getByTestId("app-nav-action-status").click();
+  const dialog = page.getByRole("dialog", { name: /状态|Status/ });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

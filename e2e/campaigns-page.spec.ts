@@ -406,8 +406,8 @@ test.describe("campaigns page bulk and columns", () => {
         .getByTestId("campaigns-table")
         .locator("thead th [data-col-key]")
         .evaluateAll((els) => els.map((el) => el.getAttribute("data-col-key")));
-    // Name stays pinned first; the remaining columns follow the stored order.
-    await expect.poll(order).toEqual(["name", "clicks", "id", "conversions"]);
+    // Stored order is respected by the table and picker.
+    await expect.poll(order).toEqual(["clicks", "name", "id", "conversions"]);
 
     const clicks = page.locator('th[data-accessor="clicks"]');
     const before = (await clicks.boundingBox())!.width;
@@ -432,7 +432,7 @@ test.describe("campaigns page bulk and columns", () => {
 
     await page.reload();
     await expect(page.getByTestId("campaigns-table")).toBeVisible();
-    await expect.poll(order).toEqual(["name", "clicks", "id", "conversions"]);
+    await expect.poll(order).toEqual(["clicks", "name", "id", "conversions"]);
     expect((await page.locator('th[data-accessor="clicks"]').boundingBox())!.width).toBeGreaterThan(230);
   });
 
@@ -445,13 +445,14 @@ test.describe("campaigns page bulk and columns", () => {
         .evaluateAll((els) => els.map((el) => el.getAttribute("data-col-key")));
     await expect.poll(order).toContain("conversions");
     const initial = await order();
-    const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
     const source = page.getByTestId("campaigns-col-header-conversions");
     const target = page.getByTestId("campaigns-col-header-clicks");
-    await source.dispatchEvent("dragstart", { dataTransfer });
-    await target.dispatchEvent("dragover", { dataTransfer });
-    await target.dispatchEvent("drop", { dataTransfer });
-    await source.dispatchEvent("dragend", { dataTransfer });
+    const sBox = (await source.boundingBox())!;
+    const tBox = (await target.boundingBox())!;
+    await page.mouse.move(sBox.x + 12, sBox.y + sBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, { steps: 10 });
+    await page.mouse.up();
     const swapped = [...initial];
     swapped.splice(initial.indexOf("conversions"), 1);
     swapped.splice(initial.indexOf("clicks"), 0, "conversions");
@@ -1063,8 +1064,10 @@ test.describe("campaigns workbench #486/#538", () => {
     const lines = content.split("\r\n");
     const header = lines[0].split(",").map((cell) => cell.replaceAll('"', ""));
     const flowsIndex = header.indexOf("Flows");
+    const idIndex = header.indexOf("ID");
     expect(flowsIndex).toBeGreaterThanOrEqual(0);
-    const row1 = lines.find((line) => line.startsWith("1,"));
+    expect(idIndex).toBeGreaterThanOrEqual(0);
+    const row1 = lines.slice(1).find((line) => line.split(",")[idIndex]?.replaceAll('"', "") === "1");
     expect(row1).toBeTruthy();
     expect((row1 ?? "").split(",")[flowsIndex]).toBe("7");
     // 全量导出的分页请求确实带了受权限的投影（否则会把正数导成假 0）。

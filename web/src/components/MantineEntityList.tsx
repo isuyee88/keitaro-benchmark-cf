@@ -129,8 +129,15 @@ const EXPORT_MAX_ROWS = 5000;
 const EXPORT_PAGE_SIZE = 250;
 
 const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
-const defaultVisibleKeys = (name: EntityName) =>
-  ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
+const defaultVisibleKeys = (name: EntityName) => {
+  const keys = ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
+  const nameIdx = keys.indexOf("name");
+  if (nameIdx > 0) {
+    keys.splice(nameIdx, 1);
+    keys.unshift("name");
+  }
+  return keys;
+};
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
@@ -365,10 +372,32 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       fallbackVisible,
     ),
   );
-  const [columnOrder, setColumnOrder] = useState<string[]>(initialColumnState.order);
-  const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
-    initialColumnState.order.filter((key) => initialColumnState.visible.includes(key)),
-  );
+  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
+    const order = [...initialColumnState.order];
+    const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+    if (!hasCustomOrder) {
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+    }
+    return order;
+  });
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(() => {
+    const baseOrder = (() => {
+      const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+      if (hasCustomOrder) return initialColumnState.order;
+      const order = [...initialColumnState.order];
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+      return order;
+    })();
+    return baseOrder.filter((key) => initialColumnState.visible.includes(key));
+  });
   const [widths, setWidths] = useState<Record<string, number>>(initialColumnState.widths);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
@@ -869,7 +898,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   };
 
   const resetColumns = () => {
-    setColumnOrder(ui.columns.map((column) => column.key));
+    setColumnOrder(() => {
+      const order = ui.columns.map((column) => column.key);
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+      return order;
+    });
     setVisibleKeys(fallbackVisible);
     setWidths({});
   };
@@ -1773,7 +1810,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     cellsClassName: column.align === "right" || column.kind === "id" ? "tabular-nums" : undefined,
     sortable: sortableKeys.has(column.key),
     resizable: false,
-    pinned: column.kind === "name" && !narrow ? "left" : undefined,
+    ...(column.kind === "name" && !narrow && visibleColumns[0]?.kind === "name"
+      ? {
+          customCellAttributes: () => ({ "data-pinned": "left" }),
+        }
+      : {}),
     render: (row) => {
       if (column.kind === "name") {
         const label = String(name === "domains" ? (row.hostname ?? "") : (row.name ?? row.id));
@@ -2282,7 +2323,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   }
                 }}
               >
-                <Stack gap={4} data-testid="column-order-list" data-column-order-group>
+                <Stack
+                  gap={4}
+                  data-testid="column-order-list"
+                  data-column-order-group
+                  onClickCapture={pickerReorder.onClickCapture}
+                >
                   {orderedPickerColumns.map((column) => {
                     const position = visibleKeys.indexOf(column.key);
                     return (
@@ -2742,7 +2788,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         </Text>
       )}
 
-      <div data-testid="entity-table" data-column-order-group>
+      <div data-testid="entity-table" data-column-order-group onClickCapture={reorder.onClickCapture}>
         <DataTable
           className="tc-mantine-table"
           data-testid={`${name}-table`}
@@ -2755,7 +2801,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           scrollViewportRef={scrollViewportRef}
           highlightOnHover
           withTableBorder
-          pinFirstColumn={false}
+          pinFirstColumn={!narrow}
           sortStatus={sortStatus}
           onSortStatusChange={(status) => {
             setSort(String(status.columnAccessor));
