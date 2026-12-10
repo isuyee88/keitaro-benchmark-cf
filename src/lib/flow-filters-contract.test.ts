@@ -6,6 +6,10 @@ import {
   parseInboundAliases,
   serializeFlowFilters,
 } from "../../shared/flow-filters";
+import { normalizeClickInput } from "./click-input";
+import { evaluateFlowFilters, flowRegexEnabled } from "./flow-filter-runtime";
+import { matchesNormalizedFlow, resetFlowFilterUnavailableWarnCacheForTest } from "./click-legacy-snapshots";
+import type { FlowConfig } from "./flow-config";
 
 describe("shared Flow filter contract", () => {
   it.each([null, undefined, "", "  "])("treats %s as no configured filters", (value) => {
@@ -139,7 +143,17 @@ describe("shared Flow filter contract", () => {
   it.each([
     { type: "not_a_filter", values: ["x"] },
     { type: "country", values: ["US"], surprise: true },
-    { type: "keyword", values: ["a+"], match: "regex" },
+    { type: "country", values: ["US"], match: "regex" },
+    { type: "edge_delivery_rate", values: ["100"], match: "regex" },
+    { type: "keyword", values: ["(a+)+"], match: "regex" },
+    { type: "keyword", values: ["(.*)*"], match: "regex" },
+    { type: "keyword", values: ["a\\1"], match: "regex" },
+    { type: "keyword", values: ["(?=foo)bar"], match: "regex" },
+    { type: "keyword", values: ["(?!foo)bar"], match: "regex" },
+    { type: "keyword", values: ["(?<=foo)bar"], match: "regex" },
+    { type: "keyword", values: ["(?<!foo)bar"], match: "regex" },
+    { type: "keyword", values: ["[unclosed"], match: "regex" },
+    { type: "keyword", values: ["a".repeat(257)], match: "regex" },
     { type: "keyword", values: ["@regexp(a+)+$"] },
     { type: "parameter", values: ["x"] },
     { type: "country", values: ["USA"] },
@@ -248,5 +262,165 @@ describe("inbound aliases are separate from outbound templates", () => {
     JSON.parse('{"__proto__":["x"]}'),
   ])("rejects outbound rows, templates and invalid inbound keys: %j", (raw) => {
     expect(parseInboundAliases(raw)).toMatchObject({ ok: false });
+  });
+});
+
+describe("bounded regex flow filters (#1190 F3)", () => {
+  it("accepts and round-trips safe regex patterns on text and parameter filters", () => {
+    const input = {
+      version: 2,
+      mode: "AND" as const,
+      rows: [
+        { type: "keyword", match: "regex" as const, values: ["^shoe-[0-9]{1,4}$", "^(sneaker|boot)$"] },
+        { type: "parameter", parameter: "utm_campaign", match: "regex" as const, values: ["^/api/v[0-9]+$"] },
+        { type: "referrer", match: "regex" as const, values: ["\\(promo\\)+", "[a-z+]+"] },
+      ],
+    };
+    const parsed = parseFlowFilters(input);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error("expected valid bounded regex config");
+    expect(parseFlowFilters(serializeFlowFilters(parsed.config))).toMatchObject({ ok: true, config: parsed.config });
+  });
+
+  it("rejects nested quantifiers, backreferences, lookarounds, syntax errors and >256 char patterns", () => {
+    for (const pattern of [
+      "(a+)+",
+      "(.*)*",
+      "((a|b)+)*",
+      "([a-z]+)+",
+      "(a?)+",
+      "(a)\\1",
+      "(?=abc)def",
+      "(?!abc)def",
+      "(?<=abc)def",
+      "(?<!abc)def",
+      "(unclosed",
+      "x".repeat(257),
+    ]) {
+      const res = parseFlowFilters({
+        version: 2,
+        mode: "AND",
+        rows: [{ type: "keyword", match: "regex", values: [pattern] }],
+      });
+      expect(res.ok, `expected pattern to be rejected: ${pattern}`).toBe(false);
+    }
+  });
+
+  it("evaluates valid regex match/no_match and handles >512 char inputs as unavailable", () => {
+    const parsed = parseFlowFilters({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "keyword", match: "regex", values: ["^shoe-[0-9]+$"] }],
+    });
+    if (!parsed.ok) throw new Error("expected valid config");
+
+    const hit = normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=SHOE-42") });
+    expect(evaluateFlowFilters(parsed.config, hit).state).toBe("match");
+
+    const miss = normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=shoe-abc") });
+    expect(evaluateFlowFilters(parsed.config, miss).state).toBe("no_match");
+
+    const oversized = normalizeClickInput({ url: new URL(`https://track.test/c/t?keyword=${"a".repeat(513)}`) });
+    expect(evaluateFlowFilters(parsed.config, oversized)).toMatchObject({
+      state: "unavailable",
+      rows: [{ type: "keyword", state: "unavailable", reason: "input_unavailable" }],
+    });
+
+    const isNotParsed = parseFlowFilters({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "keyword", match: "regex", mode: "IS_NOT", values: ["^shoe-[0-9]+$"] }],
+    });
+    if (!isNotParsed.ok) throw new Error("expected valid config");
+    expect(evaluateFlowFilters(isNotParsed.config, oversized).state).toBe("unavailable");
+  });
+
+  it("respects FLOW_REGEX_ENABLED kill-switch and three-state logic", () => {
+    expect(flowRegexEnabled(undefined)).toBe(true);
+    expect(flowRegexEnabled({ FLOW_REGEX_ENABLED: "on" })).toBe(true);
+    expect(flowRegexEnabled({ FLOW_REGEX_ENABLED: "off" })).toBe(false);
+    expect(flowRegexEnabled({ FLOW_REGEX_ENABLED: "false" })).toBe(false);
+    expect(flowRegexEnabled({ FLOW_REGEX_ENABLED: "0" })).toBe(false);
+
+    const parsed = parseFlowFilters({
+      version: 2,
+      mode: "OR",
+      rows: [
+        { type: "keyword", match: "regex", mode: "IS_NOT", values: ["^bad$"] },
+        { type: "empty_referrer", values: ["true"] },
+      ],
+    });
+    if (!parsed.ok) throw new Error("expected valid config");
+    const input = normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=ok") });
+
+    // Kill-switch off: regex row becomes unavailable (not inverted to match), OR falls through to empty_referrer=true -> match
+    expect(evaluateFlowFilters(parsed.config, input, { env: { FLOW_REGEX_ENABLED: "off" } })).toMatchObject({
+      state: "match",
+      rows: [
+        { type: "keyword", state: "unavailable", reason: "unsupported_pattern" },
+        { type: "empty_referrer", state: "match" },
+      ],
+    });
+
+    // When the other OR branch is no_match, overall state is unavailable
+    const withReferrer = normalizeClickInput({
+      url: new URL("https://track.test/c/t?keyword=ok"),
+      headers: new Headers({ referer: "https://example.com" }),
+    });
+    expect(evaluateFlowFilters(parsed.config, withReferrer, { env: { FLOW_REGEX_ENABLED: "off" } }).state).toBe(
+      "unavailable",
+    );
+  });
+
+  it("evicts older compiled regexes beyond the bounded LRU cache", () => {
+    const input = normalizeClickInput({ url: new URL("https://track.test/c/t?keyword=val-260") });
+    for (let i = 0; i < 270; i++) {
+      const parsed = parseFlowFilters({
+        version: 2,
+        mode: "AND",
+        rows: [{ type: "keyword", match: "regex", values: [`^val-${i}$`] }],
+      });
+      if (!parsed.ok) throw new Error(`failed at ${i}`);
+      const res = evaluateFlowFilters(parsed.config, input);
+      expect(res.state).toBe(i === 260 ? "match" : "no_match");
+    }
+  });
+});
+
+describe("flow_filter_unavailable per-campaign 60s warn rate limit (#1190 F1)", () => {
+  it("emits at most one warn per campaign per 60s", () => {
+    resetFlowFilterUnavailableWarnCacheForTest();
+    const warns: unknown[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warns.push(args[0]);
+    };
+    try {
+      const makeFlow = (flowId: string, campaignId: string): FlowConfig => ({
+        flowId,
+        campaignId,
+        offerId: "o1",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: JSON.stringify({ version: 2, mode: "AND", rows: [{ type: "country", values: ["US"] }] }),
+        weight: 100,
+        position: 1,
+      });
+      const baseNow = 1_700_000_000_000;
+      const inputAt = (now: number) => normalizeClickInput({ url: new URL("https://track.test/c/t"), now });
+
+      expect(matchesNormalizedFlow(makeFlow("f1", "c1"), inputAt(baseNow), true, null)).toBe(false);
+      expect(matchesNormalizedFlow(makeFlow("f2", "c1"), inputAt(baseNow + 10_000), true, null)).toBe(false);
+      expect(matchesNormalizedFlow(makeFlow("f3", "c2"), inputAt(baseNow + 15_000), true, null)).toBe(false);
+      expect(warns).toHaveLength(2);
+
+      // Same campaign after 60s emits again
+      expect(matchesNormalizedFlow(makeFlow("f1", "c1"), inputAt(baseNow + 60_000), true, null)).toBe(false);
+      expect(warns).toHaveLength(3);
+    } finally {
+      console.warn = origWarn;
+      resetFlowFilterUnavailableWarnCacheForTest();
+    }
   });
 });

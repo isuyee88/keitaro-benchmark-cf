@@ -1,6 +1,8 @@
 import * as ipaddr from "ipaddr.js";
 import {
+  FLOW_REGEX_MAX_INPUT_LENGTH,
   flowFilterDefinition,
+  flowFilterRegexError,
   flowFilterRowError,
   INBOUND_PARAMETER_KEYS,
   parseVisitorRevisitedSpec,
@@ -37,6 +39,10 @@ export interface FlowRecentVisits {
   offers?: Record<string, number>;
 }
 
+export interface FlowRegexEnv {
+  FLOW_REGEX_ENABLED?: string;
+}
+
 export interface FlowFilterDependencies {
   unique?: boolean | null;
   clickCounts?: Partial<Record<LimitClicksWindow, number | null>>;
@@ -44,6 +50,40 @@ export interface FlowFilterDependencies {
   recentVisits?: FlowRecentVisits;
   /** Campaign timezone; missing uses explicit UTC, never the server's local zone. */
   timezone?: string;
+  /** Optional Worker env for FLOW_REGEX_ENABLED kill-switch. */
+  env?: FlowRegexEnv;
+}
+
+const FLOW_REGEX_CACHE_MAX = 256;
+const compiledRegexCache = new Map<string, RegExp>();
+
+export function flowRegexEnabled(env?: FlowRegexEnv): boolean {
+  const raw = String(env?.FLOW_REGEX_ENABLED ?? "on")
+    .trim()
+    .toLowerCase();
+  return !(raw === "off" || raw === "false" || raw === "0");
+}
+
+function getCompiledFilterRegex(pattern: string): RegExp | null {
+  const cached = compiledRegexCache.get(pattern);
+  if (cached) {
+    // Refresh LRU recency
+    compiledRegexCache.delete(pattern);
+    compiledRegexCache.set(pattern, cached);
+    return cached;
+  }
+  if (flowFilterRegexError(pattern)) return null;
+  try {
+    const compiled = new RegExp(pattern, "i");
+    if (compiledRegexCache.size >= FLOW_REGEX_CACHE_MAX) {
+      const oldest = compiledRegexCache.keys().next().value;
+      if (oldest !== undefined) compiledRegexCache.delete(oldest);
+    }
+    compiledRegexCache.set(pattern, compiled);
+    return compiled;
+  } catch {
+    return null;
+  }
 }
 
 const canonicalKeys = new Set(INBOUND_PARAMETER_KEYS);
@@ -148,6 +188,10 @@ function timeMatch(currentMinute: number, range: string): boolean {
 
 function textMatch(value: string, desired: string, row: FlowFilterRow): boolean {
   if (desired === "@empty") return value === "";
+  if (row.match === "regex") {
+    const compiled = getCompiledFilterRegex(desired);
+    return compiled ? compiled.test(value) : false;
+  }
   if (row.match === "mask") return filterMaskMatches(value, desired);
   if (row.match === "contains") return value.toLowerCase().includes(desired.toLowerCase());
   return value.toLowerCase() === desired.toLowerCase();
@@ -235,6 +279,26 @@ function evaluateRow(
       } catch {
         return result(row.type, "unavailable", "input_unavailable");
       }
+    } else if (row.match === "regex") {
+      if (!flowRegexEnabled(dependencies.env)) {
+        return result(row.type, "unavailable", "unsupported_pattern");
+      }
+      if (value.value.length > FLOW_REGEX_MAX_INPUT_LENGTH) {
+        return result(row.type, "unavailable", "input_unavailable");
+      }
+      const compiledList: Array<RegExp | null> = [];
+      for (const wanted of row.values) {
+        if (wanted === "@empty") {
+          compiledList.push(null);
+          continue;
+        }
+        const compiled = getCompiledFilterRegex(wanted);
+        if (!compiled) return result(row.type, "unavailable", "invalid_configuration");
+        compiledList.push(compiled);
+      }
+      hits = row.values.map((wanted, idx) =>
+        wanted === "@empty" ? value.value === "" : Boolean(compiledList[idx]?.test(value.value)),
+      );
     } else hits = row.values.map((wanted) => textMatch(value.value, wanted, row));
   }
   const hit = row.valueMode === "AND" ? hits.every(Boolean) : hits.some(Boolean);

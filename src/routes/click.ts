@@ -1579,7 +1579,7 @@ export async function executeClick(
           f.state === "active" &&
           f.isDefault !== 1 &&
           !capped.has(f.flowId) &&
-          matchesNormalizedFlow(f, flowInput, unique, effectiveCountsForFlow(f), cookieRecentVisits),
+          matchesNormalizedFlow(f, flowInput, unique, effectiveCountsForFlow(f), cookieRecentVisits, c.env),
       )
       .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
     const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
