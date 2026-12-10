@@ -99,6 +99,18 @@ export function configPrewarmMaxCampaigns(env?: Partial<Pick<Env, "CONFIG_PREWAR
   return parseEnvInt(env?.CONFIG_PREWARM_MAX_CAMPAIGNS, 50, 1, 500);
 }
 
+/** 17b. Cron live-config 预热活跃窗口（小时），默认 24，允许 0..720；0=全量 active，>0 时仅预热最近 N 小时有点击/转化或最近更新的 active campaign。 */
+export function configPrewarmActiveWindowHours(env?: Partial<Pick<Env, "CONFIG_PREWARM_ACTIVE_WINDOW_HOURS">>): number {
+  return parseEnvInt(env?.CONFIG_PREWARM_ACTIVE_WINDOW_HOURS, 24, 0, 720);
+}
+
+/** 17c. Cron 转化维度 AE 兜底回填间隔（分钟），默认 5，允许 0..60；0=关闭，1=每次 tick，>1 按 UTC 分钟槽门控。 */
+export function backfillConversionIntervalMinutes(
+  env?: Partial<Pick<Env, "BACKFILL_CONVERSION_INTERVAL_MIN">>,
+): number {
+  return parseEnvInt(env?.BACKFILL_CONVERSION_INTERVAL_MIN, 5, 0, 60);
+}
+
 /** 2. 报表即时缓存 TTL（s），默认 120s，允许 10..3600s。 */
 export function reportCacheTtlSeconds(env?: Partial<Pick<Env, "REPORT_CACHE_TTL">>): number {
   return parseEnvInt(env?.REPORT_CACHE_TTL, 120, 10, 3_600);

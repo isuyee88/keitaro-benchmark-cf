@@ -454,4 +454,34 @@ describe("#499 D08 Archive 保留期边界", () => {
     expect(body.purged).toBe(1);
     expect(body.rows).toHaveLength(0);
   });
+
+  it("GET /api/admin/archive/retention-preview 返回各表过期行数与保留天数且只读不删除", async () => {
+    DB.raw
+      .prepare(
+        "INSERT INTO admin_logs (category, action, created_at) VALUES ('cron', 'test', '2020-01-01T00:00:00.000Z')",
+      )
+      .run();
+
+    const unauth = await call("GET", "/api/admin/archive/retention-preview", undefined, false);
+    expect(unauth.status).toBe(401);
+
+    const res = await call("GET", "/api/admin/archive/retention-preview");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(body.dryRun).toBe(true);
+    expect(body.totalExpired).toBe(1);
+    expect(body.tables).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ table: "admin_logs", retentionDays: 30, expiredCount: 1 }),
+        expect.objectContaining({ table: "conversion_click_context", retentionDays: 90, expiredCount: 0 }),
+        expect.objectContaining({ table: "conversion_status_history", retentionDays: 180, expiredCount: 0 }),
+        expect.objectContaining({ table: "click_stats_hourly", retentionDays: 365, expiredCount: 0 }),
+      ]),
+    );
+    // 只读：admin_logs 中的过期记录未被删除
+    const countRow = DB.raw.prepare("SELECT COUNT(*) AS n FROM admin_logs").get() as { n: number };
+    expect(countRow.n).toBe(1);
+  });
 });

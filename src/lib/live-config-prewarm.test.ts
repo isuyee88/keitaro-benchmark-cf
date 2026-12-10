@@ -127,7 +127,41 @@ describe("prewarmActiveCampaignConfigs", () => {
     await prewarmActiveCampaignConfigs(env);
 
     expect(queryAllMock).toHaveBeenCalledTimes(1);
+    expect(queryAllMock.mock.calls[0][1]).toContain("click_stats_hourly");
+    expect(queryAllMock.mock.calls[0][2]).toHaveLength(4);
+    expect(queryAllMock.mock.calls[0][2][3]).toBe(7);
+  });
+
+  it("CONFIG_PREWARM_ACTIVE_WINDOW_HOURS=0 时走全量 active 查询且只传 [max]", async () => {
+    const kv = memKv({ [liveConfigVersionKey]: "vA" });
+    queryAllMock.mockResolvedValue([]);
+    const env = {
+      DB: {},
+      DOMAIN_CONFIG_CACHE: kv.cache,
+      CONFIG_PREWARM_MAX_CAMPAIGNS: "7",
+      CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "0",
+    } as unknown as Env;
+
+    await prewarmActiveCampaignConfigs(env);
+
+    expect(queryAllMock).toHaveBeenCalledTimes(1);
+    expect(queryAllMock.mock.calls[0][1]).not.toContain("click_stats_hourly");
     expect(queryAllMock.mock.calls[0][2]).toEqual([7]);
+  });
+
+  it("活跃窗口查询失败（如缺表/列）时安全回退全量 active 查询不丢预热", async () => {
+    const kv = memKv({ [liveConfigVersionKey]: "vA" });
+    queryAllMock
+      .mockRejectedValueOnce(new Error("no such table: click_stats_hourly"))
+      .mockResolvedValueOnce([{ id: 64 }]);
+    const env = { DB: {}, DOMAIN_CONFIG_CACHE: kv.cache } as unknown as Env;
+
+    const result = await prewarmActiveCampaignConfigs(env, { nowMs: Date.parse("2026-12-10T12:00:00.000Z") });
+
+    expect(queryAllMock).toHaveBeenCalledTimes(2);
+    expect(queryAllMock.mock.calls[0][1]).toContain("click_stats_hourly");
+    expect(queryAllMock.mock.calls[1][1]).not.toContain("click_stats_hourly");
+    expect(result).toEqual({ attempted: 1, warmed: 1, failed: 0, skipped: 0 });
   });
 
   it("列 active Campaign 失败 → 零结果且不抛错（不阻断 Cron 后续任务）", async () => {

@@ -13,7 +13,7 @@
 // - 单个 Campaign 失败只计数不抛错，绝不阻断 Cron 后续任务。
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
-import { configPrewarmEnabled, configPrewarmMaxCampaigns } from "./env-tuning";
+import { configPrewarmActiveWindowHours, configPrewarmEnabled, configPrewarmMaxCampaigns } from "./env-tuning";
 import { prewarmCampaignLiveConfig } from "./live-config-cache";
 
 export interface PrewarmResult {
@@ -39,19 +39,67 @@ async function listActiveCampaignIds(env: Env, max: number): Promise<string[]> {
 }
 
 /**
+ * 按活跃窗口筛选 active Campaign（最近 N 小时有点击/转化或最近更新/创建）；
+ * 若缺少 click_stats_hourly / conversions / updated_at 等查询失败，调用方安全回退全量 active 查询。
+ */
+async function listWindowedActiveCampaignIds(
+  env: Env,
+  max: number,
+  windowHours: number,
+  nowMs: number,
+): Promise<string[]> {
+  if (!env.DB) return [];
+  const cutoffIso = new Date(nowMs - windowHours * 3_600_000).toISOString();
+  const rows = await queryAll<{ id: string | number }>(
+    env.DB,
+    `SELECT c.id
+     FROM campaigns c
+     WHERE c.state = 'active'
+       AND c.archived_at IS NULL
+       AND (
+         c.updated_at >= ?
+         OR EXISTS (
+           SELECT 1 FROM click_stats_hourly h
+           WHERE h.campaign_id = CAST(c.id AS TEXT) AND h.hour_utc >= ? AND h.clicks > 0
+           LIMIT 1
+         )
+         OR EXISTS (
+           SELECT 1 FROM conversions cv
+           WHERE cv.campaign_id = CAST(c.id AS TEXT) AND cv.created_at >= ?
+           LIMIT 1
+         )
+       )
+     ORDER BY c.id
+     LIMIT ?`,
+    [cutoffIso, cutoffIso, cutoffIso, max],
+  );
+  return rows.map((r) => String(r.id)).filter((id) => id.length > 0);
+}
+
+/**
  * 预热全部 active Campaign 的 live-config。永不抛错（单个失败只计数），
  * 调用方仍应按 Cron 惯例用 runWithTimeout 隔离。
  */
 export async function prewarmActiveCampaignConfigs(
   env: Env,
-  opts: { maxCampaigns?: number } = {},
+  opts: { maxCampaigns?: number; activeWindowHours?: number; nowMs?: number } = {},
 ): Promise<PrewarmResult> {
   const result: PrewarmResult = { attempted: 0, warmed: 0, failed: 0, skipped: 0 };
   if (!configPrewarmEnabled(env) || !env.DB) return result;
   const max = opts.maxCampaigns ?? configPrewarmMaxCampaigns(env);
+  const windowHours = opts.activeWindowHours ?? configPrewarmActiveWindowHours(env);
+  const nowMs = opts.nowMs ?? Date.now();
   let ids: string[];
   try {
-    ids = await listActiveCampaignIds(env, max);
+    if (windowHours > 0) {
+      try {
+        ids = await listWindowedActiveCampaignIds(env, max, windowHours, nowMs);
+      } catch {
+        ids = await listActiveCampaignIds(env, max);
+      }
+    } else {
+      ids = await listActiveCampaignIds(env, max);
+    }
   } catch {
     return result;
   }

@@ -74,6 +74,10 @@ export interface Env {
   CONFIG_PREWARM_ENABLED?: string;
   /** Cron 每轮预热的 active campaign 数量上限（默认 50，允许 1..500）。 */
   CONFIG_PREWARM_MAX_CAMPAIGNS?: string;
+  /** Cron 预热活跃窗口（小时）：默认 24，允许 0..720；0=全量 active，>0 时优先预热最近 N 小时有流量或最近更新的 active campaign。 */
+  CONFIG_PREWARM_ACTIVE_WINDOW_HOURS?: string;
+  /** Cron 转化维度 AE 兜底回填执行间隔（分钟）：默认 5，允许 0..60；0=关闭，1=每次执行，>1 按 UTC 分钟槽门控。 */
+  BACKFILL_CONVERSION_INTERVAL_MIN?: string;
   REPORT_CACHE_TTL?: string; // 报表即时缓存秒数（默认 120）
   STATS_CACHE_TTL?: string; // 统计概览缓存秒数（默认 60）
   RANGE_LIVE_CACHE_TTL?: string; // 含今天实时段范围报表缓存秒数（默认 300）
