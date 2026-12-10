@@ -36,6 +36,9 @@ function makeKvEnv(db: any, opts: { ttlSeconds?: string } = {}) {
   const store = new Map<string, string>();
   store.set("livecfg:v1:version", "v1");
   const puts: Array<{ key: string; value: string }> = [];
+  // #1187 D1 F3：捕获超发（触顶）AE 打点与非超发点，供断言。
+  const aePoints: any[] = [];
+  const CACHE_AE = { writeDataPoint: (p: any) => aePoints.push(p) };
   const kv = {
     async get(key: string) {
       return store.get(key) ?? null;
@@ -55,9 +58,11 @@ function makeKvEnv(db: any, opts: { ttlSeconds?: string } = {}) {
       DOMAIN_CONFIG_CACHE: kv,
       CLICK_CONFIG_CACHE_TTL: opts.ttlSeconds ?? "3600",
       TRACKER_ORIGIN: "https://p.example",
+      CACHE_AE,
     } as any,
     store,
     puts,
+    aePoints,
   };
 }
 
@@ -225,5 +230,38 @@ describe("#932 容量缓存跃迁主动失效 + 跨日守卫", () => {
     expect(s3).toEqual(["d1"]);
     expect(r3?.capacity.day.localDate).toBe(dayAfter);
     expect(r3?.capacity.exhausted).toBe(false);
+  });
+
+  it("#1187 D1 F3：触顶（超发到达）非阻塞写容量超发 AE 点，含命中窗口（不加该打点则失败）", async () => {
+    const { env, aePoints } = makeKvEnv(DB);
+    // Offer A total_cap=1，0 -> 1 触顶（无替代则 resolved=null，但我们只关心超发点）。
+    await DB.prepare("UPDATE offer_capacity_counters SET total_used = 1, day_used = 1 WHERE offer_id = '1'").run();
+    const snap = await buildCapacityWritebackFromDb(DB, "1", {});
+    expect(snap).not.toBeNull();
+    expect(snap!.exhausted).toBe(true);
+
+    await writeCapacityCache(env, "1", snap!, "https://p.example");
+
+    // 超发点落在独立 __capacity 命名空间，不影响既有 __cache 命中率聚合。
+    const overflow = aePoints.filter((p) => p.indexes?.[0] === "__capacity");
+    expect(overflow.length).toBe(1);
+    expect(overflow[0].indexes[1]).toBe("offer-capacity-overflow");
+    expect(overflow[0].blobs[0]).toBe("1"); // offer 维度
+    expect(overflow[0].blobs[1]).toBe(snap!.local_date); // 时间桶
+    // 命中窗口：day_used=1, day_cap=NULL->"" , total_used=1, total_cap=1
+    expect(overflow[0].blobs[2]).toBe("1");
+    expect(overflow[0].blobs[3]).toBe("");
+    expect(overflow[0].blobs[4]).toBe("1");
+    expect(overflow[0].blobs[5]).toBe("1");
+  });
+
+  it("#1187 D1 F3：未触顶（false→false）转化不写超发 AE 点", async () => {
+    await DB.prepare("UPDATE offers SET total_cap = 5 WHERE id = 1").run();
+    const { env, aePoints } = makeKvEnv(DB);
+    await DB.prepare("UPDATE offer_capacity_counters SET total_used = 1 WHERE offer_id = '1'").run();
+    const snap = await buildCapacityWritebackFromDb(DB, "1", {});
+    expect(snap!.exhausted).toBe(false);
+    await writeCapacityCache(env, "1", snap!, "https://p.example");
+    expect(aePoints.filter((p) => p.indexes?.[0] === "__capacity").length).toBe(0);
   });
 });

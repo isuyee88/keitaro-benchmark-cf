@@ -38,6 +38,40 @@ export interface CapacityWriteback {
   exhausted: boolean;
   /** 经 resolveCapacityOffer 解析后的完整可服务目标（可能为自身、替代 Offer 或 null）。 */
   resolved: CapacityOffer;
+  /** #1187 D1 F3 超发打点：该 Offer 自身的日/总上限与时区民事日（build 时带出，写回层无需再查）。 */
+  day_cap: number | null;
+  total_cap: number | null;
+  local_date: string;
+}
+
+/** #1187 D1 F3：容量超发 AE 打点的独立索引命名空间（与既有 __cache 命中率聚合隔离）。 */
+const CAP_OVERFLOW_INDEX = "__capacity";
+
+/**
+ * #1187 D1 F3：非阻塞写「容量超发（触顶到达）」AE 点。当一个转化使 Offer 处于/进入 exhausted 态
+ * （点击超发、打满后被拒的到达）时记录关键计数：offer 维度 + 时间桶（Offer 时区民事日）+
+ * 命中窗口（日内 used/limit 与总量 used/limit）。复用 CACHE_AE 数据集。
+ * 遥测纪律与 cache-telemetry-ae.ts 一致：**绝不抛出/绝不得 await**，AE 缺失/写失败一律静默。
+ */
+function recordCapacityOverflow(env: Env, offerId: string, snap: CapacityWriteback): void {
+  const ae = (env as { CACHE_AE?: AnalyticsEngineDataset }).CACHE_AE;
+  if (!ae || typeof ae.writeDataPoint !== "function") return;
+  try {
+    ae.writeDataPoint({
+      indexes: [CAP_OVERFLOW_INDEX, "offer-capacity-overflow"],
+      doubles: [Date.now()], // 时间分桶由 at（UTC 小时）派生
+      blobs: [
+        offerId,
+        snap.local_date,
+        String(snap.day_used),
+        snap.day_cap === null ? "" : String(snap.day_cap),
+        String(snap.total_used),
+        snap.total_cap === null ? "" : String(snap.total_cap),
+      ],
+    });
+  } catch {
+    /* 遥测失败静默：容量超发打点绝不破坏转化写回路径。 */
+  }
 }
 
 interface CapacityKvLike {
@@ -123,6 +157,8 @@ export async function writeCapacityCache(
   if (!offerId) return { bumped: false, epoch: null };
   const [version, currentEpoch] = await Promise.all([readLiveConfigVersion(env), readOfferEpoch(env, offerId)]);
   if (version === null) return { bumped: false, epoch: null };
+  // #1187 D1 F3：容量超发（触顶到达）非阻塞 AE 打点，独立于 bump 判定（telemetry 不参与跃迁决策）。
+  if (snapshot.exhausted) recordCapacityOverflow(env, offerId, snapshot);
 
   const kv = capacityKv(env);
   const priorExhausted = await readPriorExhausted(kv, scopedKvKey(version, currentEpoch, offerId), offerId);
@@ -196,5 +232,13 @@ export async function buildCapacityWritebackFromDb(
   const total = row.total_cap ?? null;
   const exhausted = (total !== null && totalUsed >= total) || (daily !== null && dayUsed >= daily);
   const resolved = await resolveCapacityOffer(db, offerId, nowMs);
-  return { total_used: totalUsed, day_used: dayUsed, exhausted, resolved };
+  return {
+    total_used: totalUsed,
+    day_used: dayUsed,
+    exhausted,
+    resolved,
+    day_cap: daily,
+    total_cap: total,
+    local_date: localDate,
+  };
 }
