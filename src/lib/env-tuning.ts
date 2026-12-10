@@ -24,7 +24,12 @@ export function parseEnvInt(raw: string | number | undefined, fallback: number, 
  * **不引入新陈旧**（只沉淀旧 key），且能显著降低「低访问量 colo 在 TTL 到期后的二次回源」——
  * 陈旧上界仍由选择器（version/epoch，selector 边缘缓存 30s + 5s isolate memo）决定，与本值无关。
  */
-/** Cloudflare KV `get({cacheTtl})` 的平台上限（秒）：超过上限的值不会生效，读会退回默认 60s。 */
+/**
+ * Cloudflare KV `get({cacheTtl})` 的工程安全上限（秒）：
+ * Cloudflare 官方文档上限为 `Number.MAX_SAFE_INTEGER`（最小 30、默认 60），本项目保持 86400s（24h）
+ * 作为工程安全上限，防止误配过大导致跨日陈旧或配额异常；另外 Cache API (`caches.open`) 不原生支持
+ * HTTP `stale-while-revalidate` 指令，故 SWR 由 Worker 应用层在 `live-config-cache.ts` 实现。
+ */
 export const KV_EDGE_CACHE_TTL_MAX_SEC = 86_400;
 
 export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_KV_CACHE_TTL_SEC">>): number {
@@ -49,6 +54,16 @@ export function selectorEdgeCacheTtlSeconds(env?: Partial<Pick<Env, "CONFIG_SELE
 /** 1. 配置版本/代次选择器 isolate memo 重读间隔（ms），默认 5000ms（5s），允许 500..60000ms。 */
 export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_MEMO_MS">>): number {
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);
+}
+
+/**
+ * 1b. 选择器（version/epoch）SWR 宽限期（秒），默认 30s，允许 0..300s；0=关闭即严格同步回源（一键回滚）。
+ * Cache API 不原生支持 HTTP header 的 `stale-while-revalidate` 指令，由 Worker 应用层实现：
+ * memo 过期后若仍在 `CONFIG_SELECTOR_MEMO_MS + CONFIG_SELECTOR_SWR_SEC * 1000` 宽限期内且具备 `defer`，
+ * 0ms 返回旧值并通过 `waitUntil` 后台刷新；超窗或无 `defer` 时同步 await KV。
+ */
+export function configSelectorSwrSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_SWR_SEC">>): number {
+  return parseEnvInt(env?.CONFIG_SELECTOR_SWR_SEC, 30, 0, 300);
 }
 
 /**
