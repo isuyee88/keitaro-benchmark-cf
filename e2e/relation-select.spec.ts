@@ -65,6 +65,10 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
   await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
   await page.route("**/api/runtime/currency", (route) => respond(route, 200, { currency: "USD", rates: { USD: 1 } }));
   await page.route("**/api/admin/flows/*/monitoring-tasks**", (route) => respond(route, 200, { ok: true, tasks: [] }));
+  // Network 编辑器会预拉连接器配置（NetworkConnectorPanel）；不桩会算作「未 mock 的 API 请求」。
+  await page.route("**/api/admin/networks/*/connector**", (route) =>
+    respond(route, 200, { ok: true, connector: null }),
+  );
 
   await page.route(ITEM_RE, (route) => {
     const [, , , entityPart, rawId] = new URL(route.request().url()).pathname.split("/");
@@ -147,15 +151,17 @@ const combo = (page: Page | Locator, label: string) => page.getByRole("combobox"
 const options = (page: Page | Locator, label: string) =>
   page.getByRole("listbox", { name: `${label} options`, exact: true });
 
-async function search(page: Page | Locator, label: string, query: string) {
-  const input = combo(page, label);
+// RelationSelect 的 Combobox 声明了 withinPortal：下拉列表渲染到 body，不在对话框/编辑器子树内。
+// 因此 scope 只用于定位输入框，列表必须从页面根（root）查，否则 dialog.getByRole("listbox") 永远找不到。
+async function search(scope: Page | Locator, label: string, query: string, root?: Page) {
+  const input = combo(scope, label);
   await input.click();
   await input.fill(query);
-  return options(page, label);
+  return options(root ?? (scope as Page), label);
 }
 
-async function pick(page: Page | Locator, label: string, query: string, option: RegExp) {
-  const list = await search(page, label, query);
+async function pick(scope: Page | Locator, label: string, query: string, option: RegExp, root?: Page) {
+  const list = await search(scope, label, query, root);
   await list.getByRole("option", { name: option }).click();
 }
 
@@ -249,7 +255,9 @@ test("active Flow target search excludes paused Offers while inactive drafts may
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   let list = await search(page, "Offer", "Editable offer");
   await expect(list.getByRole("option", { name: /^Editable offer\b/ })).toHaveCount(0);
-  await combo(page, "Offer").press("Escape");
+  // 用 Tab 收起下拉（RelationSelect 自带 onKeyDown Tab → close）。
+  // 不用 Escape：整页编辑器的 capture 级 Escape 会先离开页面（见 #E3 报告的 dialog-layer 缺陷）。
+  await combo(page, "Offer").press("Tab");
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await page.getByLabel("Status", { exact: true }).selectOption("inactive");
   await page.getByRole("button", { name: "Schema", exact: true }).click();
@@ -266,7 +274,7 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
     offers: [{ id: "o1", name: "Editable offer", url: "https://offer.example.test", status: "paused" }],
   });
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   const searchResults = await search(page, "Affiliate network ID", "Network 300");
   await expect(searchResults.getByRole("option", { name: /^Network 300\b/ })).toBeVisible();
   await page.screenshot({ path: ".gstack/gallery-remaining-20261113/relation-search-300.png", fullPage: true });
@@ -277,12 +285,15 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
     ),
   ).toBe(true);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Editable offer", exact: true })).toBeVisible();
+  // #1148 E3：整页编辑器保存后停留，因此以「已保存」通知为成功锚点，再回列表验证标签/值已持久化。
+  await expect(page.getByText("Offer saved", { exact: true })).toBeVisible();
   expect(fixture.store.offers[0].network_id).toBe("n300");
+  await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
+  await expect(page.getByRole("link", { name: "Editable offer", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Editable offer", exact: true }).click();
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(combo(page, "Affiliate network ID")).toHaveValue("Network 300");
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Cancel", exact: true }).click();
 
   await page.getByTestId("app-sidebar").locator('a[href="/networks"]').click();
   await page
@@ -294,7 +305,7 @@ test("#292 searches beyond 200 on the server, persists IDs and refreshes renamed
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await page.getByRole("link", { name: "Editable offer", exact: true }).click();
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   await expect(combo(page, "Affiliate network ID")).toHaveValue("Renamed network 300");
   expect(fixture.unexpected).toEqual([]);
 });
@@ -304,7 +315,7 @@ test("#292 keeps an off-page selected name, loads more explicitly and supports k
 }) => {
   const fixture = await relationFixture(page);
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   const input = combo(page, "Affiliate network ID");
   await expect(input).toHaveValue("Network 300");
   expect(fixture.details).toContain("networks/n300");
@@ -345,7 +356,7 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
     ],
   });
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   const input = combo(page, "Affiliate network ID");
   await expect(input).toHaveValue("Network 300");
   await input.click();
@@ -379,7 +390,7 @@ test("#292 failed search and later page show retry without clearing the selected
     return route.fallback();
   });
   await page.goto("/offers/o1");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   const input = combo(page, "Affiliate network ID");
   await expect(input).toHaveValue("Network 300");
   const list = await search(page, "Affiliate network ID", "Network 299");
@@ -411,7 +422,7 @@ for (const detailStatus of [404, 503]) {
       failed ? respond(route, detailStatus, { ok: false, error: "Selected network unavailable" }) : route.fallback(),
     );
     await page.goto("/offers/o1");
-    await page.getByTestId("entity-modal").getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
     const input = combo(page, "Affiliate network ID");
     await expect(input).toHaveValue(/n300/);
     await expect(page.getByRole("alert").filter({ hasText: /network.*unavailable|unavailable.*n300/i })).toBeVisible();
@@ -580,11 +591,11 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
 test("#292 nested Group creation traps focus, closes only the child and keeps the Offer draft", async ({ page }) => {
   const fixture = await relationFixture(page);
   await page.goto("/offers/o1");
-  const editor = page.getByTestId("entity-modal");
+  const editor = page.getByTestId("fullpage-entity-editor");
   await editor.getByLabel("Offer name", { exact: true }).fill("Unsaved Offer draft");
   await editor.getByRole("button", { name: "Settings", exact: true }).click();
   await combo(editor, "Group").click();
-  await editor.getByRole("button", { name: "Create Group", exact: true }).click();
+  await page.getByRole("button", { name: "Create Group", exact: true }).click(); // Combobox 下拉在 body 层（withinPortal），"Create Group" 不在编辑器子树内。
   const child = page.getByRole("dialog", { name: "Create Group", exact: true });
   await child.getByLabel("Name", { exact: true }).fill("Cancelled group");
   await child.getByLabel("Name", { exact: true }).press("Tab");
@@ -610,7 +621,7 @@ test("#292 nested Group creation traps focus, closes only the child and keeps th
     return route.fallback();
   });
   await combo(editor, "Group").click();
-  await editor.getByRole("button", { name: "Create Group", exact: true }).click();
+  await page.getByRole("button", { name: "Create Group", exact: true }).click(); // Combobox 下拉在 body 层（withinPortal），"Create Group" 不在编辑器子树内。
   await child.getByLabel("Name", { exact: true }).fill("Nested saved group");
   await child.getByRole("button", { name: "Create", exact: true }).click();
   try {
@@ -646,8 +657,8 @@ test("#292/#318 inline Flow keeps paired Landings scoped and narrow-screen targe
   await dialog.getByLabel("Flow name").fill("Inline relation flow");
   await expect(combo(dialog, "Offer")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await pick(dialog, "Offer", "Offer 300", /^Offer 300\b/);
-  let list = await search(dialog, "Landing", "External landing");
+  await pick(dialog, "Offer", "Offer 300", /^Offer 300\b/, page);
+  let list = await search(dialog, "Landing", "External landing", page);
   await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);
   await combo(dialog, "Landing").fill("Landing 300");
   await list.getByRole("option", { name: /^Landing 300\b/ }).click();
@@ -671,12 +682,12 @@ test("#292/#318 inline Flow keeps paired Landings scoped and narrow-screen targe
     "inline-paired",
     [390],
   );
-  list = await search(dialog, "Row 1 landing", "External landing");
+  list = await search(dialog, "Row 1 landing", "External landing", page);
   await expect(list.getByRole("option", { name: /^External landing\b/ })).toHaveCount(0);
-  await combo(dialog, "Row 1 landing").press("Escape");
+  await combo(dialog, "Row 1 landing").press("Tab"); // Tab 收起下拉；Escape 会被 capture 级 dialog-layer 抢走并关闭弹窗。
   await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
   await dialog.getByRole("button", { name: "Add Landing to pool" }).click();
-  await pick(dialog, "Landing pool 1 target", "External landing", /^External landing\b/);
+  await pick(dialog, "Landing pool 1 target", "External landing", /^External landing\b/, page);
   await expectTargetRowLayout(
     page,
     dialog.getByRole("group", { name: "Landing pool", exact: true }).locator(":scope > div").first(),
