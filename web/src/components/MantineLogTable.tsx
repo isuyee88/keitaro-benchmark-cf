@@ -100,100 +100,107 @@ export default function MantineLogTable<T>({
     ? Array.from({ length: 8 }, (_, idx) => ({ __skeletonId: `skel-${idx}` }) as unknown as T)
     : rows;
   const firstKey = columns[0]?.key;
-  const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => ({
-    accessor: column.key,
-    title: (
-      <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
-        {column.sortable ? (
+  const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => {
+    const isSorted = column.sortable && sort?.key === column.key;
+    const sortDir = isSorted ? sort.dir : undefined;
+    return {
+      accessor: column.key,
+      customAttributes: column.sortable
+        ? { "aria-sort": sortDir === "asc" ? "ascending" : sortDir === "desc" ? "descending" : "none" }
+        : undefined,
+      title: (
+        <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
+          {column.sortable ? (
+            <button
+              type="button"
+              className="tc-log-sort"
+              aria-label={`按 ${column.label} 排序`}
+              onClick={() => onSort?.(column.key)}
+            >
+              {column.label}
+              {sort?.key === column.key ? (
+                <span className="tc-log-sort-mark" aria-hidden="true">
+                  {sort.dir === "asc" ? "▲" : "▼"}
+                </span>
+              ) : null}
+            </button>
+          ) : (
+            <span>{column.label}</span>
+          )}
           <button
             type="button"
-            className="tc-log-sort"
-            aria-label={`按 ${column.label} 排序`}
-            onClick={() => onSort?.(column.key)}
+            className="tc-drag-handle"
+            aria-label={`调整列序 ${column.label}`}
+            title="Drag header to reorder; Alt+← / Alt+→"
+            {...reorder.handleProps(column.key)}
           >
-            {column.label}
-            {sort?.key === column.key ? (
-              <span className="tc-log-sort-mark" aria-hidden="true">
-                {sort.dir === "asc" ? "▲" : "▼"}
-              </span>
-            ) : null}
+            <DragHandle />
           </button>
-        ) : (
-          <span>{column.label}</span>
-        )}
-        <button
-          type="button"
-          className="tc-drag-handle"
-          aria-label={`调整列序 ${column.label}`}
-          title="Drag header to reorder; Alt+← / Alt+→"
-          {...reorder.handleProps(column.key)}
-        >
-          <DragHandle />
-        </button>
-        {index < columns.length - 1 && (
-          <span
-            role="separator"
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-label={`调整列宽 ${column.label}`}
-            aria-valuemin={60}
-            aria-valuemax={600}
-            aria-valuenow={widths[column.key] ?? column.width ?? DEFAULT_WIDTH}
-            className="tc-col-resize"
-            data-testid={`col-resize-${column.key}`}
-            onPointerDown={(event) => startResize(column.key, event)}
-            onDoubleClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const next = { ...widths };
-              delete next[column.key];
-              onWidthsChange(next);
-              setWidthVersion((current) => current + 1);
-            }}
-            title="Drag to resize · Double-click to auto-fit"
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-              event.preventDefault();
-              event.stopPropagation();
-              const delta = event.key === "ArrowRight" ? 16 : -16;
-              const currentW = widths[column.key] ?? column.width ?? DEFAULT_WIDTH;
-              const next = Math.round(Math.min(600, Math.max(60, currentW + delta)));
-              // widths 是受控 prop（父组件经 onWidthsChange 回写），非本地 state；
-              // 键盘单步等价于一次完整的指针拖拽起止，同步 bump widthVersion 让
-              // DataTable 重新测量列宽（与 startResize 的 onUp 行为一致，见上方 82 行）。
-              onWidthsChange({ ...widths, [column.key]: next });
-              setWidthVersion((current) => current + 1);
-            }}
-          />
-        )}
-      </span>
-    ),
-    width: widths[column.key] ?? column.width ?? DEFAULT_WIDTH,
-    textAlign: column.align === "right" ? "right" : undefined,
-    cellsClassName: column.align === "right" ? "tabular-nums" : undefined,
-    sortable: false,
-    resizable: false,
-    pinned: pinFirst && !narrow && column.key === firstKey ? "left" : undefined,
-    render: (row) => {
-      if (skeletonActive) {
-        return <Skeleton height={16} radius="sm" width={index === 0 ? "80%" : "65%"} />;
-      }
-      const content = column.render(row);
-      if (column.key !== firstKey || !firstColumnDetail) return content;
-      return (
-        <button
-          type="button"
-          data-log-detail
-          className="tc-link max-w-full truncate text-left"
-          aria-label={firstColumnDetail.label(row)}
-          disabled={firstColumnDetail.disabled}
-          onClick={() => firstColumnDetail.open(row)}
-        >
-          {content}
-        </button>
-      );
-    },
-  }));
+          {index < columns.length - 1 && (
+            <span
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label={`调整列宽 ${column.label}`}
+              aria-valuemin={60}
+              aria-valuemax={600}
+              aria-valuenow={widths[column.key] ?? column.width ?? DEFAULT_WIDTH}
+              className="tc-col-resize"
+              data-testid={`col-resize-${column.key}`}
+              onPointerDown={(event) => startResize(column.key, event)}
+              onDoubleClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const next = { ...widths };
+                delete next[column.key];
+                onWidthsChange(next);
+                setWidthVersion((current) => current + 1);
+              }}
+              title="Drag to resize · Double-click to auto-fit"
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                event.stopPropagation();
+                const delta = event.key === "ArrowRight" ? 16 : -16;
+                const currentW = widths[column.key] ?? column.width ?? DEFAULT_WIDTH;
+                const next = Math.round(Math.min(600, Math.max(60, currentW + delta)));
+                // widths 是受控 prop（父组件经 onWidthsChange 回写），非本地 state；
+                // 键盘单步等价于一次完整的指针拖拽起止，同步 bump widthVersion 让
+                // DataTable 重新测量列宽（与 startResize 的 onUp 行为一致，见上方 82 行）。
+                onWidthsChange({ ...widths, [column.key]: next });
+                setWidthVersion((current) => current + 1);
+              }}
+            />
+          )}
+        </span>
+      ),
+      width: widths[column.key] ?? column.width ?? DEFAULT_WIDTH,
+      textAlign: column.align === "right" ? "right" : undefined,
+      cellsClassName: column.align === "right" ? "tabular-nums" : undefined,
+      sortable: false,
+      resizable: false,
+      pinned: pinFirst && !narrow && column.key === firstKey ? "left" : undefined,
+      render: (row) => {
+        if (skeletonActive) {
+          return <Skeleton height={16} radius="sm" width={index === 0 ? "80%" : "65%"} />;
+        }
+        const content = column.render(row);
+        if (column.key !== firstKey || !firstColumnDetail) return content;
+        return (
+          <button
+            type="button"
+            data-log-detail
+            className="tc-link max-w-full truncate text-left"
+            aria-label={firstColumnDetail.label(row)}
+            disabled={firstColumnDetail.disabled}
+            onClick={() => firstColumnDetail.open(row)}
+          >
+            {content}
+          </button>
+        );
+      },
+    };
+  });
 
   return (
     <div data-column-order-group data-testid={tableId} aria-busy={skeletonActive || undefined}>

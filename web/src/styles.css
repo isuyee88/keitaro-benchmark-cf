@@ -101,7 +101,8 @@
 }
 
 /* ── #58 柔和浅色档（soft）：底/面/边整体降一档对比，视觉更柔和；正文与状态色沿用浅色数值 ——
-   muted 必须保持 #6d7174（#7a7e83 系在 #f7f7f9 上仅 3.97:1 不达标）；hover 琥珀降饱和。
+   soft --tc-bg #ececef 上 :root --tc-muted #6d7174 仅 4.18:1，故覆盖为 #5c6063（#ececef 5.38:1、
+   #f7f7f9 5.93:1、#e4e4e9 5.01:1）；hover 琥珀降饱和。
    未列出的 token（topbar 三色/text-muted/faint/invert/pos/neg/danger/accent/…）继承 :root。 */
 [data-theme="soft"] {
   color-scheme: light;
@@ -112,6 +113,7 @@
   --tc-active: #e4e4e9;
   --tc-text: #2a2a2e;
   --tc-text-strong: #3a3a40;
+  --tc-muted: #5c6063;
   --tc-border: #d8d8de;
   --tc-border-strong: #b6b6bd;
   --tc-border-divider: #c9c9d0;

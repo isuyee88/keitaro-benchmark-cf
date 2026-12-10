@@ -186,8 +186,15 @@ function ChartTooltip({
       <div className="flex flex-col gap-0.5">
         {series.map((s) => (
           <div key={s.key} className="tc-chart-tooltip-item flex items-center justify-between gap-3 leading-5">
-            <span className="truncate" style={{ color: s.color }}>
-              {s.label}
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 shrink-0 rounded-[1px]"
+                style={{ backgroundColor: s.color, opacity: s.strokeOpacity ?? 1 }}
+              />
+              <span className="truncate" style={{ color: "var(--tc-text)" }}>
+                {s.label}
+              </span>
             </span>
             <span
               className="tc-chart-tooltip-item-value shrink-0 font-medium tabular-nums"
@@ -216,7 +223,7 @@ function ChartLegend({ series }: { series: ChartSeriesDescriptor[] }) {
             className="inline-block h-2.5 w-2.5 shrink-0 rounded-[1px]"
             style={{ backgroundColor: s.color, opacity: s.strokeOpacity ?? 1 }}
           />
-          <span style={{ color: s.color }}>{s.label}</span>
+          <span style={{ color: "var(--tc-text)" }}>{s.label}</span>
         </span>
       ))}
     </div>
