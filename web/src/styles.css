@@ -5,64 +5,131 @@
 @custom-variant dark
   (&:where([data-theme="dark"], [data-theme="dark-hc"], [data-theme="dark"] *, [data-theme="dark-hc"] *));
 
+/* ══ #881（Phase 1）设计 Token 三层化：Base → Semantic → Component ══
+   目标：梳理第 6 维度「Token 三层断裂」，为后续 Phase 收敛铺路。
+   - Base 层：纯原始色值（无语义意图）+ 基准缩放骨架；
+   - Semantic 层：--tc-* 语义用途 token，引用 Base 而非重复字面量；无对应 Base 的项标注「待收敛」；
+   - Component 层：组件级消费/映射（见下方说明表 + mantine-theme.ts / TcMantineProvider.tsx）。
+   零视觉回归约束：本文件只做结构分层与引用重构，不改任何最终计算色值。 */
 :root {
   /* M6.0 实测为浅色后台；不启用暗色，避免与参考基线出现双重样式。 */
   color-scheme: light;
-  --tc-text: #212121;
-  --tc-muted: #6d7174;
-  --tc-border: #e0e0e0;
-  --tc-active: #f5f5f5;
+
+  /* ── Base 层：原始色值（无语义意图）──────────────────────────────
+     gray 阶取浅色基线实打实用到的一组中性阶；主/状态色取品牌绿、红/粉、琥珀、蓝（link/accent/focus）。
+     命名避开 Tailwind v4 的 --color-* 命名空间（FlowBotUaEditor.tsx 用到 text-gray-* 等），故用 --base-*，
+     防止覆盖 Tailwind 主题变量引发视觉回归。深/柔和/高对比档覆盖块里 scheme-specific 值暂仍字面量（待收敛）。 */
+  --base-white: #ffffff;
+  --base-gray-25: #fafafa;
+  --base-gray-50: #f5f5f5;
+  --base-gray-75: #f7f8f9;
+  --base-gray-100: #f0f0f0;
+  --base-gray-150: #eeeeee;
+  --base-gray-200: #e0e0e0;
+  --base-gray-300: #d6d6d6;
+  --base-gray-400: #bdbdbd;
+  --base-gray-500: #6d7174;
+  --base-gray-600: #595d62;
+  --base-gray-700: #424242;
+  --base-gray-800: #333333;
+  --base-gray-900: #212121;
+  --base-gray-950: #0b0b0c;
+  /* 顶栏中性（深色专用，非灰色阶常规步进，故独立命名）。 */
+  --base-neutral-850: #2c2c2e;
+
+  /* 品牌绿：primary/success 共用（#65c367）；success-strong / pos 为同一绿色系更深档。 */
+  --base-green-400: #65c367;
+  --base-green-600: #2e7d32;
+  --base-green-700: #166534;
+  /* 红/粉：danger 系 + neg 系。 */
+  --base-red-50: #fef2f2;
+  --base-red-100: #fecaca;
+  --base-red-600: #e53935;
+  --base-red-700: #b91c1c;
+  --base-pink-500: #e24b71;
+  /* 琥珀：warning 系。 */
+  --base-amber-50: #fff7e6;
+  --base-amber-700: #8a6d3b;
+  /* 蓝：link（文本 ≥4.5）、accent（图形 ≥3）、focus-ring（图形 ≥3）。 */
+  --base-blue-link: #1565c0;
+  --base-blue-500: #1d94c4;
+  --base-blue-300: #64b5f6;
+
+  /* ── #881 基准缩放骨架（1:1 口径）：显式钉死 `--mantine-scale: 1`（1rem=16px，
+     Mantine theme `scale: 1` + body font-size 16px 现状），不改默认字号数字、不动 html 字号基准，
+     因此不引入任何 rem/布局变化；字号语义 token 见 Semantic 层 --tc-font-*。 */
+  --mantine-scale: 1;
+}
+
+:root {
+  /* ── Semantic 层：语义用途 token，引用 Base token（var(--base-…)）而非硬编码同一字面量。
+     尚无一一对应 Base token 的项标注「待收敛」并保留字面量——不强行合并而改变视觉。 */
+  --tc-text: var(--base-gray-900);
+  --tc-muted: var(--base-gray-500);
+  --tc-border: var(--base-gray-200);
+  --tc-active: var(--base-gray-50);
   /* #718 合并回归修复：#1b7a3d 与 --tc-on-success 仅 3.65:1（<4.5 不达标，token-contrast.test.ts 实测）；
      还原为 main 既有 #549 A01 方案值 #65c367（同前景 8.95:1 达标）。 */
-  --tc-primary: #65c367;
+  --tc-primary: var(--base-green-400);
   /* #549 A01：浅色链接加深至 #1565c0（与 theme.ts ACCENT_VALUES.blue.light.link 同源），白/soft 底 ≥4.5:1。 */
-  --tc-link: #1565c0;
+  --tc-link: var(--base-blue-link);
 
   /* ── #56 语义 token 总表（明色=Keitaro v11 实测基线；暗色档在 [data-theme=dark] 覆盖）──
      surface 系列：surface=卡片/行底 | surface-muted=表头底 | surface-muted2=次级面板 | active=选中/hover 面
-     text 系列：text=正文 | text-strong=表头强调 | muted=次要(6d7174) | text-muted=弱(9e9e9e) | faint=占位(bdbdbd) | invert=反白
+     text 系列：text=正文 | text-strong=表头强调 | muted=次要(6d7174) | text-muted=弱(595d62) | faint=占位(bdbdbd) | invert=反白
      border 系列：border=常规线 | border-strong=强线 | border-divider=分隔(d6d6d6) | divider=行线(f0f0f0) | divider-soft=浅行线(eeeeee)
      状态：pos/neg=盈亏(#54)+告警文本 | success(实底绿,同 primary)/success-strong(文本) | danger(实底)/danger-accent(文本)/danger-bg+border(告警面板,#59) | warning-text/bg | link | accent=主色系(#59 可切换,图形用)
      图表系列色不走 token：SVG 属性不支持 var()，见 lib/chart-palette.ts（#59）。
      顶栏：topbar/topbar-text/topbar-input | hover=行悬停琥珀(#54) | focus-ring */
-  --tc-bg: #f5f5f5;
-  --tc-surface: #ffffff;
-  --tc-surface-muted: #fafafa;
-  --tc-surface-muted2: #f7f8f9;
-  --tc-topbar: #2c2c2e;
-  --tc-topbar-text: #e0e0e0;
-  --tc-topbar-input: #424242;
+  --tc-bg: var(--base-gray-50);
+  --tc-surface: var(--base-white);
+  --tc-surface-muted: var(--base-gray-25);
+  --tc-surface-muted2: var(--base-gray-75);
+  --tc-topbar: var(--base-neutral-850);
+  --tc-topbar-text: var(--base-gray-200);
+  --tc-topbar-input: var(--base-gray-700);
   /* #549 A01：顶栏输入弱文字/占位（桌面搜索），on #424242 ≈4.9259:1（≥4.5 普通文字口径；
      图标同值亦 ≥3）；顶栏恒深，任何主题档都用同值，不随表面档变化。 */
-  --tc-topbar-input-muted: #b2b6ba;
-  --tc-text-strong: #333333;
+  --tc-topbar-input-muted: #b2b6ba; /* 待收敛：无对应 Base 原始值，保留字面量 */
+  --tc-text-strong: var(--base-gray-800);
   /* #718 V-01：必要提示/弱文字加深至 #595d62（白/soft surface 均 >6:1，优于 4.5:1 门禁）；
      占位仍用 --tc-text-faint。 */
-  --tc-text-muted: #595d62;
-  --tc-text-faint: #bdbdbd;
-  --tc-text-invert: #ffffff;
+  --tc-text-muted: var(--base-gray-600);
+  --tc-text-faint: var(--base-gray-400);
+  --tc-text-invert: var(--base-white);
   /* #549 A01：实底绿（success/primary）上的前景，四档一致（#65c367 上 ≥4.5:1）。 */
-  --tc-on-success: #0b0b0c;
-  --tc-border-strong: #bdbdbd;
-  --tc-border-divider: #d6d6d6;
-  --tc-divider: #f0f0f0;
-  --tc-divider-soft: #eeeeee;
-  --tc-hover: #fff1ce;
-  --tc-pos: #166534;
-  --tc-neg: #b91c1c;
-  --tc-danger: #e53935;
-  --tc-danger-accent: #e24b71;
-  --tc-danger-bg: #fef2f2;
-  --tc-danger-border: #fecaca;
-  --tc-success: #65c367;
-  --tc-success-strong: #2e7d32;
+  --tc-on-success: var(--base-gray-950);
+  --tc-border-strong: var(--base-gray-400);
+  --tc-border-divider: var(--base-gray-300);
+  --tc-divider: var(--base-gray-100);
+  --tc-divider-soft: var(--base-gray-150);
+  --tc-hover: #fff1ce; /* 待收敛：琥珀悬停面，无对应 Base 原始值，保留字面量 */
+  --tc-pos: var(--base-green-700);
+  --tc-neg: var(--base-red-700);
+  --tc-danger: var(--base-red-600);
+  --tc-danger-accent: var(--base-pink-500);
+  --tc-danger-bg: var(--base-red-50);
+  --tc-danger-border: var(--base-red-100);
+  --tc-success: var(--base-green-400);
+  --tc-success-strong: var(--base-green-600);
   /* #676：盈利绿专档底（正 profit/roi 单元格的喷涂底，比 surface 略绿但足够浅，不伤 tc-pos 文本对比）。 */
-  --tc-prof-bg: #e7f4ea;
-  --tc-warning-text: #8a6d3b;
-  --tc-warning-bg: #fff7e6;
-  --tc-focus-ring: #64b5f6;
-  --tc-accent: #1d94c4;
+  --tc-prof-bg: #e7f4ea; /* 待收敛：盈利绿专档底，无对应 Base 原始值，保留字面量 */
+  --tc-warning-text: var(--base-amber-700);
+  --tc-warning-bg: var(--base-amber-50);
+  --tc-focus-ring: var(--base-blue-300);
+  --tc-accent: var(--base-blue-500);
+
+  /* ── #881 字号语义 token（解析值保持原样：.tc-* 规则里的 14px/13px 与 body 16px 改引用此处）── */
+  --tc-font-base: 16px;
+  --tc-font-sm: 14px;
+  --tc-font-md: 13px;
 }
+
+/* ── Component 层（#881）：组件级消费/映射集中于此说明，不新增颜色字面量 ──
+   - 本文件下方全部 `.tc-*` 规则与 `--mantine-datatable-*` 桥接只引用 Semantic token（--tc-*）；
+   - `web/src/lib/mantine-theme.ts`：TcMantineProvider 的组件 defaultProps 单一真源（含 scale:1）；
+   - `web/src/components/TcMantineProvider.tsx`：Mantine CSS 变量 resolver（--mantine-* ← --tc-*）。
+   新增组件级色值映射请走 Semantic/Base token，勿再写死 hex / 新增 .tc-* 类（Phase 4 门禁）。 */
 
 /* ── #57 暗色档：只换 token，不动组件（与 :root 同 specificity，靠源顺序覆盖）──
    保持不变：topbar 三色（顶栏本就深色）、text-invert/success/primary（绿按钮底）、focus-ring。 */
@@ -204,7 +271,7 @@ body {
     Arial,
     "Noto Sans SC",
     sans-serif;
-  font-size: 16px;
+  font-size: var(--tc-font-base);
 }
 
 button,
@@ -240,7 +307,7 @@ textarea {
   border-radius: 6px;
   background: var(--tc-surface);
   color: var(--tc-text);
-  font-size: 14px;
+  font-size: var(--tc-font-sm);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -313,7 +380,7 @@ textarea {
   background: var(--tc-surface);
   padding: 0 12px;
   color: var(--tc-text);
-  font-size: 14px;
+  font-size: var(--tc-font-sm);
 }
 .tc-select {
   padding-right: 30px;
@@ -332,7 +399,7 @@ textarea {
   border-right: 1px solid var(--tc-border);
   background: var(--tc-surface);
   color: var(--tc-text);
-  font-size: 14px;
+  font-size: var(--tc-font-sm);
   line-height: 1.3;
   cursor: pointer;
 }
@@ -349,7 +416,7 @@ textarea {
 }
 .tc-link {
   color: var(--tc-link);
-  font-size: 14px;
+  font-size: var(--tc-font-sm);
 }
 .tc-link:hover {
   text-decoration: underline;
@@ -360,7 +427,7 @@ textarea {
 .tc-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--tc-font-sm);
 }
 .tc-table th {
   height: 36.7px;
@@ -369,7 +436,7 @@ textarea {
   border-bottom: 1px solid var(--tc-border);
   background: var(--tc-surface-muted);
   color: var(--tc-text-strong);
-  font-size: 13px;
+  font-size: var(--tc-font-md);
   font-weight: 500;
   text-align: left;
   white-space: nowrap;

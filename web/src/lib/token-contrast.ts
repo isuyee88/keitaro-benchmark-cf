@@ -29,7 +29,9 @@ export interface CssTokenBlock {
 }
 
 const BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
-const DECL_RE = /(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})/g;
+// #881 三层化后，Semantic token 可引用 Base token（var(--base-…)，非 hex 字面量），
+// 故声明值既可能是 hex 也可能是 var()；两者都要捕获以便 effectiveToken 解析出最终 hex。
+const DECL_RE = /(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6}|var\(--[\w-]+\))/g;
 
 /** 解析 styles.css 中声明了 CSS 变量的块（按源顺序，供覆盖解析）。
  *  剥离注释与顶层 @ 行（@import/@custom-variant 含 data-theme 字样会污染选择器）。 */
@@ -46,7 +48,10 @@ export function parseCssTokenBlocks(css: string): CssTokenBlock[] {
   for (const m of cleaned.matchAll(BLOCK_RE)) {
     const selector = m[1].trim();
     const tokens: Record<string, string> = {};
-    for (const d of m[2].matchAll(DECL_RE)) tokens[d[1]] = d[2].toLowerCase();
+    for (const d of m[2].matchAll(DECL_RE)) {
+      // hex 字面量统一小写（原行为）；var() 引用原样保留，交给 effectiveToken 解析。
+      tokens[d[1]] = d[2].startsWith("#") ? d[2].toLowerCase() : d[2];
+    }
     if (Object.keys(tokens).length > 0) blocks.push({ selector, tokens });
   }
   return blocks;
@@ -80,7 +85,8 @@ export function selectorApplies(selector: string, theme: ResolvedTheme4, accent:
     });
 }
 
-/** 按源顺序应用覆盖，取最后一次匹配的声明（与 CSS 级联一致：块按出现次序，后者胜出）。 */
+/** 按源顺序应用覆盖，取最后一次匹配的声明（与 CSS 级联一致：块按出现次序，后者胜出）。
+ *  #881：若落定值是 var(--base-…)（Semantic 引用 Base），沿引用链解析到最终 hex 再返回。 */
 export function effectiveToken(
   blocks: CssTokenBlock[],
   theme: ResolvedTheme4,
@@ -91,6 +97,13 @@ export function effectiveToken(
   for (const block of blocks) {
     if (!selectorApplies(block.selector, theme, accent)) continue;
     if (block.tokens[name] !== undefined) value = block.tokens[name];
+  }
+  const seen = new Set<string>();
+  while (value && value.startsWith("var(--") && !seen.has(value)) {
+    seen.add(value);
+    const dep = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+    if (!dep) break;
+    value = effectiveToken(blocks, theme, accent, dep);
   }
   return value;
 }

@@ -2,6 +2,10 @@
 // 让全应用统一的交互默认值（链接下划线、Badge 圆角、Modal 居中、Pagination/Tooltip 尺寸延迟、
 // 供只读表格用的小型键值 Table 密度/描边）从这里下发，替代各页面各自 set border/hover/empty。
 // 消费方：components/TcMantineProvider.tsx（每个懒加载页共享的 Mantine root）。
+// #881（Phase 1）设计 Token 三层化：本文件属「Component 层」——组件级映射的集中点之一，
+// 与 styles.css 的 Component 层说明表、TcMantineProvider.tsx 的 Mantine CSS 变量 resolver 并列；
+// 组件级色值一律经 Semantic（--tc-*）→ Base（--base-*）引用，不新增 hex 字面量。
+// 基准缩放：`scale: 1` + styles.css `--mantine-scale: 1` + `--tc-font-*` 一道钉死 1rem=16px（1:1 口径）。
 import {
   Anchor,
   Badge,
