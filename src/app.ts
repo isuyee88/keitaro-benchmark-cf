@@ -41,6 +41,8 @@ import { loadRuntimeSettings } from "./lib/runtime-settings";
 import { archive } from "./routes/archive";
 import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
+import { apiKeys } from "./routes/admin/api-keys";
+import { overview } from "./routes/v1/overview";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
@@ -224,6 +226,9 @@ app.route("/api/runtime", runtime);
 app.route("/api/rum", rum);
 // #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。
 app.route("/api/callbacks/feishu", feishuCallback);
+// #1192 D6 F4：对外只读 REST API（/api/v1/*），每路由内自挂 API key 鉴权（read:overview），
+// 位于 /api/admin/* 守卫之外；返回非敏感只读汇总。
+app.route("/api/v1/overview", overview);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
@@ -255,6 +260,7 @@ app.route("/api/admin/flows", flowFavourites);
 app.route("/api/admin/campaigns", campaignClickApi);
 app.route("/api/admin/cost", cost);
 app.route("/api/admin/ip-dbs", ipDbs);
+app.route("/api/admin/api-keys", apiKeys);
 app.route("/__livecfg/serve", createLiveConfigServeRoute());
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
