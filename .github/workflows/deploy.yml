@@ -91,8 +91,11 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      # 部署门禁与 merge 的 --early 一致：ci failure/cancelled 但失败/被取消的仅是非阻塞（e2e/perf/codex）时
-      # 仍允许部署；若有任何一个阻塞任务失败/被取消 → 退出 1 跳过部署（不发布）。
+      # 部署门禁与 merge 的 --early 一致：ci failure/cancelled 但失败/被取消的仅是明确「非阻塞」job
+      # （e2e 分片、或显示名带 `(non-blocking)`）时仍允许部署；若有任何一个阻塞任务失败/被取消
+      # → 退出 1 跳过部署（不发布）。
+      # 注意：不再用 `*perf*` 子串——`perf gate (302 P95 <200ms, blocking)` 是**阻塞**门禁，
+      # 而 `perf telemetry (...non-blocking)` 才是非阻塞；以「名字带 non-blocking」为准可同时正确区分二者。
       - name: Deploy gate — block if any blocking ci job failed or was cancelled (flaky non-blocking allowed)
         id: gate
         if: >-
@@ -107,12 +110,12 @@ jobs:
           echo "ci failed/cancelled jobs: $bad"
           blocking="$(printf '%s' "$bad" | jq -r '.[]' | while IFS= read -r n; do \
             k=$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]'); \
-            case "$k" in *e2e*|*perf*|*codex*) ;; *) printf 'BLOCKING:%s\n' "$n" ;; esac; done)"
+            case "$k" in *e2e*|*non-blocking*) ;; *) printf 'BLOCKING:%s\n' "$n" ;; esac; done)"
           if [ -n "$blocking" ]; then
             echo "::error::ci 有阻塞任务失败或被取消（$blocking）——跳过自动部署（仅 flaky 非阻塞失败/取消才会自动上线）。"
             exit 1
           fi
-          echo "所有失败/取消均为 flaky 非阻塞（e2e/perf/codex），继续部署。"
+          echo "所有失败/取消均为明确非阻塞（e2e 分片 / 名字带 non-blocking），继续部署。"
 
       # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
       # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
