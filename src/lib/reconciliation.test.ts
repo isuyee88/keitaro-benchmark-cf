@@ -10,6 +10,7 @@ import {
   AE_SAMPLING_DISCLOSURE,
   DEFAULT_AE_D1_DIFF_RATIO,
   DEFAULT_OUTBOX_STALE_LEASE_MS,
+  DEFAULT_RECONCILIATION_DAYS,
   RECONCILIATION_UTC_HOUR,
   RECONCILIATION_UTC_MINUTE,
   evaluateClickRollup,
@@ -17,7 +18,9 @@ import {
   evaluateOutboxViolations,
   isReconciliationDue,
   reconciliationToLogs,
+  reconciliationWindow,
   runDailyReconciliation,
+  windowWithinAeRetention,
   type LedgerBucket,
   type OutboxViolationRow,
   type ReportDay,
@@ -223,6 +226,69 @@ describe("I3 evaluateClickRollup", () => {
     });
     expect(result.skipped).toBe(true);
     expect(result.pass).toBe(true);
+  });
+
+  // D5 F4：skipped 不再静默 `pass:true`，显式标注原因。
+  it("carries skipReason=outside-ae-retention when beyond retention (not silent)", () => {
+    const result = evaluateClickRollup({
+      window: { from: "2026-01-01T00:00:00.000Z", to: "2026-01-02T00:00:00.000Z" },
+      aeClicks: 0,
+      d1Clicks: 5000,
+      rollupFailedHours: 0,
+      withinRetention: false,
+    });
+    expect(result.skipReason).toBe("outside-ae-retention");
+  });
+});
+
+// D5 F4：I3 窗口默认从 1 天扩到 7 天；保留期边界守卫用窗口起点 window.from 判定。
+describe("I3 窗口与 AE 保留期边界", () => {
+  const databases: Awaited<ReturnType<typeof createTestD1>>[] = [];
+  afterEach(() => databases.splice(0).forEach((db) => db.close()));
+
+  it("默认窗口回看 DEFAULT_RECONCILIATION_DAYS=7 个完整 UTC 日", () => {
+    expect(DEFAULT_RECONCILIATION_DAYS).toBe(7);
+    const nowMs = Date.parse("2026-11-15T04:17:00.000Z");
+    const w = reconciliationWindow(nowMs, DEFAULT_RECONCILIATION_DAYS);
+    expect(w.from).toBe("2026-11-08T00:00:00.000Z");
+    expect(w.to).toBe("2026-11-15T00:00:00.000Z");
+  });
+
+  it("保留期边界：窗口完全在保留期内 true；from 恰等于 cutoff 或更早 false", () => {
+    const nowMs = Date.parse("2026-11-15T04:17:00.000Z");
+    // 30 天窗口完全在 90 天保留期内 → true
+    expect(windowWithinAeRetention(reconciliationWindow(nowMs, 30), nowMs, 90)).toBe(true);
+    // 90 天窗口 from 恰等于保留期起点 → false（整窗不可比）
+    expect(windowWithinAeRetention(reconciliationWindow(nowMs, 90), nowMs, 90)).toBe(false);
+    // 120 天窗口跨越保留期 → false
+    expect(windowWithinAeRetention(reconciliationWindow(nowMs, 120), nowMs, 90)).toBe(false);
+    // 收窄保留期到 7 天：30 天窗口即不可比
+    expect(windowWithinAeRetention(reconciliationWindow(nowMs, 30), nowMs, 7)).toBe(false);
+  });
+
+  it("env RECON_AE_RETENTION_DAYS 收窄后窗口落在保留期外 → i3 skipped + skipReason", async () => {
+    const db = await createTestD1();
+    databases.push(db);
+    const analyticsSqlStub = { query: async () => ({ data: [{ clicks: 0 }] }) } as any;
+    const report = await runDailyReconciliation(
+      { DB: db as any, ANALYTICS_SQL: analyticsSqlStub, ENVIRONMENT: "production", RECON_AE_RETENTION_DAYS: "1" },
+      { nowMs: Date.parse("2026-11-15T04:17:00.000Z") },
+    );
+    expect(report.i3.skipped).toBe(true);
+    expect(report.i3.skipReason).toBe("outside-ae-retention");
+  });
+
+  it("env RECON_WINDOW_DAYS 覆盖窗口天数并写入报告", async () => {
+    const db = await createTestD1();
+    databases.push(db);
+    const analyticsSqlStub = { query: async () => ({ data: [{ clicks: 0 }] }) } as any;
+    const report = await runDailyReconciliation(
+      { DB: db as any, ANALYTICS_SQL: analyticsSqlStub, ENVIRONMENT: "production", RECON_WINDOW_DAYS: "14" },
+      { nowMs: Date.parse("2026-11-15T04:17:00.000Z") },
+    );
+    expect(report.days).toBe(14);
+    expect(report.window.from).toBe("2026-11-01T00:00:00.000Z");
+    expect(report.window.to).toBe("2026-11-15T00:00:00.000Z");
   });
 });
 

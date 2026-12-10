@@ -13,22 +13,29 @@
 //      failed 缺 last_error / pending 带 lease / in_flight 缺 lease / in_flight 租约过期超阈值（默认 1h）。
 //   I3 AE 采样聚合 vs D1 rollup：AE SQL API 对 COUNT 自动按 _sample_interval 加权（REST SQL API
 //      同 binding 方言语义），与 click_stats_hourly 同窗求和比对；差异率阈值默认 5%（--ratio 可调）；
-//      窗口超出 AE 90 天保留期标记 skipped；rollup_runs 有 ok=0 小时即失败（覆盖不可信）。
+//      窗口起点早于 AE 保留期边界（默认 90 天，--retention-days 可调）时整窗 skipped 并带
+//      skipReason=outside-ae-retention（不静默 pass）；rollup_runs 有 ok=0 小时即失败（覆盖不可信）。
 //
 // 只读纪律：本脚本只有 SELECT 与 REST 读端点，不含任何写/删语句；不得用管理凭据改数据。
 //
 // 用法（发布前 / 日常运维）：
-//   node ops/scripts/prod/reconciliation.mjs [--days N] [--end YYYY-MM-DD] [--ratio 0.05]
+//   node ops/scripts/prod/reconciliation.mjs [--days N] [--retention-days M] [--end YYYY-MM-DD] [--ratio 0.05]
 //       [--stale-lease-ms 3600000]
 // 凭据：CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID（环境变量，或 .dev.vars 同名键回退）。
 // 数据库/数据集标识从 wrangler.jsonc 解析（首个 d1_databases.database_id = 生产库；
 // analytics_engine_datasets 的 keitaro_click_events dataset）。
 // 退出码：0 全部通过；1 任一不变量失败；2 基础设施/配置错误。报告 JSON 落 stdout。
+// D5 F4：--days 默认 7（原来 1）、--retention-days 默认 90，与 Worker 内 RECON_WINDOW_DAYS / RECON_AE_RETENTION_DAYS 口径一致。
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const CF_API = "https://api.cloudflare.com/client/v4";
+
+// D5 F4：与 src/lib/reconciliation.ts 的 AE_RETENTION_DAYS / DEFAULT_RECONCILIATION_DAYS 口径一致，
+// 独立第二通道的默认值；--days（默认 7）与 --retention-days（默认 90）可覆盖。
+const AE_RETENTION_DAYS = 90;
+const DEFAULT_RECONCILIATION_DAYS = 7;
 
 // ---------- 配置 ----------
 
@@ -229,6 +236,7 @@ export function evaluateClickRollup({
       invariant: "ae-vs-rollup",
       pass: true,
       skipped: true,
+      skipReason: "outside-ae-retention",
       window,
       aeClicks,
       d1Clicks,
@@ -295,6 +303,12 @@ export function buildWindow(nowMs, days, endDay) {
     endMs = parsed;
   }
   return { from: new Date(endMs - days * 86_400_000).toISOString(), to: new Date(endMs).toISOString() };
+}
+
+/** D5 F4：判定 I3 窗口是否完全落在 AE 保留期内。用窗口起点 window.from（文档 intent）——
+ *  旧实现误用 window.to（完整日窗口的 to 恒为今天）导致守卫从未触发。边界：from 恰等于 cutoff 视为不可比。 */
+export function windowWithinAeRetention(window, nowMs, retentionDays) {
+  return Date.parse(window.from) > nowMs - retentionDays * 86_400_000;
 }
 
 const I1_LEDGER_SQL = `
@@ -408,9 +422,10 @@ export async function runReconciliation(config, options) {
     staleLeaseMs,
   );
 
-  // I3：AE 90 天保留期守卫（窗口起点早于保留期边界则整窗 skipped）
-  const retentionCutoffMs = nowMs - 90 * 86_400_000;
-  const withinRetention = Date.parse(window.to) > retentionCutoffMs;
+  // I3：AE 保留期守卫（窗口起点早于保留期边界则整窗 skipped → skipReason=outside-ae-retention）。
+  // D5 F4：判定用 window.from（窗口起点）；旧实现误用 window.to——完整日窗口的 to 恒为「今天」，
+  // 守卫实际从未触发，>90 天数据被静默当作「已对账通过」。
+  const withinRetention = windowWithinAeRetention(window, nowMs, options.retentionDays ?? AE_RETENTION_DAYS);
   let aeClicks = 0;
   if (withinRetention) {
     const aeRes = await aeQuery(
@@ -446,17 +461,23 @@ export async function runReconciliation(config, options) {
 
 // ---------- CLI ----------
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--days") out.days = Number(argv[++i]);
+    else if (arg === "--retention-days") out.retentionDays = Number(argv[++i]);
     else if (arg === "--end") out.end = argv[++i];
     else if (arg === "--ratio") out.ratio = Number(argv[++i]);
     else if (arg === "--stale-lease-ms") out.staleLeaseMs = Number(argv[++i]);
     else throw new Error(`未知参数：${arg}`);
   }
-  if (!Number.isFinite(out.days) || out.days < 1 || out.days > 90) out.days = 1;
+  // D5 F4：默认窗口从 1 天扩到 7 天（DEFAULT_RECONCILIATION_DAYS）；保留期默认 90 天（--retention-days 可设，≥1 整数）。
+  const retentionDays =
+    Number.isInteger(out.retentionDays) && out.retentionDays >= 1 ? out.retentionDays : AE_RETENTION_DAYS;
+  if (!Number.isInteger(out.days) || out.days < 1) out.days = DEFAULT_RECONCILIATION_DAYS;
+  out.days = Math.min(out.days, retentionDays); // 窗口不得长于保留期，否则整窗必然 skipped。
+  out.retentionDays = retentionDays;
   if (!Number.isFinite(out.ratio) || out.ratio < 0 || out.ratio > 1) out.ratio = 0.05;
   if (!Number.isFinite(out.staleLeaseMs) || out.staleLeaseMs < 60_000) out.staleLeaseMs = 3_600_000;
   return out;
@@ -485,6 +506,7 @@ export async function main(argv = process.argv.slice(2)) {
       nowMs,
       ratioThreshold: args.ratio,
       staleLeaseMs: args.staleLeaseMs,
+      retentionDays: args.retentionDays,
     });
     // 报告 JSON 落 stdout（可重定向归档）；人类摘要落 stderr。
     console.log(JSON.stringify(report, null, 2));
