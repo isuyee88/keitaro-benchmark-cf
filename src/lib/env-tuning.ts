@@ -17,6 +17,32 @@ export function parseEnvInt(raw: string | number | undefined, fallback: number, 
 }
 
 /**
+ * 保留小数的数值解析（不取整；越界/非有限回退默认）。用于命中率等需要 0.1 精度的小数阈值。
+ */
+export function parseEnvNumber(raw: string | number | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  if (n < min || n > max) return fallback;
+  return n;
+}
+
+/** #1196 SLO：302 首跳 P95 阈值（ms，默认 200，允许 50..5000）。 */
+export function sloClickP95Ms(env?: Partial<Pick<Env, "SLO_CLICK_P95_MS">>): number {
+  return parseEnvInt(env?.SLO_CLICK_P95_MS, 200, 50, 5_000);
+}
+
+/** #1196 SLO：缓存命中率目标（%，默认 99.5，允许 0..100）。 */
+export function sloCacheHitPct(env?: Partial<Pick<Env, "SLO_CACHE_HIT_PCT">>): number {
+  return parseEnvNumber(env?.SLO_CACHE_HIT_PCT, 99.5, 0, 100);
+}
+
+/** #1196 SLO：Rollup 新鲜度阈值（ms，默认 3h=10_800_000，允许 60_000..90 天）。 */
+export function sloRollupFreshnessMs(env?: Partial<Pick<Env, "SLO_ROLLUP_FRESHNESS_MS">>): number {
+  return parseEnvInt(env?.SLO_ROLLUP_FRESHNESS_MS, 3 * 3_600_000, 60_000, 90 * 24 * 3_600_000);
+}
+
+/**
  * 18. live-config / Landing **内容键** KV 读的边缘缓存 TTL（秒），默认 3600s，允许 30..2_592_000s（30 天）。
  *
  * 依据 Cloudflare 官方文档：KV `get()` 结果默认就在访问它的边缘位置缓存 60 秒且无法关闭；

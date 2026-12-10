@@ -103,6 +103,12 @@ export interface Env {
   CLOSED_CLICKS_CACHE_TTL?: string;
   ROLLUP_FRESHNESS_SLO_HOURS?: string; // Rollup 新鲜度 SLO 阈值小时数（默认 3）
   ROLLUP_LOOKBACK_HOURS?: string; // Cron Rollup 每次回看重算小时数（默认 3）
+  /** #1196 SLO：302 首跳 P95 阈值（ms，默认 200，允许 50..5000）。 */
+  SLO_CLICK_P95_MS?: string;
+  /** #1196 SLO：缓存命中率目标（%，默认 99.5，允许 0..100；保留小数精度）。 */
+  SLO_CACHE_HIT_PCT?: string;
+  /** #1196 SLO：Rollup 新鲜度阈值（ms，默认 3h=10800000，允许 60s..90 天）。 */
+  SLO_ROLLUP_FRESHNESS_MS?: string;
   /** #1191 D5：高增长 D1 表保留审计天数覆盖（默认 30/90/180/365，允许 1..3650）。 */
   RETENTION_ADMIN_LOGS_DAYS?: string;
   RETENTION_CONTEXT_DAYS?: string;
