@@ -80,10 +80,16 @@ export interface Env {
   NOTIFICATIONS_CACHE_TTL?: string; // 通知中心边缘缓存秒数（默认 30）
   /** #D-C 首批环境变量化：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
   FLOW_CLICK_COUNT_TTL_MS?: string;
-  /** #D-C：IP 声誉代际指针 memo 重读间隔（ms，默认 60000）。 */
+  /** #D-C / #1187：IP 声誉代际指针缓存 TTL（秒，默认 86400 = 24 小时，允许 5..604800；未设时兼容读取 IPDB_GENERATION_TTL_MS/1000）。 */
+  IPDB_GENERATION_TTL_SEC?: string;
+  /** @deprecated 兼容旧毫秒变量，优先使用 IPDB_GENERATION_TTL_SEC。 */
   IPDB_GENERATION_TTL_MS?: string;
-  /** #D-C：IP 声誉 ASN/运营商缺失重查间隔（ms，默认 15000）。 */
+  /** #D-C / #1187：IP 声誉 ASN/运营商缺失重查间隔（秒，默认 15，允许 1..86400；未设时兼容读取 IPDB_ASN_MISSING_TTL_MS/1000）。 */
+  IPDB_ASN_MISSING_TTL_SEC?: string;
+  /** @deprecated 兼容旧毫秒变量，优先使用 IPDB_ASN_MISSING_TTL_SEC。 */
   IPDB_ASN_MISSING_TTL_MS?: string;
+  /** #1187：IP 声誉分桶 Cache API 边缘缓存 TTL（秒，默认 86400 = 24 小时，允许 60..604800）。 */
+  IPDB_BUCKET_CACHE_TTL_SEC?: string;
   /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
   SLOW_REQUEST_LOG_MS?: string;
   /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */

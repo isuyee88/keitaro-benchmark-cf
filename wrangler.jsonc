@@ -88,8 +88,12 @@
     "FLOW_CAP_EXHAUSTED_MEMO_MS": "5000",
     "CLICK_RAW_CONTEXT_MODE": "on",
     "FLOW_CLICK_COUNT_TTL_MS": "5000",
-    "IPDB_GENERATION_TTL_MS": "60000",
-    "IPDB_ASN_MISSING_TTL_MS": "15000",
+    // IPDB 代际指针缓存 TTL（秒）：默认 86400（24 小时），允许 5..604800；同时作用于 isolate memo 与 KV 边缘缓存（上限 86400s）。
+    "IPDB_GENERATION_TTL_SEC": "86400",
+    // IPDB ASN/运营商缺键重查间隔（秒）：默认 15，允许 1..86400；短间隔用于等待 KV 跨区传播。
+    "IPDB_ASN_MISSING_TTL_SEC": "15",
+    // IPDB 分桶 Cache API 边缘缓存 TTL（秒）：默认 86400（24 小时），允许 60..604800；代际键不可变，长缓存不引入陈旧。
+    "IPDB_BUCKET_CACHE_TTL_SEC": "86400",
     "SLOW_REQUEST_LOG_MS": "1000",
     "CLOSED_CLICKS_CACHE_TTL": "3600",
   },
