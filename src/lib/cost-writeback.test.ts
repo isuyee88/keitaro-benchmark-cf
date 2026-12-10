@@ -62,6 +62,44 @@ describe("#135 resolveCostWriteback：确定性 + 唯一点击成本", () => {
   });
 });
 
+describe("#1193 平台账单成本（billedCost）与数据摘要指纹", () => {
+  const billed = (): ClickCostInput[] => [
+    { clickId: "p1", isBot: false, originalCost: 0, key: "7", billedCost: 180, clicks: 6_000 },
+    { clickId: "p2", isBot: false, originalCost: 0, key: "7", billedCost: 120, clicks: 4_000 },
+  ];
+
+  it("billedCost 逐条覆盖口径推导：costCorrected 取真实行 spend，聚合与 totalCorrected 同源", () => {
+    // 若还按 explicitCost × 行数推导，这里会得到 0.03*2=0.06，与平台 300 相矛盾。
+    const out = resolveCostWriteback(billed(), req({ source: "explicit", explicitCost: 0.03 }));
+    expect(out.corrections.map((c) => c.cost)).toEqual([180, 120]);
+    expect(out.corrections.every((c) => c.billed === true)).toBe(true);
+    expect(out.aggregated).toEqual([{ key: "7", clicks: 2, costOriginal: 0, costCorrected: 300 }]);
+    expect(out.totalCorrected).toBe(300);
+    // 平台真实点击数随条目携带（账本 clicks_count 不回退成"条目数"）。
+    expect(out.totalClicks).toBe(10_000);
+  });
+
+  it("billedCost 缺省时行为不变（人工逐点击回写仍按口径推导）", () => {
+    const out = resolveCostWriteback(clicks(), req({ source: "explicit", explicitCost: 0.75 }));
+    for (const c of out.corrections) {
+      expect(c.cost).toBe(0.75);
+      expect(c.billed).toBeUndefined();
+    }
+    expect(out.totalClicks).toBe(3);
+  });
+
+  it("fingerprintSalt 参与指纹：同一窗口平台金额变化 → 新指纹（否则幂等会保留旧金额）", () => {
+    const base = req({ source: "explicit" });
+    const a = costWritebackFingerprint({ ...base, fingerprintSalt: "spend:180" });
+    const b = costWritebackFingerprint({ ...base, fingerprintSalt: "spend:240" });
+    const c = costWritebackFingerprint({ ...base, fingerprintSalt: "spend:180" });
+    expect(a).not.toBe(b);
+    expect(a).toBe(c);
+    // 不带 salt 的历史口径指纹保持稳定（向后兼容）。
+    expect(costWritebackFingerprint(base)).toBe(costWritebackFingerprint(req({ source: "explicit" })));
+  });
+});
+
 describe("#135 applyCostWriteback：幂等 + 审计去重", () => {
   let db: Awaited<ReturnType<typeof import("./testing/sqlite-d1").createTestD1>>;
 
