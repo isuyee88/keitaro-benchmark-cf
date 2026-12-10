@@ -320,3 +320,36 @@ describe("ipdb v4/v6 索引桶 isolate 内 memo（消热路径每击桶取数）
     expect(countV4(GEN)).toBe(oldGenReads);
   });
 });
+
+// #1187（2026-12-10）：IPDB 键含代际 gen，同一代际不可变 → 读侧必须带边缘缓存 TTL。
+// 此前是裸 get（只吃 KV 默认 60s），低流量 colo 每击回中心，实测 US colo 多付 ~300ms。
+describe("#1187 IPDB KV 读的边缘缓存", () => {
+  it("桶 / ASN / carrier 的 KV 读都携带 cacheTtl（代际指针与 meta 除外）", async () => {
+    resetIpReputationGenerationMemo();
+    resetAsnMemo();
+    resetBucketMemo();
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv, CLICK_CONFIG_KV_CACHE_TTL_SEC: "86400" } as unknown as Env;
+    await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 16509,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    await lookupMobileCarrier(env, 9808);
+    const calls = kv.get.mock.calls as unknown as Array<[string, unknown]>;
+    expect(calls.length).toBeGreaterThan(0);
+    const ttlCalls = calls.filter((c) => (c[1] as { cacheTtl?: number } | undefined)?.cacheTtl === 86400);
+    expect(ttlCalls.length).toBeGreaterThan(0);
+    // 除「代际指针」与「meta 探测」外，任何 ipdb:idx 索引键都不允许裸读
+    const bare = calls.filter((c) => {
+      const key = String(c[0]);
+      if (c[1] !== undefined) return false;
+      if (key === "ipdb:idx:gen") return false;
+      if (key.endsWith(":meta")) return false;
+      return true;
+    });
+    expect(bare).toEqual([]);
+  });
+});
