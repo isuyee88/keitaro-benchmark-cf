@@ -22,3 +22,6 @@ worker-configuration.d.ts
 .tmp-esbuild/
 .playwright-cli/
 _issue*.json
+
+# CI 专用非密钥 dev vars（无 prettier parser，内容即 dotenv 键值）
+ops/fixtures/*.dev.vars

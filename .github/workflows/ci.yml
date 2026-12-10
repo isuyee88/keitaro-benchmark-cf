@@ -163,6 +163,12 @@ jobs:
           fi
       - name: Build
         run: npm run build
+      # 配置单一真源：e2e 用 `npm run preview` 起同源 Worker，需要 ADMIN_* / CLICK_TOKEN_SECRET* /
+      # POSTBACK_KEY 存在，而真实 `.dev.vars` 被 gitignore（CI 无此文件）→ 路由抛错，
+      # 日志高频 `[WebServer] reason: 'Request handler failed'`，制造大量环境性假红。
+      # 这里从**入库的非密钥 fixture** 物化 `.dev.vars`，把「测试能力」从本机移交到 CI。
+      - name: Provision dev vars for the preview server
+        run: cp ops/fixtures/ci-e2e.dev.vars .dev.vars
       - name: Run Playwright suite (shard ${{ matrix.shard }}/4)
         run: npx playwright test --shard=${{ matrix.shard }}/4
       - name: Upload Playwright report on failure

@@ -1,0 +1,55 @@
+name: cloudflare-read-probe
+
+# 只读探测：验证 GitHub Actions（或任意有 token 的环境）能否访问 Cloudflare 远端资源。
+#
+# 存在理由（2026-12-10）：strict 部署在 GHA 上失败于
+#   `Release blocked: exact PR head local receipts are missing or invalid`
+# —— 因为 stage/business 证据只有发布本机能生成。若本探测在 Actions 中通过，
+# 说明 CI 具备远端只读核验能力，可以把 stage 证据生成也移交 CI，从而恢复自动部署。
+#
+# 安全：只执行 GET 列表与 SELECT 查询，不写不删不 purge；日志只输出库名/表数/schema 版本，
+# 不输出 token。仓库为 public，故本 workflow 只允许手动触发。
+
+on:
+  workflow_dispatch:
+    inputs:
+      json:
+        description: "输出完整 JSON 报告"
+        type: boolean
+        default: true
+
+concurrency:
+  group: cloudflare-read-probe
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Probe Cloudflare read access
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.json }}" = "true" ]; then
+            node ops/scripts/dev/cloudflare-read-probe.mjs --json | tee cloudflare-read-probe.json
+          else
+            node ops/scripts/dev/cloudflare-read-probe.mjs | tee cloudflare-read-probe.txt
+          fi
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-read-probe
+          path: |
+            cloudflare-read-probe.json
+            cloudflare-read-probe.txt
+          retention-days: 14
+          if-no-files-found: ignore

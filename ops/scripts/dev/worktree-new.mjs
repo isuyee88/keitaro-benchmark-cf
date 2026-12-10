@@ -41,11 +41,29 @@ if (existsSync(target)) {
   process.exit(2);
 }
 
+function tryRun(cmd, args, cwd = REPO) {
+  try {
+    return {
+      ok: true,
+      out: execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(),
+    };
+  } catch (e) {
+    return { ok: false, out: String(e.stderr || e.message).slice(0, 400) };
+  }
+}
 function run(cmd, args, cwd = REPO) {
-  return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const r = tryRun(cmd, args, cwd);
+  if (!r.ok) throw new Error(`${cmd} ${args.join(" ")} 失败: ${r.out}`);
+  return r.out;
 }
 
-run("git", ["fetch", "origin", "main"]);
+// fetch 容错：本机 HTTPS 偶发 `SSL_read: unexpected eof`（errno 10004）。
+// 失败时不中断——用现有 origin/main 建树，并明确提示基线可能不是最新。
+const fetched = tryRun("git", ["fetch", "origin", "main"]);
+if (!fetched.ok) {
+  console.warn("[warn] git fetch 失败，改用本地已有 origin/main 建树（基线可能不是最新）：");
+  console.warn("       " + fetched.out.split("\n")[0]);
+}
 run("git", ["worktree", "add", "-b", branch, target, base]);
 console.log(`[ok] worktree created: ${target} (branch=${branch}, base=${base})`);
 
