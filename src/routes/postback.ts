@@ -13,7 +13,12 @@ import { resolveClickIdLookupKey } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
 import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
-import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../lib/conversions";
+import {
+  AttributionConflictError,
+  scopeConversionId,
+  writePostbackConversion,
+  type ConversionRecord,
+} from "../lib/conversions";
 import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
 import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
@@ -444,8 +449,10 @@ postback.on(["GET", "POST"], "/", async (c) => {
   //    冗余快照优先用 postback body 显式字段，缺失回落 ct3 token 的引用位（无需回查 AE）。
   //    状态按 Settings → Conversion types 归一（如 approved → sale）；未命中保留原值。
   const networkScope = authNetworkId ? `network:${authNetworkId}` : "global";
+  const persistedConversionId = scopeConversionId(body.conversionId, networkScope);
   const rec: ConversionRecord = {
-    conversionId: body.conversionId,
+    conversionId: persistedConversionId,
+    rawTid: body.conversionId,
     clickId: clickPayload.clickId,
     campaignId: body.campaignId ?? clickPayload.campaignId,
     offerId: body.offerId ?? clickPayload.offerId,

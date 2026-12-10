@@ -1578,4 +1578,110 @@ describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
       db.close();
     }
   });
+
+  it("跨 Network 传入相同 tid 时两条转化在 conversions 共存、互不覆盖且同 Network 不同 click 仍报 409", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const keyA = "npk_network_a_key_0001";
+      const keyB = "npk_network_b_key_0002";
+      const hashA = await sha256Hex(keyA);
+      const hashB = await sha256Hex(keyB);
+
+      db.raw
+        .prepare("INSERT INTO networks (id, name, status, postback_key_hash) VALUES (?, ?, 'active', ?)")
+        .run(101, "Network A", hashA);
+      db.raw
+        .prepare("INSERT INTO networks (id, name, status, postback_key_hash) VALUES (?, ?, 'active', ?)")
+        .run(202, "Network B", hashB);
+      db.raw
+        .prepare("INSERT INTO offers (id, name, url, network_id, status) VALUES (?, ?, ?, ?, 'active')")
+        .run(1001, "Offer A", "https://example.com/a", "101");
+      db.raw
+        .prepare("INSERT INTO offers (id, name, url, network_id, status) VALUES (?, ?, ?, ?, 'active')")
+        .run(1002, "Offer B", "https://example.com/b", "202");
+
+      const env = envOver({ DB: db });
+      const tokenA1 = await ct3.sign({ ...makePayload(), offerId: "1001", clickId: "clk-a-1" }, SECRET);
+      const tokenA2 = await ct3.sign({ ...makePayload(), offerId: "1001", clickId: "clk-a-2" }, SECRET);
+      const tokenB1 = await ct3.sign({ ...makePayload(), offerId: "1002", clickId: "clk-b-1" }, SECRET);
+
+      const postWithKey = (key: string, body: Record<string, unknown>) =>
+        app.request(
+          "/api/postback",
+          {
+            method: "POST",
+            headers: { "x-postback-key": key, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+          env,
+        );
+
+      // Network A 写入 shared-tid
+      const resA1 = await postWithKey(keyA, {
+        clickId: tokenA1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 10,
+      });
+      expect(resA1.status).toBe(200);
+      expect(await resA1.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", clickId: "clk-a-1", inserted: true, changes: 1 },
+      });
+
+      // Network B 写入完全相同的 tid，不得覆盖 Network A
+      const resB1 = await postWithKey(keyB, {
+        clickId: tokenB1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 30,
+      });
+      expect(resB1.status).toBe(200);
+      expect(await resB1.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", clickId: "clk-b-1", inserted: true, changes: 1 },
+      });
+
+      const countRow = db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get() as { n: number };
+      expect(countRow.n).toBe(2);
+
+      // Network A 独立更新同一 tid 的金额，不影响 Network B
+      const resAUpdate = await postWithKey(keyA, {
+        clickId: tokenA1,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 18,
+      });
+      expect(resAUpdate.status).toBe(200);
+      expect(await resAUpdate.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: "shared-tid", inserted: false, changes: 1 },
+      });
+
+      const rows = db.raw
+        .prepare("SELECT conversion_id, click_id, revenue, network_scope FROM conversions ORDER BY conversion_id")
+        .all() as Array<{ conversion_id: string; click_id: string; revenue: number; network_scope: string }>;
+      expect(rows).toEqual([
+        { conversion_id: "net:101:shared-tid", click_id: "clk-a-1", revenue: 18, network_scope: "network:101" },
+        { conversion_id: "net:202:shared-tid", click_id: "clk-b-1", revenue: 30, network_scope: "network:202" },
+      ]);
+
+      // 同 Network A 下不同 click 复用相同 tid 仍返回 409
+      const resAConflict = await postWithKey(keyA, {
+        clickId: tokenA2,
+        conversionId: "shared-tid",
+        status: "sale",
+        revenue: 99,
+      });
+      expect(resAConflict.status).toBe(409);
+      expect(await resAConflict.json()).toEqual({
+        ok: false,
+        status: 409,
+        error: "conversion attribution conflict",
+      });
+    } finally {
+      db.close();
+    }
+  });
 });

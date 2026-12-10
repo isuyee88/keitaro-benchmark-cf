@@ -27,6 +27,7 @@ export interface ConversionRecord {
   revenueAccount?: number | null; // 按账户币种换算后的 revenue（缺失汇率则为 null）
   payoutAccount?: number | null; // 按账户币种换算后的 payout（缺失汇率则为 null）
   networkScope?: string; // tid 所属作用域（#1188 F2，如 network:<id> 或 global）
+  rawTid?: string; // 原始外部 tid（当 conversionId 被作用域化为 net:<id>:<tid> 时保留，供出站宏或调试）
   isUnique?: boolean; // 转化唯一标记（F5；由回传显式声明，默认 false）
   status?: string; // 原始 status，入库前归一
   statusRaw?: string; // Unmodified partner status for audit/display.
@@ -53,6 +54,33 @@ const ATTRIBUTION_FIELDS = {
   landingId: "landing_id",
   sourceId: "source_id",
 } as const;
+/**
+ * #1188 F2：将特定 Network 的 conversionId 作用域化为 `net:<networkId>:<tid>`，
+ * 以兼容 D1 既有唯一索引 `idx_conversions_cid ON conversions(conversion_id)`（expand-only 不删旧索引），
+ * 使不同 Network 传入相同 `tid` 时在 `conversions` 表中各自落行共存、互不覆盖。
+ * 当 `networkScope` 缺失或为 `"global"` 时保持 `conversionId` 原样向后兼容。
+ */
+export function scopeConversionId(conversionId: string, networkScope?: string): string {
+  if (!networkScope || networkScope === "global") return conversionId;
+  if (networkScope.startsWith("network:")) {
+    const netId = networkScope.slice("network:".length);
+    if (netId && !conversionId.startsWith(`net:${netId}:`)) {
+      return `net:${netId}:${conversionId}`;
+    }
+  }
+  return conversionId;
+}
+
+function scopedRecord(rec: ConversionRecord): ConversionRecord {
+  const scopedId = scopeConversionId(rec.conversionId, rec.networkScope);
+  if (scopedId === rec.conversionId) return rec;
+  return {
+    ...rec,
+    rawTid: rec.rawTid ?? rec.conversionId,
+    conversionId: scopedId,
+  };
+}
+
 /** Evaluated inside the same D1 batch as both writes: a pre-read alone would race. */
 function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (string | null)[] } {
   const populated = Object.entries(ATTRIBUTION_FIELDS).filter(([field]) =>
@@ -97,17 +125,18 @@ export function conversionInsertStatement(
   rec: ConversionRecord,
   conversionTypes: ConversionType[] = [],
 ): D1PreparedStatement {
-  const conflict = attributionConflict(rec);
-  const mappedStatus = conversionTypes.some((item) => item.id === rec.status)
-    ? rec.status
-    : normalizeConversionStatus(rec.status, conversionTypes);
+  const scoped = scopedRecord(rec);
+  const conflict = attributionConflict(scoped);
+  const mappedStatus = conversionTypes.some((item) => item.id === scoped.status)
+    ? scoped.status
+    : normalizeConversionStatus(scoped.status, conversionTypes);
   const normalized = normalizeStatus(mappedStatus);
   const { status } = normalized;
   const conversion_type = conversionTypes.some((item) => item.id === mappedStatus)
     ? mappedStatus!
     : normalized.conversion_type;
-  const originalStatus = rec.statusRaw ?? rec.status?.trim() ?? normalized.status_raw;
-  const currency = (rec.currency ?? "USD").toUpperCase();
+  const originalStatus = scoped.statusRaw ?? scoped.status?.trim() ?? normalized.status_raw;
+  const currency = (scoped.currency ?? "USD").toUpperCase();
   // Validated imported timestamps are retained; otherwise use the database clock.
   return prepareStmt(
     db,
@@ -119,30 +148,30 @@ export function conversionInsertStatement(
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO NOTHING`,
     [
-      rec.conversionId,
-      rec.clickId,
-      rec.campaignId ?? null,
-      rec.offerId ?? null,
-      rec.flowId ?? null,
-      rec.landingId ?? null,
-      rec.sourceId ?? null,
+      scoped.conversionId,
+      scoped.clickId,
+      scoped.campaignId ?? null,
+      scoped.offerId ?? null,
+      scoped.flowId ?? null,
+      scoped.landingId ?? null,
+      scoped.sourceId ?? null,
       status,
       originalStatus,
-      rec.revenue ?? 0,
-      rec.payout ?? 0,
-      rec.cost ?? 0,
+      scoped.revenue ?? 0,
+      scoped.payout ?? 0,
+      scoped.cost ?? 0,
       currency,
-      rec.isUnique ? 1 : 0,
+      scoped.isUnique ? 1 : 0,
       conversion_type,
-      rec.createdAt ?? null,
+      scoped.createdAt ?? null,
       offerCapacityEffect(mappedStatus === "approved" ? "approved" : conversion_type, conversionTypes) === "increase"
         ? 1
         : 0,
       crypto.randomUUID(),
-      rec.accountCurrency ?? null,
-      rec.revenueAccount ?? null,
-      rec.payoutAccount ?? null,
-      rec.networkScope ?? null,
+      scoped.accountCurrency ?? null,
+      scoped.revenueAccount ?? null,
+      scoped.payoutAccount ?? null,
+      scoped.networkScope ?? null,
       ...conflict.bindings,
     ],
   );
@@ -318,15 +347,16 @@ export async function writeConversion(
   outboxRequests: ConversionOutboxRequest[] = [],
   conversionTypes: ConversionType[] = [],
 ): Promise<WriteResult> {
-  const statements: D1PreparedStatement[] = [conversionInsertStatement(db, rec, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  const scoped = scopedRecord(rec);
+  const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes)];
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, rec);
+  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
   if (capacityCounters) statements.push(...capacityCounters);
   statements.push(
-    conversionContextJobStatement(db, rec.conversionId),
-    attributionUpsertStatement(db, rec),
-    persistedStatement(db, rec),
+    conversionContextJobStatement(db, scoped.conversionId),
+    attributionUpsertStatement(db, scoped),
+    persistedStatement(db, scoped),
   );
   const batch = await executeBatch(db, statements);
   const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
@@ -472,18 +502,19 @@ export async function writePostbackConversion(
   outboxRequests: ConversionOutboxRequest[] = [],
   conversionTypes: ConversionType[] = [],
 ): Promise<PostbackWriteResult> {
-  const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, rec, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, rec.conversionId, outboxRequests));
+  const scoped = scopedRecord(rec);
+  const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, scoped, conversionTypes)];
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, rec);
+  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
   if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(conversionContextJobStatement(db, rec.conversionId));
-  const acceptedStatus = conversionTypes.some((type) => type.id === rec.status)
-    ? rec.status!
-    : normalizeStatus(rec.status).conversion_type;
-  const attribution = attributionUpsertStatement(db, rec, acceptedStatus);
+  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+  const acceptedStatus = conversionTypes.some((type) => type.id === scoped.status)
+    ? scoped.status!
+    : normalizeStatus(scoped.status).conversion_type;
+  const attribution = attributionUpsertStatement(db, scoped, acceptedStatus);
   if (attribution) statements.push(attribution);
-  statements.push(persistedStatement(db, rec));
+  statements.push(persistedStatement(db, scoped));
 
   const batch = await executeBatch(db, statements);
   const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
@@ -493,8 +524,8 @@ export async function writePostbackConversion(
   const currentStatus = persisted?.conversion_type ?? null;
   const transitionRejected =
     changes === 0 &&
-    currentStatus !== (rec.status ?? "") &&
-    !isLegalTransition(conversionTypes, currentStatus, rec.status ?? "");
+    currentStatus !== (scoped.status ?? "") &&
+    !isLegalTransition(conversionTypes, currentStatus, scoped.status ?? "");
   const version = persisted?.outbound_version ?? null;
   const result: PostbackWriteResult = {
     inserted: changes === 1 && version === 0,
