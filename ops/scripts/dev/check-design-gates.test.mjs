@@ -1,0 +1,95 @@
+// check-design-gates.test.mjs —— #881 Phase 4 被动回归：构造「新增了 .tc-btn」的假 diff，
+// 验证门禁核心 `scanAddedLines` 能拒绝；干净 diff 放行。纯函数单测，不触网、无子进程。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { scanAddedLines } from "./check-design-gates.mjs";
+
+const hunk = (newStart) => `@@ -10,2 +${newStart},2 @@`;
+
+function diff(newFileLines) {
+  return [
+    "diff --git a/web/src/pages/Foo.tsx b/web/src/pages/Foo.tsx",
+    "index 0000000..1111111 100644",
+    "--- a/web/src/pages/Foo.tsx",
+    "+++ b/web/src/pages/Foo.tsx",
+    hunk(42),
+    ...newFileLines,
+  ].join("\n");
+}
+
+test('新增 `className="tc-btn"` 被拒绝', () => {
+  const out = scanAddedLines(diff(['+      <button className="tc-btn">增</button>']));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, "tc");
+  assert.match(out[0].token, /tc-btn/);
+  assert.equal(out[0].file, "web/src/pages/Foo.tsx");
+  assert.equal(out[0].line, 42);
+});
+
+test("新增 `tc-btn-primary` / `tc-select` 变体同样被拒绝", () => {
+  const out = scanAddedLines(
+    diff([
+      '+      <button className="tc-btn tc-btn-primary">存</button>',
+      '+    <select className="tc-select w-full" />',
+    ]),
+  );
+  assert.equal(out.length, 2);
+  assert.ok(out.every((v) => v.kind === "tc"));
+});
+
+test("新增 `fixed inset-0` 手写全屏浮层被拒绝", () => {
+  const out = scanAddedLines(diff(['+      <div className="fixed inset-0 z-20 bg-black/40" />']));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, "overlay");
+});
+
+test("存量（− 删除行）与上下文行不被检查", () => {
+  // `-` 删除行即使含 tc-btn 也不算「新增」；空串 / 非 + 开头行不命中。
+  const out = scanAddedLines(['-      <button className="tc-btn">旧</button>', "   <div>上下文</div>"].join("\n"));
+  assert.equal(out.length, 0);
+});
+
+test("干净的新增行放行", () => {
+  const out = scanAddedLines(
+    diff([
+      "+      <Button onClick={save}>保存</Button>",
+      '+      <Modal opened={open} onClose={close} title="标题" />',
+    ]),
+  );
+  assert.equal(out.length, 0);
+});
+
+test("同形非违规 token 不误伤（tc-icon-btn / 普通 fixed 定位）", () => {
+  const out = scanAddedLines(
+    diff([
+      '+      <button className="tc-icon-btn" />', // 手写按钮家族但不在四类清单内 → 不拦
+      '+      <div className="fixed inset-x-0 bottom-0" />', // 非 inset-0 → 不拦
+    ]),
+  );
+  assert.equal(out.length, 0);
+});
+
+test("跨 hunk / 多文件都能正确归位行号与文件名", () => {
+  const multi = [
+    "diff --git a/web/src/a.tsx b/web/src/a.tsx",
+    "--- a/web/src/a.tsx",
+    "+++ b/web/src/a.tsx",
+    hunk(5),
+    '+      <button className="tc-btn">x</button>',
+    "diff --git a/web/src/b.tsx b/web/src/b.tsx",
+    "--- a/web/src/b.tsx",
+    "+++ b/web/src/b.tsx",
+    hunk(100),
+    '+      <div className="fixed inset-0" />',
+  ].join("\n");
+  const out = scanAddedLines(multi);
+  assert.equal(out.length, 2);
+  assert.deepEqual(
+    out.map((v) => [v.file, v.line, v.kind]),
+    [
+      ["web/src/a.tsx", 5, "tc"],
+      ["web/src/b.tsx", 100, "overlay"],
+    ],
+  );
+});
