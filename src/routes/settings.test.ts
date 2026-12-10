@@ -80,7 +80,50 @@ describe("GET /api/admin/settings", () => {
       // #1189：rebill 默认类型必须存在，否则续费收入落 custom 后不进任何报表口径。
       "Rebill",
     ]);
-    expect(body.postback).toEqual({ path: "/api/postback", key: "test-postback-key", method: "POST" });
+    expect(body.postback).toEqual({ path: "/api/postback", key: "test-postback-key", hasKey: true, method: "POST" });
+  });
+
+  it('#1192 P1-af: member 仅持 settings:["read"] 时脱敏 POSTBACK_KEY 并记审计；settings:["write"] 可见明文', async () => {
+    const memberRead = await signJwt("member-ro", SECRET, Date.now(), {
+      role: "member",
+      permissions: { settings: ["read"] },
+    });
+    const resRo = await app.request(
+      "/api/admin/settings",
+      { headers: { authorization: `Bearer ${memberRead.token}` } },
+      env(),
+    );
+    expect(resRo.status).toBe(200);
+    const rawRo = await resRo.text();
+    expect(rawRo).not.toContain("test-postback-key");
+    const bodyRo = JSON.parse(rawRo) as any;
+    expect(bodyRo.postback).toEqual({
+      path: "/api/postback",
+      key: "••••",
+      hasKey: true,
+      hint: "••••",
+      method: "POST",
+    });
+
+    const auditRows = (await DB.prepare("SELECT category, action, metadata FROM admin_logs").all()).results as Array<{
+      category: string;
+      action: string;
+      metadata: string;
+    }>;
+    expect(auditRows.some((r) => r.category === "settings" && r.action === "postback_key_masked")).toBe(true);
+
+    const memberWrite = await signJwt("member-rw", SECRET, Date.now(), {
+      role: "member",
+      permissions: { settings: ["write"] },
+    });
+    const resRw = await app.request(
+      "/api/admin/settings",
+      { headers: { authorization: `Bearer ${memberWrite.token}` } },
+      env(),
+    );
+    expect(resRw.status).toBe(200);
+    const bodyRw = (await resRw.json()) as any;
+    expect(bodyRw.postback).toEqual({ path: "/api/postback", key: "test-postback-key", hasKey: true, method: "POST" });
   });
 });
 

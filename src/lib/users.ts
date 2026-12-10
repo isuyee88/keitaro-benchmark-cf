@@ -9,7 +9,7 @@ import { queryOne } from "../infra/db";
 export const ROLES = ["member", "administrator"] as const;
 export type Role = (typeof ROLES)[number];
 
-/** 权限矩阵可授权的对象：8 个实体 + Reports/Settings/Maintenance。 */
+/** 权限矩阵可授权的对象：8 个实体 + Reports/Settings/Maintenance/Integrations。 */
 export const AUTH_OBJECTS = [
   "offers",
   "campaigns",
@@ -22,6 +22,7 @@ export const AUTH_OBJECTS = [
   "reports",
   "settings",
   "maintenance",
+  "integrations",
 ] as const;
 export type AuthObject = (typeof AUTH_OBJECTS)[number];
 export type Action = "read" | "write";

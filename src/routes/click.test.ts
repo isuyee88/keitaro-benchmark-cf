@@ -2298,3 +2298,61 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
     expect(writeDataPoint).toHaveBeenCalled();
   });
 });
+
+describe("#1198 P1-ak consentMode & GPC/DNT gating on /c/", () => {
+  const SETTINGS_KEY = "settings:runtime:v1:test";
+  const runtimeJson = (over: Record<string, unknown>): string => JSON.stringify({ version: 1, ...over });
+  it("consentMode=enforce with Sec-GPC: 1 or tc_consent=denied writes 0 AE and 0 Set-Cookie while still 302 redirecting", async () => {
+    const token = await ct3.sign(makePayload(), SECRET);
+
+    const makePrivacyEnv = (privacy: Record<string, unknown>) =>
+      makeEnv({}, OFFER_JSON, null, null, {
+        [SETTINGS_KEY]: runtimeJson({ privacy }),
+      });
+
+    // 1) enforce + honorGpc=true + Sec-GPC: 1 -> 302, 0 AE, 0 Set-Cookie
+    const gpcHandles = makePrivacyEnv({ allowCollectingData: true, consentMode: "enforce", honorGpc: true });
+    const gpcRes = await app.request(
+      `/c/${token}`,
+      { headers: { "sec-gpc": "1", "user-agent": "Mozilla/5.0" } },
+      gpcHandles.env,
+    );
+    expect(gpcRes.status).toBe(302);
+    expect(gpcRes.headers.get("location")).toMatch(/^https:\/\/offer\.example\/landing/);
+    expect(gpcHandles.writeDataPoint).not.toHaveBeenCalled();
+    expect(gpcRes.headers.get("set-cookie")).toBeNull();
+
+    // 2) enforce + honorGpc=true + DNT: 1 -> 302, 0 AE, 0 Set-Cookie
+    const dntHandles = makePrivacyEnv({ allowCollectingData: true, consentMode: "enforce", honorGpc: true });
+    const dntRes = await app.request(
+      `/c/${token}`,
+      { headers: { dnt: "1", "user-agent": "Mozilla/5.0" } },
+      dntHandles.env,
+    );
+    expect(dntRes.status).toBe(302);
+    expect(dntHandles.writeDataPoint).not.toHaveBeenCalled();
+    expect(dntRes.headers.get("set-cookie")).toBeNull();
+
+    // 3) enforce + tc_consent=denied cookie -> 302, 0 AE, 0 Set-Cookie
+    const deniedHandles = makePrivacyEnv({ allowCollectingData: true, consentMode: "enforce", honorGpc: false });
+    const deniedRes = await app.request(
+      `/c/${token}`,
+      { headers: { cookie: "foo=bar; tc_consent=denied", "user-agent": "Mozilla/5.0" } },
+      deniedHandles.env,
+    );
+    expect(deniedRes.status).toBe(302);
+    expect(deniedHandles.writeDataPoint).not.toHaveBeenCalled();
+    expect(deniedRes.headers.get("set-cookie")).toBeNull();
+
+    // 4) off mode (backward-compatible default) with Sec-GPC: 1 and tc_consent=denied -> still collects AE & Set-Cookie
+    const offHandles = makePrivacyEnv({ allowCollectingData: true, consentMode: "off", honorGpc: true });
+    const offRes = await app.request(
+      `/c/${token}`,
+      { headers: { "sec-gpc": "1", cookie: "tc_consent=denied", "user-agent": "Mozilla/5.0" } },
+      offHandles.env,
+    );
+    expect(offRes.status).toBe(302);
+    expect(offHandles.writeDataPoint).toHaveBeenCalled();
+    expect(offRes.headers.get("set-cookie")).not.toBeNull();
+  });
+});

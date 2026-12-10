@@ -19,8 +19,10 @@ import {
 import { importUaRules } from "../../shared/bot-ua";
 import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit, AUDIT_VIEW_LIMIT, toAuditView } from "../lib/settings-audit";
-import { bearerToken } from "../lib/auth";
+import { adminClaimsOf, bearerToken } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
+import { canAccess, parsePermissions, type Role } from "../lib/users";
+import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 import { normalizeBotIpLists } from "./bot-ua-settings";
 
@@ -37,10 +39,29 @@ async function readRows(env: Env): Promise<Array<{ key: string; value: string }>
 }
 
 settings.get("/", async (c) => {
-  // 响应含 POSTBACK_KEY（管理员需要复制）；禁止任何中间层缓存。
+  // 响应含 POSTBACK_KEY（仅管理员或 settings:write 可见）；禁止任何中间层缓存。
   c.header("Cache-Control", "no-store");
   try {
     const rows = await readRows(c.env);
+    const claims = adminClaimsOf(c);
+    const role: Role = claims?.role ?? "administrator";
+    const permissions = parsePermissions(JSON.stringify(claims?.permissions ?? {}));
+    const canRevealKey = role === "administrator" || canAccess(role, permissions, "settings", "write");
+    const rawKey = c.env.POSTBACK_KEY ?? "";
+    const hasKey = rawKey.length > 0;
+    if (!canRevealKey) {
+      await batchInsertAdminLogs(c.env.DB, [
+        {
+          category: "settings",
+          entityType: "settings",
+          action: "postback_key_masked",
+          method: "GET",
+          url: "/api/admin/settings",
+          status: 200,
+          metadata: JSON.stringify({ actor: claims?.sub ?? "unknown", role }),
+        },
+      ]);
+    }
     // GET is read-only. Cron and settings writes publish the runtime snapshot.
     return c.json({
       ok: true,
@@ -54,8 +75,10 @@ settings.get("/", async (c) => {
         },
       },
       botSettingsRevision: await botSettingsRevision(rows.find((row) => row.key === "bots")?.value ?? null),
-      // 管理端回传地址由前端用当前 origin 拼接；key 只给已鉴权的管理员。
-      postback: { path: "/api/postback", key: c.env.POSTBACK_KEY ?? "", method: "POST" },
+      // #1192 F2：仅当 administrator 或持有 settings:write 时返回明文 key；只读账号返回掩码。
+      postback: canRevealKey
+        ? { path: "/api/postback", key: rawKey, hasKey, method: "POST" }
+        : { path: "/api/postback", key: hasKey ? "••••" : "", hasKey, hint: hasKey ? "••••" : "", method: "POST" },
     });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings query failed" }, 502);

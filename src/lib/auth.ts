@@ -40,7 +40,7 @@ export function mayReadAdminObject(c: Context, object: AuthObject): boolean {
 }
 
 /** #70：/api/admin/<segment>/... → 权限对象。未映射的段对 member 一律 403（fail-closed）。 */
-const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
+export const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   offers: "offers",
   campaigns: "campaigns",
   flows: "flows",
@@ -52,21 +52,39 @@ const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   report: "reports",
   reports: "reports",
   dashboard: "reports",
+  stats: "reports",
+  attribution: "reports",
+  runtime: "reports",
+  bootstrap: "reports",
+  notifications: "reports",
   exports: "reports",
   conversions: "reports",
   clicks: "reports",
   analytics: "reports",
   rollup: "reports",
   cost: "reports",
+  proposals: "reports",
   settings: "settings",
   users: "settings",
+  branding: "settings",
+  "alarm-rules": "settings",
+  "tracking-links": "campaigns",
+  simulate: "campaigns",
+  integrations: "integrations",
   archive: "maintenance",
   maintenance: "maintenance",
+  system: "maintenance",
+  metrics: "maintenance",
+  logs: "maintenance",
+  "ip-dbs": "maintenance",
 };
 
-function adminSegment(path: string): string {
+export function adminSegment(path: string): string {
   if (path === "/api/report" || path.startsWith("/api/report/")) return "report";
   if (path === "/api/dashboard" || path.startsWith("/api/dashboard/")) return "dashboard";
+  if (path === "/api/stats" || path.startsWith("/api/stats/")) return "stats";
+  if (path === "/api/attribution" || path.startsWith("/api/attribution/")) return "attribution";
+  if (path === "/api/runtime" || path.startsWith("/api/runtime/")) return "runtime";
   const rest = path.startsWith("/api/admin/") ? path.slice("/api/admin/".length) : path;
   return rest.split(/[/?]/)[0] ?? "";
 }
