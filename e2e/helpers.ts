@@ -34,9 +34,7 @@ export async function pinReportTimezone(page: Page, timezone: string): Promise<v
 
 /** #541 通知中心默认空态桩：壳层在大多数页面都会拉一次只读通知列表；
  *  不桩的话 preview 对 /api/admin/notifications 真实 500 → 浏览器 console error，
- *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。
- *  注：2026-12-10 补齐 /api/admin/campaigns 与 /api/admin/offers 兜底空列表，
- *  避免 LogQuickFilterBar（RemoteEntitySelect）在未显式 mock 的日志 spec 中打到真实 preview 触发 401/500。 */
+ *  破坏「无 console error」门禁。专属断言用后注册的 route 覆盖本桩。 */
 export async function mockNotificationsApi(page: Page): Promise<void> {
   await page.route("**/api/admin/bootstrap*", (route) =>
     route.fulfill({
@@ -58,6 +56,12 @@ export async function mockNotificationsApi(page: Page): Promise<void> {
       body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
     }),
   );
+}
+
+/** 日志页（Click log / Conversion log）兜底空实体列表桩：
+ *  LogQuickFilterBar 的 RemoteEntitySelect 会拉取 campaigns / offers 下拉选项；
+ *  必须在专有桩之前注册，且绝不放进 mockNotificationsApi，以免覆盖 mockParityApi / mockEntityApi 的真实列表桩。 */
+export async function mockEntityFallbackLists(page: Page): Promise<void> {
   await page.route("**/api/admin/campaigns?*", (route) =>
     route.fulfill({
       status: 200,
