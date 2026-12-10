@@ -11,11 +11,36 @@ export type ClickIpSource = "cloudflare_header" | "click_api_asserted";
 
 export interface ClickIpPrivacyOptions {
   ipMode?: IpMode;
-  /** 可选 HMAC 密钥（如 CLICK_TOKEN_SECRET / IP_HASH_PEPPER）；缺省回退 SHA-256 截断 128-bit。 */
+  /** 可选 HMAC 密钥（优先 IP_HASH_PEPPER / CLICK_TOKEN_SECRET）；缺省回退域隔离确定性密钥（不复用 ADMIN_JWT_SECRET）。 */
   ipHashSecret?: string;
   /** 当 Click API 显式断言 IP 或需覆盖 cf-connecting-ip 时传入。 */
   ipOverride?: string;
   ipSource?: ClickIpSource;
+}
+
+/** 域隔离默认 HMAC key：当 IP_HASH_PEPPER 与 CLICK_TOKEN_SECRET 均未配置时使用，避免回退 ADMIN_JWT_SECRET 导致密钥职责混用。 */
+export const DEFAULT_IP_HASH_DOMAIN_KEY = "keitaro-cf:ip-hash:v1:default-domain-pepper";
+
+let warnedMissingIpHashKey = false;
+
+/**
+ * 解析 `ipMode="hash"` 使用的 HMAC 密钥：
+ * - 优先使用 `env.IP_HASH_PEPPER`，其次 `env.CLICK_TOKEN_SECRET`（绝不回退 `ADMIN_JWT_SECRET`）。
+ * - 两者均未配置时，记录一次 warn 并返回显式域隔离默认常量。
+ */
+export function resolveIpHashSecret(env: { IP_HASH_PEPPER?: string; CLICK_TOKEN_SECRET?: string }): string {
+  const pepper = env.IP_HASH_PEPPER?.trim();
+  if (pepper) return pepper;
+  const clickSecret = env.CLICK_TOKEN_SECRET?.trim();
+  if (clickSecret) return clickSecret;
+  if (!warnedMissingIpHashKey) {
+    warnedMissingIpHashKey = true;
+    console.warn({
+      event: "ip_hash_secret_missing",
+      message: "IP_HASH_PEPPER and CLICK_TOKEN_SECRET are both unset; using domain-isolated default HMAC key.",
+    });
+  }
+  return DEFAULT_IP_HASH_DOMAIN_KEY;
 }
 
 const textEncoder = new TextEncoder();
@@ -160,6 +185,11 @@ const HEADERS: Record<string, string> = {
   secChUaPlatform: "sec-ch-ua-platform",
   secChUaMobile: "sec-ch-ua-mobile",
 };
+/**
+ * 同步提取请求上下文（保留原始 `cf-connecting-ip`，不做 `privacy.ipMode` 脱敏）。
+ * 仅用于非隐私敏感场景或同步单元测试；点击热路径（AE blob19 / D1 / DO）必须使用
+ * {@link extractClickRequestContextWithPrivacy} 以确保遵循 `privacy.ipMode`。
+ */
 export function extractClickRequestContext(request: { headers: Headers; cf?: unknown }): ClickRequestContext {
   const cf = request.cf && typeof request.cf === "object" ? (request.cf as Record<string, unknown>) : {};
   const omissions: ProjectionOmission[] = [];

@@ -189,6 +189,39 @@ describe("P0-7 DSAR /api/admin/privacy/*", () => {
     );
   });
 
+  it("deduplicates conversion_click_context count and delete when both clickId and visitorKey match the same row", async () => {
+    const clickId = "click-both-1";
+    const visitorKey = "c".repeat(64);
+    await seedSubject(clickId, visitorKey);
+
+    const previewRes = await call("/api/admin/privacy/erasure", "POST", {
+      clickId,
+      visitorKey,
+      dryRun: true,
+    });
+    expect(previewRes.status).toBe(200);
+    const preview = (await previewRes.json()) as {
+      affected: { conversion_click_context: number; conversion_context_jobs: number; conversions_anonymized: number };
+    };
+    expect(preview.affected).toEqual({
+      conversion_click_context: 1,
+      conversion_context_jobs: 1,
+      conversions_anonymized: 1,
+    });
+
+    const execRes = await call("/api/admin/privacy/erasure", "POST", {
+      clickId,
+      visitorKey,
+      dryRun: false,
+      confirm: true,
+    });
+    expect(execRes.status).toBe(200);
+    const execBody = (await execRes.json()) as {
+      deleted: { conversion_click_context: number; conversion_context_jobs: number; conversions_anonymized: number };
+    };
+    expect(execBody.deleted).toEqual(preview.affected);
+  });
+
   it("exports portable JSON by click_id with secret fields redacted and writes audit log", async () => {
     await seedSubject("click-export-1");
 

@@ -138,4 +138,6 @@ export interface Env {
   POSTBACK_STATUS_MODE?: string;
   /** #985 飞书交互回调独立签名密钥（不得复用 ADMIN_JWT_SECRET）。 */
   FEISHU_CALLBACK_SECRET?: string;
+  /** #1198 P0-6：IP 哈希模式（privacy.ipMode="hash"）专用 HMAC pepper；未配置时优先使用 CLICK_TOKEN_SECRET。 */
+  IP_HASH_PEPPER?: string;
 }

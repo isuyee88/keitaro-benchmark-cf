@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   applyIpModeToClickRequestContext,
+  DEFAULT_IP_HASH_DOMAIN_KEY,
   extractClickRequestContext,
   extractClickRequestContextWithPrivacy,
   hashIpAddress,
   parseClickRequestContext,
+  resolveIpHashSecret,
   serializeClickRequestContext,
   truncateIpAddress,
 } from "./click-request-context";
@@ -177,6 +179,33 @@ describe("P0-6 IP anonymization & round-trip contract", () => {
     const noSecretNormalized = await hashIpAddress("2001:db8:0:0:0:0:0:1");
     expect(noSecret).toMatch(/^h1:[0-9a-f]{32}$/);
     expect(noSecret).toBe(noSecretNormalized);
+  });
+
+  it("resolves IP hash secret from IP_HASH_PEPPER -> CLICK_TOKEN_SECRET -> domain-isolated default (never ADMIN_JWT_SECRET)", () => {
+    expect(
+      resolveIpHashSecret({
+        IP_HASH_PEPPER: "pepper-1",
+        CLICK_TOKEN_SECRET: "click-1",
+      }),
+    ).toBe("pepper-1");
+    expect(
+      resolveIpHashSecret({
+        CLICK_TOKEN_SECRET: "click-1",
+      }),
+    ).toBe("click-1");
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const envWithOnlyJwt = { ADMIN_JWT_SECRET: "admin-jwt-secret-should-never-be-used" } as {
+        IP_HASH_PEPPER?: string;
+        CLICK_TOKEN_SECRET?: string;
+      };
+      expect(resolveIpHashSecret(envWithOnlyJwt)).toBe(DEFAULT_IP_HASH_DOMAIN_KEY);
+      expect(resolveIpHashSecret({})).toBe(DEFAULT_IP_HASH_DOMAIN_KEY);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it.each([

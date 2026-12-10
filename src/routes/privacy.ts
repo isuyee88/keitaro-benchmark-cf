@@ -75,52 +75,60 @@ interface ErasureCounts {
   conversions_anonymized: number;
 }
 
+function buildClickContextFilter(
+  clickCandidates: string[],
+  visitorKey?: string,
+): { whereSql: string; params: string[] } | null {
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (clickCandidates.length > 0) {
+    const placeholders = clickCandidates.map(() => "?").join(",");
+    clauses.push(`click_id IN (${placeholders})`);
+    params.push(...clickCandidates);
+  }
+  if (visitorKey) {
+    clauses.push(`json_extract(client_json, '$.visitorKey') = ?`);
+    params.push(visitorKey.toLowerCase());
+  }
+  if (clauses.length === 0) return null;
+  return { whereSql: clauses.join(" OR "), params };
+}
+
 async function countErasureTargets(
   db: Env["DB"],
   clickCandidates: string[],
   visitorKey?: string,
 ): Promise<ErasureCounts> {
-  let contextCount = 0;
-  let jobsCount = 0;
-  let conversionsCount = 0;
+  const ctxFilter = buildClickContextFilter(clickCandidates, visitorKey);
+  const ctxPromise = ctxFilter
+    ? queryOne<{ n: number }>(
+        db,
+        `SELECT COUNT(*) AS n FROM conversion_click_context WHERE ${ctxFilter.whereSql}`,
+        ctxFilter.params,
+      )
+    : Promise.resolve(null);
 
+  let jobsPromise: Promise<{ n: number } | null> = Promise.resolve(null);
+  let convPromise: Promise<{ n: number } | null> = Promise.resolve(null);
   if (clickCandidates.length > 0) {
     const placeholders = clickCandidates.map(() => "?").join(",");
-    const [ctxRow, jobRow, convRow] = await Promise.all([
-      queryOne<{ n: number }>(
-        db,
-        `SELECT COUNT(*) AS n FROM conversion_click_context WHERE click_id IN (${placeholders})`,
-        clickCandidates,
-      ),
-      queryOne<{ n: number }>(
-        db,
-        `SELECT COUNT(*) AS n FROM conversion_context_jobs WHERE click_id IN (${placeholders})`,
-        clickCandidates,
-      ),
-      queryOne<{ n: number }>(
-        db,
-        `SELECT COUNT(*) AS n FROM conversions WHERE click_id IN (${placeholders})`,
-        clickCandidates,
-      ),
-    ]);
-    contextCount = Number(ctxRow?.n) || 0;
-    jobsCount = Number(jobRow?.n) || 0;
-    conversionsCount = Number(convRow?.n) || 0;
-  }
-
-  if (visitorKey) {
-    const vRow = await queryOne<{ n: number }>(
+    jobsPromise = queryOne<{ n: number }>(
       db,
-      `SELECT COUNT(*) AS n FROM conversion_click_context WHERE json_extract(client_json, '$.visitorKey') = ?`,
-      [visitorKey.toLowerCase()],
+      `SELECT COUNT(*) AS n FROM conversion_context_jobs WHERE click_id IN (${placeholders})`,
+      clickCandidates,
     );
-    contextCount += Number(vRow?.n) || 0;
+    convPromise = queryOne<{ n: number }>(
+      db,
+      `SELECT COUNT(*) AS n FROM conversions WHERE click_id IN (${placeholders})`,
+      clickCandidates,
+    );
   }
 
+  const [ctxRow, jobRow, convRow] = await Promise.all([ctxPromise, jobsPromise, convPromise]);
   return {
-    conversion_click_context: contextCount,
-    conversion_context_jobs: jobsCount,
-    conversions_anonymized: conversionsCount,
+    conversion_click_context: Number(ctxRow?.n) || 0,
+    conversion_context_jobs: Number(jobRow?.n) || 0,
+    conversions_anonymized: Number(convRow?.n) || 0,
   };
 }
 
@@ -133,15 +141,18 @@ async function executeErasureTargets(
   let deletedJobs = 0;
   let anonymizedConversions = 0;
 
-  if (clickCandidates.length > 0) {
-    const placeholders = clickCandidates.map(() => "?").join(",");
+  const ctxFilter = buildClickContextFilter(clickCandidates, visitorKey);
+  if (ctxFilter) {
     const delCtx = await executeSql(
       db,
-      `DELETE FROM conversion_click_context WHERE click_id IN (${placeholders})`,
-      clickCandidates,
+      `DELETE FROM conversion_click_context WHERE ${ctxFilter.whereSql}`,
+      ctxFilter.params,
     );
-    deletedContexts += delCtx.changes;
+    deletedContexts = delCtx.changes;
+  }
 
+  if (clickCandidates.length > 0) {
+    const placeholders = clickCandidates.map(() => "?").join(",");
     const delJobs = await executeSql(
       db,
       `DELETE FROM conversion_context_jobs WHERE click_id IN (${placeholders})`,
@@ -160,15 +171,6 @@ async function executeErasureTargets(
       clickCandidates,
     );
     anonymizedConversions += updConv.changes;
-  }
-
-  if (visitorKey) {
-    const delVisitorCtx = await executeSql(
-      db,
-      `DELETE FROM conversion_click_context WHERE json_extract(client_json, '$.visitorKey') = ?`,
-      [visitorKey.toLowerCase()],
-    );
-    deletedContexts += delVisitorCtx.changes;
   }
 
   return {

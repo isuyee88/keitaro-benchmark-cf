@@ -1,4 +1,8 @@
-import { extractClickRequestContextWithPrivacy, type ClickRequestContext } from "../lib/click-request-context";
+import {
+  extractClickRequestContextWithPrivacy,
+  resolveIpHashSecret,
+  type ClickRequestContext,
+} from "../lib/click-request-context";
 import { buildClickContext, captureClickContext } from "../lib/click-context-store";
 import { emitOutboundSubId, type DeferTask } from "../lib/outbound-subid";
 // Public Campaign IDs resolve from D1; legacy signed entries keep their existing validation.
@@ -942,7 +946,7 @@ export async function executeClick(
       ? ipReputation.ipClass
       : undefined;
   const privacyIpMode = runtime.privacy?.ipMode ?? "full";
-  const privacyIpSecret = env.CLICK_TOKEN_SECRET || env.ADMIN_JWT_SECRET;
+  const privacyIpSecret = privacyIpMode === "hash" ? resolveIpHashSecret(env) : undefined;
   const blockedRequestContext = await extractClickRequestContextWithPrivacy(
     { headers: input.headers, cf: input.cf },
     {
