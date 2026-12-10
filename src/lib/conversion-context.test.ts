@@ -175,7 +175,7 @@ describe("conversion context materialization", () => {
       if (!subIds) return;
       await db
         .prepare(
-          "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',0,'hash',?,'{}','{}',?,'absent')",
+          `INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',${Date.parse("2100-01-01T00:00:00Z")},'hash',?,'{}','{}',?,'absent')`,
         )
         .bind(`root${n}`, JSON.stringify({ asn }), JSON.stringify(subIds))
         .run();
@@ -291,7 +291,7 @@ describe("conversion context materialization", () => {
     await db.prepare("UPDATE conversion_context_jobs SET state='captured' WHERE click_id='root1'").run();
     await db
       .prepare(
-        "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1','root1',1,'2026-01-01T00:00:00Z',0,'hash',?,'{}','{}','[]','absent') ON CONFLICT(campaign_id,click_id) DO NOTHING",
+        `INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1','root1',1,'2026-01-01T00:00:00Z',${Date.parse("2100-01-01T00:00:00Z")},'hash',?,'{}','{}','[]','absent') ON CONFLICT(campaign_id,click_id) DO NOTHING`,
       )
       .bind(JSON.stringify({ asn: "123" }))
       .run();
@@ -307,7 +307,7 @@ describe("conversion context materialization", () => {
       await writeConversion(db, { conversionId: `c${i}`, clickId: `root${i}`, campaignId: "1" });
       await db
         .prepare(
-          "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',0,'hash',?,?,?,'[]','absent')",
+          `INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',${Date.parse("2100-01-01T00:00:00Z")},'hash',?,?,?,'[]','absent')`,
         )
         .bind(`root${i}`, JSON.stringify({ asn: `${i}00` }), JSON.stringify({ xRequestedWith: `app${i}` }), "{}")
         .run();
@@ -337,5 +337,41 @@ describe("conversion context materialization", () => {
       expect(row.requestContext).toEqual({ asn: `${i}00` });
       expect(row.context).toEqual({ xRequestedWith: `app${i}` });
     }
+  });
+  it("#1198 D12 F4: 读侧过期过滤——未过期上下文返回、过期/边界行不再被当作有效数据消费", async () => {
+    // expires_at 是 epoch ms；用显式 expiresAfterMs 让边界确定性可断言（`>` 排他）。
+    const cutoffMs = Date.parse("2000-01-01T00:00:00Z");
+    const cases: Array<{ click: string; expiresMs: number }> = [
+      { click: "root0", expiresMs: Date.parse("2100-01-01T00:00:00Z") }, // 未过期 → 返回
+      { click: "root1", expiresMs: Date.parse("1990-01-01T00:00:00Z") }, // 已过期 → 过滤
+      { click: "root2", expiresMs: cutoffMs }, // 边界（== now）→ 过滤
+    ];
+    for (const c of cases) {
+      await writeConversion(db, { conversionId: c.click, clickId: c.click, campaignId: "1" });
+      await db
+        .prepare(
+          "INSERT INTO conversion_click_context(campaign_id,click_id,schema_version,captured_at,expires_at,payload_hash,network_json,client_json,dimensions_json,sub_ids_json,raw_cf_status) VALUES('1',?,1,'2026-01-01T00:00:00Z',?,'hash',?,'{}','{}','[]','absent')",
+        )
+        .bind(c.click, c.expiresMs, JSON.stringify({ asn: "042" }))
+        .run();
+    }
+    const q = conversionLogQuery({ sinceISO: "2020-01-01", limit: 5, expiresAfterMs: cutoffMs });
+    expect(q.sql).toContain("x.expires_at > ?");
+    const rows = mapConversionRows(
+      (
+        await db
+          .prepare(q.sql)
+          .bind(...q.params)
+          .all()
+      ).results,
+      { collecting: true },
+    );
+    const byClick = new Map(rows.map((r) => [r.clickId, r]));
+    expect(byClick.get("root0")).toMatchObject({ contextState: "captured", requestContext: { asn: "042" } });
+    // 已过期/边界行的上下文不再泄露给报表：状态非 captured 且 payload 为空。
+    expect(byClick.get("root1")?.contextState).not.toBe("captured");
+    expect(byClick.get("root1")?.requestContext).toEqual({});
+    expect(byClick.get("root2")?.contextState).not.toBe("captured");
+    expect(byClick.get("root2")?.requestContext).toEqual({});
   });
 });

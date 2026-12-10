@@ -79,11 +79,15 @@ function url(qs: string) {
 
 describe("conversionLogQuery", () => {
   it("默认时间下界 + DESC 排序 + limit+1，无过滤不拼额外条件", () => {
-    const { sql, params } = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", limit: 50 });
+    const { sql, params } = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      limit: 50,
+      expiresAfterMs: 0, // 本用例只测翻页/过滤形状，关闭过期过滤的确定性
+    });
     expect(sql).toContain("c.created_at >= ?");
     expect(sql).toContain("ORDER BY c.created_at DESC, c.id DESC");
     expect(sql).toContain("LIMIT ?");
-    expect(params).toEqual(["2026-11-01T00:00:00Z", 51]);
+    expect(params).toEqual([0, "2026-11-01T00:00:00Z", 51]);
     expect(sql).not.toContain("c.campaign_id = ?");
   });
 
@@ -96,11 +100,13 @@ describe("conversionLogQuery", () => {
       offerId: "offer-a",
       status: "approved",
       conversionId: "conv-a",
+      expiresAfterMs: 0,
       limit: 10,
     });
     expect(sql).toContain("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
     expect(sql).toContain("c.status = ?");
     expect(params).toEqual([
+      0,
       "2026-11-01T00:00:00Z",
       "camp-1",
       "offer-a",
@@ -120,14 +126,16 @@ describe("conversionLogQuery", () => {
       campaignId: "camp-1",
       beforeISO: "2026-11-03T10:00:00.000Z",
       beforeId: 7,
+      expiresAfterMs: 0,
       limit: 10,
     });
     expect(sql).toContain("c.created_at >= ?");
     expect(sql).toContain("c.created_at < ?");
     expect(sql).toContain("c.campaign_id = ?");
     expect(sql).toContain("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
-    // 序列：since → campaign → until → before → before_id → limit+1
+    // 序列：expires 截止(x) → since → campaign → until → before → before_id → limit+1
     expect(params).toEqual([
+      0,
       "2026-11-01T00:00:00Z",
       "camp-1",
       "2026-11-02T00:00:00Z",
@@ -139,14 +147,24 @@ describe("conversionLogQuery", () => {
   });
 
   it("类型过滤走 conversion_type 列（桶值走 status）", () => {
-    const typeQ = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", status: "lead", limit: 10 });
+    const typeQ = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      status: "lead",
+      expiresAfterMs: 0,
+      limit: 10,
+    });
     expect(typeQ.sql).toContain("c.conversion_type = ?");
     expect(typeQ.sql).not.toContain("c.status = ?");
-    expect(typeQ.params).toEqual(["2026-11-01T00:00:00Z", "lead", 11]);
+    expect(typeQ.params).toEqual([0, "2026-11-01T00:00:00Z", "lead", 11]);
 
-    const bucketQ = conversionLogQuery({ sinceISO: "2026-11-01T00:00:00Z", status: "rejected", limit: 10 });
+    const bucketQ = conversionLogQuery({
+      sinceISO: "2026-11-01T00:00:00Z",
+      status: "rejected",
+      expiresAfterMs: 0,
+      limit: 10,
+    });
     expect(bucketQ.sql).toContain("c.status = ?");
-    expect(bucketQ.params).toEqual(["2026-11-01T00:00:00Z", "rejected", 11]);
+    expect(bucketQ.params).toEqual([0, "2026-11-01T00:00:00Z", "rejected", 11]);
   });
 
   it("#141-B 排序模式：白名单列 + (created_at, id) 同向兜底构成全序，LIMIT/OFFSET 全绑定", () => {
