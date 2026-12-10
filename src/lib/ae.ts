@@ -11,7 +11,7 @@ import { boundedJson, serializeClickRequestContext, type ClickRequestContext } f
 // - index = campaignId（宇内查询主键）
 // - d4 为历史自定义常量 1；不等于 AE 平台生成的 _sample_interval，不控制采样。
 // - b13 = subId（M5 启用；此前为预留空槽，只追加不改写既有列）
-// - b14–18=Sub1–5, b19=network, b20=context; d8=schema version.
+// - b14–18=Sub1–5, b19=network, b20=context; d8=schema version; d14–d16=分段耗时（schema v8）。
 export interface ClickAnalyticsRow {
   subIds?: readonly string[];
   requestContext?: ClickRequestContext;
@@ -52,8 +52,30 @@ export interface ClickAnalyticsRow {
   httpStatus?: number;
   botScore?: number;
   outboundAction?: string;
+  // #1187 v8（schema v8 起占 d14–d16）：点击热路径**已有** ph-* 检查点的差值，只复用现有
+  // performance.now() 采样点，不新增 I/O、不改变 302 时序。目的：Server-Timing 只能逐次看，
+  // 无法对历史/真实用户聚合归因；落进 AE 后可用一条 SQL 定位「哪一段变慢」。
+  //   d14 = configMs   配置/路由解析段 = ph-config-loaded − ph-start（含 d1-live-config 回源）
+  //   d15 = uniqueMs   同步判重段      = ph-post-uniqueness − ph-pre-uniqueness（0=本击没有同步判重）
+  //   d16 = capacityMs Offer 容量段    = ph-post-capacity-offer − ph-pre-capacity-offer（0=未走容量回源）
+  // **0 = 未采集**（该路径没有对应阶段标记：blocked / parent 行、无需判重、inline uncapped offer），
+  // 也可能是真实 <1ms 的段四舍五入为 0——两者不可区分，故 0 不得解释成「一定没有耗时」。
+  // 读侧先看「段值为 0 的覆盖率」再看非 0 样本的 P50/P95；schema ≤ v7 的历史行读到 0，不可与 v8 混算。
+  // 越界截断到 CLICK_PHASE_MS_CAP，非有限值写 0（绝不写 NaN/Infinity 污染 AE 聚合）。
+  configMs?: number;
+  uniqueMs?: number;
+  capacityMs?: number;
   cost: number; // 点击时解析的投流成本。
   revenue: number; // 点击事件占位；转化收入由 D1 转化记录读取。
+}
+
+/** d14–d16 分段耗时的上界（ms）：异常离群值截断而不是丢弃，避免一次卡顿污染整列聚合。 */
+export const CLICK_PHASE_MS_CAP = 60_000;
+
+/** 分段耗时只接受 [0, CLICK_PHASE_MS_CAP] 的有限毫秒值；缺失/非法 → 0（= 未采集）。 */
+function boundedPhaseMs(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.min(CLICK_PHASE_MS_CAP, Math.max(0, Math.round(value)));
 }
 
 function buildClickContextJson(row: ClickAnalyticsRow): {
@@ -136,6 +158,9 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       row.httpStatus ?? 0, // d11 最终 HTTP 状态码（schema v7）
       botScore, // d12 Bot 评分（schema v7）
       outboundActionCode, // d13 出站动作枚举码（schema v7）
+      boundedPhaseMs(row.configMs), // d14 配置段 ms（#1187 schema v8；0=未采集）
+      boundedPhaseMs(row.uniqueMs), // d15 判重段 ms（0=未采集/未同步判重）
+      boundedPhaseMs(row.capacityMs), // d16 容量段 ms（0=未采集/未回源）
     ],
     blobs: [
       row.clickId, // b1

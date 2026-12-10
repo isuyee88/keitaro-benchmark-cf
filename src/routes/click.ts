@@ -181,6 +181,30 @@ export function collectClickSpan(context: object, name: string, ms: number): voi
   clickSpans.set(context, spans);
 }
 
+/** #1187 AE 分段耗时（d14–d16）口径的唯一实现：只读**已有** ph-* 检查点的差值，
+ *  不新增 performance.now() 采样点、不新增 I/O、不改变 302 时序。
+ *  某段两端标记缺一（该路径没有跑这个阶段，例如 blocked / parent / 无判重 / inline uncapped offer）
+ *  → 0 = 未采集；与 src/lib/ae.ts ClickAnalyticsRow 注释、AE d14–d16 完全同源。
+ *  同一批 marks 也写进 Server-Timing（ph-*），因此线上可用 curl 交叉核对 AE 值。 */
+export interface ClickPhaseSegments {
+  configMs: number;
+  uniqueMs: number;
+  capacityMs: number;
+}
+export function clickPhaseSegments(context: object): ClickPhaseSegments {
+  const marks = clickMarks.get(context) ?? [];
+  const between = (from: string, to: string) => {
+    const start = marks.find((mark) => mark.label === from)?.t;
+    const end = marks.find((mark) => mark.label === to)?.t;
+    return start === undefined || end === undefined ? 0 : Math.max(0, Math.round(end - start));
+  };
+  return {
+    configMs: between("start", "config-loaded"),
+    uniqueMs: between("pre-uniqueness", "post-uniqueness"),
+    capacityMs: between("pre-capacity-offer", "post-capacity-offer"),
+  };
+}
+
 /**
  * #perf 分阶段计时：阶段耗时进入 Server-Timing 响应头（生产可观测，无需开日志）。
  * enabled=false 时只做两次 performance.now()，不写头也不打日志。
@@ -2092,6 +2116,8 @@ export async function executeClick(
             // #65 TTB：请求到达(startedAt)→桥接点击记录 的毫秒（≥0；记录不到时由 AE 层回 0=TTB_ABSENT）。
             bridgeTimeMs: workerMsV2,
             httpStatus: result.response.status,
+            // #1187 d14–d16 分段耗时（口径见 clickPhaseSegments / src/lib/ae.ts）。
+            ...clickPhaseSegments(c),
             cost: entryCost,
             revenue: 0,
           });
@@ -2262,6 +2288,8 @@ export async function executeClick(
           // 缺了它，按 d7 读 P95 会把这类流量静默排除成 TTB_ABSENT。
           bridgeTimeMs: workerMsDirect,
           httpStatus: 302,
+          // #1187 d14–d16 分段耗时（口径见 clickPhaseSegments / src/lib/ae.ts）。
+          ...clickPhaseSegments(c),
         });
       }
       await appendUniquenessCookie();
@@ -2368,6 +2396,8 @@ export async function executeClick(
           // #perf d7 口径统一：action 交付同样是一条真实响应，记「生成响应前的 worker 耗时」。
           bridgeTimeMs: workerMsAction,
           httpStatus: 200,
+          // #1187 d14–d16 分段耗时（口径见 clickPhaseSegments / src/lib/ae.ts）。
+          ...clickPhaseSegments(c),
         });
       }
       await appendUniquenessCookie();
@@ -2636,6 +2666,9 @@ export async function executeClick(
           stateTier: entryStateTier.tier,
           ...(servedFromD1.length ? { d1From: servedFromD1.join(",") } : {}),
         },
+        // #1187 d14–d16 分段耗时（口径见 clickPhaseSegments / src/lib/ae.ts）：
+        // 让「真实用户/历史点击」也能按段聚合，不再只有逐次 Server-Timing 可看。
+        ...clickPhaseSegments(c),
         cost: entryCost,
         revenue: 0,
       };

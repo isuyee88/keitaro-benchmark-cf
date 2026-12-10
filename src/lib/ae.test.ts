@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { writeClickDataPoint, type ClickAnalyticsRow } from "./ae";
+import { CLICK_PHASE_MS_CAP, writeClickDataPoint, type ClickAnalyticsRow } from "./ae";
 import { CLICK_BLOB_SOFT_LIMIT, utf8Length } from "../../shared/click-field-registry";
 import { mapClickRows } from "./clicks";
 const baseRow: ClickAnalyticsRow = {
@@ -50,7 +50,7 @@ it("writes all 10 Sub IDs, preserves indexed first five and roundtrips IPv6", ()
   expect(point.blobs.slice(13, 18)).toEqual(["sub1", "sub2", "sub3", "sub4", "sub5"]);
   expect(point.doubles[4]).toBe(0); // d5 streamUnique（#347）：row 未携带时缺省 0
   expect(point.doubles[5]).toBe(0); // d6 globalUnique（#347 Phase 2）：row 未携带时缺省 0
-  expect(point.doubles[7]).toBe(7); // d8 schema v7（新增 d11=httpStatus, d12=botScore, d13=outboundActionCode）
+  expect(point.doubles[7]).toBe(8); // d8 schema v8（新增 d14–d16 分段耗时）
   expect(point.doubles[6]).toBe(0); // d7 bridge-time：row 未携带时缺省 0（TTB_ABSENT）
   // subId1-5 已独立存 b14-b18，b20 JSON 中前 5 位置 null 避免重复占用字节
   expect(JSON.parse(point.blobs[19]).subIds.slice(0, 5)).toEqual([null, null, null, null, null]);
@@ -87,7 +87,7 @@ it("#347 stream 判定进 d5 槽：row.streamUnique=1 → doubles[4]=1；旧字�
   const writeDataPoint = vi.fn();
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, streamUnique: 1 });
   const point = writeDataPoint.mock.calls[0][0];
-  expect(point.doubles).toEqual([1, 0, 0, 1, 1, 0, 0, 7, 0, 0, 0, 0, 0]); // d8 = CLICK_SCHEMA_VERSION v7
+  expect(point.doubles).toEqual([1, 0, 0, 1, 1, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]); // d8 = CLICK_SCHEMA_VERSION v8
 });
 
 it("#65 TTB bridge-time 进 d7 槽：row.bridgeTimeMs=250 → doubles[6]=250；缺省 → 0（TTB_ABSENT）", () => {
@@ -95,7 +95,7 @@ it("#65 TTB bridge-time 进 d7 槽：row.bridgeTimeMs=250 → doubles[6]=250；�
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, bridgeTimeMs: 250 });
   const point = writeDataPoint.mock.calls[0][0];
   expect(point.doubles[6]).toBe(250);
-  expect(point.doubles[7]).toBe(7); // schema v7
+  expect(point.doubles[7]).toBe(8); // schema v8
   const absent = vi.fn();
   writeClickDataPoint({ writeDataPoint: absent } as any, { ...baseRow });
   expect(absent.mock.calls[0][0].doubles[6]).toBe(0); // TTB_ABSENT
@@ -105,7 +105,7 @@ it("#347 Phase 2 global 判定进 d6 槽：row.globalUnique=1 → doubles[5]=1�
   const writeDataPoint = vi.fn();
   writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, globalUnique: 1 });
   const point = writeDataPoint.mock.calls[0][0];
-  expect(point.doubles).toEqual([1, 0, 0, 1, 0, 1, 0, 7, 0, 0, 0, 0, 0]); // d6=globalUnique（schema v7）
+  expect(point.doubles).toEqual([1, 0, 0, 1, 0, 1, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]); // d6=globalUnique（schema v8）
   const repeat = vi.fn();
   writeClickDataPoint({ writeDataPoint: repeat } as any, { ...baseRow, globalUnique: 0 });
   expect(repeat.mock.calls[0][0].doubles[5]).toBe(0);
@@ -133,6 +133,33 @@ it("v7 增量 double 槽：httpStatus/botScore/outboundActionCode 落入 d11-d13
   expect(read.httpStatus).toBe(302);
   expect(read.botScore).toBe(15);
   expect(read.outboundAction).toBe("redirect");
+});
+
+it("#1187 v8 分段耗时进 d14–d16：给定计时上下文 → 逐位落盘；缺失 → 0（未采集）且不抛错", () => {
+  const writeDataPoint = vi.fn();
+  writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, configMs: 12, uniqueMs: 7, capacityMs: 3 });
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.doubles.slice(13, 16)).toEqual([12, 7, 3]);
+  expect(point.doubles[7]).toBe(8); // schema v8
+  // 缺失 = 未采集：写 0，不抛错（blocked / parent / 无判重 / inline uncapped offer 等路径）。
+  const absent = vi.fn();
+  expect(() => writeClickDataPoint({ writeDataPoint: absent } as any, { ...baseRow })).not.toThrow();
+  expect(absent.mock.calls[0][0].doubles.slice(13, 16)).toEqual([0, 0, 0]);
+});
+
+it("#1187 分段槽有界：越界截断到 CLICK_PHASE_MS_CAP，负值/NaN/Infinity 归 0（不污染 AE 聚合）", () => {
+  const writeDataPoint = vi.fn();
+  writeClickDataPoint({ writeDataPoint } as any, {
+    ...baseRow,
+    configMs: 10 * 60_000,
+    uniqueMs: -3,
+    capacityMs: Number.NaN,
+  });
+  const point = writeDataPoint.mock.calls[0][0];
+  expect(point.doubles.slice(13, 16)).toEqual([CLICK_PHASE_MS_CAP, 0, 0]);
+  const infinite = vi.fn();
+  writeClickDataPoint({ writeDataPoint: infinite } as any, { ...baseRow, capacityMs: Number.POSITIVE_INFINITY });
+  expect(infinite.mock.calls[0][0].doubles[15]).toBe(0);
 });
 
 it("preserves full multibyte IDs and a long legacy Sub ID within the event budget", () => {

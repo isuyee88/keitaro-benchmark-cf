@@ -91,12 +91,16 @@ describe("Campaign link to independent runtime and primary capacity", () => {
       0,
       0,
       expect.any(Number),
-      7,
+      8, // d8 schema v8（#1187 起新增 d14–d16）
       0,
       0,
       302,
       expect.any(Number),
       1,
+      // #1187 d14–d16 交付路径分段耗时（值来自已有 ph-* 检查点，不做精确断言）
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
     ]);
     expect(fixture.writeProgression).not.toHaveBeenCalled(); // Authority is installed separately.
   });
