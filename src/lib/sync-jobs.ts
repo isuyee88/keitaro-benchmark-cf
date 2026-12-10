@@ -61,17 +61,22 @@ export async function upsertSyncJob(
 export async function recordSyncJobRun(
   db: DbLike,
   id: string,
-  outcome: { ok: boolean; error?: string | null; cursor?: string | null },
+  outcome: { ok: boolean; status?: string; error?: string | null; cursor?: string | null; clearCursor?: boolean },
 ): Promise<void> {
+  const nextStatus = outcome.status ?? (outcome.ok ? "ok" : "error");
+  const cursorExpr = outcome.clearCursor ? "NULL" : "COALESCE(?, cursor)";
+  const params = outcome.clearCursor
+    ? [nextStatus, outcome.error ?? null, id]
+    : [nextStatus, outcome.error ?? null, outcome.cursor ?? null, id];
   await executeSql(
     db,
     `UPDATE sync_jobs
         SET last_run_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
             last_status = ?,
             last_error = ?,
-            cursor = COALESCE(?, cursor),
+            cursor = ${cursorExpr},
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE id = ?`,
-    [outcome.ok ? "ok" : "error", outcome.error ?? null, outcome.cursor ?? null, id],
+    params,
   );
 }

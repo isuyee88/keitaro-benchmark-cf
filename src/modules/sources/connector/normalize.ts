@@ -6,7 +6,13 @@ import type { SourceCostRecord } from "./types";
 export function toNum(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v === "string") {
-    const n = Number(v.replace(/[$,\s]/g, ""));
+    const cleaned = v
+      .trim()
+      .replace(/[$€£¥,\s]/g, "")
+      .replace(/^[A-Za-z]{3}(?=[+-]?\d)/, "")
+      .replace(/[A-Za-z]{3}$/, "");
+    if (!cleaned) return 0;
+    const n = Number(cleaned);
     return Number.isFinite(n) ? n : 0;
   }
   return 0;

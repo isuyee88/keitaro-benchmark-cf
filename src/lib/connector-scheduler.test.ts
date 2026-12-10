@@ -146,4 +146,113 @@ describe("connector-scheduler (scheduled Source & Network auto-sync)", () => {
     expect(job?.enabled).toBe(false);
     expect(job?.lastStatus).toBe("disabled");
   });
+
+  it("rotates cursor across jobs and records timeout status so a slow job cannot starve others (P1-p)", async () => {
+    await DB.prepare(
+      "INSERT INTO networks (id, name, status) VALUES (1, 'Slow Net', 'active'), (2, 'Fast Net', 'active')",
+    ).run();
+    const kv = memKv();
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv, ADMIN_JWT_SECRET: SECRET, ENVIRONMENT: "test" } as never;
+    const { token } = await signJwt("admin", SECRET);
+
+    for (const id of ["1", "2"]) {
+      await app.request(
+        `/api/admin/networks/${id}/connector`,
+        {
+          method: "PUT",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            kind: "generic_csv",
+            offersUrl: `https://net${id}.example/offers.csv`,
+            syncMode: "scheduled",
+            syncIntervalMinutes: 15,
+          }),
+        },
+        env,
+      );
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("net1.example")) {
+          return await new Promise<Response>((resolve) => {
+            setTimeout(
+              () => resolve(new Response("name,url,status\nSlow,https://s.example/,active", { status: 200 })),
+              80,
+            );
+          });
+        }
+        return new Response("name,url,status\nFast,https://f.example/,active", { status: 200 });
+      }),
+    );
+
+    const t1 = Date.now();
+    // Tick 1: maxPerTick=1, jobTimeoutMs=20 -> Slow Net (job 1) times out and gets last_status='timeout'
+    const first = await runDueConnectorSyncs(env, t1, { maxPerTick: 1, jobTimeoutMs: 20 });
+    expect(first).toEqual({ attempted: 1, succeeded: 0, failed: 1, disabled: 0 });
+    const job1AfterFirst = (await listSyncJobs(DB)).find((j) => j.id === "network_offers:1");
+    expect(job1AfterFirst?.lastStatus).toBe("timeout");
+    expect(job1AfterFirst?.lastRunAt).not.toBeNull();
+
+    // Tick 2 (1s later): Fast Net (never ran) must run first instead of Slow Net starving the queue
+    const second = await runDueConnectorSyncs(env, t1 + 1000, { maxPerTick: 1, jobTimeoutMs: 500 });
+    expect(second).toEqual({ attempted: 1, succeeded: 1, failed: 0, disabled: 0 });
+    const job2AfterSecond = (await listSyncJobs(DB)).find((j) => j.id === "network_offers:2");
+    expect(job2AfterSecond?.lastStatus).toBe("ok");
+  });
+
+  it("paginates network_offers sync with cursor across ticks and uses D1 batch (P1-p)", async () => {
+    await DB.prepare("INSERT INTO networks (id, name, status) VALUES (3, 'Big Net', 'active')").run();
+    const kv = memKv();
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv, ADMIN_JWT_SECRET: SECRET, ENVIRONMENT: "test" } as never;
+    const { token } = await signJwt("admin", SECRET);
+
+    await app.request(
+      "/api/admin/networks/3/connector",
+      {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "generic_csv",
+          offersUrl: "https://big.example/offers.csv",
+          syncMode: "scheduled",
+          syncIntervalMinutes: 15,
+        }),
+      },
+      env,
+    );
+
+    const csv = [
+      "name,url,status,payout",
+      "Offer1,https://o1.example/,active,1.0",
+      "Offer2,https://o2.example/,active,2.0",
+      "Offer3,https://o3.example/,active,3.0",
+    ].join("\n");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(csv, { status: 200 })),
+    );
+
+    const t1 = Date.now();
+    // pageSize=2 -> first tick writes 2 offers and saves cursor="2"
+    const r1 = await runDueConnectorSyncs(env, t1, { offerPageSize: 2 });
+    expect(r1).toEqual({ attempted: 1, succeeded: 1, failed: 0, disabled: 0 });
+    const jobAfter1 = (await listSyncJobs(DB)).find((j) => j.id === "network_offers:3");
+    expect(jobAfter1?.cursor).toBe("2");
+    const count1 = (await DB.prepare("SELECT COUNT(*) AS n FROM offers WHERE network_id = '3'").first()) as {
+      n: number;
+    };
+    expect(count1.n).toBe(2);
+
+    // Next tick (cursor="2" means continuation is immediately due even before 15m interval)
+    const r2 = await runDueConnectorSyncs(env, t1 + 1000, { offerPageSize: 2 });
+    expect(r2).toEqual({ attempted: 1, succeeded: 1, failed: 0, disabled: 0 });
+    const jobAfter2 = (await listSyncJobs(DB)).find((j) => j.id === "network_offers:3");
+    expect(jobAfter2?.cursor).toBeNull();
+    const count2 = (await DB.prepare("SELECT COUNT(*) AS n FROM offers WHERE network_id = '3'").first()) as {
+      n: number;
+    };
+    expect(count2.n).toBe(3);
+  });
 });

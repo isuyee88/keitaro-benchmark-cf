@@ -19,6 +19,8 @@ const MIN_INTERVAL_MS = 15 * 60_000;
 const MAX_INTERVAL_MS = 24 * 60 * 60_000;
 const DEFAULT_INTERVAL_MS = 60 * 60_000;
 const MAX_JOBS_SCANNED = 20;
+const DEFAULT_OFFER_PAGE_SIZE = 200;
+const DEFAULT_JOB_TIMEOUT_MS = 8_000;
 
 export interface ConnectorSchedulerSummary {
   attempted: number;
@@ -45,10 +47,13 @@ export function parseScheduleIntervalMs(schedule: string): number {
 }
 
 export function isConnectorJobDue(
-  job: Pick<SyncJobRecord, "enabled" | "schedule" | "lastRunAt">,
+  job: Pick<SyncJobRecord, "enabled" | "schedule" | "lastRunAt"> &
+    Partial<Pick<SyncJobRecord, "cursor" | "lastStatus">>,
   nowMs: number,
 ): boolean {
   if (!job.enabled) return false;
+  // 有未完成分页游标且上次非错误/超时中断 → 立即续传下一批，无需等待完整周期
+  if (job.cursor && job.lastStatus !== "error" && job.lastStatus !== "timeout") return true;
   if (!job.lastRunAt) return true;
   const lastMs = Date.parse(job.lastRunAt);
   if (!Number.isFinite(lastMs)) return true;
@@ -62,7 +67,11 @@ async function listEnabledConnectorJobs(db: DbLike): Promise<SyncJobRecord[]> {
       `SELECT id, kind, target_id, schedule, enabled, last_run_at, last_status, last_error, cursor
          FROM sync_jobs
         WHERE enabled = 1 AND kind IN ('source_cost', 'network_offers')
-        ORDER BY COALESCE(last_run_at, '') ASC
+        ORDER BY
+          CASE WHEN last_run_at IS NULL THEN 0 ELSE 1 END ASC,
+          CASE WHEN last_status = 'timeout' THEN 1 ELSE 0 END ASC,
+          COALESCE(last_run_at, '') ASC,
+          id ASC
         LIMIT ?`,
       [MAX_JOBS_SCANNED],
     );
@@ -103,10 +112,28 @@ async function disableStaleJob(db: DbLike, jobId: string, reason: string): Promi
   ).catch(() => {});
 }
 
+async function runWithJobTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number,
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function executeOneJob(
   env: Env,
   job: SyncJobRecord,
-): Promise<{ status: "ok" | "error" | "disabled"; error?: string }> {
+  opts: { jobTimeoutMs: number; offerPageSize: number },
+): Promise<{ status: "ok" | "error" | "timeout" | "disabled"; error?: string }> {
   if (!job.targetId) {
     await disableStaleJob(env.DB, job.id, "missing target_id");
     return { status: "disabled" };
@@ -116,26 +143,64 @@ async function executeOneJob(
     await disableStaleJob(env.DB, job.id, "entity archived or deleted");
     return { status: "disabled" };
   }
-  const outcome =
+  const work =
     job.kind === "source_cost"
-      ? await runSourceCostSync(env, job.targetId, { apply: true })
-      : await runNetworkOfferSync(env, job.targetId, { apply: true });
-  if (!outcome.ok) {
-    await recordSyncJobRun(env.DB, job.id, { ok: false, error: outcome.error.slice(0, 300) }).catch(() => {});
-    return { status: "error", error: outcome.error };
+      ? runSourceCostSync(env, job.targetId, { apply: true })
+      : runNetworkOfferSync(env, job.targetId, {
+          apply: true,
+          cursor: job.cursor,
+          pageSize: opts.offerPageSize,
+        });
+  const raced = await runWithJobTimeout<{ ok: boolean; error?: string; nextCursor?: string | null }>(
+    work as Promise<{ ok: boolean; error?: string; nextCursor?: string | null }>,
+    opts.jobTimeoutMs,
+  );
+  if (raced.timedOut) {
+    const error = `sync job timed out after ${opts.jobTimeoutMs}ms`;
+    await recordSyncJobRun(env.DB, job.id, {
+      ok: false,
+      status: "timeout",
+      error,
+    }).catch(() => {});
+    return { status: "timeout", error };
   }
-  await recordSyncJobRun(env.DB, job.id, { ok: true, error: null }).catch(() => {});
+  const outcome = raced.value;
+  if (!outcome.ok) {
+    const err = outcome.error ?? "sync failed";
+    await recordSyncJobRun(env.DB, job.id, { ok: false, error: err.slice(0, 300) }).catch(() => {});
+    return { status: "error", error: err };
+  }
+  const nextCursor = typeof outcome.nextCursor === "string" ? outcome.nextCursor : null;
+  await recordSyncJobRun(env.DB, job.id, {
+    ok: true,
+    error: null,
+    cursor: nextCursor,
+    clearCursor: nextCursor === null,
+  }).catch(() => {});
   return { status: "ok" };
+}
+
+function toFailureLog(job: SyncJobRecord, res: { status: string; error?: string }): AdminLogEntry {
+  return {
+    category: "cron",
+    entityType: job.kind === "source_cost" ? "source_id" : "network_id",
+    entityId: job.targetId ?? undefined,
+    action: res.status === "timeout" ? "connector_sync_timeout" : "connector_sync_failed",
+    error: (res.error ?? "sync failed").slice(0, 300),
+    metadata: JSON.stringify({ jobId: job.id, kind: job.kind }),
+  };
 }
 
 export async function runDueConnectorSyncs(
   env: Env,
   nowMs = Date.now(),
-  opts: { maxPerTick?: number } = {},
+  opts: { maxPerTick?: number; jobTimeoutMs?: number; offerPageSize?: number } = {},
 ): Promise<ConnectorSchedulerSummary> {
   const summary: ConnectorSchedulerSummary = { attempted: 0, succeeded: 0, failed: 0, disabled: 0 };
   if (!env.DB || !env.DOMAIN_CONFIG_CACHE) return summary;
   const maxPerTick = Math.max(1, Math.min(10, opts.maxPerTick ?? 3));
+  const jobTimeoutMs = Math.max(10, Math.min(20_000, opts.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS));
+  const offerPageSize = Math.max(1, Math.min(2000, opts.offerPageSize ?? DEFAULT_OFFER_PAGE_SIZE));
   const jobs = await listEnabledConnectorJobs(env.DB);
   const due = jobs.filter((job) => isConnectorJobDue(job, nowMs)).slice(0, maxPerTick);
   if (due.length === 0) return summary;
@@ -143,19 +208,12 @@ export async function runDueConnectorSyncs(
   const failureLogs: AdminLogEntry[] = [];
   for (const job of due) {
     summary.attempted += 1;
-    const res = await executeOneJob(env, job);
+    const res = await executeOneJob(env, job, { jobTimeoutMs, offerPageSize });
     if (res.status === "ok") summary.succeeded += 1;
     else if (res.status === "disabled") summary.disabled += 1;
     else {
       summary.failed += 1;
-      failureLogs.push({
-        category: "cron",
-        entityType: job.kind === "source_cost" ? "source_id" : "network_id",
-        entityId: job.targetId ?? undefined,
-        action: "connector_sync_failed",
-        error: (res.error ?? "sync failed").slice(0, 300),
-        metadata: JSON.stringify({ jobId: job.id, kind: job.kind }),
-      });
+      failureLogs.push(toFailureLog(job, res));
     }
   }
   if (failureLogs.length > 0) {

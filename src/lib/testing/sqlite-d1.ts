@@ -100,6 +100,7 @@ const MIGRATIONS = [
   "0077_conversion_dimensions.sql",
   "0078_source_s2s_min_payout.sql",
   "0079_conversion_backfill_state.sql",
+  "0080_offer_status_source.sql",
 ];
 
 interface SqliteStatement {
