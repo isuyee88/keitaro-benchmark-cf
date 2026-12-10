@@ -504,9 +504,12 @@ test("PR reader accepts actual Git-backed v2 archive and fails closed on altered
     scope = { name: "development-tooling", baseHead: base, changedPaths: ["docs/fixture-test.md"] },
     f = fixtureIdentity(inputs);
   const business = { ...JSON.parse(state.stage.businessBytes), sourceTree: candidateTree, scope, fixture: f };
+  // remote-contract 的 schemaVersion 必须与 fixture 身份一致（validRemoteContract 的不变量）。
+  // 这里从 f 派生而不是沿用 setup() 里的硬编码值：迁移链前进时硬编码会漂移，
+  // 使该用例在“代码没坏”的情况下变红（2026-12-10 实测：硬编码 1.60.0 vs 实际 1.65.0）。
   const remote = {
     ...JSON.parse(state.stage.remoteBytes),
-    deployed: { ...original.remote.deployed, tag: `gh-${base}` },
+    deployed: { ...original.remote.deployed, tag: `gh-${base}`, schemaVersion: f.schemaVersion },
   };
   const businessBytes = JSON.stringify(business),
     remoteBytes = JSON.stringify(remote);
