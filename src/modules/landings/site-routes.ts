@@ -85,11 +85,13 @@ async function serveSiteHtml(
 ): Promise<Response> {
   const target = await resolveLandingDirectTarget(c.env.DB, { landingId: id }).catch(() => null);
   const offer = opts.resolveOffer ? await opts.resolveOffer(c.env, id) : (target?.offer ?? null);
-  return renderLandingForDirectVisit(decoder.decode(bytes), {
+  const res = renderLandingForDirectVisit(decoder.decode(bytes), {
     campaignId: target?.campaignId ?? null,
     search: new URL(c.req.url).search,
     offer,
   });
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }
 
 async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterOptions) {
