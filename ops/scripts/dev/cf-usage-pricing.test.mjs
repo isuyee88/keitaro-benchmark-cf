@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PRICES, unitCosts } from "./cf-usage-pricing.mjs";
+import { CLASSIFICATION, PRICES, costBreakdown, unitCosts } from "./cf-usage-pricing.mjs";
 
 const zero = {
   days: 30,
@@ -80,4 +80,54 @@ test("missing metrics are reported, cost as zero, and never fabricated", () => {
 
 test("perMillionClicks is null when no clicks were observed", () => {
   assert.equal(unitCosts({ ...zero, workerRequests: 5 }).perMillionClicksUsd, null);
+});
+
+test("costBreakdown splits billable cost into fixed vs variable and sorts by amount", () => {
+  const u = {
+    ...zero,
+    workerRequests: 20e6, // 3.0 billed, mixed fixedRatio 0.1 -> fixed 0.30 / variable 2.70
+    workerCpuMs: 30e6, // 0
+    doRequests: 1e6, // 0
+    doRowsWritten: 60e6, // 10.0, variable
+    kvWrites: 2e6, // 5.0, mixed fixedRatio 0.05 -> fixed 0.25 / variable 4.75
+    logsEvents: 40e6, // 12.0, mixed fixedRatio 0.3 -> fixed 3.60 / variable 8.40
+    clicks: 20e6,
+  };
+  const r = costBreakdown(u);
+  assert.deepEqual(r.buckets, {
+    fixed: 4.15, // 0.30 + 0.25 + 3.60
+    variable: 25.85, // 2.70 + 10.0 + 4.75 + 8.40
+    unclassified: 0,
+    fixedShare: 14, // round(4.15 / 30 * 100)
+    variableShare: 86,
+  });
+  // perMetric must be sorted by amount (monthlyUsd) descending, NOT by row count.
+  // (zero-cost metrics from the fixture trail at the tail; assert the billed ones' order.)
+  assert.deepEqual(
+    r.perMetric.slice(0, 6).map((x) => x.metric),
+    ["logsEvents", "doRowsWritten", "kvWrites", "workerRequests", "workerCpuMs", "doRequests"],
+  );
+  for (let i = 1; i < r.perMetric.length; i += 1) {
+    assert.ok(r.perMetric[i - 1].monthlyUsd >= r.perMetric[i].monthlyUsd, "perMetric not sorted by amount");
+  }
+  assert.equal(r.perMetric[0].monthlyUsd, 12.0);
+  assert.equal(r.perMetric[0].bucket, "mixed");
+  assert.equal(r.perMetric[0].fixedUsd, 3.6);
+});
+
+test("pure variable metrics carry no fixed cost", () => {
+  const u = { ...zero, doRowsWritten: 60e6, doRequests: 5e6, clicks: 1e6 };
+  const r = costBreakdown(u);
+  assert.equal(r.buckets.variable, 10.6); // (60e6-50e6)@$1/M + (5e6-1e6)@$0.15/M
+  assert.equal(r.buckets.fixed, 0);
+  assert.equal(r.buckets.fixedShare, 0);
+  assert.equal(r.buckets.variableShare, 100);
+});
+
+test("CLASSIFICATION annotates every priced metric so the split is auditable", () => {
+  for (const metric of Object.keys(PRICES)) {
+    assert.ok(CLASSIFICATION[metric], `metric ${metric} missing from CLASSIFICATION`);
+    const b = CLASSIFICATION[metric].bucket;
+    assert.ok(["fixed", "variable", "mixed"].includes(b), `bad bucket for ${metric}`);
+  }
 });

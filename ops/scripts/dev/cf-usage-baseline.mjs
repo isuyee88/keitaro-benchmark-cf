@@ -5,7 +5,7 @@
 // Exit: 0 ok (missing metrics are listed, never fabricated), 1 request failure, 2 invalid arguments.
 import { readFileSync } from "node:fs";
 
-import { unitCosts } from "./cf-usage-pricing.mjs";
+import { costBreakdown, unitCosts } from "./cf-usage-pricing.mjs";
 
 const API = "https://api.cloudflare.com/client/v4";
 const args = process.argv.slice(2);
@@ -208,6 +208,7 @@ console.log(
       },
       usage,
       costs: unitCosts(usage),
+      costBreakdown: costBreakdown(usage), // 固定/变动拆分 + 按金额降序的 perMetric，便于 FinOps 决策
       missing,
       sources: {
         workers: "workersInvocationsAdaptive",
