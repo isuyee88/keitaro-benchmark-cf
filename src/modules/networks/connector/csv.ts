@@ -89,9 +89,15 @@ export function pick(row: Record<string, string>, ...names: string[]): string {
   return "";
 }
 
-/** 解析数字；非法/空 → undefined（不伪造 0）。 */
+/** 解析数字；统一剥离常见货币符号（$€£¥）、千分位逗号、空白与尾部货币码；非法/空 → undefined（不伪造 0）。 */
 export function num(v: string): number | undefined {
   if (!v) return undefined;
-  const n = Number(v.replace(/[, ]/g, ""));
+  const cleaned = v
+    .trim()
+    .replace(/[$€£¥,\s]/g, "")
+    .replace(/^[A-Za-z]{3}(?=[+-]?\d)/, "")
+    .replace(/[A-Za-z]{3}$/, "");
+  if (!cleaned) return undefined;
+  const n = Number(cleaned);
   return Number.isFinite(n) ? n : undefined;
 }

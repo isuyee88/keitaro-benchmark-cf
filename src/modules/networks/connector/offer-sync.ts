@@ -2,7 +2,7 @@
  * offer-sync.ts —— 联盟 Offer 同步执行器（HTTP 路由与 Cron 定时调度共用单一实现）。
  */
 import type { Env } from "../../../types";
-import { executeSql, queryAll } from "../../../infra/db";
+import { executeBatch, prepareStmt, queryAll } from "../../../infra/db";
 import { invalidateConfigForEntity } from "../../../lib/live-config-cache";
 import { syncOfferConfig } from "../../../lib/offer-config";
 import { validOfferUrl } from "../../../lib/offer-url";
@@ -11,17 +11,20 @@ import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnect
 import { planOfferSync, type ExistingOffer } from "./plan";
 
 const FETCH_TIMEOUT_MS = 10_000;
+const OFFER_BATCH_SIZE = 20;
 
 interface OfferRow {
   name: string;
   url: string;
   status: string;
+  status_source?: string | null;
   payout?: number | null;
   currency?: string | null;
 }
 
 interface ExistingOfferWithId extends ExistingOffer {
   id: string;
+  statusSource: "synced" | "manual";
 }
 
 /** 统一 fetch：带超时 + 自动注入 D1 解密后的 Bearer / Basic 认证头（绝不落日志）。 */
@@ -49,7 +52,7 @@ export function timedNetworkFetch(
 async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOfferWithId[]> {
   const rows = await queryAll<OfferRow & { id: number | string }>(
     db,
-    "SELECT id, name, url, status, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
+    "SELECT id, name, url, status, status_source, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
     [networkId],
   );
   return rows.map((r) => ({
@@ -57,68 +60,155 @@ async function loadExistingOffers(db: D1Database, networkId: string): Promise<Ex
     name: r.name,
     url: r.url,
     status: r.status,
+    statusSource: r.status_source === "manual" ? "manual" : "synced",
     payout: r.payout ?? null,
     currency: r.currency ?? null,
   }));
 }
 
-async function upsertSyncedOffer(
+function buildUpsertOfferStmt(
   db: D1Database,
   networkId: string,
   offer: { name: string; url: string; status: string; payout?: number; currency?: string },
   match: ExistingOfferWithId | undefined,
-): Promise<{ op: "created" | "updated"; id: string }> {
+): { op: "created" | "updated"; id: string; statusSkippedLocal: boolean; stmt: ReturnType<typeof prepareStmt> } | null {
   const payout = offer.payout ?? null;
   const currency = offer.currency ?? null;
   if (match) {
-    await executeSql(
+    const statusSkippedLocal = match.statusSource === "manual";
+    const sameNonStatusFields =
+      match.url === offer.url &&
+      (offer.payout === undefined || match.payout === offer.payout) &&
+      (offer.currency === undefined || match.currency === offer.currency);
+    // P1-o: status_source='manual' 且除 status 外 url/payout/currency 均未变化时，
+    // 跳过无效空写，只计入 statusSkippedLocal。
+    if (statusSkippedLocal && sameNonStatusFields) {
+      return null;
+    }
+    const stmt = prepareStmt(
       db,
       `UPDATE offers
-          SET url = ?, status = ?, payout = COALESCE(?, payout), currency = COALESCE(?, currency),
+          SET url = ?,
+              status = CASE WHEN status_source = 'manual' THEN status ELSE ? END,
+              payout = COALESCE(?, payout),
+              currency = COALESCE(?, currency),
               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         WHERE id = ? AND archived_at IS NULL`,
       [offer.url, offer.status, payout, currency, match.id],
     );
-    return { op: "updated", id: match.id };
+    return { op: "updated", id: match.id, statusSkippedLocal, stmt };
   }
-  const res = await executeSql(
+  const stmt = prepareStmt(
     db,
-    `INSERT INTO offers (name, url, status, payout, currency, network_id) VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO offers (name, url, status, status_source, payout, currency, network_id)
+     VALUES (?, ?, ?, 'synced', COALESCE(?, 0), COALESCE(?, 'USD'), ?)`,
     [offer.name, offer.url, offer.status, payout, currency, networkId],
   );
-  return { op: "created", id: res.lastRowId != null ? String(res.lastRowId) : "" };
+  return { op: "created", id: "", statusSkippedLocal: false, stmt };
 }
 
-/** #926：apply=true 时按 name+network_id 幂等直落 offers 表，并同步 KV 配置与失效缓存。 */
+type PendingOfferWrite = {
+  offer: { name: string; url: string; status: string; payout?: number; currency?: string };
+  op: "created" | "updated";
+  id: string;
+  statusSkippedLocal: boolean;
+  stmt: ReturnType<typeof prepareStmt>;
+};
+
+function recordBatchResults(
+  chunk: PendingOfferWrite[],
+  results: Array<{ meta?: { last_row_id?: number } }>,
+  state: { created: number; updated: number; statusSkippedLocal: number; touchedIds: string[] },
+): void {
+  chunk.forEach((item, idx) => {
+    if (item.op === "created") {
+      state.created += 1;
+      const rowId = results[idx]?.meta?.last_row_id;
+      if (rowId != null) state.touchedIds.push(String(rowId));
+    } else {
+      state.updated += 1;
+      if (item.statusSkippedLocal) state.statusSkippedLocal += 1;
+      if (item.id) state.touchedIds.push(item.id);
+    }
+  });
+}
+
+async function flushOfferChunk(
+  env: Env,
+  chunk: PendingOfferWrite[],
+  state: {
+    created: number;
+    updated: number;
+    statusSkippedLocal: number;
+    touchedIds: string[];
+    failed: { name: string; reason: string }[];
+  },
+): Promise<void> {
+  try {
+    const results = await executeBatch(
+      env.DB,
+      chunk.map((item) => item.stmt),
+    );
+    recordBatchResults(chunk, results, state);
+    return;
+  } catch {
+    // 批写失败时回退逐条执行以精确记录单条失败原因
+  }
+  for (const item of chunk) {
+    try {
+      const single = await executeBatch(env.DB, [item.stmt]);
+      recordBatchResults([item], single, state);
+    } catch (err) {
+      state.failed.push({
+        name: item.offer.name,
+        reason: err instanceof Error ? err.message.slice(0, 120) : "write failed",
+      });
+      if (state.failed.length >= 50) break;
+    }
+  }
+}
+
+/** #926：apply=true 时按 name+network_id 幂等直落 offers 表（D1 batch 批写），并同步 KV 配置与失效缓存。 */
 async function applyOfferPlan(
   env: Env,
   networkId: string,
   plan: ReturnType<typeof planOfferSync>,
   existing: ExistingOfferWithId[],
-): Promise<{ created: number; updated: number; failed: { name: string; reason: string }[] }> {
+): Promise<{
+  created: number;
+  updated: number;
+  statusSkippedLocal: number;
+  failed: { name: string; reason: string }[];
+}> {
   const existingByName = new Map(existing.map((e) => [e.name.toLowerCase(), e]));
-  let created = 0;
-  let updated = 0;
-  const failed: { name: string; reason: string }[] = [];
-  const touchedIds: string[] = [];
+  const state = {
+    created: 0,
+    updated: 0,
+    statusSkippedLocal: 0,
+    touchedIds: [] as string[],
+    failed: [] as { name: string; reason: string }[],
+  };
+  const pending: PendingOfferWrite[] = [];
 
   for (const offer of [...plan.create, ...plan.update]) {
     if (!validOfferUrl(offer.url)) {
-      failed.push({ name: offer.name, reason: "invalid offer url" });
+      state.failed.push({ name: offer.name, reason: "invalid offer url" });
       continue;
     }
-    try {
-      const done = await upsertSyncedOffer(env.DB, networkId, offer, existingByName.get(offer.name.toLowerCase()));
-      if (done.op === "created") created += 1;
-      else updated += 1;
-      if (done.id) touchedIds.push(done.id);
-    } catch (e) {
-      failed.push({ name: offer.name, reason: e instanceof Error ? e.message : "write failed" });
-      if (failed.length >= 50) break;
+    const prepared = buildUpsertOfferStmt(env.DB, networkId, offer, existingByName.get(offer.name.toLowerCase()));
+    if (!prepared) {
+      state.statusSkippedLocal += 1;
+      continue;
     }
+    pending.push({ offer, ...prepared });
   }
 
-  for (const id of touchedIds.slice(0, 50)) {
+  for (let i = 0; i < pending.length; i += OFFER_BATCH_SIZE) {
+    await flushOfferChunk(env, pending.slice(i, i + OFFER_BATCH_SIZE), state);
+    if (state.failed.length >= 50) break;
+  }
+
+  for (const id of state.touchedIds.slice(0, 50)) {
     try {
       await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, { id }, env.DB);
       await invalidateConfigForEntity(env, "offers", id);
@@ -126,13 +216,53 @@ async function applyOfferPlan(
       /* 单条缓存刷新失败不阻断其余 */
     }
   }
-  return { created, updated, failed };
+  return {
+    created: state.created,
+    updated: state.updated,
+    statusSkippedLocal: state.statusSkippedLocal,
+    failed: state.failed,
+  };
+}
+
+function parseOfferCursor(cursor?: string | null): number {
+  if (!cursor) return 0;
+  const n = Number.parseInt(cursor, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function sliceOffersPage<T>(
+  incoming: T[],
+  cursor?: string | null,
+  pageSizeOpt?: number,
+): { page: T[]; nextCursor: string | null } {
+  const offset = parseOfferCursor(cursor);
+  const pageSize =
+    typeof pageSizeOpt === "number" && Number.isFinite(pageSizeOpt) && pageSizeOpt > 0
+      ? Math.min(CONNECTOR_MAX_ROWS, Math.floor(pageSizeOpt))
+      : incoming.length;
+  const page = offset > 0 || pageSize < incoming.length ? incoming.slice(offset, offset + pageSize) : incoming;
+  const nextOffset = offset + page.length;
+  return { page, nextCursor: nextOffset < incoming.length ? String(nextOffset) : null };
+}
+
+function toDryRunRow(
+  networkId: string,
+  o: { name: string; url: string; status: string; payout?: number; currency?: string },
+) {
+  return {
+    name: o.name,
+    url: o.url,
+    status: o.status,
+    ...(o.payout !== undefined ? { payout: o.payout } : {}),
+    ...(o.currency ? { currency: o.currency } : {}),
+    network_id: networkId,
+  };
 }
 
 export async function runNetworkOfferSync(
   env: Env,
   networkId: string,
-  opts: { apply?: boolean } = {},
+  opts: { apply?: boolean; cursor?: string | null; pageSize?: number } = {},
 ): Promise<
   | ({
       ok: true;
@@ -142,6 +272,8 @@ export async function runNetworkOfferSync(
       update: number;
       unchanged: number;
       staleLocalOnly: number;
+      statusSkippedLocal?: number;
+      nextCursor?: string | null;
     } & Record<string, unknown>)
   | { ok: false; status: 400 | 502; error: string }
 > {
@@ -162,19 +294,28 @@ export async function runNetworkOfferSync(
     }).catch(() => {});
     return { ok: false, status: 502, error };
   }
+  const { page: pageIncoming, nextCursor } = sliceOffersPage(incoming, opts.cursor, opts.pageSize);
   const existing = await loadExistingOffers(env.DB, networkId);
-  const rawPlan = planOfferSync(incoming, existing);
+  const rawPlan = planOfferSync(pageIncoming, existing);
+  // P1-p: 分页模式下 pageIncoming 只是切片，staleLocalOnly 必须基于全量 incoming 计算，
+  // 避免把其他页的本地 Offer 误计为 staleLocalOnly。
+  const isPaginated = pageIncoming.length !== incoming.length;
+  const incomingNames = isPaginated ? new Set(incoming.map((o) => o.name)) : null;
+  const staleLocalOnly = incomingNames
+    ? existing.filter((e) => !incomingNames.has(e.name)).length
+    : rawPlan.staleLocalOnly;
   const plan =
     cfg.updatePolicy === "create_only"
-      ? { ...rawPlan, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
-      : rawPlan;
+      ? { ...rawPlan, staleLocalOnly, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
+      : { ...rawPlan, staleLocalOnly };
   if (opts.apply === true && cfg.updatePolicy !== "preview_only") {
     const applied = await applyOfferPlan(env, networkId, plan, existing);
+    const skippedNote = applied.statusSkippedLocal > 0 ? ` (${applied.statusSkippedLocal} local status kept)` : "";
     await writeConnectorConfig(env.DOMAIN_CONFIG_CACHE, networkId, {
       ...cfg,
       lastSyncedAt: new Date().toISOString(),
       lastSyncStatus: "ok",
-      lastSyncSummary: `+${applied.created} / ~${applied.updated} offers`,
+      lastSyncSummary: `+${applied.created} / ~${applied.updated} offers${skippedNote}`,
     });
     return {
       ok: true,
@@ -184,17 +325,10 @@ export async function runNetworkOfferSync(
       update: plan.update.length,
       unchanged: plan.unchanged.length,
       staleLocalOnly: plan.staleLocalOnly,
+      nextCursor,
       ...applied,
     };
   }
-  const rows = [...plan.create, ...plan.update].map((o) => ({
-    name: o.name,
-    url: o.url,
-    status: o.status,
-    ...(o.payout !== undefined ? { payout: o.payout } : {}),
-    ...(o.currency ? { currency: o.currency } : {}),
-    network_id: networkId,
-  }));
   return {
     ok: true,
     dryRun: true,
@@ -203,7 +337,7 @@ export async function runNetworkOfferSync(
     update: plan.update.length,
     unchanged: plan.unchanged.length,
     staleLocalOnly: plan.staleLocalOnly,
-    importRows: rows,
+    importRows: [...plan.create, ...plan.update].map((o) => toDryRunRow(networkId, o)),
     applyHint: "POST /api/admin/networks/:id/sync-offers with { apply: true } or POST /api/admin/offers/import",
   };
 }

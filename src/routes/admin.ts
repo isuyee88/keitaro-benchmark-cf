@@ -298,7 +298,22 @@ async function updateEntityObject(
     const row = await queryOne(c.env.DB, g.sql, g.params);
     return c.json({ ok: true, row: serializeEntityRow(row as Record<string, unknown>) });
   }
-  const baseQuery = updateEntity(def, id, parsed.data);
+  const baseQuery = (() => {
+    const q = updateEntity(def, id, parsed.data);
+    // P1-o: 管理员通过 PUT /api/admin/offers/:id 显式传入 status 时，标记 status_source='manual'，
+    // 防止后续联盟自动同步把人工暂停/启用的状态覆盖回去。
+    if (name === "offers" && Object.prototype.hasOwnProperty.call(body, "status")) {
+      const marker = ", updated_at = ";
+      const idx = q.sql.indexOf(marker);
+      if (idx !== -1) {
+        return {
+          sql: `${q.sql.slice(0, idx)}, status_source = 'manual'${q.sql.slice(idx)}`,
+          params: q.params,
+        };
+      }
+    }
+    return q;
+  })();
   const before =
     name === "campaigns"
       ? await queryOne<Record<string, unknown>>(
@@ -514,7 +529,7 @@ async function applyBulkState(
         continue;
       }
       const baseQuery = {
-        sql: `UPDATE ${def.table} SET ${column} = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
+        sql: `UPDATE ${def.table} SET ${column} = ?,${name === "offers" ? " status_source = 'manual'," : ""} updated_at = ? WHERE id = ? AND archived_at IS NULL`,
         params: [state, now, id],
       };
       // 关闭（state=inactive/paused）：offers/landings 若为活跃投放引用的当前 active 目标，禁止停用。

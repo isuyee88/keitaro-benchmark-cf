@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { app } from "../../../app";
+import { signJwt } from "../../../lib/jwt";
 import { num, parseCsv, pick, toObjects } from "./csv";
 import { createGenericCsvConnector } from "./adapters/generic-csv";
 import { createGenericJsonConnector } from "./adapters/generic-json";
 import { dedupeConversions, planOfferSync, reconcileConversions } from "./plan";
+import { runNetworkOfferSync } from "./offer-sync";
+import { writeConnectorConfig } from "./registry";
+import { createTestD1 } from "../../../lib/testing/sqlite-d1";
 import type { FetchContext } from "./types";
 
 const ctx = (body: string, maxRows = 100): FetchContext => ({
@@ -43,6 +48,9 @@ describe("connector/csv", () => {
     const row = { offer_name: "A", url: "" } as Record<string, string>;
     expect(pick(row, "name", "offer_name")).toBe("A");
     expect(num("1,234.5")).toBe(1234.5);
+    expect(num("$1.20")).toBe(1.2);
+    expect(num("1.20 USD")).toBe(1.2);
+    expect(num("€ 2,500.75")).toBe(2500.75);
     expect(num("")).toBeUndefined();
   });
 });
@@ -286,5 +294,218 @@ describe("connector/adapters/generic-json (#783 P2)", () => {
       ctx(JSON.stringify({ ok: true })),
     );
     expect(missing).toBeNull();
+  });
+});
+
+function makeKv() {
+  const map = new Map<string, string>();
+  return {
+    get: async (k: string) => map.get(k) ?? null,
+    put: async (k: string, v: string) => {
+      map.set(k, v);
+    },
+    delete: async (k: string) => {
+      map.delete(k);
+    },
+  };
+}
+
+describe("connector/offer-sync D1 integration (P1-o & P1-q)", () => {
+  it("creates offers without payout column or with currency symbols without hitting NOT NULL constraint", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net A', 'active')").run();
+      await writeConnectorConfig(kv as never, "1", {
+        kind: "generic_csv",
+        offersUrl: "https://net.example/offers.csv",
+      });
+      const csv = [
+        "name,url,status,payout",
+        "NoPayout,https://offer.example/no-payout,active,",
+        'DollarPayout,https://offer.example/dollar,active,"$1.25"',
+        'EuroCode,https://offer.example/euro,active,"2.50 EUR"',
+      ].join("\n");
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(csv, { status: 200 })) as typeof fetch;
+      try {
+        const res = await runNetworkOfferSync({ DB, DOMAIN_CONFIG_CACHE: kv } as never, "1", { apply: true });
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.created).toBe(3);
+        expect(res.failed).toEqual([]);
+        const rows = (
+          await DB.prepare(
+            "SELECT name, payout, status_source FROM offers WHERE network_id = '1' ORDER BY id ASC",
+          ).all()
+        ).results as Array<{ name: string; payout: number; status_source: string }>;
+        expect(rows).toEqual([
+          { name: "NoPayout", payout: 0, status_source: "synced" },
+          { name: "DollarPayout", payout: 1.25, status_source: "synced" },
+          { name: "EuroCode", payout: 2.5, status_source: "synced" },
+        ]);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      DB.close();
+    }
+  });
+
+  it("does not revive locally paused offers (status_source='manual') when network reports active", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net A', 'active')").run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, network_id) VALUES (10, 'ManualPaused', 'https://old.example/', 'paused', 'manual', 1.0, '1')",
+      ).run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, network_id) VALUES (11, 'SyncedPaused', 'https://old2.example/', 'paused', 'synced', 1.0, '1')",
+      ).run();
+      await writeConnectorConfig(kv as never, "1", {
+        kind: "generic_csv",
+        offersUrl: "https://net.example/offers.csv",
+      });
+      const csv = [
+        "name,url,status,payout",
+        "ManualPaused,https://new.example/,active,2.0",
+        "SyncedPaused,https://new2.example/,active,2.0",
+      ].join("\n");
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(csv, { status: 200 })) as typeof fetch;
+      try {
+        const res = await runNetworkOfferSync({ DB, DOMAIN_CONFIG_CACHE: kv } as never, "1", { apply: true });
+        expect(res.ok).toBe(true);
+        if (!res.ok) return;
+        expect(res.updated).toBe(2);
+        expect(res.statusSkippedLocal).toBe(1);
+        const manual = (await DB.prepare(
+          "SELECT status, url, payout, status_source FROM offers WHERE id = 10",
+        ).first()) as Record<string, unknown>;
+        expect(manual).toMatchObject({
+          status: "paused",
+          url: "https://new.example/",
+          payout: 2,
+          status_source: "manual",
+        });
+        const synced = (await DB.prepare(
+          "SELECT status, url, payout, status_source FROM offers WHERE id = 11",
+        ).first()) as Record<string, unknown>;
+        expect(synced).toMatchObject({
+          status: "active",
+          url: "https://new2.example/",
+          payout: 2,
+          status_source: "synced",
+        });
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      DB.close();
+    }
+  });
+
+  it("sets status_source='manual' via admin PUT/bulk-state, skips no-op DB writes on sync, and computes staleLocalOnly against full incoming in paged mode", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    const secret = "test-admin-secret-0123456789abcdef";
+    const { token } = await signJwt("admin", secret);
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv, ADMIN_JWT_SECRET: secret } as never;
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net A', 'active')").run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, currency, network_id) VALUES (20, 'PutPaused', 'https://o20.example/', 'active', 'synced', 1.5, 'USD', '1')",
+      ).run();
+      await DB.prepare(
+        "INSERT INTO offers (id, name, url, status, status_source, payout, currency, network_id) VALUES (21, 'BulkPaused', 'https://o21.example/', 'active', 'synced', 2.0, 'USD', '1')",
+      ).run();
+
+      // 1) Admin PUT /api/admin/offers/:id with status='paused' marks status_source='manual'
+      const putRes = await app.request(
+        "/api/admin/offers/20",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            name: "PutPaused",
+            url: "https://o20.example/",
+            status: "paused",
+            payout: 1.5,
+            currency: "USD",
+            network_id: "1",
+          }),
+        },
+        env,
+      );
+      expect(putRes.status).toBe(200);
+
+      // 2) Admin POST /api/admin/offers/bulk-state marks status_source='manual'
+      const bulkRes = await app.request(
+        "/api/admin/offers/bulk-state",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ids: ["21"], state: "paused" }),
+        },
+        env,
+      );
+      expect(bulkRes.status).toBe(200);
+
+      const beforeSync = await DB.prepare(
+        "SELECT id, status, status_source FROM offers WHERE id IN (20, 21) ORDER BY id",
+      ).all();
+      expect(beforeSync.results).toEqual([
+        { id: 20, status: "paused", status_source: "manual" },
+        { id: 21, status: "paused", status_source: "manual" },
+      ]);
+
+      await writeConnectorConfig(kv as never, "1", {
+        kind: "generic_csv",
+        offersUrl: "https://net.example/offers.csv",
+      });
+      // Network reports both as active with identical url/payout/currency
+      const csv = [
+        "name,url,status,payout,currency",
+        "PutPaused,https://o20.example/,active,1.5,USD",
+        "BulkPaused,https://o21.example/,active,2.0,USD",
+      ].join("\n");
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(csv, { status: 200 })) as typeof fetch;
+      try {
+        // Paged sync (pageSize=1, cursor='0') must NOT count BulkPaused on page 2 as staleLocalOnly
+        // and must NOT execute a no-op DB update for PutPaused (updated=0, statusSkippedLocal=1)
+        const page1 = await runNetworkOfferSync(env, "1", { apply: true, cursor: "0", pageSize: 1 });
+        expect(page1.ok).toBe(true);
+        if (!page1.ok) return;
+        expect(page1.staleLocalOnly).toBe(0);
+        expect(page1.updated).toBe(0);
+        expect(page1.statusSkippedLocal).toBe(1);
+        expect(page1.nextCursor).toBe("1");
+
+        // Page 2 (cursor='1') also skips no-op DB write for BulkPaused and stays paused
+        const page2 = await runNetworkOfferSync(env, "1", { apply: true, cursor: page1.nextCursor, pageSize: 1 });
+        expect(page2.ok).toBe(true);
+        if (!page2.ok) return;
+        expect(page2.staleLocalOnly).toBe(0);
+        expect(page2.updated).toBe(0);
+        expect(page2.statusSkippedLocal).toBe(1);
+        expect(page2.nextCursor).toBeNull();
+
+        const afterSync = await DB.prepare(
+          "SELECT id, status, status_source FROM offers WHERE id IN (20, 21) ORDER BY id",
+        ).all();
+        expect(afterSync.results).toEqual([
+          { id: 20, status: "paused", status_source: "manual" },
+          { id: 21, status: "paused", status_source: "manual" },
+        ]);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      DB.close();
+    }
   });
 });
