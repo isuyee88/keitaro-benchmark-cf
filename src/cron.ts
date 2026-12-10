@@ -5,7 +5,12 @@ import type { Env } from "./types";
 import { queryOne } from "./infra/db";
 import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
 import { computeRollupFreshness } from "./routes/admin-rollup";
-import { rollupFreshnessSloHours, cronTaskTimeoutMs, rollupLookbackHours } from "./lib/env-tuning";
+import {
+  backfillConversionIntervalMinutes,
+  cronTaskTimeoutMs,
+  rollupFreshnessSloHours,
+  rollupLookbackHours,
+} from "./lib/env-tuning";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
@@ -17,6 +22,7 @@ import { drainConversionContexts } from "./lib/conversion-context";
 import { backfillConversionDimensions } from "./lib/conversion-dimensions-backfill";
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
+import { auditRetentionDryRun } from "./lib/retention";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { runDueConnectorSyncs } from "./lib/connector-scheduler";
 import { prewarmActiveCampaignConfigs } from "./lib/live-config-prewarm";
@@ -70,6 +76,8 @@ export async function queueHasLiveWork(
 
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
+  const utcMin = new Date(nowMs).getUTCMinutes();
+  const hasRealDb = Boolean(env.DB && typeof (env.DB as { prepare?: unknown }).prepare === "function");
   // #753-C3：队列类任务前置轻量索引探测——空队列直接跳过主查询（0 全表扫描），有活或探测失败才执行。
   if (await queueHasLiveWork(env.DB, "SELECT 1 FROM conversion_context_jobs WHERE state = 'pending' LIMIT 1")) {
     try {
@@ -79,8 +87,10 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       console.warn({ event: "conversion-context", error: "resolution-unavailable" });
     }
   }
-  // 转化维度 AE 兜底回填：周期性扫描最近缺维度的转化并从 Analytics Engine 补齐（与 DO 捕获解耦）。
-  if (env.DB && env.ANALYTICS_SQL) {
+  // 转化维度 AE 兜底回填：按 BACKFILL_CONVERSION_INTERVAL_MIN 门控（默认 5 分钟槽，0=关闭，1=每次执行）。
+  const backfillIntervalMin = backfillConversionIntervalMinutes(env);
+  const backfillDue = backfillIntervalMin > 0 && (!hasRealDb || utcMin % backfillIntervalMin === 0);
+  if (backfillDue && env.DB && env.ANALYTICS_SQL) {
     try {
       const backfill = await backfillConversionDimensions(env, { limit: 20 });
       if (backfill.attempted)
@@ -119,8 +129,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  const hasRealDb = Boolean(env.DB && typeof (env.DB as { prepare?: unknown }).prepare === "function");
-  const fiveMinuteSlot = !hasRealDb || new Date(nowMs).getUTCMinutes() % 5 === 0;
+  const fiveMinuteSlot = !hasRealDb || utcMin % 5 === 0;
 
   if (await queueHasLiveWork(env.DB, "SELECT 1 FROM monitoring_tasks WHERE state = 'active' LIMIT 1")) {
     try {
@@ -251,6 +260,39 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
         }),
       );
     }
+
+    // D11 保留期只读 dry-run 审计：每日同一 UTC 04:17 槽统计高增长表过期行数（绝不自动 DELETE）。
+    try {
+      const retention = await auditRetentionDryRun(env.DB, { nowMs });
+      const summary = {
+        checkedAt: retention.checkedAt,
+        totalExpired: retention.totalExpired,
+        tables: retention.tables.map((t) => ({
+          table: t.table,
+          retentionDays: t.retentionDays,
+          expiredCount: t.expiredCount,
+        })),
+      };
+      console.log(JSON.stringify({ event: "retention-dry-run", cron: controller.cron, ...summary }));
+      await batchInsertAdminLogs(env.DB, [
+        {
+          category: "cron",
+          entityType: "retention",
+          entityId: "daily",
+          action: "retention_dry_run",
+          metadata: JSON.stringify(summary),
+        },
+      ]);
+    } catch (e) {
+      console.log(
+        JSON.stringify({
+          event: "retention-dry-run",
+          cron: controller.cron,
+          at: new Date(nowMs).toISOString(),
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
   }
 
   // #682 E2：IP 库更新检查降频至每 5 分钟（源更新频率为天/周级，无需每分钟轮询 D1）。
@@ -312,7 +354,6 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
 
   // #1196 P1-y：每 5 分钟（utcMin % 5 === 0）评估指标告警，依赖 cooldown KV 防重复通知。
-  const utcMin = new Date(nowMs).getUTCMinutes();
   // #953/#954 指标告警：读启用规则 + 指标 → 评估（含冷却）。有启用规则即评估并落 admin_logs（#929 scope-2，
   // 通知中心可读）；FEISHU_WEBHOOK_URL 配置后才外发飞书卡片；未配置或无启用规则不做事。
   if (utcMin % 5 === 0) {

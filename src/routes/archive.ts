@@ -26,6 +26,7 @@ import { syncCampaignFlows, removeCampaignFlows, syncLandingFlowVersions } from 
 import { syncLandingConfig, removeLandingConfig } from "../lib/landing-config";
 import { syncSourceConfig } from "../lib/source-config";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
+import { auditRetentionDryRun } from "../lib/retention";
 
 /** 影响路由配置的归档实体：归档/恢复/删除后 bump 全局配置版本（其余靠 TTL 兜底）。 */
 const ROUTING_ENTITIES = ["campaigns", "flows", "offers", "landings", "networks"];
@@ -126,6 +127,12 @@ function parseEntity(raw: string | undefined): EntityName | null {
   if (!raw) return null;
   return (ENTITY_NAMES as string[]).includes(raw) ? (raw as EntityName) : null;
 }
+
+archive.get("/retention-preview", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const report = await auditRetentionDryRun(c.env.DB);
+  return c.json({ ok: true, dryRun: true, ...report });
+});
 
 archive.get("/", async (c) => {
   c.header("Cache-Control", "no-store");

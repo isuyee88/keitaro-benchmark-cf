@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  backfillConversionIntervalMinutes,
   capacityHighWatermarkTtlMs,
   clickRawContextMode,
   closedClicksCacheTtlSeconds,
+  configPrewarmActiveWindowHours,
   configSelectorMemoMs,
   configSelectorSwrSeconds,
   contentKvCacheTtlSeconds,
@@ -152,5 +154,25 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "sync" })).toBe("sync");
     expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: " SYNC " })).toBe("sync");
     expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "unknown" })).toBe("defer");
+  });
+  it("backfillConversionIntervalMinutes defaults 5 and clamps 0..60 (0 disables)", () => {
+    expect(backfillConversionIntervalMinutes()).toBe(5);
+    expect(backfillConversionIntervalMinutes({})).toBe(5);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "0" })).toBe(0);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "1" })).toBe(1);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "60" })).toBe(60);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "-1" })).toBe(5);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "61" })).toBe(5);
+    expect(backfillConversionIntervalMinutes({ BACKFILL_CONVERSION_INTERVAL_MIN: "bad" })).toBe(5);
+  });
+  it("configPrewarmActiveWindowHours defaults 24 and clamps 0..720 (0 = all active)", () => {
+    expect(configPrewarmActiveWindowHours()).toBe(24);
+    expect(configPrewarmActiveWindowHours({})).toBe(24);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "0" })).toBe(0);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "48" })).toBe(48);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "720" })).toBe(720);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "-1" })).toBe(24);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "721" })).toBe(24);
+    expect(configPrewarmActiveWindowHours({ CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "bad" })).toBe(24);
   });
 });
