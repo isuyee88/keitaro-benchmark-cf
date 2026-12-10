@@ -61,6 +61,8 @@ export const capiPlatformSchema = z.object({
   testEventCode: testEventCodeSchema.default(""),
   /** 已成功投递的最大 created_at（ISO8601）；空=首次从窗口起点开始。 */
   cursor: z.string().max(40).optional(),
+  /** 复合游标 tiebreak：与 cursor 同时间戳的最后已投递 conversion_id。 */
+  cursorId: z.string().max(256).optional(),
 });
 
 export const capiConfigSchema = z
@@ -141,8 +143,14 @@ export function capiSecretEnv(env: Env | CapiSecretEnv): CapiSecretEnv {
   return env as CapiSecretEnv;
 }
 
-export function platformCursor(config: CapiConfig, platform: CapiPlatform): string | null {
-  return config[platform].cursor && config[platform].cursor.length > 0 ? (config[platform].cursor as string) : null;
+export function platformCursor(
+  config: CapiConfig,
+  platform: CapiPlatform,
+): { createdAt: string; conversionId: string | null } | null {
+  const c = config[platform].cursor;
+  if (!c || c.length === 0) return null;
+  const id = config[platform].cursorId;
+  return { createdAt: c, conversionId: id && id.length > 0 ? id : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -160,6 +168,28 @@ export interface CapiConversionEventInput {
   createdAt: string;
   /** sub_ids_json 解析出的别名映射（键受控）。 */
   subIds?: Record<string, string | number>;
+  /** 点击上下文身份字段（#1188 P1-k）：来自 conversion_click_context。 */
+  clientIp?: string | null;
+  clientUserAgent?: string | null;
+  eventSourceUrl?: string | null;
+  fbclid?: string | null;
+  fbc?: string | null;
+  fbp?: string | null;
+  ttclid?: string | null;
+  externalId?: string | null;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function formatFbc(fbclid: string, capturedAtIso?: string): string {
+  if (fbclid.startsWith("fb.")) return fbclid;
+  const ms = capturedAtIso ? Date.parse(capturedAtIso) : Date.now();
+  const ts = Number.isFinite(ms) ? ms : Date.now();
+  return `fb.1.${ts}.${fbclid}`;
 }
 
 /** 点击参数（sub ids 别名）并入事件体前做键/值清洗。 */
@@ -201,31 +231,43 @@ function baseEvent(event: CapiConversionEventInput, eventName: string) {
 }
 
 /** Meta CAPI payload（graph.facebook.com/<version>/<pixel>/events）。 */
-export function facebookEventPayload(
+export async function facebookEventPayload(
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
   testEventCode?: string,
-): CapiEventPayload {
-  const data = events.map((event) => {
-    const base = baseEvent(event, eventName);
-    const customData: Record<string, unknown> = {
-      value: base.value,
-      currency,
-      content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
-      click_id: event.clickId,
-    };
-    const cleaned = sanitizeSubIds(event.subIds);
-    if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
-    return {
-      event_name: base.event,
-      event_time: base.event_time,
-      event_id: base.event_id,
-      action_source: "website",
-      user_data: {},
-      custom_data: customData,
-    };
-  });
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const customData: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
+
+      const userData: Record<string, unknown> = {};
+      if (event.clientIp) userData.client_ip_address = event.clientIp;
+      if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
+      const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
+      if (fbc) userData.fbc = fbc;
+      if (event.fbp) userData.fbp = event.fbp;
+      if (event.externalId) userData.external_id = await sha256Hex(event.externalId);
+
+      return {
+        event_name: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        action_source: "website",
+        ...(event.eventSourceUrl ? { event_source_url: event.eventSourceUrl } : {}),
+        ...(Object.keys(userData).length > 0 ? { user_data: userData } : {}),
+        custom_data: customData,
+      };
+    }),
+  );
   return {
     raw: { data, ...(testEventCode && testEventCode.length > 0 ? { test_event_code: testEventCode } : {}) },
     eventIds: events.map((e) => e.conversionId),
@@ -233,31 +275,41 @@ export function facebookEventPayload(
 }
 
 /** TikTok Events API payload（business-api.tiktok.com/open_api/v1.3/event/track/）。 */
-export function tiktokEventPayload(
+export async function tiktokEventPayload(
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
-): CapiEventPayload {
-  const data = events.map((event) => {
-    const base = baseEvent(event, eventName);
-    const properties: Record<string, unknown> = {
-      value: base.value,
-      currency,
-      content_id: event.offerId ?? undefined,
-      content_type: "product",
-      order_id: event.conversionId,
-      click_id: event.clickId,
-    };
-    const cleaned = sanitizeSubIds(event.subIds);
-    if (Object.keys(cleaned).length > 0) properties.sub_ids = cleaned;
-    return {
-      event: base.event,
-      event_time: base.event_time,
-      event_id: base.event_id,
-      user: {}, // 不收集 PII；事件级报告依赖 event_id/click_id 关联
-      properties,
-    };
-  });
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const properties: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_id: event.offerId ?? undefined,
+        content_type: "product",
+        order_id: event.conversionId,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) properties.sub_ids = cleaned;
+
+      const user: Record<string, unknown> = {};
+      if (event.clientIp) user.ip = event.clientIp;
+      if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
+      if (event.ttclid) user.ttclid = event.ttclid;
+      if (event.externalId) user.external_id = await sha256Hex(event.externalId);
+
+      return {
+        event: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        ...(Object.keys(user).length > 0 ? { user } : {}),
+        ...(event.eventSourceUrl ? { page: { url: event.eventSourceUrl } } : {}),
+        properties,
+      };
+    }),
+  );
   return { raw: { event_source: "web", data }, eventIds: events.map((e) => e.conversionId) };
 }
 
@@ -295,13 +347,13 @@ export function googleEventPayload(
   };
 }
 
-export function buildPlatformPayload(
+export async function buildPlatformPayload(
   platform: CapiPlatform,
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
   testEventCode?: string,
-): CapiEventPayload {
+): Promise<CapiEventPayload> {
   if (platform === "facebook") return facebookEventPayload(events, eventName, currency, testEventCode);
   if (platform === "google") return googleEventPayload(events, eventName, currency);
   return tiktokEventPayload(events, eventName, currency);
@@ -354,7 +406,11 @@ export interface DispatchSummary {
 }
 
 export interface CapiStore {
-  loadConversions(sinceIso: string, limit: number): Promise<CapiConversionEventInput[]>;
+  loadConversions(
+    sinceIso: string,
+    limit: number,
+    sinceConversionId?: string | null,
+  ): Promise<CapiConversionEventInput[]>;
   log(entry: {
     status: number | null;
     error?: string;
@@ -362,13 +418,14 @@ export interface CapiStore {
     attempts: number;
     eventIds: string[];
   }): Promise<void>;
-  advanceCursor(platform: CapiPlatform, createdAt: string): Promise<void>;
+  advanceCursor(platform: CapiPlatform, createdAt: string, conversionId?: string): Promise<void>;
 }
 
 /** 生产 store：D1 读 conversions + admin_logs 落痕 + app_settings 游标推进（按平台）。 */
 export function createD1CapiStore(db: D1Database, conversionIds?: string[]): CapiStore {
   return {
-    loadConversions: (sinceIso, limit) => loadConversionsForDispatch(db, sinceIso, limit, conversionIds),
+    loadConversions: (sinceIso, limit, sinceConversionId) =>
+      loadConversionsForDispatch(db, sinceIso, limit, conversionIds, sinceConversionId),
     log: async (entry) => {
       await batchInsertAdminLogs(db, [
         {
@@ -386,10 +443,14 @@ export function createD1CapiStore(db: D1Database, conversionIds?: string[]): Cap
         },
       ]);
     },
-    advanceCursor: async (platform, createdAt) => {
+    advanceCursor: async (platform, createdAt, conversionId) => {
       const config = await readCapiConfig(db);
-      if (config[platform].cursor && config[platform].cursor! >= createdAt) return;
+      const curAt = config[platform].cursor;
+      const curId = config[platform].cursorId ?? "";
+      const nextId = conversionId ?? "";
+      if (curAt && (curAt > createdAt || (curAt === createdAt && curId >= nextId))) return;
       config[platform].cursor = createdAt;
+      if (conversionId !== undefined) config[platform].cursorId = conversionId;
       await saveCapiConfig(db, config);
     },
   };
@@ -403,28 +464,47 @@ export function createD1CapiStore(db: D1Database, conversionIds?: string[]): Cap
 const CONVERTED_STATUSES = ["approved", "sale", "lead", "registration", "deposit"] as const;
 const CONVERTED_STATUS_IN = `IN (${CONVERTED_STATUSES.map(() => "?").join(",")})`;
 
-/** 读取「光标之后待投递的已转化（approved/sale/...）」；测试可注入 store。 */
+function safeJsonObject(value: string | null | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function strOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** 读取「光标之后待投递的已转化（approved/sale/...）」；支持复合游标 `(created_at, conversion_id)`。 */
 export async function loadConversionsForDispatch(
   db: D1Database,
   sinceIso: string,
   limit: number,
   conversionIds?: string[],
+  sinceConversionId?: string | null,
 ): Promise<CapiConversionEventInput[]> {
   const scope = conversionIds !== undefined && conversionIds.length > 0 ? conversionIds.slice(0, 200) : null;
+  const cursorClause = sinceConversionId
+    ? "(c.created_at > ? OR (c.created_at = ? AND c.conversion_id > ?))"
+    : "c.created_at > ?";
+  const cursorParams = sinceConversionId ? [sinceIso, sinceIso, sinceConversionId] : [sinceIso];
   const sql = `
     SELECT c.conversion_id, c.click_id, c.campaign_id, c.offer_id, c.source_id, c.status,
-           c.revenue, c.created_at, ctx.sub_ids_json
+           c.revenue, c.created_at, ctx.captured_at, ctx.network_json, ctx.client_json, ctx.dimensions_json, ctx.sub_ids_json
       FROM conversions c
       LEFT JOIN conversion_click_context ctx
              ON ctx.campaign_id = c.campaign_id AND ctx.click_id = c.click_id
      WHERE (c.status ${CONVERTED_STATUS_IN} OR c.conversion_type ${CONVERTED_STATUS_IN})
-       AND c.created_at > ?
+       AND ${cursorClause}
        ${scope ? "AND c.conversion_id IN (SELECT value FROM json_each(?))" : ""}
-     ORDER BY c.created_at ASC
+     ORDER BY c.created_at ASC, c.conversion_id ASC
      LIMIT ?`;
   const params: unknown[] = scope
-    ? [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, JSON.stringify(scope), limit]
-    : [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, sinceIso, limit];
+    ? [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, ...cursorParams, JSON.stringify(scope), limit]
+    : [...CONVERTED_STATUSES, ...CONVERTED_STATUSES, ...cursorParams, limit];
   const rows = await queryAll<{
     conversion_id: string;
     click_id: string;
@@ -434,19 +514,48 @@ export async function loadConversionsForDispatch(
     status: string | null;
     revenue: number | null;
     created_at: string;
+    captured_at: string | null;
+    network_json: string | null;
+    client_json: string | null;
+    dimensions_json: string | null;
     sub_ids_json: string | null;
   }>(db, sql, params);
-  return rows.map((row) => ({
-    conversionId: row.conversion_id,
-    clickId: row.click_id,
-    campaignId: row.campaign_id,
-    offerId: row.offer_id,
-    sourceId: row.source_id,
-    status: row.status,
-    revenue: row.revenue ?? 0,
-    createdAt: row.created_at,
-    subIds: row.sub_ids_json ? sanitizeSubIds(JSON.parse(row.sub_ids_json)) : {},
-  }));
+  return rows.map((row) => {
+    const net = safeJsonObject(row.network_json);
+    const client = safeJsonObject(row.client_json);
+    const dims = safeJsonObject(row.dimensions_json);
+    const fbclid = strOrNull(client.fbclid);
+    const fbc = strOrNull(client.fbc) ?? (fbclid ? formatFbc(fbclid, row.captured_at ?? row.created_at) : null);
+    const eventSourceUrl =
+      strOrNull(client.eventSourceUrl) ?? strOrNull(client.event_source_url) ?? strOrNull(dims.referrer);
+    let parsedSubIds: Record<string, string | number> = {};
+    if (row.sub_ids_json) {
+      try {
+        parsedSubIds = sanitizeSubIds(JSON.parse(row.sub_ids_json));
+      } catch {
+        parsedSubIds = {};
+      }
+    }
+    return {
+      conversionId: row.conversion_id,
+      clickId: row.click_id,
+      campaignId: row.campaign_id,
+      offerId: row.offer_id,
+      sourceId: row.source_id,
+      status: row.status,
+      revenue: row.revenue ?? 0,
+      createdAt: row.created_at,
+      subIds: parsedSubIds,
+      clientIp: strOrNull(net.ip),
+      clientUserAgent: strOrNull(client.userAgent) ?? strOrNull(client.user_agent),
+      eventSourceUrl,
+      fbclid,
+      fbc,
+      fbp: strOrNull(client.fbp),
+      ttclid: strOrNull(client.ttclid),
+      externalId: strOrNull(client.externalId) ?? strOrNull(client.external_id),
+    };
+  });
 }
 
 function capiTokenOf(env: CapiSecretEnv, platform: CapiPlatform): string {
@@ -552,16 +661,16 @@ export async function runCapiDispatch(
     };
   }
   const now = options.now?.() ?? Date.now();
+  const savedCursor = options.since === undefined ? platformCursor(config, platform) : null;
   const since =
-    options.since ??
-    platformCursor(config, platform) ??
-    new Date(now - CAPI_DEFAULT_WINDOW_HOURS * 3_600_000).toISOString();
+    options.since ?? savedCursor?.createdAt ?? new Date(now - CAPI_DEFAULT_WINDOW_HOURS * 3_600_000).toISOString();
+  const sinceConversionId = options.since === undefined ? (savedCursor?.conversionId ?? null) : null;
   const limit = Math.min(Math.max(Math.floor(options.limit ?? CAPI_DEFAULT_DISPATCH_LIMIT), 1), 50);
-  const events = await store.loadConversions(since, limit);
+  const events = await store.loadConversions(since, limit, sinceConversionId);
   if (events.length === 0) {
     return { platform, since, conversions: 0, attempted: false, sent: 0, delivered: false, status: null, latencyMs: 0 };
   }
-  const payload = buildPlatformPayload(
+  const payload = await buildPlatformPayload(
     platform,
     events,
     platformConfig.eventName,
@@ -579,8 +688,12 @@ export async function runCapiDispatch(
     eventIds: attempt.eventIds,
   });
   if (attempt.ok && events.length > 0) {
-    const newest = events.reduce((acc, event) => (event.createdAt > acc ? event.createdAt : acc), events[0].createdAt);
-    await store.advanceCursor(platform, newest);
+    const newest = events.reduce((acc, event) => {
+      if (event.createdAt > acc.createdAt) return event;
+      if (event.createdAt === acc.createdAt && event.conversionId > acc.conversionId) return event;
+      return acc;
+    }, events[0]);
+    await store.advanceCursor(platform, newest.createdAt, newest.conversionId);
   }
   return {
     platform,
@@ -620,7 +733,7 @@ export async function sendTestEvent(
       status: "approved",
     },
   ];
-  const payload = buildPlatformPayload(platform, events, platformConfig.eventName, currency);
+  const payload = await buildPlatformPayload(platform, events, platformConfig.eventName, currency);
   const token = capiTokenOf(capiSecretEnv(env), platform);
   const url = providerEndpoint(platform, config, capiSecretEnv(env));
   return sendCapiBatch(platform, url, token, payload.raw, payload.eventIds, fetchImpl);
