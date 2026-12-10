@@ -23,6 +23,10 @@ export interface ConversionRecord {
   payout?: number;
   cost?: number; // 投流成本（F5；来源见 issue #8）
   currency?: string; // ISO-4217 三字母；undefined → 'USD'
+  accountCurrency?: string; // 账户结算币种（#1188 F3）
+  revenueAccount?: number | null; // 按账户币种换算后的 revenue（缺失汇率则为 null）
+  payoutAccount?: number | null; // 按账户币种换算后的 payout（缺失汇率则为 null）
+  networkScope?: string; // tid 所属作用域（#1188 F2，如 network:<id> 或 global）
   isUnique?: boolean; // 转化唯一标记（F5；由回传显式声明，默认 false）
   status?: string; // 原始 status，入库前归一
   statusRaw?: string; // Unmodified partner status for audit/display.
@@ -58,19 +62,33 @@ function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (s
     populated.map(([, column]) => `(${column} IS NOT NULL AND ${column} != '' AND ${column} != ?)`).join(" OR ") ||
     "0 = 1";
   const values = populated.map(([field]) => rec[field as keyof typeof ATTRIBUTION_FIELDS] ?? null);
+  const scope = rec.networkScope ?? null;
+  // #1188 F2：若传入 networkScope，仅当同作用域内 conversion_id 绑定到不同 click_id 时才冲突；
+  // 不同 Network 即使使用相同 tid 也不会跨作用域触发 409 冲突。
+  const cidCheck = scope
+    ? "(conversion_id = ? AND (network_scope = ? OR network_scope IS NULL) AND click_id != ?)"
+    : "(conversion_id = ? AND click_id != ?)";
+  const cidBindings = scope ? [rec.conversionId, scope, rec.clickId] : [rec.conversionId, rec.clickId];
   return {
-    sql: `EXISTS (SELECT 1 FROM conversions WHERE (conversion_id = ? AND click_id != ?) OR ((conversion_id = ? OR click_id = ?) AND (${mismatch}))) OR EXISTS (SELECT 1 FROM conversion_attribution WHERE click_id = ? AND (${mismatch}))`,
-    bindings: [rec.conversionId, rec.clickId, rec.conversionId, rec.clickId, ...values, rec.clickId, ...values],
+    sql: `EXISTS (SELECT 1 FROM conversions WHERE ${cidCheck} OR ((conversion_id = ? OR click_id = ?) AND (${mismatch}))) OR EXISTS (SELECT 1 FROM conversion_attribution WHERE click_id = ? AND (${mismatch}))`,
+    bindings: [...cidBindings, rec.conversionId, rec.clickId, ...values, rec.clickId, ...values],
   };
 }
 function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const conflict = attributionConflict(rec);
+  const scope = rec.networkScope ?? null;
+  // #1188 F2：若传入 networkScope，仅当同作用域存在同 conversion_id 且同 click_id 时视为命中既有一行；
+  // 跨作用域同 conversion_id 在写入阶段已通过 scope 隔离，不共享 outbound_version。
+  const rowWhere = scope
+    ? "WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)"
+    : "WHERE conversion_id = ?";
+  const rowBindings = scope ? [rec.conversionId, scope] : [rec.conversionId];
   return prepareStmt(
     db,
-    `SELECT (SELECT outbound_version FROM conversions WHERE conversion_id = ?) AS outbound_version,
-    (SELECT conversion_type FROM conversions WHERE conversion_id = ?) AS conversion_type,
+    `SELECT (SELECT outbound_version FROM conversions ${rowWhere} LIMIT 1) AS outbound_version,
+    (SELECT conversion_type FROM conversions ${rowWhere} LIMIT 1) AS conversion_type,
     (${conflict.sql}) AS attribution_conflict`,
-    [rec.conversionId, rec.conversionId, ...conflict.bindings],
+    [...rowBindings, ...rowBindings, ...conflict.bindings],
   );
 }
 /** conversions 幂等插入语句（供 insertConversion / 后续 Queues consumer 复用）。 */
@@ -95,8 +113,9 @@ export function conversionInsertStatement(
     db,
     `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, audit_write_token)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'import', ?
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, audit_write_token,
+         account_currency, revenue_account, payout_account, network_scope)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'import', ?, ?, ?, ?, ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO NOTHING`,
     [
@@ -120,6 +139,10 @@ export function conversionInsertStatement(
         ? 1
         : 0,
       crypto.randomUUID(),
+      rec.accountCurrency ?? null,
+      rec.revenueAccount ?? null,
+      rec.payoutAccount ?? null,
+      rec.networkScope ?? null,
       ...conflict.bindings,
     ],
   );
@@ -358,8 +381,9 @@ function postbackConversionUpsertStatement(
     db,
     `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
-         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?
+         status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token,
+         account_currency, revenue_account, payout_account, network_scope)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?, ?, ?, ?, ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = conversions.click_id,
@@ -377,6 +401,10 @@ function postbackConversionUpsertStatement(
          payout = excluded.payout,
          cost = excluded.cost,
          currency = excluded.currency,
+         account_currency = excluded.account_currency,
+         revenue_account = excluded.revenue_account,
+         payout_account = excluded.payout_account,
+         network_scope = COALESCE(conversions.network_scope, excluded.network_scope),
          is_unique = excluded.is_unique,
          capacity_counted = CASE
            WHEN conversions.conversion_type IS excluded.conversion_type OR ? = 'ignore'
@@ -396,6 +424,9 @@ function postbackConversionUpsertStatement(
           OR conversions.payout IS NOT excluded.payout
           OR conversions.cost IS NOT excluded.cost
           OR conversions.currency IS NOT excluded.currency
+          OR conversions.account_currency IS NOT excluded.account_currency
+          OR conversions.revenue_account IS NOT excluded.revenue_account
+          OR conversions.payout_account IS NOT excluded.payout_account
           OR conversions.is_unique IS NOT excluded.is_unique
           OR conversions.conversion_type IS NOT excluded.conversion_type
           OR (? IS NOT NULL AND conversions.created_at IS NOT excluded.created_at))
@@ -420,6 +451,10 @@ function postbackConversionUpsertStatement(
       capacityEffect === "increase" ? 1 : 0,
       rec.clickDatetime ?? null,
       crypto.randomUUID(),
+      rec.accountCurrency ?? null,
+      rec.revenueAccount ?? null,
+      rec.payoutAccount ?? null,
+      rec.networkScope ?? null,
       ...conflict.bindings,
       capacityEffect,
       createdAt,

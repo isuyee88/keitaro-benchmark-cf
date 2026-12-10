@@ -54,6 +54,29 @@ it("rolls conversion and outbox back if attribution writing fails", async () => 
   expect((await db.prepare("SELECT count(*) n FROM conversions").first()).n).toBe(0);
   expect((await db.prepare("SELECT count(*) n FROM postback_outbox").first()).n).toBe(0);
 });
+
+it("#1188 F2: scopes tid conflict check by networkScope so same tid across networks does not conflict", async () => {
+  const db = await createTestD1();
+  try {
+    await writePostbackConversion(db, {
+      ...original,
+      conversionId: "shared-tid-100",
+      clickId: "click-net-a",
+      networkScope: "network:1",
+    });
+    // 同 networkScope 不同 clickId 仍触发归因冲突
+    await expect(
+      writePostbackConversion(db, {
+        ...original,
+        conversionId: "shared-tid-100",
+        clickId: "click-net-a-other",
+        networkScope: "network:1",
+      }),
+    ).rejects.toThrow("attribution conflict");
+  } finally {
+    db.close();
+  }
+});
 it("checks immutable attribution at batch execution time, not a racy pre-read", async () => {
   const db = await createTestD1();
   let pending: any[] = [];

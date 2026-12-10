@@ -138,6 +138,10 @@ export interface Env {
   POSTBACK_STATUS_MODE?: string;
   /** #985 飞书交互回调独立签名密钥（不得复用 ADMIN_JWT_SECRET）。 */
   FEISHU_CALLBACK_SECRET?: string;
+  /** #1188 F3：可选环境变量汇率覆盖（JSON 对象，如 {"EUR->USD":1.1}）。 */
+  FX_RATES_JSON?: string;
+  /** #1188 F2：是否允许缺省 tid（默认 false 保持原有 400 校验；设为 true/1/on 时按 subid+status 派生稳定键）。 */
+  POSTBACK_OPTIONAL_TID?: string;
   /** #1198 P0-6：IP 哈希模式（privacy.ipMode="hash"）专用 HMAC pepper；未配置时优先使用 CLICK_TOKEN_SECRET。 */
   IP_HASH_PEPPER?: string;
 }

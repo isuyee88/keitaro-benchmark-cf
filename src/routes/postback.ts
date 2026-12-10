@@ -18,6 +18,7 @@ import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacit
 import { readClickAttributionFallback } from "../lib/attribution";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { normalizePostbackStatus, postbackStatusMode } from "../lib/postback-status";
+import { convertAmount, loadFxRates } from "../lib/fx-rates";
 import {
   buildPostbackRequests,
   loadSourcePostback,
@@ -91,15 +92,27 @@ function firstAliasValue(params: URLSearchParams, aliases: string[]): string | u
   return undefined;
 }
 
-function normalizedBody(raw: unknown, params: URLSearchParams, aliases: Record<string, string[]>): PostbackBody {
+function normalizedBody(
+  raw: unknown,
+  params: URLSearchParams,
+  aliases: Record<string, string[]>,
+): PostbackBody & { hasExplicitEmptyTid?: boolean } {
   const input = asRecord(raw);
   const field = (name: string, queryNames: string[] = []): unknown => {
     if (input[name] !== undefined && input[name] !== null && input[name] !== "") return input[name];
     return firstAliasValue(params, [name, ...queryNames]);
   };
+  const rawTidKeys = ["conversionId", "conversion_id", ...(aliases.tid ?? [])];
+  const hasExplicitEmptyTid =
+    (typeof input.conversionId === "string" && input.conversionId.trim() === "") ||
+    rawTidKeys.some((k) => {
+      const v = params.get(k);
+      return v !== null && v.trim() === "";
+    });
   return {
     clickId: field("clickId", ["click_id", ...(aliases.subid ?? [])]) as string | undefined,
     conversionId: field("conversionId", ["conversion_id", ...(aliases.tid ?? [])]) as string | undefined,
+    hasExplicitEmptyTid,
     status: field("status", aliases.status ?? []) as string | undefined,
     revenue: field("revenue") as string | number | undefined,
     payout: field("payout", aliases.payout ?? []) as string | number | undefined,
@@ -236,17 +249,20 @@ postback.on(["GET", "POST"], "/", async (c) => {
   if (!normalizedStatus.ok) {
     return c.json({ ok: false, status: 400, error: normalizedStatus.error }, 400);
   }
-  if (
-    typeof body.clickId !== "string" ||
-    body.clickId.length === 0 ||
-    body.clickId.length > 2048 ||
-    typeof body.conversionId !== "string" ||
-    body.conversionId.trim().length === 0 ||
-    body.conversionId.length > 128
-  ) {
+  const optionalTidEnabled = /^(true|1|on)$/i.test((env.POSTBACK_OPTIONAL_TID ?? "").trim());
+  const allowMissingTid = optionalTidEnabled || body.hasExplicitEmptyTid === true;
+  if (typeof body.clickId !== "string" || body.clickId.length === 0 || body.clickId.length > 2048) {
     return c.json({ ok: false, status: 400 }, 400);
   }
-  body.conversionId = body.conversionId.trim();
+  if (typeof body.conversionId === "string" && body.conversionId.trim().length > 0) {
+    if (body.conversionId.length > 128) return c.json({ ok: false, status: 400 }, 400);
+    body.conversionId = body.conversionId.trim();
+  } else if (allowMissingTid && body.conversionId === undefined) {
+    // 缺省 tid 或显式 tid= 时暂占位，待 clickId/status 解析完成后按 subid+status 派生稳定键。
+    body.conversionId = "";
+  } else {
+    return c.json({ ok: false, status: 400 }, 400);
+  }
   const createdAt = normalizeConversionDate(body.createdAt);
   if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601 or YYYYMMDD" }, 400);
   // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
@@ -413,10 +429,21 @@ postback.on(["GET", "POST"], "/", async (c) => {
     return c.json({ ok: true, status: 202, ignored: reason }, 202);
   }
 
+  // #1188 F2：当允许缺省 tid 时，按 clickId + 规范 status 派生稳定键（Keitaro 同 subid 覆写语义）。
+  if (!body.conversionId) {
+    const statusKey = (normalizedStatus.status ?? "unknown").trim().toLowerCase() || "unknown";
+    const derived = `auto:${clickPayload.clickId}:${statusKey}`;
+    body.conversionId =
+      derived.length <= 128
+        ? derived
+        : `auto:${(await sha256Hex(`${clickPayload.clickId}:${statusKey}`)).slice(0, 40)}`;
+  }
+
   // 4) 以 tid 幂等写入：相同 payload 不变更；新 payload 更新原转化。
   //    + conversion_attribution upsert（click_id 主键，派生读模型）。
   //    冗余快照优先用 postback body 显式字段，缺失回落 ct3 token 的引用位（无需回查 AE）。
   //    状态按 Settings → Conversion types 归一（如 approved → sale）；未命中保留原值。
+  const networkScope = authNetworkId ? `network:${authNetworkId}` : "global";
   const rec: ConversionRecord = {
     conversionId: body.conversionId,
     clickId: clickPayload.clickId,
@@ -429,6 +456,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
     payout,
     cost,
     currency,
+    networkScope,
     isUnique: body.isUnique === true,
     status: normalizedStatus.status,
     statusRaw: normalizedStatus.statusRaw,
@@ -479,6 +507,22 @@ postback.on(["GET", "POST"], "/", async (c) => {
   const settled = resolveConversionPayout(offerPolicy, { payout, currency });
   rec.payout = settled.payout;
   rec.currency = settled.currency ?? currency;
+
+  // #1188 F3：双写原币与账户币种换算值（当汇率存在时写入 revenue_account / payout_account；
+  // 缺失汇率保持 null，不静默混算，保持负值扣回兼容）。
+  const accountCurrency = (runtime.main.currency || "USD").toUpperCase();
+  rec.accountCurrency = accountCurrency;
+  const sourceCurrency = (rec.currency || "USD").toUpperCase();
+  if (sourceCurrency === accountCurrency) {
+    rec.revenueAccount = rec.revenue ?? 0;
+    rec.payoutAccount = rec.payout ?? 0;
+  } else {
+    const { rates } = await loadFxRates(env);
+    const revConv = convertAmount(rec.revenue ?? 0, sourceCurrency, accountCurrency, rates);
+    const payConv = convertAmount(rec.payout ?? 0, sourceCurrency, accountCurrency, rates);
+    rec.revenueAccount = revConv.ok ? revConv.amount : null;
+    rec.payoutAccount = payConv.ok ? payConv.amount : null;
+  }
   const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
 
   try {

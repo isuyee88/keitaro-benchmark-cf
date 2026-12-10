@@ -1455,3 +1455,127 @@ describe("#UnifiedClickId resolution ladder", () => {
     expect(await res.json()).toMatchObject({ error: "invalid_click_token_or_outside_attribution_window" });
   });
 });
+
+describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
+  it("POSTBACK_OPTIONAL_TID=true 或 tid= 空值时派生稳定 auto:<clickId>:<status> 键", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const payload = makePayload();
+      const clickToken = await ct3.sign(payload, SECRET);
+      const env = envOver({ DB: db, POSTBACK_OPTIONAL_TID: "true" });
+
+      const first = await app.request(
+        "/api/postback",
+        {
+          method: "POST",
+          headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+          body: JSON.stringify({ clickId: clickToken, status: "sale", revenue: 12 }),
+        },
+        env,
+      );
+      expect(first.status).toBe(200);
+      const firstBody = (await first.json()) as { meta: { conversionId: string; inserted: boolean } };
+      expect(firstBody.meta.conversionId).toBe(`auto:${payload.clickId}:sale`);
+      expect(firstBody.meta.inserted).toBe(true);
+
+      // 显式传 ?tid= 且未开 POSTBACK_OPTIONAL_TID 也可按 subid+status 覆写
+      const envDefault = envOver({ DB: db });
+      const second = await app.request(
+        `/api/postback?tid=&clickId=${encodeURIComponent(clickToken)}&status=sale&revenue=18`,
+        {
+          method: "POST",
+          headers: { "x-postback-key": POSTBACK_KEY, "content-type": "application/json" },
+          body: JSON.stringify({ clickId: clickToken, status: "sale", revenue: 18 }),
+        },
+        envDefault,
+      );
+      expect(second.status).toBe(200);
+      const secondBody = (await second.json()) as {
+        meta: { conversionId: string; inserted: boolean; changes: number };
+      };
+      expect(secondBody.meta.conversionId).toBe(`auto:${payload.clickId}:sale`);
+      expect(secondBody.meta.inserted).toBe(false);
+      expect(secondBody.meta.changes).toBe(1);
+
+      const row = db.raw
+        .prepare("SELECT conversion_id, revenue, network_scope FROM conversions WHERE conversion_id = ?")
+        .get(`auto:${payload.clickId}:sale`) as { conversion_id: string; revenue: number; network_scope: string };
+      expect(row).toEqual({
+        conversion_id: `auto:${payload.clickId}:sale`,
+        revenue: 18,
+        network_scope: "global",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("postback 双写原币与账户币种换算值（支持负值扣回；缺失汇率时 account 列写 null 不静默混算）", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      db.raw
+        .prepare(
+          "INSERT INTO fx_rates (base_currency, quote_currency, rate, source) VALUES ('EUR', 'USD', 1.2, 'manual')",
+        )
+        .run();
+      const payloadEur = makePayload();
+      const tokenEur = await ct3.sign(payloadEur, SECRET);
+      const resEur = await postBody(
+        {
+          clickId: tokenEur,
+          conversionId: "fx-eur-neg",
+          status: "rejected",
+          revenue: -10,
+          payout: -5,
+          currency: "EUR",
+        },
+        envOver({ DB: db }),
+      );
+      expect(resEur.status).toBe(200);
+      const eurRow = db.raw
+        .prepare(
+          "SELECT currency, revenue, payout, account_currency, revenue_account, payout_account FROM conversions WHERE conversion_id = ?",
+        )
+        .get("fx-eur-neg") as Record<string, unknown>;
+      expect(eurRow).toEqual({
+        currency: "EUR",
+        revenue: -10,
+        payout: -5,
+        account_currency: "USD",
+        revenue_account: -12,
+        payout_account: -6,
+      });
+
+      const payloadJpy = makePayload();
+      const tokenJpy = await ct3.sign(payloadJpy, SECRET);
+      const resJpy = await postBody(
+        {
+          clickId: tokenJpy,
+          conversionId: "fx-jpy-missing",
+          status: "sale",
+          revenue: 1000,
+          payout: 500,
+          currency: "JPY",
+        },
+        envOver({ DB: db }),
+      );
+      expect(resJpy.status).toBe(200);
+      const jpyRow = db.raw
+        .prepare(
+          "SELECT currency, revenue, account_currency, revenue_account, payout_account FROM conversions WHERE conversion_id = ?",
+        )
+        .get("fx-jpy-missing") as Record<string, unknown>;
+      expect(jpyRow).toEqual({
+        currency: "JPY",
+        revenue: 1000,
+        account_currency: "USD",
+        revenue_account: null,
+        payout_account: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
