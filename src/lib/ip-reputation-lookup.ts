@@ -4,6 +4,7 @@
 // 从 3 次（bucket + hosting + vpn）降到 1 次（bucket 命中 Cache API 后为 0 次）。
 // 任何读取失败都返回 null → 分类器回落 unclassified（fail-open，不阻断点击）。
 import type { Env } from "../types";
+import { contentKvCacheTtlSeconds } from "./env-tuning";
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
@@ -86,7 +87,10 @@ export function resetBucketMemo(): void {
 }
 
 async function readMobileCarrierMap(
-  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS" | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   gen: string,
 ): Promise<Record<string, string> | null> {
   const cached = carrierMemo.get(gen);
@@ -94,7 +98,9 @@ async function readMobileCarrierMap(
   let value: Record<string, string> | null = null;
   let missing = false;
   try {
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:mobile-carrier`);
+    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:mobile-carrier`, {
+      cacheTtl: contentKvCacheTtlSeconds(env),
+    });
     missing = raw === null;
     if (raw !== null) {
       const parsed: unknown = JSON.parse(raw);
@@ -128,7 +134,10 @@ async function readMobileCarrierMap(
 }
 
 export async function lookupMobileCarrier(
-  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS" | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   asn: number | string | null | undefined,
   prefetched?: IpReputationPrefetch | null,
 ): Promise<string | null> {
@@ -164,7 +173,14 @@ function writeBucketEdgeCache(
 }
 
 async function doReadBucket(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    | "IP_DB_CACHE"
+    | "CLICK_CONFIG_CACHE_TTL"
+    | "IPDB_ASN_MISSING_TTL_MS"
+    | "IPDB_GENERATION_TTL_MS"
+    | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   cacheBase: string,
   gen: string,
   baseKey: string,
@@ -187,7 +203,7 @@ async function doReadBucket(
   }
   let raw: string | null;
   try {
-    raw = await env.IP_DB_CACHE.get(key);
+    raw = await env.IP_DB_CACHE.get(key, { cacheTtl: contentKvCacheTtlSeconds(env) });
   } catch {
     return null;
   }
@@ -203,7 +219,14 @@ async function doReadBucket(
 
 /** 有界代际桶 memo 包装：命中即零 Cache API/KV/parse 往返（热路径每击省一次 IP 桶取数，砍掉 ~454ms 冷/反复取数）。 */
 async function readBucket(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    | "IP_DB_CACHE"
+    | "CLICK_CONFIG_CACHE_TTL"
+    | "IPDB_ASN_MISSING_TTL_MS"
+    | "IPDB_GENERATION_TTL_MS"
+    | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   cacheBase: string,
   gen: string,
   baseKey: string,
@@ -224,7 +247,10 @@ async function readBucket(
 }
 
 async function readAsn(
-  env: Pick<Env, "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    "IP_DB_CACHE" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS" | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   gen: string,
   kind: "hosting" | "vpn",
 ): Promise<number[] | null> {
@@ -235,7 +261,7 @@ async function readAsn(
   let value: number[] | null = null;
   let missing = false;
   try {
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`);
+    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`, { cacheTtl: contentKvCacheTtlSeconds(env) });
     missing = raw === null;
     if (raw !== null) {
       const parsed: unknown = JSON.parse(raw);
@@ -270,7 +296,14 @@ async function readAsn(
 }
 
 function createReader(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    | "IP_DB_CACHE"
+    | "CLICK_CONFIG_CACHE_TTL"
+    | "IPDB_ASN_MISSING_TTL_MS"
+    | "IPDB_GENERATION_TTL_MS"
+    | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   cacheBase: string,
   gen: string,
 ): IpIndexReader {
@@ -293,7 +326,14 @@ export interface IpReputationPrefetch {
  * （generation + 当前 IP 桶 + hosting/vpn ASN 列表），把 config 与 ipdb 从串行改为并行。
  */
 export function prefetchIpReputation(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    | "IP_DB_CACHE"
+    | "CLICK_CONFIG_CACHE_TTL"
+    | "IPDB_ASN_MISSING_TTL_MS"
+    | "IPDB_GENERATION_TTL_MS"
+    | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   ip: string,
   cacheBase: string,
   now = Date.now(),
@@ -327,7 +367,14 @@ export interface ClassifyClickIpOptions {
 }
 
 export async function classifyClickIp(
-  env: Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_CACHE_TTL" | "IPDB_ASN_MISSING_TTL_MS" | "IPDB_GENERATION_TTL_MS">,
+  env: Pick<
+    Env,
+    | "IP_DB_CACHE"
+    | "CLICK_CONFIG_CACHE_TTL"
+    | "IPDB_ASN_MISSING_TTL_MS"
+    | "IPDB_GENERATION_TTL_MS"
+    | "CLICK_CONFIG_KV_CACHE_TTL_SEC"
+  >,
   options: ClassifyClickIpOptions,
 ): Promise<IpReputation> {
   const prefetched = options.prefetched;
