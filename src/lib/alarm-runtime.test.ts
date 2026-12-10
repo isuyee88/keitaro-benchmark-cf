@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
-import { createAlarmRuntime, type AlarmRuntimeDeps } from "./alarm-runtime";
+import { createAlarmRuntime } from "./alarm-runtime";
 import { runAlarmEvaluation } from "./alarm-cron";
 import type { AlarmRule } from "./alarm-rules";
 import type { KvLike } from "../infra/cache";
@@ -86,5 +86,77 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
     const fired = await runAlarmEvaluation(runtime, NOW);
     expect(fired.map((f) => f.ruleId)).toEqual(["roi1"]); // 仍命中
     expect(send).not.toHaveBeenCalled(); // webhook 为空 → sender 不发
+  });
+
+  it("webhook 投递失败（500）→ 不写入 cooldown 且记录 admin_logs(delivery_failed)", async () => {
+    const db = await createTestD1();
+    const kv = mockKv();
+    await seedRevenue(db as never, 40);
+    const rules: AlarmRule[] = [{ id: "roi1", metric: "roi", channel: "feishu", roiBelow: 0, cooldownMs: 3_600_000 }];
+    const send = vi.fn(async () => ({ ok: false, status: 500 }) as Response);
+    const runtime = createAlarmRuntime({
+      db,
+      kv,
+      listRules: async () => rules,
+      feishuWebhook: "https://hook.example/x",
+      cost: async () => 100,
+      fetchImpl: send as unknown as typeof fetch,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired).toEqual([]);
+    expect(await kv.get("alarm:cooldown:roi1")).toBeNull();
+    const logs = (
+      await db.prepare("SELECT category, action, entity_id, error FROM admin_logs WHERE category = 'alarm'").all()
+    ).results as Array<{ category: string; action: string; entity_id: string; error: string }>;
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      category: "alarm",
+      action: "delivery_failed",
+      entity_id: "roi1",
+    });
+  });
+
+  it("capHit 规则读取 offer_capacity_counters.day_used / daily_cap 并触发告警", async () => {
+    const db = await createTestD1();
+    db.raw.exec(`
+      INSERT INTO offers (id, name, url, status, conversion_cap_enabled, daily_cap)
+      VALUES (1, 'Cap Offer', 'https://offer.example', 'active', 1, 100);
+      INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+      VALUES ('1', 95, '2026-12-06', 95, '2026-12-06T08:00:00.000Z');
+    `);
+    const rules: AlarmRule[] = [
+      { id: "cap1", metric: "capHit", channel: "feishu", capRatio: 0.9, cooldownMs: 3_600_000 },
+    ];
+    const send = vi.fn(async () => ({ ok: true }) as Response);
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "https://hook.example/x",
+      cost: async () => null,
+      fetchImpl: send as unknown as typeof fetch,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired.map((f) => f.ruleId)).toEqual(["cap1"]);
+    expect(fired[0].message).toContain("95/100");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("capHit 无启用日 cap 的 Offer 时安全返回 null 且不误报", async () => {
+    const db = await createTestD1();
+    const rules: AlarmRule[] = [
+      { id: "cap1", metric: "capHit", channel: "feishu", capRatio: 0.9, cooldownMs: 3_600_000 },
+    ];
+    const send = vi.fn(async () => ({ ok: true }) as Response);
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "https://hook.example/x",
+      cost: async () => null,
+      fetchImpl: send as unknown as typeof fetch,
+    });
+    expect(await runAlarmEvaluation(runtime, NOW)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -90,4 +90,89 @@ describe("Optimizer engine P0 & sync_jobs registry (#984/#985/#987)", () => {
     const jobsBody = (await jobsRes.json()) as { jobs: Array<{ id: string }> };
     expect(jobsBody.jobs.some((j) => j.id === "asn-ip-reputation")).toBe(true);
   });
+
+  it("POST /api/admin/proposals/:id/apply executes approved proposal, updates status to executed, and writes admin_logs (#1190 P1-m)", async () => {
+    DB.raw.exec("INSERT INTO campaigns(id, name, state, blacklist) VALUES (1, 'Camp 1', 'active', '[]')");
+
+    const evalRes = await app.request(
+      "/api/admin/proposals/evaluate",
+      {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({
+          persist: true,
+          rows: [
+            {
+              campaignId: "1",
+              targetType: "zone",
+              targetId: "z-99",
+              clicks: 80,
+              conversions: 0,
+              spend: 12,
+              revenue: 0,
+              payout: 5,
+            },
+          ],
+        }),
+      },
+      env(),
+    );
+    const created = (await evalRes.json()) as { ids: string[] };
+    const proposalId = created.ids[0];
+
+    // 未审批直接执行应被拒绝（409 invalid_state）且落审计
+    const unapproved = await app.request(
+      `/api/admin/proposals/${proposalId}/apply`,
+      { method: "POST", headers: auth },
+      env(),
+    );
+    expect(unapproved.status).toBe(409);
+
+    // 审批通过
+    const review = await app.request(
+      `/api/admin/proposals/${proposalId}/review`,
+      {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ decision: "approved" }),
+      },
+      env(),
+    );
+    expect(review.status).toBe(200);
+
+    // 执行已审批提案
+    const applyRes = await app.request(
+      `/api/admin/proposals/${proposalId}/apply`,
+      { method: "POST", headers: auth },
+      env(),
+    );
+    expect(applyRes.status).toBe(200);
+    const applyBody = (await applyRes.json()) as { ok: boolean; status: string };
+    expect(applyBody).toMatchObject({ ok: true, status: "executed" });
+
+    // 验证 Campaign 黑名单已写入
+    const camp = (await DB.prepare("SELECT blacklist FROM campaigns WHERE id = 1").first()) as { blacklist: string };
+    expect(JSON.parse(camp.blacklist)).toEqual([{ type: "sub_id_1", value: "z-99" }]);
+
+    // 重复执行应幂等拒绝（409 invalid_state）
+    const replay = await app.request(
+      `/api/admin/proposals/${proposalId}/apply`,
+      { method: "POST", headers: auth },
+      env(),
+    );
+    expect(replay.status).toBe(409);
+
+    // 验证 admin_logs 审计留痕
+    const logs = (
+      await DB.prepare(
+        "SELECT category, entity_id, action, status FROM admin_logs WHERE category = 'optimizer' ORDER BY id ASC",
+      ).all()
+    ).results as Array<{ category: string; entity_id: string; action: string; status: number | null }>;
+    expect(logs.map((l) => l.action)).toEqual([
+      "proposal_apply_rejected",
+      "proposal_approved",
+      "proposal_executed",
+      "proposal_apply_rejected",
+    ]);
+  });
 });

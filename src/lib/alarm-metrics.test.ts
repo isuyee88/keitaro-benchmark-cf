@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
 import type { DbLike } from "../infra/db";
-import { loadClickCost, loadConversionDropMetric, loadRoiMetric } from "./alarm-metrics";
+import { loadCapHitMetric, loadClickCost, loadConversionDropMetric, loadRoiMetric } from "./alarm-metrics";
 import { CLICK_AE_DATASETS } from "./ae-dataset";
 const DATASET = CLICK_AE_DATASETS.production;
 
@@ -103,5 +103,25 @@ describe("loadClickCost（#953 AE 点击成本，复用 summaryClicksQuery）", 
 
   it("非法 cost → null", async () => {
     expect(await loadClickCost(mockAi([{ cost: "NaN" }]), DATASET, "a", "b")).toBeNull();
+  });
+});
+
+describe("loadCapHitMetric（#1196 Offer 日容量指标）", () => {
+  it("无启用 cap 的 Offer 时安全返回 null", async () => {
+    const db = await createTestD1();
+    expect(await loadCapHitMetric(db)).toBeNull();
+  });
+
+  it("读取最高使用率 Offer 的 day_used / daily_cap", async () => {
+    const db = await createTestD1();
+    db.raw.exec(`
+      INSERT INTO offers (id, name, url, status, conversion_cap_enabled, daily_cap) VALUES
+        (1, 'Offer Low', 'https://a.example', 'active', 1, 100),
+        (2, 'Offer High', 'https://b.example', 'active', 1, 50);
+      INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at) VALUES
+        ('1', 20, '2026-12-06', 20, '2026-12-06T08:00:00.000Z'),
+        ('2', 45, '2026-12-06', 45, '2026-12-06T08:00:00.000Z');
+    `);
+    expect(await loadCapHitMetric(db)).toEqual({ capUsed: 45, capLimit: 50 });
   });
 });
