@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
-import { mockEntityFallbackLists, mockNotificationsApi } from "./helpers";
+import { mockEntityFallbackLists, mockNotificationsApi, seedLocale } from "./helpers";
 
 // M6.2 Conversion log：参考 Keitaro 的转化明细列、Filters 弹层、底部游标分页与 CSV。
 // 后端 SQL/游标语义由 src/routes/conversions.test.ts（真实 SQLite）覆盖；此处用路由拦截喂 fixture。
@@ -89,8 +89,12 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 120 }, (_, i) =>
 
 /** 与后端 (created_at DESC, id DESC) + 复合游标语义一致。 */
 async function mockConversions(page: Page, opts: MockOpts = {}) {
+  await seedLocale(page);
   await mockNotificationsApi(page);
   await mockEntityFallbackLists(page);
+  await page.route("**/api/admin/campaigns/*", (route) =>
+    route.fulfill({ json: { ok: true, row: { id: "camp-1", name: "Campaign One" } } }),
+  );
   const pageSize = opts.pageSize ?? 25; // #41：UI 默认每页 25，与 Clicks log 对齐
   const data = opts.rows ?? ROWS;
   await page.route("**/api/admin/conversions**", async (route) => {

@@ -200,8 +200,8 @@ test.describe("mantine offers page", () => {
     await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
     await page.getByTestId("offers-bulk-assign-group").getByRole("combobox").click();
     await page.getByRole("option", { name: "Group A", exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("offers-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => bulkBodies.length).toBe(1);
     expect(bulkBodies[0]).toMatchObject({ ids: ["1"], group: "Group A" });
   });
@@ -210,8 +210,8 @@ test.describe("mantine offers page", () => {
     const { putBodies } = await mockApi(page);
     await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
     await page.getByTestId("offers-bulk-replace-domain-input").fill("new.example.com");
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("offers-bulk-replace-domain").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => putBodies.length).toBe(1);
     expect(putBodies[0]).toMatchObject({ id: "1", body: { url: "https://new.example.com/1" } });
     await expect(page.getByTestId("offers-replace-domain-result")).toContainText("Replaced 1; skipped 0");
@@ -238,8 +238,8 @@ test.describe("mantine offers page", () => {
     await page.getByTestId("offers-bulk-select-all").click();
     await expect(page.getByTestId("offers-bulk-count")).toHaveText("30 selected");
     await page.getByTestId("offers-bulk-replace-domain-input").fill("new.example.com");
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("offers-bulk-replace-domain").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => putBodies.length).toBe(29);
     expect(putBodies.map((entry) => entry.id).sort((a, b) => Number(a) - Number(b))).toEqual(
       OFFERS.filter((offer) => offer.id !== "30").map((offer) => offer.id),

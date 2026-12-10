@@ -76,7 +76,7 @@ for (const [path, table] of [
 
     await page.getByTestId("column-picker").click();
     const firstPicker = page.locator('[data-testid="column-order-list"] [data-column-key]').first();
-    await expect(firstPicker).toContainText(original[first + 1]!);
+    await expect(firstPicker).toContainText(original[first + 1]!.replace(/⇅$/, ""));
     await firstPicker.getByRole("button", { name: /调整列序/ }).focus();
     await page.keyboard.press("Alt+ArrowDown");
     await expect(headers.nth(first)).toHaveText(original[first]!);
@@ -187,18 +187,19 @@ for (const [path, table] of [
     // Move the date/grouping key too, ensuring CSV does not hard-code it in column one.
     await dragColumn(page, headers.first(), headers.nth(1));
     await expect(headers.nth(1)).toHaveText(before[0]!);
-    const headerText = (await headers.allTextContents()).map((text) => text.trim());
+    const headerText = (await headers.allTextContents()).map((text) => text.replace(/⇅$/, "").trim());
     const downloadPromise = page.waitForEvent("download");
     await page.getByTestId("export").click();
     const download = await downloadPromise;
     const csv = await readFile((await download.path())!, "utf8");
+    const expectedCsvHeaders = path === "/reports/create" ? headerText.filter((h) => h !== "Action") : headerText;
     expect(
       csv
         .split(/\r?\n/)[0]!
         .replace(/^\uFEFF/, "")
         .split(","),
-    ).toEqual(headerText);
-    expect(csv.split(/\r?\n/)[1]!.split(",")).toHaveLength(headerText.length);
+    ).toEqual(expectedCsvHeaders);
+    expect(csv.split(/\r?\n/)[1]!.split(",")).toHaveLength(expectedCsvHeaders.length);
     if (path === "/reports/create") {
       const totalCells = grid.getByTestId("report-totals").locator("td");
       await expect(totalCells.nth(headerText.indexOf("Offer"))).toHaveText("Σ");

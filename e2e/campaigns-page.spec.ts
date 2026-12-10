@@ -503,8 +503,8 @@ test.describe("campaigns page bulk and columns", () => {
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
     await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
     await page.getByRole("option", { name: "Group A", exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("campaigns-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => bulkBodies.length).toBe(1);
     expect(bulkBodies[0]).toMatchObject({ ids: ["1"], group: "Group A" });
     await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Assigned 1");
@@ -701,7 +701,7 @@ test.describe("campaigns workbench #486/#538", () => {
     await page.getByTestId("campaigns-columns").click();
     await page.getByRole("checkbox", { name: "Flows", exact: true }).check();
     await page.getByTestId("campaigns-columns").click();
-    await expect(page.getByTestId("campaigns-count-unavailable-1")).toHaveText("Count unavailable");
+    await expect(page.getByTestId("campaigns-count-unavailable-1")).toHaveText("Count temporarily unavailable");
     await expect(page.getByTestId("flows-2")).toHaveText("2"); // 其余行数值不受影响
     unavailable = false;
     await page.getByTestId("campaigns-refresh").click();
@@ -811,14 +811,14 @@ test.describe("campaigns workbench #486/#538", () => {
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
     await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
     await page.getByRole("option", { name: "Group A", exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("campaigns-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     await expect(page.getByTestId("campaigns-bulk-result")).toContainText("Assigned 1 of 2");
     await expect(page.getByTestId("campaigns-bulk-failed-details")).toContainText("2 (not found)");
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("1 selected"); // 只保留已确认失败
     // 重试只发失败 ID，已成功的不重复提交。
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("campaigns-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => bulkBodies.length).toBe(2);
     expect(bulkBodies[0]).toEqual(["1", "2"]);
     expect(bulkBodies[1]).toEqual(["2"]);
@@ -863,8 +863,8 @@ test.describe("campaigns workbench #486/#538", () => {
     await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("300 selected");
     await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
     await page.getByRole("option", { name: "Group A", exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("campaigns-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     // 第二分片（100 个）传输中断：结果未知、无自动重发（恰好两次分片请求）。
     await expect(page.getByTestId("campaigns-bulk-unknown")).toContainText("Interrupted");
     await expect(page.getByTestId("campaigns-bulk-unknown")).toContainText("100 results unknown");
@@ -911,8 +911,8 @@ test.describe("campaigns workbench #486/#538", () => {
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
     await page.getByTestId("campaigns-bulk-assign-group").getByRole("combobox").click();
     await page.getByRole("option", { name: "Group A", exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("campaigns-bulk-assign").click();
+    await page.getByTestId("confirm-accept").click();
     await sawFirst; // 第一分片 PATCH 已在飞
     await page.getByTestId("campaigns-bulk-clear").click(); // PATCH 期间清空选择（epoch 变化）
     release(); // 502 回执
@@ -1175,8 +1175,8 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     const selectFirst = () => page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
     await selectFirst();
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").nth(1).check();
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("campaigns-bulk-report").click();
+    await page.getByTestId("confirm-accept").click();
     await expect.poll(() => new URL(page.url()).searchParams.get("filter_campaignId")).toMatch(/^in:1,/);
     await expect.poll(() => new URL(page.url()).searchParams.get("dims")).toBe("campaignId");
   });
