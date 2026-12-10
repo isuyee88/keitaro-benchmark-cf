@@ -82,7 +82,7 @@ describe("配置与密钥边界", () => {
 
 describe("事件映射", () => {
   it("Facebook：event_id=conversion_id、value/currency、click 参数、填充 user_data 与 event_source_url", async () => {
-    const payload = facebookEventPayload(
+    const payload = await facebookEventPayload(
       [
         conversion({
           clientIp: "203.0.113.10",
@@ -118,15 +118,15 @@ describe("事件映射", () => {
     expect(JSON.stringify(payload.raw)).not.toMatch(/Email|phone|token/i);
   });
 
-  it("Facebook：无任何身份字段时不传空 user_data: {}", () => {
-    const payload = facebookEventPayload([conversion()], "Purchase", "USD");
+  it("Facebook：无任何身份字段时不传空 user_data: {}", async () => {
+    const payload = await facebookEventPayload([conversion()], "Purchase", "USD");
     const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
     expect(data.user_data).toBeUndefined();
     expect(data.event_source_url).toBeUndefined();
   });
 
-  it("TikTok：properties 含 value/currency/order_id/click_id，且按平台要求填充 user/page", () => {
-    const payload = tiktokEventPayload(
+  it("TikTok：properties 含 value/currency/order_id/click_id，且按平台要求填充 user/page", async () => {
+    const payload = await tiktokEventPayload(
       [
         conversion({
           clientIp: "203.0.113.11",
@@ -155,17 +155,17 @@ describe("事件映射", () => {
     expect(payload.eventIds).toEqual(["conv-1"]);
   });
 
-  it("TikTok：无任何身份字段时不传空 user: {}", () => {
-    const payload = tiktokEventPayload([conversion()], "Purchase", "EUR");
+  it("TikTok：无任何身份字段时不传空 user: {}", async () => {
+    const payload = await tiktokEventPayload([conversion()], "Purchase", "EUR");
     const data = (payload.raw as { data: Array<Record<string, unknown>> }).data[0];
     expect(data.user).toBeUndefined();
     expect(data.page).toBeUndefined();
   });
 
-  it("buildPlatformPayload 按平台分发，test_event_code 仅 Facebook", () => {
-    const fb = buildPlatformPayload("facebook", [conversion()], "Purchase", "USD", "TESTCODE");
+  it("buildPlatformPayload 按平台分发，test_event_code 仅 Facebook", async () => {
+    const fb = await buildPlatformPayload("facebook", [conversion()], "Purchase", "USD", "TESTCODE");
     expect((fb.raw as { test_event_code?: string }).test_event_code).toBe("TESTCODE");
-    const tk = buildPlatformPayload("tiktok", [conversion()], "Purchase", "USD", "TESTCODE");
+    const tk = await buildPlatformPayload("tiktok", [conversion()], "Purchase", "USD", "TESTCODE");
     expect((tk.raw as { test_event_code?: string }).test_event_code).toBeUndefined();
   });
 
@@ -537,7 +537,7 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
       tiktok: { enabled: false, sourceId: "", eventName: "Purchase" },
       google: { enabled: true, sourceId: "G-TEST12345", eventName: "purchase" },
     });
-    const payload = buildPlatformPayload("google", [conversion()], "purchase", "USD");
+    const payload = await buildPlatformPayload("google", [conversion()], "purchase", "USD");
     const raw = payload.raw as { client_id: string; events: Array<{ name: string; params: Record<string, unknown> }> };
     expect(raw.client_id).toBe("click-1");
     expect(raw.events[0].name).toBe("purchase");

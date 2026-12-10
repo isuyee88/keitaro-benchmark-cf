@@ -10,7 +10,6 @@
 //
 // 触发方式：当前由管理端 API（routes/capi.ts）+ Integrations 页面「同步」触发；自动接线
 // （cron/postback 钩子）不在本包写集内，见 PR 报告缺口。
-import { createHash } from "node:crypto";
 import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 
@@ -180,8 +179,10 @@ export interface CapiConversionEventInput {
   externalId?: string | null;
 }
 
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value.trim().toLowerCase()).digest("hex");
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function formatFbc(fbclid: string, capturedAtIso?: string): string {
@@ -230,41 +231,43 @@ function baseEvent(event: CapiConversionEventInput, eventName: string) {
 }
 
 /** Meta CAPI payload（graph.facebook.com/<version>/<pixel>/events）。 */
-export function facebookEventPayload(
+export async function facebookEventPayload(
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
   testEventCode?: string,
-): CapiEventPayload {
-  const data = events.map((event) => {
-    const base = baseEvent(event, eventName);
-    const customData: Record<string, unknown> = {
-      value: base.value,
-      currency,
-      content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
-      click_id: event.clickId,
-    };
-    const cleaned = sanitizeSubIds(event.subIds);
-    if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const customData: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
 
-    const userData: Record<string, unknown> = {};
-    if (event.clientIp) userData.client_ip_address = event.clientIp;
-    if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
-    const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
-    if (fbc) userData.fbc = fbc;
-    if (event.fbp) userData.fbp = event.fbp;
-    if (event.externalId) userData.external_id = sha256Hex(event.externalId);
+      const userData: Record<string, unknown> = {};
+      if (event.clientIp) userData.client_ip_address = event.clientIp;
+      if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
+      const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
+      if (fbc) userData.fbc = fbc;
+      if (event.fbp) userData.fbp = event.fbp;
+      if (event.externalId) userData.external_id = await sha256Hex(event.externalId);
 
-    return {
-      event_name: base.event,
-      event_time: base.event_time,
-      event_id: base.event_id,
-      action_source: "website",
-      ...(event.eventSourceUrl ? { event_source_url: event.eventSourceUrl } : {}),
-      ...(Object.keys(userData).length > 0 ? { user_data: userData } : {}),
-      custom_data: customData,
-    };
-  });
+      return {
+        event_name: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        action_source: "website",
+        ...(event.eventSourceUrl ? { event_source_url: event.eventSourceUrl } : {}),
+        ...(Object.keys(userData).length > 0 ? { user_data: userData } : {}),
+        custom_data: customData,
+      };
+    }),
+  );
   return {
     raw: { data, ...(testEventCode && testEventCode.length > 0 ? { test_event_code: testEventCode } : {}) },
     eventIds: events.map((e) => e.conversionId),
@@ -272,39 +275,41 @@ export function facebookEventPayload(
 }
 
 /** TikTok Events API payload（business-api.tiktok.com/open_api/v1.3/event/track/）。 */
-export function tiktokEventPayload(
+export async function tiktokEventPayload(
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
-): CapiEventPayload {
-  const data = events.map((event) => {
-    const base = baseEvent(event, eventName);
-    const properties: Record<string, unknown> = {
-      value: base.value,
-      currency,
-      content_id: event.offerId ?? undefined,
-      content_type: "product",
-      order_id: event.conversionId,
-      click_id: event.clickId,
-    };
-    const cleaned = sanitizeSubIds(event.subIds);
-    if (Object.keys(cleaned).length > 0) properties.sub_ids = cleaned;
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const properties: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_id: event.offerId ?? undefined,
+        content_type: "product",
+        order_id: event.conversionId,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) properties.sub_ids = cleaned;
 
-    const user: Record<string, unknown> = {};
-    if (event.clientIp) user.ip = event.clientIp;
-    if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
-    if (event.ttclid) user.ttclid = event.ttclid;
-    if (event.externalId) user.external_id = sha256Hex(event.externalId);
+      const user: Record<string, unknown> = {};
+      if (event.clientIp) user.ip = event.clientIp;
+      if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
+      if (event.ttclid) user.ttclid = event.ttclid;
+      if (event.externalId) user.external_id = await sha256Hex(event.externalId);
 
-    return {
-      event: base.event,
-      event_time: base.event_time,
-      event_id: base.event_id,
-      ...(Object.keys(user).length > 0 ? { user } : {}),
-      ...(event.eventSourceUrl ? { page: { url: event.eventSourceUrl } } : {}),
-      properties,
-    };
-  });
+      return {
+        event: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        ...(Object.keys(user).length > 0 ? { user } : {}),
+        ...(event.eventSourceUrl ? { page: { url: event.eventSourceUrl } } : {}),
+        properties,
+      };
+    }),
+  );
   return { raw: { event_source: "web", data }, eventIds: events.map((e) => e.conversionId) };
 }
 
@@ -342,13 +347,13 @@ export function googleEventPayload(
   };
 }
 
-export function buildPlatformPayload(
+export async function buildPlatformPayload(
   platform: CapiPlatform,
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
   testEventCode?: string,
-): CapiEventPayload {
+): Promise<CapiEventPayload> {
   if (platform === "facebook") return facebookEventPayload(events, eventName, currency, testEventCode);
   if (platform === "google") return googleEventPayload(events, eventName, currency);
   return tiktokEventPayload(events, eventName, currency);
@@ -665,7 +670,7 @@ export async function runCapiDispatch(
   if (events.length === 0) {
     return { platform, since, conversions: 0, attempted: false, sent: 0, delivered: false, status: null, latencyMs: 0 };
   }
-  const payload = buildPlatformPayload(
+  const payload = await buildPlatformPayload(
     platform,
     events,
     platformConfig.eventName,
@@ -728,7 +733,7 @@ export async function sendTestEvent(
       status: "approved",
     },
   ];
-  const payload = buildPlatformPayload(platform, events, platformConfig.eventName, currency);
+  const payload = await buildPlatformPayload(platform, events, platformConfig.eventName, currency);
   const token = capiTokenOf(capiSecretEnv(env), platform);
   const url = providerEndpoint(platform, config, capiSecretEnv(env));
   return sendCapiBatch(platform, url, token, payload.raw, payload.eventIds, fetchImpl);
