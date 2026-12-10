@@ -36,6 +36,13 @@ export interface ConversionLogFilters {
   sortDir?: "asc" | "desc";
   /** #141-B：OFFSET 分页偏移（已校验非负整数，路由负责）。绑定参数，不做字面量内插。 */
   offset?: number;
+  /**
+   * #1198 D12 F4（读侧过期过滤）：conversion_click_context 的读侧截止（epoch ms）。
+   * 缺省取查询时刻 Date.now()：已过保留期（expires_at <= now）的上下文不再返回给报表，
+   * 使过期数据不再被当作有效数据消费。仅在 live（非 contextSnapshotISO）模式生效——
+   * 历史快照是过去时刻的重建，其过期判定由当时的 resolved_at 决定，不叠加 now。
+   */
+  expiresAfterMs?: number;
 }
 
 export interface ConversionLogQuery {
@@ -104,6 +111,8 @@ export interface ConversionLogRow {
 export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery {
   const where = ["c.created_at >= ?"];
   const params: Array<string | number> = [f.sinceISO];
+  // #1198 D12 F4：live 模式下默认按查询时刻过滤已过保留期的上下文快照。
+  const expiresAfterMs = f.contextSnapshotISO ? null : (f.expiresAfterMs ?? Date.now());
   if (f.idSearch) {
     where.push("instr(lower(c.conversion_id), lower(?)) > 0");
     params.push(f.idSearch);
@@ -186,7 +195,7 @@ SELECT
   x.sub_ids_json AS subIdsJson
 FROM conversions c
 LEFT JOIN conversion_attribution a ON a.click_id = c.click_id
-LEFT JOIN conversion_click_context x ON x.click_id=c.click_id AND x.campaign_id=c.campaign_id${f.contextSnapshotISO ? " AND x.resolved_at <= ?" : ""}
+LEFT JOIN conversion_click_context x ON x.click_id=c.click_id AND x.campaign_id=c.campaign_id${f.contextSnapshotISO ? " AND x.resolved_at <= ?" : ""}${f.contextSnapshotISO ? "" : " AND x.expires_at > ?"}
 LEFT JOIN ${f.contextSnapshotISO ? "(SELECT campaign_id,click_id,CASE WHEN state_updated_at > ? THEN 'pending' ELSE state END AS state FROM conversion_context_jobs WHERE created_at <= ?)" : "conversion_context_jobs"} j ON j.click_id=c.click_id AND j.campaign_id=c.campaign_id
 WHERE ${where.join("\n  AND ")}
 ${orderBy}
@@ -194,6 +203,8 @@ LIMIT ?${offsetSql}`;
   params.push(f.limit + 1); // 多取 1 行判断 hasMore
   if (f.sortCol && f.offset) params.push(f.offset);
   if (f.contextSnapshotISO) params.unshift(f.contextSnapshotISO, f.contextSnapshotISO, f.contextSnapshotISO);
+  // live 模式：x 过期过滤参数位于 SQL 首个 `?`（x JOIN 内），须置于参数最前。
+  else if (expiresAfterMs != null) params.unshift(expiresAfterMs);
   return { sql, params };
 }
 
