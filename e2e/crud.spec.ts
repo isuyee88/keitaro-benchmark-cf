@@ -102,12 +102,14 @@ test("Offer 新建 → 列表 → 编辑 → 删除 闭环", async ({ page }) =>
   await page.getByTestId("field-offers-name").fill("Offer E2E 2");
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
+  await expect(page.getByText("Offer saved")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page).toHaveURL(/\/offers$/);
   await expect(page.getByRole("link", { name: "Offer E2E 2" })).toBeVisible();
 
-  page.on("dialog", (d) => void d.accept());
   await page.getByRole("link", { name: "Offer E2E 2" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByTestId("confirm-accept").click();
 
   await expect(page).toHaveURL(/\/offers$/);
   await expect(page.getByTestId("entity-empty")).toBeVisible();
@@ -130,6 +132,6 @@ test("服务端校验失败（409 唯一冲突）在表单上方显示", async (
   await page.getByTestId("field-offers-name").fill("dup");
   await page.getByTestId("field-offers-url").fill("https://example.com/dup");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("unique constraint violated");
+  await expect(page.getByTestId("entity-form-error")).toHaveText("unique constraint violated");
   await expect(page).toHaveURL(/\/offers\/new$/);
 });

@@ -1,6 +1,7 @@
 // StatusModal.tsx —— Maintenance → Status（参考为 800px 居中弹层）。
 // 数据来自 /api/admin/system/status；Workers 无磁盘/CPU/内存指标，故只展示真实可得的计数与组件状态。
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 
 import { apiFetch } from "../lib/api";
 import Modal from "./Modal";
@@ -186,6 +187,7 @@ function StatusSummary({
 }
 
 export default function StatusModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const q = useQuery({
     queryKey: ["system-status"],
     queryFn: () => apiFetch<StatusPayload>("/api/admin/system/status"),
@@ -203,7 +205,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <Modal title="Status" onClose={onClose}>
+    <Modal title={t("shell.nav.Status")} onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">

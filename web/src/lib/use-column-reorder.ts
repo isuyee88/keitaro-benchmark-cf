@@ -13,12 +13,29 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
   const [over, setOver] = useState<K | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
-  useEffect(() => () => cleanup.current?.(), []);
+  const suppressTimer = useRef<number | null>(null);
+  const clearClickCleanup = useRef<(() => void) | null>(null);
+  const resetSuppressClick = () => {
+    suppressClick.current = false;
+    if (suppressTimer.current !== null) {
+      window.clearTimeout(suppressTimer.current);
+      suppressTimer.current = null;
+    }
+    clearClickCleanup.current?.();
+    clearClickCleanup.current = null;
+  };
+  useEffect(
+    () => () => {
+      cleanup.current?.();
+      resetSuppressClick();
+    },
+    [],
+  );
 
   const onPointerDown = (key: K, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     // A new press is intentional, including a checkbox after a drag released outside the group.
-    suppressClick.current = false;
+    resetSuppressClick();
     if (!keys.includes(key)) return;
     if ((event.target as Element).closest('input,select,textarea,[role="separator"]')) return;
     const group = event.currentTarget.closest("[data-column-order-group]");
@@ -37,9 +54,9 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     const stop = () => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keydown", keydown, true);
       cleanup.current = null;
     };
     const move = (pointer: PointerEvent) => {
@@ -49,17 +66,56 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       pointer.preventDefault();
       setOver(targetAt(pointer) ?? null);
     };
+    const clearOnNativeClick = (clickEvent: globalThis.MouseEvent) => {
+      if (group.contains(clickEvent.target as Node)) {
+        resetSuppressClick();
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+      }
+    };
+    const attachClickSuppressor = () => {
+      resetSuppressClick();
+      suppressClick.current = true;
+      window.addEventListener("click", clearOnNativeClick, true);
+      clearClickCleanup.current = () => {
+        window.removeEventListener("click", clearOnNativeClick, true);
+      };
+    };
+    const scheduleClear = () => {
+      if (suppressTimer.current !== null) window.clearTimeout(suppressTimer.current);
+      suppressTimer.current = window.setTimeout(() => {
+        resetSuppressClick();
+      }, 250);
+    };
+    const suppressReleaseClick = () => {
+      attachClickSuppressor();
+      scheduleClear();
+    };
     const cancel = () => {
       stop();
       setOver(null);
       if (moved) {
         // Escape precedes pointerup by an arbitrary interval. Consume the release click,
-        // rather than clearing this guard on a timer before the user releases the mouse.
-        suppressClick.current = true;
+        // and clear after pointerup so moving outside never leaks into the next click.
+        attachClickSuppressor();
+        const clearOnUp = (upEvent: PointerEvent) => {
+          window.removeEventListener("pointerup", clearOnUp, true);
+          if (!group.contains(upEvent.target as Node)) {
+            resetSuppressClick();
+            return;
+          }
+          scheduleClear();
+        };
+        window.addEventListener("pointerup", clearOnUp, true);
       }
     };
     const keydown = (keyboard: globalThis.KeyboardEvent) => {
-      if (keyboard.key === "Escape") cancel();
+      if (keyboard.key === "Escape") {
+        keyboard.preventDefault();
+        keyboard.stopPropagation();
+        moved = true;
+        cancel();
+      }
     };
     const finish = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
@@ -67,22 +123,22 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       setOver(null);
       if (!moved) return;
       // A drag starting on a sortable label must not also change the row sort.
-      suppressClick.current = true;
-      window.setTimeout(() => {
-        suppressClick.current = false;
-      }, 0);
+      suppressReleaseClick();
       const target = targetAt(pointer);
       if (target) onChange(moveColumn(keys, key, target));
     };
-    cleanup.current = stop;
+    cleanup.current = () => {
+      stop();
+      setOver(null);
+    };
     window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", keydown);
+    window.addEventListener("keydown", keydown, true);
   };
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {
-    if (!suppressClick.current || event.detail === 0) return;
-    suppressClick.current = false;
+    if (!suppressClick.current) return;
+    resetSuppressClick();
     event.preventDefault();
     event.stopPropagation();
   };
@@ -101,6 +157,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
   };
   return {
     over,
+    onClickCapture,
     headerProps: (key: K) => ({
       "data-column-key": key,
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => onPointerDown(key, event),

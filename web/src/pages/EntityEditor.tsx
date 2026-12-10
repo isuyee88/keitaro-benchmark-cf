@@ -2416,6 +2416,25 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 <Icon name="external" width={14} height={14} />
                 Documentation
               </a>
+              {!isNew && (
+                <button
+                  type="button"
+                  className="tc-btn tc-btn-danger"
+                  disabled={remove.isPending || offersBlocked}
+                  title={offersBlocked ? "Offers are read-only for this account" : undefined}
+                  onClick={() =>
+                    setEditorConfirm({
+                      title: `Delete ${config.singular}`,
+                      message: `Delete this ${config.singular}?`,
+                      confirmLabel: "Delete",
+                      tone: "danger",
+                      onConfirm: () => remove.mutate(),
+                    })
+                  }
+                >
+                  Delete
+                </button>
+              )}
               <button type="button" className="tc-btn" onClick={close}>
                 Cancel
               </button>
@@ -2516,6 +2535,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             </form>
           )}
         </section>
+        {editorConfirm && (
+          <ConfirmDialog
+            open
+            title={editorConfirm.title}
+            message={editorConfirm.message}
+            confirmLabel={editorConfirm.confirmLabel}
+            tone={editorConfirm.tone}
+            onConfirm={() => {
+              const action = editorConfirm.onConfirm;
+              setEditorConfirm(null);
+              action();
+            }}
+            onCancel={() => setEditorConfirm(null)}
+          />
+        )}
       </>
     );
   }

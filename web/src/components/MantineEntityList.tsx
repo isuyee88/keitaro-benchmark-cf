@@ -32,6 +32,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
+import { useColumnReorder } from "../lib/use-column-reorder";
 import EntityRefLink from "../components/EntityRefLink";
 // #1148 C：/flows 列表恢复 ★ 收藏与「Favourite flows」过滤（与 Campaign 编辑器 Flows 面板共用同一后端语义）。
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
@@ -45,6 +46,7 @@ import {
   saveMantineColumnState,
   type MantineColumnState,
 } from "../lib/mantine-column-state";
+import { reorderVisibleSlots } from "../lib/column-order";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, getEntity, type EntityName, type BulkDeliveryReference } from "../lib/entities";
 import { createPrefetchHandlers, shouldPrefetchData } from "../lib/prefetch";
@@ -127,8 +129,15 @@ const EXPORT_MAX_ROWS = 5000;
 const EXPORT_PAGE_SIZE = 250;
 
 const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
-const defaultVisibleKeys = (name: EntityName) =>
-  ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
+const defaultVisibleKeys = (name: EntityName) => {
+  const keys = ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
+  const nameIdx = keys.indexOf("name");
+  if (nameIdx > 0) {
+    keys.splice(nameIdx, 1);
+    keys.unshift("name");
+  }
+  return keys;
+};
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
@@ -363,13 +372,33 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       fallbackVisible,
     ),
   );
-  const [columnOrder, setColumnOrder] = useState<string[]>(initialColumnState.order);
-  const [visibleKeys, setVisibleKeys] = useState<string[]>(() =>
-    initialColumnState.order.filter((key) => initialColumnState.visible.includes(key)),
-  );
+  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
+    const order = [...initialColumnState.order];
+    const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+    if (!hasCustomOrder) {
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+    }
+    return order;
+  });
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(() => {
+    const baseOrder = (() => {
+      const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+      if (hasCustomOrder) return initialColumnState.order;
+      const order = [...initialColumnState.order];
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+      return order;
+    })();
+    return baseOrder.filter((key) => initialColumnState.visible.includes(key));
+  });
   const [widths, setWidths] = useState<Record<string, number>>(initialColumnState.widths);
-  const [dragColumn, setDragColumn] = useState<string | null>(null);
-  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
   const columnsPanelRef = useRef<HTMLDivElement>(null);
@@ -869,7 +898,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   };
 
   const resetColumns = () => {
-    setColumnOrder(ui.columns.map((column) => column.key));
+    setColumnOrder(() => {
+      const order = ui.columns.map((column) => column.key);
+      const nameIdx = order.indexOf("name");
+      if (nameIdx > 0) {
+        order.splice(nameIdx, 1);
+        order.unshift("name");
+      }
+      return order;
+    });
     setVisibleKeys(fallbackVisible);
     setWidths({});
   };
@@ -884,6 +921,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     },
     [columnOrder, visibleKeys, widths],
   );
+
+  const reorder = useColumnReorder(visibleKeys, (nextVisible) => {
+    setVisibleKeys(nextVisible);
+    setColumnOrder((current) => reorderVisibleSlots(current, nextVisible));
+  });
+  const pickerReorder = useColumnReorder(visibleKeys, (nextVisible) => {
+    setVisibleKeys(nextVisible);
+    setColumnOrder((current) => reorderVisibleSlots(current, nextVisible));
+  });
+  const orderedPickerColumns = useMemo(() => {
+    const byKey = new Map(ui.columns.map((column) => [column.key, column]));
+    return columnOrder.map((key) => byKey.get(key)).filter((c): c is ListColumn => Boolean(c));
+  }, [columnOrder, ui.columns]);
 
   const invertPage = () => {
     // #538：placeholder/防抖未决不可操作——placeholder 行不产生选择。
@@ -1724,32 +1774,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     accessor: column.key,
     title: (
       <span
-        draggable
         data-testid={`${name}-col-header-${column.key}`}
         data-col-key={column.key}
         title={column.hint ? L(column.hint) : `${L(column.label)} — drag to reorder`}
-        className={`tc-col-drag ${dragOverColumn === column.key ? "tc-col-drag-over" : ""}`}
-        onDragStart={(event) => {
-          setDragColumn(column.key);
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", column.key);
-        }}
-        onDragOver={(event) => {
-          if (!dragColumn) return;
-          event.preventDefault();
-          setDragOverColumn(column.key);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          const from = event.dataTransfer.getData("text/plain") || dragColumn;
-          if (from) moveColumn(from, column.key);
-          setDragColumn(null);
-          setDragOverColumn(null);
-        }}
-        onDragEnd={() => {
-          setDragColumn(null);
-          setDragOverColumn(null);
-        }}
+        {...reorder.headerProps(column.key)}
+        className={`tc-col-drag ${reorder.over === column.key ? "tc-col-drag-over" : ""}`}
       >
         {L(column.label)}
         <span
@@ -1781,7 +1810,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     cellsClassName: column.align === "right" || column.kind === "id" ? "tabular-nums" : undefined,
     sortable: sortableKeys.has(column.key),
     resizable: false,
-    pinned: column.kind === "name" && !narrow ? "left" : undefined,
+    ...(column.kind === "name" && !narrow && visibleColumns[0]?.kind === "name"
+      ? {
+          customCellAttributes: () => ({ "data-pinned": "left" }),
+        }
+      : {}),
     render: (row) => {
       if (column.kind === "name") {
         const label = String(name === "domains" ? (row.hostname ?? "") : (row.name ?? row.id));
@@ -2290,11 +2323,22 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   }
                 }}
               >
-                <Stack gap={4}>
-                  {ui.columns.map((column) => {
+                <Stack
+                  gap={4}
+                  data-testid="column-order-list"
+                  data-column-order-group
+                  onClickCapture={pickerReorder.onClickCapture}
+                >
+                  {orderedPickerColumns.map((column) => {
                     const position = visibleKeys.indexOf(column.key);
                     return (
-                      <Group key={column.key} gap={4} wrap="nowrap">
+                      <Group
+                        key={column.key}
+                        gap={4}
+                        wrap="nowrap"
+                        {...pickerReorder.headerProps(column.key)}
+                        data-column-key={column.key}
+                      >
                         <Checkbox
                           label={
                             <span>
@@ -2312,6 +2356,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                         />
                         {position >= 0 && (
                           <>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              aria-label={`调整列序 ${L(column.label)}`}
+                              title="Drag to reorder; Alt+↑ / Alt+↓"
+                              data-testid={`${name}-column-grip-${column.key}`}
+                              {...pickerReorder.handleProps(column.key)}
+                            >
+                              <DragHandle />
+                            </ActionIcon>
                             <ActionIcon
                               size="xs"
                               variant="subtle"
@@ -2733,7 +2788,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         </Text>
       )}
 
-      <div data-testid="entity-table">
+      <div data-testid="entity-table" data-column-order-group onClickCapture={reorder.onClickCapture}>
         <DataTable
           className="tc-mantine-table"
           data-testid={`${name}-table`}
@@ -2746,7 +2801,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           scrollViewportRef={scrollViewportRef}
           highlightOnHover
           withTableBorder
-          pinFirstColumn={false}
+          pinFirstColumn={!narrow}
           sortStatus={sortStatus}
           onSortStatusChange={(status) => {
             setSort(String(status.columnAccessor));

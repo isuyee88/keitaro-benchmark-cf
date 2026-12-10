@@ -28,7 +28,9 @@
 
 /* Column header drag reorder (parity with legacy ReportGrid/ObjectList). */
 .tc-col-drag {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
   cursor: grab;
   border-radius: 2px;
   outline-offset: 2px;

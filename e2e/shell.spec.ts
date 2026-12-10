@@ -9,8 +9,8 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/trends", heading: "Trends" },
   { path: "/reports/trends", heading: "Trends" },
   { path: "/reports/create", heading: "Report" },
-  { path: "/reports/clicks", heading: "Clicks log" },
-  { path: "/reports/conversions", heading: "Conversions log" },
+  { path: "/reports/clicks", heading: "点击日志" },
+  { path: "/reports/conversions", heading: "转化日志" },
   { path: "/reports/exported", heading: "Exported reports" },
   { path: "/campaigns", heading: "Campaigns", testId: "object-list-campaigns" },
   { path: "/campaigns/demo", heading: "Campaign 编辑器", testId: "campaign-editor" },
@@ -26,7 +26,7 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/networks/n-demo", heading: "Network 编辑器", testId: "object-editor" },
   { path: "/domains", heading: "Domains", testId: "object-list-domains" },
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "object-editor" },
-  { path: "/users", heading: "Users" },
+  { path: "/users", heading: "用户" },
   { path: "/integrations", heading: "集成" },
   { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
   { path: "/settings", heading: "Main settings" },
@@ -116,6 +116,9 @@ async function mockShell(page: import("@playwright/test").Page) {
     }),
   );
   await page.route("**/api/admin/users", (r) => r.fulfill({ json: { ok: true, users: [] } }));
+  await page.route("**/api/admin/campaigns/*", (r) =>
+    r.fulfill({ json: { ok: true, row: { id: "camp-1", name: "Campaign One" } } }),
+  );
   await page.route("**/api/health", (r) =>
     r.fulfill({
       status: 200,
@@ -128,6 +131,39 @@ async function mockShell(page: import("@playwright/test").Page) {
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
   );
   await page.route("**/api/admin/landings/*/zip", (r) => r.fulfill({ json: { ok: true, zip: null } }));
+  await page.route("**/api/admin/landings/*/references", (r) => r.fulfill({ json: { ok: true, references: [] } }));
+  await page.route("**/api/admin/sources/*/cost-connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
+  await page.route("**/api/admin/networks/*/connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
+  await page.route("**/api/admin/alarm-rules**", (r) => r.fulfill({ json: { ok: true, rules: [] } }));
+  await page.route("**/api/admin/proposals**", (r) => r.fulfill({ json: { ok: true, proposals: [] } }));
+  await page.route("**/api/admin/rollup/freshness**", (r) =>
+    r.fulfill({ json: { ok: true, fresh: true, lagMs: 0, lastRollupAt: null } }),
+  );
+  await page.route("**/api/admin/system/status/cockpit**", (r) =>
+    r.fulfill({ json: { ok: true, status: "ok", components: [] } }),
+  );
+  await page.route("**/api/dashboard/bootstrap**", (r) =>
+    r.fulfill({
+      json: {
+        ok: true,
+        summary: {
+          clicks: 0,
+          uniques: 0,
+          conversions: 0,
+          rejected: 0,
+          cost: 0,
+          revenue: 0,
+          payout: 0,
+          profit: 0,
+          roi: 0,
+          conversionRate: 0,
+        },
+        series: [],
+        panels: { campaignId: [], landingId: [], offerId: [], sourceId: [] },
+        recentClicks: [],
+      },
+    }),
+  );
   await mockSettingsApi(page);
   await mockBrandingApi(page);
   await mockArchiveApi(page);
@@ -273,7 +309,7 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
   await expect(sidebar.getByRole("link", { name: "点击日志", exact: true })).toBeVisible();
   await sidebar.getByRole("link", { name: "点击日志", exact: true }).click();
   await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "点击日志", exact: true })).toBeVisible();
 });
 
 test("全局搜索可键盘跳转", async ({ page }) => {
@@ -338,8 +374,8 @@ test("Maintenance/Status 是弹层且 Esc 可关", async ({ page }) => {
   await page.goto("/");
   const sidebar = page.getByLabel("主导航");
   await sidebar.getByRole("button", { name: "维护", exact: true }).click();
-  await sidebar.getByRole("button", { name: "状态", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Status" });
+  await sidebar.getByTestId("app-nav-action-status").click();
+  const dialog = page.getByRole("dialog", { name: /状态|Status/ });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
