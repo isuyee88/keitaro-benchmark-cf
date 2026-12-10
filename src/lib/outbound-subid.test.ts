@@ -118,4 +118,46 @@ describe("emitOutboundSubId", () => {
       warn.mockRestore();
     }
   });
+
+  it("defers shard lookup (idFromName/get) when OUTBOUND_ATTRIBUTION_MODE=defer (default)", async () => {
+    const put = vi.fn().mockResolvedValue("captured");
+    const slowIdFromName = vi.fn(() => {
+      // Simulate slow synchronous or async lookup tracking: must not be called before emitOutboundSubId resolves in defer mode
+      return "shard";
+    });
+    const get = vi.fn(() => ({ putAttribution: put }));
+    const env = {
+      CLICK_CONTEXT_DO: { idFromName: slowIdFromName, get },
+      CLICK_ID_FORMAT: "unified",
+    } as unknown as Env;
+    const scheduled: Promise<unknown>[] = [];
+    const subId = await emitOutboundSubId(env, attr, "legacy", (task) => scheduled.push(task));
+    expect(subId).toBe(attr.clickId);
+    // In defer mode, acquireClickAttributionStub is inside waitUntil, so idFromName/get have NOT run yet before await Promise.all(scheduled)
+    expect(slowIdFromName).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(scheduled).toHaveLength(1);
+    await Promise.all(scheduled);
+    expect(slowIdFromName).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("acquires DO stub synchronously before returning when OUTBOUND_ATTRIBUTION_MODE=sync", async () => {
+    const put = vi.fn().mockResolvedValue("captured");
+    const idFromName = vi.fn(() => "shard");
+    const get = vi.fn(() => ({ putAttribution: put }));
+    const env = {
+      CLICK_CONTEXT_DO: { idFromName, get },
+      CLICK_ID_FORMAT: "unified",
+      OUTBOUND_ATTRIBUTION_MODE: "sync",
+    } as unknown as Env;
+    const scheduled: Promise<unknown>[] = [];
+    const subId = await emitOutboundSubId(env, attr, "legacy", (task) => scheduled.push(task));
+    expect(subId).toBe(attr.clickId);
+    expect(idFromName).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    await Promise.all(scheduled);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
 });

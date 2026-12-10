@@ -869,10 +869,15 @@ describe("GET /c/:token 点击热路径", () => {
       null,
       { [SETTINGS_KEY]: runtimeJson({ privacy: { allowCollectingData: false } }) },
     );
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    const waitUntilTasks: Promise<unknown>[] = [];
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env, {
+      waitUntil: (p: Promise<unknown>) => waitUntilTasks.push(p),
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext);
     expect(res.status).toBe(302);
     expect(writeDataPoint).not.toHaveBeenCalled();
     const subid = new URL(res.headers.get("location")!).searchParams.get("subid")!;
+    await Promise.all(waitUntilTasks);
     expect(putAttribution).toHaveBeenCalledOnce();
     const record = putAttribution.mock.calls[0][0];
     expect(decodeOutboundSubIdToUuid(subid)).toBe(record.clickId);
@@ -914,11 +919,16 @@ describe("GET /c/:token 点击热路径", () => {
       flows,
       { [SETTINGS_KEY]: runtimeJson({ privacy: { allowCollectingData: false } }) },
     );
-    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env);
+    const waitUntilTasks: Promise<unknown>[] = [];
+    const res = await app.request(`/c/${token}`, { headers: { "user-agent": "M" } }, env, {
+      waitUntil: (p: Promise<unknown>) => waitUntilTasks.push(p),
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext);
     expect(res.status).toBe(302);
     const location = res.headers.get("location")!;
     expect(location).toContain("https://d.example/attr");
     expect(writeDataPoint).not.toHaveBeenCalled();
+    await Promise.all(waitUntilTasks);
     expect(putAttribution).toHaveBeenCalledOnce();
     const record = putAttribution.mock.calls[0][0];
     const subid = new URL(location).searchParams.get("subid")!;

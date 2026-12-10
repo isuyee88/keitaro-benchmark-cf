@@ -11,6 +11,7 @@ import {
   ipdbAsnMissingTtlMs,
   ipdbGenerationTtlMs,
   notificationsCacheTtlSeconds,
+  outboundAttributionMode,
   rangeHistoricalCacheTtlSeconds,
   rangeLiveCacheTtlSeconds,
   reportCacheBucketSeconds,
@@ -116,5 +117,12 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "25000" })).toBe(25_000);
     expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "10" })).toBe(15_000);
     expect(ipdbAsnMissingTtlMs({ IPDB_ASN_MISSING_TTL_MS: "bad" })).toBe(15_000);
+  });
+  it("outboundAttributionMode defaults to defer and supports sync override", () => {
+    expect(outboundAttributionMode()).toBe("defer");
+    expect(outboundAttributionMode({})).toBe("defer");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "sync" })).toBe("sync");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: " SYNC " })).toBe("sync");
+    expect(outboundAttributionMode({ OUTBOUND_ATTRIBUTION_MODE: "unknown" })).toBe("defer");
   });
 });

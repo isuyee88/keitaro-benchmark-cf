@@ -181,6 +181,22 @@ export function clickStateModeOverride(env?: Partial<Pick<Env, "CLICK_STATE_MODE
   return raw === "exact" ? "exact" : "auto";
 }
 
+export type OutboundAttributionMode = "defer" | "sync";
+
+/**
+ * 20. 出站归因写入模式（#1187 / #1148）：
+ * - `defer`（默认）：连同 `acquireClickAttributionStub`（SHA-256 分片哈希 + DO stub 获取）与 `putAttribution` RPC 整体放入 `waitUntil` 异步执行，302 响应路径零 DO 开销；
+ * - `sync`：保留旧行为（响应前先 `acquireClickAttributionStub`，再 `defer` `putAttribution`），供一键回滚。
+ */
+export function outboundAttributionMode(
+  env?: Partial<Pick<Env, "OUTBOUND_ATTRIBUTION_MODE">>,
+): OutboundAttributionMode {
+  const raw = String(env?.OUTBOUND_ATTRIBUTION_MODE ?? "defer")
+    .trim()
+    .toLowerCase();
+  return raw === "sync" ? "sync" : "defer";
+}
+
 export function shouldCaptureRawClickContext(
   env: Partial<Pick<Env, "CLICK_RAW_CONTEXT_MODE">> | undefined,
   clickId: string,

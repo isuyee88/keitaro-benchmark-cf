@@ -113,6 +113,8 @@ export interface Env {
   CLICK_CONTEXT_CLEANUP_ENABLED?: string;
   /** 出站 subid 模式：默认 short（26 位 Crockford Base32 点击引用）；设为 ct3 回退旧 526 字符 token。 */
   OUTBOUND_SUBID_MODE?: string;
+  /** 出站归因写入模式：defer（默认，acquireClickAttributionStub + putAttribution 全放 waitUntil 异步）；sync = 先在响应路径 acquire stub 再 defer 写入。 */
+  OUTBOUND_ATTRIBUTION_MODE?: string;
   /** #UnifiedClickId：点击身份格式。默认 uuid（crypto.randomUUID 现状）；设为 unified 启用点分两段统一 ID
    * （Click ID == 出站 SubID == 回传标识，≤32，见 shared/click-id.ts）。回传解析四种格式始终在线。 */
   CLICK_ID_FORMAT?: string;
