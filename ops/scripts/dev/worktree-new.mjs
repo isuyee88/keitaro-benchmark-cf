@@ -45,7 +45,18 @@ function run(cmd, args, cwd = REPO) {
   return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-run("git", ["fetch", "origin", "main"]);
+// 本次 fetch 容错（#1185 轮次 / 承 #1214 残差）：本机 HTTPS 偶发 `git fetch` 报
+// `SSL_read: unexpected eof (errno 10004)`。失败时不崩，而是用本地已有的 origin/main
+// 建树并告警——本地 origin/main 可能略旧，但建树仍可用（后续 rebase 修正），避免阻塞并行 track。
+function fetchOriginMainOrFallback() {
+  try {
+    run("git", ["fetch", "origin", "main"]);
+  } catch {
+    console.warn("[warn] git fetch origin main 失败（可能网络/SSL），用本地 origin/main 建树，请稍后 rebase。");
+  }
+}
+
+fetchOriginMainOrFallback();
 run("git", ["worktree", "add", "-b", branch, target, base]);
 console.log(`[ok] worktree created: ${target} (branch=${branch}, base=${base})`);
 
