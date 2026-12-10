@@ -24,8 +24,14 @@ export function parseEnvInt(raw: string | number | undefined, fallback: number, 
  * **不引入新陈旧**（只沉淀旧 key），且能显著降低「低访问量 colo 在 TTL 到期后的二次回源」——
  * 陈旧上界仍由选择器（version/epoch，selector 边缘缓存 30s + 5s isolate memo）决定，与本值无关。
  */
+/** Cloudflare KV `get({cacheTtl})` 的平台上限（秒）：超过上限的值不会生效，读会退回默认 60s。 */
+export const KV_EDGE_CACHE_TTL_MAX_SEC = 86_400;
+
 export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_KV_CACHE_TTL_SEC">>): number {
-  return parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 2_592_000);
+  // #1187（2026-12-10）：必须夹到平台上限。此前配置写 2592000（30 天）→ 超过 86400 上限被平台忽略，
+  // 实际退回默认 60s，使「内容键 30 天边缘缓存」从未生效：低流量 colo 每 >60s 就回中心，
+  // 实测 /c/64 冷击 worker=376ms 其中 ipdb=365ms，而随后连打仅 10–26ms。
+  return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 2_592_000));
 }
 
 /**
