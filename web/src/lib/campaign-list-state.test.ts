@@ -207,4 +207,26 @@ describe("row page conversion", () => {
     const cleared = writeCampaignListState(serialized, { ...parsed, landing: "" });
     expect(cleared.get("landing")).toBeNull();
   });
+
+  it("#1148 round-trips the Flows Favourite filter so a reload keeps the starred-only list", () => {
+    const parsed = parse("favourite=1");
+    expect(parsed.favourite).toBe("1");
+    const serialized = writeCampaignListState(new URLSearchParams("keep=1"), { ...parsed, q: "Flow" });
+    // 收藏过滤与其它托管参数互不覆盖：同一次写入里 q 与 favourite 都在。
+    expect(serialized.get("q")).toBe("Flow");
+    expect(serialized.get("favourite")).toBe("1");
+    expect(serialized.get("keep")).toBe("1");
+    expect(parse(serialized.toString()).favourite).toBe("1");
+
+    // 取消收藏过滤后不得残留 favourite（URL 即状态真源，刷新不能复活过滤）。
+    const cleared = writeCampaignListState(serialized, { ...parsed, q: "Flow", favourite: undefined });
+    expect(cleared.get("favourite")).toBeNull();
+    expect(cleared.get("q")).toBe("Flow");
+  });
+
+  it("#1148 ignores a non-canonical favourite value instead of filtering on it", () => {
+    expect(parse("favourite=0").favourite).toBeUndefined();
+    expect(parse("favourite=true").favourite).toBeUndefined();
+    expect(parse("favourite=").favourite).toBeUndefined();
+  });
 });

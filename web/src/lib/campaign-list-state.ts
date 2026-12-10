@@ -21,6 +21,8 @@ export interface CampaignListState {
   clicks?: string;
   /** #537 / #677：按关联 Landing ID 过滤 Offers（由 Landings 列表 Offers 计数跳转写入）。 */
   landing?: string;
+  /** #1148 C：`/flows` 列表「Favourite flows」过滤（"1" = 仅 ★ 收藏的 Flow；服务端 `?favourite=1`）。 */
+  favourite?: string;
 }
 
 export const DEFAULT_CAMPAIGN_LIST_STATE: CampaignListState = {
@@ -48,6 +50,7 @@ const MANAGED_KEYS = [
   "dns",
   "clicks",
   "landing",
+  "favourite",
   "page",
   "size",
   "sort",
@@ -97,6 +100,7 @@ export function parseCampaignListState(
     until: custom ? (params.get("until") ?? "") : "",
     clicks: params.get("clicks") === "1" ? "1" : undefined,
     landing: (params.get("landing") ?? "").trim().slice(0, 128) || undefined,
+    favourite: params.get("favourite") === "1" ? "1" : undefined,
   };
 }
 
@@ -118,6 +122,7 @@ export function writeCampaignListState(
   if (state.dns) next.set("dns", state.dns);
   if (state.clicks === "1") next.set("clicks", "1");
   if (state.landing) next.set("landing", state.landing);
+  if (state.favourite === "1") next.set("favourite", "1");
   if (state.page > 0) next.set("page", String(state.page));
   if (state.size !== defaultSize) next.set("size", String(state.size));
   if (state.sort !== DEFAULT_CAMPAIGN_LIST_STATE.sort) next.set("sort", state.sort);

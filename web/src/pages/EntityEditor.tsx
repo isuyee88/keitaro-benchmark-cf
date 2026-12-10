@@ -310,10 +310,15 @@ function FlowRowsEditor({
 }) {
   const commit = (next: FlowRowEntry[]) => onChange(next);
   return (
-    <div className="space-y-2" data-testid="flow-rows-editor">
+    // #1148 D：行布局按**可用宽度**换行（容器查询），不按视口断点——整页编辑器在 768px 仍展开 240px 侧栏，
+    // 视口 ≥md 时 `basis-0 flex-1` 把两个关系选择器各压到 ~74px（#323 要求每个目标控件 ≥160px 可读）。
+    // 容器 <42rem 时每个目标选择器独占一行（basis-full），足够宽才并排；阈值只与可读宽度有关，不放宽断言。
+    // 行内 `items-start`：RelationSelect 在输入框下方还有 Open/New 快捷链接（高度因值而变），
+    // 居中对齐会让同一行的输入框基线错开（桌面端实测 11.33px），按顶部对齐后各控件中心同高。
+    <div className="@container space-y-2" data-testid="flow-rows-editor">
       {rows.map((row, idx) => (
-        <div key={idx} className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 basis-full md:basis-0 md:flex-1">
+        <div key={idx} className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 basis-full @2xl:basis-0 @2xl:flex-1">
             <RelationSelect
               label={`Row ${idx + 1} landing`}
               entity="landings"
@@ -324,7 +329,7 @@ function FlowRowsEditor({
               onChange={(landing_id) => commit(rows.map((r, i) => (i === idx ? { ...r, landing_id } : r)))}
             />
           </div>
-          <div className="min-w-0 basis-full md:basis-0 md:flex-1">
+          <div className="min-w-0 basis-full @2xl:basis-0 @2xl:flex-1">
             <RelationSelect
               label={`Row ${idx + 1} offer`}
               entity="offers"
