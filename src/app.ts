@@ -19,6 +19,7 @@ import { clicks } from "./routes/clicks";
 import { conversions } from "./routes/conversions";
 import { adminRollup } from "./routes/admin-rollup";
 import { adminLogs } from "./routes/admin-logs";
+import { rum } from "./routes/rum";
 import { trackingLinks } from "./routes/tracking-links";
 import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
@@ -219,6 +220,8 @@ app.route("/api/stats", stats);
 app.route("/api/dashboard", dashboard);
 app.route("/api/branding", branding);
 app.route("/api/runtime", runtime);
+// #1195 真实用户测量（RUM）采集端点：独立于 /api/admin/*（登录前首屏 LCP 也可上报）。
+app.route("/api/rum", rum);
 // #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。
 app.route("/api/callbacks/feishu", feishuCallback);
 
