@@ -156,6 +156,11 @@
       "binding": "CACHE_AE",
       "dataset": "keitaro_cache_events",
     },
+    {
+      // #1195 真实用户测量（CWV）：独立数据集，避免与其它 AE 查询/测试互相污染。
+      "binding": "RUM_AE",
+      "dataset": "keitaro_rum_events",
+    },
   ],
   "analytics": {
     "binding": "ANALYTICS_SQL",
@@ -263,6 +268,10 @@
         "binding": "CACHE_AE",
         "dataset": "keitaro_cache_events_preview",
       },
+      {
+        "binding": "RUM_AE",
+        "dataset": "keitaro_rum_events_preview",
+      },
     ],
     "analytics": {
       "binding": "ANALYTICS_SQL",
@@ -284,6 +293,12 @@
         "name": "ADMIN_RATE_LIMITER",
         "namespace_id": "1002",
         "simple": { "limit": 10, "period": 60 },
+      },
+      {
+        // #1195 /api/rum 低流量限流：宽松阈值，防打爆；客户端另有节流+合并。
+        "name": "RUM_RATE_LIMITER",
+        "namespace_id": "1003",
+        "simple": { "limit": 600, "period": 60 },
       },
     ],
   },

@@ -43,6 +43,7 @@ export interface Env {
   CLICK_AE: AnalyticsEngineDataset;
   PROGRESSION_AE: AnalyticsEngineDataset; // #246: isolated foundation, no production producer
   CACHE_AE: AnalyticsEngineDataset; // #933 命中率持久化：独立数据集（keitaro_cache_events）
+  RUM_AE: AnalyticsEngineDataset; // #1195 真实用户测量（CWV）：独立数据集（keitaro_rum_events）
   ANALYTICS_SQL: AnalyticsSQLBinding;
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
@@ -140,6 +141,7 @@ export interface Env {
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
+  RUM_RATE_LIMITER: RateLimit; // #1195 /api/rum 低流量限流（宽松阈值）
   // 管理侧鉴权（secrets：本地 .dev.vars / 生产 wrangler secret）
   ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;
