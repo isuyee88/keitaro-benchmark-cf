@@ -369,20 +369,39 @@ jobs:
             node ops/run.mjs deploy prod --yes
           fi
 
-      - name: Post-deploy health check
+      - name: Post-deploy health check (authoritative — false-success detection)
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          body=$(curl -fsS --max-time 30 https://p.isuyee.com/api/health)
-          echo "$body"
-          echo "$body" | grep -q '"status":"ok"' || { echo "::error::health not ok"; exit 1; }
-          tag=$(echo "$body" | sed -n 's/.*"tag":"\(gh-[0-9a-f]*\)".*/\1/p')
           expected="gh-${{ steps.target.outputs.sha }}"
-          echo "deployed tag: $tag (expected $expected)"
-          if [ "$tag" != "$expected" ]; then
-            echo "::error::Cloudflare 线上版本 ($tag) 与目标提交 ($expected) 不一致，部署未生效！"
+          # 1) API 健康 + 缓存击穿（防读到边缘缓存/瞬态旧版本）
+          body=$(curl -fsS --max-time 30 "https://p.isuyee.com/api/health?cb=$(date +%s%N)")
+          echo "$body"
+          echo "$body" | grep -q '"status":"ok"' || { echo "::error::health not ok (status != ok)"; exit 1; }
+          tag=$(echo "$body" | sed -n 's/.*"tag":"\(gh-[0-9a-f]*\)".*/\1/p')
+          echo "health tag: $tag  (expected $expected)"
+          # 2) 权威活跃版本核验（防假成功：health/curl 可能因缓存或瞬态读到新 tag，而 CF 权威活跃版本其实未切换）
+          active=$(npx wrangler deployments status --name keitaro-benchmark-cf 2>/dev/null || true)
+          echo "--- 权威活跃部署 ---"
+          echo "$active" | head -25
+          # 活跃(100%)部署的 Tag 必须 == expected；且期望 tag 必须出现在部署历史/消息里
+          cur=$(echo "$active" | sed -n 's/.*Tag:  *\(gh-[0-9a-f]*\).*/\1/p' | head -1)
+          if [ -z "$cur" ]; then
+            echo "::error::假成功检测：无法从 wrangler deployments status 读到活跃版本。"
             exit 1
           fi
+          if [ "$cur" != "$expected" ]; then
+            echo "::error::假成功检测：CF 权威活跃版本 ($cur) != 期望 ($expected)；健康检查通过但部署未真正生效。"
+            exit 1
+          fi
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::假成功检测：/api/health tag ($tag) != 期望 ($expected)。"
+            exit 1
+          fi
+          echo "✅ 部署已生效：health ok + 权威活跃版本(100%) = $expected"
 
       - name: Skipped (no credentials)
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready != 'true'
