@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -119,6 +119,54 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", async (t) => {
   assert.equal(localRec.stage, "tests");
   assert.equal(localRec.ok, false);
   assert.equal(localRec.error, "1 failed");
+
+  const round = join(dir, ".gstack", "issue-round");
+  mkdirSync(round, { recursive: true });
+  writeFileSync(
+    join(round, "round-state.json"),
+    JSON.stringify({
+      schema: 1,
+      tasks: [{ id: "tests", pr: 42 }],
+    }),
+  );
+  const repository = { full_name: "isuyee88/keitaro-benchmark-cf" };
+  async function post(event, body) {
+    const payload = JSON.stringify(body);
+    return fetch(`${BASE}/github`, {
+      method: "POST",
+      headers: {
+        "x-github-event": event,
+        "x-github-delivery": event,
+        "x-hub-signature-256": sign(payload),
+      },
+      body: payload,
+    });
+  }
+  const head = "a".repeat(40);
+  const merge = "b".repeat(40);
+  const prEvent = await post("pull_request", {
+    repository,
+    action: "closed",
+    pull_request: { number: 42, head: { sha: head }, merged: true, merge_commit_sha: merge },
+  });
+  assert.equal(prEvent.status, 202);
+  const jobEvent = await post("workflow_job", {
+    repository,
+    action: "completed",
+    workflow_job: {
+      name: "ops extra",
+      workflow_name: "ci",
+      run_id: 82,
+      run_attempt: 1,
+      head_sha: head,
+      conclusion: "failure",
+    },
+  });
+  assert.equal(jobEvent.status, 202);
+  const todo = readFileSync(join(round, "TODO.md"), "utf8");
+  assert.match(todo, new RegExp(`PR #42 merged.*${merge}`));
+  assert.match(todo, /ops extra · FAILURE · unmapped/);
+  assert.match(todo, /deployment evidence pending/);
 });
 
 test("webhook receiver: 缺少密钥时拒绝启动", async () => {

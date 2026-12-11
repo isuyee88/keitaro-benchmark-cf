@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 
 import { appendEvent, repoRoot } from "./agent-inbox.mjs";
+import { applyRound } from "./issue-round.mjs";
 
 function arg(name, fallback = "") {
   const i = process.argv.indexOf(`--${name}`);
@@ -89,6 +90,7 @@ function verifyLocalToken(header) {
 function summarize(event, delivery, payload) {
   const pr = payload?.pull_request;
   const run = payload?.workflow_run;
+  const job = payload?.workflow_job;
   const isDeployCompleted = run?.name === "deploy" && payload?.action === "completed";
   const durationSec =
     run?.created_at && run?.updated_at
@@ -102,19 +104,29 @@ function summarize(event, delivery, payload) {
     delivery,
     action: payload?.action ?? run?.conclusion ?? null,
     pr: pr?.number ?? run?.pull_requests?.[0]?.number ?? null,
-    sha: pr?.head?.sha ?? run?.head_sha ?? payload?.after ?? null,
+    sha: pr?.head?.sha ?? run?.head_sha ?? job?.head_sha ?? payload?.after ?? null,
+    ...(pr
+      ? {
+          headSha: pr.head?.sha ?? null,
+          previousHeadSha: payload.before ?? null,
+          merged: pr.merged ?? null,
+          mergeSha: pr.merged === true ? (pr.merge_commit_sha ?? null) : null,
+        }
+      : {}),
+    updatedAt: pr?.updated_at ?? run?.updated_at ?? job?.completed_at ?? job?.started_at ?? job?.created_at ?? null,
     conclusion: run?.conclusion ?? null,
-    workflow: run?.name ?? null,
-    runId: run?.id ?? null,
+    workflow: run?.name ?? job?.workflow_name ?? null,
+    runId: run?.id ?? job?.run_id ?? null,
     runNumber: run?.run_number ?? null,
     headBranch: run?.head_branch ?? pr?.head?.ref ?? null,
-    attempt: run?.run_attempt ?? null,
+    attempt: run?.run_attempt ?? job?.run_attempt ?? null,
+    ...(job ? { jobs: [{ name: job.name, conclusion: job.conclusion, status: job.status }] } : {}),
     ...(isDeployCompleted
       ? {
-          deployStatus: deployNotShipped ? "NOT_DEPLOYED" : "DEPLOYED",
+          deployStatus: deployNotShipped ? "WORKFLOW_NEEDS_REVIEW" : "WORKFLOW_SUCCEEDED",
           durationSec,
           ...(deployNotShipped
-            ? { deployAlert: `deploy #${run?.run_number ?? "?"} 未部署上线 (${run?.conclusion}, ${durationSec}s)` }
+            ? { deployAlert: `deploy #${run?.run_number ?? "?"} workflow 需复核 (${run?.conclusion}, ${durationSec}s)` }
             : {}),
         }
       : {}),
@@ -181,6 +193,7 @@ const server = createServer((req, res) => {
     const record = isLocal
       ? {
           receivedAt: new Date().toISOString(),
+          updatedAt: payload?.at ?? null,
           event: "local_check",
           source: "local",
           kind: payload?.kind ?? payload?.stage ?? "unknown",
@@ -221,6 +234,13 @@ const server = createServer((req, res) => {
       );
     } catch (e) {
       console.error("[webhook] inbox 写入失败：" + (e instanceof Error ? e.message : String(e)));
+    }
+    try {
+      applyRound({ root: INBOX_ROOT, optional: true });
+    } catch (e) {
+      console.error(
+        "[webhook] issue-round 更新失败，可通过 apply 重放：" + (e instanceof Error ? e.message : String(e)),
+      );
     }
 
     console.log(
