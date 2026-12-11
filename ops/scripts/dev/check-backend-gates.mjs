@@ -43,15 +43,6 @@ const D1_DIRECT_METHODS = ["prepare", "batch", "withSession"];
 //    `adminReadSession`/`parseD1Bookmark` 等，属于 facade 本体而非业务层）。
 const D1_ALLOWED = [/^src\/infra\/db\//, /^src\/lib\/testing\//, /^src\/lib\/hot-path-session\.ts$/];
 
-// G1 已知存量直接 D1 调用（业务层，**上线前已存在**，属待收敛债；按纪律「只报告、不自动改」，
-// 不拦存量以免 CI 红 / 误伤热路径）。新代码不得新增这类调用——gate 会 hard-block 未在此清单的命中。
-//   - src/lib/click-api-token.ts::primary()   → db.withSession("first-primary")，等价 infra/db `dbSession(db,"first-primary")`。
-//   - src/lib/flow-click-ledger-lifetime.ts    → db.batch(statements)，等价 infra/db `executeBatch(db, statements)`。
-const D1_SUPPRESSED = new Set([
-  "src/lib/click-api-token.ts:withSession",
-  "src/lib/flow-click-ledger-lifetime.ts:batch",
-]);
-
 // 允许直接触碰 KV binding 的实现文件（W1 排除区；这些是 infra/cache 的内部实现/统一门面）。
 const KV_ALLOWED = [
   /^src\/infra\/cache\//,
@@ -124,7 +115,7 @@ function statSyncSafe(p) {
 
 /**
  * G1：扫描 src/** 非测试非 infra 文件里直接 `.prepare/.batch/.withSession(...)` 的绕过调用。
- * 命中 D1_SUPPRESSED（已知存量）的不报（仅日志保留注释）。
+ * 非 infra / 非测试代码中的直接调用一律报告。
  * @param {Map<string,string>} files
  * @returns {Array<{file:string,line:number,method:string,code:string,level:"error"}>}
  */
@@ -138,7 +129,7 @@ export function scanD1Bypass(files) {
       const trimmed = lines[i].trim();
       if (isCommentLine(trimmed)) continue;
       const m = re.exec(lines[i]);
-      if (m && !D1_SUPPRESSED.has(`${rel}:${m[1]}`)) {
+      if (m) {
         found.push({
           file: rel,
           line: i + 1,
