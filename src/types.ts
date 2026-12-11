@@ -171,4 +171,6 @@ export interface Env {
   CONNECTOR_VAULT_KEY?: string;
   /** #1192 F6：第三方连接器凭据保险库上一代主密钥（用于双密钥平滑轮换解密）。 */
   CONNECTOR_VAULT_KEY_PREVIOUS?: string;
+  /** #881 Phase 3：管理端边缘首屏预注入回退开关。默认开；设为 false/0/off 关闭内联 window.__DSH_INITIAL__。 */
+  EDGE_FP_INJECTION?: string;
 }

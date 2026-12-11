@@ -38,6 +38,7 @@ import { feishuCallback } from "./routes/feishu-callback";
 import { adminBranding, branding } from "./routes/branding";
 import { adminBootstrap, runtime } from "./routes/runtime";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
+import { collectEdgeFp, edgeFpInlineScript, isEdgeFpInjectionEnabled } from "./lib/edge-fp";
 import { archive } from "./routes/archive";
 import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
@@ -283,10 +284,15 @@ async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): P
       timezone: settings.main.reportTimezone,
       moneyDecimals: settings.main.moneyDecimals,
     }).replace(/</g, "\\u003c");
-    const hydrated = html.replace(
-      "</head>",
-      `<script type="application/json" id="__TC_BOOTSTRAP__">${safeJson}</script></head>`,
-    );
+    // #881 Phase 3：管理端边缘首屏预注入。保留既有 __TC_BOOTSTRAP__（时区/币种，e2e 契约），
+    // 新增 gated 的 window.__DSH_INITIAL__（含品牌元数据），前端 bootstrap 优先读它减少首屏请求。
+    // EDGE_FP_INJECTION=false 可一键回退（isEdgeFpInjectionEnabled 默认开）。
+    let injected = `<script type="application/json" id="__TC_BOOTSTRAP__">${safeJson}</script>`;
+    if (isEdgeFpInjectionEnabled(env)) {
+      const payload = await collectEdgeFp(env, settings);
+      injected += edgeFpInlineScript(payload);
+    }
+    const hydrated = html.replace("</head>", `${injected}</head>`);
     headers.delete("content-length");
     return new Response(hydrated, { status: response.status, statusText: response.statusText, headers });
   } catch {
