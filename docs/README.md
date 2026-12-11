@@ -210,3 +210,5 @@
 - ~~p0-execution-revised.md~~ — 文件不存在
 - ~~parity-execution-todo.md~~ — 文件不存在
 - ~~parity-todo.md~~ — 文件不存在
+
+| 脚本健壮性约定（异常自愈+报告） | [docs/engineering-scripts.md](docs/engineering-scripts.md) |
