@@ -349,12 +349,12 @@ jobs:
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `e2e` (playwright, 106 spec / 992 test) | Non-blocking（灰度） | `${{ needs.e2e.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
-          | `perf-gate` (302 P95 + cache-hit, hermetic) | **Blocking** | `${{ needs.perf-gate.result }}` |
+          | `perf-gate` (302 P95 + cache-hit, hermetic) | Non-blocking（#1187 绩效目标，不做部署/合并阻塞） | `${{ needs.perf-gate.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
           EOF
 
-          for gate in quality unit ops-gate qa cloudflare perf-gate; do
+          for gate in quality unit ops-gate qa cloudflare; do
             case "$gate" in
               quality) res="${{ needs.quality.result }}" ;;
               unit) res="${{ needs.unit.result }}" ;;
