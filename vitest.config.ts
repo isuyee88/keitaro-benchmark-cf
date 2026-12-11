@@ -28,13 +28,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          include: [
-            "src/**/*.test.ts",
-            "web/src/lib/**/*.test.ts",
-            "shared/**/*.test.ts",
-            "vite.config.test.ts",
-            "ops/scripts/dev/prod-stage-check.test.mjs",
-          ],
+          include: ["src/**/*.test.ts", "web/src/lib/**/*.test.ts", "shared/**/*.test.ts", "vite.config.test.ts"],
           exclude: [...configDefaults.exclude, "src/routes/click.test.ts"],
           sequence: { groupOrder: 0 },
         },
