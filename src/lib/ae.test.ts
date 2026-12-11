@@ -59,6 +59,26 @@ it("writes all 10 Sub IDs, preserves indexed first five and roundtrips IPv6", ()
   expect(read.subIds[9]).toBe("sub10");
   expect(read.requestContext.ip).toBe("2001:db8:1234:5678::1234");
 });
+
+it("preserves the entire click when only the optional performance projection exceeds the byte budget", () => {
+  const writeDataPoint = vi.fn();
+  const dataset = { writeDataPoint } as unknown as AnalyticsEngineDataset;
+  writeClickDataPoint(dataset, baseRow);
+  writeClickDataPoint(dataset, {
+    ...baseRow,
+    performance: {
+      config_loaded_ms: 1,
+      ipdb_wait_ms: 0,
+      ipdb_wait_mode: "disabled",
+      carrier_wait_ms: 0,
+      route_ready_ms: 2,
+      isolate_first_click: false,
+      cache: { value: "界".repeat(CLICK_BLOB_SOFT_LIMIT) },
+    },
+  });
+  expect(writeDataPoint).toHaveBeenCalledTimes(2);
+  expect(writeDataPoint.mock.calls[1][0]).toEqual(writeDataPoint.mock.calls[0][0]);
+});
 it.each(["🤖".repeat(10000), String.fromCharCode(34, 92).repeat(10000)])(
   "bounds aggregate UTF-8 and JSON escape bytes",
   (huge) => {

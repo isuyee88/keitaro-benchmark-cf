@@ -40,6 +40,7 @@ import {
   readOfferEpoch,
   capacityCacheKey,
   liveConfigCacheTtlSeconds,
+  type ObserveConfigCache,
 } from "./live-config-cache";
 import { capacityHighWatermarkTtlMs } from "./env-tuning";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
@@ -346,6 +347,7 @@ export async function resolveCapacityOfferCached(
   /** 业务时钟：「今天」的判定用它（调用方可能带固定时钟）；缓存新鲜度恒用真实墙钟。 */
   nowMs?: number,
   defer?: DeferTask,
+  observe?: ObserveConfigCache,
 ): Promise<CapacityOffer> {
   if (!db) {
     // 无 DB 绑定：既没查缓存也没回源，不能谎报 d1（否则 d1From 归因把「无存储」算成冷击）。
@@ -361,7 +363,10 @@ export async function resolveCapacityOfferCached(
   let version: string | null;
   let offerEpoch: string | null;
   try {
-    [version, offerEpoch] = await Promise.all([readLiveConfigVersion(env, defer), readOfferEpoch(env, offerId, defer)]);
+    [version, offerEpoch] = await Promise.all([
+      readLiveConfigVersion(env, defer, observe && ((...args) => observe("version", ...args))),
+      readOfferEpoch(env, offerId, defer, observe && ((...args) => observe("epoch", ...args))),
+    ]);
   } catch {
     // #720/#753 韧性（承 #968 事故）：版本/代次读取故障（瞬态 KV、活体配置、服务降级）→
     // 退化为逐击 D1 回源，而非把异常抛到 click 宽 catch 变成 503 打翻整次点击。
@@ -382,20 +387,32 @@ export async function resolveCapacityOfferCached(
   const businessNow = nowMs ?? Date.now();
   const hitMemo = memo.get(keys.memoKey);
   if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
+    observe?.("memo", "hit");
     onSource?.("memo");
     recordCap(env, "hit", "memo");
     return hitMemo.value;
   }
+  observe?.("memo", hitMemo ? "stale" : "miss");
 
   // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
   // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
   let fromApi;
+  let apiFailed = false;
+  const apiStarted = observe ? performance.now() : 0;
   try {
     fromApi = await readApi(keys.apiUrl);
   } catch {
+    apiFailed = true;
     fromApi = undefined; // Cache API 读故障→跳过该层，继续 KV/D1 回源，不抛。
   }
-  if (fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
+  const apiFresh = fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow, highWatermarkMs);
+  observe?.(
+    "cache_api",
+    apiFailed ? "error" : apiFresh ? "hit" : fromApi ? "stale" : "miss",
+    undefined,
+    performance.now() - apiStarted,
+  );
+  if (fromApi && apiFresh) {
     memo.set(keys.memoKey, fromApi);
     onSource?.("cache");
     recordCap(env, "hit", "cache");
@@ -404,9 +421,12 @@ export async function resolveCapacityOfferCached(
 
   const kv = kvCache(env);
   if (kv && typeof kv.get === "function") {
+    const kvStarted = observe ? performance.now() : 0;
     try {
       const parsed = parse(await kv.get(keys.kvKey, { cacheTtl: Math.max(30, Math.round(ttlMs / 1000)) }));
-      if (parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
+      const kvFresh = parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs);
+      observe?.("kv", kvFresh ? "hit" : parsed.hit ? "stale" : "miss", undefined, performance.now() - kvStarted);
+      if (parsed.hit && kvFresh) {
         memo.set(keys.memoKey, parsed.entry);
         seedCapacityCacheApi(env, keys.apiUrl, parsed.entry, defer);
         onSource?.("kv");
@@ -414,12 +434,14 @@ export async function resolveCapacityOfferCached(
         return parsed.entry.value;
       }
     } catch {
+      observe?.("kv", "error", undefined, performance.now() - kvStarted);
       /* Kv 读故障 → 退化回 D1 */
     }
   }
 
   // 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次。
   let fillPromise = inFlight.get(keys.memoKey);
+  if (fillPromise) observe?.("d1", "in_flight");
   if (!fillPromise) {
     const fetchedAt = Date.now();
     const p = fromD1(db, offerId, nowMs).then((value) => {

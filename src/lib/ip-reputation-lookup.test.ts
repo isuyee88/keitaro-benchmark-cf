@@ -7,6 +7,7 @@ import {
   resetAsnMemo,
   resetBucketMemo,
   classifyClickIp,
+  prefetchIpReputation,
   lookupMobileCarrier,
 } from "./ip-reputation-lookup";
 import type { IpReputationSettings } from "../../shared/ip-reputation";
@@ -54,6 +55,31 @@ beforeEach(() => {
 });
 
 describe("ipdb ASN 读取的 KV 往返", () => {
+  it("records request-local cache layers for cold and warm lookups", async () => {
+    const env = { IP_DB_CACHE: kvWithIndex() };
+    const cold = vi.fn();
+    const warm = vi.fn();
+    const cacheBase = "https://p.isuyee.com";
+    for (const observe of [cold, warm]) {
+      const prefetched = prefetchIpReputation(env, "45.142.26.2", cacheBase, Date.now(), undefined, observe);
+      await classifyClickIp(env, {
+        ip: "45.142.26.2",
+        asn: 9009,
+        settings: SETTINGS,
+        bots: BOTS,
+        cacheBase,
+        prefetched,
+      });
+    }
+    expect(cold).toHaveBeenCalledWith("generation", "kv", "value", expect.any(Number));
+    expect(cold).toHaveBeenCalledWith("metadata", "kv", "value", expect.any(Number), GEN);
+    expect(cold).toHaveBeenCalledWith("bucket", "kv", "value", expect.any(Number));
+    expect(cold).toHaveBeenCalledWith("asn_vpn", "kv", "value", expect.any(Number));
+    expect(warm).toHaveBeenCalledWith("generation", "memo", "value", 0, GEN);
+    expect(warm).toHaveBeenCalledWith("bucket", "memo", "value", 0);
+    expect(warm).toHaveBeenCalledWith("asn_vpn", "memo", "value", 0);
+    expect(warm.mock.calls.some(([part]) => part === "metadata")).toBe(false);
+  });
   it("首次点击读 ASN，后续点击全部命中 memo", async () => {
     const kv = kvWithIndex();
     const env = { IP_DB_CACHE: kv } as unknown as Pick<Env, "IP_DB_CACHE">;
