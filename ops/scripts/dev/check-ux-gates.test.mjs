@@ -62,6 +62,51 @@ test("宽度不超过视口 → 不误报 overflow", () => {
   assert.ok(!out.some((f) => f.kind === "overflow"));
 });
 
+test("最大宽度允许容器收缩，不冒充固定宽度或最小宽度", () => {
+  for (const token of ["max-w-[960px]", "md:max-w-[960px]"]) {
+    assert.ok(
+      !checkLine(`<div className="w-full ${token}" />`, { isAdded: true }).some((f) => f.kind === "overflow"),
+      token,
+    );
+  }
+});
+
+test("最大宽度后仍识别真实固定宽度和最小宽度", () => {
+  for (const token of ["w-[600px]", "min-w-[600px]", "md:w-[600px]", "md:min-w-[600px]"]) {
+    const findings = checkLine(`<div className="max-w-[960px] ${token}" />`, { isAdded: true });
+    assert.ok(
+      findings.some((f) => f.kind === "overflow" && f.severity === "error" && /600px/.test(f.token)),
+      token,
+    );
+  }
+});
+
+test("过小最大宽度仍限制交互触控目标，非交互元素不误报", () => {
+  for (const token of ["max-w-[24px]", "sm:max-w-[24px]"]) {
+    const findings = checkLine(`<button className="${token}">保存</button>`, { isAdded: true });
+    assert.ok(
+      findings.some((f) => f.kind === "touch" && f.severity === "error"),
+      token,
+    );
+    assert.ok(!checkLine(`<div className="${token}" />`).some((f) => f.kind === "touch"), token);
+  }
+});
+
+test("同类多个尺寸逐个检查：前置窄宽度不掩盖后续固定宽度", () => {
+  for (const token of ["sm:w-[200px] w-[600px]", "sm:min-w-[200px] min-w-[600px]"]) {
+    const findings = checkLine(`<div className="max-w-[960px] ${token}" />`, { isAdded: true });
+    assert.ok(
+      findings.some((f) => f.kind === "overflow" && /600px/.test(f.token)),
+      token,
+    );
+  }
+  assert.ok(
+    checkLine('<button className="sm:w-[40px] w-[24px]">保存</button>', { isAdded: true }).some(
+      (f) => f.kind === "touch" && f.severity === "error",
+    ),
+  );
+});
+
 test("横向溢出存量（isAdded=false）→ warn", () => {
   const out = checkLine('      <div className="overflow-x-hidden" />', { isAdded: false });
   assert.equal(out.filter((f) => f.kind === "overflow")[0].severity, "warn");

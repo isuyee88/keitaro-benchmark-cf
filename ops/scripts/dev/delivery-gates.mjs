@@ -33,6 +33,7 @@ export const NON_BLOCKING = ["e2e", "perf", "codex"];
 const PATTERNS = [
   ["qa", [/unit\s*\(qa receiver\)/i, /\bqa receiver\b/i, /^qa$/i]],
   ["unit", [/unit\s*\(vitest\)/i, /^unit$/i]],
+  // quality includes npm run lint's design/UX gates; utility parsing fixes keep this mapping.
   ["quality", [/lint\s*\+\s*typecheck/i, /^quality$/i]],
   ["ops", [/ops release-gate/i, /ops-gate/i, /^ops$/i]],
   ["cloudflare", [/cloudflare-ops/i, /^cloudflare$/i]],

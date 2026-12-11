@@ -59,15 +59,12 @@ test.describe("实体编辑模块连贯业务链", () => {
     await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible();
 
     // 4) 未保存离开保护：改 Name 后关闭 → confirm 放弃 → 离开；不做任何写
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.accept();
-    });
     await page.getByTestId("field-offers-name").fill("Journey Offer Edited");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect.poll(() => seen.length, `预期 1 个确认框，实得 ${seen.length}`).toBe(1);
-    expect(seen).toEqual(["blocked"]);
+    const confirmation = page.getByRole("dialog", { name: "未保存的更改", exact: true });
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation).toHaveCount(1);
+    await confirmation.getByTestId("confirm-accept").click();
     await expect(page).toHaveURL(/\/offers$/);
     expect(fixture.saveRequests.filter((r) => r.method === "PUT")).toHaveLength(0);
   });
@@ -79,15 +76,9 @@ test.describe("实体编辑模块连贯业务链", () => {
     await expect(page).toHaveURL(/\/offers\/new$/);
     await expect(page.getByTestId("fullpage-entity-editor")).toBeVisible(); // modal 挂载后再 Esc（负控）
     // 未改动直接 Esc：无 confirm
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push("blocked");
-      void dialog.dismiss();
-    });
     await page.keyboard.press("Escape");
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/offers$/);
+    await expect(page.getByTestId("confirm-cancel")).toHaveCount(0);
 
     // 成功保存：无 confirm 且单次写
     await page.getByTestId("object-create").click();
@@ -96,9 +87,8 @@ test.describe("实体编辑模块连贯业务链", () => {
     await page.getByTestId("field-offers-name").fill("Clean Save");
     await page.getByTestId("field-offers-url").fill("https://example.com/clean");
     await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect.poll(() => seen.length).toBe(0);
-    expect(seen).toEqual([]);
     await expect(page).toHaveURL(/\/offers$/);
+    await expect(page.getByTestId("confirm-cancel")).toHaveCount(0);
     expect(fixture.saveRequests.filter((r) => r.method === "POST")).toHaveLength(1);
   });
 });
