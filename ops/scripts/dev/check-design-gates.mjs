@@ -30,19 +30,17 @@ const PATTERNS = [
 ];
 
 /**
- * 扫描 `git diff -U0` 输出的新增行，返回违规列表。
- * 纯函数（无 git / 子进程），便于 node --test 直接构造假 diff 验证。
- * 对每个文件/行号/新增行内容做模式匹配，命中即记一条。
+ * 逐行遍历 `git diff -U0` 输出的**新增行**，产出 {file, line, content}。
+ * 纯函数、无子进程，供本文件 `scanAddedLines` 与 #881 新增门禁
+ * `check-ux-gates.mjs` 复用同一套「新文件/行号/新增行」基础设施，避免重复解析 diff。
  *
  * @param {string} diffText `git diff -U0 <base>...HEAD -- web/src` 的输出
- * @returns {Array<{file: string, line: number|null, token: string, kind: string, msg: string}>}
+ * @returns {Generator<{file: string, line: number, content: string}>}
  */
-export function scanAddedLines(diffText) {
-  const violations = [];
+export function* iterAddedLines(diffText) {
   let file = null;
   let addLine = null; // 当前 hunk 新增行的 new-file 行号
-  for (const raw of diffText.split("\n")) {
-    const line = raw;
+  for (const line of diffText.split("\n")) {
     if (line.startsWith("+++")) {
       // `+++ b/web/src/foo.tsx` —— 记录当前文件（去掉 `+++ b/`）
       file = line.replace(/^\+\+\+\s+(?:b\/)?/, "").trim();
@@ -59,12 +57,29 @@ export function scanAddedLines(diffText) {
       const content = line.slice(1);
       const lineno = addLine;
       addLine = addLine == null ? null : addLine + 1;
-      for (const { re, kind, msg } of PATTERNS) {
-        re.lastIndex = 0;
-        const hit = re.exec(content);
-        if (hit) {
-          violations.push({ file, line: lineno, token: hit[0], kind, msg });
-        }
+      if (lineno != null) {
+        yield { file, line: lineno, content };
+      }
+    }
+  }
+}
+
+/**
+ * 扫描 `git diff -U0` 输出的新增行，返回违规列表。
+ * 纯函数（无 git / 子进程），便于 node --test 直接构造假 diff 验证。
+ * 对每个新增行内容做模式匹配，命中即记一条。
+ *
+ * @param {string} diffText `git diff -U0 <base>...HEAD -- web/src` 的输出
+ * @returns {Array<{file: string, line: number|null, token: string, kind: string, msg: string}>}
+ */
+export function scanAddedLines(diffText) {
+  const violations = [];
+  for (const { file, line, content } of iterAddedLines(diffText)) {
+    for (const { re, kind, msg } of PATTERNS) {
+      re.lastIndex = 0;
+      const hit = re.exec(content);
+      if (hit) {
+        violations.push({ file, line, token: hit[0], kind, msg });
       }
     }
   }
