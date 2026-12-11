@@ -140,6 +140,7 @@
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
 - [flow-filters-network-fields.md](flow-filters-network-fields.md)
 - [frontend-plan.md](frontend-plan.md)
+- [frontend-perf-pattern.md](frontend-perf-pattern.md)
 - [frontend-stack-adr-2026-11-24.md](frontend-stack-adr-2026-11-24.md)
 - [goal-compliance-review-2026-11-22.md](goal-compliance-review-2026-11-22.md)
 - [handoff-2026-12-08.md](handoff-2026-12-08.md)
