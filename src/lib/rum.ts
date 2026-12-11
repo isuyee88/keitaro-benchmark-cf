@@ -7,8 +7,8 @@
 //   - 只记录 metric / value / id / delta / pathname（无 query、无 token、无完整 URL），绝不写敏感字段。
 //   - 匿名（未登录）请求只记 metric，path 记为空串（「登录前允许 LCP 上报，但不记敏感」）。
 //   - AE `writeDataPoint` 非阻塞，**不得 await**（避免拖慢请求）；写失败静默丢弃，绝不抛 503。
-//
-// （AnalyticsEngineDataset / AnalyticsEngineDataPoint 为本仓 ambient 全局类型，见 cache-telemetry-ae.ts。）
+
+import type { AnalyticsEngineDataset } from "@cloudflare/workers-types";
 
 /** 与点击/缓存 AE 查询隔离的 RUM 索引命名空间。 */
 export const RUM_INDEX = "__rum";
