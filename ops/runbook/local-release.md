@@ -127,7 +127,7 @@ Bot UA 模块可使用固定脚本 `ops/scripts/dev/bot-ua-stage.mjs` 和 `--mod
 
 PR 描述应列出关联 Issue、环境、命令、退出码、独立审查与已知边界。合并前使用 `readLocalPrEvidence()` 读取精确 PR head 的远端 status 和本地归档，并确认 head 包含当前 main。开放 PR 的证据只能用于审查，不能授权生产上传。
 
-正常合并，禁止直推 main。合并后抓取 main，在同一发布主机/同一 Git common-dir 中检出确切 merge commit；必须干净，且 merge tree 与已验证 PR head tree 相同。若 main、源树或产物改变，应重新验证相关阶段，不复制/编辑收据。合并本身不触发部署。
+正常合并，禁止直推 main。本机 strict 发布须在合并后抓取 main，在同一发布主机/同一 Git common-dir 中检出确切 merge commit；必须干净，且 merge tree 与已验证 PR head tree 相同。若 main、源树或产物改变，应重新验证相关阶段，不复制/编辑收据。当前 Actions 方案 C 按 §5.2 经 main CI 完成事件触发部署，其身份与证据边界按该节核对。
 
 ### 4.1 前端触控 / 横向溢出工程门禁（`check-ux-gates.mjs`，#881 Phase 4）
 
