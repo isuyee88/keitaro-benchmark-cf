@@ -129,6 +129,26 @@ PR 描述应列出关联 Issue、环境、命令、退出码、独立审查与�
 
 正常合并，禁止直推 main。合并后抓取 main，在同一发布主机/同一 Git common-dir 中检出确切 merge commit；必须干净，且 merge tree 与已验证 PR head tree 相同。若 main、源树或产物改变，应重新验证相关阶段，不复制/编辑收据。合并本身不触发部署。
 
+### 4.1 前端触控 / 横向溢出工程门禁（`check-ux-gates.mjs`，#881 Phase 4）
+
+`npm run lint` 尾链新增 `node ops/scripts/dev/check-ux-gates.mjs`，与 `check-design-gates.mjs` 并列，
+扫描 `web/src/**/*.tsx` 的触控目标 / 横向溢出 / 可读性。base 解析与「新增 diff 行」基础设施
+复用 `check-design-gates.mjs` 导出的 `resolveBase` / `iterAddedLines`，不重复造。
+
+**严重度口径（只报告不自动改，防止误伤既有用户能力）：**
+
+| 检查 | ERROR（exit 1 阻止 merge） | WARN（仅提示） |
+| --- | --- | --- |
+| 触控目标过小（交互元素显式 height/width 任一 `< 36px`） | 仅**新增 diff 行** | 存量既有代码 |
+| 横向溢出（显式 `overflow-x`，或固定宽度 `> 375px` 超窄屏视口） | 仅**新增 diff 行** | 存量既有代码 |
+| 可读性（`line-height < 1.4`、`font-size < 13px`） | 永不 | 始终 |
+
+- 交互元素指 Mantine 控件家族（Button/ActionIcon/Input/Select 等）或原生 `button/a/input/select/textarea` 或 `data-mantine-component`；
+  纯展示元素的小高度不触发触控检查，避免误报。
+- base 解析顺序同 `check-design-gates.mjs`（`--base <ref>` > `$DESIGN_GATE_BASE` > `$GITHUB_BASE_REF` >
+  `origin/main` > `main`）；解析不到 base 时 fail-open 跳过，不误伤 lint。
+- 独立回归测试：`node --test ops/scripts/dev/check-ux-gates.test.mjs`（已并入 `test:ops`）。
+
 ## 5. 唯一生产发布入口
 
 发布前设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`，不在命令行或日志回显值。默认 `deployment-smoke` 复用本次生命周期/version/health 实证，不要求管理认证和 Campaign/Flow/Offer 点击 fixture。
