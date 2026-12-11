@@ -38,7 +38,7 @@ test.describe("Mobile viewport (375×667)", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "打开搜索", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "全局搜索" })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "全局搜索" })).toBeFocused();
   });
 
   // TODO: 表格响应式策略待定（横滚 vs 隐藏列 vs 卡片视图）

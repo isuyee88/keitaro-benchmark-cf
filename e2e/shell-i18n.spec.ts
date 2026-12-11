@@ -10,6 +10,7 @@ type Lang = "zh-CN" | "en-US";
 
 const CASES = {
   "zh-CN": {
+    searchOpen: "打开搜索",
     searchLabel: "全局搜索",
     searchPlaceholder: "搜索",
     searchEmpty: "无匹配项",
@@ -26,6 +27,7 @@ const CASES = {
     ok: "确定",
   },
   "en-US": {
+    searchOpen: "Open search",
     searchLabel: "Global search",
     searchPlaceholder: "Search",
     searchEmpty: "No matches",
@@ -70,13 +72,11 @@ for (const lang of ["zh-CN", "en-US"] as const) {
       0,
     );
 
-    const search = page.getByRole("combobox", { name: c.searchLabel });
+    await page.getByRole("button", { name: c.searchOpen, exact: true }).click();
+    const search = page.getByRole("textbox", { name: c.searchLabel });
     await expect(search).toHaveAttribute("placeholder", c.searchPlaceholder);
-    await search.click();
     await search.fill("zzz-no-hit");
-    await expect(page.getByRole("listbox", { name: lang === "zh-CN" ? "搜索结果" : "Search results" })).toContainText(
-      c.searchEmpty,
-    );
+    await expect(page.getByRole("dialog", { name: c.searchLabel })).toContainText(c.searchEmpty);
     await page.keyboard.press("Escape");
   });
 
