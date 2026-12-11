@@ -32,7 +32,7 @@ async function readAddress(child) {
   throw new Error("receiver exited before it started listening");
 }
 
-test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000 }, async (t) => {
+async function startReceiver(t) {
   const dir = mkdtempSync(join(tmpdir(), "wh-"));
   const out = join(dir, "events.jsonl");
   const child = spawn(process.execPath, [RECEIVER, "--port", "0", "--out", out], {
@@ -52,6 +52,19 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
   const BASE = await readAddress(child);
   child.stdout.resume();
   child.stderr.resume();
+  return { BASE, dir, out };
+}
+
+function postLocal(base, body) {
+  return fetch(base + "/local", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-local-token": SECRET },
+    body,
+  });
+}
+
+test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000 }, async (t) => {
+  const { BASE, dir, out } = await startReceiver(t);
 
   // 1) 合法签名 → 202 + 入队
   const payload = JSON.stringify({
@@ -127,7 +140,7 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
     join(round, "round-state.json"),
     JSON.stringify({
       schema: 1,
-      tasks: [{ id: "tests", pr: 42 }],
+      tasks: [{ id: "tests", pr: 42, headSha: "a".repeat(40) }],
     }),
   );
   const repository = { full_name: "isuyee88/keitaro-benchmark-cf" };
@@ -158,6 +171,7 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
     repository,
     action: "completed",
     workflow_job: {
+      status: "completed",
       name: "ops extra",
       workflow_name: "ci",
       run_id: 82,
@@ -169,11 +183,93 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
   assert.equal(jobEvent.status, 202);
   const inboxEvents = listEvents(dir);
   assert.ok(inboxEvents.some((item) => item.event === "pull_request" && item.mergeSha === merge));
-  assert.ok(inboxEvents.some((item) => item.event === "workflow_job" && item.attempt === 1));
+  const job = inboxEvents.find((item) => item.event === "workflow_job");
+  assert.deepEqual(
+    { repo: job.repo, runId: job.runId, attempt: job.attempt, sha: job.sha, jobs: job.jobs },
+    {
+      repo: repository.full_name,
+      runId: 82,
+      attempt: 1,
+      sha: head,
+      jobs: [{ name: "ops extra", conclusion: "failure", status: "completed" }],
+    },
+  );
   const todo = readFileSync(join(round, "TODO.md"), "utf8");
   assert.match(todo, new RegExp(`PR #42 merged.*${merge}`));
   assert.match(todo, /ops extra · FAILURE · unmapped/);
   assert.match(todo, /deployment evidence pending/);
+});
+
+test("webhook receiver: 本地结果拒绝非法形状且保留旧布尔格式和不确定状态", { timeout: 15_000 }, async (t) => {
+  const { BASE, dir, out } = await startReceiver(t);
+  for (const body of [
+    '{"ok":"false"}',
+    "{",
+    "null",
+    "[]",
+    "{}",
+    '{"ok":0}',
+    '{"ok":null}',
+    '{"ok":true,"status":null}',
+    '{"ok":true,"status":"success"}',
+    '{"ok":false,"status":"passed"}',
+    '{"ok":true,"status":"failed"}',
+    '{"ok":false,"status":"unknown"}',
+    '{"ok":true,"status":"interrupted"}',
+  ]) {
+    const response = await postLocal(BASE, body);
+    assert.equal(response.status, 400, body);
+  }
+  assert.equal(existsSync(out), false);
+  assert.deepEqual(listEvents(dir), []);
+
+  const valid = [
+    { ok: true },
+    { ok: false },
+    { ok: true, status: "passed" },
+    { ok: false, status: "failed" },
+    { ok: null, status: "unknown" },
+    { ok: null, status: "interrupted" },
+  ];
+  for (const [index, value] of valid.entries()) {
+    const response = await postLocal(BASE, JSON.stringify({ taskId: String(index), ...value }));
+    assert.equal(response.status, 202);
+  }
+  assert.deepEqual(
+    listEvents(dir).map(({ ok, status, taskId }) => ({ ok, status, taskId })),
+    valid.map(({ ok, status }, index) => ({ ok, status: status ?? null, taskId: String(index) })),
+  );
+});
+
+test("webhook receiver: 收件箱写入失败返回 503，恢复后接受重放", { timeout: 15_000 }, async (t) => {
+  const { BASE, dir } = await startReceiver(t);
+  const blocked = join(dir, ".agent-inbox");
+  writeFileSync(blocked, "a file prevents creating the queue directory");
+  const body = '{"taskId":"retry","ok":false,"status":"failed"}';
+  const failed = await postLocal(BASE, body);
+  assert.equal(failed.status, 503);
+  assert.deepEqual(listEvents(dir), []);
+
+  rmSync(blocked);
+  const retried = await postLocal(BASE, body);
+  assert.equal(retried.status, 202);
+  assert.deepEqual(
+    listEvents(dir).map(({ taskId }) => taskId),
+    ["retry"],
+  );
+});
+
+test("webhook receiver: 投影失败时仍接受已入队的事件", { timeout: 15_000 }, async (t) => {
+  const { BASE, dir } = await startReceiver(t);
+  const round = join(dir, ".gstack", "issue-round");
+  mkdirSync(round, { recursive: true });
+  writeFileSync(join(round, "round-state.json"), "{");
+  const response = await postLocal(BASE, '{"taskId":"replay","ok":true,"status":"passed"}');
+  assert.equal(response.status, 202);
+  assert.deepEqual(
+    listEvents(dir).map(({ taskId }) => taskId),
+    ["replay"],
+  );
 });
 
 test("webhook receiver: 缺少密钥时拒绝启动", async () => {

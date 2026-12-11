@@ -86,6 +86,25 @@ function verifyLocalToken(header) {
   return timingSafeEqual(a, b);
 }
 
+function validLocalResult(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const { ok, status } = payload;
+  switch (status) {
+    case undefined:
+      // 旧发端只发送布尔 ok，不发送 status。
+      return typeof ok === "boolean";
+    case "passed":
+      return ok === true;
+    case "failed":
+      return ok === false;
+    case "interrupted":
+    case "unknown":
+      return ok === null;
+    default:
+      return false;
+  }
+}
+
 /** 提取后续处理最常用的字段，避免下游反复解析原始 payload。 */
 function summarize(event, delivery, payload) {
   const pr = payload?.pull_request;
@@ -190,6 +209,12 @@ const server = createServer((req, res) => {
       payload = {};
     }
 
+    if (isLocal && !validLocalResult(payload)) {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("invalid local result");
+      return;
+    }
+
     const record = isLocal
       ? {
           receivedAt: new Date().toISOString(),
@@ -205,7 +230,7 @@ const server = createServer((req, res) => {
           sha: payload?.sha ?? null,
           taskId: payload?.taskId ?? null,
           status: payload?.status ?? null,
-          ok: payload?.status === "interrupted" ? null : Boolean(payload?.ok),
+          ok: payload.ok,
           summary: payload?.summary ?? null,
           durationMs: payload?.durationMs ?? null,
           error: payload?.error ?? null,
@@ -236,6 +261,9 @@ const server = createServer((req, res) => {
       );
     } catch (e) {
       console.error("[webhook] inbox 写入失败：" + (e instanceof Error ? e.message : String(e)));
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end("inbox write failed");
+      return;
     }
     try {
       applyRound({ root: INBOX_ROOT, optional: true });

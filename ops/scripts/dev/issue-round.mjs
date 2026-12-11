@@ -8,6 +8,7 @@ import { classifyChecks, requiredReady } from "./delivery-gates.mjs";
 
 const defaultRepo = "isuyee88/keitaro-benchmark-cf";
 const shaPattern = /^[a-f0-9]{40}$/i;
+const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const failures = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
 const nonempty = (value) => typeof value === "string" && value.trim().length > 0;
 
@@ -34,11 +35,23 @@ function validReceipt(event) {
   return (
     shaPattern.test(event.mergeSha) &&
     event.tag === `gh-${event.mergeSha}` &&
-    nonempty(event.version) &&
-    nonempty(event.releaseId) &&
+    uuidPattern.test(event.version) &&
+    uuidPattern.test(event.deploymentId) &&
+    uuidPattern.test(event.releaseId) &&
     ["strict", "bypass"].includes(event.evidenceMode) &&
     typeof event.active === "boolean" &&
-    typeof event.health === "boolean"
+    typeof event.health === "boolean" &&
+    event.activePercentage === 100 &&
+    nonempty(event.scope) &&
+    validDeploymentSamples(event.samples) &&
+    !(event.evidenceMode === "bypass" && event.strictReaderFloor !== false)
+  );
+}
+
+function validDeploymentSamples(samples) {
+  return (
+    samples &&
+    ["health", "deployment", "version"].every((key) => Number.isSafeInteger(samples[key]) && samples[key] > 0)
   );
 }
 
@@ -47,22 +60,22 @@ function validDeploymentObservation(event) {
     shaPattern.test(event.baseline) &&
     Number.isSafeInteger(event.runId) &&
     event.runId > 0 &&
+    Number.isSafeInteger(event.attempt) &&
+    event.attempt > 0 &&
     event.originalConclusion === "failure" &&
-    nonempty(event.version) &&
-    nonempty(event.deploymentId) &&
-    nonempty(event.releaseId) &&
+    uuidPattern.test(event.version) &&
+    uuidPattern.test(event.deploymentId) &&
+    uuidPattern.test(event.releaseId) &&
     ["strict", "bypass"].includes(event.evidenceMode) &&
     event.tag === `gh-${event.baseline}` &&
     event.active === true &&
     event.activePercentage === 100 &&
     event.health === true &&
     nonempty(event.scope) &&
-    event.samples &&
-    ["health", "deployment", "version"].every(
-      (key) => Number.isSafeInteger(event.samples[key]) && event.samples[key] > 0,
-    ) &&
+    validDeploymentSamples(event.samples) &&
     event.ok === true &&
     typeof event.strictReaderFloor === "boolean" &&
+    !(event.evidenceMode === "bypass" && event.strictReaderFloor) &&
     nonempty(event.businessAcceptance)
   );
 }
@@ -82,13 +95,26 @@ function validBusiness(event) {
     samples &&
     typeof samples === "object" &&
     !Array.isArray(samples) &&
-    Object.keys(samples).every(nonempty) &&
-    Object.keys(samples).length > 0 &&
-    Object.values(samples).every((count) => Number.isSafeInteger(count) && count > 0)
+    ["cold", "warm"].every(
+      (group) =>
+        Number.isSafeInteger(samples[group]) &&
+        (samples[group] > 0 || (samples[group] === 0 && nonempty(event.groupingReasons?.[group]))),
+    ) &&
+    Object.values(samples).every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    ["cold", "warm"].some((group) => samples[group] > 0)
   );
 }
 
-function recordRun(runs, event) {
+function newerJob(row, prior) {
+  return (
+    !prior ||
+    row.attempt > (prior.attempt ?? 0) ||
+    (row.attempt === prior.attempt &&
+      (isNewer(row, prior) || (timeOf(row) === timeOf(prior) && nonempty(row.conclusion) && !prior.completed)))
+  );
+}
+
+function recordRun(runs, history, event) {
   const { sha, workflow, runId, attempt, kind } = event;
   if (
     !shaPattern.test(sha) ||
@@ -100,12 +126,12 @@ function recordRun(runs, event) {
   )
     return false;
   const key = JSON.stringify([sha, workflow]);
-  const previous = runs[key];
-  if (previous && (runId < previous.runId || (runId === previous.runId && attempt < previous.attempt))) {
-    return true;
-  }
+  const historyKey = JSON.stringify([sha, workflow, runId, attempt]);
+  const current = runs[key];
+  const previous = history[historyKey] ?? (current?.runId === runId ? current : null);
   const sameAttempt = previous?.runId === runId && previous.attempt === attempt;
-  const run = sameAttempt ? previous : { sha, workflow, kind, runId, attempt, jobs: {} };
+  const inherited = previous && previous.attempt < attempt ? previous.jobs : {};
+  const run = sameAttempt ? previous : { sha, workflow, kind, runId, attempt, jobs: inherited };
   const jobs = { ...run.jobs };
   for (const job of Array.isArray(event.jobs) ? event.jobs : []) {
     if (!nonempty(job?.name)) continue;
@@ -114,9 +140,10 @@ function recordRun(runs, event) {
       name: job.name,
       conclusion: job.conclusion ?? job.status ?? "",
       at: job.updatedAt ?? event.updatedAt ?? event.at,
+      attempt,
     };
     const priorJob = jobs[jobKey];
-    if (isNewer(row, priorJob) || (timeOf(row) === timeOf(priorJob) && job.conclusion && !priorJob?.completed)) {
+    if (newerJob({ ...row, conclusion: job.conclusion ?? "" }, priorJob)) {
       jobs[jobKey] = { ...row, completed: nonempty(job.conclusion) };
     }
   }
@@ -124,8 +151,39 @@ function recordRun(runs, event) {
     nonempty(event.conclusion) && isNewer(event, run.summary)
       ? { conclusion: event.conclusion, at: event.updatedAt ?? event.at }
       : run.summary;
-  runs[key] = { ...run, jobs, summary: summary ?? null };
+  const next = { ...run, jobs, summary: summary ?? null };
+  history[historyKey] = next;
+  if (!current || runId > current.runId || (runId === current.runId && attempt >= current.attempt)) {
+    runs[key] = next;
+  } else if (current.runId === runId) {
+    // A partial rerun can arrive before the untouched jobs from its earlier attempt.
+    const inheritedJobs = { ...current.jobs };
+    for (const [jobKey, row] of Object.entries(next.jobs)) {
+      const currentJob = inheritedJobs[jobKey];
+      if (newerJob(row, currentJob)) inheritedJobs[jobKey] = row;
+    }
+    runs[key] = { ...current, jobs: inheritedJobs };
+    history[JSON.stringify([sha, workflow, current.runId, current.attempt])] = runs[key];
+  }
   return true;
+}
+
+function validLocal(event) {
+  if (event.status == null) return typeof event.ok === "boolean";
+  return (
+    (event.status === "passed" && event.ok === true) ||
+    (event.status === "failed" && event.ok === false) ||
+    (["interrupted", "unknown"].includes(event.status) && event.ok === null)
+  );
+}
+
+function taskPr(prs, task) {
+  const observed = prs?.[task.pr];
+  if (!shaPattern.test(task.headSha)) return null;
+  if (observed?.authorHeadSha === task.headSha || observed?.headSha === task.headSha) {
+    return { ...observed, authorHeadSha: task.headSha };
+  }
+  return { headSha: task.headSha, authorHeadSha: task.headSha, action: "snapshot" };
 }
 
 /** Keep observations separate from the coordinator's authored tasks and historical records. */
@@ -134,97 +192,164 @@ export function reduceRound(state, events) {
   const repo = state.repo ?? defaultRepo;
   const prior = state.observations ?? {};
   const prs = { ...prior.prs };
+  for (const task of state.tasks.filter((row) => row.pr)) {
+    const anchored = taskPr(prs, task);
+    if (anchored) prs[task.pr] = anchored;
+    else delete prs[task.pr];
+  }
   const runs = { ...prior.runs };
-  const receipts = { ...prior.receipts };
-  const business = { ...prior.business };
-  const deploymentObservations = { ...prior.deploymentObservations };
+  const runHistory = { ...prior.runHistory };
+  const rejectedEvidence = { ...prior.rejectedEvidence };
+  const validated = (records, kind, validate) =>
+    Object.fromEntries(
+      Object.entries(records ?? {}).filter(([key, value]) => {
+        if (validate(value)) return true;
+        rejectedEvidence[JSON.stringify([kind, key])] = {
+          ...value,
+          rejection: "Evidence schema invalid; independent verification pending",
+        };
+        return false;
+      }),
+    );
+  const receipts = validated(prior.receipts, "release-receipt", validReceipt);
+  const business = validated(prior.business, "business-evidence", validBusiness);
+  const deploymentObservations = validated(
+    prior.deploymentObservations,
+    "deployment-observation",
+    validDeploymentObservation,
+  );
   const local = { ...prior.local };
   const processed = new Set(state.processed ?? []);
   const taskIds = new Set(state.tasks.map((task) => task.id));
   const prNumbers = new Set(state.tasks.map((task) => Number(task.pr)).filter(Boolean));
   const ordered = [...events].filter(Boolean).sort((a, b) => timeOf(a) - timeOf(b));
 
-  for (const event of ordered) {
-    const key = event.delivery ? `github:${event.delivery}` : event.id == null ? null : String(event.id);
-    if (!key || processed.has(key)) continue;
-    const taskId = event.taskId ?? event.stage;
-    const headSha = event.headSha ?? event.sha;
-    const pr = Number(event.pr);
-    if (
-      event.source === "local" &&
-      taskIds.has(taskId) &&
-      (typeof event.ok === "boolean" || ["interrupted", "unknown"].includes(event.status))
-    ) {
-      const key = JSON.stringify([taskId, headSha ?? null]);
-      if (isNewer(event, local[key])) {
-        local[key] = {
-          status: ["interrupted", "unknown"].includes(event.status)
-            ? "interrupted"
-            : (event.status ?? (event.ok ? "passed" : "failed")),
-          ok: ["interrupted", "unknown"].includes(event.status) ? null : event.ok,
-          summary: [
-            event.summary,
-            ["interrupted", "unknown"].includes(event.status) ? null : event.ok ? null : event.error,
-          ]
-            .filter(nonempty)
-            .join(" · "),
-          at: event.updatedAt ?? event.at,
-        };
+  let progressed;
+  do {
+    progressed = false;
+    for (const event of ordered) {
+      const key = event.delivery ? `github:${event.delivery}` : event.id == null ? null : String(event.id);
+      if (!key || processed.has(key) || !timeOf(event)) continue;
+      const taskId = event.taskId ?? event.stage;
+      const headSha = event.headSha ?? event.sha;
+      const pr = Number(event.pr);
+      if (event.source === "local") {
+        const task = state.tasks.find((row) => row.id === taskId);
+        if (
+          !task ||
+          !validLocal(event) ||
+          event.project !== (state.project ?? "track") ||
+          (event.repo != null && event.repo !== repo) ||
+          (task.pr && Number(event.pr) !== Number(task.pr)) ||
+          ((task.pr || task.headSha) && !shaPattern.test(headSha))
+        )
+          continue;
+        const check = event.stage ?? event.kind;
+        if (!nonempty(check)) continue;
+        const localKey = JSON.stringify([taskId, headSha ?? null, check]);
+        const previous = local[localKey];
+        const interrupted = ["interrupted", "unknown"].includes(event.status);
+        const assertion =
+          interrupted || !isNewer(event, previous?.assertion)
+            ? previous?.assertion
+            : {
+                ok: event.ok,
+                at: event.updatedAt ?? event.at,
+                summary: [event.summary, event.ok ? null : event.error].filter(nonempty).join(" · "),
+              };
+        if (isNewer(event, previous)) {
+          local[localKey] = {
+            taskId,
+            headSha: headSha ?? null,
+            check,
+            assertion: assertion ?? null,
+            status: ["interrupted", "unknown"].includes(event.status)
+              ? "interrupted"
+              : (event.status ?? (event.ok ? "passed" : "failed")),
+            ok: ["interrupted", "unknown"].includes(event.status) ? null : event.ok,
+            summary: [
+              event.summary,
+              ["interrupted", "unknown"].includes(event.status) ? null : event.ok ? null : event.error,
+            ]
+              .filter(nonempty)
+              .join(" · "),
+            at: event.updatedAt ?? event.at,
+          };
+        } else if (assertion !== previous?.assertion) {
+          local[localKey] = { ...previous, assertion };
+        }
+      } else if (event.repo !== repo) {
+        continue;
+      } else if (event.kind === "pull_request" && prNumbers.has(pr) && shaPattern.test(headSha)) {
+        if (!["opened", "reopened", "synchronize", "closed"].includes(event.action)) continue;
+        const taskHead = state.tasks.find((task) => Number(task.pr) === pr && shaPattern.test(task.headSha))?.headSha;
+        const previous = prs[pr];
+        if (!previous) continue;
+        const advances = event.previousHeadSha === previous.headSha;
+        const sameHead = headSha === previous.headSha;
+        const fillsMergeSha =
+          previous?.merged === true &&
+          !previous.mergeSha &&
+          headSha === previous.headSha &&
+          event.merged === true &&
+          shaPattern.test(event.mergeSha);
+        const conflicts =
+          sameHead &&
+          timeOf(event) === timeOf(previous) &&
+          previous.merged !== true &&
+          event.merged !== true &&
+          ((previous.action === "closed" && event.action === "reopened") ||
+            (previous.action === "reopened" && event.action === "closed") ||
+            previous.action === "conflict");
+        if (conflicts) {
+          prs[pr] = { ...previous, action: "conflict", merged: null, mergeSha: null };
+        } else if (
+          fillsMergeSha ||
+          (previous.merged !== true &&
+            ((sameHead &&
+              (isNewer(event, previous) || (timeOf(event) === timeOf(previous) && event.action === "closed"))) ||
+              (!sameHead && advances && timeOf(event) >= timeOf(previous))))
+        ) {
+          const merged = event.action === "closed" ? (event.merged ?? null) : null;
+          prs[pr] = {
+            headSha,
+            authorHeadSha: taskHead,
+            action: event.action,
+            merged,
+            mergeSha: merged === true && shaPattern.test(event.mergeSha) ? event.mergeSha : null,
+            at: event.updatedAt ?? event.at,
+          };
+        } else if (!sameHead) continue;
+      } else if (["ci", "deploy", "workflow_run", "workflow_job"].includes(event.kind)) {
+        if (!recordRun(runs, runHistory, event)) continue;
+      } else if (event.source === "round-evidence" && event.kind === "release-receipt" && validReceipt(event)) {
+        if (isNewer(event, receipts[event.mergeSha])) receipts[event.mergeSha] = { ...event };
+      } else if (
+        event.source === "round-evidence" &&
+        event.kind === "deployment-observation" &&
+        validDeploymentObservation(event)
+      ) {
+        const key = JSON.stringify([event.baseline, event.runId, event.attempt]);
+        if (isNewer(event, deploymentObservations[key])) deploymentObservations[key] = { ...event };
+      } else if (
+        event.source === "round-evidence" &&
+        event.kind === "business-evidence" &&
+        taskIds.has(event.taskId) &&
+        validBusiness(event)
+      ) {
+        const key = JSON.stringify([taskId, event.baseline]);
+        if (isNewer(event, business[key])) business[key] = { ...event };
+      } else {
+        continue;
       }
-    } else if (event.repo !== repo) {
-      continue;
-    } else if (event.kind === "pull_request" && prNumbers.has(pr) && shaPattern.test(headSha)) {
-      if (!["opened", "reopened", "synchronize", "closed"].includes(event.action)) continue;
-      const previous = prs[pr];
-      const sameTime = previous && timeOf(event) === timeOf(previous);
-      const advances =
-        sameTime &&
-        (event.previousHeadSha === previous.headSha ||
-          (headSha === previous.headSha && ["closed", "reopened"].includes(event.action)));
-      const fillsMergeSha =
-        previous?.merged === true &&
-        !previous.mergeSha &&
-        headSha === previous.headSha &&
-        event.merged === true &&
-        shaPattern.test(event.mergeSha);
-      if (fillsMergeSha || (previous?.merged !== true && (isNewer(event, previous) || advances))) {
-        const merged = event.action === "closed" ? (event.merged ?? null) : null;
-        prs[pr] = {
-          headSha,
-          action: event.action,
-          merged,
-          mergeSha: merged === true && shaPattern.test(event.mergeSha) ? event.mergeSha : null,
-          at: event.updatedAt ?? event.at,
-        };
-      }
-    } else if (["ci", "deploy", "workflow_run", "workflow_job"].includes(event.kind)) {
-      if (!recordRun(runs, event)) continue;
-    } else if (event.source === "round-evidence" && event.kind === "release-receipt" && validReceipt(event)) {
-      if (isNewer(event, receipts[event.mergeSha])) receipts[event.mergeSha] = { ...event };
-    } else if (
-      event.source === "round-evidence" &&
-      event.kind === "deployment-observation" &&
-      validDeploymentObservation(event)
-    ) {
-      const key = JSON.stringify([event.baseline, event.runId]);
-      if (isNewer(event, deploymentObservations[key])) deploymentObservations[key] = { ...event };
-    } else if (
-      event.source === "round-evidence" &&
-      event.kind === "business-evidence" &&
-      taskIds.has(event.taskId) &&
-      validBusiness(event)
-    ) {
-      const key = JSON.stringify([taskId, event.baseline]);
-      if (isNewer(event, business[key])) business[key] = { ...event };
-    } else {
-      continue;
+      processed.add(key);
+      progressed = true;
     }
-    processed.add(key);
-  }
+  } while (progressed);
   return {
     ...state,
     processed: [...processed].sort(),
-    observations: { prs, runs, receipts, business, deploymentObservations, local },
+    observations: { prs, runs, runHistory, receipts, business, deploymentObservations, rejectedEvidence, local },
   };
 }
 
@@ -235,30 +360,39 @@ const line = (value) =>
 
 function taskSummary(state, task) {
   const observations = state.observations ?? {};
-  const pr = observations.prs?.[task.pr];
+  const pr = taskPr(observations.prs, task);
   const head = pr?.headSha ?? task.headSha;
   const merge = pr?.mergeSha;
-  const check = observations.local?.[JSON.stringify([task.id, head ?? null])];
+  const checks = Object.values(observations.local ?? {}).filter(
+    (row) => row.taskId === task.id && row.headSha === (head ?? null),
+  );
   const receipt = observations.receipts?.[merge];
   const acceptance = observations.business?.[JSON.stringify([task.id, merge ?? head ?? state.baseline])];
   const details = [];
-  let failed = check ? check.status === "failed" : task.status === "failed";
-  if (check) {
+  let failed =
+    task.status === "failed" || checks.some((check) => check.assertion?.ok === false || check.status === "failed");
+  for (const check of checks) {
     const status = check.status === "interrupted" ? "interrupted/unknown" : check.status;
-    details.push(`local ${status}${check.summary ? ` · ${line(check.summary)}` : ""}`);
+    details.push(`local ${status} · ${line(check.check)}${check.summary ? ` · ${line(check.summary)}` : ""}`);
+    if (check.status === "interrupted" && check.assertion?.ok === false) {
+      details.push(`prior local failure retained · ${line(check.assertion.summary)}`);
+    }
   }
   if (task.pr) {
-    const status = !pr
-      ? "PR evidence pending"
-      : pr.merged
-        ? "merged"
-        : pr.action !== "closed"
-          ? "open"
-          : pr.merged === false
-            ? "closed without merge"
-            : "closed, merge unknown";
+    const status =
+      !pr || pr.action === "snapshot"
+        ? "PR evidence pending"
+        : pr.action === "conflict"
+          ? "PR state conflict, reconciliation pending"
+          : pr.merged
+            ? "merged"
+            : pr.action !== "closed"
+              ? "open"
+              : pr.merged === false
+                ? "closed without merge"
+                : "closed, merge unknown";
     details.push(`PR #${task.pr} ${status}${head ? ` · head ${head}` : ""}${merge ? ` · merge ${merge}` : ""}`);
-    failed ||= pr?.action === "closed" && pr.merged === false;
+    failed ||= (pr?.action === "closed" && pr.merged === false) || pr?.action === "conflict";
   }
   const runs = Object.values(observations.runs ?? {}).sort((a, b) => a.workflow.localeCompare(b.workflow));
   for (const run of runs) {
@@ -278,8 +412,16 @@ function taskSummary(state, task) {
       .filter((observation) => observation.baseline === merge)
       .sort((a, b) => a.runId - b.runId);
     for (const recheck of rechecks) {
+      const original = Object.values(observations.runHistory ?? {}).some(
+        (run) =>
+          run.sha === merge &&
+          run.runId === recheck.runId &&
+          run.attempt === recheck.attempt &&
+          (run.kind === "deploy" || run.workflow.toLowerCase() === "deploy") &&
+          run.summary?.conclusion?.toLowerCase() === recheck.originalConclusion,
+      );
       details.push(
-        `original workflow failure retained · readonly_reverified · run ${recheck.runId} · ${recheck.evidenceMode} · active ${line(recheck.version)} at ${recheck.activePercentage}% · health ok · ${line(recheck.tag)} · release ${line(recheck.releaseId)} · ${line(recheck.at)}`,
+        `${original ? "original workflow failure retained" : "original workflow failure not linked"} · readonly_reverified · imported, independent verification pending · run ${recheck.runId} attempt ${recheck.attempt} · ${recheck.evidenceMode} · active ${line(recheck.version)} at ${recheck.activePercentage}% · health ok · ${line(recheck.tag)} · release ${line(recheck.releaseId)} · ${line(recheck.at)}`,
       );
       if (recheck.evidenceMode === "bypass" || !recheck.strictReaderFloor) {
         details.push("strict reader floor not verified");
@@ -288,15 +430,19 @@ function taskSummary(state, task) {
     const deployed = receipt?.active && receipt.health;
     details.push(
       deployed
-        ? `deployment verified · ${receipt.evidenceMode} · version ${line(receipt.version)} · release ${line(receipt.releaseId)}`
+        ? `deployment evidence imported · independent verification pending · ${receipt.evidenceMode} · version ${line(receipt.version)} · release ${line(receipt.releaseId)}`
         : "deployment evidence pending",
     );
     failed ||= Boolean(receipt && !deployed);
   }
   if (task.pr || acceptance)
-    details.push(acceptance ? `business ${acceptance.ok ? "verified" : "failed"}` : "business evidence pending");
+    details.push(
+      acceptance
+        ? `business evidence imported · reported ${acceptance.ok ? "passed" : "failed"} · independent verification pending`
+        : "business evidence pending",
+    );
   failed ||= acceptance?.ok === false;
-  const status = task.status === "failed" && check?.ok ? "local recovered" : task.status;
+  const status = task.status;
   return { task, status, details, failed };
 }
 
