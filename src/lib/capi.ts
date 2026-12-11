@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
 import { batchInsertAdminLogs } from "./admin-logs";
+import { mainSettingsSchema } from "./settings";
 
 export const CAPI_SETTINGS_KEY = "capi";
 export const CAPI_PLATFORMS = ["facebook", "tiktok", "google"] as const;
@@ -117,6 +118,17 @@ export async function saveCapiConfig(db: D1Database, config: CapiConfig): Promis
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
     [CAPI_SETTINGS_KEY, JSON.stringify(config)],
   );
+}
+
+/** 全局默认货币（app_settings `main`，脱敏仅取 currency；缺失回退 USD）。非热路径，供 cron 自动投递使用。 */
+export async function readCapiCurrency(db: D1Database): Promise<string> {
+  try {
+    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = 'main'");
+    if (row) return mainSettingsSchema.parse(JSON.parse(row.value)).currency;
+  } catch {
+    // 缺省/非 JSON 主设置 → 回退 USD。
+  }
+  return "USD";
 }
 
 /** 令牌只读自 env secret（绝不落库/回显）。 */
@@ -769,4 +781,56 @@ export async function recentCapiLogs(
         LIMIT ?`,
     [Math.min(Math.max(Math.floor(limit), 1), 50)],
   );
+}
+
+// ---------------------------------------------------------------------------
+// #1188 F8-P1：Cron 自动投递接线（最小可行部分）
+// ---------------------------------------------------------------------------
+
+/** Cron 自动投递的可注入选项（生产只用 now；测试注入 fetch/store/dispatch 以避免真实出站）。 */
+export interface CapiAutoDispatchOptions {
+  /** 测试注入：覆盖时间源（转发给 runCapiDispatch）。 */
+  now?: () => number;
+  /** 每平台单次投递上限（转发给 runCapiDispatch，受其 1..50 夹取）。 */
+  limit?: number;
+  /** 测试注入：出站 fetch 实现。 */
+  fetchImpl?: typeof fetch;
+  /** 测试注入：store 工厂（默认 createD1CapiStore）。 */
+  storeFactory?: (db: D1Database) => CapiStore;
+  /** 测试注入：单平台调度实现（默认 runCapiDispatch）。 */
+  dispatchImpl?: typeof runCapiDispatch;
+}
+
+/**
+ * #1188 F8-P1 自动投递入口：读取 CAPI 配置，对每个「已启用」平台执行 runCapiDispatch。
+ *
+ * 复用既有 outbox/会话语义，不新增写路径：
+ *   - 待投递来源 = conversions（按平台游标之后、status ∈ approved/sale/...）；
+ *   - 成功后游标前移（等价「标记已投递」）；
+ *   - 失败游标不动，由下一次 cron 有界重试（单次内 CAPI_MAX_ATTEMPTS=2，不无限）；
+ *   - 无启用平台 → 返回 []（空转，0 外部调用、0 出站）。
+ *
+ * 非热路径（cron 5 分钟槽），由 cron.ts 调用；手动 /dispatch 端点语义不变。
+ */
+export async function runCapiAutoDispatch(env: Env, options: CapiAutoDispatchOptions = {}): Promise<DispatchSummary[]> {
+  const config = await readCapiConfig(env.DB);
+  const enabledPlatforms = CAPI_PLATFORMS.filter((platform) => config[platform].enabled);
+  if (enabledPlatforms.length === 0) return [];
+  const currency = await readCapiCurrency(env.DB);
+  const store = (options.storeFactory ?? createD1CapiStore)(env.DB);
+  const dispatch = options.dispatchImpl ?? runCapiDispatch;
+  const summaries: DispatchSummary[] = [];
+  for (const platform of enabledPlatforms) {
+    summaries.push(
+      await dispatch(
+        capiSecretEnv(env),
+        platform,
+        config,
+        currency,
+        { now: options.now, limit: options.limit, fetchImpl: options.fetchImpl },
+        store,
+      ),
+    );
+  }
+  return summaries;
 }

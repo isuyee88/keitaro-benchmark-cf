@@ -1,8 +1,10 @@
 // capi.test.ts —— #542 广告平台转化回传基础（配置/映射/出站/调度/幂等）。
 import { describe, expect, it } from "vitest";
 import { vi } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 
 import { createTestD1 } from "./testing/sqlite-d1";
+import type { Env } from "../types";
 import {
   buildPlatformPayload,
   capiConfigSchema,
@@ -13,6 +15,7 @@ import {
   parsePlatformInput,
   parseProviderError,
   readCapiConfig,
+  runCapiAutoDispatch,
   runCapiDispatch,
   sanitizeSubIds,
   saveCapiConfig,
@@ -561,5 +564,130 @@ describe("D1 store 集成（真实 SQLite D1）", async () => {
     expect(res.ok).toBe(true);
     expect(calledUrl).toContain("measurement_id=G-TEST12345");
     expect(calledUrl).toContain("api_secret=g-secret-xyz");
+  });
+});
+
+describe("runCapiAutoDispatch（cron 自动投递接线，#1188 F8-P1）", async () => {
+  /** 构造「D1 + 令牌 env」的最小 Env，供 cron 自动投递入口使用。 */
+  function autoEnv(db: D1Database): Env {
+    return { ...TOKEN_ENV, DB: db } as unknown as Env;
+  }
+
+  it("有待投递转化 → dispatch 被调并对成功者推进游标（标记已投递）", async () => {
+    const db = await createTestD1();
+    const config = enabledConfig("facebook", "pixel-1");
+    await saveCapiConfig(db, config);
+
+    const createdAt = new Date(Date.now() - 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+      )
+      .bind("conv-auto-1", "click-auto-1", "11", "21", 9.99, createdAt)
+      .run();
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const summaries = await runCapiAutoDispatch(autoEnv(db), {
+      now: Date.now,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].platform).toBe("facebook");
+    expect(summaries[0].delivered).toBe(true);
+    expect(summaries[0].conversions).toBe(1);
+
+    const after = await readCapiConfig(db);
+    expect(after.facebook.cursor).toBe(createdAt);
+    expect(after.facebook.cursorId).toBe("conv-auto-1");
+
+    const logs = await db.prepare("SELECT category, action FROM admin_logs WHERE category = 'capi'").all();
+    expect(logs.results).toHaveLength(1);
+    expect((logs.results?.[0] as { action: string }).action).toBe("outbound_event");
+  });
+
+  it("投递失败 → 游标不动（保留重试），不标记已投递", async () => {
+    const db = await createTestD1();
+    const config = enabledConfig("facebook", "pixel-1");
+    await saveCapiConfig(db, config);
+
+    const createdAt = new Date(Date.now() - 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+      )
+      .bind("conv-auto-fail", "click-auto-fail", "11", "21", 5, createdAt)
+      .run();
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("provider err", { status: 500 }));
+    const summaries = await runCapiAutoDispatch(autoEnv(db), {
+      now: Date.now,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(summaries[0].delivered).toBe(false);
+    const after = await readCapiConfig(db);
+    // 游标未推进 → 下次 cron 会重试这一条（有界：单次内 CAPI_MAX_ATTEMPTS=2）。
+    expect(after.facebook.cursor).toBeUndefined();
+  });
+
+  it("窗口内无待投递转化 → 空转，不发任何出站请求", async () => {
+    const db = await createTestD1();
+    const config = enabledConfig("facebook", "pixel-1");
+    await saveCapiConfig(db, config);
+
+    const fetchMock = vi.fn();
+    const summaries = await runCapiAutoDispatch(autoEnv(db), {
+      now: Date.now,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].attempted).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("无启用平台 → 返回 [] 空转，不发任何出站请求", async () => {
+    const db = await createTestD1();
+    // 不写入任何 CAPI 配置（默认全禁用）。
+    const fetchMock = vi.fn();
+    const summaries = await runCapiAutoDispatch(autoEnv(db), {
+      now: Date.now,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(summaries).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("仅启用平台被投递；未启用/未配置平台不在结果中", async () => {
+    const db = await createTestD1();
+    await saveCapiConfig(
+      db,
+      capiConfigSchema.parse({
+        schemaVersion: 1,
+        facebook: { enabled: true, sourceId: "pixel-only", eventName: "Purchase" },
+        tiktok: { enabled: false, sourceId: "", eventName: "Purchase" },
+      }),
+    );
+    const createdAt = new Date(Date.now() - 60_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?)`,
+      )
+      .bind("conv-only-1", "click-only-1", "11", "21", 3, createdAt)
+      .run();
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const summaries = await runCapiAutoDispatch(autoEnv(db), {
+      now: Date.now,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    // 只有 facebook 被投递；tiktok 未启用 → 不在结果。
+    expect(summaries.map((s) => s.platform)).toEqual(["facebook"]);
+    expect(summaries[0].delivered).toBe(true);
   });
 });

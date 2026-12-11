@@ -32,6 +32,7 @@ import { runAlarmEvaluation } from "./lib/alarm-cron";
 import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
+import { runCapiAutoDispatch } from "./lib/capi";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -327,6 +328,34 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           JSON.stringify({
             event: "connector-sync",
             cron: controller.cron,
+            error: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      }
+    }
+
+    // #1188 F8-P1：CAPI 转化自动投递（每 5 分钟）。读取 CAPI 配置，对每个启用平台执行
+    // runCapiDispatch——成功后游标前移（=标记已投递），失败游标不动，由下一次 cron 有界重试
+    // （单次内 CAPI_MAX_ATTEMPTS=2，不无限）。无启用平台 → 空转（0 外部调用）。手动 /dispatch 端点半点不碰。
+    if (env.DB) {
+      try {
+        const capiSummaries = await runCapiAutoDispatch(env, { now: () => nowMs });
+        if (capiSummaries.length > 0) {
+          console.log(
+            JSON.stringify({
+              event: "capi-autodispatch",
+              cron: controller.cron,
+              at: new Date(nowMs).toISOString(),
+              summaries: capiSummaries,
+            }),
+          );
+        }
+      } catch (e) {
+        console.warn(
+          JSON.stringify({
+            event: "capi-autodispatch",
+            cron: controller.cron,
+            at: new Date(nowMs).toISOString(),
             error: e instanceof Error ? e.message : String(e),
           }),
         );
