@@ -28,7 +28,17 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
       { id: "o1", name: "Editable offer", url: "https://offer.example.test", status: "paused", network_id: "n300" },
       ...catalog("o", "Offer", { url: "https://offer.example.test", status: "active" }),
     ],
-    flows: [{ id: "f1", name: "Editable flow", campaign_id: "c1", offer_id: "o300", state: "inactive" }],
+    flows: [
+      {
+        id: "f1",
+        name: "Editable flow",
+        campaign_id: "c1",
+        campaign_ids: ["c1"],
+        campaign_count: 1,
+        offer_id: "o300",
+        state: "inactive",
+      },
+    ],
     landings: catalog("l", "Landing", { campaign_id: "c1", type: "local", state: "active" }),
     sources: catalog("s", "Source", { type: "manual", status: "active" }),
     networks: catalog("n", "Network", { status: "active" }),
@@ -57,14 +67,19 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
     expect.soft(unexpected, "Every API request must be handled by the relation fixture").toEqual([]);
     return respond(route, 503, { ok: false, error: "Unmocked API request" });
   });
-  await page.route("**/api/rum", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/rum", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
   await mockBrandingApi(page);
   await mockCampaignClickApiMetadata(page);
   await mockSettingsApi(page);
   await page.route("**/api/admin/auth/me**", (route) =>
     respond(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );
-  await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
+  await page.route(
+    /\/api\/report\/(group|networks|over|progression|progression\/landings|range|saved)(\?|$)/,
+    (route) => (route.request().method() === "GET" ? respond(route, 200, { ok: true, rows: [] }) : route.fallback()),
+  );
   await page.route("**/api/runtime/currency", (route) => respond(route, 200, { currency: "USD", rates: { USD: 1 } }));
   await page.route("**/api/admin/flows/*/monitoring-tasks**", (route) => respond(route, 200, { ok: true, tasks: [] }));
   // Network 编辑器会预拉连接器配置（NetworkConnectorPanel）；不桩会算作「未 mock 的 API 请求」。
@@ -393,7 +408,7 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
 });
 
 test("#881 selects a literal Group name and clears it as a separate action", async ({ page }) => {
-  await relationFixture(page, { groups: [{ id: "g1", name: "__clear__" }] });
+  const fixture = await relationFixture(page, { groups: [{ id: "g1", name: "__clear__" }] });
   await page.goto("/offers/o1");
   await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
   const input = combo(page, "Group");
@@ -415,6 +430,16 @@ test("#881 selects a literal Group name and clears it as a separate action", asy
   await expect(input).toHaveValue("");
   await expect(input).toHaveAttribute("aria-expanded", "false");
   await expect(input).not.toHaveAttribute("aria-activedescendant", /.+/);
+
+  await input.press("ArrowDown");
+  await expect(input).toHaveAttribute("aria-activedescendant", (await clear.getAttribute("id"))!);
+  await selected.hover();
+  await expect(input).toHaveAttribute("aria-activedescendant", (await selected.getAttribute("id"))!);
+  await input.press("Enter");
+  await expect(input).toHaveValue("__clear__");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.saves.length).toBe(1);
+  expect(fixture.saves[0].body.group_name).toBe("__clear__");
 });
 
 test("#292 failed search and later page show retry without clearing the selected relation", async ({ page }) => {

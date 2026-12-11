@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Combobox, ScrollArea, TextInput, useCombobox } from "@mantine/core";
 import { Link } from "react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -53,26 +53,37 @@ export default function RelationSelect({
 }) {
   const client = useQueryClient();
   const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const listId = `${id}-options`;
   const restoringFocus = useRef(false);
   const hadCreateOpen = useRef(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  const [active, setActive] = useState(-1);
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const singular = ENTITY_CONFIGS[entity].singular;
+  const dropdownOpen = open && !disabled;
+  const combobox = useCombobox({
+    opened: dropdownOpen,
+    onOpenedChange: setOpen,
+    onDropdownClose: () => {
+      setQuery("");
+      setSearch("");
+    },
+    loop: false,
+  });
+  const { closeDropdown, openDropdown, resetSelectedOption, targetRef } = combobox;
+
   useEffect(() => {
     if (createOpen) {
       hadCreateOpen.current = true;
     } else if (hadCreateOpen.current) {
       hadCreateOpen.current = false;
       restoringFocus.current = true;
-      input.current?.focus();
+      targetRef.current?.focus();
+      restoringFocus.current = false;
     }
-  }, [createOpen]);
+  }, [createOpen, targetRef]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(query.trim()), 200);
@@ -97,7 +108,7 @@ export default function RelationSelect({
       const next = offset + last.rows.length;
       return last.rows.length > 0 && next < last.total && next <= 100_000 ? next : undefined;
     },
-    enabled: open && !disabled,
+    enabled: dropdownOpen,
     retry: false,
     staleTime: 30_000,
   });
@@ -119,37 +130,40 @@ export default function RelationSelect({
     !excludeIds.includes(value) &&
     canSelectEntityReference(detail.data, state) &&
     (!campaignId || detail.data?.campaign_id === campaignId);
-  const items = [
-    ...(query.trim() ? [] : [{ value: "", label: emptyLabel, id: "__clear" }]),
-    ...(!query.trim() && canPin && !rows.some((row) => String(row[valueKey]) === value)
-      ? [{ value, label: selectedLabel, id: `__selected-${value}` }]
-      : []),
-    ...rows.map((row) => ({ value: String(row[valueKey] ?? ""), label: rowLabel(entity, row), id: String(row.id) })),
-  ];
   const searching = query.trim() !== search;
-  useEffect(() => {
-    if (open && !searching && active >= 0)
-      document.getElementById(`${id}-option-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [id, open, searching, active, items.length]);
+  const items = searching
+    ? []
+    : [
+        ...(query.trim() ? [] : [{ optionValue: "clear", value: "", label: emptyLabel }]),
+        ...(!query.trim() && canPin && !rows.some((row) => String(row[valueKey]) === value)
+          ? [{ optionValue: `entity:${value}`, value, label: selectedLabel }]
+          : []),
+        ...rows.map((row) => {
+          const reference = String(row[valueKey] ?? "");
+          return { optionValue: `entity:${reference}`, value: reference, label: rowLabel(entity, row) };
+        }),
+      ];
+  const itemsByOption = new Map(items.map((item) => [item.optionValue, item]));
+  const optionOrder = JSON.stringify(items.map((item) => item.optionValue));
 
-  const close = () => {
-    setOpen(false);
-    setQuery("");
-    setSearch("");
-    setActive(-1);
+  useLayoutEffect(() => {
+    resetSelectedOption();
+    targetRef.current?.removeAttribute("aria-activedescendant");
+  }, [dropdownOpen, optionOrder, query, resetSelectedOption, targetRef]);
+
+  // Mantine 9.9 keeps keyboard ARIA state inside Target, separate from store actions such as hover and reset.
+  // Expose the option returned by the store so the cursor and aria-activedescendant always move together.
+  const exposeActiveOption = (optionId: string | null) => {
+    if (optionId) targetRef.current?.setAttribute("aria-activedescendant", optionId);
+    else targetRef.current?.removeAttribute("aria-activedescendant");
   };
   const choose = (next: string) => {
     onChange(next);
-    close();
+    closeDropdown();
   };
-  const dropdownOpen = open && !disabled;
-  const combobox = useCombobox({
-    opened: dropdownOpen,
-    onDropdownClose: () => close(),
-  });
   // #1148：下拉是当前最上层可交互浮层，展开期间注册到 dialog 栈；Escape 由本层消费（收起下拉、还原选中值）。
   // 否则整页/子弹窗在 window capture 级抢走 Escape 并直接关闭编辑器（见 lib/dialog-layer.ts）。
-  useEscapeLayer(close, dropdownOpen);
+  useEscapeLayer(() => closeDropdown("keyboard"), dropdownOpen);
   const create = useMutation({
     mutationFn: () =>
       createEntity(
@@ -173,92 +187,99 @@ export default function RelationSelect({
   };
 
   return (
-    <div ref={root} className="relative min-w-0 flex-1">
+    <div className="relative min-w-0 flex-1">
       <Combobox
         store={combobox}
         zIndex={360}
         withinPortal
         keepMounted={false}
-        onOptionSubmit={(val) => choose(val === "__clear__" ? "" : val)}
+        onOptionSubmit={(optionValue) => {
+          const item = itemsByOption.get(optionValue);
+          if (item) choose(item.value);
+        }}
       >
-        <Combobox.Target>
-          <input
-            ref={input}
+        <Combobox.Target
+          withExpandedAttribute
+          withKeyboardNavigation={false}
+          aria-expanded={dropdownOpen}
+          aria-controls={dropdownOpen ? listId : undefined}
+        >
+          <TextInput
             aria-label={label}
-            role="combobox"
-            aria-expanded={open}
-            aria-controls={`${id}-options`}
-            aria-activedescendant={open && active >= 0 && items[active] ? `${id}-option-${active}` : undefined}
             aria-autocomplete="list"
             aria-describedby={detail.isError ? `${id}-detail-error` : undefined}
-            className="tc-input w-full"
-            autoComplete="off"
             data-testid={testId}
             disabled={disabled}
             placeholder={`Search ${ENTITY_CONFIGS[entity].title.toLowerCase()}…`}
-            value={open ? query : selectedLabel}
+            value={dropdownOpen ? query : selectedLabel}
             onFocus={() => {
-              if (restoringFocus.current) {
-                restoringFocus.current = false;
-                return;
-              }
-              setOpen(true);
-              setQuery("");
-              setActive(-1);
+              if (!restoringFocus.current) openDropdown();
             }}
-            onClick={() => setOpen(true)}
+            onClick={() => openDropdown("mouse")}
             onChange={(event) => {
               setQuery(event.target.value);
-              setActive(-1);
-              setOpen(true);
+              openDropdown();
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
-                setOpen(true);
-                setActive((index) =>
-                  Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1))),
-                );
-              } else if (event.key === "Enter" && open) {
+                if (!dropdownOpen) {
+                  openDropdown("keyboard");
+                  // The portaled options mount after the keyboard opens the dropdown.
+                  window.requestAnimationFrame(() => {
+                    if (
+                      targetRef.current?.getAttribute("aria-expanded") === "true" &&
+                      combobox.getSelectedOptionIndex() === -1
+                    ) {
+                      exposeActiveOption(combobox.selectFirstOption());
+                    }
+                  });
+                  return;
+                }
+                if (!items.length) return;
+                if (combobox.getSelectedOptionIndex() === -1) exposeActiveOption(combobox.selectFirstOption());
+                else if (event.key === "ArrowDown") exposeActiveOption(combobox.selectNextOption());
+                else exposeActiveOption(combobox.selectPreviousOption());
+              } else if (event.key === "Enter" && dropdownOpen) {
                 event.preventDefault();
-                if (!searching && !pages.isFetching && items[active]) choose(items[active].value);
-              } else if (event.key === "Tab") close();
-              // Escape 不在这里处理：下拉展开时由 useEscapeLayer 作为栈顶消费（含 preventDefault +
-              // stopImmediatePropagation），避免下层 dialog 抢走事件；收起后 Escape 继续归下层（离开编辑器）。
+                if (!searching && !pages.isFetching) combobox.clickSelectedOption();
+              } else if (event.key === "Tab") closeDropdown("keyboard");
             }}
           />
         </Combobox.Target>
         <Combobox.Dropdown p={0}>
           <ScrollArea.Autosize mah={256} type="scroll">
-            <Combobox.Options id={`${id}-options`} aria-label={`${label} options`}>
+            <Combobox.Options id={listId} aria-label={`${label} options`}>
               {(searching || pages.isLoading) && (
                 <p role="status" className="px-3 py-2 text-sm">
                   Loading {ENTITY_CONFIGS[entity].title.toLowerCase()}…
                 </p>
               )}
-              {!searching &&
-                items.map((item, index) => (
-                  <Combobox.Option
-                    key={item.id}
-                    id={`${id}-option-${index}`}
-                    value={item.value || "__clear__"}
-                    active={item.value === value}
-                    selected={active === index}
-                    // WAI-ARIA 1.2 单选 listbox：选中态只能由 aria-selected 表达。
-                    // Mantine Combobox.Option 只输出 data-combobox-active / data-combobox-selected，
-                    // 从不输出 aria-selected（#874 迁移丢失的旧实现语义），因此这里显式补齐；
-                    // 键盘光标（selected/active）继续用 data 标记，不参与 aria-selected。
-                    aria-selected={item.value === value}
-                    onMouseMove={() => setActive(index)}
-                  >
-                    <div className="flex w-full items-baseline justify-between gap-3 text-sm">
-                      <span>{item.label}</span>
-                      {item.value && valueKey === "id" && (
-                        <span className="text-xs text-[var(--tc-text-muted)]">#{item.value}</span>
-                      )}
-                    </div>
-                  </Combobox.Option>
-                ))}
+              {items.map((item, index) => (
+                <Combobox.Option
+                  key={item.optionValue}
+                  value={item.optionValue}
+                  active={item.value === value}
+                  // WAI-ARIA 1.2 单选 listbox：选中态只能由 aria-selected 表达。
+                  // Mantine Combobox.Option 只输出 data-combobox-active / data-combobox-selected，
+                  // 从不输出 aria-selected（#874 迁移丢失的旧实现语义），因此这里显式补齐；
+                  // 键盘光标（selected/active）继续用 data 标记，不参与 aria-selected。
+                  aria-selected={item.value === value}
+                  onMouseMove={(event) => {
+                    if (combobox.getSelectedOptionIndex() === index) return;
+                    combobox.selectOption(index);
+                    exposeActiveOption(event.currentTarget.id);
+                  }}
+                >
+                  <div className="flex w-full items-baseline justify-between gap-3 text-sm">
+                    <span>{item.label}</span>
+                    {item.value && valueKey === "id" && (
+                      <span className="text-xs text-[var(--tc-text-muted)]">#{item.value}</span>
+                    )}
+                  </div>
+                </Combobox.Option>
+              ))}
               {!searching && !pages.isLoading && !pages.isError && rows.length === 0 && (
                 <Combobox.Empty>No matching {singular.toLowerCase()}</Combobox.Empty>
               )}
@@ -302,7 +323,7 @@ export default function RelationSelect({
                 event.preventDefault();
                 event.stopPropagation();
                 setDraft(query.trim());
-                close();
+                closeDropdown("mouse");
                 create.reset();
                 setCreateOpen(true);
               }}
@@ -364,18 +385,15 @@ export default function RelationSelect({
                 if (draft.trim() && !create.isPending) create.mutate();
               }}
             >
-              <label className="block space-y-2 text-sm">
-                <span>{entity === "domains" ? "Domain" : "Name"}</span>
-                <input
-                  autoFocus
-                  required
-                  aria-label={entity === "domains" ? "Domain" : "Name"}
-                  className="tc-input w-full"
-                  value={draft}
-                  disabled={create.isPending}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-              </label>
+              <TextInput
+                autoFocus
+                required
+                withAsterisk={false}
+                label={entity === "domains" ? "Domain" : "Name"}
+                value={draft}
+                disabled={create.isPending}
+                onChange={(event) => setDraft(event.target.value)}
+              />
               {create.isError && (
                 <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
                   {(create.error as Error).message}
