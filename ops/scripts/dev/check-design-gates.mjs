@@ -99,9 +99,11 @@ function refExists(ref, cwd) {
 /**
  * 解析 base 引用。返回第一个可解析的 ref，否则 null。
  * @param {string[]} args CLI 参数
+ * @param {{ refExists?: (ref: string, cwd: string) => boolean }} [opts]
+ *   可选依赖注入，便于浅克隆（无 main/origin/main）下确定性单测；默认走真实 git 查询。
  * @returns {string|null}
  */
-export function resolveBase(args) {
+export function resolveBase(args, { refExists: existsRef = refExists } = {}) {
   const candidates = [];
   const idx = args.indexOf("--base");
   if (idx !== -1 && args[idx + 1]) candidates.push(args[idx + 1]);
@@ -114,7 +116,7 @@ export function resolveBase(args) {
   candidates.push("main");
   const cwd = process.cwd();
   for (const ref of candidates) {
-    if (refExists(ref, cwd)) return ref;
+    if (existsRef(ref, cwd)) return ref;
   }
   return null;
 }

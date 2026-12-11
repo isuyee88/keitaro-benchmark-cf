@@ -84,14 +84,19 @@ test("行高 < 1.4 → readability warn；>= 阈值不误伤", () => {
 });
 
 // ── base 分辨率（复用 check-design-gates.resolveBase） ────────────────────
+// 单测注入 mock refExists，不依赖真实 git ref（CI 的 ops-gate 是浅克隆，main/origin/main 可能不存在）。
 test("--base CLI 优先解析存在 ref", () => {
-  assert.equal(resolveBase(["--base", "main"]), "main");
+  assert.equal(
+    resolveBase(["--base", "main"], { refExists: (ref) => ref === "main" }),
+    "main",
+  );
 });
 
 test("无 --base 时回落到 origin/main 或 main（非空）", () => {
-  const base = resolveBase([]);
-  assert.equal(typeof base, "string");
-  assert.ok(base.length > 0);
+  const base = resolveBase([], {
+    refExists: (ref) => ref === "origin/main" || ref === "main",
+  });
+  assert.ok(base === "origin/main" || base === "main");
 });
 
 // ── diff 新增行基础设施（iterAddedLines 复用自 check-design-gates） ────────
