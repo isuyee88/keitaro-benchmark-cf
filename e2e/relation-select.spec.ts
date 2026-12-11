@@ -54,8 +54,10 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
         body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
       });
     unexpected = [...unexpected, `${route.request().method()} ${new URL(route.request().url()).pathname}`];
+    expect.soft(unexpected, "Every API request must be handled by the relation fixture").toEqual([]);
     return respond(route, 503, { ok: false, error: "Unmocked API request" });
   });
+  await page.route("**/api/rum", (route) => route.fulfill({ status: 204 }));
   await mockBrandingApi(page);
   await mockCampaignClickApiMetadata(page);
   await mockSettingsApi(page);
@@ -388,6 +390,31 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
   await input.press("Tab");
   const groups = await search(page, "Group", "Duplicate");
   await expect(groups.getByRole("option", { name: "Duplicate group", exact: true })).toHaveCount(1);
+});
+
+test("#881 selects a literal Group name and clears it as a separate action", async ({ page }) => {
+  await relationFixture(page, { groups: [{ id: "g1", name: "__clear__" }] });
+  await page.goto("/offers/o1");
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Group");
+  const list = await search(page, "Group", "__clear__");
+  await list.getByRole("option", { name: "__clear__", exact: true }).click();
+  await expect(input).toHaveValue("__clear__");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+
+  await input.click();
+  await expect(list).toBeVisible();
+  await expect(input).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);
+  const selected = list.getByRole("option", { name: "__clear__", exact: true });
+  await expect(selected).toHaveAttribute("aria-selected", "true");
+  const clear = list.getByRole("option").first();
+  await input.press("ArrowUp");
+  await expect(input).toHaveAttribute("aria-activedescendant", (await clear.getAttribute("id"))!);
+  await expect(selected).toHaveAttribute("aria-selected", "true");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(input).not.toHaveAttribute("aria-activedescendant", /.+/);
 });
 
 test("#292 failed search and later page show retry without clearing the selected relation", async ({ page }) => {
