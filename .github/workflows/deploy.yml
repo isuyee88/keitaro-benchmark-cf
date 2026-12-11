@@ -1,23 +1,9 @@
 name: deploy
 
-# 生产部署自动化（用户 2026-12-04 提议：让 GitHub Actions 自己部署到 Cloudflare）。
-#
-# 设计原则：**不绕过仓库既有发布门禁**。
-#   本 workflow 不是裸 `wrangler deploy`（AGENTS.md 明令禁止），而是调用仓库唯一发布入口
-#   `node ops/run.mjs deploy prod --yes`（strict）。strict 真实校验（2026-12-10 回代码核实）：
-#     1) 干净 checkout，HEAD 等于当前远端 main，且该 main 提交恰好对应一个已合并到 main 的 PR
-#        （`ops/scripts/dev/manual-release.mjs:53-59,100-106`）；
-#     2) 该 PR head 上**恰好一条** `local/preflight` success commit status
-#        （`ops/scripts/dev/local-release-evidence.mjs:162-177`）；
-#     3) `<git-common-dir>/local-release-evidence/<head>/` 下的 preflight.json / stage.json / business.json
-#        归档，且 PR head tree 与 main merge tree 一致（`local-release-evidence.mjs:92-104,199-207`）；
-#     4) 上一版 reader floor 的独立权威证据（`ops/scripts/dev/local-deploy.mjs`）。
-#   runner 内补齐第 2、3 项：检出精确 PR head → 跑仓库 preflight 脚本 → 归档收据 → 发布 status；
-#   再用真实远端绑定（vite dev --mode remote）+ 只读业务验收 script（ops/scripts/dev/prod-stage-check.mjs）
-#   在 runner 内生成并归档 stage/business 证据（local-remote 模式）。故 preflight+stage+business 三收据
-#   现在都可在 runner 内齐备；若仍有 strict 证据缺失（通常是还依赖发布本机的 reader floor 上一版独立权威证据），
-#   自动部署会在 strict 门禁处**明确失败**并在 job summary 给出本机发布指引，绝不退回 `--bypass`。
-#   事故应急只保留手动 workflow_dispatch 且显式勾选 `bypass=true` 的入口（release.json 记录 evidenceMode=bypass）。
+# 方案 C（#1196，用户于 2026-12-11 确认）：自动部署使用 CI 验证结果，发布身份为 evidenceMode=bypass。
+# 发布入口仍校验干净的 exact-main、已合并 PR、源码树、build/bundle、D1/DO、capture、单次上传与健康。
+# strict 的本机 preflight/stage/business 归档及 reader floor 由本机发布路径校验。bypass 收据不能作为 strict reader floor。
+# GitHub runner 的 remote 模式未能生成所需的 D1 业务证据，因此本工作流不生成本机 strict 收据。
 #
 # 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（e2e/perf/codex）conclusion=failure，
 #   使自动部署不触发 → hotfix 合入后长时间不自动上线。故部署门禁与 merge 的 --early 对齐：
@@ -27,12 +13,9 @@ name: deploy
 #   CLOUDFLARE_API_TOKEN   —— 需 D1 Edit / Workers Scripts Edit / Workers KV Storage Edit /
 #                             Durable Objects Edit / Account Settings Read（迁移与健康核验需要）
 #   CLOUDFLARE_ACCOUNT_ID  —— 账户 ID
-#   （GITHUB_TOKEN 由 Actions 自动提供，用于 gh api 发布状态与查询已合并 PR）
+#   （GITHUB_TOKEN 用于查询 CI、main、已合并 PR，以及触发被取代版本的追赶任务。）
 #
-# 触发：
-#   1) ci 在 main 上 completed（success 或「仅 flaky 非阻塞失败」）→ 自动 strict 部署
-#      （若 secrets 缺失、preflight 或 strict 证据不满足则明确失败并写 job summary；永不自动 bypass）
-#   2) 手动 workflow_dispatch（默认同样 strict；仅显式勾选 bypass=true 才是事故应急 bypass）
+# 触发：ci 在 main 上 completed，或手动 workflow_dispatch。两者都由本工作流以 bypass 发布。
 
 on:
   workflow_run:
@@ -42,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       bypass:
-        description: "事故应急：跳过本地 preflight/stage 证据门禁（仍执行 D1/DO/上传/健康核验）"
+        description: "在日志中标注显式应急发布（本工作流均记录 evidenceMode=bypass）"
         type: boolean
         default: false
 
@@ -53,8 +36,6 @@ concurrency:
 
 permissions:
   contents: read
-  # 发布 local/preflight commit status（strict 的精确 head 证据）。
-  statuses: write
   pull-requests: read
   # 允许 superseded 时自愈：dispatch 一个部署最新 main 的 run。
   actions: write
@@ -75,8 +56,6 @@ jobs:
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     environment: production
-    # strict 证据预生成会在 runner 内真实跑一遍 lint/typecheck/unit/ops/Codex 自检（与 ci.yml 的阻塞门禁同源），
-    # 叠加 build/上传/健康核验，留足 60 分钟。
     timeout-minutes: 60
     steps:
       - name: Resolve target commit
@@ -166,183 +145,6 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
 
-      # strict 门禁绑定的是「本次发布对应 merged PR 的 head commit」，不是 main 的 merge commit：
-      #   manual-release.mjs:100-106 → readLocalReleaseEvidence；local-release-evidence.mjs:162-177
-      #   要求 PR head 上恰好一条 local/preflight success；:92-104 要求 common-dir 下该 head 的
-      #   preflight.json / stage.json / business.json；:199-207 要求 head tree == merge tree。
-      # 故本步骤解析 merged PR 与精确 head/tree，检出该 head，用仓库既有脚本真实跑
-      # lint/typecheck/unit/ops/Codex 自检并归档收据、发布 commit status（若已有唯一 success 则复用，
-      # 不重复发布 —— strict 只接受恰好一条）。stage/business 归档只存在于发布本机，见失败摘要。
-      - name: Preflight — certify and publish local/preflight (DISABLED — 方案C 走 --bypass，不需要 preflight 收据)
-        id: preflight
-        if: false
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo="${{ github.repository }}"
-          target="${{ steps.target.outputs.sha }}"
-          pulls="$(gh api "repos/$repo/commits/$target/pulls?per_page=100")"
-          merged="$(printf '%s' "$pulls" | jq --arg sha "$target" \
-            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]')"
-          if [ "$(printf '%s' "$merged" | jq 'length')" -ne 1 ]; then
-            echo "::error::目标 main 提交 $target 必须恰好对应一个已合并到 main 的 PR（strict 要求 merged PR + 精确 head）。实际：$merged"
-            exit 1
-          fi
-          number="$(printf '%s' "$merged" | jq -r '.[0].number')"
-          head="$(printf '%s' "$merged" | jq -r '.[0].head.sha')"
-          merge_tree="$(gh api "repos/$repo/git/commits/$target" --jq .tree.sha)"
-          head_tree="$(gh api "repos/$repo/git/commits/$head" --jq .tree.sha)"
-          if [ -z "$head" ] || [ "$merge_tree" != "$head_tree" ]; then
-            echo "::error::PR #$number head tree ($head_tree) 与 main merge tree ($merge_tree) 不一致；strict 要求同树，请先把分支更新到最新 main 再合并。"
-            exit 1
-          fi
-          echo "strict 证据目标：main=$target pr=#$number head=$head tree=$head_tree"
-
-          statuses="$(gh api "repos/$repo/commits/$head/status?per_page=100")"
-          count="$(printf '%s' "$statuses" | jq '[.statuses[] | select(.context == "local/preflight")] | length')"
-          success="$(printf '%s' "$statuses" | jq '[.statuses[] | select(.context == "local/preflight" and .state == "success")] | length')"
-          publish=false
-          if [ "$count" -eq 0 ]; then
-            publish=true
-          elif [ "$count" -ne 1 ] || [ "$success" -ne 1 ]; then
-            echo "::error::PR head $head 上 local/preflight 状态数量=$count success=$success；strict 只接受恰好一条 success，重复或失败状态无法靠再发布一条修复（请用新提交重跑）。"
-            exit 1
-          fi
-
-          git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --no-tags origin "refs/pull/$number/head"
-          git checkout --detach "$head"
-          if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
-            echo "::error::检出 PR head 后工作树不干净，无法认证精确 HEAD。"
-            git status --porcelain --untracked-files=normal
-            exit 1
-          fi
-          node ops/scripts/dev/preflight-push.mjs
-          if [ "$publish" = "true" ]; then
-            node ops/scripts/dev/preflight-push.mjs --publish
-          else
-            echo "复用 PR head 上已有的唯一 local/preflight success；只归档收据，不重复发布状态。"
-          fi
-
-          common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
-          receipt="$common/local-release-evidence/$head/preflight.json"
-          if [ ! -f "$receipt" ]; then
-            echo "::error::未生成 $receipt；strict 发布要求精确 PR head 的 preflight 收据。"
-            exit 1
-          fi
-          git checkout --detach "$target"
-          test "$(git rev-parse HEAD)" = "$target"
-
-          {
-            echo "## strict 证据清单（PR #$number，head=$head）"
-            echo ""
-            echo "- ✅ local/preflight 收据：\`local-release-evidence/$head/preflight.json\`"
-            if [ "$publish" = "true" ]; then
-              echo "- ✅ local/preflight commit status：已发布 success"
-            else
-              echo "- ✅ local/preflight commit status：复用已有 success（未重复发布）"
-            fi
-            if [ -f "$common/local-release-evidence/$head/stage.json" ] && [ -f "$common/local-release-evidence/$head/business.json" ]; then
-              echo "- ✅ remote stage 归档（stage.json / business.json）：已存在"
-            else
-              echo "- ⏭️ remote stage 归档（stage.json / business.json）：由后续「Stage evidence」步骤在 runner 内生成（此时尚未运行）。"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # 停用说明（#1196 方案 C，用户 2026-12-11 定夺）：方向 A（GHA runner 用 vite --mode remote 连真实远端
-      # D1 生成 strict stage/business 证据）经三次 E2E 确认**不可行** —— CI 沙箱内 workerd 经 remote 绑定连不上
-      # 远端 D1（health 非 2xx，与审计"本地健康 db:unreachable"一致）。自动部署改为方案 C（CI 已验证部署）：
-      # 满足【merged PR + 精确 main/tree + preflight/build/bundle + 全 CI 阻塞门禁绿】即以 --bypass 上线并
-      # 如实记录 evidenceMode=bypass（该发布不作后续 strict 的 reader floor）；stage/business 的 remote-联调
-      # 证据由发布本机在部署后补充/应急。preflight 步骤（local/preflight commit status + preflight.json）继续保留。
-      - name: Stage evidence — generate local-remote receipts (DISABLED — GHA 沙箱连不上远端 D1)
-        id: stage
-        if: false
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          ADMIN_JWT_SECRET: ${{ secrets.ADMIN_JWT_SECRET }}
-          POSTBACK_KEY: ${{ secrets.POSTBACK_KEY }}
-          CLICK_TOKEN_SECRET: ${{ secrets.CLICK_TOKEN_SECRET }}
-          CLICK_TOKEN_SECRET_PREVIOUS: ${{ secrets.CLICK_TOKEN_SECRET_PREVIOUS }}
-        run: |
-          set -euo pipefail
-          repo="${{ github.repository }}"
-          target="${{ steps.target.outputs.sha }}"
-          pulls="$(gh api "repos/$repo/commits/$target/pulls?per_page=100")"
-          merged="$(printf '%s' "$pulls" | jq --arg sha "$target" \
-            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]')"
-          if [ "$(printf '%s' "$merged" | jq 'length')" -ne 1 ]; then
-            echo "::error::目标 main 提交 $target 必须恰好对应一个已合并到 main 的 PR；无法在 runner 内确定精确 head 生成 stage/business 证据。"
-            exit 1
-          fi
-          number="$(printf '%s' "$merged" | jq -r '.[0].number')"
-          head="$(printf '%s' "$merged" | jq -r '.[0].head.sha')"
-
-          git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --no-tags origin "refs/pull/$number/head"
-          git checkout --detach "$head"
-          test "$(git rev-parse HEAD)" = "$head"
-
-          # 运行时生成 .dev.vars（gitignored，不入库）：worker 以这些绑定在 remote 模式启动并校验 admin 登录。
-          cat > .dev.vars <<EOF
-          ADMIN_USERNAME=$ADMIN_USERNAME
-          ADMIN_PASSWORD=$ADMIN_PASSWORD
-          ADMIN_JWT_SECRET=$ADMIN_JWT_SECRET
-          POSTBACK_KEY=$POSTBACK_KEY
-          CLICK_TOKEN_SECRET=$CLICK_TOKEN_SECRET
-          CLICK_TOKEN_SECRET_PREVIOUS=$CLICK_TOKEN_SECRET_PREVIOUS
-          EOF
-          chmod 600 .dev.vars
-
-          base="http://127.0.0.1:8810"
-          npx vite dev --mode remote --port 8810 --strictPort &
-          VITE_PID=$!
-          trap 'kill "$VITE_PID" 2>/dev/null || true; rm -f .dev.vars' EXIT
-
-          echo "等待 vite dev --mode remote 就绪（HTTP 可达即可，最多 180s）..."
-          ok=0
-          for i in $(seq 1 60); do
-            # 仅要求 vite/worker 可响应（remote 模式的 /api/health 可能报 degraded/db:unreachable，
-            # 不代表绑定全挂）；真正的业务验收由下方 stage-verify --check prod-stage-check 做 admin 登录+报表只读判定。
-            if curl -fsS --max-time 15 "$base/api/health" >/dev/null 2>&1; then
-              ok=1
-              break
-            fi
-            sleep 3
-          done
-          if [ "$ok" != "1" ]; then
-            echo "::error::vite dev --mode remote 在 180s 内未就绪（HTTP 不可达）；无法生成本机缺失的 stage/business 证据（检查 .dev.vars / CLOUDFLARE 凭据 / vite 是否启动）。"
-            exit 1
-          fi
-          echo "remote stage 源已就绪：$base"
-
-          common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
-          if [ ! -f "$common/local-release-evidence/$head/preflight.json" ]; then
-            echo "preflight 收据缺失，先补跑 preflight-push（只归档，不重复发布 commit status）。"
-            node ops/scripts/dev/preflight-push.mjs
-          fi
-          node ops/scripts/dev/stage-verify.mjs --base "$base" --check ops/scripts/dev/prod-stage-check.mjs
-
-          # 复位到目标 main，保证后续 Deploy 步骤在 exact-main 上工作；清掉 .dev.vars，停掉 vite。
-          rm -f .dev.vars
-          git checkout --detach "$target"
-          test "$(git rev-parse HEAD)" = "$target"
-          trap - EXIT
-          kill "$VITE_PID" 2>/dev/null || true
-
-          if [ ! -f "$common/local-release-evidence/$head/stage.json" ] || [ ! -f "$common/local-release-evidence/$head/business.json" ]; then
-            echo "::error::stage-verify 未生成 $common/local-release-evidence/$head/{stage,business}.json。"
-            exit 1
-          fi
-
-          echo "- ✅ remote stage 证据（stage.json / business.json）：已在 runner 内生成（PR #$number，head=$head）" >> "$GITHUB_STEP_SUMMARY"
-
-      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、D1/DO/上传、健康）。
-      # 方案 C（用户 2026-12-11 定夺）：自动部署 = CI 已验证部署，统一 `--bypass` 上线；preflight 因方向 A 不可行已停用 stage-evidence。
-      # 仍核验 merged PR + 精确 main/tree + D1/DO/上传/健康 + 权威活跃版本（假成功识别）。
       - name: Deploy via ops/run.mjs
         id: deploy
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
@@ -354,50 +156,24 @@ jobs:
           # 操作人设仓库变量 LOCAL_RELEASE_BASELINE_VERSION=<已核实 reference version UUID>，
           # 部署门禁按 proveSecretSuccessor 用该 reference 重建立 provenance 后放行；未设则不注入、行为不变。
           RELEASE_BASELINE: ${{ vars.LOCAL_RELEASE_BASELINE_VERSION }}
-          # 方案 C（用户 2026-12-11 定夺，D10）：自动部署 = CI 已验证部署，统一走 `--bypass` 上线。
-      # 仍执行 exact-main/PR、D1/DO/上传/健康 + 后续「权威活跃版本」假成功识别；release.json 如实记录
-          # evidenceMode=bypass（该发布不作后续 strict 的 reader floor）；stage/business 的 remote-联调证据
-          # 由发布本机在部署后补充/应急。跳过 preflight/stage/floor 证据门禁，但绝不静默、绝不放宽 302/数据路径。
-          ALLOW_BYPASS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass == 'true' }}
+          EMERGENCY_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass == 'true' }}
         run: |
           set -euo pipefail
           if [ -n "$RELEASE_BASELINE" ]; then
             export LOCAL_RELEASE_BASELINE_VERSION="$RELEASE_BASELINE"
           fi
-          if [ "$ALLOW_BYPASS" = "true" ]; then
-            echo "::warning::BYPASS 模式发布（workflow_dispatch 显式应急）。"
+          if [ "$EMERGENCY_DISPATCH" = "true" ]; then
+            echo "::warning::手动应急发布（evidenceMode=bypass）。"
           else
-            echo "::info::自动部署（workflow_run，方案C CI-已验证）：以 --bypass 上线并记录 evidenceMode=bypass。"
+            echo "::info::方案 C 发布（evidenceMode=bypass，触发方式 ${{ github.event_name }}）。"
           fi
 
-          # 异常自愈（docs/engineering-scripts.md）：对 Cloudflare 瞬态错误（快照一致性/上传/网络）做有界自动重试，
-          # 非瞬态错误立即失败并显式报告。避免像 2026-12-11 f9deb6a7 部署那样一次 SNAPSHOT_REJECTED 就需人工重试。
-          run_deploy() {
-            local out rc attempt=1
-            while [ "$attempt" -le 3 ]; do
-              echo "::group::Deploy attempt $attempt/3"
-              out="$(node ops/run.mjs deploy prod --yes --bypass 2>&1)"; rc=$?
-              echo "$out" | tail -n 20
-              echo "::endgroup::"
-              if [ "$rc" -eq 0 ]; then
-                echo "✅ deploy attempt $attempt 成功"
-                return 0
-              fi
-              if echo "$out" | grep -Eqi 'SNAPSHOT_REJECTED|SNAPSHOT_TIMEOUT|versions-view|versions upload|Cloudflare command failed|Upload.*fail|ECONNRESET|Internal Server Error|520|523'; then
-                echo "::warning::检测到瞬态 Cloudflare 错误，等待后重试 $attempt/3"
-                attempt=$((attempt + 1))
-                sleep $((attempt * 20))
-              else
-                echo "::error::非瞬态部署失败（rc=$rc），不再重试"
-                return "$rc"
-              fi
-            done
-            echo "::error::部署连续 3 次瞬态失败，转人工"
-            return 1
-          }
-          run_deploy
+          # 有界重试由发布器的 cloudflare-readonly.mjs 处理，限白名单只读调用。
+          # 保留原始退出码和完整诊断，由发布器记录失败阶段和恢复结果。
+          node ops/run.mjs deploy prod --yes --bypass
 
       - name: Post-deploy health check (authoritative — false-success detection)
+        id: verify_active
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -437,59 +213,25 @@ jobs:
           echo "::error::自动部署已跳过：缺少 Cloudflare 凭据，未向 Cloudflare 发布新版本。"
           exit 1
 
-      # 可用性兜底（2026-12-10 #1196）：任何一步失败都必须显式失败并写清原因/下一步，
-      # 不允许「静默退回 bypass」。本步骤不改变 job 结论，只把失败原因和可操作指引落到 job summary。
-      - name: Failure summary — explain, never silently bypass
+      - name: Failure summary
         if: failure()
         run: |
           {
-            echo "## 生产部署失败（已显式失败，未退回 bypass）"
+            echo "## 生产部署失败"
             echo ""
-            echo "- 触发方式：\`${{ github.event_name }}\`"
-            echo "- 目标 main：\`${{ steps.target.outputs.sha }}\`"
-            echo "- preflight：\`${{ steps.preflight.outcome }}\`"
-            echo "- stage evidence：\`${{ steps.stage.outcome }}\`"
-            echo "- deploy：\`${{ steps.deploy.outcome }}\`"
+            echo "- 触发方式：${{ github.event_name }}"
+            echo "- 目标 main：${{ steps.target.outputs.sha }}"
+            echo "- CI 门禁：${{ steps.gate.outcome }}"
+            echo "- 发布：${{ steps.deploy.outcome }}"
+            echo "- 发布后核验：${{ steps.verify_active.outcome }}"
+            echo "- 计划发布身份：evidenceMode=bypass（不能作为 strict reader floor）"
             echo ""
-            if [ "${{ steps.preflight.outcome }}" = "failure" ]; then
-              echo "### 原因：strict 证据预生成失败"
-              echo "本次运行无法为精确 PR head 生成/发布 \`local/preflight\`。常见原因："
-              echo "1. 目标 main 提交不是恰好一个已合并 main 的 PR 的 merge commit；"
-              echo "2. PR head tree 与 main merge tree 不一致（分支未同步到最新 main）；"
-              echo "3. PR head 上已有失败或重复的 \`local/preflight\` 状态（strict 只接受恰好一条 success）；"
-              echo "4. lint/typecheck/unit/ops/Codex 自检在 CI 内真实失败。"
-              echo ""
-              echo "**不要用 bypass 掩盖**：修复后重新触发；仅事故时可手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`。"
-            elif [ "${{ steps.stage.outcome }}" = "failure" ]; then
-              echo "### 原因：remote stage 证据（stage.json/business.json）在 runner 内生成失败"
-              echo "strict 要求 \`<git-common-dir>/local-release-evidence/<head>/\` 的 preflight/stage/business 三收据。"
-              echo "本次 preflight 已生成；stage/business 由本步骤用 \`npx vite dev --mode remote\`（真实远端绑定）+"
-              echo "\`ops/scripts/dev/prod-stage-check.mjs\` 只读业务验收生成。常见原因："
-              echo "1. vite dev --mode remote 180s 内 HTTP 不可达（.dev.vars 缺绑定 / CLOUDFLARE 凭据 / vite 未启动），或 prod-stage-check 业务验收失败（admin 登录/报表只读在远端 D1/KV/AE 不可达时失败）；"
-              echo "2. runner 内 \`npm run build\` / \`check:bundle\` 失败；"
-              echo "3. 只读业务验收失败（health/login/bootstrap/报表任一不通过）；"
-              echo "4. PR head 已不再是唯一 merged main PR（分支被重开/合入后移动）。"
-              echo ""
-              echo "**可操作**：查看上方日志定位后重跑；不要用 bypass 掩盖。"
-            elif [ "${{ steps.deploy.outcome }}" = "failure" ] && [ "${{ github.event.inputs.bypass }}" = "true" ]; then
-              echo "### 原因：显式 bypass 发布失败"
-              echo "本次是 \`workflow_dispatch\` 显式 bypass；失败发生在仍保留的 D1/DO/单次上传/健康核验等安全步骤，查看上方日志。"
-            elif [ "${{ steps.deploy.outcome }}" = "failure" ]; then
-              echo "### 原因：strict 发布门禁拒绝（\`node ops/run.mjs deploy prod --yes\`）"
-              echo "strict 要求全部成立：merged PR + 精确 main/tree + PR head 恰好一条 \`local/preflight\` success +"
-              echo "\`local-release-evidence/<head>/\` 的 preflight/stage/business 归档 + **reader floor**（上一版独立权威证据）。"
-              echo ""
-              echo "preflight/stage/business 现均可在 runner 内生成并归档；若仍在此处被拒，剩余只依赖发布本机的"
-              echo "是 **reader floor**（\`ops/scripts/dev/local-deploy.mjs\` 的上版安装核对），runner 没有这份历史权威证据。"
-              echo ""
-              echo "**可操作**："
-              echo "1. 本机先完成一次 \`node ops/run.mjs deploy prod --yes\`（strict）建立 reader floor 权威证据；之后同 evidence 的自动部署可全自动。"
-              echo "2. 事故应急：手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`（唯一保留的 bypass 入口）。"
-              echo "3. 长期修复：为 runner 上送/复用 reader floor 权威证据，或按 runbook 退役本 workflow 的自动触发。"
+            if [ "${{ steps.deploy.outcome }}" = "failure" ]; then
+              echo "发布器返回失败。先检查发布日志及已有收据中的 failedStep、uploadAttempted、recovery。"
+              echo "若已尝试上传，先核对 Cloudflare 权威活跃版本和恢复结果，再决定是否手动重新发布。"
+            elif [ "${{ steps.verify_active.outcome }}" = "failure" ]; then
+              echo "发布命令已执行，发布后核验失败。先核对 Cloudflare 权威活跃版本和健康接口，再决定是否手动重新发布。"
             else
-              echo "### 原因：部署前置步骤失败（deploy gate / superseded catch-up / 凭据 / setup-workspace）"
-              echo "查看对应步骤日志；凭据缺失时在 Settings → Secrets and variables → Actions 配置 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。"
+              echo "部署前置步骤失败。查看 CI 门禁、目标 SHA、凭据和 setup-workspace 的日志。"
             fi
-            echo ""
-            echo "> 自动触发路径永不 bypass；本 workflow 不存在「静默退回 bypass」的路径。"
           } >> "$GITHUB_STEP_SUMMARY"
