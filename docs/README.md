@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **124 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组）。
+本索引列出 `docs/` 下**全部有效文档**：共 **125 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组）。
 **最后核对**：2026-12-10 · **基线**：`00f236cd` · 计数口径：排除本文件自身。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
@@ -27,7 +27,7 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 66 | 顶层：设计、契约、计划、审计记录 |
+| `docs/*.md` | 67 | 顶层：设计、契约、计划、审计记录 |
 | `docs/briefs/` | 3 | 任务简报 |
 | `docs/evidence/` | 4 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
@@ -107,7 +107,7 @@
 - [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，65 篇，按字母序）
+## 顶层文档（`docs/*.md`，66 篇，按字母序）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -136,6 +136,7 @@
 - [d1-retention-and-outbox-proposal.md](d1-retention-and-outbox-proposal.md)
 - [db-plan.md](db-plan.md)
 - [design-interaction-cloudflare-review-plan-2026-12-02.md](design-interaction-cloudflare-review-plan-2026-12-02.md)
+- [e2e-strategy.md](e2e-strategy.md)
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
 - [flow-filters-network-fields.md](flow-filters-network-fields.md)
 - [frontend-plan.md](frontend-plan.md)
