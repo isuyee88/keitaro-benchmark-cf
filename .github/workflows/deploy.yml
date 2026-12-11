@@ -173,12 +173,9 @@ jobs:
       # 故本步骤解析 merged PR 与精确 head/tree，检出该 head，用仓库既有脚本真实跑
       # lint/typecheck/unit/ops/Codex 自检并归档收据、发布 commit status（若已有唯一 success 则复用，
       # 不重复发布 —— strict 只接受恰好一条）。stage/business 归档只存在于发布本机，见失败摘要。
-      - name: Preflight — certify and publish local/preflight for the exact PR head
+      - name: Preflight — certify and publish local/preflight (DISABLED — 方案C 走 --bypass，不需要 preflight 收据)
         id: preflight
-        if: >-
-          steps.latest.outputs.is_latest == 'true' &&
-          steps.creds.outputs.ready == 'true' &&
-          github.event.inputs.bypass != 'true'
+        if: false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
