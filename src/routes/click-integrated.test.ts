@@ -107,19 +107,33 @@ describe("Campaign link to independent runtime and primary capacity", () => {
 
   it("returns the redirect while the attribution write is still in flight", async () => {
     let finish!: () => void;
-    putAttribution.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve({ status: "captured" });
+    const pendingWrite = new Promise<"captured">((resolve) => {
+      finish = () => resolve("captured");
+    });
+    putAttribution.mockReturnValue(pendingWrite);
+
+    // Freeze the RPC deadline too: an awaited write must not appear nonblocking just because it timed out.
+    const realSetTimeout = setTimeout;
+    const realClearTimeout = clearTimeout;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const response = await Promise.race([
+        click(),
+        new Promise<never>((_, reject) => {
+          guard = realSetTimeout(
+            () => reject(new Error("redirect did not return while attribution was pending")),
+            8000,
+          );
         }),
-    );
-    const started = performance.now();
-    const response = await click();
-    expect(response.status).toBe(302);
-    // The pre-fix 150ms awaited bound fails this; the deferred write returns in single-digit ms.
-    expect(performance.now() - started).toBeLessThan(120);
-    expect(putAttribution).toHaveBeenCalledOnce();
-    finish();
+      ]);
+      expect(response.status).toBe(302);
+      expect(putAttribution).toHaveBeenCalledOnce();
+    } finally {
+      if (guard) realClearTimeout(guard);
+      finish();
+      vi.useRealTimers();
+    }
   });
 
   it.each(["paired", "independent"])(
