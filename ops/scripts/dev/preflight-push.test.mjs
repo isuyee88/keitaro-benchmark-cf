@@ -139,7 +139,10 @@ test("deploy.yml gates scheme C behind CI results and preserves one explicit byp
   assert.ok(steps.indexOf(latest) < steps.indexOf(creds));
   assert.ok(steps.indexOf(creds) < steps.indexOf(deploy));
   assert.match(deploy, /evidenceMode=bypass/);
-  assert.match(deploy, /EMERGENCY_DISPATCH: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.event\.inputs\.bypass == 'true' \}\}/);
+  assert.match(
+    deploy,
+    /EMERGENCY_DISPATCH: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.event\.inputs\.bypass == 'true' \}\}/,
+  );
   assert.match(deploy, /ops\/run\.mjs deploy prod --yes --bypass/);
   assert.doesNotMatch(deploy, /if:\s*(?:always|failure|cancelled)\s*\(/);
   assert.doesNotMatch(deploy, /continue-on-error:\s*true/);
