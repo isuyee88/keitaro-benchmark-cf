@@ -118,16 +118,20 @@ function deployWorkflow() {
   return { workflow, steps, byId };
 }
 
-test("deploy.yml runs the scheme C bypass behind the workflow gates and reports its evidence identity", () => {
+test("deploy.yml gates scheme C behind CI results and preserves one explicit bypass release", () => {
   const { workflow, steps, byId } = deployWorkflow();
   const deploy = byId("deploy");
   const gate = byId("gate");
   const latest = byId("latest");
   const creds = byId("creds");
   assert.match(workflow, /workflows: \[ci\]\s+types: \[completed\]\s+branches: \[main\]/);
+  assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /group: deploy-prod\s+cancel-in-progress: false/);
   assert.match(gate, /conclusion == 'failure' \|\| github\.event\.workflow_run\.conclusion == 'cancelled'/);
   assert.match(gate, /if \[ -n "\$blocking" \]; then[\s\S]*?exit 1/);
+  assert.match(gate, /actions\/runs\/\$run_id\/jobs/);
+  assert.match(gate, /\*e2e\*\|\*perf\*\|\*non-blocking\*/);
+  assert.match(gate, /BLOCKING:/);
   assert.ok(latest.includes('if [ "$remote_main" != '));
   assert.ok(creds.includes('[ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]'));
   assert.match(deploy, /if: steps\.latest\.outputs\.is_latest == 'true' && steps\.creds\.outputs\.ready == 'true'/);
@@ -135,7 +139,16 @@ test("deploy.yml runs the scheme C bypass behind the workflow gates and reports 
   assert.ok(steps.indexOf(latest) < steps.indexOf(creds));
   assert.ok(steps.indexOf(creds) < steps.indexOf(deploy));
   assert.match(deploy, /evidenceMode=bypass/);
+  assert.match(deploy, /EMERGENCY_DISPATCH: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.event\.inputs\.bypass == 'true' \}\}/);
+  assert.match(deploy, /ops\/run\.mjs deploy prod --yes --bypass/);
+  assert.doesNotMatch(deploy, /if:\s*(?:always|failure|cancelled)\s*\(/);
+  assert.doesNotMatch(deploy, /continue-on-error:\s*true/);
   assert.doesNotMatch(workflow, /continue-on-error:\s*true/);
+
+  const otherBypass = steps
+    .filter((step) => step !== deploy)
+    .some((step) => step.split(/\r?\n/).some((line) => /--bypass/.test(line) && !/^\s*#/.test(line)));
+  assert.equal(otherBypass, false, "Only the production deployment step may execute the authorized bypass");
 
   const health = steps.find((step) => /Post-deploy health check/.test(step));
   assert.ok(steps.indexOf(health) > steps.indexOf(deploy));
