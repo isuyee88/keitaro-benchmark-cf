@@ -10,6 +10,8 @@ async function editorApi(page: Page, entity = "flows", extra: Record<string, unk
       id: "1",
       name: "Filter fixture",
       campaign_id: "1",
+      campaign_ids: ["1"],
+      campaign_count: 1,
       state: "active",
       monitoring: 0,
       direct_url: "https://target.example/",
@@ -139,7 +141,7 @@ test("#299 malformed saved Filters expose an unavailable count instead of zero",
 test("Default Flow type switches preserve incomplete Filters and dormant Position and Weight", async ({ page }) => {
   const state = await editorApi(page, "flows", { is_default: 0, position: 17, weight: 43 });
   await page.goto("/flows/1");
-  const editor = page.getByRole("dialog");
+  const editor = page.getByTestId("fullpage-entity-editor");
   const save = editor.getByRole("button", { name: "Save", exact: true });
   const filters = editor.getByRole("button", { name: "Filters", exact: true });
   await expect(editor.getByRole("radio", { name: "Regular", exact: true })).toBeChecked();
@@ -189,7 +191,7 @@ test("Default Flow saves and reopens dormant malformed Filters without clearing 
     monitoring: 1,
   });
   await page.goto("/flows/1");
-  const editor = page.getByRole("dialog");
+  const editor = page.getByTestId("fullpage-entity-editor");
   const save = editor.getByRole("button", { name: "Save", exact: true });
   await expect(editor.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
   await expect(editor.getByRole("button", { name: "Filters", exact: true })).toBeHidden();
@@ -230,7 +232,7 @@ test("Default Flow exposes storage errors on Main with a reachable repair path",
     weight: 10001,
   });
   await page.goto("/flows/1");
-  const editor = page.getByRole("dialog");
+  const editor = page.getByTestId("fullpage-entity-editor");
   const save = editor.getByRole("button", { name: "Save", exact: true });
   await expect(editor.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
   await expect(editor.getByRole("alert")).toContainText("32768");
@@ -259,12 +261,12 @@ test("#299 Flow tab count labels remain separated at mobile and desktop widths",
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/flows/1");
-    const dialog = page.getByRole("dialog");
-    const filters = dialog.getByRole("button", { name: "Filters", exact: true });
-    const monitoring = dialog.getByRole("button", { name: "Monitoring", exact: true });
+    const editor = page.getByTestId("fullpage-entity-editor");
+    const filters = editor.getByRole("button", { name: "Filters", exact: true });
+    const monitoring = editor.getByRole("button", { name: "Monitoring", exact: true });
     await expect(filters).toHaveText("Filters (1)");
     await expect(monitoring).toHaveText("Monitoring (0)");
-    const tabs = await dialog
+    const tabs = await editor
       .getByRole("button", { name: /^(Main|Schema|Filters|Monitoring|Notes)$/ })
       .evaluateAll((buttons) =>
         buttons.map((button) => {
@@ -279,7 +281,10 @@ test("#299 Flow tab count labels remain separated at mobile and desktop widths",
       for (const other of tabs.slice(index + 1)) {
         const overlapWidth = Math.min(tab.right, other.right) - Math.max(tab.left, other.left);
         const overlapHeight = Math.min(tab.bottom, other.bottom) - Math.max(tab.top, other.top);
-        expect(overlapWidth <= 0 || overlapHeight <= 0, `${width}px ${tab.text} overlaps ${other.text}`).toBe(true);
+        expect(
+          overlapWidth <= 0 || overlapHeight <= 0,
+          `${width}px ${tab.text} overlaps ${other.text} by ${overlapWidth}×${overlapHeight}px`,
+        ).toBe(true);
       }
     }
   }
@@ -291,11 +296,15 @@ test("#190 Filters expose trusted-input limits and disable provider-only choices
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByTestId("flow-filters-add").click();
   const options = page.getByLabel("Filter type 1");
-  await expect(options.locator('option[value="proxy"]')).toBeDisabled();
+  await expect(options.locator('option[value="proxy"]')).toBeEnabled();
   await expect(options.locator('option[value="operator"]')).toBeDisabled();
   await expect(options.locator('option[value="connection_type"]')).toBeDisabled();
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("provider");
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("will not match");
+  await options.selectOption("proxy");
+  await expect(page.getByLabel("Filter boolean quick 1")).toBeVisible();
+  await page.getByLabel("Filter values 1").fill("true");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   await options.selectOption("sub_id_10");
   await page.getByLabel("Filter values 1").fill("slot-ten");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
@@ -414,13 +423,14 @@ for (const context of ["standalone", "Campaign inline"] as const) {
 
 test("#190 Filters keep invalid and unavailable stored conditions visible and block saving", async ({ page }) => {
   await editorApi(page, "flows", {
-    filters: JSON.stringify({ keyword: ["@regexp /vpn.*/"], proxy: ["true"], unknown_filter: ["keep-me"] }),
+    filters: JSON.stringify({ keyword: ["@regexp /vpn.*/"], operator: ["carrier"], unknown_filter: ["keep-me"] }),
   });
   await page.goto("/flows/1");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Filter values 1")).toHaveValue("@regexp /vpn.*/");
   await expect(page.getByTestId("flow-filter-error-1")).toContainText("regular expressions");
-  await expect(page.getByTestId("flow-filter-error-2")).toContainText("provider");
+  await expect(page.getByLabel("Filter values 2")).toHaveValue("carrier");
+  await expect(page.getByTestId("flow-filter-error-2")).toContainText("Carrier identification is not available");
   await expect(page.getByTestId("flow-filter-error-3")).toContainText("unknown filter");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Remove filter 3", exact: true }).click();

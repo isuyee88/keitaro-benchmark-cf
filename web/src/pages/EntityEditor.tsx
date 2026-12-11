@@ -2425,6 +2425,41 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     </div>
   );
 
+  // Flow is shared: every layout must confirm saves affecting multiple or unknown Campaigns.
+  const flowImpactCount = q.data?.campaign_count;
+  const submit = () => {
+    if (name === "flows" && isNew) {
+      if (!creation.locked && validateTaskDrafts()) {
+        markSubmitted(formRef.current);
+        void creation.submit(() => ({
+          ...body(),
+          monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
+        }));
+      }
+    } else if (name === "domains" && isNew) {
+      if (!domainsBatchEmpty) void batchSave(); // 全部为空：前端拒绝（按钮 disabled 的防御层）。
+    } else if (name === "flows") {
+      const prompt =
+        typeof flowImpactCount !== "number" || !Number.isSafeInteger(flowImpactCount) || flowImpactCount < 0
+          ? "Could not verify how many Campaigns use this Flow. Changes apply to all linked Campaigns. Continue?"
+          : flowImpactCount > 1
+            ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
+            : null;
+      if (prompt === null) save.mutate();
+      else
+        setEditorConfirm({
+          title: "Update shared Flow",
+          message: prompt,
+          confirmLabel: "Save",
+          onConfirm: () => save.mutate(),
+        });
+    } else save.mutate();
+  };
+  const defaultFlowRepairHint =
+    name === "flows" && flowType.isDefault && flowRulesError
+      ? "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."
+      : undefined;
+
   if (ui.editor === "fullpage") {
     return (
       <>
@@ -2506,7 +2541,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           </header>
 
           {ui.tabs && (
-            <div className="flex flex-wrap gap-x-4 border-b border-[var(--tc-border)]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
               {ui.tabs
                 .filter((t) => name !== "flows" || t !== "Filters" || flowType.showFilters)
                 .map((t) => (
@@ -2544,17 +2579,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               noValidate={name === "flows" && isNew}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (name === "flows" && isNew) {
-                  if (!creation.locked && validateTaskDrafts()) {
-                    markSubmitted(formRef.current);
-                    void creation.submit(() => ({
-                      ...body(),
-                      monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
-                    }));
-                  }
-                } else {
-                  save.mutate();
-                }
+                if (!selectorCatalogBlocked) submit();
               }}
             >
               {err && (
@@ -2564,7 +2589,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               )}
               {editorValidationError && (
                 <p role="alert" data-testid="entity-validation-error" className="mb-3 text-sm text-[var(--tc-neg)]">
-                  {editorValidationError}
+                  {editorValidationError} {defaultFlowRepairHint}
                 </p>
               )}
               {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
@@ -3447,36 +3472,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   }
 
   // —— 普通对象：居中 800px 弹层 ——
-  // D1：Flow 是共享对象，「保存」会立即对每一个关联的 Campaign 生效；影响面大于 1 时先确认。
-  const flowImpactCount = q.data?.campaign_count;
-  const submit = () => {
-    if (name === "flows" && isNew) {
-      if (!creation.locked && validateTaskDrafts()) {
-        markSubmitted(formRef.current);
-        void creation.submit(() => ({
-          ...body(),
-          monitoring_tasks: monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
-        }));
-      }
-    } else if (name === "domains" && isNew) {
-      if (!domainsBatchEmpty) void batchSave(); // 全部为空：前端拒绝（按钮 disabled 的防御层）。
-    } else if (name === "flows") {
-      const prompt =
-        typeof flowImpactCount !== "number" || !Number.isSafeInteger(flowImpactCount) || flowImpactCount < 0
-          ? "Could not verify how many Campaigns use this Flow. Changes apply to all linked Campaigns. Continue?"
-          : flowImpactCount > 1
-            ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
-            : null;
-      if (prompt === null) save.mutate();
-      else
-        setEditorConfirm({
-          title: "Update shared Flow",
-          message: prompt,
-          confirmLabel: "Save",
-          onConfirm: () => save.mutate(),
-        });
-    } else save.mutate();
-  };
   const editorBody = (
     <>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
@@ -3575,11 +3570,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             )}
             {(flowRulesError || inboundError || landingError) && (
               <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                {flowRulesError || inboundError || landingError}{" "}
-                {name === "flows" &&
-                  flowType.isDefault &&
-                  flowRulesError &&
-                  "Temporarily select Regular to edit Filters, Position or Weight, then switch back to Default."}
+                {flowRulesError || inboundError || landingError} {defaultFlowRepairHint}
               </p>
             )}
             {schemaError && tab !== "Schema" && (
