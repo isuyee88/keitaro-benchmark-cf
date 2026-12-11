@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,41 +16,40 @@ import { test } from "node:test";
 const RECEIVER = resolve(import.meta.dirname, "webhook-receiver.mjs");
 const SECRET = "test-webhook-secret";
 
-const PORT = 8799;
-const BASE = `http://127.0.0.1:${PORT}`;
-
 function sign(body) {
   return "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
 }
 
-async function waitForHealth(timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const r = await fetch(`${BASE}/health`);
-      if (r.ok) return;
-    } catch {
-      /* 还没起来 */
-    }
-    await new Promise((r) => setTimeout(r, 150));
+async function readAddress(child) {
+  let output = "";
+  for await (const chunk of child.stdout.iterator({ destroyOnReturn: false })) {
+    output += chunk;
+    const address = /listening on (127\.0\.0\.1:\d+)\r?\n/.exec(output)?.[1];
+    if (address) return `http://${address}`;
   }
-  throw new Error("receiver 未在超时内就绪");
+  throw new Error("receiver exited before it started listening");
 }
 
-test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", async (t) => {
+test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wh-"));
   const out = join(dir, "events.jsonl");
-  const child = spawn(process.execPath, [RECEIVER, "--port", String(PORT), "--out", out], {
+  const child = spawn(process.execPath, [RECEIVER, "--port", "0", "--out", out], {
     env: { ...process.env, GITHUB_WEBHOOK_SECRET: SECRET, AGENT_INBOX_ROOT: dir },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  t.after(() => {
-    child.kill();
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
     rmSync(dir, { recursive: true, force: true });
   });
 
-  await waitForHealth();
+  const BASE = await readAddress(child);
+  child.stdout.resume();
+  child.stderr.resume();
 
   // 1) 合法签名 → 202 + 入队
   const payload = JSON.stringify({

@@ -258,7 +258,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[webhook] listening on 127.0.0.1:${PORT}`);
+  console.log(`[webhook] listening on 127.0.0.1:${server.address().port}`);
   console.log(`[webhook] queue: ${OUT}`);
   console.log(`[webhook] 下一步：cloudflared 暴露本端口 + 在 GitHub 仓库 Settings→Webhooks 填该 URL 与同一 secret`);
 });
