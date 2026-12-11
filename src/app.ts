@@ -32,6 +32,7 @@ import { createLiveConfigServeRoute } from "./routes/livecfg-serve";
 import { systemStatus } from "./routes/system-status";
 import { cacheHitMetrics } from "./routes/cache-hit-metrics";
 import { adminNotifications } from "./routes/admin-notifications";
+import { adminRum } from "./routes/admin/rum";
 import { alarmRules } from "./routes/alarm-rules";
 import { proposals } from "./routes/proposals";
 import { feishuCallback } from "./routes/feishu-callback";
@@ -254,6 +255,7 @@ app.route("/api/admin/branding", adminBranding);
 app.route("/api/admin/system/status", systemStatus);
 app.route("/api/admin/metrics/cache-hit", cacheHitMetrics);
 app.route("/api/admin/notifications", adminNotifications);
+app.route("/api/admin/rum", adminRum); // #1195 D9 F3：RUM 消费面只读概览（GET /api/admin/rum/summary）
 app.route("/api/admin/alarm-rules", alarmRules);
 app.route("/api/admin/proposals", proposals);
 app.route("/api/admin/integrations/capi", capi);

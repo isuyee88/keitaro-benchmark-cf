@@ -44,6 +44,8 @@ export interface Env {
   PROGRESSION_AE: AnalyticsEngineDataset; // #246: isolated foundation, no production producer
   CACHE_AE: AnalyticsEngineDataset; // #933 命中率持久化：独立数据集（keitaro_cache_events）
   RUM_AE: AnalyticsEngineDataset; // #1195 真实用户测量（CWV）：独立数据集（keitaro_rum_events）
+  /** #1195 D9 F3：RUM 管理端概览默认窗口小时数（默认 24，允许 1..720；非法回落默认）。 */
+  RUM_SUMMARY_WINDOW_HOURS?: string;
   ANALYTICS_SQL: AnalyticsSQLBinding;
   CF_VERSION_METADATA: WorkerVersionMetadata;
   UNIQUE_DO: DurableObjectNamespace;
