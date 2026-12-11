@@ -12,6 +12,37 @@ if (FLOW_FIXTURE && process.env.PLAYWRIGHT_BASE_URL && process.env.PLAYWRIGHT_BA
 const BASE_URL = FLOW_FIXTURE ? FIXTURE_URL : process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8787";
 const REMOTE = !FLOW_FIXTURE && !!process.env.PLAYWRIGHT_BASE_URL;
 
+// #1195：e2e 分类成 core（核心业务正确性，CI 阻塞门禁候选）与 peripheral（外围/视觉/存档）。
+// core 显式列白名单（testMatch）；peripheral = 其余全部（testIgnore 排除 core 清单，避免手抄 111 文件）。
+// 白名单增减只改这一处，CI（--project=core）与本地/nightly（--project=peripheral）同步生效。
+const CORE_SPECS = [
+  "**/auth.spec.ts",
+  "**/campaign-tracking-parity.spec.ts",
+  "**/click-log.spec.ts",
+  "**/conversion-log.spec.ts",
+  "**/conversion-history.spec.ts",
+  "**/conversion-type-source.spec.ts",
+  "**/s2s-logs.spec.ts",
+  "**/landing-delivery.spec.ts",
+  "**/import-conversions.spec.ts",
+  "**/offer-capacity.spec.ts",
+  "**/object-count-availability.spec.ts",
+  "**/runtime-cache.spec.ts",
+  "**/filter-cache.spec.ts",
+  "**/flow-association-cache.spec.ts",
+  "**/campaign-click-api.spec.ts",
+  "**/country-contract.spec.ts",
+  "**/geo-ip-dbs.spec.ts",
+  "**/bot-ua-catalog.spec.ts",
+  "**/domain-recheck.spec.ts",
+  "**/integrations-capi.spec.ts",
+  "**/campaign-inbound-params.spec.ts",
+  "**/log-query-lifecycle.spec.ts",
+  "**/report-access.spec.ts",
+  "**/source-s2s-statuses.spec.ts",
+  "**/flow-filters-v2.spec.ts",
+];
+
 export default defineConfig({
   testDir: "./e2e",
   ...(FLOW_FIXTURE ? { testMatch: "**/flow-shared-stage-fixture.spec.ts" } : {}),
@@ -79,5 +110,22 @@ export default defineConfig({
                 },
               }),
         },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // #1195：e2e 拆成 core / peripheral 两个 project。FLOW_FIXTURE 单选旅程保持单 project 直跑。
+  // - core：核心业务正确性（显式白名单）——CI 只跑这个（ci.yml `--project=core`），未来可转阻塞门禁；
+  // - peripheral：外围/视觉/存档等其余全部——非阻塞、按需（本地/nightly）手动跑，不进 CI 主流程。
+  // 注意：per-project 的 testIgnore/testMatch 会覆盖顶级同名配置（Playwright takeFirst 语义）。
+  projects: FLOW_FIXTURE
+    ? [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }]
+    : [
+        {
+          name: "core",
+          testMatch: CORE_SPECS,
+          use: { ...devices["Desktop Chrome"] },
+        },
+        {
+          name: "peripheral",
+          testIgnore: CORE_SPECS,
+          use: { ...devices["Desktop Chrome"] },
+        },
+      ],
 });
