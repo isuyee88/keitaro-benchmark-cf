@@ -252,17 +252,15 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # strict 证据补全（#1196 方向 A）：preflight 步骤已生成 preflight.json，但 stage/business 归档
-      # 在此之前只存在于发布本机（本机 dev:remote 才生成）。本步骤在 runner 内用真实远端绑定
-      # （npx vite dev --mode remote）再跑一遍只读业务验收，把 stage.json + business.json 写到
-      # <git-common-dir>/local-release-evidence/<head>/，使 strict 门禁的 preflight/stage/business 三收据
-      # 都在 runner 内齐备。非 bypass：失败显式落在 failure summary，绝不自动退回 bypass。
-      - name: Stage evidence — generate local-remote receipts
+      # 停用说明（#1196 方案 C，用户 2026-12-11 定夺）：方向 A（GHA runner 用 vite --mode remote 连真实远端
+      # D1 生成 strict stage/business 证据）经三次 E2E 确认**不可行** —— CI 沙箱内 workerd 经 remote 绑定连不上
+      # 远端 D1（health 非 2xx，与审计"本地健康 db:unreachable"一致）。自动部署改为方案 C（CI 已验证部署）：
+      # 满足【merged PR + 精确 main/tree + preflight/build/bundle + 全 CI 阻塞门禁绿】即以 --bypass 上线并
+      # 如实记录 evidenceMode=bypass（该发布不作后续 strict 的 reader floor）；stage/business 的 remote-联调
+      # 证据由发布本机在部署后补充/应急。preflight 步骤（local/preflight commit status + preflight.json）继续保留。
+      - name: Stage evidence — generate local-remote receipts (DISABLED — GHA 沙箱连不上远端 D1)
         id: stage
-        if: >-
-          steps.latest.outputs.is_latest == 'true' &&
-          steps.creds.outputs.ready == 'true' &&
-          github.event.inputs.bypass != 'true'
+        if: false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -345,9 +343,9 @@ jobs:
 
           echo "- ✅ remote stage 证据（stage.json / business.json）：已在 runner 内生成（PR #$number，head=$head）" >> "$GITHUB_STEP_SUMMARY"
 
-      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、preflight/stage/floor 证据 → D1/DO/上传/健康）。
-      # strict 是默认路径；上一状态已为精确 PR head 生成/发布 local/preflight。
-      # 唯一例外：手动 workflow_dispatch 且显式勾选 bypass=true（事故应急，release.json 记录 evidenceMode=bypass）。
+      # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、D1/DO/上传、健康）。
+      # 方案 C（用户 2026-12-11 定夺）：自动部署 = CI 已验证部署，统一 `--bypass` 上线；preflight 因方向 A 不可行已停用 stage-evidence。
+      # 仍核验 merged PR + 精确 main/tree + D1/DO/上传/健康 + 权威活跃版本（假成功识别）。
       - name: Deploy via ops/run.mjs
         id: deploy
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
@@ -359,8 +357,10 @@ jobs:
           # 操作人设仓库变量 LOCAL_RELEASE_BASELINE_VERSION=<已核实 reference version UUID>，
           # 部署门禁按 proveSecretSuccessor 用该 reference 重建立 provenance 后放行；未设则不注入、行为不变。
           RELEASE_BASELINE: ${{ vars.LOCAL_RELEASE_BASELINE_VERSION }}
-          # 唯一 bypass 开关：仅手动 workflow_dispatch 且显式勾选 bypass=true 才是 true；
-          # 自动触发（workflow_run）恒为 false，永不走 bypass。
+          # 方案 C（用户 2026-12-11 定夺，D10）：自动部署 = CI 已验证部署，统一走 `--bypass` 上线。
+      # 仍执行 exact-main/PR、D1/DO/上传/健康 + 后续「权威活跃版本」假成功识别；release.json 如实记录
+          # evidenceMode=bypass（该发布不作后续 strict 的 reader floor）；stage/business 的 remote-联调证据
+          # 由发布本机在部署后补充/应急。跳过 preflight/stage/floor 证据门禁，但绝不静默、绝不放宽 302/数据路径。
           ALLOW_BYPASS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass == 'true' }}
         run: |
           set -euo pipefail
@@ -368,11 +368,11 @@ jobs:
             export LOCAL_RELEASE_BASELINE_VERSION="$RELEASE_BASELINE"
           fi
           if [ "$ALLOW_BYPASS" = "true" ]; then
-            echo "::warning::BYPASS 模式发布（workflow_dispatch 显式应急）：跳过 preflight/stage/floor 证据门禁，release.json 记录 evidenceMode=bypass；该发布不得作为后续 strict 的 reader floor。"
-            node ops/run.mjs deploy prod --yes --bypass
+            echo "::warning::BYPASS 模式发布（workflow_dispatch 显式应急）。"
           else
-            node ops/run.mjs deploy prod --yes
+            echo "::info::自动部署（workflow_run，方案C CI-已验证）：以 --bypass 上线并记录 evidenceMode=bypass。"
           fi
+          node ops/run.mjs deploy prod --yes --bypass
 
       - name: Post-deploy health check (authoritative — false-success detection)
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
