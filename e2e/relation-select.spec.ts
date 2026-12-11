@@ -407,6 +407,33 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
   await expect(groups.getByRole("option", { name: "Duplicate group", exact: true })).toHaveCount(1);
 });
 
+test("#881 keeps the keyboard cursor when loading the next relation page", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/offers/o1");
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Affiliate network ID");
+  await expect(input).toHaveValue("Network 300");
+  await input.click();
+  const list = options(page, "Affiliate network ID");
+  await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
+  for (let index = 0; index < 52; index++) await input.press("ArrowDown");
+  const activeId = await input.getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(page.locator(`[id="${activeId}"]`)).toContainText("Network 050");
+  await list.getByRole("button", { name: "Load more", exact: true }).click();
+  await expect(list.getByRole("option", { name: /^Network 051\b/ })).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute("aria-activedescendant", activeId!);
+  await input.press("ArrowDown");
+  const nextId = await input.getAttribute("aria-activedescendant");
+  await expect(page.locator(`[id="${nextId}"]`)).toContainText("Network 051");
+  await input.press("Enter");
+  await expect(input).toHaveValue("Network 051");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.store.offers[0].network_id).toBe("n051");
+  expect(fixture.unexpected).toEqual([]);
+});
+
 test("#881 selects a literal Group name and clears it as a separate action", async ({ page }) => {
   const fixture = await relationFixture(page, { groups: [{ id: "g1", name: "__clear__" }] });
   await page.goto("/offers/o1");

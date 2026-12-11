@@ -72,7 +72,8 @@ export default function RelationSelect({
     },
     loop: false,
   });
-  const { closeDropdown, openDropdown, resetSelectedOption, targetRef } = combobox;
+  const { closeDropdown, openDropdown, resetSelectedOption, selectOption, getSelectedOptionIndex, targetRef } =
+    combobox;
 
   useEffect(() => {
     if (createOpen) {
@@ -145,11 +146,35 @@ export default function RelationSelect({
       ];
   const itemsByOption = new Map(items.map((item) => [item.optionValue, item]));
   const optionOrder = JSON.stringify(items.map((item) => item.optionValue));
+  const previousOptions = useRef({ context: "", keys: [] as string[] });
+  const optionContext = JSON.stringify([dropdownOpen, query, search, entity, campaignId, state]);
 
   useLayoutEffect(() => {
+    const keys: string[] = JSON.parse(optionOrder);
+    const previous = previousOptions.current;
+    const activeKey = previous.keys[getSelectedOptionIndex()];
+    const nextIndex = activeKey == null ? -1 : keys.indexOf(activeKey);
+    previousOptions.current = { context: optionContext, keys };
+    if (dropdownOpen && previous.context === optionContext && nextIndex >= 0) {
+      selectOption(nextIndex);
+      const optionId = targetRef.current?.ownerDocument
+        .getElementById(listId)
+        ?.querySelector("[data-combobox-selected]")?.id;
+      if (optionId) targetRef.current?.setAttribute("aria-activedescendant", optionId);
+      return;
+    }
     resetSelectedOption();
     targetRef.current?.removeAttribute("aria-activedescendant");
-  }, [dropdownOpen, optionOrder, query, resetSelectedOption, targetRef]);
+  }, [
+    dropdownOpen,
+    optionContext,
+    optionOrder,
+    resetSelectedOption,
+    selectOption,
+    getSelectedOptionIndex,
+    targetRef,
+    listId,
+  ]);
 
   // Mantine 9.9 keeps keyboard ARIA state inside Target, separate from store actions such as hover and reset.
   // Expose the option returned by the store so the cursor and aria-activedescendant always move together.
