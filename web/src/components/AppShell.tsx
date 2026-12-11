@@ -94,6 +94,7 @@ const NAV: TopLevel[] = [
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
       { label: "Geo DBs", to: "/settings/geo-dbs" },
+      { label: "RUM / CWV", to: "/settings/monitoring" },
     ],
   },
   {

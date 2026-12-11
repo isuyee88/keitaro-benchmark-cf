@@ -97,6 +97,8 @@
     "SLO_CLICK_P95_MS": "200",
     "SLO_CACHE_HIT_PCT": "99.5",
     "SLO_ROLLUP_FRESHNESS_MS": "10800000",
+    // #1195 D9 F3：RUM 管理端概览默认窗口（小时）。默认 24h，允许 1..720；非法回落默认。
+    "RUM_SUMMARY_WINDOW_HOURS": "24",
     "CRON_TASK_TIMEOUT_MS": "20000",
     "CAPACITY_HIGH_WATERMARK_TTL_SEC": "15",
     "FLOW_CAP_EXHAUSTED_MEMO_MS": "5000",
@@ -245,6 +247,7 @@
       "ENVIRONMENT": "preview",
       "TRACKER_ORIGIN": "https://p.isuyee.com",
       "LANDING_DELIVERY_PUBLISHER": "1",
+      "RUM_SUMMARY_WINDOW_HOURS": "24",
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
       "OUTBOUND_SUBID_MODE": "short",
       "CLICK_ID_FORMAT": "unified",

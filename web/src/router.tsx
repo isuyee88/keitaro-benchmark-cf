@@ -87,6 +87,15 @@ const settingsSectionRoute = {
   },
 };
 
+// #1195 D9 F3：RUM 概览面板独入口（静态段优先级高于 settings/:section，独立于 SettingsShell）。
+const monitoringRoute = {
+  path: "settings/monitoring",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/settings/Monitoring");
+    return { Component };
+  },
+};
+
 const usersRoute = {
   path: "users",
   lazy: async () => {
@@ -223,6 +232,7 @@ export const router = createBrowserRouter([
       integrationsRoute,
       integrationDetailRoute,
       settingsSectionRoute,
+      monitoringRoute,
       maintenanceRoute("geo-profiles"),
       maintenanceRoute("logs"),
       maintenanceRoute("archive"),
