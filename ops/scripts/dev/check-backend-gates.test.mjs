@@ -43,10 +43,25 @@ test("G1: .batch/.withSession 同样被拦（补充 ESLint 只拦 .prepare 的�
   assert.deepEqual(new Set(found.map((f) => f.method)), new Set(["batch", "withSession"]));
 });
 
-test("G1: 已知存量（suppressed）不被拦，热路径不被误伤", () => {
+test("G1: 业务层直接 D1 调用被拦，infra session 实现不被误伤", () => {
   const files = mk([
-    ["src/lib/click-api-token.ts", '  return db.withSession("first-primary");'], // suppressed
+    ["src/lib/click-api-token.ts", '  return db.withSession("first-primary");'],
+    ["src/lib/flow-click-ledger-lifetime.ts", "  return db.batch(statements);"],
     ["src/lib/hot-path-session.ts", '  return database.withSession("first-primary") as T;'], // infra 实现，D1_ALLOWED
+  ]);
+  assert.deepEqual(
+    scanD1Bypass(files).map(({ file, method }) => ({ file, method })),
+    [
+      { file: "src/lib/click-api-token.ts", method: "withSession" },
+      { file: "src/lib/flow-click-ledger-lifetime.ts", method: "batch" },
+    ],
+  );
+});
+
+test("G1: backend modules using shared D1 facade pass without suppression", () => {
+  const files = mk([
+    ["src/lib/click-api-token.ts", '  return dbSession(db, "first-primary");'],
+    ["src/lib/flow-click-ledger-lifetime.ts", "  return executeBatch(db, statements);"],
   ]);
   assert.equal(scanD1Bypass(files).length, 0);
 });
