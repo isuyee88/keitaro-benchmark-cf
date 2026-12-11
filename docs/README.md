@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **125 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组）。
+本索引列出 `docs/` 下**全部有效文档**：共 **126 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组）。
 **最后核对**：2026-12-10 · **基线**：`00f236cd` · 计数口径：排除本文件自身。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
@@ -27,7 +27,7 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 67 | 顶层：设计、契约、计划、审计记录 |
+| `docs/*.md` | 68 | 顶层：设计、契约、计划、审计记录 |
 | `docs/briefs/` | 3 | 任务简报 |
 | `docs/evidence/` | 4 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
@@ -107,7 +107,7 @@
 - [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，66 篇，按字母序）
+## 顶层文档（`docs/*.md`，67 篇，按字母序）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -149,6 +149,7 @@
 - [inbound-parameters.md](inbound-parameters.md)
 - [industry-benchmark.md](industry-benchmark.md)
 - [issue-master-tracker-2026-12-06.md](issue-master-tracker-2026-12-06.md)
+- [issue-round.md](issue-round.md) · 从事件生成本地轮次 TODO 与交付证据摘要
 - [keitaro-core-business-manual-checklist.md](keitaro-core-business-manual-checklist.md)
 - [keitaro-recon-settings.md](keitaro-recon-settings.md)
 - [keitaro-semantic-diff-2026-11-15.md](keitaro-semantic-diff-2026-11-15.md)

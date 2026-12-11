@@ -29,6 +29,7 @@ let pr = "";
 let branch = "";
 let sha = "";
 let timeoutMs = 0;
+let taskId = "";
 
 const ARGV = process.argv.slice(2);
 for (let i = 0; i < ARGV.length; i++) {
@@ -39,6 +40,7 @@ for (let i = 0; i < ARGV.length; i++) {
   else if (ARGV[i] === "--branch") branch = ARGV[++i] ?? "";
   else if (ARGV[i] === "--sha") sha = ARGV[++i] ?? "";
   else if (ARGV[i] === "--timeout") timeoutMs = Number(ARGV[++i] ?? "0") || 0;
+  else if (ARGV[i] === "--task-id") taskId = ARGV[++i] ?? "";
   else if (ARGV[i] === "--cmd") cmd = ARGV.slice(i + 1).join(" ");
 }
 
@@ -86,15 +88,25 @@ const timer =
 timer?.unref?.();
 
 /** 推送结果到本地反馈队列（成败都推）。 */
-function report(ok, ms, errorDetails, summary) {
-  const rec = { at: new Date().toISOString(), project, label, ok, ms, summary: summary || "", error: errorDetails };
+function report(status, ms, errorDetails, summary) {
+  const ok = status === "passed";
+  const rec = {
+    at: new Date().toISOString(),
+    project,
+    label,
+    ok: status === "interrupted" ? null : ok,
+    status,
+    ms,
+    summary: summary || "",
+    error: errorDetails,
+  };
   try {
     appendFileSync(resolve(repoRoot, ".run-reports.jsonl"), JSON.stringify(rec) + "\n", "utf8");
   } catch {}
   const args = [
     HERE + "notify.mjs",
     "--ok",
-    ok ? "1" : "0",
+    status === "interrupted" ? "unknown" : ok ? "1" : "0",
     "--stage",
     label || "run",
     "--project",
@@ -102,6 +114,8 @@ function report(ok, ms, errorDetails, summary) {
     "--summary",
     (summary || "").slice(0, 400),
   ];
+  if (taskId) args.push("--task-id", taskId);
+  if (status === "interrupted") args.push("--status", "interrupted");
   if (errorDetails) args.push("--error", errorDetails.slice(0, 2000));
   if (pr) args.push("--pr", pr);
   if (branch) args.push("--branch", branch);
@@ -116,12 +130,18 @@ child.on("close", (code) => {
   const ms = Date.now() - start;
   const tailOut = outBuf.slice(-1500);
   const tailErr = errBuf.slice(-2000);
-  const ok = code === 0;
-  const errorDetails = ok ? undefined : tailErr || tailOut || "exit=" + code;
-  const summary = ok ? `ok (${ms}ms)\n${tailOut.slice(-400)}` : `FAIL (exit=${code}, ${ms}ms)`;
-  report(ok, ms, errorDetails, summary);
-  console.log(`\n[run-report] project=${project} label=${label || "-"} ok=${ok} ms=${ms} exit=${code}`);
+  let status = code === 0 ? "passed" : "failed";
+  if (code === null || code < 0 || code === (isWin ? 0xffffffff : 255)) status = "interrupted";
+  const errorDetails = status === "passed" ? undefined : tailErr || tailOut || "exit=" + code;
+  const summary =
+    status === "passed"
+      ? `ok (${ms}ms)\n${tailOut.slice(-400)}`
+      : status === "interrupted"
+        ? `interrupted/unknown (exit=${code}, ${ms}ms); final summary unavailable`
+        : `FAIL (exit=${code}, ${ms}ms)`;
+  report(status, ms, errorDetails, summary);
+  console.log(`\n[run-report] project=${project} label=${label || "-"} status=${status} ms=${ms} exit=${code}`);
   if (outBuf) console.log(outBuf);
   if (errBuf) console.error(errBuf);
-  process.exit(code ?? 1);
+  process.exit(code === null || code < 0 ? 1 : code);
 });

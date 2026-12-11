@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 
 import { appendEvent, repoRoot } from "./agent-inbox.mjs";
+import { applyRound } from "./issue-round.mjs";
 
 function arg(name, fallback = "") {
   const i = process.argv.indexOf(`--${name}`);
@@ -85,10 +86,30 @@ function verifyLocalToken(header) {
   return timingSafeEqual(a, b);
 }
 
+function validLocalResult(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const { ok, status } = payload;
+  switch (status) {
+    case undefined:
+      // 旧发端只发送布尔 ok，不发送 status。
+      return typeof ok === "boolean";
+    case "passed":
+      return ok === true;
+    case "failed":
+      return ok === false;
+    case "interrupted":
+    case "unknown":
+      return ok === null;
+    default:
+      return false;
+  }
+}
+
 /** 提取后续处理最常用的字段，避免下游反复解析原始 payload。 */
 function summarize(event, delivery, payload) {
   const pr = payload?.pull_request;
   const run = payload?.workflow_run;
+  const job = payload?.workflow_job;
   const isDeployCompleted = run?.name === "deploy" && payload?.action === "completed";
   const durationSec =
     run?.created_at && run?.updated_at
@@ -102,19 +123,29 @@ function summarize(event, delivery, payload) {
     delivery,
     action: payload?.action ?? run?.conclusion ?? null,
     pr: pr?.number ?? run?.pull_requests?.[0]?.number ?? null,
-    sha: pr?.head?.sha ?? run?.head_sha ?? payload?.after ?? null,
+    sha: pr?.head?.sha ?? run?.head_sha ?? job?.head_sha ?? payload?.after ?? null,
+    ...(pr
+      ? {
+          headSha: pr.head?.sha ?? null,
+          previousHeadSha: payload.before ?? null,
+          merged: pr.merged ?? null,
+          mergeSha: pr.merged === true ? (pr.merge_commit_sha ?? null) : null,
+        }
+      : {}),
+    updatedAt: pr?.updated_at ?? run?.updated_at ?? job?.completed_at ?? job?.started_at ?? job?.created_at ?? null,
     conclusion: run?.conclusion ?? null,
-    workflow: run?.name ?? null,
-    runId: run?.id ?? null,
+    workflow: run?.name ?? job?.workflow_name ?? null,
+    runId: run?.id ?? job?.run_id ?? null,
     runNumber: run?.run_number ?? null,
     headBranch: run?.head_branch ?? pr?.head?.ref ?? null,
-    attempt: run?.run_attempt ?? null,
+    attempt: run?.run_attempt ?? job?.run_attempt ?? null,
+    ...(job ? { jobs: [{ name: job.name, conclusion: job.conclusion, status: job.status }] } : {}),
     ...(isDeployCompleted
       ? {
-          deployStatus: deployNotShipped ? "NOT_DEPLOYED" : "DEPLOYED",
+          deployStatus: deployNotShipped ? "WORKFLOW_NEEDS_REVIEW" : "WORKFLOW_SUCCEEDED",
           durationSec,
           ...(deployNotShipped
-            ? { deployAlert: `deploy #${run?.run_number ?? "?"} 未部署上线 (${run?.conclusion}, ${durationSec}s)` }
+            ? { deployAlert: `deploy #${run?.run_number ?? "?"} workflow 需复核 (${run?.conclusion}, ${durationSec}s)` }
             : {}),
         }
       : {}),
@@ -178,9 +209,16 @@ const server = createServer((req, res) => {
       payload = {};
     }
 
+    if (isLocal && !validLocalResult(payload)) {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("invalid local result");
+      return;
+    }
+
     const record = isLocal
       ? {
           receivedAt: new Date().toISOString(),
+          updatedAt: payload?.at ?? null,
           event: "local_check",
           source: "local",
           kind: payload?.kind ?? payload?.stage ?? "unknown",
@@ -190,7 +228,9 @@ const server = createServer((req, res) => {
           branch: payload?.branch ?? null,
           pr: payload?.pr ?? null,
           sha: payload?.sha ?? null,
-          ok: Boolean(payload?.ok),
+          taskId: payload?.taskId ?? null,
+          status: payload?.status ?? null,
+          ok: payload.ok,
           summary: payload?.summary ?? null,
           durationMs: payload?.durationMs ?? null,
           error: payload?.error ?? null,
@@ -221,6 +261,16 @@ const server = createServer((req, res) => {
       );
     } catch (e) {
       console.error("[webhook] inbox 写入失败：" + (e instanceof Error ? e.message : String(e)));
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end("inbox write failed");
+      return;
+    }
+    try {
+      applyRound({ root: INBOX_ROOT, optional: true });
+    } catch (e) {
+      console.error(
+        "[webhook] issue-round 更新失败，可通过 apply 重放：" + (e instanceof Error ? e.message : String(e)),
+      );
     }
 
     console.log(
@@ -236,7 +286,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[webhook] listening on 127.0.0.1:${PORT}`);
+  console.log(`[webhook] listening on 127.0.0.1:${server.address().port}`);
   console.log(`[webhook] queue: ${OUT}`);
   console.log(`[webhook] 下一步：cloudflared 暴露本端口 + 在 GitHub 仓库 Settings→Webhooks 填该 URL 与同一 secret`);
 });
