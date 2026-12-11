@@ -44,6 +44,7 @@ import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
 import { apiKeys } from "./routes/admin/api-keys";
 import { overview } from "./routes/v1/overview";
+import { sloRouter } from "./routes/slo";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
@@ -262,6 +263,7 @@ app.route("/api/admin/campaigns", campaignClickApi);
 app.route("/api/admin/cost", cost);
 app.route("/api/admin/ip-dbs", ipDbs);
 app.route("/api/admin/api-keys", apiKeys);
+app.route("/api/admin/slo", sloRouter);
 app.route("/__livecfg/serve", createLiveConfigServeRoute());
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
