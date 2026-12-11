@@ -40,6 +40,8 @@ async function mockCheckboxEntities(page: Page) {
     const path = new URL(request.url()).pathname;
     const method = request.method();
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    // RUM is a separate telemetry write, not an entity mutation in this fixture.
+    if (path === "/api/rum" && method === "POST") return route.fulfill({ status: 204 });
     if (method !== "GET") control.writes.push(`${method} ${path}`);
     if (
       path.startsWith("/api/admin/settings") ||

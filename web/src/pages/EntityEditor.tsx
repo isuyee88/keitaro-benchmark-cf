@@ -2085,6 +2085,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   aria-label="Action payload"
                   data-testid="landing-action-payload"
                   rows={4}
+                  styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
                   value={String(form.action_payload ?? "")}
                   onChange={(e) => {
                     const value = e.currentTarget.value;
@@ -2342,6 +2343,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         Cancel
       </Button>
       <Button
+        variant="action-primary"
         type="submit"
         form={formId}
         disabled={
@@ -2361,6 +2363,68 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   );
 
   // —— Flows / Offers：整页全宽多 Tab 工作区（告别左侧半边弹窗） ——
+  const flowPanels = (
+    <>
+      {name === "flows" && isNew && tab === "Monitoring" && (
+        <div className="mt-4">
+          <FlowMonitoringDrafts tasks={monitoringDrafts} onChange={setMonitoringDrafts} validate={validateMonitoring} />
+        </div>
+      )}
+      {name === "flows" && (
+        <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
+          <span className="block text-sm text-[var(--tc-text)]">Filters</span>
+          <FlowFiltersEditor
+            value={String(form.filters ?? "")}
+            active={flowType.showFilters && tab === "Filters"}
+            onChange={(filters) => setForm((current) => ({ ...current, filters }))}
+            onCountChange={setFilterDraftCount}
+          />
+        </div>
+      )}
+      {name === "flows" && (
+        <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
+          <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
+          <FlowBotUaEditor
+            value={String(form.custom_bot_ua_patterns ?? "")}
+            active={flowType.showFilters && tab === "Filters"}
+            onChange={(custom_bot_ua_patterns) =>
+              setForm((current) => ({
+                ...current,
+                custom_bot_ua_patterns: custom_bot_ua_patterns ?? "",
+              }))
+            }
+          />
+        </div>
+      )}
+    </>
+  );
+
+  // Persisted tasks save independently and must not participate in Flow form validation.
+  const savedFlowMonitoringPanel = name === "flows" && !isNew && !detailBlocked && (
+    <div hidden={tab !== "Monitoring"} className="mt-4 max-w-[960px]">
+      <FlowMonitoringPanel
+        flowId={id!}
+        active={tab === "Monitoring"}
+        tasks={monitoringTasks}
+        flowChanged={monitoringFlowChanged}
+        onFlowChanged={() => {
+          setMonitoringFlowChanged(true);
+          setSchemaLoadError(
+            "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
+          );
+          void refreshEntityCache(qc, "flows", [id!]).then(() =>
+            qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
+          );
+        }}
+        onReloadFlow={async () => {
+          const result = await q.refetch();
+          if (result.error) throw result.error;
+          setSeenQData(null);
+        }}
+      />
+    </div>
+  );
+
   if (ui.editor === "fullpage") {
     return (
       <>
@@ -2423,6 +2487,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 Cancel
               </Button>
               <Button
+                variant="action-primary"
                 type="submit"
                 form={formId}
                 disabled={
@@ -2502,21 +2567,19 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   {editorValidationError}
                 </p>
               )}
-              <div className={name === "flows" && tab === "Schema" ? "w-full" : "max-w-[960px]"}>
-                {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
-                {name === "flows" && (
-                  <div hidden={!flowType.showFilters || tab !== "Filters"}>
-                    <FlowFiltersEditor
-                      value={String(form.filters ?? "")}
-                      active={flowType.showFilters && tab === "Filters"}
-                      onChange={(filters) => setForm((current) => ({ ...current, filters }))}
-                      onCountChange={setFilterDraftCount}
-                    />
-                  </div>
-                )}
-              </div>
+              {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
+              <fieldset
+                disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
+                className="min-w-0 border-0 p-0"
+              >
+                <div className={name === "flows" && tab === "Schema" ? "w-full" : "max-w-[960px]"}>
+                  {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
+                  {flowPanels}
+                </div>
+              </fieldset>
             </form>
           )}
+          {savedFlowMonitoringPanel}
         </section>
         {editorConfirm && (
           <ConfirmDialog
@@ -2582,6 +2645,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 Cancel
               </Button>
               <Button
+                variant="action-primary"
                 type="button"
                 disabled={landingSaveDisabled}
                 onClick={() => {
@@ -2717,6 +2781,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             <div className="ml-auto flex items-center gap-2">
               <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} />
               <Button
+                variant="action-primary"
                 type="button"
                 disabled={campaignSaveDisabled}
                 onClick={() => {
@@ -2846,6 +2911,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                         subid 是系统为每次点击生成的点击 ID，无需手动填写；公开跟踪链接不需要附加 token。
                       </p>
                       <Button
+                        variant="action-primary"
                         type="button"
                         data-testid="tracking-link-button"
                         disabled={tracking.isPending}
@@ -2916,7 +2982,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     />
                   )}
                   <div className="mt-5 flex items-center gap-2">
-                    <Button type="submit" data-testid="entity-form-submit" disabled={campaignSaveDisabled}>
+                    <Button
+                      variant="action-primary"
+                      type="submit"
+                      data-testid="entity-form-submit"
+                      disabled={campaignSaveDisabled}
+                    >
                       {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                     </Button>
                     <Button type="button" variant="default" onClick={close}>
@@ -2950,6 +3021,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             <div className="flex-1 px-6 py-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  variant="action-primary"
                   type="button"
                   disabled={isNew}
                   title={isNew ? "Save the campaign first" : undefined}
@@ -3107,6 +3179,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
                 <ActionIcon
                   variant="default"
+                  size="input-sm"
                   aria-label="Close"
                   className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
                   onClick={resetInlineFlow}
@@ -3304,6 +3377,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   Cancel
                 </Button>
                 <Button
+                  variant="action-primary"
                   type="button"
                   disabled={
                     creation.isPending ||
@@ -3538,65 +3612,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               className="min-w-0 border-0 p-0"
             >
               {formBody(name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys)}
-              {name === "flows" && isNew && tab === "Monitoring" && (
-                <div className="mt-4">
-                  <FlowMonitoringDrafts
-                    tasks={monitoringDrafts}
-                    onChange={setMonitoringDrafts}
-                    validate={validateMonitoring}
-                  />
-                </div>
-              )}
-              {name === "flows" && (
-                <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2">
-                  <span className="block text-sm text-[var(--tc-text)]">Filters</span>
-                  <FlowFiltersEditor
-                    value={String(form.filters ?? "")}
-                    active={flowType.showFilters && tab === "Filters"}
-                    onChange={(filters) => setForm((current) => ({ ...current, filters }))}
-                    onCountChange={setFilterDraftCount}
-                  />
-                </div>
-              )}
-              {name === "flows" && (
-                <div hidden={!flowType.showFilters || tab !== "Filters"} className="space-y-2 mt-6">
-                  <span className="block text-sm text-[var(--tc-text)]">Custom Bot UA Patterns</span>
-                  <FlowBotUaEditor
-                    value={String(form.custom_bot_ua_patterns ?? "")}
-                    active={flowType.showFilters && tab === "Filters"}
-                    onChange={(custom_bot_ua_patterns) =>
-                      setForm((current) => ({
-                        ...current,
-                        custom_bot_ua_patterns: custom_bot_ua_patterns ?? "",
-                      }))
-                    }
-                  />
-                </div>
-              )}
-              {name === "flows" && !isNew && (
-                <div hidden={tab !== "Monitoring"} className="mt-4">
-                  <FlowMonitoringPanel
-                    flowId={id!}
-                    active={tab === "Monitoring"}
-                    tasks={monitoringTasks}
-                    flowChanged={monitoringFlowChanged}
-                    onFlowChanged={() => {
-                      setMonitoringFlowChanged(true);
-                      setSchemaLoadError(
-                        "Monitoring changed this Flow. Your draft has been kept. Reload the latest Flow before saving.",
-                      );
-                      void refreshEntityCache(qc, "flows", [id!]).then(() =>
-                        qc.refetchQueries({ queryKey: ["entity", "flows", id], exact: true, type: "active" }),
-                      );
-                    }}
-                    onReloadFlow={async () => {
-                      const result = await q.refetch();
-                      if (result.error) throw result.error;
-                      setSeenQData(null);
-                    }}
-                  />
-                </div>
-              )}
+              {flowPanels}
               {name === "domains" && isNew && (
                 <div className="mt-4 space-y-2" data-testid="domain-add-more">
                   {moreHosts.map((row, i) => (
@@ -3671,6 +3687,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           {footer(isNew ? ui.submitLabel : "Save")}
         </form>
       )}
+      {savedFlowMonitoringPanel}
     </>
   );
 

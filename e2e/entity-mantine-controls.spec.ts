@@ -26,6 +26,7 @@ for (const theme of ["light", "soft", "dark", "dark-hc"]) {
     await page.goto("/offers/new");
     const button = page.getByRole("button", { name: "Create", exact: true });
     await expect(button).toBeVisible();
+    await expect(button).toBeEnabled();
     const colors = await button.evaluate((element) => {
       const style = getComputedStyle(element);
       return { foreground: style.color, background: style.backgroundColor };

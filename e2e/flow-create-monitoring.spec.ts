@@ -71,6 +71,7 @@ async function creationApi(page: Page) {
     const path = new URL(request.url()).pathname;
     const method = request.method();
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    if (path === "/api/rum" && method === "POST") return route.fulfill({ status: 204 });
     if (method !== "GET") control.apiWrites.push(`${method} ${path}`);
     if (/\/monitoring-(tasks|events)(?:\/|$)/.test(path)) {
       control.taskRequests.push(`${method} ${path}`);
@@ -120,7 +121,10 @@ async function openCreation(page: Page, entry: Entry, reopen = false): Promise<L
     if (!reopen) await page.goto("/campaigns/1");
     await page.getByRole("button", { name: "Create Flow", exact: true }).click();
   }
-  const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  const editor =
+    entry === "standalone"
+      ? page.getByTestId("fullpage-entity-editor")
+      : page.getByRole("dialog", { name: "Create Flow", exact: true });
   await expect(editor).toBeVisible();
   await editor.getByLabel("Flow name", { exact: true }).fill(`Monitored ${entry} Flow`);
   await editor.getByLabel("Status", { exact: true }).selectOption("inactive");
@@ -167,7 +171,10 @@ async function startSubmittedDraft(page: Page, entry: Entry) {
 
 async function pendingEditor(page: Page, entry: Entry) {
   if (entry === "inline") await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  const editor =
+    entry === "standalone"
+      ? page.getByTestId("fullpage-entity-editor")
+      : page.getByRole("dialog", { name: "Create Flow", exact: true });
   await expect(editor.getByTestId("flow-creation-recovery")).toContainText("not confirmed");
   await expect(editor.getByRole("button", { name: "Retry original creation", exact: true })).toBeEnabled();
   return editor;
@@ -354,17 +361,15 @@ for (const entry of ["standalone", "inline"] as const) {
     await first.getByLabel("Target", { exact: true }).fill("https://example.org/unsaved-edit");
     // #612：独立新建（standalone）取消已编辑草稿会异步弹「放弃未保存」确认，确认后退出；
     // Campaign 内嵌新建的 Cancel 直接关闭并清草稿（两种入口都不得产生写请求，也不得给 inline 强行加确认）。
-    const cancelDialogs: string[] = [];
-    page.on("dialog", (dialog) => {
-      cancelDialogs.push(dialog.message());
-      void dialog.accept();
-    });
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "未保存的更改", exact: true });
     if (entry === "standalone") {
-      await expect.poll(() => cancelDialogs.length).toBe(1);
+      await expect(confirmation).toBeVisible();
+      await expect(confirmation).toHaveCount(1);
+      await confirmation.getByTestId("confirm-accept").click();
     }
     await expect(editor).toBeHidden();
-    expect(cancelDialogs).toHaveLength(entry === "standalone" ? 1 : 0);
+    await expect(confirmation).toHaveCount(0);
     expect(control.apiWrites).toEqual([]);
     expect(control.taskRequests).toEqual([]);
     const reopened = await openCreation(page, entry, true);
@@ -539,7 +544,10 @@ for (const entry of ["standalone", "inline"] as const) {
     }, recoveryKey);
     await page.goto(entry === "standalone" ? "/flows/new" : "/campaigns/1");
     if (entry === "inline") await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-    const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+    const editor =
+      entry === "standalone"
+        ? page.getByTestId("fullpage-entity-editor")
+        : page.getByRole("dialog", { name: "Create Flow", exact: true });
     await expect(editor.getByTestId("flow-creation-recovery").getByRole("alert")).toContainText(
       "could not be restored",
     );

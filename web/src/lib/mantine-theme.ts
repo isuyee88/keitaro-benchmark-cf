@@ -32,13 +32,13 @@ export const MANTINE_THEME = createTheme({
     Badge: Badge.extend({ defaultProps: { radius: "sm" } }),
     Button: Button.extend({
       defaultProps: { size: "sm", radius: "sm" },
-      // Default primary actions share semantic colors. Explicit danger/variant colors stay independent.
+      // Entity actions retain semantic colors; existing filled buttons still follow the user's accent.
       vars: (_theme, props) =>
-        !props.color && (!props.variant || props.variant === "filled")
+        !props.color && props.variant === "action-primary"
           ? {
               root: {
                 "--button-bg": "var(--tc-primary)",
-                "--button-hover": "var(--tc-primary)",
+                "--button-hover": "color-mix(in srgb, var(--tc-primary) 96%, black)",
                 "--button-color": "var(--tc-on-success)",
                 "--button-hover-color": "var(--tc-on-success)",
                 "--button-bd": "1px solid var(--tc-primary)",

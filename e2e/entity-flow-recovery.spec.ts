@@ -65,6 +65,7 @@ async function creationApi(page: Page) {
     const path = new URL(request.url()).pathname;
     const method = request.method();
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    if (path === "/api/rum" && method === "POST") return route.fulfill({ status: 204 });
     if (/\/monitoring-(tasks|events)(?:\/|$)/.test(path)) {
       return json({ ok: true, tasks: [], events: [], total: 0, limit: 20, offset: 0 });
     }
@@ -107,7 +108,7 @@ async function creationApi(page: Page) {
 
 async function openCreation(page: Page): Promise<Locator> {
   await page.goto("/flows/new");
-  const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+  const editor = page.getByTestId("fullpage-entity-editor");
   await expect(editor).toBeVisible();
   await editor.getByLabel("Flow name", { exact: true }).fill("Recovered Flow");
   await editor.getByLabel("Status", { exact: true }).selectOption("inactive");
@@ -135,25 +136,23 @@ test.describe("#612 Flow 创建/恢复离开保护（随机 UI key 不参与脏�
   test("携 Monitoring 创建成功：退出无 confirm；返回后真实编辑仍受保护", async ({ page }) => {
     const control = await creationApi(page);
     const editor = await openCreation(page);
-    // 单一 dialog handler 覆盖整条用例：创建成功阶段断言 0 次，改名 Esc 阶段恰 1 次；避免双 handler 重复 dismiss。
-    const dialogs: string[] = [];
-    page.on("dialog", (dialog) => {
-      dialogs.push(dialog.message());
-      void dialog.dismiss();
-    });
     await editor.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Create Flow", exact: true })).toBeHidden();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
     await expect(page).toHaveURL(/\/flows$/);
-    expect(dialogs).toEqual([]); // 成功后不得误弹「放弃未保存」
+    await expect(page.getByTestId("confirm-cancel")).toHaveCount(0);
     expect(control.creates).toHaveLength(1);
     expect(control.unexpected).toEqual([]);
     // 真实后续编辑仍保护：重开该 Flow 编辑并修改，Esc 恰一次确认并拒绝离开。
     await page.goto("/flows/10");
-    const edit = page.getByRole("dialog", { name: "Flow #10", exact: true });
+    const edit = page.getByTestId("fullpage-entity-editor");
     await expect(edit).toBeVisible();
     await edit.getByLabel("Flow name", { exact: true }).fill("Edited after create");
     await page.keyboard.press("Escape");
-    await expect.poll(() => dialogs.length).toBe(1);
+    const confirmation = page.getByRole("dialog", { name: "未保存的更改", exact: true });
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation).toHaveCount(1);
+    await confirmation.getByTestId("confirm-cancel").click();
+    await expect(confirmation).toBeHidden();
     await expect(page).toHaveURL(/\/flows\/10$/); // dismiss 保持编辑
     await expect(edit.getByLabel("Flow name", { exact: true })).toHaveValue("Edited after create");
   });
@@ -170,17 +169,12 @@ test.describe("#612 Flow 创建/恢复离开保护（随机 UI key 不参与脏�
     expect(control.creates).toHaveLength(1);
     const original = control.creates[0];
     await page.reload();
-    const restored = page.getByRole("dialog", { name: "Create Flow", exact: true });
+    const restored = page.getByTestId("fullpage-entity-editor");
     await expect(restored.getByTestId("flow-creation-recovery")).toContainText("not confirmed");
-    const seen: string[] = [];
-    page.on("dialog", (dialog) => {
-      seen.push(dialog.message());
-      void dialog.dismiss();
-    });
     await restored.getByRole("button", { name: "Retry original creation", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Create Flow", exact: true })).toBeHidden();
+    await expect(page.getByTestId("fullpage-entity-editor")).toBeHidden();
     await expect(page).toHaveURL(/\/flows$/);
-    expect(seen).toEqual([]); // retry 成功后不得误弹
+    await expect(page.getByTestId("confirm-cancel")).toHaveCount(0);
     expect(control.creates).toHaveLength(2);
     expect(control.creates[1]).toEqual(original); // 原 UUID / 同载荷幂等
   });
@@ -242,18 +236,13 @@ test("late schema import keeps routing draft dirty after standalone Flow creatio
   await expect(apply).toBeDisabled();
   await page.evaluate((name) => Reflect.get(window, name)(), releaseKey);
   await expect(editor.getByLabel("Offer pool 1 weight")).toHaveValue("77");
-  const confirms: string[] = [];
-  page.on("dialog", (dialog) => {
-    confirms.push(dialog.message());
-    void dialog.dismiss();
-  });
   finishCreation();
-  await expect
-    .poll(
-      () => ({ count: confirms.length, path: new URL(page.url()).pathname }),
-      "Confirming the 201 must protect the weight-77 draft imported after request weight 23",
-    )
-    .toEqual({ count: 1, path: "/flows/new" });
+  const confirmation = page.getByRole("dialog", { name: "未保存的更改", exact: true });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toHaveCount(1);
+  await expect(page).toHaveURL(/\/flows\/new$/);
+  await confirmation.getByTestId("confirm-cancel").click();
+  await expect(confirmation).toBeHidden();
   // dismiss 后仍停留且 77 草稿保留（已提交的 23 已 clean）。
   await expect(editor.getByLabel("Offer pool 1 weight")).toHaveValue("77");
   expect(control.creates).toHaveLength(2);
