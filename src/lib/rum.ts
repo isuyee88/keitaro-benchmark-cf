@@ -13,6 +13,12 @@
 /** 与点击/缓存 AE 查询隔离的 RUM 索引命名空间。 */
 export const RUM_INDEX = "__rum";
 
+/** AE 按数组顺序映射到 blob1… 和 double1…，由写入与摘要查询共用。 */
+export const RUM_AE_FIELDS = {
+  blobs: ["delta", "path", "metric"],
+  doubles: ["recordedAt", "value"],
+} as const;
+
 /** web-vitals 默认 build 上报的五类指标（metric.name 精确匹配）。 */
 export const RUM_METRIC_NAMES = ["LCP", "INP", "CLS", "FCP", "TTFB"] as const;
 export type RumMetricName = (typeof RUM_METRIC_NAMES)[number];
@@ -23,7 +29,7 @@ export const RUM_VALUE_CAP_MS = 120_000;
 export const RUM_ID_MAX = 64;
 export const RUM_PATH_MAX = 256;
 
-/** 匿名（未登录）上报时 path 的空值哨兵（AE index 不接受空串，用显式哨兵区分）。 */
+/** 摘要中匿名（未登录）上报的路径分组。 */
 export const RUM_ANON_PATH = "__anon";
 
 export interface RumReport {
@@ -76,14 +82,14 @@ export function parseRumReport(body: unknown, opts: { authenticated: boolean }):
   };
 }
 
-/** 编码为 AE datapoint（indexes=[命名空间, metric, path]；doubles=[at, value]；blobs=[delta, path]）。
- *  时间桶由 `at`（ms）派生，便于按小时/分聚合；metric/path 入索引便于按维度查询。 */
+/** AE 单索引保留 RUM 命名空间，metric 和 path 作为文本维度。 */
 export function encodeRumPoint(report: RumReport, at = Date.now()) {
-  const pathIndex = report.path ? report.path.slice(0, 100) : RUM_ANON_PATH;
+  const blobs = { delta: String(Math.round(report.delta)), path: report.path, metric: report.name };
+  const doubles = { recordedAt: at, value: report.value };
   return {
-    indexes: [RUM_INDEX, report.name, pathIndex],
-    doubles: [at, report.value],
-    blobs: [String(Math.round(report.delta)), report.path],
+    indexes: [RUM_INDEX],
+    doubles: RUM_AE_FIELDS.doubles.map((field) => doubles[field]),
+    blobs: RUM_AE_FIELDS.blobs.map((field) => blobs[field]),
   };
 }
 
