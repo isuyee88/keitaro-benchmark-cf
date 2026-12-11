@@ -369,7 +369,33 @@ jobs:
           else
             echo "::info::自动部署（workflow_run，方案C CI-已验证）：以 --bypass 上线并记录 evidenceMode=bypass。"
           fi
-          node ops/run.mjs deploy prod --yes --bypass
+
+          # 异常自愈（docs/engineering-scripts.md）：对 Cloudflare 瞬态错误（快照一致性/上传/网络）做有界自动重试，
+          # 非瞬态错误立即失败并显式报告。避免像 2026-12-11 f9deb6a7 部署那样一次 SNAPSHOT_REJECTED 就需人工重试。
+          run_deploy() {
+            local out rc attempt=1
+            while [ "$attempt" -le 3 ]; do
+              echo "::group::Deploy attempt $attempt/3"
+              out="$(node ops/run.mjs deploy prod --yes --bypass 2>&1)"; rc=$?
+              echo "$out" | tail -n 20
+              echo "::endgroup::"
+              if [ "$rc" -eq 0 ]; then
+                echo "✅ deploy attempt $attempt 成功"
+                return 0
+              fi
+              if echo "$out" | grep -Eqi 'SNAPSHOT_REJECTED|SNAPSHOT_TIMEOUT|versions-view|versions upload|Cloudflare command failed|Upload.*fail|ECONNRESET|Internal Server Error|520|523'; then
+                echo "::warning::检测到瞬态 Cloudflare 错误，等待后重试 $attempt/3"
+                attempt=$((attempt + 1))
+                sleep $((attempt * 20))
+              else
+                echo "::error::非瞬态部署失败（rc=$rc），不再重试"
+                return "$rc"
+              fi
+            done
+            echo "::error::部署连续 3 次瞬态失败，转人工"
+            return 1
+          }
+          run_deploy
 
       - name: Post-deploy health check (authoritative — false-success detection)
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
