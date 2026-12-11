@@ -1,5 +1,5 @@
 import { VALID_RECEIPT } from "./flow-click-ledger-store";
-import { prepareStmt } from "../infra/db";
+import { executeBatch, prepareStmt } from "../infra/db";
 import {
   FLOW_CLICK_HOUR_MS,
   flowClickDeadline,
@@ -74,7 +74,7 @@ export async function readFlowLifetimeCounts(
         [...chunk.flatMap((flow) => [flow.flowId, flow.since]), scope.resourceRole, scope.campaignId, earliest, cutoff],
       );
     });
-    const results = await flowClickDeadline(db.batch(statements), timeoutMs);
+    const results = await flowClickDeadline(executeBatch(db, statements), timeoutMs);
     if (results.length !== chunks.length) return null;
     for (let index = 0; index < chunks.length; index++) {
       const result = results[index];

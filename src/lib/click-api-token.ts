@@ -1,5 +1,5 @@
 /** Click API capability lifecycle. Never store or return the plaintext outside rotation. */
-import { queryOne } from "../infra/db";
+import { dbSession, queryOne } from "../infra/db";
 
 const TOKEN_FORMAT = /^cai1_[A-Za-z0-9_-]{43}$/;
 
@@ -29,7 +29,7 @@ export type ClickApiTokenAction = "rotate" | "disable" | "revoke";
 function primary(db: D1Database): D1DatabaseSession {
   // Fail closed rather than accepting a stale replica after disable/rotation.
   if (typeof db.withSession !== "function") throw new Error("Click API primary storage unavailable");
-  return db.withSession("first-primary");
+  return dbSession(db, "first-primary") as unknown as D1DatabaseSession;
 }
 
 async function digest(token: string): Promise<string> {

@@ -14,7 +14,9 @@ afterEach(() => vi.useRealTimers());
 
 describe("per-Flow permanent coverage read validation", () => {
   it("accepts fractional permanent estimates only with complete receipt counts", async () => {
-    expect((await readFlowLifetimeCounts(setup() as never, scope, flows, options))?.get("f1")).toBe(2.5);
+    const DB = setup();
+    expect((await readFlowLifetimeCounts(DB as never, scope, flows, options))?.get("f1")).toBe(2.5);
+    expect(DB.batch).toHaveBeenCalledTimes(1);
     expect(
       (
         await readFlowLifetimeCounts(
@@ -63,6 +65,17 @@ describe("per-Flow permanent coverage read validation", () => {
         )
       )?.get("f2"),
     ).toBe(0);
+  });
+
+  it("keeps historical coverage unknown when atomic batch is unavailable", async () => {
+    const all = vi.fn();
+    const DB = {
+      prepare: vi.fn(() => ({ bind: vi.fn(() => ({ all })) })),
+    };
+
+    expect(await readFlowLifetimeCounts(DB as never, scope, flows, options)).toEqual(new Map([["f1", null]]));
+    expect(DB.prepare).not.toHaveBeenCalled();
+    expect(all).not.toHaveBeenCalled();
   });
 
   it("rejects invalid scope and duplicate/unbounded Flow requests before D1", async () => {
