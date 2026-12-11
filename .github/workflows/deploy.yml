@@ -307,17 +307,19 @@ jobs:
           VITE_PID=$!
           trap 'kill "$VITE_PID" 2>/dev/null || true; rm -f .dev.vars' EXIT
 
-          echo "等待 vite dev --mode remote 就绪（/api/health ok，最多 180s）..."
+          echo "等待 vite dev --mode remote 就绪（HTTP 可达即可，最多 180s）..."
           ok=0
           for i in $(seq 1 60); do
-            if curl -fsS --max-time 10 "$base/api/health" 2>/dev/null | grep -q '"status":"ok"'; then
+            # 仅要求 vite/worker 可响应（remote 模式的 /api/health 可能报 degraded/db:unreachable，
+            # 不代表绑定全挂）；真正的业务验收由下方 stage-verify --check prod-stage-check 做 admin 登录+报表只读判定。
+            if curl -fsS --max-time 15 "$base/api/health" >/dev/null 2>&1; then
               ok=1
               break
             fi
             sleep 3
           done
           if [ "$ok" != "1" ]; then
-            echo "::error::vite dev --mode remote 在 180s 内未达到 health ok；无法生成本机缺失的 stage/business 证据（检查 .dev.vars / CLOUDFLARE 凭据 / 远端绑定）。"
+            echo "::error::vite dev --mode remote 在 180s 内未就绪（HTTP 不可达）；无法生成本机缺失的 stage/business 证据（检查 .dev.vars / CLOUDFLARE 凭据 / vite 是否启动）。"
             exit 1
           fi
           echo "remote stage 源已就绪：$base"
@@ -440,7 +442,7 @@ jobs:
               echo "strict 要求 \`<git-common-dir>/local-release-evidence/<head>/\` 的 preflight/stage/business 三收据。"
               echo "本次 preflight 已生成；stage/business 由本步骤用 \`npx vite dev --mode remote\`（真实远端绑定）+"
               echo "\`ops/scripts/dev/prod-stage-check.mjs\` 只读业务验收生成。常见原因："
-              echo "1. vite dev --mode remote 在 180s 内未达到 \`/api/health ok\`（.dev.vars 缺少必要绑定 / CLOUDFLARE 凭据 / 远端 D1/KV/AE 不可达）；"
+              echo "1. vite dev --mode remote 180s 内 HTTP 不可达（.dev.vars 缺绑定 / CLOUDFLARE 凭据 / vite 未启动），或 prod-stage-check 业务验收失败（admin 登录/报表只读在远端 D1/KV/AE 不可达时失败）；"
               echo "2. runner 内 \`npm run build\` / \`check:bundle\` 失败；"
               echo "3. 只读业务验收失败（health/login/bootstrap/报表任一不通过）；"
               echo "4. PR head 已不再是唯一 merged main PR（分支被重开/合入后移动）。"
