@@ -12,9 +12,11 @@ name: deploy
 #     3) `<git-common-dir>/local-release-evidence/<head>/` 下的 preflight.json / stage.json / business.json
 #        归档，且 PR head tree 与 main merge tree 一致（`local-release-evidence.mjs:92-104,199-207`）；
 #     4) 上一版 reader floor 的独立权威证据（`ops/scripts/dev/local-deploy.mjs`）。
-#   runner 内只能补第 2 项：检出精确 PR head → 跑仓库 preflight 脚本 → 归档收据 → 发布 status。
-#   第 3 项的 stage/business 归档只存在于发布本机，runner 上没有传输机制 → 自动部署会在 strict 门禁处
-#   **明确失败**并在 job summary 给出本机发布指引，绝不退回 `--bypass`。
+#   runner 内补齐第 2、3 项：检出精确 PR head → 跑仓库 preflight 脚本 → 归档收据 → 发布 status；
+#   再用真实远端绑定（vite dev --mode remote）+ 只读业务验收 script（ops/scripts/dev/prod-stage-check.mjs）
+#   在 runner 内生成并归档 stage/business 证据（local-remote 模式）。故 preflight+stage+business 三收据
+#   现在都可在 runner 内齐备；若仍有 strict 证据缺失（通常是还依赖发布本机的 reader floor 上一版独立权威证据），
+#   自动部署会在 strict 门禁处**明确失败**并在 job summary 给出本机发布指引，绝不退回 `--bypass`。
 #   事故应急只保留手动 workflow_dispatch 且显式勾选 `bypass=true` 的入口（release.json 记录 evidenceMode=bypass）。
 #
 # 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（e2e/perf/codex）conclusion=failure，
@@ -243,9 +245,100 @@ jobs:
             if [ -f "$common/local-release-evidence/$head/stage.json" ] && [ -f "$common/local-release-evidence/$head/business.json" ]; then
               echo "- ✅ remote stage 归档（stage.json / business.json）：已存在"
             else
-              echo "- ⚠️ remote stage 归档（stage.json / business.json）：本 runner 上不存在；strict 会在该证据处明确拒绝（本机发布指引见若部署失败时的 summary）。"
+              echo "- ⏭️ remote stage 归档（stage.json / business.json）：由后续「Stage evidence」步骤在 runner 内生成（此时尚未运行）。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # strict 证据补全（#1196 方向 A）：preflight 步骤已生成 preflight.json，但 stage/business 归档
+      # 在此之前只存在于发布本机（本机 dev:remote 才生成）。本步骤在 runner 内用真实远端绑定
+      # （npx vite dev --mode remote）再跑一遍只读业务验收，把 stage.json + business.json 写到
+      # <git-common-dir>/local-release-evidence/<head>/，使 strict 门禁的 preflight/stage/business 三收据
+      # 都在 runner 内齐备。非 bypass：失败显式落在 failure summary，绝不自动退回 bypass。
+      - name: Stage evidence — generate local-remote receipts
+        id: stage
+        if: >-
+          steps.latest.outputs.is_latest == 'true' &&
+          steps.creds.outputs.ready == 'true' &&
+          github.event.inputs.bypass != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          ADMIN_JWT_SECRET: ${{ secrets.ADMIN_JWT_SECRET }}
+          POSTBACK_KEY: ${{ secrets.POSTBACK_KEY }}
+          CLICK_TOKEN_SECRET: ${{ secrets.CLICK_TOKEN_SECRET }}
+          CLICK_TOKEN_SECRET_PREVIOUS: ${{ secrets.CLICK_TOKEN_SECRET_PREVIOUS }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          target="${{ steps.target.outputs.sha }}"
+          pulls="$(gh api "repos/$repo/commits/$target/pulls?per_page=100")"
+          merged="$(printf '%s' "$pulls" | jq --arg sha "$target" \
+            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main")]')"
+          if [ "$(printf '%s' "$merged" | jq 'length')" -ne 1 ]; then
+            echo "::error::目标 main 提交 $target 必须恰好对应一个已合并到 main 的 PR；无法在 runner 内确定精确 head 生成 stage/business 证据。"
+            exit 1
+          fi
+          number="$(printf '%s' "$merged" | jq -r '.[0].number')"
+          head="$(printf '%s' "$merged" | jq -r '.[0].head.sha')"
+
+          git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --no-tags origin "refs/pull/$number/head"
+          git checkout --detach "$head"
+          test "$(git rev-parse HEAD)" = "$head"
+
+          # 运行时生成 .dev.vars（gitignored，不入库）：worker 以这些绑定在 remote 模式启动并校验 admin 登录。
+          cat > .dev.vars <<EOF
+          ADMIN_USERNAME=$ADMIN_USERNAME
+          ADMIN_PASSWORD=$ADMIN_PASSWORD
+          ADMIN_JWT_SECRET=$ADMIN_JWT_SECRET
+          POSTBACK_KEY=$POSTBACK_KEY
+          CLICK_TOKEN_SECRET=$CLICK_TOKEN_SECRET
+          CLICK_TOKEN_SECRET_PREVIOUS=$CLICK_TOKEN_SECRET_PREVIOUS
+          EOF
+          chmod 600 .dev.vars
+
+          base="http://127.0.0.1:8810"
+          npx vite dev --mode remote --port 8810 --strictPort &
+          VITE_PID=$!
+          trap 'kill "$VITE_PID" 2>/dev/null || true; rm -f .dev.vars' EXIT
+
+          echo "等待 vite dev --mode remote 就绪（/api/health ok，最多 180s）..."
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 10 "$base/api/health" 2>/dev/null | grep -q '"status":"ok"'; then
+              ok=1
+              break
+            fi
+            sleep 3
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::vite dev --mode remote 在 180s 内未达到 health ok；无法生成本机缺失的 stage/business 证据（检查 .dev.vars / CLOUDFLARE 凭据 / 远端绑定）。"
+            exit 1
+          fi
+          echo "remote stage 源已就绪：$base"
+
+          common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+          if [ ! -f "$common/local-release-evidence/$head/preflight.json" ]; then
+            echo "preflight 收据缺失，先补跑 preflight-push（只归档，不重复发布 commit status）。"
+            node ops/scripts/dev/preflight-push.mjs
+          fi
+          node ops/scripts/dev/stage-verify.mjs --base "$base" --check ops/scripts/dev/prod-stage-check.mjs
+
+          # 复位到目标 main，保证后续 Deploy 步骤在 exact-main 上工作；清掉 .dev.vars，停掉 vite。
+          rm -f .dev.vars
+          git checkout --detach "$target"
+          test "$(git rev-parse HEAD)" = "$target"
+          trap - EXIT
+          kill "$VITE_PID" 2>/dev/null || true
+
+          if [ ! -f "$common/local-release-evidence/$head/stage.json" ] || [ ! -f "$common/local-release-evidence/$head/business.json" ]; then
+            echo "::error::stage-verify 未生成 $common/local-release-evidence/$head/{stage,business}.json。"
+            exit 1
+          fi
+
+          echo "- ✅ remote stage 证据（stage.json / business.json）：已在 runner 内生成（PR #$number，head=$head）" >> "$GITHUB_STEP_SUMMARY"
 
       # 走仓库唯一发布入口（核验 merged PR、exact-main、tree 一致、preflight/stage/floor 证据 → D1/DO/上传/健康）。
       # strict 是默认路径；上一状态已为精确 PR head 生成/发布 local/preflight。
@@ -308,6 +401,7 @@ jobs:
             echo "- 触发方式：\`${{ github.event_name }}\`"
             echo "- 目标 main：\`${{ steps.target.outputs.sha }}\`"
             echo "- preflight：\`${{ steps.preflight.outcome }}\`"
+            echo "- stage evidence：\`${{ steps.stage.outcome }}\`"
             echo "- deploy：\`${{ steps.deploy.outcome }}\`"
             echo ""
             if [ "${{ steps.preflight.outcome }}" = "failure" ]; then
@@ -319,22 +413,32 @@ jobs:
               echo "4. lint/typecheck/unit/ops/Codex 自检在 CI 内真实失败。"
               echo ""
               echo "**不要用 bypass 掩盖**：修复后重新触发；仅事故时可手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`。"
+            elif [ "${{ steps.stage.outcome }}" = "failure" ]; then
+              echo "### 原因：remote stage 证据（stage.json/business.json）在 runner 内生成失败"
+              echo "strict 要求 \`<git-common-dir>/local-release-evidence/<head>/\` 的 preflight/stage/business 三收据。"
+              echo "本次 preflight 已生成；stage/business 由本步骤用 \`npx vite dev --mode remote\`（真实远端绑定）+"
+              echo "\`ops/scripts/dev/prod-stage-check.mjs\` 只读业务验收生成。常见原因："
+              echo "1. vite dev --mode remote 在 180s 内未达到 \`/api/health ok\`（.dev.vars 缺少必要绑定 / CLOUDFLARE 凭据 / 远端 D1/KV/AE 不可达）；"
+              echo "2. runner 内 \`npm run build\` / \`check:bundle\` 失败；"
+              echo "3. 只读业务验收失败（health/login/bootstrap/报表任一不通过）；"
+              echo "4. PR head 已不再是唯一 merged main PR（分支被重开/合入后移动）。"
+              echo ""
+              echo "**可操作**：查看上方日志定位后重跑；不要用 bypass 掩盖。"
             elif [ "${{ steps.deploy.outcome }}" = "failure" ] && [ "${{ github.event.inputs.bypass }}" = "true" ]; then
               echo "### 原因：显式 bypass 发布失败"
               echo "本次是 \`workflow_dispatch\` 显式 bypass；失败发生在仍保留的 D1/DO/单次上传/健康核验等安全步骤，查看上方日志。"
             elif [ "${{ steps.deploy.outcome }}" = "failure" ]; then
               echo "### 原因：strict 发布门禁拒绝（\`node ops/run.mjs deploy prod --yes\`）"
               echo "strict 要求全部成立：merged PR + 精确 main/tree + PR head 恰好一条 \`local/preflight\` success +"
-              echo "本机 \`<git-common-dir>/local-release-evidence/<head>/\` 的 preflight/stage/business 归档 + reader floor。"
+              echo "\`local-release-evidence/<head>/\` 的 preflight/stage/business 归档 + **reader floor**（上一版独立权威证据）。"
               echo ""
-              echo "GitHub Actions runner 只能生成本次 preflight 收据/状态；remote stage 的 stage.json/business.json"
-              echo "归档只存在于发布本机，当前仓库没有把它上送到 runner 的机制，因此自动部署会在该证据处明确失败。"
+              echo "preflight/stage/business 现均可在 runner 内生成并归档；若仍在此处被拒，剩余只依赖发布本机的"
+              echo "是 **reader floor**（\`ops/scripts/dev/local-deploy.mjs\` 的上版安装核对），runner 没有这份历史权威证据。"
               echo ""
               echo "**可操作**："
-              echo "1. 本机按 \`ops/runbook/local-release.md\` §3 对 PR head 跑 preflight + \`stage-verify\`，"
-              echo "   合并后在干净 exact-main 上执行 \`node ops/run.mjs deploy prod --yes\`（strict）；"
-              echo "2. 事故应急：手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`（唯一保留的 bypass 入口）；"
-              echo "3. 长期修复：为自动部署补上「本机 stage 证据 → runner」的传输机制，或按 runbook 退役本 workflow 的自动触发。"
+              echo "1. 本机先完成一次 \`node ops/run.mjs deploy prod --yes\`（strict）建立 reader floor 权威证据；之后同 evidence 的自动部署可全自动。"
+              echo "2. 事故应急：手动 \`workflow_dispatch\` 并勾选 \`bypass=true\`（唯一保留的 bypass 入口）。"
+              echo "3. 长期修复：为 runner 上送/复用 reader floor 权威证据，或按 runbook 退役本 workflow 的自动触发。"
             else
               echo "### 原因：部署前置步骤失败（deploy gate / superseded catch-up / 凭据 / setup-workspace）"
               echo "查看对应步骤日志；凭据缺失时在 Settings → Secrets and variables → Actions 配置 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。"
