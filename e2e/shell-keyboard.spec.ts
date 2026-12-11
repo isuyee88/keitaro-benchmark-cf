@@ -143,11 +143,10 @@ test.describe("#611 C03 顶栏菜单键盘（桌面）", () => {
     const trigger = page.getByRole("button", { name: HELP, exact: true });
     await trigger.click();
     await expect(page.getByRole("menu")).toBeVisible();
-    // 真实可聚焦目标：全局搜索输入；菜单关闭后焦点停在该输入，不被抢回触发器。
-    const search = page.getByRole("combobox", { name: "全局搜索" });
-    await search.click();
+    // 打开全局搜索（真实可聚焦目标）；菜单关闭后焦点在搜索输入，不被抢回触发器。
+    await page.getByRole("button", { name: "打开搜索", exact: true }).click();
     await expect(page.getByRole("menu")).toHaveCount(0);
-    await expect(search).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "全局搜索" })).toBeFocused();
   });
   test("帮助详情：Esc 与关闭按钮两种出口都把焦点还给顶栏帮助触发器", async ({ page }) => {
     await openShell(page);

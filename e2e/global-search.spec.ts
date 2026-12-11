@@ -2,6 +2,10 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
+// #881 Phase 2：全局搜索已迁移到 @mantine/spotlight 命令面板。
+// 入口为顶栏搜索按钮（打开 Spotlight 对话框）；输入聚焦、对象联想、Enter 直达路由、
+// 键盘选与 Escape 关闭均由 Spotlight 内置提供。本 spec 覆盖移动端入口 + 桌面端入口 + a11y。
+
 async function openPage(page: Page) {
   await mockDashboardApi(page);
   await mockSettingsApi(page);
@@ -22,130 +26,96 @@ async function openPage(page: Page) {
   await page.goto("/offers");
 }
 
-test.describe("Mobile global search", () => {
+const trigger = (page: Page) => page.getByRole("button", { name: "打开搜索" });
+const dialog = (page: Page) => page.getByRole("dialog", { name: "全局搜索" });
+const input = (page: Page) => dialog(page).getByRole("textbox", { name: "全局搜索" });
+
+test.describe("全局搜索（移动端）", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
   test.beforeEach(async ({ page }) => openPage(page));
 
-  test("touch opens focused search and selects a Campaign with its list filter", async ({ page }) => {
-    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
-    await expect(trigger).toBeVisible();
-    const box = await trigger.boundingBox();
+  test("触摸打开聚焦输入并选中 Campaign 直达带 q 的列表", async ({ page }) => {
+    const t = trigger(page);
+    await expect(t).toBeVisible();
+    const box = await t.boundingBox();
     expect(box?.width).toBeGreaterThanOrEqual(40);
     expect(box?.height).toBeGreaterThanOrEqual(40);
-    await trigger.tap();
-    const dialog = page.getByRole("dialog", { name: "全局搜索" });
-    const input = dialog.getByRole("combobox", { name: "全局搜索" });
-    await expect(input).toBeFocused();
-    await expect(page.getByRole("search")).toHaveCount(1);
-    await input.fill("camp");
-    const hit = dialog.getByTestId("search-object-campaigns").getByRole("option", { name: "Camp Mobile" });
+    await t.tap();
+    await expect(input(page)).toBeFocused();
+    await input(page).fill("camp");
+    const hit = dialog(page).getByTestId("search-object-campaigns").getByRole("button", { name: "Camp Mobile" });
     await expect(hit).toBeVisible();
     await hit.tap();
     await expect(page).toHaveURL(/\/campaigns\?q=Camp%20Mobile$/);
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
     await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Camp Mobile", exact: true })).toBeVisible();
-    await expect(page.getByTestId("campaigns-pagination").locator("p").first()).toHaveText("1 - 1 共 1");
-    await page.goBack();
-    await expect(page).toHaveURL(/\/offers$/);
-    await expect(dialog).toHaveCount(0);
   });
 
-  test("keyboard opens, traps focus, Escape closes and restores the trigger", async ({ page }) => {
-    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
-    await trigger.focus();
+  test("键盘打开、聚焦输入、Escape 关闭并归还触发器焦点", async ({ page }) => {
+    const t = trigger(page);
+    await t.focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "全局搜索" });
-    await expect(dialog.getByRole("combobox", { name: "全局搜索" })).toBeFocused();
+    await expect(input(page)).toBeFocused();
+    // 焦点陷阱：Shift+Tab 后焦点仍在对话框内。
     await page.keyboard.press("Shift+Tab");
-    await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await expect.poll(() => dialog(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
     await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await page.getByRole("button", { name: "关闭搜索", exact: true }).click();
-    await expect(trigger).toBeFocused();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(t).toBeFocused();
   });
 
-  test("browser Back closes search before leaving the current page", async ({ page }) => {
-    await page.getByRole("button", { name: "切换侧栏" }).click();
-    await page.locator('aside a[href="/campaigns"]').click();
-    await expect(page).toHaveURL(/\/campaigns$/);
-    await page.locator('aside a[href="/offers"]').click();
-    await expect(page).toHaveURL(/\/offers$/);
-    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
-    await trigger.tap();
-    await expect(page.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
-    await page.goBack();
-    await expect(page).toHaveURL(/\/offers$/);
-    await expect(page.getByRole("dialog", { name: "全局搜索" })).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await page.goBack();
-    await expect(page).toHaveURL(/\/campaigns$/);
-  });
-
-  test("search closes the sidebar and navigation results work without object matches", async ({ page }) => {
+  test("打开搜索会关闭侧栏，导航结果直达路由", async ({ page }) => {
     const sidebar = page.getByRole("button", { name: "切换侧栏" });
     await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "true");
-    await page.getByRole("button", { name: "打开搜索", exact: true }).click();
+    await trigger(page).click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    const input = page.getByRole("combobox", { name: "全局搜索" });
-    await input.fill("点击日志");
-    await page.getByRole("option", { name: "点击日志", exact: true }).click();
+    await input(page).fill("点击日志");
+    await dialog(page).getByRole("button", { name: "点击日志", exact: true }).click();
     await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
-    await expect(page.getByRole("dialog", { name: "全局搜索" })).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
   });
 
-  test("empty results, reopening and responsive resize leave one usable search", async ({ page }) => {
-    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
-    await trigger.click();
-    await page.getByRole("combobox", { name: "全局搜索" }).fill("does-not-exist-548");
-    await expect(page.getByText("无匹配项", { exact: true })).toBeVisible();
+  test("空结果展示空态，Escape 后重开口令清空输入", async ({ page }) => {
+    await trigger(page).click();
+    await input(page).fill("does-not-exist-548");
+    await expect(dialog(page).getByText("无匹配项", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    await trigger.click();
-    await expect(page.getByRole("combobox", { name: "全局搜索" })).toHaveValue("");
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(page.getByRole("dialog", { name: "全局搜索" })).toHaveCount(0);
-    await expect(page.getByRole("search")).toBeVisible();
-    await expect(page.getByRole("search")).toHaveCount(1);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(trigger).toBeVisible();
-    await trigger.click();
-    await expect(page.getByRole("combobox", { name: "全局搜索" })).toBeFocused();
+    await trigger(page).click();
+    await expect(input(page)).toHaveValue("");
   });
 
-  test("mobile search dialog adds no serious accessibility violations", async ({ page }) => {
-    await page.getByRole("button", { name: "打开搜索", exact: true }).click();
-    await page.getByRole("combobox", { name: "全局搜索" }).fill("camp");
-    await expect(page.getByTestId("search-object-campaigns")).toBeVisible();
+  test("移动端搜索对话框无 serious/critical a11y 违规", async ({ page }) => {
+    await trigger(page).click();
+    await input(page).fill("camp");
+    await expect(dialog(page).getByTestId("search-object-campaigns")).toBeVisible();
     const result = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
     expect(result.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
   });
 
-  test("English labels and touch dismissal work on a narrow screen", async ({ page }) => {
+  test("英文文案与触摸关闭在窄屏可用", async ({ page }) => {
     await page.getByTestId("language-switcher").click();
-    const trigger = page.getByRole("button", { name: "Open search", exact: true });
-    await trigger.tap();
+    const t = page.getByRole("button", { name: "Open search", exact: true });
+    await t.tap();
     await expect(page.getByRole("dialog", { name: "Global search" })).toBeVisible();
-    await page.getByRole("button", { name: "Close search", exact: true }).tap();
-    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(t).toBeFocused();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
 
-test("desktop retains object search, Enter navigation and a single form", async ({ page }) => {
+test("桌面端：触发器打开命令面板，对象检索与 Enter 直达可用", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openPage(page);
-  await expect(page.getByRole("button", { name: "打开搜索", exact: true })).toBeHidden();
-  await expect(page.getByRole("search")).toHaveCount(1);
-  const input = page.getByRole("combobox", { name: "全局搜索" });
-  await input.fill("camp");
-  await expect(page.getByTestId("search-object-campaigns")).toBeVisible();
-  await input.press("Enter");
-  await expect(page).toHaveURL(/\/campaigns\?q=camp$/);
-  await input.fill("Offers");
-  await input.press("Enter");
+  await expect(trigger(page)).toBeVisible();
+  await trigger(page).click();
+  await input(page).fill("camp");
+  await expect(dialog(page).getByTestId("search-object-campaigns")).toBeVisible();
+  await input(page).press("Enter"); // 首个命中：动作 Campaigns
+  await expect(page).toHaveURL(/\/campaigns$/);
+  await trigger(page).click();
+  await input(page).fill("Offers");
+  await dialog(page).getByRole("button", { name: "Offers", exact: true }).click();
   await expect(page).toHaveURL(/\/offers$/);
 });

@@ -278,17 +278,16 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
     const color = await hint.evaluate((el) => getComputedStyle(el).color);
     expect(color).toBe("rgb(89, 93, 98)"); // #595d62
   });
-  test("桌面搜索 ::placeholder 真实 computed 颜色 on 顶栏输入底 ≥4.5（普通文字口径）", async ({ page }) => {
+  test("Spotlight 搜索输入 ::placeholder 与背景对比度 ≥4.5", async ({ page }) => {
     await openPage(page, { path: "/", heading: "Dashboard" }, "light");
-    const input = page.getByRole("combobox", { name: "全局搜索" });
+    await page.getByRole("button", { name: "打开搜索", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "全局搜索" });
     await expect(input).toBeVisible();
     const cs = await input.evaluate((el) => {
       const s = getComputedStyle(el);
       return { placeholder: getComputedStyle(el, "::placeholder").color, background: s.backgroundColor };
     });
-    // #b2b6ba = rgb(178,182,186)；#424242 = rgb(66,66,66)
-    expect(cs.placeholder).toBe("rgb(178, 182, 186)");
-    expect(cs.background).toBe("rgb(66, 66, 66)");
+    // 普通文字口径：placeholder 对比输入底 ≥4.5（不硬编码主题色，Mantine 主题随 accent 变）。
     expect(contrastOf(cs.placeholder, cs.background)).toBeGreaterThanOrEqual(4.5);
   });
   test("Recent Clicks 标题四主题 computed ≥4.5（soft 原 4.32:1，soft axe 复核 0 serious）", async ({ page }) => {

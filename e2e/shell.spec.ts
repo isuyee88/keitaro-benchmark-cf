@@ -315,8 +315,8 @@ test("侧栏信息架构与二级展开顺序", async ({ page }) => {
 test("全局搜索可键盘跳转", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
-  const search = page.getByLabel("全局搜索");
-  await search.click();
+  await page.getByRole("button", { name: "打开搜索", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "全局搜索" });
   await search.fill("Offers");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/offers$/);
@@ -360,13 +360,15 @@ for (const viewport of [
 test("中文全局搜索能直达报表，英文术语仍可检索", async ({ page }) => {
   await mockShell(page);
   await page.goto("/");
-  const search = page.getByRole("combobox", { name: "全局搜索" });
+  await page.getByRole("button", { name: "打开搜索", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "全局搜索" });
   await search.fill("点击日志");
-  await expect(page.getByRole("option", { name: "点击日志", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "点击日志", exact: true })).toBeVisible();
   await search.press("Enter");
   await expect(page).toHaveURL(/\/reports\/clicks(?:\?|$)/);
+  await page.getByRole("button", { name: "打开搜索", exact: true }).click();
   await search.fill("Offers");
-  await expect(page.getByRole("option", { name: "推广产品", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "推广产品", exact: true })).toBeVisible();
 });
 
 test("Maintenance/Status 是弹层且 Esc 可关", async ({ page }) => {
