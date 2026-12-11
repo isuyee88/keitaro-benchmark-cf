@@ -610,6 +610,8 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
   await page.getByLabel("Row 1 weight").fill("37");
   await page.getByLabel("Row 1 position").fill("5");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "← Back", exact: true }).click();
   await page.getByRole("link", { name: "Editable flow", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(combo(page, "Row 1 landing")).toHaveValue("Landing 299");
@@ -649,6 +651,8 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
     landing_pool: [{ landing_id: "l298", weight: 100, position: 0 }],
     offer_pool: [{ offer_id: "o298", weight: 27, position: 4 }],
   });
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "← Back", exact: true }).click();
   await page.getByRole("link", { name: "Editable flow", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(combo(page, "Landing pool 1 target")).toHaveValue("Landing 298");
