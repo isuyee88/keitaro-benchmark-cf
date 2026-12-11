@@ -16,6 +16,7 @@ import {
   type LandingHtmlValue,
   type LiveConfig,
   type LiveConfigCacheSource,
+  type ObserveConfigCache,
 } from "../lib/live-config-cache";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
@@ -104,7 +105,15 @@ import {
   type BotEvidenceSource,
 } from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
-import { classifyClickIp, lookupMobileCarrier, prefetchIpReputation } from "../lib/ip-reputation-lookup";
+import {
+  classifyClickIp,
+  lookupMobileCarrier,
+  prefetchIpReputation,
+  type IpdbOutcome,
+  type IpdbPart,
+  type IpdbSource,
+  type ObserveIpdbRead,
+} from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
@@ -466,6 +475,15 @@ export function d7ZeroSignal(row: ClickAnalyticsRow, ctx: D7ZeroCtx): Record<str
   };
 }
 
+let hasProcessedLiveClick = false;
+
+type ConfigCacheReads = Partial<
+  Record<
+    Parameters<ObserveConfigCache>[0],
+    { state: Parameters<ObserveConfigCache>[1]; token?: string | null; ms?: number }
+  >
+>;
+
 /** Runs the one canonical click path for browser tracking and authenticated Click API requests. */
 export async function executeClick(
   c: Context<{ Bindings: Env }>,
@@ -499,6 +517,44 @@ export async function executeClick(
   // 源站侧热路径计时：Server-Timing header 回报 worker 自身处理耗时（隔离代理/边缘往返）。
   // M3.2 云端实测判据 p100<300ms 以此为口径（回源测）。见 ops/scripts/dev/hit-click-cloud.mjs。
   const t0 = performance.now();
+  const isolateFirstClick = !hasProcessedLiveClick;
+  if (!options.dryRun) hasProcessedLiveClick = true;
+  const elapsedMs = () => Math.max(0, Math.round(performance.now() - t0));
+  let ipdbWaitMs = 0;
+  let ipdbSettledAt: number | undefined;
+  let carrierWaitMs = 0;
+  let carrierSettledAt: number | undefined;
+  let ipdbWaitMode: "disabled" | "background" | "routing" | "bot_enforce" | "routing_and_bot" | "execution" =
+    "disabled";
+  let cfgSrc: LiveConfigCacheSource = "d1";
+  const transferConfigSources: LiveConfigCacheSource[] = [];
+  const configReads: ConfigCacheReads = {};
+  const capacityReads: ConfigCacheReads = {};
+  const landingReads: ConfigCacheReads = {};
+  const transferReads: ConfigCacheReads[] = [];
+  const observeConfig = (reads: ConfigCacheReads): ObserveConfigCache | undefined =>
+    options.dryRun
+      ? undefined
+      : (part, state, token, ms) => {
+          reads[part] = {
+            state,
+            ...(token === null || (token && /^[\w-]{1,64}$/.test(token)) ? { token } : {}),
+            ...(ms === undefined ? {} : { ms: Math.max(0, Math.round(ms)) }),
+          };
+        };
+  let offerCapacitySource: CapacitySource | "inline" | undefined;
+  let landingSource: "memo" | "cache" | "kv" | "d1" | "in_flight" | "none" | undefined;
+  let ipdbGeneration: string | undefined;
+  const ipdbReads: Partial<Record<IpdbPart, Partial<Record<IpdbSource, { outcome: IpdbOutcome; ms?: number }>>>> = {};
+  const observeIpdb: ObserveIpdbRead | undefined = options.dryRun
+    ? undefined
+    : (part, source, outcome, ms, generation) => {
+        if (generation && /^[\w-]{1,64}$/.test(generation)) ipdbGeneration = generation;
+        ipdbReads[part] = {
+          ...ipdbReads[part],
+          [source]: { outcome, ...(ms === undefined ? {} : { ms: Math.max(0, Math.round(ms)) }) },
+        };
+      };
   // #perf：分阶段计时开关（默认关闭；CLICK_TIMING_LOG=true 时写 Workers 日志）。常驻开销=一次属性读取。
   const timingOn = c.env.CLICK_TIMING_LOG === "true";
   // #perf 阶段检查点：累计毫秒写进 Server-Timing（ph-*），无需开日志。
@@ -519,8 +575,31 @@ export async function executeClick(
   let botSourceBaseForAsync: Omit<BotEvidenceSource, "ipReputationHosting"> | null = null;
   let runtimeBotsForAsync: BotSettings | null = null;
   // dryRun（Simulate traffic）不写任何 AE 行；正常点击保持原写入路径。
-  const writeClick = (row: ClickAnalyticsRow) => {
+  const writeClick = ({ routeReadyMs, ...row }: ClickAnalyticsRow & { routeReadyMs?: number }) => {
     if (options.dryRun) return;
+    const performance = {
+      config_loaded_ms: configLoadedMs,
+      ipdb_wait_ms: ipdbWaitMs,
+      ipdb_wait_mode: ipdbWaitMode,
+      carrier_wait_ms: carrierWaitMs,
+      route_ready_ms: routeReadyMs,
+      isolate_first_click: isolateFirstClick,
+    };
+    const cache = {
+      config: env.DB ? cfgSrc : "legacy",
+      ...(transferConfigSources.length ? { transfer_config: [...transferConfigSources] } : {}),
+      config_reads: configReads,
+      ...(transferReads.length ? { transfer_config_reads: [...transferReads] } : {}),
+      offer_capacity: offerCapacitySource,
+      ...(Object.keys(capacityReads).length ? { offer_capacity_reads: capacityReads } : {}),
+      landing: landingSource,
+      ...(Object.keys(landingReads).length ? { landing_reads: landingReads } : {}),
+    };
+    const persist = (value: ClickAnalyticsRow) =>
+      writeClickDataPoint(env.CLICK_AE, {
+        ...value,
+        performance: { ...performance, cache: { ...cache, ipdb: ipdbReads, ipdb_generation: ipdbGeneration } },
+      });
     const d7Signal = d7ZeroSignal(row, { hasExecutionCtx, ipReputationSettled });
     if (d7Signal) console.warn(d7Signal);
     // #1091-AE：把 d7 判别信号同时写进 CACHE_AE（新命名空间 __d7zero），
@@ -559,10 +638,10 @@ export async function executeClick(
           new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 3_000)),
         ])
           .then(([rep, carrier]) => {
-            writeClickDataPoint(env.CLICK_AE, enrichClickRowWithIpReputation(row, rep, carrier, botBase, botsCfg));
+            persist(enrichClickRowWithIpReputation(row, rep, carrier, botBase, botsCfg));
           })
           .catch(() => {
-            writeClickDataPoint(env.CLICK_AE, row);
+            persist(row);
           }),
       );
       return;
@@ -580,7 +659,7 @@ export async function executeClick(
             runtimeBotsForAsync,
           )
         : row;
-    writeClickDataPoint(env.CLICK_AE, finalRow);
+    persist(finalRow);
   };
   // 404 / do_nothing / 名单拦截等未进主跳转的异常行为异步写入 admin_logs，在 System log 可见；
   // 仅当存在真实 D1（含 prepare）且非 dryRun 时落库，失败静默不阻断点击响应。
@@ -645,13 +724,12 @@ export async function executeClick(
   // 绝不串行等待；已知 ipReputation 关闭时跳过以保持 0 KV。
   const t0IpPrefetch =
     env.IP_DB_CACHE && lastKnownIpReputationEnabled !== false
-      ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer)
+      ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb)
       : null;
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
-  let cfgSrc: LiveConfigCacheSource = "d1";
   try {
     if (env.DB)
       live = await timed(timingOn, c, "d1-live-config", () =>
@@ -665,6 +743,7 @@ export async function executeClick(
           },
           cacheBase,
           defer,
+          observeConfig(configReads),
         ),
       );
   } catch {
@@ -697,6 +776,7 @@ export async function executeClick(
     live ? live.flows : loadCampaignFlows(env, entryPayload.campaignId),
     live ? live.runtimeSettings : loadRuntimeSettings(env),
   ]);
+  const configLoadedMs = elapsedMs();
   // Step 3 同步/异步分流（t0 并发 + 0ms 302 + 日志零空白）：
   // - 同步路由消费者（!observeOnly 且名单/Flow 使用了 ip_class/proxy，或 Bot enforce，或 dryRun/onReputation，或无 executionCtx）
   //   → 直接 await 已在 t0 并发启动的 rawIpdbTask，100% 精准决定 Offer / Landing / Block；
@@ -716,7 +796,7 @@ export async function executeClick(
         Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
     );
   const ipPrefetch = ipReputationSettings.enabled
-    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer))
+    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
     : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", () =>
@@ -734,15 +814,21 @@ export async function executeClick(
   pendingRawIpdbTask = rawIpdbTask;
   if (ipReputationSettings.enabled) {
     void rawIpdbTask.then((rep) => {
+      ipdbSettledAt = performance.now();
       settledIpReputation = rep;
       ipReputationSettled = true;
     });
   }
-  const needsSyncIpReputation =
-    !hasExecutionCtx ||
-    Boolean(options.dryRun || options.onReputation) ||
-    (!ipReputationSettings.observeOnly && entryHasIpClassConsumer) ||
-    (runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off");
+  const waitsForRouting = !ipReputationSettings.observeOnly && entryHasIpClassConsumer;
+  const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
+  const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
+  const needsSyncIpReputation = waitsForExecution || waitsForRouting || waitsForBot;
+  if (ipReputationSettings.enabled) {
+    if (waitsForRouting && waitsForBot) ipdbWaitMode = "routing_and_bot";
+    else if (waitsForRouting) ipdbWaitMode = "routing";
+    else if (waitsForBot) ipdbWaitMode = "bot_enforce";
+    else ipdbWaitMode = waitsForExecution ? "execution" : "background";
+  }
   needsSyncIpReputationForClick = needsSyncIpReputation;
   const ipdbTask: Promise<IpReputation | null> =
     !ipReputationSettings.enabled || needsSyncIpReputation ? rawIpdbTask : Promise.resolve(settledIpReputation);
@@ -756,11 +842,13 @@ export async function executeClick(
           env,
           (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
           ipPrefetch,
+          observeIpdb,
         ).catch(() => null)
       : Promise.resolve(null);
   pendingRawMobileCarrierTask = rawMobileCarrierTask;
   if (entryUsesOperatorFilter || ipReputationSettings.enabled) {
     void rawMobileCarrierTask.then((carrier) => {
+      carrierSettledAt = performance.now();
       settledMobileCarrier = carrier;
     });
   }
@@ -952,7 +1040,12 @@ export async function executeClick(
     });
   }
 
+  const ipdbWaitStart =
+    ipReputationSettings.enabled && needsSyncIpReputation && !ipReputationSettled ? performance.now() : undefined;
   const [ipReputation, resolvedDeliveryControls] = await Promise.all([ipdbTask, entryDeliveryTask]);
+  if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
+    ipdbWaitMs = Math.max(0, Math.round(ipdbSettledAt - ipdbWaitStart));
+  }
   if (deliveryControlsError) {
     return c.json({ ok: false, status: 503, error: "Live delivery authorization unavailable" }, 503);
   }
@@ -993,6 +1086,7 @@ export async function executeClick(
     if (!env.CLICK_AE || !privacyCollectionAllowed) return;
     try {
       writeClick({
+        routeReadyMs: elapsedMs(),
         campaignId: `${campaignId}:blocked`,
         clickId,
         offerId: "",
@@ -1406,7 +1500,14 @@ export async function executeClick(
   // 解析移动运营商与访客码：这两个是 async KV/SHA 读取，值不影响与本请求的判定（uniqueness/flow/容量）。
   // #fix #765：必须在此之后（unique task 已消费）再 await，避免给预先启动的 parallelUniqueTask 的
   // 拒绝值空出一个 Vitest 未处理拒绝窗口（visitor-binding `storage unavailable` 单测复现）。
+  const carrierWaitStart =
+    carrierSettledAt === undefined && (entryUsesOperatorFilter || (!hasExecutionCtx && ipReputationSettings.enabled))
+      ? performance.now()
+      : undefined;
   const [mobileCarrier, visitorCode] = await Promise.all([mobileCarrierTask, visitorCodeTask]);
+  if (carrierWaitStart !== undefined && carrierSettledAt !== undefined) {
+    carrierWaitMs = Math.max(0, Math.round(carrierSettledAt - carrierWaitStart));
+  }
   if (mobileCarrier && !requestContext.mobileOperator) requestContext.mobileOperator = mobileCarrier;
   if (visitorCode && !(collection.context as Record<string, unknown>).visitorCode)
     (collection.context as Record<string, unknown>).visitorCode = visitorCode;
@@ -1740,15 +1841,20 @@ export async function executeClick(
         },
         async (campaignId) => {
           let current: LiveConfig;
+          const reads: ConfigCacheReads = {};
+          transferReads.push(reads);
           try {
             current = await readLiveClickConfigCached(
               env,
               campaignId,
               "replica",
               undefined,
-              undefined,
+              (source) => {
+                transferConfigSources.push(source);
+              },
               cacheBase,
               defer,
+              observeConfig(reads),
             );
           } catch {
             routingStorageUnavailable = true;
@@ -2147,6 +2253,7 @@ export async function executeClick(
                 ),
               };
         mark("delivery-ready");
+        const routeReadyMs = elapsedMs();
         const result = prepared.result;
         if (!result.ok) {
           await captureFailedDeliveryParents();
@@ -2167,6 +2274,7 @@ export async function executeClick(
         const workerMsV2 = Math.max(0, Math.round(performance.now() - t0));
         if (canCollectClick && selectedFlow.collectClicks !== false && finalObserve) {
           writeClick({
+            routeReadyMs,
             ...collection,
             context: {
               ...collection.context,
@@ -2348,8 +2456,10 @@ export async function executeClick(
         normalizedInput,
       );
       const targetUrl = buildOfferRedirectUrl(schemaTarget.directUrl, outboundSubId, "subid", outboundParams);
+      const routeReadyMs = elapsedMs();
       if (canCollectClick && selectedFlow.collectClicks !== false) {
         writeClick({
+          routeReadyMs,
           ...collection,
           context: {
             ...collection.context,
@@ -2463,6 +2573,7 @@ export async function executeClick(
       const workerMsAction = Math.max(0, Math.round(performance.now() - t0));
       if (canCollectClick && actionFlow.collectClicks !== false) {
         writeClick({
+          routeReadyMs: workerMsAction,
           ...collection,
           context: {
             ...collection.context,
@@ -2528,7 +2639,17 @@ export async function executeClick(
     // 消除旧的「capacity → landing」串行等待。需判重场景的 isUniqueBatch / ipdbTask 已在 config
     // 读取后立即创建（本段之前），与 selectFlow / capacity / landing 天然并发。
     const landingTask = timed(timingOn, c, "d1-landing-html", () =>
-      readLandingHtmlCached(env, resolvedLandingId, undefined, cacheBase, defer),
+      readLandingHtmlCached(
+        env,
+        resolvedLandingId,
+        undefined,
+        cacheBase,
+        defer,
+        (source) => {
+          landingSource = source;
+        },
+        observeConfig(landingReads),
+      ),
     ).then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -2548,6 +2669,7 @@ export async function executeClick(
         // 按需执行：未开启容量限制（conversion_cap_enabled=0）的 Offer 直接使用 LiveConfig 内联快照，
         // 0 KV / 0 Cache API / 0 D1 子请求；Offer 编辑或开启 Cap 时会触发 campaign epoch 失效，自动切换回容量路径。
         capState.src = "memo";
+        offerCapacitySource = "inline";
         offer = uncapped;
         offerId = uncapped.offerId;
       } else {
@@ -2562,9 +2684,11 @@ export async function executeClick(
             cacheBase,
             (source) => {
               capState.src = source;
+              offerCapacitySource = source;
             },
             undefined,
             defer,
+            observeConfig(capacityReads),
           );
           mark("post-capacity-offer");
           offer = actual;
@@ -2669,7 +2793,9 @@ export async function executeClick(
     mark("pre-response");
     let response: Response;
     let targetUrl: string | undefined;
+    let routeReadyMs: number;
     if (landingHtml) {
+      routeReadyMs = elapsedMs();
       response = rewriteLandingCta(landingHtml, null, offer);
       response.headers.set("Cache-Control", "no-store");
     } else {
@@ -2702,6 +2828,7 @@ export async function executeClick(
           cost: decimalClickCost(clickCost),
         }),
       );
+      routeReadyMs = elapsedMs();
       response = await createOfferResponseAsync(targetUrl, offer.redirectType);
     }
     // #perf 真实用户时长回读：302 是在 Server-Timing 打出时定型的，d7 必须记「生成首跳响应前的
@@ -2769,7 +2896,7 @@ export async function executeClick(
         cost: entryCost,
         revenue: 0,
       };
-      writeClick(row);
+      writeClick({ ...row, routeReadyMs });
       mark("post-ae-write");
     }
 

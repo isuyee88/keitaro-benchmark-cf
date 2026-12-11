@@ -338,11 +338,18 @@ export function serializeBucket(entries: readonly IpIndexEntry[]): string {
 }
 
 export function parseBucket(value: string | null | undefined): IpIndexEntry[] {
-  if (!value) return [];
+  return decodeBucket(value).value;
+}
+
+export function decodeBucket(value: string | null | undefined): {
+  value: IpIndexEntry[];
+  outcome: "value" | "empty" | "error";
+} {
+  if (value == null || value === "[]") return { value: [], outcome: "empty" };
   try {
     const parsed = JSON.parse(value) as Partial<IpIndexBucket>;
-    if (parsed.v !== 2 || !Array.isArray(parsed.e)) return [];
-    return parsed.e.filter(
+    if (parsed.v !== 2 || !Array.isArray(parsed.e)) return { value: [], outcome: "error" };
+    const entries = parsed.e.filter(
       (entry): entry is IpIndexEntry =>
         typeof entry === "object" &&
         entry !== null &&
@@ -351,8 +358,12 @@ export function parseBucket(value: string | null | undefined): IpIndexEntry[] {
         typeof (entry as IpIndexEntry).r === "string" &&
         typeof (entry as IpIndexEntry).s === "string",
     );
+    return {
+      value: entries,
+      outcome: entries.length !== parsed.e.length ? "error" : entries.length ? "value" : "empty",
+    };
   } catch {
-    return [];
+    return { value: [], outcome: "error" };
   }
 }
 

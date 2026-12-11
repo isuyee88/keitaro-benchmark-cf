@@ -16,6 +16,15 @@ export interface ClickAnalyticsRow {
   subIds?: readonly string[];
   requestContext?: ClickRequestContext;
   context?: Record<string, unknown>;
+  performance?: {
+    config_loaded_ms?: number;
+    ipdb_wait_ms: number;
+    ipdb_wait_mode: string;
+    carrier_wait_ms: number;
+    route_ready_ms?: number;
+    isolate_first_click: boolean;
+    cache: Record<string, unknown>;
+  };
   campaignId: string;
   clickId: string;
   offerId: string;
@@ -196,6 +205,17 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
       schemaVersion: CLICK_SCHEMA_VERSION,
     });
     return;
+  }
+  if (row.performance) {
+    const field = `,"performance":${JSON.stringify(row.performance)}`;
+    const fieldBytes = utf8Length(field);
+    // Keep the existing click projection intact when the optional telemetry exceeds either budget.
+    if (
+      bytes + fieldBytes <= CLICK_BLOB_SOFT_LIMIT &&
+      utf8Length(contextJson) + fieldBytes <= CLICK_CONTEXT_MAX_BYTES
+    ) {
+      point.blobs[19] = contextJson.slice(0, -1) + field + "}";
+    }
   }
   ae.writeDataPoint(point);
 }
