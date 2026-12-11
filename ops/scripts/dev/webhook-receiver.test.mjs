@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { listEvents } from "./agent-inbox.mjs";
+
 const RECEIVER = resolve(import.meta.dirname, "webhook-receiver.mjs");
 const SECRET = "test-webhook-secret";
 
@@ -104,7 +106,7 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
   });
   assert.equal(localOk.status, 202);
 
-  // 6) 队列里只有那 2 条合法事件（github + local），且字段被正确提取
+  // 6) JSONL 兼容队列保留合法 GitHub 与 local 事件，inbox 同时接收 round 事件
   assert.ok(existsSync(out), "队列文件应已创建");
   const lines = readFileSync(out, "utf8").trim().split("\n").filter(Boolean);
   assert.equal(lines.length, 2);
@@ -119,7 +121,6 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
   assert.equal(localRec.stage, "tests");
   assert.equal(localRec.ok, false);
   assert.equal(localRec.error, "1 failed");
-
   const round = join(dir, ".gstack", "issue-round");
   mkdirSync(round, { recursive: true });
   writeFileSync(
@@ -150,6 +151,9 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
     pull_request: { number: 42, head: { sha: head }, merged: true, merge_commit_sha: merge },
   });
   assert.equal(prEvent.status, 202);
+  const appendedLines = readFileSync(out, "utf8").trim().split("\n").filter(Boolean);
+  assert.equal(appendedLines.length, 3);
+  assert.equal(JSON.parse(appendedLines.at(-1)).mergeSha, merge);
   const jobEvent = await post("workflow_job", {
     repository,
     action: "completed",
@@ -163,6 +167,9 @@ test("webhook receiver: 签名校验 / 拒绝伪造 / 入队", { timeout: 15_000
     },
   });
   assert.equal(jobEvent.status, 202);
+  const inboxEvents = listEvents(dir);
+  assert.ok(inboxEvents.some((item) => item.event === "pull_request" && item.mergeSha === merge));
+  assert.ok(inboxEvents.some((item) => item.event === "workflow_job" && item.attempt === 1));
   const todo = readFileSync(join(round, "TODO.md"), "utf8");
   assert.match(todo, new RegExp(`PR #42 merged.*${merge}`));
   assert.match(todo, /ops extra · FAILURE · unmapped/);
