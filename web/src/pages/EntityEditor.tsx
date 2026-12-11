@@ -3,6 +3,7 @@
 // offers/landings/flows 各自走 editor==="fullpage" / "landing" 分支提前 return。
 // 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ActionIcon, Button, NativeSelect, TextInput, Textarea } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
@@ -340,48 +341,52 @@ function FlowRowsEditor({
               onChange={(offer_id) => commit(rows.map((r, i) => (i === idx ? { ...r, offer_id } : r)))}
             />
           </div>
-          <input
+          <TextInput
             aria-label={`Row ${idx + 1} weight`}
             type="number"
             min={0}
             max={10000}
-            className="tc-input w-20"
+            className="w-20"
             value={row.weight}
-            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, weight: Number(e.target.value) } : r)))}
+            onChange={(e) =>
+              commit(rows.map((r, i) => (i === idx ? { ...r, weight: Number(e.currentTarget.value) } : r)))
+            }
           />
-          <input
+          <TextInput
             aria-label={`Row ${idx + 1} position`}
             type="number"
             min={0}
             max={10000}
-            className="tc-input w-20"
+            className="w-20"
             value={row.position}
-            onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, position: Number(e.target.value) } : r)))}
+            onChange={(e) =>
+              commit(rows.map((r, i) => (i === idx ? { ...r, position: Number(e.currentTarget.value) } : r)))
+            }
           />
-          <button
+          <Button
             type="button"
+            variant="default"
             aria-label={`Remove row ${idx + 1}`}
-            className="tc-btn"
             onClick={() => commit(rows.filter((_, i) => i !== idx))}
           >
             Remove
-          </button>
+          </Button>
         </div>
       ))}
       <div className="flex items-center gap-2">
-        <button
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           aria-label="Add rotation row"
           onClick={() => commit([...rows, { landing_id: "", offer_id: "", weight: 100, position: rows.length }])}
         >
           Add row
-        </button>
+        </Button>
         {/* #138 Equalize：全部行权重均分（floor(100/n)，余数不回填——相对权重语义下无损）。 */}
         {rows.length > 1 && (
-          <button
+          <Button
             type="button"
-            className="tc-btn"
+            variant="default"
             aria-label="Equalize weights"
             data-testid="flow-rows-equalize"
             onClick={() => {
@@ -390,7 +395,7 @@ function FlowRowsEditor({
             }}
           >
             Equalize
-          </button>
+          </Button>
         )}
       </div>
       <p className="text-xs text-[var(--tc-muted)]">
@@ -443,15 +448,15 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
         </p>
       )}
       <div>
-        <button
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           disabled={!html.trim()}
           title={html.trim() ? undefined : "Add HTML content to preview"}
           onClick={() => setPreview((v) => !v)}
         >
           {preview ? "Hide preview" : "Preview"}
-        </button>
+        </Button>
         {preview && html.trim() && (
           <iframe
             title="Landing preview"
@@ -617,21 +622,21 @@ function FlowSchemaFields({
         <>
           <label className="block space-y-2 text-sm">
             <span>Landing and Offer allocation</span>
-            <select
+            <NativeSelect
               aria-label="Landing and Offer allocation"
-              className="tc-select w-full"
+              data={[
+                { value: "paired", label: "Paired rows (existing behavior)" },
+                { value: "independent", label: "Independent pools" },
+              ]}
               value={independent ? "independent" : "paired"}
               onChange={(event) => {
-                const next = event.target.value === "independent" ? "independent" : "paired";
+                const next = event.currentTarget.value === "independent" ? "independent" : "paired";
                 onChange(flowAllocationChange(next));
                 onRowsChange([]);
                 onLandingPoolChange([]);
                 onOfferPoolChange([]);
               }}
-            >
-              <option value="paired">Paired rows (existing behavior)</option>
-              <option value="independent">Independent pools</option>
-            </select>
+            />
           </label>
           <p className="text-xs text-[var(--tc-muted)]">
             Changing allocation clears the previous target sets and starts an inactive draft. Configure its targets
@@ -701,17 +706,19 @@ function FlowSchemaFields({
           )}
           <label className="block space-y-2 text-sm">
             <span>Offer selection</span>
-            <select
+            <NativeSelect
               aria-label="Offer selection"
-              className="tc-select w-full"
+              data={[
+                { value: "before_click", label: "Before Click" },
+                {
+                  value: "after_click",
+                  label: `After Click${independent ? "" : " (requires independent pools)"}`,
+                  disabled: !independent,
+                },
+              ]}
               value={String(form.offer_selection ?? "before_click")}
-              onChange={(e) => onChange({ offer_selection: e.target.value })}
-            >
-              <option value="before_click">Before Click</option>
-              <option value="after_click" disabled={!independent}>
-                After Click{independent ? "" : " (requires independent pools)"}
-              </option>
-            </select>
+              onChange={(e) => onChange({ offer_selection: e.currentTarget.value })}
+            />
           </label>
           {form.offer_selection === "after_click" && !independent && (
             <p className="text-xs text-[var(--tc-muted)]">
@@ -724,13 +731,12 @@ function FlowSchemaFields({
       {mode === "direct" && (
         <label className="block space-y-2 text-sm">
           <span>Direct URL</span>
-          <input
+          <TextInput
             aria-label="Direct URL"
             data-testid="flow-direct-url"
-            className="tc-input w-full"
             placeholder="https://…"
             value={String(form.direct_url ?? "")}
-            onChange={(e) => onChange({ direct_url: e.target.value })}
+            onChange={(e) => onChange({ direct_url: e.currentTarget.value })}
           />
         </label>
       )}
@@ -738,20 +744,16 @@ function FlowSchemaFields({
         <>
           <label className="block space-y-2 text-sm">
             <span>Action type</span>
-            <select
+            <NativeSelect
               aria-label="Action type"
               data-testid="flow-action-type"
-              className="tc-select w-full"
+              data={[
+                { value: "", label: "Choose an Action" },
+                ...FLOW_ACTION_TYPES.map((value) => ({ value, label: schemaActionLabel(value) })),
+              ]}
               value={String(form.action_type ?? "")}
-              onChange={(e) => onChange({ action_type: e.target.value, action_payload: "" })}
-            >
-              <option value="">Choose an Action</option>
-              {FLOW_ACTION_TYPES.map((value) => (
-                <option key={value} value={value}>
-                  {schemaActionLabel(value)}
-                </option>
-              ))}
-            </select>
+              onChange={(e) => onChange({ action_type: e.currentTarget.value, action_payload: "" })}
+            />
           </label>
           {form.action_type === "send_to_campaign" && (
             <div className="space-y-2 text-sm">
@@ -776,13 +778,12 @@ function FlowSchemaFields({
           {["show_text", "show_html"].includes(String(form.action_type)) && (
             <label className="block space-y-2 text-sm">
               <span>Action payload</span>
-              <textarea
+              <Textarea
                 aria-label="Action payload"
                 data-testid="flow-action-payload"
                 rows={4}
-                className="tc-input h-auto w-full py-2 text-sm"
                 value={String(form.action_payload ?? "")}
-                onChange={(e) => onChange({ action_payload: e.target.value })}
+                onChange={(e) => onChange({ action_payload: e.currentTarget.value })}
               />
             </label>
           )}
@@ -797,18 +798,12 @@ function FlowSchemaFields({
         </p>
         <label className="block space-y-2">
           <span>Legacy delivery</span>
-          <select
+          <NativeSelect
             aria-label="Legacy delivery"
-            className="tc-select w-full"
+            data={["redirect", "preload", "action"].map((value) => ({ value, label: value }))}
             value={String(form.schema_type ?? "redirect")}
-            onChange={(e) => onChange({ schema_type: e.target.value })}
-          >
-            {["redirect", "preload", "action"].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => onChange({ schema_type: e.currentTarget.value })}
+          />
         </label>
       </details>
     </div>
@@ -1708,47 +1703,42 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const detailError = (
     <div className="px-6 py-5" role="alert">
       <p className="mb-3 text-sm text-[var(--tc-neg)]">{(q.error as Error | null)?.message}</p>
-      <button type="button" className="tc-btn" onClick={() => void q.refetch()}>
+      <Button type="button" variant="default" onClick={() => void q.refetch()}>
         Retry
-      </button>
+      </Button>
     </div>
   );
 
   const renderField = (f: FieldConfig, autoFocus = false) => {
     // #474：稳定 testid 与可见文案解耦——e2e 用它定位后，标签翻译不再打破断言。
     const testId = `field-${name}-${f.key}`;
-    const common = {
-      "aria-label": f.label,
-      "data-testid": testId,
-      className: "tc-input w-full",
-    };
     if (f.type === "textarea") {
       return (
-        <textarea
+        <Textarea
           aria-label={f.label}
           data-testid={testId}
           rows={4}
-          className="tc-input h-auto w-full py-2 font-mono text-xs"
+          styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
           value={String(form[f.key] ?? "")}
-          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setForm((s) => ({ ...s, [f.key]: value }));
+          }}
         />
       );
     }
     if (f.type === "select") {
       return (
-        <select
+        <NativeSelect
           aria-label={f.label}
           data-testid={testId}
-          className="tc-select w-full"
+          data={(f.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
           value={String(form[f.key] ?? "")}
-          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-        >
-          {(f.options ?? []).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setForm((s) => ({ ...s, [f.key]: value }));
+          }}
+        />
       );
     }
     if (f.type === "group") {
@@ -1824,7 +1814,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           aria-label={f.label}
           data-testid={testId}
           checked={Number(form[f.key]) === 1}
-          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.checked ? 1 : 0 }))}
+          onChange={(e) => {
+            const value = e.target.checked;
+            setForm((s) => ({ ...s, [f.key]: value ? 1 : 0 }));
+          }}
         />
       );
     }
@@ -1834,21 +1827,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         .toUpperCase();
       const disabled = Number(form.payout_auto) === 1;
       return (
-        <select
-          {...common}
-          className="tc-select w-full"
+        <NativeSelect
+          aria-label={f.label}
+          data-testid={testId}
           disabled={disabled}
+          data={[
+            { value: "", label: "Default (global currency)" },
+            ...(current && !CURRENCIES.some((c) => c.code === current) ? [{ value: current, label: current }] : []),
+            ...CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` })),
+          ]}
           value={current}
-          onChange={(e) => setForm((s) => ({ ...s, currency: e.target.value }))}
-        >
-          <option value="">Default (global currency)</option>
-          {current && !CURRENCIES.some((c) => c.code === current) && <option value={current}>{current}</option>}
-          {CURRENCIES.map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.code} — {c.name}
-            </option>
-          ))}
-        </select>
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setForm((s) => ({ ...s, currency: value }));
+          }}
+        />
       );
     }
     if (name === "offers" && f.key === "conversion_timezone") {
@@ -1864,8 +1857,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       );
     }
     return (
-      <input
-        {...common}
+      <TextInput
+        aria-label={f.label}
+        data-testid={testId}
         autoFocus={autoFocus}
         type={f.type === "number" ? "number" : "text"}
         disabled={name === "offers" && (f.key === "payout" || f.key === "currency") && Number(form.payout_auto) === 1}
@@ -1876,7 +1870,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         }
         placeholder={f.placeholder}
         value={String(form[f.key] ?? "")}
-        onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+        onChange={(e) => {
+          const value = e.currentTarget.value;
+          setForm((s) => ({ ...s, [f.key]: value }));
+        }}
       />
     );
   };
@@ -2056,20 +2053,19 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           return (
             <div key={key} className="space-y-2">
               <span className="block text-sm text-[var(--tc-text)]">Action type</span>
-              <select
+              <NativeSelect
                 aria-label="Action type"
                 data-testid="landing-action-type"
-                className="tc-select w-full"
+                data={[
+                  { value: "", label: "Choose an Action" },
+                  ...FLOW_ACTION_TYPES.map((value) => ({ value, label: schemaActionLabel(value) })),
+                ]}
                 value={String(form.action_type ?? "")}
-                onChange={(e) => setForm((s) => ({ ...s, action_type: e.target.value, action_payload: "" }))}
-              >
-                <option value="">Choose an Action</option>
-                {FLOW_ACTION_TYPES.map((value) => (
-                  <option key={value} value={value}>
-                    {schemaActionLabel(value)}
-                  </option>
-                ))}
-              </select>
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  setForm((s) => ({ ...s, action_type: value, action_payload: "" }));
+                }}
+              />
               <p className="text-xs text-[var(--tc-muted)]">
                 Action option list matches the shared Flow contract. Runtime delivery of the Action Landing is tracked
                 by #104 S3; the current build routes it through HTML until then.
@@ -2085,21 +2081,25 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 {String(form.action_type ?? "") === "send_to_campaign" ? "Target Campaign" : "Action payload"}
               </label>
               {showPayload ? (
-                <textarea
+                <Textarea
                   aria-label="Action payload"
                   data-testid="landing-action-payload"
                   rows={4}
-                  className="tc-input h-auto w-full py-2 font-mono text-xs"
                   value={String(form.action_payload ?? "")}
-                  onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value;
+                    setForm((s) => ({ ...s, action_payload: value }));
+                  }}
                 />
               ) : (
-                <input
+                <TextInput
                   aria-label="Action payload"
                   data-testid="landing-action-payload"
-                  className="tc-input w-full"
                   value={String(form.action_payload ?? "")}
-                  onChange={(e) => setForm((s) => ({ ...s, action_payload: e.target.value }))}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value;
+                    setForm((s) => ({ ...s, action_payload: value }));
+                  }}
                 />
               )}
             </div>
@@ -2154,9 +2154,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             >
               {/* Transfer format v2 carries both pools. The edited object's CAS revision stays local. */}
               <div className="flex items-center gap-2">
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   aria-label="Export flow JSON"
                   data-testid="flow-export-json"
                   onClick={() => {
@@ -2182,8 +2182,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }}
                 >
                   Export
-                </button>
-                <label className="tc-btn cursor-pointer">
+                </Button>
+                <Button component="label" variant="default" className="cursor-pointer">
                   Import
                   <input
                     type="file"
@@ -2213,7 +2213,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                         .catch(() => setSchemaTransferError("Unable to read Flow JSON. Your draft has been kept."));
                     }}
                   />
-                </label>
+                </Button>
               </div>
               {(schemaTransferError || schemaLoadError) && (
                 <p role="alert" className="text-sm text-[var(--tc-neg)]">
@@ -2221,16 +2221,16 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 </p>
               )}
               {schemaLoadError && (
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   onClick={() => {
                     setSeenQData(null);
                     void q.refetch();
                   }}
                 >
                   Reload Flow schema
-                </button>
+                </Button>
               )}
               <FlowSchemaFields
                 form={form}
@@ -2308,9 +2308,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
           Offers are not readable for this account.
         </p>
-        <button type="button" className="tc-btn" onClick={close}>
+        <Button type="button" variant="default" onClick={close}>
           Cancel
-        </button>
+        </Button>
       </section>
     );
   }
@@ -2318,9 +2318,11 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const footer = (label: string) => (
     <div className="flex items-center gap-2 border-t border-[var(--tc-border)] px-6 py-4">
       {!isNew && (
-        <button
+        <Button
           type="button"
-          className="tc-btn tc-btn-danger mr-auto"
+          variant="light"
+          color="red"
+          className="mr-auto"
           disabled={remove.isPending || offersBlocked}
           title={offersBlocked ? "Offers are read-only for this account" : undefined}
           onClick={() =>
@@ -2334,14 +2336,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           }
         >
           Delete
-        </button>
+        </Button>
       )}
-      <button type="button" className="tc-btn" onClick={close}>
+      <Button type="button" variant="default" onClick={close}>
         Cancel
-      </button>
-      <button
+      </Button>
+      <Button
         type="submit"
-        className="tc-btn tc-btn-primary"
+        form={formId}
         disabled={
           save.isPending ||
           batchBusy ||
@@ -2352,10 +2354,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           selectorCatalogBlocked ||
           offersBlocked
         }
-        form={formId}
       >
         {save.isPending ? "Saving…" : label}
-      </button>
+      </Button>
     </div>
   );
 
@@ -2367,25 +2368,25 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         <section data-testid="fullpage-entity-editor" className="tc-page-enter space-y-4">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
             <div className="flex items-center gap-3">
-              <button type="button" className="tc-btn" onClick={close}>
+              <Button type="button" variant="default" onClick={close}>
                 ← Back
-              </button>
+              </Button>
               <h1 className="text-lg font-medium text-[var(--tc-text-strong)]">
                 {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
               </h1>
             </div>
             <div className="flex items-center gap-2">
               {!isNew && entityClicksLogUrl(name, id) && (
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   onClick={() => {
                     const target = entityClicksLogUrl(name, id);
                     if (target) void navigate(target);
                   }}
                 >
                   Log
-                </button>
+                </Button>
               )}
               <a
                 className="tc-link inline-flex items-center gap-1 text-sm"
@@ -2399,9 +2400,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 Documentation
               </a>
               {!isNew && (
-                <button
+                <Button
                   type="button"
-                  className="tc-btn tc-btn-danger"
+                  variant="light"
+                  color="red"
                   disabled={remove.isPending || offersBlocked}
                   title={offersBlocked ? "Offers are read-only for this account" : undefined}
                   onClick={() =>
@@ -2415,15 +2417,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }
                 >
                   Delete
-                </button>
+                </Button>
               )}
-              <button type="button" className="tc-btn" onClick={close}>
+              <Button type="button" variant="default" onClick={close}>
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
                 form={formId}
-                className="tc-btn tc-btn-primary"
                 disabled={
                   save.isPending ||
                   batchBusy ||
@@ -2435,7 +2436,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 }
               >
                 {save.isPending ? "Saving…" : isNew ? ui.submitLabel : "Save"}
-              </button>
+              </Button>
             </div>
           </header>
 
@@ -2545,9 +2546,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         <section data-testid="landing-page-editor" className="space-y-4">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
             <div className="flex items-center gap-3">
-              <button type="button" className="tc-btn" onClick={close}>
+              <Button type="button" variant="default" onClick={close}>
                 ← Back
-              </button>
+              </Button>
               <h1 className="text-lg font-medium text-[var(--tc-text)]">
                 {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
               </h1>
@@ -2555,16 +2556,16 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             <div className="flex items-center gap-2">
               {!isNew && id && <LandingSimulatorDrawer landingId={id} />}
               {!isNew && entityClicksLogUrl(name, id) && (
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   onClick={() => {
                     const target = entityClicksLogUrl(name, id);
                     if (target) void navigate(target);
                   }}
                 >
                   Log
-                </button>
+                </Button>
               )}
               <a
                 className="tc-link inline-flex items-center gap-1 text-sm"
@@ -2577,19 +2578,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 <Icon name="external" width={14} height={14} />
                 Documentation
               </a>
-              <button type="button" className="tc-btn" onClick={close}>
+              <Button type="button" variant="default" onClick={close}>
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="tc-btn tc-btn-primary"
                 disabled={landingSaveDisabled}
                 onClick={() => {
                   if (!landingSaveDisabled) save.mutate();
                 }}
               >
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
-              </button>
+              </Button>
             </div>
           </header>
 
@@ -2671,17 +2671,20 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
-            <input
+            <TextInput
               aria-label="Campaign name"
-              className="tc-input w-[320px] max-w-full"
+              style={{ width: 320, maxWidth: "100%" }}
               placeholder="Campaign name (auto-named if left blank)"
               value={String(form.name ?? "")}
-              onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                setForm((s) => ({ ...s, name: value }));
+              }}
             />
             {!String(form.name ?? "").trim() && (
-              <button
+              <Button
                 type="button"
-                className="tc-btn text-xs"
+                variant="default"
                 data-testid="campaign-auto-name"
                 onClick={() => {
                   const srcId = String(form.default_source_id ?? "").trim();
@@ -2702,7 +2705,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 }}
               >
                 Auto name
-              </button>
+              </Button>
             )}
             <CampaignTrackingLink
               campaignId={isNew ? null : (id ?? null)}
@@ -2713,22 +2716,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             />
             <div className="ml-auto flex items-center gap-2">
               <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} />
-              <button
+              <Button
                 type="button"
-                className="tc-btn tc-btn-primary"
                 disabled={campaignSaveDisabled}
                 onClick={() => {
                   if (!campaignSaveDisabled) save.mutate();
                 }}
               >
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
-              </button>
-              <button type="button" className="tc-btn tc-icon-btn" disabled title="Short link is not available yet">
+              </Button>
+              <ActionIcon variant="default" disabled title="Short link is not available yet" aria-label="Short link">
                 <Icon name="external" width={16} height={16} />
-              </button>
-              <button
+              </ActionIcon>
+              <Button
                 type="button"
-                className="tc-btn"
+                variant="default"
                 disabled={isNew || !id}
                 title={isNew ? "Save first to view click logs" : "View raw click logs for this campaign"}
                 onClick={() => {
@@ -2737,7 +2739,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 }}
               >
                 Log
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -2843,7 +2845,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       <p className="text-xs text-[var(--tc-muted)]">
                         subid 是系统为每次点击生成的点击 ID，无需手动填写；公开跟踪链接不需要附加 token。
                       </p>
-                      <button
+                      <Button
                         type="button"
                         data-testid="tracking-link-button"
                         disabled={tracking.isPending}
@@ -2851,10 +2853,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                           setCopied(false);
                           tracking.mutate();
                         }}
-                        className="tc-btn tc-btn-primary"
                       >
                         {tracking.isPending ? "生成中…" : "生成跟踪链接"}
-                      </button>
+                      </Button>
                       {tracking.error && (
                         <p role="alert" className="text-sm text-[var(--tc-neg)]">
                           {(tracking.error as Error).message}
@@ -2863,16 +2864,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       {tracking.data && (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
-                            <input
+                            <TextInput
                               readOnly
                               data-testid="tracking-link-url"
                               aria-label="跟踪链接"
                               value={tracking.data.url}
-                              className="tc-input min-w-0 flex-1 font-mono text-xs"
+                              style={{ flex: 1, minWidth: 0 }}
+                              styles={{ input: { fontFamily: "monospace", fontSize: 12 } }}
                               onFocus={(e) => e.currentTarget.select()}
                             />
-                            <button
+                            <Button
                               type="button"
+                              variant="default"
                               data-testid="tracking-copy-button"
                               onClick={async () => {
                                 try {
@@ -2884,7 +2887,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                               }}
                             >
                               {copied ? "已复制" : "Copy to clipboard"}
-                            </button>
+                            </Button>
                           </div>
                           {/* #71：URL query 只读展示——发给 Offer 的参数清单。 */}
                           <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
@@ -2913,21 +2916,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     />
                   )}
                   <div className="mt-5 flex items-center gap-2">
-                    <button
-                      type="submit"
-                      className="tc-btn tc-btn-primary"
-                      data-testid="entity-form-submit"
-                      disabled={campaignSaveDisabled}
-                    >
+                    <Button type="submit" data-testid="entity-form-submit" disabled={campaignSaveDisabled}>
                       {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
-                    </button>
-                    <button type="button" className="tc-btn" onClick={close}>
+                    </Button>
+                    <Button type="button" variant="default" onClick={close}>
                       Cancel
-                    </button>
+                    </Button>
                     {!isNew && (
-                      <button
+                      <Button
                         type="button"
-                        className="tc-btn tc-btn-danger ml-auto"
+                        variant="light"
+                        color="red"
+                        className="ml-auto"
                         disabled={remove.isPending || offersBlocked}
                         onClick={() =>
                           setEditorConfirm({
@@ -2940,7 +2940,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                         }
                       >
                         Delete
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </form>
@@ -2949,9 +2949,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
             <div className="flex-1 px-6 py-4">
               <div className="flex flex-wrap items-center gap-2">
-                <button
+                <Button
                   type="button"
-                  className="tc-btn tc-btn-primary"
                   disabled={isNew}
                   title={isNew ? "Save the campaign first" : undefined}
                   onClick={() => {
@@ -2969,18 +2968,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }}
                 >
                   Create Flow
-                </button>
+                </Button>
                 <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   data-testid="campaign-flow-attach"
                   disabled={isNew}
                   title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
                   onClick={() => setAttachOpen(true)}
                 >
                   Attach Flow
-                </button>
+                </Button>
                 <FlowFavouriteInsert
                   key={id ?? "new"}
                   campaignId={id ?? ""}
@@ -2988,26 +2987,27 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   onShowAllFlows={() => setFavouriteFlowsOnly(false)}
                 />
                 <div className="ml-auto flex items-center gap-2">
-                  <button type="button" className="tc-btn tc-icon-btn" aria-label="收起" disabled>
+                  <ActionIcon variant="default" aria-label="收起" disabled>
                     <Icon name="chevron" width={14} height={14} className="-rotate-90" />
-                  </button>
-                  <select
+                  </ActionIcon>
+                  <NativeSelect
                     aria-label="Flows 时间范围"
-                    className="tc-select w-[170px]"
+                    style={{ width: 170 }}
+                    data={[
+                      { value: "24h", label: "Today" },
+                      { value: "7d", label: "Last 7 days" },
+                      { value: "30d", label: "Last 30 days" },
+                    ]}
                     value={statsRange}
                     onChange={(e) => {
-                      setStatsRange(e.target.value as FlowStatsRange);
+                      setStatsRange(e.currentTarget.value as FlowStatsRange);
                       setProgressionMoment(nowMs());
                     }}
-                  >
-                    <option value="24h">Today</option>
-                    <option value="7d">Last 7 days</option>
-                    <option value="30d">Last 30 days</option>
-                  </select>
-                  <button
-                    type="button"
+                  />
+                  <ActionIcon
+                    variant="default"
+                    size="input-sm"
                     aria-label="刷新 Flows"
-                    className="tc-btn tc-icon-btn"
                     onClick={() => {
                       flowsQ.refetch();
                       flowStatsQ.refetch();
@@ -3015,7 +3015,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     }}
                   >
                     <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
-                  </button>
+                  </ActionIcon>
                 </div>
               </div>
               {flowActionError && (
@@ -3032,9 +3032,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               ) : flowsQ.isError ? (
                 <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
                   <p>{flowsQ.error.message}</p>
-                  <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+                  <Button type="button" variant="default" className="mt-2" onClick={() => void flowsQ.refetch()}>
                     Retry flows
-                  </button>
+                  </Button>
                 </div>
               ) : campaignFlows.length === 0 ? (
                 <p className="mt-16 text-center text-sm text-[var(--tc-muted)]">
@@ -3105,14 +3105,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             >
               <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
                 <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
-                <button
-                  type="button"
+                <ActionIcon
+                  variant="default"
                   aria-label="Close"
-                  className="tc-btn tc-icon-btn min-h-[44px] min-w-[44px] shrink-0 sm:min-h-0 sm:min-w-0"
+                  className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
                   onClick={resetInlineFlow}
                 >
                   <Icon name="close" width={18} height={18} />
-                </button>
+                </ActionIcon>
               </header>
               <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
                 {["Main", "Schema", "Filters", "Monitoring", "Notes"]
@@ -3147,25 +3147,30 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     <>
                       <label className="block space-y-2 text-sm">
                         <span>Flow name</span>
-                        <input
+                        <TextInput
                           aria-label="Flow name"
-                          className="tc-input w-full"
                           autoFocus
                           value={flowForm.name}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
+                          onChange={(e) => {
+                            const value = e.currentTarget.value;
+                            setFlowForm((s) => ({ ...s, name: value }));
+                          }}
                         />
                       </label>
                       <label className="block space-y-2 text-sm">
                         <span>Status</span>
-                        <select
+                        <NativeSelect
                           aria-label="Status"
-                          className="tc-select w-full"
+                          data={[
+                            { value: "active", label: flowStatusLabel("active") },
+                            { value: "inactive", label: flowStatusLabel("inactive") },
+                          ]}
                           value={flowForm.state}
-                          onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
-                        >
-                          <option value="active">{flowStatusLabel("active")}</option>
-                          <option value="inactive">{flowStatusLabel("inactive")}</option>
-                        </select>
+                          onChange={(event) => {
+                            const value = event.currentTarget.value;
+                            setFlowForm((current) => ({ ...current, state: value }));
+                          }}
+                        />
                       </label>
                       <fieldset className="space-y-2 text-sm">
                         <legend>Flow type</legend>
@@ -3206,15 +3211,17 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       {newFlowType.showPosition && (
                         <label className="block space-y-2 text-sm">
                           <span>Position</span>
-                          <input
+                          <TextInput
                             aria-label="Position"
                             type="number"
                             min={0}
                             max={10000}
                             step={1}
-                            className="tc-input w-full"
                             value={flowForm.position}
-                            onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
+                            onChange={(e) => {
+                              const value = e.currentTarget.value;
+                              setFlowForm((s) => ({ ...s, position: Number(value) }));
+                            }}
                           />
                         </label>
                       )}
@@ -3223,7 +3230,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                           type="checkbox"
                           aria-label="Collect clicks"
                           checked={flowForm.collect_clicks === 1}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
+                          onChange={(e) => {
+                            const value = e.target.checked;
+                            setFlowForm((s) => ({ ...s, collect_clicks: value ? 1 : 0 }));
+                          }}
                         />
                         Collect clicks
                       </label>
@@ -3259,7 +3269,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                           type="checkbox"
                           aria-label="Monitoring"
                           checked={flowForm.monitoring === 1}
-                          onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                          onChange={(e) => {
+                            const value = e.target.checked;
+                            setFlowForm((s) => ({ ...s, monitoring: value ? 1 : 0 }));
+                          }}
                         />
                         Monitoring
                       </label>
@@ -3273,24 +3286,25 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   {flowTab === "Notes" && (
                     <label className="block space-y-2 text-sm">
                       <span>Notes</span>
-                      <textarea
+                      <Textarea
                         aria-label="Notes"
                         rows={5}
-                        className="tc-input h-auto w-full py-2 text-sm"
                         value={flowForm.notes}
-                        onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                        onChange={(e) => {
+                          const value = e.currentTarget.value;
+                          setFlowForm((s) => ({ ...s, notes: value }));
+                        }}
                       />
                     </label>
                   )}
                 </fieldset>
               </div>
               <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-                <button type="button" className="tc-btn" onClick={resetInlineFlow}>
+                <Button type="button" variant="default" onClick={resetInlineFlow}>
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="tc-btn tc-btn-primary"
                   disabled={
                     creation.isPending ||
                     creation.locked ||
@@ -3310,7 +3324,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }}
                 >
                   {creation.isPending ? "Applying…" : "Apply"}
-                </button>
+                </Button>
               </footer>
             </EntityModal>
           )}
@@ -3397,9 +3411,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         </h2>
         <div className="flex shrink-0 items-center gap-2 sm:gap-4">
           {!isNew && entityClicksLogUrl(name, id) && (
-            <button
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               title="View raw click logs for this item"
               onClick={() => {
                 const target = entityClicksLogUrl(name, id);
@@ -3407,7 +3421,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               }}
             >
               Log
-            </button>
+            </Button>
           )}
           <a
             className="tc-link inline-flex items-center gap-1 text-sm"
@@ -3587,33 +3601,34 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 <div className="mt-4 space-y-2" data-testid="domain-add-more">
                   {moreHosts.map((row, i) => (
                     <div key={row.id} className="flex items-center gap-2">
-                      <input
+                      <TextInput
                         aria-label={`Add more domain ${i + 2}`}
-                        className="tc-input w-full"
+                        style={{ flex: 1 }}
                         placeholder="domain.com"
                         value={row.value}
-                        onChange={(e) =>
-                          setMoreHosts((s) => s.map((x) => (x.id === row.id ? { ...x, value: e.target.value } : x)))
-                        }
+                        onChange={(e) => {
+                          const value = e.currentTarget.value;
+                          setMoreHosts((s) => s.map((x) => (x.id === row.id ? { ...x, value } : x)));
+                        }}
                       />
-                      <button
+                      <Button
                         type="button"
+                        variant="default"
                         aria-label={`Remove more domain ${i + 2}`}
-                        className="tc-btn"
                         onClick={() => setMoreHosts((s) => s.filter((x) => x.id !== row.id))}
                       >
                         Remove
-                      </button>
+                      </Button>
                     </div>
                   ))}
-                  <button
+                  <Button
                     type="button"
-                    className="tc-btn"
+                    variant="default"
                     aria-label="Add more"
                     onClick={() => setMoreHosts((s) => [...s, { id: crypto.randomUUID(), value: "" }])}
                   >
                     Add more
-                  </button>
+                  </Button>
                 </div>
               )}
             </fieldset>
@@ -3633,9 +3648,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 >
                   {externalLandingOfferExample(window.location.origin)}
                 </pre>
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   onClick={() => {
                     void navigator.clipboard
                       .writeText(externalLandingOfferExample(window.location.origin))
@@ -3644,7 +3659,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   }}
                 >
                   {landingExampleCopied ? "Copied" : "Copy Offer link code"}
-                </button>
+                </Button>
               </details>
             )}
             {name === "domains" && (
