@@ -4,8 +4,6 @@
 // 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Modal as MantineModal } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
 import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
@@ -20,6 +18,7 @@ import RelationSelect from "../components/RelationSelect";
 import SourcePostbackStatuses from "../components/SourcePostbackStatuses";
 import SourceStatusMappingEditor from "../components/SourceStatusMappingEditor";
 import ConfirmDialog from "../components/ConfirmDialog";
+import EntityModal from "../components/EntityModal";
 import NetworkPostbackKey from "../components/NetworkPostbackKey";
 import NetworkConnectorPanel from "../components/NetworkConnectorPanel";
 import SourceCostConnectorPanel from "../components/SourceCostConnectorPanel";
@@ -72,6 +71,8 @@ import {
 import { ApiError } from "../lib/api";
 import { ENTITY_UI } from "../lib/entity-ui";
 import { cloneFlow as duplicateFlow } from "../lib/flow-clone";
+import { archiveFlowErrorText } from "../lib/entity-feedback";
+import { useEntityEditor } from "../lib/useEntityEditor";
 import {
   flowAllocationChange,
   flowSchemaModeChange,
@@ -893,17 +894,7 @@ function EditorTabButton({
 }
 
 // flows 归档 409：服务端带回 referencedBy（仍被这些 Campaign 关联）——提示先 detach，
-// 而不是把用户丢在只有一句 "failed" 的死路。
-function archiveFlowErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const referencedBy = error.referencedBy;
-    if (referencedBy.length > 0) {
-      return `Used by Campaigns: ${referencedBy.join(", ")}. Detach the Flow from them before archiving.`;
-    }
-    return error.message;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
+// 而不是把用户丢在只有一句 "failed" 的死路。文案/归一已抽到 lib/entity-feedback.ts。
 
 // react-hooks/purity 要求渲染期不直接调 Date.now()；包一层模块函数绕过编译器对调用点的静态判定。
 const nowMs = () => Date.now();
@@ -981,6 +972,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const help = useHelp();
   const config = entityConfig(name);
   const ui = ENTITY_UI[name];
+  // #881 Phase2：新建/编辑/删除/克隆等操作结果的统一 notifications 反馈（成功/失败三态，失败可重试可读）。
+  const { feedback } = useEntityEditor(config.singular);
   const { id: routeId } = useParams();
   const id = recordId ?? routeId;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1473,24 +1466,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         }
         if (tracking.data) tracking.mutate();
       }
-      if (typeof document !== "undefined") {
-        notifications.show({
-          message: `${config.singular} ${isNew ? "created" : "saved"}`,
-          color: "green",
-          autoClose: 3000,
-        });
-      }
+      feedback.saved(isNew);
       // #1148 E3：整页编辑器编辑保存后停留（与 offers/landings/campaigns 一致），仅新建返回列表。
       if (isNew) navigate(leaveTo);
     },
     onError: (err) => {
-      if (typeof document !== "undefined") {
-        notifications.show({
-          message: err instanceof Error ? err.message : `Failed to save ${config.singular}`,
-          color: "red",
-          autoClose: 5000,
-        });
-      }
+      feedback.fail(err, `Failed to save ${config.singular}`);
     },
   });
 
@@ -1505,9 +1486,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       if (name === "offers" && offersIdentity !== sessionIdentity()) return;
       markCleanSnapshot(submittedFormSnapshot.current);
       void refreshEntityCache(qc, name, [id!]);
-      if (typeof document !== "undefined") {
-        notifications.show({ message: `${config.singular} archived`, color: "blue", autoClose: 3000 });
-      }
+      feedback.archived();
       navigate(leaveTo);
     },
   });
@@ -1519,18 +1498,20 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       void refreshEntityCache(qc, "flows", [flowId]);
       flowStatsQ.refetch();
       setFlowActionError("");
+      feedback.flowOk("Flow archived");
     },
     // 共享 Flow 仍被 Campaign 引用时服务端 409 并带回 referencedBy——只报到「失败」会让人无从下手，
-    // 必须列出引用方 ID 并提示先 detach。
-    onError: (e: unknown) => setFlowActionError(archiveFlowErrorText(e)),
+    // 必须列出引用方 ID 并提示先 detach（文案见 lib/entity-feedback.ts）。
+    onError: (e: unknown) => setFlowActionError(feedback.fail(archiveFlowErrorText(e), "Failed to archive Flow")),
   });
   const cloneFlow = useMutation({
     mutationFn: (f: Record<string, unknown>) => duplicateFlow(String(f.id), String(id)),
     onSuccess: () => {
       void refreshEntityCache(qc, "flows");
       setFlowActionError("");
+      feedback.flowOk("Flow cloned");
     },
-    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onError: (e: unknown) => setFlowActionError(feedback.fail(e, "Failed to clone Flow")),
   });
   // C2：本 Campaign 的路由字段属于 campaign_flows 关联行——改这里不影响其它 Campaign，
   // 但会重算本 Campaign 的 rotation，所以成功后必须回服务端重读而不是就地改缓存。
@@ -1544,7 +1525,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       flowStatsQ.refetch();
     },
     // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
-    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onError: (e: unknown) => setFlowActionError(feedback.fail(e, "Failed to update the Flow association")),
     onSettled: () => {
       setAssociationBusy(null);
       setAssociationReset((value) => value + 1);
@@ -1556,8 +1537,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       setFlowActionError("");
       await refreshEntityCache(qc, "flows", [flowId]);
       flowStatsQ.refetch();
+      feedback.flowOk("Flow detached");
     },
-    onError: (e: unknown) => setFlowActionError(e instanceof Error ? e.message : String(e)),
+    onError: (e: unknown) => setFlowActionError(feedback.fail(e, "Failed to detach the Flow")),
     onSettled: () => setAssociationBusy(null),
   });
 
@@ -3108,255 +3090,229 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           </div>
 
           {flowOpen && (
-            <DialogDepth value={inlineFlowLayer.depth}>
-              <MantineModal.Root
-                opened
-                onClose={resetInlineFlow}
-                size={800}
-                padding={0}
-                centered={false}
-                yOffset="0.5rem"
-                xOffset="0.5rem"
-                transitionProps={{ duration: 0 }}
-                zIndex={inlineFlowLayer.zIndex}
-                lockScroll={false}
-                closeOnEscape={false}
-                trapFocus={false}
-                returnFocus={false}
-              >
-                <MantineModal.Overlay backgroundOpacity={0.4} onClick={resetInlineFlow} />
-                <MantineModal.Content
-                  ref={inlineFlowDialogRef}
-                  tabIndex={-1}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Create Flow"
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    maxHeight: "calc(100dvh - 1rem)",
-                    overflow: "hidden",
-                  }}
-                  className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
+            <EntityModal
+              open
+              onClose={resetInlineFlow}
+              size={800}
+              centered={false}
+              yOffset="0.5rem"
+              xOffset="0.5rem"
+              transitionProps={{ duration: 0 }}
+              zIndex={inlineFlowLayer.zIndex}
+              dialogDepth={inlineFlowLayer.depth}
+              dialogRef={inlineFlowDialogRef}
+              ariaLabel="Create Flow"
+            >
+              <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
+                <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  className="tc-btn tc-icon-btn min-h-[44px] min-w-[44px] shrink-0 sm:min-h-0 sm:min-w-0"
+                  onClick={resetInlineFlow}
                 >
-                  <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
-                    <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
-                    <button
-                      type="button"
-                      aria-label="Close"
-                      className="tc-btn tc-icon-btn min-h-[44px] min-w-[44px] shrink-0 sm:min-h-0 sm:min-w-0"
-                      onClick={resetInlineFlow}
-                    >
-                      <Icon name="close" width={18} height={18} />
-                    </button>
-                  </header>
-                  <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
-                    {["Main", "Schema", "Filters", "Monitoring", "Notes"]
-                      .filter((tab) => tab !== "Filters" || newFlowType.showFilters)
-                      .map((tab) => (
-                        <EditorTabButton
-                          key={tab}
-                          label={tab}
-                          active={flowTab === tab}
-                          count={
-                            tab === "Filters"
-                              ? newFilterCount
-                              : tab === "Monitoring"
-                                ? { status: "known", count: monitoringDrafts.length }
-                                : undefined
-                          }
-                          onClick={() => setFlowTab(tab)}
+                  <Icon name="close" width={18} height={18} />
+                </button>
+              </header>
+              <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
+                {["Main", "Schema", "Filters", "Monitoring", "Notes"]
+                  .filter((tab) => tab !== "Filters" || newFlowType.showFilters)
+                  .map((tab) => (
+                    <EditorTabButton
+                      key={tab}
+                      label={tab}
+                      active={flowTab === tab}
+                      count={
+                        tab === "Filters"
+                          ? newFilterCount
+                          : tab === "Monitoring"
+                            ? { status: "known", count: monitoringDrafts.length }
+                            : undefined
+                      }
+                      onClick={() => setFlowTab(tab)}
+                    />
+                  ))}
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                <FlowCreationRecovery creation={creation} />
+                {newFlowRulesError && (
+                  <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
+                    {newFlowRulesError}{" "}
+                    {newFlowType.isDefault &&
+                      "Temporarily select Regular to edit Filters or Position, then switch back to Default."}
+                  </p>
+                )}
+                <fieldset disabled={creation.isPending || creation.locked} className="min-w-0 space-y-5 border-0 p-0">
+                  {flowTab === "Main" && (
+                    <>
+                      <label className="block space-y-2 text-sm">
+                        <span>Flow name</span>
+                        <input
+                          aria-label="Flow name"
+                          className="tc-input w-full"
+                          autoFocus
+                          value={flowForm.name}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
                         />
-                      ))}
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-                    <FlowCreationRecovery creation={creation} />
-                    {newFlowRulesError && (
-                      <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
-                        {newFlowRulesError}{" "}
-                        {newFlowType.isDefault &&
-                          "Temporarily select Regular to edit Filters or Position, then switch back to Default."}
-                      </p>
-                    )}
-                    <fieldset
-                      disabled={creation.isPending || creation.locked}
-                      className="min-w-0 space-y-5 border-0 p-0"
-                    >
-                      {flowTab === "Main" && (
-                        <>
-                          <label className="block space-y-2 text-sm">
-                            <span>Flow name</span>
-                            <input
-                              aria-label="Flow name"
-                              className="tc-input w-full"
-                              autoFocus
-                              value={flowForm.name}
-                              onChange={(e) => setFlowForm((s) => ({ ...s, name: e.target.value }))}
-                            />
-                          </label>
-                          <label className="block space-y-2 text-sm">
-                            <span>Status</span>
-                            <select
-                              aria-label="Status"
-                              className="tc-select w-full"
-                              value={flowForm.state}
-                              onChange={(event) =>
-                                setFlowForm((current) => ({ ...current, state: event.target.value }))
-                              }
-                            >
-                              <option value="active">{flowStatusLabel("active")}</option>
-                              <option value="inactive">{flowStatusLabel("inactive")}</option>
-                            </select>
-                          </label>
-                          <fieldset className="space-y-2 text-sm">
-                            <legend>Flow type</legend>
-                            <label className="mr-5 inline-flex items-center gap-2">
-                              <input
-                                type="radio"
-                                name="new-flow-type"
-                                checked={flowForm.is_default === 0}
-                                onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
-                              />
-                              Regular
-                            </label>
-                            <label className="mr-5 inline-flex items-center gap-2">
-                              <input
-                                type="radio"
-                                name="new-flow-type"
-                                checked={flowForm.is_default === 1}
-                                onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
-                              />
-                              Default
-                            </label>
-                            <label className="inline-flex items-center gap-2">
-                              <input
-                                type="radio"
-                                name="new-flow-type"
-                                data-testid="new-flow-type-forced"
-                                checked={flowForm.is_default === 2}
-                                onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
-                              />
-                              Forced
-                            </label>
-                            <p className="text-xs text-[var(--tc-muted)]">
-                              {newFlowType.isDefault
-                                ? "Default is the fallback when no other Flow applies. Filters, Position and Weight are kept but do not affect fallback selection."
-                                : "Forced flows take priority by position before regular rotation."}
-                            </p>
-                          </fieldset>
-                          {newFlowType.showPosition && (
-                            <label className="block space-y-2 text-sm">
-                              <span>Position</span>
-                              <input
-                                aria-label="Position"
-                                type="number"
-                                min={0}
-                                max={10000}
-                                step={1}
-                                className="tc-input w-full"
-                                value={flowForm.position}
-                                onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
-                              />
-                            </label>
-                          )}
-                          <label className="flex items-center gap-2 text-sm">
-                            <input
-                              type="checkbox"
-                              aria-label="Collect clicks"
-                              checked={flowForm.collect_clicks === 1}
-                              onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
-                            />
-                            Collect clicks
-                          </label>
-                        </>
-                      )}
-                      {flowTab === "Schema" && (
-                        <FlowSchemaFields
-                          form={{ ...flowForm, campaign_id: String(id) }}
-                          mode={newFlowMode}
-                          onModeChange={setNewFlowMode}
-                          onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
-                          rows={newFlowRows}
-                          onRowsChange={setNewFlowRows}
-                          landingPool={newLandingPool}
-                          offerPool={newOfferPool}
-                          onLandingPoolChange={setNewLandingPool}
-                          onOfferPoolChange={setNewOfferPool}
-                          landingCampaignId={String(id)}
-                        />
-                      )}
-                      <div hidden={!newFlowType.showFilters || flowTab !== "Filters"}>
-                        <FlowFiltersEditor
-                          value={flowForm.filters}
-                          active={newFlowType.showFilters && flowTab === "Filters"}
-                          onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
-                          onCountChange={setNewFilterDraftCount}
-                        />
-                      </div>
-                      {flowTab === "Monitoring" && (
-                        <div className="space-y-4">
-                          <label className="flex items-center gap-2 text-sm">
-                            <input
-                              type="checkbox"
-                              aria-label="Monitoring"
-                              checked={flowForm.monitoring === 1}
-                              onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
-                            />
-                            Monitoring
-                          </label>
-                          <FlowMonitoringDrafts
-                            tasks={monitoringDrafts}
-                            onChange={setMonitoringDrafts}
-                            validate={validateMonitoring}
+                      </label>
+                      <label className="block space-y-2 text-sm">
+                        <span>Status</span>
+                        <select
+                          aria-label="Status"
+                          className="tc-select w-full"
+                          value={flowForm.state}
+                          onChange={(event) => setFlowForm((current) => ({ ...current, state: event.target.value }))}
+                        >
+                          <option value="active">{flowStatusLabel("active")}</option>
+                          <option value="inactive">{flowStatusLabel("inactive")}</option>
+                        </select>
+                      </label>
+                      <fieldset className="space-y-2 text-sm">
+                        <legend>Flow type</legend>
+                        <label className="mr-5 inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            checked={flowForm.is_default === 0}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 0 }))}
                           />
-                        </div>
-                      )}
-                      {flowTab === "Notes" && (
+                          Regular
+                        </label>
+                        <label className="mr-5 inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            checked={flowForm.is_default === 1}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 1 }))}
+                          />
+                          Default
+                        </label>
+                        <label className="inline-flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="new-flow-type"
+                            data-testid="new-flow-type-forced"
+                            checked={flowForm.is_default === 2}
+                            onChange={() => setFlowForm((s) => ({ ...s, is_default: 2 }))}
+                          />
+                          Forced
+                        </label>
+                        <p className="text-xs text-[var(--tc-muted)]">
+                          {newFlowType.isDefault
+                            ? "Default is the fallback when no other Flow applies. Filters, Position and Weight are kept but do not affect fallback selection."
+                            : "Forced flows take priority by position before regular rotation."}
+                        </p>
+                      </fieldset>
+                      {newFlowType.showPosition && (
                         <label className="block space-y-2 text-sm">
-                          <span>Notes</span>
-                          <textarea
-                            aria-label="Notes"
-                            rows={5}
-                            className="tc-input h-auto w-full py-2 text-sm"
-                            value={flowForm.notes}
-                            onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                          <span>Position</span>
+                          <input
+                            aria-label="Position"
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step={1}
+                            className="tc-input w-full"
+                            value={flowForm.position}
+                            onChange={(e) => setFlowForm((s) => ({ ...s, position: Number(e.target.value) }))}
                           />
                         </label>
                       )}
-                    </fieldset>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          aria-label="Collect clicks"
+                          checked={flowForm.collect_clicks === 1}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, collect_clicks: e.target.checked ? 1 : 0 }))}
+                        />
+                        Collect clicks
+                      </label>
+                    </>
+                  )}
+                  {flowTab === "Schema" && (
+                    <FlowSchemaFields
+                      form={{ ...flowForm, campaign_id: String(id) }}
+                      mode={newFlowMode}
+                      onModeChange={setNewFlowMode}
+                      onChange={(patch) => setFlowForm((s) => ({ ...s, ...patch }))}
+                      rows={newFlowRows}
+                      onRowsChange={setNewFlowRows}
+                      landingPool={newLandingPool}
+                      offerPool={newOfferPool}
+                      onLandingPoolChange={setNewLandingPool}
+                      onOfferPoolChange={setNewOfferPool}
+                      landingCampaignId={String(id)}
+                    />
+                  )}
+                  <div hidden={!newFlowType.showFilters || flowTab !== "Filters"}>
+                    <FlowFiltersEditor
+                      value={flowForm.filters}
+                      active={newFlowType.showFilters && flowTab === "Filters"}
+                      onChange={(filters) => setFlowForm((s) => ({ ...s, filters }))}
+                      onCountChange={setNewFilterDraftCount}
+                    />
                   </div>
-                  <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-                    <button type="button" className="tc-btn" onClick={resetInlineFlow}>
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="tc-btn tc-btn-primary"
-                      disabled={
-                        creation.isPending ||
-                        creation.locked ||
-                        Boolean(newFlowRulesError) ||
-                        Boolean(
-                          flowSchemaFormError(
-                            newFlowMode,
-                            { ...flowForm, campaign_id: String(id) },
-                            window.location.href,
-                            inlinePoolDraft,
-                          ),
-                        ) ||
-                        !flowForm.name.trim()
-                      }
-                      onClick={() => {
-                        if (!newFlowRulesError) createFlow();
-                      }}
-                    >
-                      {creation.isPending ? "Applying…" : "Apply"}
-                    </button>
-                  </footer>
-                </MantineModal.Content>
-              </MantineModal.Root>
-            </DialogDepth>
+                  {flowTab === "Monitoring" && (
+                    <div className="space-y-4">
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          aria-label="Monitoring"
+                          checked={flowForm.monitoring === 1}
+                          onChange={(e) => setFlowForm((s) => ({ ...s, monitoring: e.target.checked ? 1 : 0 }))}
+                        />
+                        Monitoring
+                      </label>
+                      <FlowMonitoringDrafts
+                        tasks={monitoringDrafts}
+                        onChange={setMonitoringDrafts}
+                        validate={validateMonitoring}
+                      />
+                    </div>
+                  )}
+                  {flowTab === "Notes" && (
+                    <label className="block space-y-2 text-sm">
+                      <span>Notes</span>
+                      <textarea
+                        aria-label="Notes"
+                        rows={5}
+                        className="tc-input h-auto w-full py-2 text-sm"
+                        value={flowForm.notes}
+                        onChange={(e) => setFlowForm((s) => ({ ...s, notes: e.target.value }))}
+                      />
+                    </label>
+                  )}
+                </fieldset>
+              </div>
+              <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
+                <button type="button" className="tc-btn" onClick={resetInlineFlow}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="tc-btn tc-btn-primary"
+                  disabled={
+                    creation.isPending ||
+                    creation.locked ||
+                    Boolean(newFlowRulesError) ||
+                    Boolean(
+                      flowSchemaFormError(
+                        newFlowMode,
+                        { ...flowForm, campaign_id: String(id) },
+                        window.location.href,
+                        inlinePoolDraft,
+                      ),
+                    ) ||
+                    !flowForm.name.trim()
+                  }
+                  onClick={() => {
+                    if (!newFlowRulesError) createFlow();
+                  }}
+                >
+                  {creation.isPending ? "Applying…" : "Apply"}
+                </button>
+              </footer>
+            </EntityModal>
           )}
           {attachOpen && (
             <FlowAttachDialog
@@ -3715,39 +3671,21 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               {editorBody}
             </section>
           ) : (
-            <MantineModal.Root
-              opened
+            <EntityModal
+              open
               onClose={close}
               size={840}
-              padding={0}
               centered
               transitionProps={{ transition: "pop", duration: 180 }}
               zIndex={entityModalLayer.zIndex}
-              lockScroll={false}
-              closeOnEscape={false}
-              trapFocus={false}
-              returnFocus={false}
+              dialogDepth={entityModalLayer.depth}
+              dialogRef={entityModalDialogRef}
+              overlayTestId="entity-modal-backdrop"
+              contentTestId="entity-modal"
+              ariaLabel={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
             >
-              <MantineModal.Overlay backgroundOpacity={0.4} onClick={close} data-testid="entity-modal-backdrop" />
-              <MantineModal.Content
-                ref={entityModalDialogRef}
-                tabIndex={-1}
-                role="dialog"
-                aria-modal="true"
-                aria-label={isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  maxHeight: "calc(100dvh - 1rem)",
-                  overflow: "hidden",
-                }}
-                className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
-                onClick={(e) => e.stopPropagation()}
-                data-testid="entity-modal"
-              >
-                {editorBody}
-              </MantineModal.Content>
-            </MantineModal.Root>
+              {editorBody}
+            </EntityModal>
           )}
         </DialogDepth>
         {editorConfirm && (

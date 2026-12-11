@@ -1,0 +1,87 @@
+// EntityModal.tsx —— #881 Phase2：实体编辑「浮层」收敛为共享 Mantine Modal 子组件。
+// 承接 EntityEditor 里被重复书写的手写 MantineModal.Root 脚手架（Create Flow 内联弹层 / 回退 entity-modal），
+// 统一 Overlay/Content 的 flex 布局、role/aria、zIndex 与 DialogDepth 栈语义，布局与 data-testid 契约保持不变。
+import { type ReactNode, type Ref } from "react";
+import { Modal as MantineModal } from "@mantine/core";
+import { DialogDepth } from "../lib/dialog-layer";
+
+export interface EntityModalProps {
+  open: boolean;
+  onClose: () => void;
+  zIndex: number;
+  dialogDepth: number;
+  size?: number;
+  centered?: boolean;
+  yOffset?: string;
+  xOffset?: string;
+  transitionProps?: Record<string, unknown>;
+  ariaLabel: string;
+  dialogRef?: Ref<HTMLDivElement>;
+  /** 回退 entity-modal 的遮罩 testid 契约。 */
+  overlayTestId?: string;
+  /** 回退 entity-modal 的内容 testid 契约。 */
+  contentTestId?: string;
+  children: ReactNode;
+}
+
+/**
+ * 实体编辑器共用的浮层骨架。只收敛 Modal 脚手架本身；内容（header/tabs/body/footer）由调用方作为 children 传入，
+ * 保持既有 tc-btn 等布局文案语义不变。Overlay 点击走 onClose；Content 阻止冒泡，role=dialog + aria-modal 保持键盘可达。
+ */
+export default function EntityModal({
+  open,
+  onClose,
+  zIndex,
+  dialogDepth,
+  size = 800,
+  centered = false,
+  yOffset,
+  xOffset,
+  transitionProps,
+  ariaLabel,
+  dialogRef,
+  overlayTestId,
+  contentTestId,
+  children,
+}: EntityModalProps) {
+  if (!open) return null;
+  return (
+    <DialogDepth value={dialogDepth}>
+      <MantineModal.Root
+        opened
+        onClose={onClose}
+        size={size}
+        padding={0}
+        centered={centered}
+        yOffset={yOffset}
+        xOffset={xOffset}
+        transitionProps={transitionProps}
+        zIndex={zIndex}
+        lockScroll={false}
+        closeOnEscape={false}
+        trapFocus={false}
+        returnFocus={false}
+      >
+        <MantineModal.Overlay backgroundOpacity={0.4} onClick={onClose} data-testid={overlayTestId} />
+        <MantineModal.Content
+          ref={dialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label={ariaLabel}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            maxHeight: "calc(100dvh - 1rem)",
+            overflow: "hidden",
+          }}
+          className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
+          data-testid={contentTestId}
+        >
+          {children}
+        </MantineModal.Content>
+      </MantineModal.Root>
+    </DialogDepth>
+  );
+}

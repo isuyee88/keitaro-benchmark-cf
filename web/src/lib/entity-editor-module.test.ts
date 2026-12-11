@@ -6,27 +6,34 @@ import { describe, expect, it } from "vitest";
 // 几何/交互由 e2e 承担；本文件守卫源码关键结构与既有契约，防后续改动误删。
 
 const editor = readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8");
+const entityModal = readFileSync(fileURLToPath(new URL("../components/EntityModal.tsx", import.meta.url)), "utf8");
 const rowEditor = readFileSync(fileURLToPath(new URL("../components/RowFieldEditor.tsx", import.meta.url)), "utf8");
 const api = readFileSync(fileURLToPath(new URL("../lib/api.ts", import.meta.url)), "utf8");
 const entities = readFileSync(fileURLToPath(new URL("../lib/entities.ts", import.meta.url)), "utf8");
 const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts", import.meta.url)), "utf8");
 
 describe("#610 实体弹窗短视口布局", () => {
-  it("弹窗外层恒为 flex 布局（不再只对 landings），正文单一纵滚，无 55vh 上限", () => {
-    const dialogs = [...editor.matchAll(/<MantineModal\.Content\b([\s\S]*?)<\/MantineModal\.Content>/g)];
-    expect(dialogs).toHaveLength(2);
+  it("浮层收敛为共享 EntityModal：两处 MantineModal.Content 在组件内且恒 flex 布局，正文单一纵滚，无 55vh 上限", () => {
+    const dialogs = [...entityModal.matchAll(/<MantineModal\.Content\b([\s\S]*?)<\/MantineModal\.Content>/g)];
+    expect(dialogs).toHaveLength(1);
     for (const [dialog] of dialogs) {
       expect(dialog).toMatch(
         /style=\{\{\s*display: "flex",\s*flexDirection: "column",\s*maxHeight: "calc\(100dvh - 1rem\)",\s*overflow: "hidden"/,
       );
     }
+    // #881 Phase2：页面只负责接线——两处浮层都走 EntityModal，不再手写 MantineModal.Root。
+    expect(editor.match(/<EntityModal\b/g)).toHaveLength(2);
+    expect(editor).not.toContain("MantineModal.Root");
     expect(editor).toMatch(/data-testid="entity-form"\s+className="flex min-h-0 flex-1 flex-col overflow-hidden"/);
     expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
     expect(editor).not.toContain("max-h-[55vh]");
   });
-  it("关闭/遮罩/Esc 仍走同一 close 路径", () => {
+  it("关闭/遮罩/Esc 仍走同一 close 路径；遮罩/内容 testid 契约经 EntityModal 透传", () => {
     expect(editor).toContain("const close = () => navigate(leaveTo);");
-    expect(editor).toContain('data-testid="entity-modal-backdrop"');
+    expect(editor).toContain('overlayTestId="entity-modal-backdrop"');
+    expect(editor).toContain('contentTestId="entity-modal"');
+    expect(entityModal).toContain("data-testid={overlayTestId}");
+    expect(entityModal).toContain("data-testid={contentTestId}");
   });
 });
 
