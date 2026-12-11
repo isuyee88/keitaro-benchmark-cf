@@ -42,6 +42,31 @@ function validReceipt(event) {
   );
 }
 
+function validDeploymentObservation(event) {
+  return (
+    shaPattern.test(event.baseline) &&
+    Number.isSafeInteger(event.runId) &&
+    event.runId > 0 &&
+    event.originalConclusion === "failure" &&
+    nonempty(event.version) &&
+    nonempty(event.deploymentId) &&
+    nonempty(event.releaseId) &&
+    ["strict", "bypass"].includes(event.evidenceMode) &&
+    event.tag === `gh-${event.baseline}` &&
+    event.active === true &&
+    event.activePercentage === 100 &&
+    event.health === true &&
+    nonempty(event.scope) &&
+    event.samples &&
+    ["health", "deployment", "version"].every(
+      (key) => Number.isSafeInteger(event.samples[key]) && event.samples[key] > 0,
+    ) &&
+    event.ok === true &&
+    typeof event.strictReaderFloor === "boolean" &&
+    nonempty(event.businessAcceptance)
+  );
+}
+
 function validBusiness(event) {
   const samples = event.samples;
   const validDate =
@@ -112,6 +137,7 @@ export function reduceRound(state, events) {
   const runs = { ...prior.runs };
   const receipts = { ...prior.receipts };
   const business = { ...prior.business };
+  const deploymentObservations = { ...prior.deploymentObservations };
   const local = { ...prior.local };
   const processed = new Set(state.processed ?? []);
   const taskIds = new Set(state.tasks.map((task) => task.id));
@@ -124,12 +150,24 @@ export function reduceRound(state, events) {
     const taskId = event.taskId ?? event.stage;
     const headSha = event.headSha ?? event.sha;
     const pr = Number(event.pr);
-    if (event.source === "local" && taskIds.has(taskId) && typeof event.ok === "boolean") {
+    if (
+      event.source === "local" &&
+      taskIds.has(taskId) &&
+      (typeof event.ok === "boolean" || ["interrupted", "unknown"].includes(event.status))
+    ) {
       const key = JSON.stringify([taskId, headSha ?? null]);
       if (isNewer(event, local[key])) {
         local[key] = {
-          ok: event.ok,
-          summary: [event.summary, event.ok ? null : event.error].filter(nonempty).join(" · "),
+          status: ["interrupted", "unknown"].includes(event.status)
+            ? "interrupted"
+            : (event.status ?? (event.ok ? "passed" : "failed")),
+          ok: ["interrupted", "unknown"].includes(event.status) ? null : event.ok,
+          summary: [
+            event.summary,
+            ["interrupted", "unknown"].includes(event.status) ? null : event.ok ? null : event.error,
+          ]
+            .filter(nonempty)
+            .join(" · "),
           at: event.updatedAt ?? event.at,
         };
       }
@@ -165,6 +203,13 @@ export function reduceRound(state, events) {
       if (isNewer(event, receipts[event.mergeSha])) receipts[event.mergeSha] = { ...event };
     } else if (
       event.source === "round-evidence" &&
+      event.kind === "deployment-observation" &&
+      validDeploymentObservation(event)
+    ) {
+      const key = JSON.stringify([event.baseline, event.runId]);
+      if (isNewer(event, deploymentObservations[key])) deploymentObservations[key] = { ...event };
+    } else if (
+      event.source === "round-evidence" &&
       event.kind === "business-evidence" &&
       taskIds.has(event.taskId) &&
       validBusiness(event)
@@ -176,7 +221,11 @@ export function reduceRound(state, events) {
     }
     processed.add(key);
   }
-  return { ...state, processed: [...processed].sort(), observations: { prs, runs, receipts, business, local } };
+  return {
+    ...state,
+    processed: [...processed].sort(),
+    observations: { prs, runs, receipts, business, deploymentObservations, local },
+  };
 }
 
 const line = (value) =>
@@ -193,8 +242,11 @@ function taskSummary(state, task) {
   const receipt = observations.receipts?.[merge];
   const acceptance = observations.business?.[JSON.stringify([task.id, merge ?? head ?? state.baseline])];
   const details = [];
-  let failed = check ? !check.ok : task.status === "failed";
-  if (check) details.push(`local ${check.ok ? "passed" : "failed"} · ${line(check.summary)}`);
+  let failed = check ? check.status === "failed" : task.status === "failed";
+  if (check) {
+    const status = check.status === "interrupted" ? "interrupted/unknown" : check.status;
+    details.push(`local ${status}${check.summary ? ` · ${line(check.summary)}` : ""}`);
+  }
   if (task.pr) {
     const status = !pr
       ? "PR evidence pending"
@@ -222,6 +274,17 @@ function taskSummary(state, task) {
     for (const job of bad) details.push(`${line(job.name)} · ${job.conclusion} · ${job.gate ?? "unmapped"}`);
   }
   if (pr?.merged) {
+    const rechecks = Object.values(observations.deploymentObservations ?? {})
+      .filter((observation) => observation.baseline === merge)
+      .sort((a, b) => a.runId - b.runId);
+    for (const recheck of rechecks) {
+      details.push(
+        `original workflow failure retained · readonly_reverified · run ${recheck.runId} · ${recheck.evidenceMode} · active ${line(recheck.version)} at ${recheck.activePercentage}% · health ok · ${line(recheck.tag)} · release ${line(recheck.releaseId)} · ${line(recheck.at)}`,
+      );
+      if (recheck.evidenceMode === "bypass" || !recheck.strictReaderFloor) {
+        details.push("strict reader floor not verified");
+      }
+    }
     const deployed = receipt?.active && receipt.health;
     details.push(
       deployed
@@ -302,9 +365,11 @@ export function applyRound({ root = repoRoot(), evidence, optional = false } = {
       const valid =
         evidence.kind === "release-receipt"
           ? validReceipt(evidence)
-          : evidence.kind === "business-evidence" &&
-            validBusiness(evidence) &&
-            state.tasks.some((task) => task.id === evidence.taskId);
+          : evidence.kind === "deployment-observation"
+            ? validDeploymentObservation(evidence)
+            : evidence.kind === "business-evidence" &&
+              validBusiness(evidence) &&
+              state.tasks.some((task) => task.id === evidence.taskId);
       if (!nonempty(evidence.id) || !timeOf(evidence) || evidence.repo !== (state.repo ?? defaultRepo) || !valid) {
         throw new Error("Invalid round evidence");
       }

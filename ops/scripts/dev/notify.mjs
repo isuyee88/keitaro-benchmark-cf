@@ -28,7 +28,10 @@ function arg(name, fallback = "") {
   return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
 }
 
-const ok = Number(arg("ok", "0"));
+const status = arg("status", "");
+const okValue = arg("ok", "0");
+const interrupted = status === "interrupted" || okValue === "unknown";
+const ok = interrupted ? null : Number(okValue) === 1;
 const stage = arg("stage", "local");
 const project = arg("project", "track");
 const summary = arg("summary", "");
@@ -42,8 +45,10 @@ const payload = {
   stage,
   project,
   kind: arg("kind", stage),
-  ok: ok === 1,
+  ok,
+  status: status || (interrupted ? "interrupted" : ok ? "passed" : "failed"),
   at: new Date().toISOString(),
+  ...(arg("task-id") ? { taskId: arg("task-id") } : {}),
   ...(branch ? { branch } : {}),
   ...(pr ? { pr: Number(pr) } : {}),
   ...(sha ? { sha } : {}),
@@ -69,7 +74,9 @@ if (!secret) {
   }
 }
 if (!secret) {
-  console.log(`[notify] queued ${ok === 1 ? "ok" : "FAIL"} stage=${stage} project=${project} (no secret)`);
+  console.log(
+    `[notify] queued ${interrupted ? "interrupted/unknown" : ok ? "ok" : "FAIL"} stage=${stage} project=${project} (no secret)`,
+  );
   process.exit(0);
 }
 
@@ -82,4 +89,4 @@ spawnSync(
   { cwd: process.cwd(), encoding: "utf8", timeout: 4000, stdio: "ignore" },
 );
 // 推送结果不决定脚本成败；控制台给一行提示便于人工排查。
-console.log(`[notify] ${ok === 1 ? "ok" : "FAIL"} stage=${stage} project=${project}`);
+console.log(`[notify] ${interrupted ? "interrupted/unknown" : ok ? "ok" : "FAIL"} stage=${stage} project=${project}`);
