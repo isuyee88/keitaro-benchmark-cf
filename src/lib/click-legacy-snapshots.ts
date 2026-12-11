@@ -9,6 +9,7 @@ import type { NormalizedClickInput } from "./click-input";
 import { evaluateFlowFilters, type FlowRecentVisits } from "./flow-filter-runtime";
 import { ZERO_FLOW_CLICKS, type FlowClickCountMap } from "./flow-click-counts";
 import { readKvJson } from "./kv-store";
+import { writeFlowFilterUnavailablePoint } from "./flow-filter-telemetry";
 
 export function flowRuntimeUnavailable(flow: FlowConfig): boolean {
   return (
@@ -87,6 +88,26 @@ function shouldEmitFlowFilterUnavailableWarn(campaignId: string | null | undefin
   return true;
 }
 
+/** 只在 shouldEmitFlowFilterUnavailableWarn 放行（每 campaign 60s）后调用：把不可用观测写成 AE 遥测。 */
+function emitUnavailableRowTelemetry(
+  env: Pick<Env, "FLOW_REGEX_ENABLED" | "CACHE_AE"> | undefined,
+  campaignId: string | null | undefined,
+  flowId: string,
+  rawReasons: Array<string | null>,
+  count: number,
+  nowMs: number,
+): void {
+  const unique: string[] = [];
+  for (const reason of rawReasons) if (reason) unique.push(reason);
+  writeFlowFilterUnavailablePoint(env?.CACHE_AE, {
+    campaignId: campaignId ?? null,
+    flowId,
+    reason: [...new Set(unique)].join(",") || "unavailable",
+    count,
+    at: nowMs,
+  });
+}
+
 /** All click paths share the validated v2/legacy filter evaluator. Unavailable rules never admit a Flow. */
 export function matchesNormalizedFlow(
   flow: FlowConfig,
@@ -94,7 +115,7 @@ export function matchesNormalizedFlow(
   unique: boolean,
   counts: FlowClickCountMap | null,
   recentVisits?: FlowRecentVisits,
-  env?: Pick<Env, "FLOW_REGEX_ENABLED">,
+  env?: Pick<Env, "FLOW_REGEX_ENABLED" | "CACHE_AE">,
 ): boolean {
   const nowMs = Number.isFinite(input.now) ? input.now : Date.now();
   const parsed = parseFlowFilters(flow.filters);
@@ -106,6 +127,14 @@ export function matchesNormalizedFlow(
         flowId: flow.flowId,
         reason: "invalid_configuration",
       });
+      // #1190 D4 F3：同样受限频闸门，把不可用观测提升为 AE 遥测（非阻塞、可被探针/看板读取）。
+      writeFlowFilterUnavailablePoint(env?.CACHE_AE, {
+        campaignId: flow.campaignId ?? null,
+        flowId: flow.flowId,
+        reason: "invalid_configuration",
+        count: 1,
+        at: nowMs,
+      });
     }
     return false;
   }
@@ -116,12 +145,22 @@ export function matchesNormalizedFlow(
     ...(env ? { env } : {}),
   });
   const unavailable = result.rows.filter((row) => row.state === "unavailable");
-  if (unavailable.length && shouldEmitFlowFilterUnavailableWarn(flow.campaignId, nowMs))
+  if (unavailable.length && shouldEmitFlowFilterUnavailableWarn(flow.campaignId, nowMs)) {
     console.warn({
       event: "flow_filter_unavailable",
       campaignId: flow.campaignId ?? null,
       flowId: flow.flowId,
       reasons: unavailable.map((row) => ({ type: row.type, reason: row.reason })),
     });
+    // #1190 D4 F3：同样受限频闸门，把不可用观测提升为 AE 遥测（非阻塞、可被探针/看板读取）。
+    emitUnavailableRowTelemetry(
+      env,
+      flow.campaignId,
+      flow.flowId,
+      unavailable.map((row) => row.reason),
+      unavailable.length,
+      nowMs,
+    );
+  }
   return result.state === "match";
 }

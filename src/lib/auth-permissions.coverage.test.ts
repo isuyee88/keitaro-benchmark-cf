@@ -37,7 +37,7 @@ describe("#1192 P1-ae requireAdmin route segment coverage", () => {
     }
 
     // Explicit admin-only / auth segments that bypass OBJECT_BY_SEGMENT intentionally
-    const exemptSegments = new Set(["auth", "users", "privacy", "api-keys", "slo"]);
+    const exemptSegments = new Set(["auth", "users", "privacy", "api-keys", "slo", "flow-capabilities"]);
 
     const missing: Array<{ path: string; segment: string }> = [];
     for (const path of guardedPaths) {

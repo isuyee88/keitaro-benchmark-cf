@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FLOW_FILTER_CATALOG,
   FLOW_FILTER_VERSION,
@@ -9,6 +9,7 @@ import {
 import { normalizeClickInput } from "./click-input";
 import { evaluateFlowFilters, flowRegexEnabled } from "./flow-filter-runtime";
 import { matchesNormalizedFlow, resetFlowFilterUnavailableWarnCacheForTest } from "./click-legacy-snapshots";
+import { FLOW_FILTER_TELEMETRY_INDEX } from "./flow-filter-telemetry";
 import type { FlowConfig } from "./flow-config";
 
 describe("shared Flow filter contract", () => {
@@ -420,6 +421,83 @@ describe("flow_filter_unavailable per-campaign 60s warn rate limit (#1190 F1)", 
       expect(warns).toHaveLength(3);
     } finally {
       console.warn = origWarn;
+      resetFlowFilterUnavailableWarnCacheForTest();
+    }
+  });
+});
+
+describe("flow_filter_unavailable AE telemetry (#1190 D4 F3)", () => {
+  it("writes a rate-limited AE point readable by the capability/health probe", () => {
+    resetFlowFilterUnavailableWarnCacheForTest();
+    const writeDataPoint = vi.fn();
+    const env = { CACHE_AE: { writeDataPoint } } as any;
+    const makeFlow = (flowId: string, campaignId: string): FlowConfig => ({
+      flowId,
+      campaignId,
+      offerId: "o1",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      // limit_clicks with null counts deterministically evaluates to unavailable (count_unavailable).
+      filters: JSON.stringify({ version: 2, mode: "AND", rows: [{ type: "limit_clicks", values: ["5"] }] }),
+      weight: 100,
+      position: 1,
+    });
+    const baseNow = 1_700_000_000_000;
+    const inputAt = (now: number) => normalizeClickInput({ url: new URL("https://track.test/c/t"), now });
+    try {
+      expect(matchesNormalizedFlow(makeFlow("f1", "c1"), inputAt(baseNow), true, null, undefined, env)).toBe(false);
+      expect(writeDataPoint).toHaveBeenCalledTimes(1);
+      const point = writeDataPoint.mock.calls[0][0];
+      expect(point.indexes[0]).toBe(FLOW_FILTER_TELEMETRY_INDEX);
+      expect(point.indexes[1]).toBe("count_unavailable");
+      expect(point.blobs).toEqual(["c1", "f1", "1"]);
+
+      // Same campaign within the 60s window: no additional AE point (aligned with the warn gate).
+      expect(matchesNormalizedFlow(makeFlow("f2", "c1"), inputAt(baseNow + 10_000), true, null, undefined, env)).toBe(
+        false,
+      );
+      expect(writeDataPoint).toHaveBeenCalledTimes(1);
+
+      // After 60s a new AE point is written.
+      expect(matchesNormalizedFlow(makeFlow("f3", "c1"), inputAt(baseNow + 60_000), true, null, undefined, env)).toBe(
+        false,
+      );
+      expect(writeDataPoint).toHaveBeenCalledTimes(2);
+    } finally {
+      resetFlowFilterUnavailableWarnCacheForTest();
+    }
+  });
+
+  it("emits invalid_configuration AE point when a flow filter cannot be parsed", () => {
+    resetFlowFilterUnavailableWarnCacheForTest();
+    const writeDataPoint = vi.fn();
+    const env = { CACHE_AE: { writeDataPoint } } as any;
+    const flow: FlowConfig = {
+      flowId: "f1",
+      campaignId: "c9",
+      offerId: "o1",
+      landingId: null,
+      isDefault: 0,
+      state: "active",
+      filters: "not-valid-json",
+      weight: 100,
+      position: 1,
+    };
+    try {
+      expect(
+        matchesNormalizedFlow(
+          flow,
+          normalizeClickInput({ url: new URL("https://track.test/c/t"), now: 0 }),
+          true,
+          null,
+          undefined,
+          env,
+        ),
+      ).toBe(false);
+      expect(writeDataPoint).toHaveBeenCalledTimes(1);
+      expect(writeDataPoint.mock.calls[0][0].indexes[1]).toBe("invalid_configuration");
+    } finally {
       resetFlowFilterUnavailableWarnCacheForTest();
     }
   });
