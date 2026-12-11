@@ -228,9 +228,9 @@ jobs:
             echo ""
             if [ "${{ steps.deploy.outcome }}" = "failure" ]; then
               echo "发布器返回失败。先检查发布日志及已有收据中的 failedStep、uploadAttempted、recovery。"
-              echo "若已尝试上传，先核对 Cloudflare 权威活跃版本和恢复结果，再决定是否手动重新发布。"
+              echo "若已尝试上传或上传结果未知，先按原收据核对 Cloudflare 权威活跃版本和恢复结果；目标已激活时禁止重传，其余情况按原收据恢复，不得盲目重发。"
             elif [ "${{ steps.verify_active.outcome }}" = "failure" ]; then
-              echo "发布命令已执行，发布后核验失败。先核对 Cloudflare 权威活跃版本和健康接口，再决定是否手动重新发布。"
+              echo "发布命令已执行，发布后核验失败。只读核对 Cloudflare 权威活跃版本和健康接口；目标已激活时禁止重传，结果未知时按原收据恢复，不得盲目重发。"
             else
               echo "部署前置步骤失败。查看 CI 门禁、目标 SHA、凭据和 setup-workspace 的日志。"
             fi

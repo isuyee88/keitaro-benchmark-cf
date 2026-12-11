@@ -161,18 +161,18 @@ node ops/run.mjs deploy prod --yes
 
 `--yes` 只省略终端确认，不省门禁。`deploy staging` 是共享生产资源的兼容别名，不是独立环境。禁止裸 `wrangler deploy`。
 
-### 5.1 双模式部署入口
+### 5.1 本机手动双模式部署入口
 
 2026-11-28 用户已书面授权当前项目模块迭代遇到同类证据门禁阻塞时使用现有 guarded bypass，无需逐批重复确认。仍先完成适当测试和独立审查，保留真实失败记录；授权范围和安全步骤见根 `AGENTS.md`。本次授权不修改 strict 判据或收据，不把 bypass 发布变成 reader-floor authority。
 
 - **strict（默认）**：`node ops/run.mjs deploy prod --yes`。要求 local/preflight、PR head 本地 stage/business 归档、reader floor 与精确 main/tree，全部通过才上传。
 - **bypass（显式）**：`node ops/run.mjs deploy prod --yes --bypass`。仅限用户书面授权的事故/阻塞场景；跳过 preflight/stage/floor 证据门禁，但仍要求：
   - 干净 checkout 的 HEAD 等于远端 main；
-  - 已合并 PR 的 head tree 等于 main tree；
+  - 正常已合并 PR 对应当前 main merge commit，checkout 的源树等于精确远端 main tree；方案 C 当前未比较 PR head tree 与 merge tree，不能据此声明两者同树；strict 仍要求该比较；
   - PR 和源树校验通过后执行 `npm run build` 和 `npm run check:bundle`，构建后再次校验工作树和远端 main；
   - 标准 Cloudflare version metadata：`--tag gh-<40 sha>`、可被 `parseReleaseProvenance` 解析的 `--message`；
   - D1 drift/expand-only、DO lifecycle、上传前 capture 撤销、单次上传、健康核验、capture 注册全部保留。
-  - `release.json` 写入 `evidenceMode=bypass` 与 `bypassReasons`，不伪装 strict 证据。
+  - 成功 `release.json` 写入 `evidenceMode=bypass` 与 `bypassReasons`，不伪装 strict 证据；当前失败收据尚缺模式字段，不能把失败摘要的计划模式当作实际收据字段。
 - 两种模式共用同一 `deployLocalRelease`；bypass 不会跳过 D1/DO/上传/回滚安全步骤，也不允许无 PR 的“裸提交”。
 
 入口按顺序执行：
@@ -190,18 +190,19 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 
 ### 5.2 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）
 
-2026-12-04 重新启用 GitHub Actions 生产部署，但它**不是**第二套发布入口：workflow 只调用 `node ops/run.mjs deploy prod --yes`，自身不执行 `wrangler deploy`，也不改 tag/message。
+2026-12-04 重新启用 GitHub Actions 生产部署。当前按用户授权的方案 C，workflow 只调用一次 `node ops/run.mjs deploy prod --yes --bypass`，自身不执行 `wrangler deploy`，也不改 tag/message。
 
-- 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 默认都走 **strict**。
-- 本 job 只补 strict 能补的那一段：按目标 main merge commit 反查 merged PR，核对 PR head tree 与 merge tree 相同，检出精确 PR head，用 `preflight-push.mjs` 真实跑 lint/typecheck/unit/ops/Codex 自检、归档 `preflight.json` 并发布 `local/preflight` commit status（该 head 已有唯一 success 时复用，不重复发布 —— strict 只接受恰好一条）。
-- strict 还要求 `<git-common-dir>/local-release-evidence/<head>/` 的 `stage.json`/`business.json` 归档与 reader floor 证据；这些证据只存在于发布本机，runner 上没有传输机制。因此自动部署会在该证据处**明确失败**并在 job summary 输出本机发布指引，不退回 bypass（2026-12-10 #1196）。要恢复自动上线，需先补「本机 stage 证据 → runner」的传输机制，或按 §8 退役自动触发。
-- 唯一 bypass 入口：手动 `workflow_dispatch` 且显式勾选 `bypass=true`（事故应急）。`release.json` 记录 `evidenceMode=bypass`，不能作为后续 strict 的 reader floor。
+- 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 均显式走 **bypass**。成功收据记录 `evidenceMode=bypass`，不能作为后续 strict 的 reader floor，也不能替代模块业务验收。
+- 精确 main、正常 merged PR、本地 build/bundle、标准版本身份、D1 drift/expand-only、DO 生命周期、capture、单次上传与上线核验仍由发布器执行。方案 C 当前未比较 PR head tree 与 merge tree，不得声称两者同树。
+- 发布步骤不重试整个命令，直接保留完整输出和退出码。白名单只读查询沿用有界重试；失败先检查 `failedStep`、`uploadAttempted`、`recovery` 与 Cloudflare 权威版本。目标已激活时禁止重传，上传结果未知时按原收据恢复。
+- strict 仍是本地命令的默认模式，要求 `<git-common-dir>/local-release-evidence/<head>/` 的 preflight、stage/business 与 reader-floor 证据。workflow 不生成这些 strict 证据。
+- 存量缺口仍待独立修复：跨运行补发忽略失败运行、手动触发跳过 CI 步骤、额外健康探针传播延迟、失败收据缺发布模式与 runner 收据未归档。工作流失败本身不能证明上传失败，也不能授权补发。
 
-对应实现：`.github/workflows/deploy.yml` 的 Preflight / Deploy via ops/run.mjs / Failure summary 三个步骤，strict 判据见 `ops/scripts/dev/manual-release.mjs:100-106` 与 `ops/scripts/dev/local-release-evidence.mjs:162-177,199-207`。
+对应实现：`.github/workflows/deploy.yml` 的 `gate` / `deploy` / `verify_active` 步骤和 Failure summary。`gate` 只处理 `workflow_run` 的阻塞任务 failure/cancelled；手动触发不经过该步骤。双模式判据见 `ops/scripts/dev/manual-release.mjs` 与 `ops/scripts/dev/local-release-evidence.mjs`。
 
 ## 6. 并发、历史版本与恢复
 
-当前采用**单发布主机**。common-dir 锁防止同仓不同 worktree 并发发布，不是跨主机分布式锁；不得同时从另一台电脑或旧 CI 发版。Actions 中的 `deploy.yml` 现仅作 strict 自动部署入口（见 §5.2），不是第二发布入口；它失败不会绕过本机发布链，也不能与本机发布并发。遗留锁必须先核查 owner、进程和 Cloudflare 状态，不自动抢锁。
+同一时刻只允许一个发布执行者。common-dir 锁防止同仓不同 worktree 并发发布，不是跨主机分布式锁；不得从本机和 Actions runner 同时发布。Actions 中的 `deploy.yml` 使用同一发布器及已授权的方案 C（见 §5.2），其失败不能授权本机重传。遗留锁必须先核查 owner、进程和 Cloudflare 状态，不自动抢锁。
 
 只有线上版本明确由 secret 更新创建、无 tag/message，且一个显式指定的更早合法版本与其完整资源一致（只排除 `secret_text` bindings），才接受历史来源证明。操作人可设置 `LOCAL_RELEASE_BASELINE_VERSION=<已核实参考 version UUID>`；未知字段、脚本、运行时、非 secret 绑定或 etag 不一致都阻断。保留真实现役 version/tag 原貌，回滚目标仍是实际部署前版本，不改成参考版本。
 
@@ -349,7 +350,7 @@ QA 上线只证明接收器可用。真实外部 LP → CTA → Offer → conver
 
 ## 8. 退役清单
 
-`ci.yml` 只承担 PR/push 校验；`deploy.yml` 于 2026-12-04 重新启用，但仅作为 strict 自动部署入口（见 §5.2），不改变本机发布授权链，其恒 `--bypass` 的旧实现已由 #1196 移除。`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml` 以及无人调用的 dispatch 校验脚本已移除。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
+`ci.yml` 承担 PR/push 校验；`deploy.yml` 于 2026-12-04 重新启用，当前采用方案 C（见 §5.2）。此前仅允许自动 strict 的描述已过时。`ci-autofix.yml`、`issue-verify.yml`、`push-main-guard.yml` 以及无人调用的 dispatch 校验脚本已移除。旧 Actions 只读证据解析和历史测试可保留作历史核查；它们不在本地发布授权链。旧红路径演练依赖已退役 workflow，已由 local-deploy、local-release-evidence、stage-verify 和 preflight 的执行型负向测试替代。
 
 不再自动触发 Preview、push-main 告警和 Issue 关闭；发布入口拒绝缺少正常合并 PR 的 main。独立审查、真实验收、Issue 更新由阶段负责人明确完成。恢复 Actions 属于另一项流程变更，不自动开启。
 
