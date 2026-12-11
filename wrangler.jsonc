@@ -40,6 +40,9 @@
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
     "LANDING_DELIVERY_PUBLISHER": "1",
+    // #881 Phase 3：管理端边缘首屏预注入（内联 window.__DSH_INITIAL__，含 currency/timezone/品牌元数据）。
+    // 默认开，显著减少首屏 /api/runtime/*、/api/branding 串行请求；回退=在控制台把本变量改为 false（无需重发）。
+    "EDGE_FP_INJECTION": "true",
     "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
     // 回滚开关：ct3 回退旧 526 字符 token；默认 short（26 位点击引用）。
     "OUTBOUND_SUBID_MODE": "short",
