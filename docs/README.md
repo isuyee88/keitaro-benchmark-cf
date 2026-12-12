@@ -91,10 +91,11 @@
 - [parity/cards/m6.3-objects.md](parity/cards/m6.3-objects.md)
 - [parity/cards/m6.4-settings-users.md](parity/cards/m6.4-settings-users.md)
 
-## 证据快照（5 篇）
+## 证据快照（6 篇）
 
 > 运行期/采集期原始证据。数字若缺「基线 commit + 核对日期 + 观测口径 + 样本量」，不可直接引用（见 AGENTS.md §9）。
 
+- [evidence/2026-12-12-phase3-perf-quota-baseline.md](evidence/2026-12-12-phase3-perf-quota-baseline.md)
 - [evidence/2026-12-06-cf-baseline-v2.md](evidence/2026-12-06-cf-baseline-v2.md)
 - [evidence/2026-12-07-capacity-propagation.md](evidence/2026-12-07-capacity-propagation.md)
 - [evidence/2026-12-cf-baseline.md](evidence/2026-12-cf-baseline.md)
