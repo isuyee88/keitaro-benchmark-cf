@@ -238,6 +238,7 @@ export async function finalizeIdempotentV1Outcome<T>(
     actorTrace: string;
     outcome: IdempotentWriteOutcome<T>;
     onCommitted?: () => Promise<void> | void;
+    extraMeta?: (body: T) => Record<string, unknown>;
   },
 ): Promise<Response> {
   const { outcome } = opts;
@@ -255,19 +256,17 @@ export async function finalizeIdempotentV1Outcome<T>(
   if (outcome.kind === "committed" && opts.onCommitted) {
     await opts.onCommitted();
   }
+  const isDryRun = outcome.kind === "dry_run";
+  const isReplayed = outcome.kind === "replayed";
   const revisionId =
-    outcome.kind === "committed"
-      ? outcome.revisionIds[0]
-      : outcome.kind === "replayed"
-        ? (outcome.revisionId ?? undefined)
-        : undefined;
+    outcome.kind === "committed" ? outcome.revisionIds[0] : isReplayed ? (outcome.revisionId ?? undefined) : undefined;
   return finalizeV1Response(c, {
     route: opts.route,
     status: outcome.statusCode as ContentfulStatusCode,
     body: v1Ok(outcome.body, {
       requestId: opts.requestId,
-      replayed: outcome.kind === "replayed",
-      dryRun: outcome.kind === "dry_run",
+      replayed: isReplayed,
+      dryRun: isDryRun,
       revisionId,
       telemetryStages: opts.telemetry.getStages(),
     }),
@@ -275,5 +274,6 @@ export async function finalizeIdempotentV1Outcome<T>(
     authMs: opts.authMs,
     telemetry: opts.telemetry,
     actorTrace: opts.actorTrace,
+    ...(opts.extraMeta ? { meta: { replayed: isReplayed, dryRun: isDryRun, ...opts.extraMeta(outcome.body) } } : {}),
   });
 }
