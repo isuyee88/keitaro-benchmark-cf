@@ -34,6 +34,14 @@ export type V1WriteHeader = (typeof V1_WRITE_HEADERS)[number];
 export const V1_TELEMETRY_STAGES = ["auth", "validate", "query", "plan", "quality_gate", "commit", "total"] as const;
 export type V1TelemetryStage = (typeof V1_TELEMETRY_STAGES)[number];
 
+export const V1_ENDPOINT_SCOPES = {
+  capabilities: ["agent:read", "agent:operate", "read:overview"],
+  overview: ["read:overview"],
+  analyticsQuery: ["agent:read", "agent:operate"],
+  costsIngest: ["agent:operate"],
+  audit: ["agent:read", "agent:operate"],
+} as const satisfies Record<string, readonly ServiceApiScope[]>;
+
 export interface V1EndpointDescriptor {
   method: "GET" | "POST";
   path: string;
@@ -46,35 +54,35 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
   {
     method: "GET",
     path: "/api/v1/capabilities",
-    scopes: ["agent:read", "agent:operate", "read:overview"],
+    scopes: V1_ENDPOINT_SCOPES.capabilities,
     idempotent: true,
     dryRunSupported: false,
   },
   {
     method: "GET",
     path: "/api/v1/overview",
-    scopes: ["read:overview"],
+    scopes: V1_ENDPOINT_SCOPES.overview,
     idempotent: true,
     dryRunSupported: false,
   },
   {
     method: "POST",
     path: "/api/v1/analytics/query",
-    scopes: ["agent:read", "agent:operate"],
+    scopes: V1_ENDPOINT_SCOPES.analyticsQuery,
     idempotent: true,
     dryRunSupported: false,
   },
   {
     method: "POST",
     path: "/api/v1/costs/ingest",
-    scopes: ["agent:operate"],
+    scopes: V1_ENDPOINT_SCOPES.costsIngest,
     idempotent: true,
     dryRunSupported: true,
   },
   {
     method: "GET",
     path: "/api/v1/audit/:agentRunId",
-    scopes: ["agent:read", "agent:operate"],
+    scopes: V1_ENDPOINT_SCOPES.audit,
     idempotent: true,
     dryRunSupported: false,
   },
@@ -109,6 +117,13 @@ const isoTimestampSchema = z
     return parsed;
   });
 
+const HOUR_BOUNDARY_MESSAGE = "hourUtc must be aligned to an exact UTC hour boundary (:00:00.000Z)";
+const isoHourUtcSchema = isoTimestampSchema.superRefine((normalized, ctx) => {
+  if (!normalized.endsWith(":00:00.000Z")) {
+    ctx.addIssue({ code: "custom", message: HOUR_BOUNDARY_MESSAGE });
+  }
+});
+
 const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
 const PRINTABLE_ASCII_RE = /^[\x21-\x7E]{1,128}$/;
 
@@ -117,7 +132,11 @@ export const v1AnalyticsQuerySchema = z
     since: isoTimestampSchema,
     until: isoTimestampSchema.optional(),
     campaignId: z.string().trim().min(1).max(128).optional(),
-    dims: z.array(z.enum(V1_ANALYTICS_DIMS)).max(V1_ANALYTICS_DIMS.length).optional(),
+    dims: z
+      .array(z.enum(V1_ANALYTICS_DIMS))
+      .max(V1_ANALYTICS_DIMS.length)
+      .transform((dims) => Array.from(new Set(dims)))
+      .optional(),
     maturityLagHours: z.number().finite().min(0).max(8760).nullable().optional(),
     minCostCoverageRatio: z.number().finite().min(0).max(1).optional(),
   })
@@ -134,7 +153,7 @@ export const v1AnalyticsQuerySchema = z
 export type V1AnalyticsQueryInput = z.infer<typeof v1AnalyticsQuerySchema>;
 
 export const v1CostIngestRowSchema = z.object({
-  hourUtc: isoTimestampSchema,
+  hourUtc: isoHourUtcSchema,
   externalCampaignId: z.string().trim().min(1).max(128),
   zoneId: z.string().trim().max(128).default(""),
   spend: z.number().finite().min(0),
@@ -221,7 +240,7 @@ export function splitMappedCostRows(
   input: V1CostIngestInput,
   bindings: ReadonlyMap<string, string>,
 ): V1CostIngestSplit {
-  const mapped: V1MappedCostRow[] = [];
+  const mappedByKey = new Map<string, V1MappedCostRow>();
   const unmappedSet = new Set<string>();
   let mappedSpend = 0;
   let unmappedRows = 0;
@@ -230,7 +249,19 @@ export function splitMappedCostRows(
   for (const row of input.rows) {
     const campaignId = bindings.get(row.externalCampaignId);
     if (campaignId) {
-      mapped.push({ row, campaignId });
+      const dedupeKey = `${row.hourUtc}\0${campaignId}\0${row.zoneId}`;
+      const existing = mappedByKey.get(dedupeKey);
+      if (existing) {
+        existing.row = {
+          ...existing.row,
+          spend: roundV1Money(existing.row.spend + row.spend),
+          clicks: existing.row.clicks + row.clicks,
+          conversions: existing.row.conversions + row.conversions,
+          revenue: roundV1Money(existing.row.revenue + row.revenue),
+        };
+      } else {
+        mappedByKey.set(dedupeKey, { row: { ...row }, campaignId });
+      }
       mappedSpend += row.spend;
     } else {
       unmappedRows += 1;
@@ -240,7 +271,7 @@ export function splitMappedCostRows(
   }
 
   return {
-    mapped,
+    mapped: Array.from(mappedByKey.values()),
     mappedSpend: roundV1Money(mappedSpend),
     unmappedRows,
     unmappedSpend: roundV1Money(unmappedSpend),
@@ -260,6 +291,22 @@ export function buildCostIngestData(split: V1CostIngestSplit, dryRun: boolean): 
   };
 }
 
+export function buildCostIngestRevisionAfter(split: V1CostIngestSplit): {
+  mappedRows: number;
+  mappedSpend: number;
+  unmappedRows: number;
+  unmappedSpend: number;
+  campaignIds: string[];
+} {
+  return {
+    mappedRows: split.mapped.length,
+    mappedSpend: split.mappedSpend,
+    unmappedRows: split.unmappedRows,
+    unmappedSpend: split.unmappedSpend,
+    campaignIds: Array.from(new Set(split.mapped.map((m) => m.campaignId))).sort(),
+  };
+}
+
 export interface V1AuditRevision {
   id: string;
   entityType: string;
@@ -270,6 +317,69 @@ export interface V1AuditRevision {
   actorTrace: string;
   idempotencyKey: string | null;
   createdAt: string;
+}
+
+export interface V1TelemetryEventMeta {
+  replayed?: boolean;
+  dryRun?: boolean;
+  fxComplete?: boolean;
+  safeForAutoOptimize?: boolean;
+  blockReasons?: readonly string[];
+  unmappedRows?: number;
+}
+
+export interface V1TelemetryEvent {
+  event: "v1_api_telemetry";
+  route: string;
+  status: number;
+  scope: ServiceApiScope | "anonymous";
+  actorTrace?: string;
+  totalMs: number;
+  stages: Record<string, number>;
+  meta?: V1TelemetryEventMeta;
+}
+
+export interface V1TelemetryPort {
+  recordStage(stage: V1TelemetryStage, durationMs: number, attrs?: Record<string, unknown>): void;
+  emitEvent(event: V1TelemetryEvent): void;
+  toServerTimingHeader(): string;
+  getStages(): Record<string, number>;
+}
+
+export function roundV1Ms(durationMs: number): number {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return 0;
+  return Math.round(durationMs * 100) / 100;
+}
+
+export class V1TelemetryCollector implements V1TelemetryPort {
+  private readonly stageEntries = new Map<V1TelemetryStage, number>();
+  private readonly logger: (payload: V1TelemetryEvent) => void;
+
+  constructor(logger: (payload: V1TelemetryEvent) => void = (payload) => console.log(JSON.stringify(payload))) {
+    this.logger = logger;
+  }
+
+  recordStage(stage: V1TelemetryStage, durationMs: number): void {
+    this.stageEntries.set(stage, roundV1Ms(durationMs));
+  }
+
+  emitEvent(event: V1TelemetryEvent): void {
+    this.logger(event);
+  }
+
+  toServerTimingHeader(): string {
+    return Array.from(this.stageEntries.entries())
+      .map(([stage, ms]) => `v1-${stage.replace(/_/g, "-")};dur=${ms.toFixed(1)}`)
+      .join(", ");
+  }
+
+  getStages(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [stage, ms] of this.stageEntries.entries()) {
+      out[`${stage}_ms`] = ms;
+    }
+    return out;
+  }
 }
 
 export function roundV1Money(value: number): number {

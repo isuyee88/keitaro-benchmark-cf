@@ -9,107 +9,45 @@ import type { D1PreparedStatement } from "@cloudflare/workers-types";
 
 import type { Env } from "../types";
 import { chunkedInQuery, prepareStmt, queryAll, queryOne, type DbLike } from "../infra/db";
-import type { ServiceApiScope } from "./api-key-auth";
-import type { ProfitBlockReason } from "./profit-quality";
-import { conversionsSummarySql, sanitizeAccountCurrency, type MetricConversionType } from "./report";
-import {
-  queryConversionCurrencies,
-  queryGroupedConversions,
-  type ConversionCurrencyRow,
-  type GroupedConversionRow,
-} from "./report-metrics";
+import { conversionMetricConditions, sanitizeAccountCurrency, type MetricConversionType } from "./report";
+import { queryConversionCurrencies, queryGroupedConversions, type GroupedConversionRow } from "./report-metrics";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { loadStatsSummary, type StatsSummaryPayload } from "./stats-summary";
 import {
+  V1TelemetryCollector,
+  buildCostIngestData,
+  buildCostIngestRevisionAfter,
   roundV1Money,
+  roundV1Ms,
+  splitMappedCostRows,
   type V1AnalyticsDim,
   type V1AuditRevision,
+  type V1CostIngestData,
   type V1CostIngestInput,
   type V1MappedCostRow,
-  type V1TelemetryStage,
+  type V1TelemetryPort,
 } from "./v1-contracts";
+import { executeIdempotentWrite, type IdempotentWriteOutcome, type WriteEnvelopeHeaders } from "./v1-write-guard";
 
 export {
+  V1TelemetryCollector,
   buildCostIngestData,
   splitMappedCostRows,
   type V1AuditRevision,
   type V1CostIngestData,
   type V1CostIngestSplit,
   type V1MappedCostRow,
+  type V1TelemetryEvent,
+  type V1TelemetryEventMeta,
+  type V1TelemetryPort,
 } from "./v1-contracts";
-
-export interface V1TelemetryEventMeta {
-  replayed?: boolean;
-  dryRun?: boolean;
-  fxComplete?: boolean;
-  safeForAutoOptimize?: boolean;
-  blockReasons?: readonly ProfitBlockReason[];
-  unmappedRows?: number;
-}
-
-export interface V1TelemetryEvent {
-  event: "v1_api_telemetry";
-  route: string;
-  status: number;
-  scope: ServiceApiScope | "anonymous";
-  actorTrace?: string;
-  totalMs: number;
-  stages: Record<string, number>;
-  meta?: V1TelemetryEventMeta;
-}
-
-export interface V1TelemetryPort {
-  recordStage(stage: V1TelemetryStage, durationMs: number, attrs?: Record<string, unknown>): void;
-  emitEvent(event: V1TelemetryEvent): void;
-  toServerTimingHeader(): string;
-  getStages(): Record<string, number>;
-}
-
-function roundMs(durationMs: number): number {
-  if (!Number.isFinite(durationMs) || durationMs < 0) return 0;
-  return Math.round(durationMs * 100) / 100;
-}
-
-function stageMetricToken(stage: V1TelemetryStage): string {
-  return `v1-${stage.replace(/_/g, "-")}`;
-}
-
-export class V1TelemetryCollector implements V1TelemetryPort {
-  private readonly stageEntries = new Map<V1TelemetryStage, number>();
-  private readonly logger: (payload: V1TelemetryEvent) => void;
-
-  constructor(logger: (payload: V1TelemetryEvent) => void = (payload) => console.log(JSON.stringify(payload))) {
-    this.logger = logger;
-  }
-
-  recordStage(stage: V1TelemetryStage, durationMs: number): void {
-    this.stageEntries.set(stage, roundMs(durationMs));
-  }
-
-  emitEvent(event: V1TelemetryEvent): void {
-    this.logger(event);
-  }
-
-  toServerTimingHeader(): string {
-    return Array.from(this.stageEntries.entries())
-      .map(([stage, ms]) => `${stageMetricToken(stage)};dur=${ms.toFixed(1)}`)
-      .join(", ");
-  }
-
-  getStages(): Record<string, number> {
-    const out: Record<string, number> = {};
-    for (const [stage, ms] of this.stageEntries.entries()) {
-      out[`${stage}_ms`] = ms;
-    }
-    return out;
-  }
-}
 
 export interface V1AnalyticsReadResult {
   summary: StatsSummaryPayload;
   rows: GroupedConversionRow[];
   mappedSpend: number;
   unmappedSpend: number;
+  foreignSpendRows: number;
 }
 
 export interface V1AnalyticsPort {
@@ -128,6 +66,12 @@ export interface V1CostIngestPort {
     externalIds: readonly string[],
   ): Promise<Map<string, string>>;
   buildZoneUpsertStatements(input: V1CostIngestInput, mappedRows: readonly V1MappedCostRow[]): D1PreparedStatement[];
+  ingestIdempotent(params: {
+    headers: WriteEnvelopeHeaders;
+    route: string;
+    input: V1CostIngestInput;
+    onPlanComplete?: (durationMs: number) => void;
+  }): Promise<IdempotentWriteOutcome<V1CostIngestData>>;
 }
 
 export interface V1AuditPort {
@@ -152,6 +96,7 @@ interface D1ConversionSummaryRow {
 
 interface ZoneSpendAggRow {
   mapped_spend: number | null;
+  foreign_spend_rows: number | null;
 }
 
 interface BindingRow {
@@ -171,10 +116,10 @@ interface EntityRevisionDbRow {
   created_at: string;
 }
 
-function asNum(value: unknown): number {
+const asNum = (value: unknown): number => {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
-}
+};
 
 function parseJsonSafe(raw: string | null): unknown {
   if (raw === null) return null;
@@ -188,9 +133,11 @@ function parseJsonSafe(raw: string | null): unknown {
 async function queryZoneAccountSpend(
   db: DbLike,
   params: { since: string; until?: string; campaignId?: string },
-): Promise<number> {
+  accountCurrency: string,
+): Promise<{ mappedSpend: number; foreignSpendRows: number }> {
+  const safeAcct = sanitizeAccountCurrency(accountCurrency);
   const where = ["hour_utc >= ?"];
-  const bindings: string[] = [params.since];
+  const bindings: string[] = [safeAcct, params.since];
   if (params.until) {
     where.push("hour_utc < ?");
     bindings.push(params.until);
@@ -201,53 +148,55 @@ async function queryZoneAccountSpend(
   }
   const row = await queryOne<ZoneSpendAggRow>(
     db,
-    `SELECT COALESCE(SUM(spend), 0) AS mapped_spend FROM zone_account_conv_hourly WHERE ${where.join(" AND ")}`,
+    `SELECT COALESCE(SUM(spend), 0) AS mapped_spend,
+       COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(currency, ''))) != '' AND UPPER(TRIM(currency)) != ? THEN 1 ELSE 0 END), 0) AS foreign_spend_rows
+     FROM zone_account_conv_hourly WHERE ${where.join(" AND ")}`,
     bindings,
   );
-  return roundV1Money(asNum(row?.mapped_spend));
+  return {
+    mappedSpend: roundV1Money(asNum(row?.mapped_spend)),
+    foreignSpendRows: Math.max(0, Math.trunc(asNum(row?.foreign_spend_rows))),
+  };
 }
 
-const DEFAULT_CONVERSION_TYPES: MetricConversionType[] = [
-  { id: "sale", includeInConversions: true, includeInRevenue: true },
-  { id: "lead", includeInConversions: true, includeInRevenue: true },
-  { id: "rebill", includeInConversions: true, includeInRevenue: true },
-];
+function buildD1SummarySql(
+  effectiveTypes: MetricConversionType[] | undefined,
+  withUntil: boolean,
+  accountCurrency: string,
+  withCampaign: boolean,
+): string {
+  const { conversions: convCase, revenue: revCase } = conversionMetricConditions(effectiveTypes);
+  const safeAcct = sanitizeAccountCurrency(accountCurrency);
+  return `SELECT COUNT(*) AS total,
+  SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END) AS conversions,
+  SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+  SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
+  COALESCE(SUM(CASE WHEN ${revCase} THEN COALESCE(revenue_account, revenue) ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revCase} THEN COALESCE(payout_account, payout) ELSE 0 END), 0) AS payout,
+  COALESCE(SUM(CASE WHEN ${revCase} AND revenue_account IS NULL AND UPPER(TRIM(COALESCE(currency, ''))) != '' AND UPPER(TRIM(COALESCE(currency, ''))) != UPPER(TRIM(COALESCE(NULLIF(account_currency, ''), '${safeAcct}'))) THEN 1 ELSE 0 END), 0) AS unconverted_count
+FROM conversions WHERE created_at >= ?${withUntil ? " AND created_at < ?" : ""}${withCampaign ? " AND campaign_id = ?" : ""}`;
+}
 
 async function queryD1OnlySummary(
   env: Env,
   params: { since: string; until?: string; campaignId?: string },
   zoneSpend: number,
+  effectiveTypes: MetricConversionType[] | undefined,
+  accountCurrency: string,
 ): Promise<StatsSummaryPayload> {
-  const runtime = env.DOMAIN_CONFIG_CACHE ? await loadRuntimeSettings(env) : undefined;
-  const accountCurrency = sanitizeAccountCurrency(runtime?.main?.currency ?? "USD");
-  const effectiveTypes = runtime?.conversionTypes ?? DEFAULT_CONVERSION_TYPES;
-  const baseSql = conversionsSummarySql(effectiveTypes, Boolean(params.until), accountCurrency);
-  const campaignClause = params.campaignId ? "\n  AND campaign_id = ?" : "";
-  const bindings = [params.since];
-  if (params.until) bindings.push(params.until);
-  if (params.campaignId) bindings.push(params.campaignId);
-
+  const sql = buildD1SummarySql(effectiveTypes, Boolean(params.until), accountCurrency, Boolean(params.campaignId));
+  const bindings = [
+    params.since,
+    ...(params.until ? [params.until] : []),
+    ...(params.campaignId ? [params.campaignId] : []),
+  ];
   const [conv, currencyRows] = await Promise.all([
-    queryOne<D1ConversionSummaryRow>(env.DB, `${baseSql}${campaignClause}`, bindings),
-    queryConversionCurrencies(env.DB, params.since, params.until, params.campaignId, runtime?.conversionTypes),
+    queryOne<D1ConversionSummaryRow>(env.DB, sql, bindings),
+    queryConversionCurrencies(env.DB, params.since, params.until, params.campaignId, effectiveTypes),
   ]);
-
-  return buildD1SummaryPayload(params, conv, currencyRows, zoneSpend);
-}
-
-function buildD1SummaryPayload(
-  params: { since: string; until?: string; campaignId?: string },
-  conv: D1ConversionSummaryRow | null,
-  currencyRows: ConversionCurrencyRow[],
-  cost: number,
-): StatsSummaryPayload {
-  const conversions = asNum(conv?.conversions);
-  const rejected = asNum(conv?.rejected);
-  const rebills = asNum(conv?.rebills);
   const revenue = asNum(conv?.revenue);
-  const payout = asNum(conv?.payout);
   const unconvertedCount = Math.max(0, Math.trunc(asNum(conv?.unconverted_count)));
-  const profit = roundV1Money(revenue - cost);
+  const profit = roundV1Money(revenue - zoneSpend);
   return {
     ok: true,
     since: params.since,
@@ -255,14 +204,14 @@ function buildD1SummaryPayload(
     ...(params.campaignId ? { campaignId: params.campaignId } : {}),
     clicks: 0,
     uniques: 0,
-    conversions,
-    rejected,
-    rebills,
-    cost,
+    conversions: asNum(conv?.conversions),
+    rejected: asNum(conv?.rejected),
+    rebills: asNum(conv?.rebills),
+    cost: zoneSpend,
     revenue,
-    payout,
+    payout: asNum(conv?.payout),
     profit,
-    roi: cost > 0 ? Math.round((profit / cost) * 10000) / 10000 : 0,
+    roi: zoneSpend > 0 ? Math.round((profit / zoneSpend) * 10000) / 10000 : 0,
     conversionRate: 0,
     currencies: currencyRows.map((row) => row.currency),
     currencyBreakdown: currencyRows,
@@ -274,25 +223,54 @@ function buildD1SummaryPayload(
 function mergeZoneSpendIntoSummary(summary: StatsSummaryPayload, zoneSpend: number): StatsSummaryPayload {
   if (zoneSpend <= 0 || summary.cost > 0) return summary;
   const profit = roundV1Money(summary.revenue - zoneSpend);
-  return {
-    ...summary,
-    cost: zoneSpend,
-    profit,
-    roi: zoneSpend > 0 ? Math.round((profit / zoneSpend) * 10000) / 10000 : 0,
-  };
+  return { ...summary, cost: zoneSpend, profit, roi: Math.round((profit / zoneSpend) * 10000) / 10000 };
+}
+
+function buildZoneUpsertStatementsForDb(
+  db: DbLike,
+  input: V1CostIngestInput,
+  mappedRows: readonly V1MappedCostRow[],
+): D1PreparedStatement[] {
+  const nowIso = new Date().toISOString();
+  const sql = `INSERT INTO zone_account_conv_hourly
+    (hour_utc, platform, account_id, campaign_id, source_id, zone_id, clicks, conversions, spend, revenue, currency, updated_at)
+   VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(hour_utc, platform, account_id, campaign_id, zone_id) DO UPDATE SET
+     clicks = excluded.clicks, conversions = excluded.conversions, spend = excluded.spend,
+     revenue = excluded.revenue, currency = excluded.currency, updated_at = excluded.updated_at`;
+  return mappedRows.map(({ row, campaignId }) =>
+    prepareStmt(db, sql, [
+      row.hourUtc,
+      input.platform,
+      input.accountId,
+      campaignId,
+      row.zoneId,
+      row.clicks,
+      row.conversions,
+      row.spend,
+      row.revenue,
+      input.currency,
+      nowIso,
+    ]),
+  );
 }
 
 function createDefaultAnalyticsPort(env: Env): V1AnalyticsPort {
   return {
     async queryAnalytics(params) {
-      const zoneSpend = await queryZoneAccountSpend(env.DB, params);
+      const runtime = env.DOMAIN_CONFIG_CACHE ? await loadRuntimeSettings(env) : undefined;
+      const accountCurrency = sanitizeAccountCurrency(runtime?.main?.currency ?? "USD");
+      const effectiveTypes = runtime?.conversionTypes;
+      const { mappedSpend: zoneSpend, foreignSpendRows } = await queryZoneAccountSpend(env.DB, params, accountCurrency);
       const hasAnalyticsSql = Boolean(
         env.ANALYTICS_SQL && typeof (env.ANALYTICS_SQL as { query?: unknown }).query === "function",
       );
       const summary = hasAnalyticsSql
-        ? mergeZoneSpendIntoSummary(await loadStatsSummary(env, params), zoneSpend)
-        : await queryD1OnlySummary(env, params, zoneSpend);
-
+        ? mergeZoneSpendIntoSummary(
+            await loadStatsSummary(env, params, { conversionTypes: effectiveTypes, accountCurrency }),
+            zoneSpend,
+          )
+        : await queryD1OnlySummary(env, params, zoneSpend, effectiveTypes, accountCurrency);
       const dims = params.dims && params.dims.length > 0 ? [...params.dims] : [];
       const rows =
         dims.length > 0
@@ -302,30 +280,28 @@ function createDefaultAnalyticsPort(env: Env): V1AnalyticsPort {
               params.since,
               params.campaignId ? { campaignId: params.campaignId } : undefined,
               params.until,
+              effectiveTypes,
             )) ?? [])
           : [];
-
       const mappedSpend = zoneSpend > 0 ? zoneSpend : Math.max(0, summary.cost);
-      return { summary, rows, mappedSpend, unmappedSpend: 0 };
+      // Phase 1 baseline: unmappedSpend ledger persistence lands in Phase 2; analytics/query currently
+      // exposes mappedSpend from zone_account_conv_hourly (or summary.cost) with unmappedSpend = 0.
+      return { summary, rows, mappedSpend, unmappedSpend: 0, foreignSpendRows };
     },
   };
 }
 
 function createDefaultCostIngestPort(db: DbLike): V1CostIngestPort {
-  return {
+  const port: V1CostIngestPort = {
     async lookupCampaignBindings(platform, accountId, externalIds) {
       const uniqueIds = Array.from(new Set(externalIds));
       if (uniqueIds.length === 0) return new Map();
       const rows = await chunkedInQuery<BindingRow>(
         db,
         (placeholders) =>
-          `SELECT external_id, internal_id
-           FROM external_bindings
-           WHERE external_id IN (${placeholders})
-             AND platform = ?
-             AND account_id = ?
-             AND entity_type = 'campaign'
-             AND status = 'active'`,
+          `SELECT external_id, internal_id FROM external_bindings
+           WHERE external_id IN (${placeholders}) AND platform = ? AND account_id = ?
+             AND entity_type = 'campaign' AND status = 'active'`,
         uniqueIds,
         [platform, accountId],
       );
@@ -333,37 +309,47 @@ function createDefaultCostIngestPort(db: DbLike): V1CostIngestPort {
     },
 
     buildZoneUpsertStatements(input, mappedRows) {
-      const nowIso = new Date().toISOString();
-      return mappedRows.map(({ row, campaignId }) =>
-        prepareStmt(
-          db,
-          `INSERT INTO zone_account_conv_hourly
-            (hour_utc, platform, account_id, campaign_id, source_id, zone_id, clicks, conversions, spend, revenue, currency, updated_at)
-           VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(hour_utc, platform, account_id, campaign_id, zone_id) DO UPDATE SET
-             clicks = excluded.clicks,
-             conversions = excluded.conversions,
-             spend = excluded.spend,
-             revenue = excluded.revenue,
-             currency = excluded.currency,
-             updated_at = excluded.updated_at`,
-          [
-            row.hourUtc,
+      return buildZoneUpsertStatementsForDb(db, input, mappedRows);
+    },
+
+    ingestIdempotent({ headers, route, input, onPlanComplete }) {
+      return executeIdempotentWrite<V1CostIngestData>(db, {
+        headers,
+        method: "POST",
+        path: route,
+        payload: input,
+        plan: async () => {
+          const planStart = performance.now();
+          const bindings = await port.lookupCampaignBindings(
             input.platform,
             input.accountId,
-            campaignId,
-            row.zoneId,
-            row.clicks,
-            row.conversions,
-            row.spend,
-            row.revenue,
-            input.currency,
-            nowIso,
-          ],
-        ),
-      );
+            input.rows.map((r) => r.externalCampaignId),
+          );
+          const split = splitMappedCostRows(input, bindings);
+          const statements = headers.dryRun ? [] : port.buildZoneUpsertStatements(input, split.mapped);
+          onPlanComplete?.(roundV1Ms(performance.now() - planStart));
+          return {
+            statusCode: 200,
+            responseBody: buildCostIngestData(split, false),
+            statements,
+            revisions: [
+              {
+                entityType: "cost_ingest",
+                entityId: `${input.platform}:${input.accountId}`,
+                action: "ingest_costs",
+                before: null,
+                after: buildCostIngestRevisionAfter(split),
+                actorTrace: headers.actorTrace,
+                idempotencyKey: headers.idempotencyKey,
+              },
+            ],
+          };
+        },
+        dryRunBody: (planned) => ({ ...planned.responseBody, dryRun: true }),
+      });
     },
   };
+  return port;
 }
 
 const DEFAULT_AUDIT_LIMIT = 100;
@@ -379,10 +365,8 @@ function createDefaultAuditPort(db: DbLike): V1AuditPort {
         db,
         `SELECT id, entity_type, entity_id, action, before_json, after_json, actor_trace, idempotency_key, created_at
          FROM entity_revisions
-         WHERE actor_trace = ?
-            OR (length(actor_trace) > ? AND substr(actor_trace, -?) = ?)
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?`,
+         WHERE actor_trace = ? OR (length(actor_trace) > ? AND substr(actor_trace, -?) = ?)
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
         [agentRunId, suffixLen, suffixLen, suffix, boundedLimit],
       );
       return rows.map((row) => ({

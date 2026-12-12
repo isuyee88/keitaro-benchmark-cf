@@ -14,6 +14,7 @@ import { noStore } from "../../lib/cache";
 import { evaluateProfitDataQuality } from "../../lib/profit-quality";
 import {
   V1_CAPABILITIES,
+  V1_ENDPOINT_SCOPES,
   v1AgentRunIdSchema,
   v1AnalyticsQuerySchema,
   v1CostIngestSchema,
@@ -22,16 +23,12 @@ import {
   type V1CostIngestInput,
 } from "../../lib/v1-contracts";
 import {
-  buildCostIngestData,
   createDefaultV1Adapters,
-  splitMappedCostRows,
   type V1Adapters,
-  type V1CostIngestData,
-  type V1CostIngestSplit,
   type V1TelemetryEventMeta,
   type V1TelemetryPort,
 } from "../../lib/v1-ports";
-import { executeIdempotentWrite, parseWriteHeaders, type EntityRevisionInput } from "../../lib/v1-write-guard";
+import { parseWriteHeaders } from "../../lib/v1-write-guard";
 
 export type V1AdaptersFactory = (env: Env) => V1Adapters;
 
@@ -44,11 +41,61 @@ function elapsedMs(startedAt: number): number {
 }
 
 const AUTH_MS_VAR = "v1AuthMs";
+const ADAPTERS_VAR = "v1Adapters";
 
 type V1VarContext = { get(key: string): unknown; set(key: string, value: unknown): void };
 
+function resolveV1Adapters(c: Context<{ Bindings: Env }>, adaptersFactory: V1AdaptersFactory): V1Adapters {
+  const existing = (c as unknown as V1VarContext).get(ADAPTERS_VAR) as V1Adapters | undefined;
+  if (existing) return existing;
+  const created = adaptersFactory(c.env);
+  (c as unknown as V1VarContext).set(ADAPTERS_VAR, created);
+  return created;
+}
+
+async function mapAuthRejectionBody(res: Response): Promise<{
+  status: ContentfulStatusCode;
+  code: string;
+  message: string;
+  retryable: boolean;
+}> {
+  let rawError = "";
+  try {
+    const parsed = (await res.clone().json()) as { error?: unknown };
+    if (typeof parsed?.error === "string") rawError = parsed.error.trim();
+  } catch {
+    /* keep default mapping */
+  }
+  const status = res.status;
+  if (status === 401) {
+    if (rawError === "key expired") {
+      return { status: 401, code: "key_expired", message: "API key has expired", retryable: false };
+    }
+    return { status: 401, code: "unauthorized", message: rawError || "Unauthorized", retryable: false };
+  }
+  if (status === 403) {
+    return { status: 403, code: "forbidden", message: rawError || "Insufficient API key scope", retryable: false };
+  }
+  if (status === 503) {
+    return {
+      status: 503,
+      code: "auth_unavailable",
+      message: rawError || "Authentication service unavailable",
+      retryable: true,
+    };
+  }
+  return {
+    status: (status >= 400 && status <= 599 ? status : 401) as ContentfulStatusCode,
+    code: "auth_error",
+    message: rawError || "Authentication failed",
+    retryable: status >= 500,
+  };
+}
+
 function timedRequireApiKey(
+  route: string,
   requiredScope: ServiceApiScope | readonly ServiceApiScope[],
+  adaptersFactory: V1AdaptersFactory,
 ): MiddlewareHandler<{ Bindings: Env }> {
   const inner = requireApiKey(requiredScope);
   return async (c, next) => {
@@ -61,17 +108,28 @@ function timedRequireApiKey(
     });
     if (!authPassed) {
       const authMs = elapsedMs(authStart);
-      const timingValue = `v1-auth;dur=${authMs.toFixed(1)}, v1-total;dur=${authMs.toFixed(1)}`;
-      if (maybeRes instanceof Response) {
-        const headers = new Headers(maybeRes.headers);
-        headers.set("Server-Timing", timingValue);
-        return new Response(maybeRes.body, {
-          status: maybeRes.status,
-          statusText: maybeRes.statusText,
-          headers,
-        });
+      const adapters = resolveV1Adapters(c, adaptersFactory);
+      adapters.telemetry.recordStage("auth", authMs);
+      adapters.telemetry.recordStage("total", authMs);
+      const mapped =
+        maybeRes instanceof Response
+          ? await mapAuthRejectionBody(maybeRes)
+          : { status: 401 as ContentfulStatusCode, code: "unauthorized", message: "Unauthorized", retryable: false };
+      noStore(c);
+      const serverTiming = adapters.telemetry.toServerTimingHeader();
+      if (serverTiming) {
+        c.header("Server-Timing", serverTiming);
       }
-      c.header("Server-Timing", timingValue);
+      const principal = apiKeyPrincipalOf(c);
+      adapters.telemetry.emitEvent({
+        event: "v1_api_telemetry",
+        route,
+        status: mapped.status,
+        scope: principal?.scope ?? "anonymous",
+        totalMs: authMs,
+        stages: adapters.telemetry.getStages(),
+      });
+      return c.json(v1Err(mapped.code, mapped.message, { retryable: mapped.retryable }), mapped.status);
     }
     return maybeRes;
   };
@@ -128,30 +186,6 @@ async function parseJsonBody(c: Context<{ Bindings: Env }>): Promise<{ ok: true;
   }
 }
 
-function buildCostIngestRevision(
-  input: V1CostIngestInput,
-  split: V1CostIngestSplit,
-  actorTrace: string,
-  idempotencyKey: string,
-): EntityRevisionInput {
-  const campaignIds = Array.from(new Set(split.mapped.map((m) => m.campaignId))).sort();
-  return {
-    entityType: "cost_ingest",
-    entityId: `${input.platform}:${input.accountId}`,
-    action: "ingest_costs",
-    before: null,
-    after: {
-      mappedRows: split.mapped.length,
-      mappedSpend: split.mappedSpend,
-      unmappedRows: split.unmappedRows,
-      unmappedSpend: split.unmappedSpend,
-      campaignIds,
-    },
-    actorTrace,
-    idempotencyKey,
-  };
-}
-
 async function handleCapabilities(c: Context<{ Bindings: Env }>, adapters: V1Adapters): Promise<Response> {
   const startedAt = nowMs();
   const authMs = recordAuthStage(c, adapters.telemetry);
@@ -204,8 +238,9 @@ async function handleAnalyticsQuery(c: Context<{ Bindings: Env }>, adapters: V1A
 
   const qualityStart = nowMs();
   const nowIso = new Date().toISOString();
+  const totalUnconvertedCount = result.summary.unconvertedCount + Math.max(0, result.foreignSpendRows);
   const dataQuality = evaluateProfitDataQuality({
-    unconvertedCount: result.summary.unconvertedCount,
+    unconvertedCount: totalUnconvertedCount,
     mappedSpend: result.mappedSpend,
     unmappedSpend: result.unmappedSpend,
     minCostCoverageRatio: parsed.data.minCostCoverageRatio,
@@ -295,30 +330,11 @@ async function handleCostIngest(c: Context<{ Bindings: Env }>, adapters: V1Adapt
   const input = validated.input;
   const headers = validated.headers.headers;
   const commitStart = nowMs();
-  const outcome = await executeIdempotentWrite<V1CostIngestData>(c.env.DB, {
+  const outcome = await adapters.costIngest.ingestIdempotent({
     headers,
-    method: "POST",
-    path: route,
-    payload: input,
-    plan: async () => {
-      const planStart = nowMs();
-      const bindings = await adapters.costIngest.lookupCampaignBindings(
-        input.platform,
-        input.accountId,
-        input.rows.map((r) => r.externalCampaignId),
-      );
-      const split = splitMappedCostRows(input, bindings);
-      const statements = headers.dryRun ? [] : adapters.costIngest.buildZoneUpsertStatements(input, split.mapped);
-      const revision = buildCostIngestRevision(input, split, headers.actorTrace, headers.idempotencyKey);
-      adapters.telemetry.recordStage("plan", elapsedMs(planStart));
-      return {
-        statusCode: 200,
-        responseBody: buildCostIngestData(split, false),
-        statements,
-        revisions: [revision],
-      };
-    },
-    dryRunBody: (planned) => ({ ...planned.responseBody, dryRun: true }),
+    route,
+    input,
+    onPlanComplete: (durationMs) => adapters.telemetry.recordStage("plan", durationMs),
   });
   adapters.telemetry.recordStage("commit", elapsedMs(commitStart));
 
@@ -401,17 +417,25 @@ async function handleAuditQuery(c: Context<{ Bindings: Env }>, adapters: V1Adapt
 export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaultV1Adapters): Hono<{ Bindings: Env }> {
   const router = new Hono<{ Bindings: Env }>();
 
-  router.get("/capabilities", timedRequireApiKey(["agent:read", "agent:operate", "read:overview"]), (c) =>
-    handleCapabilities(c, adaptersFactory(c.env)),
+  router.get(
+    "/capabilities",
+    timedRequireApiKey("/api/v1/capabilities", V1_ENDPOINT_SCOPES.capabilities, adaptersFactory),
+    (c) => handleCapabilities(c, resolveV1Adapters(c, adaptersFactory)),
   );
-  router.post("/analytics/query", timedRequireApiKey(["agent:read", "agent:operate"]), (c) =>
-    handleAnalyticsQuery(c, adaptersFactory(c.env)),
+  router.post(
+    "/analytics/query",
+    timedRequireApiKey("/api/v1/analytics/query", V1_ENDPOINT_SCOPES.analyticsQuery, adaptersFactory),
+    (c) => handleAnalyticsQuery(c, resolveV1Adapters(c, adaptersFactory)),
   );
-  router.post("/costs/ingest", timedRequireApiKey(["agent:operate"]), (c) =>
-    handleCostIngest(c, adaptersFactory(c.env)),
+  router.post(
+    "/costs/ingest",
+    timedRequireApiKey("/api/v1/costs/ingest", V1_ENDPOINT_SCOPES.costsIngest, adaptersFactory),
+    (c) => handleCostIngest(c, resolveV1Adapters(c, adaptersFactory)),
   );
-  router.get("/audit/:agentRunId", timedRequireApiKey(["agent:read", "agent:operate"]), (c) =>
-    handleAuditQuery(c, adaptersFactory(c.env)),
+  router.get(
+    "/audit/:agentRunId",
+    timedRequireApiKey("/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit, adaptersFactory),
+    (c) => handleAuditQuery(c, resolveV1Adapters(c, adaptersFactory)),
   );
 
   return router;

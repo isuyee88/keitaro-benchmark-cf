@@ -56,12 +56,44 @@ function createSpyTelemetryPort() {
 }
 
 describe("GET /api/v1/capabilities", () => {
-  it("returns 401 without API key", async () => {
+  it("returns 401 unified V1 error envelope + emits v1_api_telemetry without leaking token", async () => {
     const db = await createTestD1();
-    const res = await app.request("/api/v1/capabilities", {}, { DB: db } as any);
+    const spy = createSpyTelemetryPort();
+    const testApp = new Hono<{ Bindings: any }>();
+    testApp.route(
+      "/api/v1",
+      createV1Router((env) => ({
+        ...createDefaultV1Adapters(env),
+        telemetry: spy.port,
+      })),
+    );
+
+    const badToken = "trk_live_super_secret_invalid_token_value";
+    const res = await testApp.request("/api/v1/capabilities", { headers: { authorization: `Bearer ${badToken}` } }, {
+      DB: db,
+    } as any);
     expect(res.status).toBe(401);
     expect(res.headers.get("cache-control")).toContain("no-store");
     expect(res.headers.get("server-timing") ?? "").toContain("v1-auth;dur=");
+    expect(res.headers.get("server-timing") ?? "").toContain("v1-total;dur=");
+
+    const body: any = await res.json();
+    expect(body).toEqual({
+      ok: false,
+      success: false,
+      error: {
+        code: "unauthorized",
+        message: "unauthorized",
+        retryable: false,
+      },
+    });
+    expect(spy.events).toHaveLength(1);
+    expect(spy.events[0].event).toBe("v1_api_telemetry");
+    expect(spy.events[0].route).toBe("/api/v1/capabilities");
+    expect(spy.events[0].status).toBe(401);
+    expect(spy.events[0].scope).toBe("anonymous");
+    expect(JSON.stringify(spy.events)).not.toContain(badToken);
+    expect(JSON.stringify(body)).not.toContain(badToken);
   });
 
   it("returns 200 with agent:read, SSOT manifest fields, Server-Timing and Cache-Control: no-store", async () => {
@@ -272,6 +304,105 @@ describe("POST /api/v1/analytics/query", () => {
     expect(body.data.summary.revenue).toBe(80);
     expect(body.data.summary.cost).toBe(25.5);
   });
+
+  it("forces fxComplete=false & safeForAutoOptimize=false when zone_account_conv_hourly has foreign-currency spend", async () => {
+    const db = await createTestD1();
+    const { token } = await seedServiceKey(db, "agent:read");
+
+    await db
+      .prepare(
+        `INSERT INTO conversions
+          (conversion_id, click_id, campaign_id, offer_id, status, conversion_type, revenue, payout, currency, revenue_account, payout_account, account_currency, created_at)
+         VALUES (?, ?, ?, ?, 'approved', 'sale', ?, ?, 'USD', ?, ?, 'USD', ?)`,
+      )
+      .bind("conv-usd-fx", "ck-fx", "cmp-fx", "off-fx", 120, 120, 120, 120, "2026-11-01T10:00:00.000Z")
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO zone_account_conv_hourly
+          (hour_utc, platform, account_id, campaign_id, source_id, zone_id, clicks, conversions, spend, revenue, currency)
+         VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'EUR')`,
+      )
+      .bind("2026-11-01T10:00:00.000Z", "propellerads", "acct-eur", "cmp-fx", "z-eur", 100, 1, 30, 120)
+      .run();
+
+    const res = await app.request(
+      "/api/v1/analytics/query",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          since: "2026-11-01T00:00:00.000Z",
+          until: "2026-11-02T00:00:00.000Z",
+          campaignId: "cmp-fx",
+          maturityLagHours: 0,
+        }),
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data.dataQuality.fxComplete).toBe(false);
+    expect(body.data.dataQuality.unconvertedCount).toBe(1);
+    expect(body.data.dataQuality.safeForAutoOptimize).toBe(false);
+    expect(body.data.dataQuality.blockReasons).toContain("fx_incomplete");
+  });
+
+  it("excludes rejected row with conversion_type='sale' symmetrically from summary and grouped rows when runtime settings absent", async () => {
+    const db = await createTestD1();
+    const { token } = await seedServiceKey(db, "agent:read");
+
+    await db
+      .prepare(
+        `INSERT INTO conversions
+          (conversion_id, click_id, campaign_id, offer_id, status, conversion_type, revenue, payout, currency, revenue_account, payout_account, account_currency, created_at)
+         VALUES (?, ?, ?, ?, 'approved', 'sale', ?, ?, 'USD', ?, ?, 'USD', ?)`,
+      )
+      .bind("conv-app", "ck-a", "cmp-sym", "off-sym", 50, 50, 50, 50, "2026-11-05T10:00:00.000Z")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO conversions
+          (conversion_id, click_id, campaign_id, offer_id, status, conversion_type, revenue, payout, currency, revenue_account, payout_account, account_currency, created_at)
+         VALUES (?, ?, ?, ?, 'rejected', 'sale', ?, ?, 'USD', ?, ?, 'USD', ?)`,
+      )
+      .bind("conv-rej-sale", "ck-r", "cmp-sym", "off-sym", 999, 999, 999, 999, "2026-11-05T11:00:00.000Z")
+      .run();
+
+    const res = await app.request(
+      "/api/v1/analytics/query",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          since: "2026-11-05T00:00:00.000Z",
+          until: "2026-11-06T00:00:00.000Z",
+          campaignId: "cmp-sym",
+          dims: ["campaignId", "campaignId"],
+          maturityLagHours: 0,
+        }),
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data.summary.conversions).toBe(1);
+    expect(body.data.summary.rejected).toBe(1);
+    expect(body.data.summary.revenue).toBe(50);
+    expect(body.data.rows).toHaveLength(1);
+    expect(body.data.rows[0].values).toEqual(["cmp-sym"]);
+    expect(body.data.rows[0].conversions).toBe(1);
+    expect(body.data.rows[0].revenue).toBe(50);
+  });
 });
 
 describe("POST /api/v1/costs/ingest & GET /api/v1/audit/:agentRunId", () => {
@@ -299,12 +430,21 @@ describe("POST /api/v1/costs/ingest & GET /api/v1/audit/:agentRunId", () => {
     ],
   };
 
-  it("returns 403 for agent:read and 400 when required write headers are missing", async () => {
+  it("returns 403 unified V1 error envelope + telemetry for agent:read, 400 when write headers missing, and 400 on non-hour hourUtc", async () => {
     const db = await createTestD1();
     const readKey = await seedServiceKey(db, "agent:read");
     const opKey = await seedServiceKey(db, "agent:operate");
+    const spy = createSpyTelemetryPort();
+    const testApp = new Hono<{ Bindings: any }>();
+    testApp.route(
+      "/api/v1",
+      createV1Router((env) => ({
+        ...createDefaultV1Adapters(env),
+        telemetry: spy.port,
+      })),
+    );
 
-    const forbidden = await app.request(
+    const forbidden = await testApp.request(
       "/api/v1/costs/ingest",
       {
         method: "POST",
@@ -319,6 +459,22 @@ describe("POST /api/v1/costs/ingest & GET /api/v1/audit/:agentRunId", () => {
       { DB: db } as any,
     );
     expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.get("cache-control")).toContain("no-store");
+    expect(forbidden.headers.get("server-timing") ?? "").toContain("v1-auth;dur=");
+    const forbidBody: any = await forbidden.json();
+    expect(forbidBody).toEqual({
+      ok: false,
+      success: false,
+      error: {
+        code: "forbidden",
+        message: "forbidden",
+        retryable: false,
+      },
+    });
+    expect(spy.events).toHaveLength(1);
+    expect(spy.events[0].route).toBe("/api/v1/costs/ingest");
+    expect(spy.events[0].status).toBe(403);
+    expect(JSON.stringify(spy.events)).not.toContain(readKey.token);
 
     const missingHeaders = await app.request(
       "/api/v1/costs/ingest",
@@ -337,6 +493,114 @@ describe("POST /api/v1/costs/ingest & GET /api/v1/audit/:agentRunId", () => {
     expect(errBody.ok).toBe(false);
     expect(errBody.success).toBe(false);
     expect(errBody.error.code).toBe("missing_idempotency_key");
+
+    const nonHour = await app.request(
+      "/api/v1/costs/ingest",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${opKey.token}`,
+          "content-type": "application/json",
+          "Idempotency-Key": "idem-non-hour-1",
+          "X-Actor-Trace": "ops:bot:run-non-hour",
+        },
+        body: JSON.stringify({
+          ...basePayload,
+          rows: [{ ...basePayload.rows[0], hourUtc: "2026-12-01T08:37:12Z" }],
+        }),
+      },
+      { DB: db } as any,
+    );
+    expect(nonHour.status).toBe(400);
+    const nonHourBody: any = await nonHour.json();
+    expect(nonHourBody.ok).toBe(false);
+    expect(nonHourBody.success).toBe(false);
+    expect(nonHourBody.error.code).toBe("validation_error");
+  });
+
+  it("merges duplicate (hourUtc, externalCampaignId, zoneId) rows in one batch 1:1 in DB, audit, and response", async () => {
+    const db = await createTestD1();
+    const opKey = await seedServiceKey(db, "agent:operate");
+    await db
+      .prepare(
+        `INSERT INTO external_bindings (id, platform, account_id, entity_type, external_id, internal_id, status)
+         VALUES (?, 'propellerads', 'acct-dup', 'campaign', 'ext-dup', 'cmp-dup', 'active')`,
+      )
+      .bind("bind-dup")
+      .run();
+
+    const dupPayload = {
+      platform: "propellerads",
+      accountId: "acct-dup",
+      currency: "USD",
+      rows: [
+        {
+          hourUtc: "2026-12-01T08:00:00Z",
+          externalCampaignId: "ext-dup",
+          zoneId: "zone-7",
+          spend: 10.25,
+          clicks: 120,
+          conversions: 1,
+          revenue: 15.5,
+        },
+        {
+          hourUtc: "2026-12-01T08:00:00.000Z",
+          externalCampaignId: "ext-dup",
+          zoneId: "zone-7",
+          spend: 4.75,
+          clicks: 80,
+          conversions: 2,
+          revenue: 24.5,
+        },
+      ],
+    };
+
+    const res = await app.request(
+      "/api/v1/costs/ingest",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${opKey.token}`,
+          "content-type": "application/json",
+          "Idempotency-Key": "idem-dup-1",
+          "X-Actor-Trace": "ops:bot:run-dup-1",
+        },
+        body: JSON.stringify(dupPayload),
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data.mappedRows).toBe(1);
+    expect(body.data.wouldUpsertCount).toBe(1);
+    expect(body.data.mappedSpend).toBe(15);
+
+    const dbRows = await queryAll<Record<string, unknown>>(
+      db,
+      `SELECT hour_utc, campaign_id, zone_id, spend, clicks, conversions, revenue
+       FROM zone_account_conv_hourly WHERE account_id = 'acct-dup'`,
+    );
+    expect(dbRows).toHaveLength(1);
+    expect(dbRows[0]).toMatchObject({
+      hour_utc: "2026-12-01T08:00:00.000Z",
+      campaign_id: "cmp-dup",
+      zone_id: "zone-7",
+      spend: 15,
+      clicks: 200,
+      conversions: 3,
+      revenue: 40,
+    });
+
+    const rev = await queryOne<{ after_json: string }>(
+      db,
+      `SELECT after_json FROM entity_revisions WHERE entity_id = 'propellerads:acct-dup'`,
+    );
+    expect(JSON.parse(rev?.after_json ?? "{}")).toMatchObject({
+      mappedRows: 1,
+      mappedSpend: 15,
+      campaignIds: ["cmp-dup"],
+    });
   });
 
   it("supports X-Dry-Run: true without writing any rows to D1", async () => {
@@ -608,6 +872,78 @@ describe("Ports & Adapters decoupling via createV1Router", () => {
     expect(spy.events).toHaveLength(1);
     expect(spy.events[0].route).toBe("/api/v1/audit/:agentRunId");
     expect(spy.events[0].status).toBe(200);
+  });
+
+  it("executes POST /api/v1/costs/ingest solely through mocked V1CostIngestPort.ingestIdempotent without touching DB write tables", async () => {
+    const db = await createTestD1();
+    const opKey = await seedServiceKey(db, "agent:operate");
+    const spy = createSpyTelemetryPort();
+    const ingestIdempotent = vi.fn().mockImplementation(async ({ onPlanComplete }) => {
+      onPlanComplete?.(1.2);
+      return {
+        kind: "committed",
+        statusCode: 200,
+        body: {
+          dryRun: false,
+          mappedRows: 2,
+          mappedSpend: 19.5,
+          unmappedRows: 0,
+          unmappedSpend: 0,
+          unmappedCampaignIds: [],
+          wouldUpsertCount: 2,
+        },
+        revisionIds: ["rev-mock-cost"],
+        replayed: false,
+      };
+    });
+
+    const router = createV1Router((env): V1Adapters => ({
+      ...createDefaultV1Adapters(env),
+      telemetry: spy.port,
+      costIngest: {
+        lookupCampaignBindings: vi.fn(),
+        buildZoneUpsertStatements: vi.fn(),
+        ingestIdempotent,
+      },
+    }));
+
+    const isolatedApp = new Hono<{ Bindings: any }>();
+    isolatedApp.route("/api/v1", router);
+
+    const res = await isolatedApp.request(
+      "/api/v1/costs/ingest",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${opKey.token}`,
+          "content-type": "application/json",
+          "Idempotency-Key": "idem-mock-port-1",
+          "X-Actor-Trace": "ops:bot:run-mock-port",
+        },
+        body: JSON.stringify({
+          platform: "propellerads",
+          accountId: "acct-mock",
+          currency: "USD",
+          rows: [
+            {
+              hourUtc: "2026-12-01T08:00:00.000Z",
+              externalCampaignId: "ext-1",
+              spend: 19.5,
+            },
+          ],
+        }),
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(200);
+    expect(ingestIdempotent).toHaveBeenCalledTimes(1);
+    const body: any = await res.json();
+    expect(body.data.mappedSpend).toBe(19.5);
+    expect(spy.stages.some((s) => s.stage === "plan")).toBe(true);
+    expect(spy.stages.some((s) => s.stage === "commit")).toBe(true);
+    const zCount = await queryOne<{ n: number }>(db, "SELECT COUNT(*) AS n FROM zone_account_conv_hourly");
+    expect(Number(zCount?.n ?? 0)).toBe(0);
   });
 
   it("keeps GET /api/v1/overview backward compatible after mounting /api/v1", async () => {
