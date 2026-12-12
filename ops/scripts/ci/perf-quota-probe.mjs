@@ -114,7 +114,9 @@ export function parseClickServerTiming(header) {
   let d1Calls = 0;
   if (result.cfgSrc === "d1") d1Calls += 1;
   if (result.capSrc === "d1") d1Calls += 1;
-  if (sawD1LiveConfig && result.cfgSrc !== "d1") d1Calls += 1;
+  // `d1-live-config` is the phase timer emitted for every live-config read regardless of cache source;
+  // only treat it as a D1 read when cfgSrc is absent (legacy header without cfg-src:*).
+  if (sawD1LiveConfig && result.cfgSrc === null) d1Calls += 1;
   if (sawDbDescQueries > d1Calls) d1Calls = sawDbDescQueries;
 
   let kvFallbackCalls = 0;

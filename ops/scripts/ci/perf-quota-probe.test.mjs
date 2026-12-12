@@ -118,6 +118,13 @@ test("parseClickServerTiming: (d) d1-live-config cache miss records d1Calls and 
   assert.equal(parsed.d1Calls, 2);
   assert.equal(parsed.doCalls, 0);
   assert.equal(parsed.estimatedWorkersReqs, 1);
+
+  // Real production header emits `d1-live-config;dur=14` even on memo/l1 cache hits.
+  const cached = parseClickServerTiming(
+    "worker;dur=19.0, d1-live-config;dur=14, cfg-src:l1;dur=0, state-tier:tracked;dur=0, unique-src:cookie-only;dur=0",
+  );
+  assert.equal(cached.cfgSrc, "l1");
+  assert.equal(cached.d1Calls, 0);
 });
 
 test("unknown cache sources and missing telemetry cannot inflate hit rate", () => {
