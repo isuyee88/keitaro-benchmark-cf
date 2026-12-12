@@ -6,7 +6,12 @@
  * - 同步执行零 D1/KV/AE 读写：将已缓存 `LiveConfig` 投影为单键 `ClickKernelBundle`，交由 `evaluateClickKernel` 纯核裁决；
  * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
  */
-import { compileClickKernelBundle, evaluateClickKernel, type ClickKernelDecision } from "../core/click-kernel";
+import {
+  compileClickKernelBundle,
+  evaluateClickKernel,
+  type ClickKernelBundle,
+  type ClickKernelDecision,
+} from "../core/click-kernel";
 import type { NormalizedClickInput } from "./click-input";
 import { parseCanaryCampaignIds, shouldUseClickKernelCanary, type ClickKernelCanaryEnv } from "./click-kernel-store";
 import type { FlowConfig } from "./flow-config";
@@ -26,6 +31,7 @@ export interface TrySelectCanaryInput {
   campaignId: string;
   clickId: string;
   liveConfig: LiveConfig | null | undefined;
+  bundle?: ClickKernelBundle | null;
   input: NormalizedClickInput;
   flows: readonly FlowConfig[];
   filterDeps?: FlowFilterDependencies;
@@ -73,22 +79,30 @@ function extractCampaignMeta(live: NonNullable<LiveConfig>) {
   };
 }
 
-export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
-  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
-  const live = opts.liveConfig;
-  if (!live?.campaign) return null;
-
+export function compileBundleFromLiveConfig(
+  campaignId: string,
+  epoch: string,
+  live: NonNullable<LiveConfig>,
+): ClickKernelBundle {
   const meta = extractCampaignMeta(live);
-  const bundle = compileClickKernelBundle({
-    campaignId: opts.campaignId,
-    epoch: "canary",
+  return compileClickKernelBundle({
+    campaignId,
+    epoch,
     state: meta.state,
     flowRotation: meta.flowRotation,
     defaultOfferId: meta.defaultOfferId,
     defaultSourceId: meta.defaultSourceId,
-    flows: opts.flows,
+    flows: live.flows ?? [],
     offers: buildOfferSnapshots(live),
   });
+}
+
+export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
+  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+  const live = opts.liveConfig;
+  if (!opts.bundle && !live?.campaign) return null;
+
+  const bundle = opts.bundle ?? compileBundleFromLiveConfig(opts.campaignId, "canary", live!);
 
   const decision = evaluateClickKernel(bundle, {
     clickId: opts.clickId,

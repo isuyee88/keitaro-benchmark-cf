@@ -9,12 +9,12 @@
  */
 import {
   compareShadowDecision,
-  compileClickKernelBundle,
   evaluateClickKernel,
   type ShadowComparableDecision,
   type ShadowDecisionDiff,
 } from "../core/click-kernel";
 import type { NormalizedClickInput } from "./click-input";
+import { compileBundleFromLiveConfig } from "./click-kernel-canary";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
 
@@ -57,40 +57,8 @@ function defaultEmit(event: ClickKernelShadowEvent): void {
 
 export function runClickKernelShadowCompare(opts: RunClickKernelShadowInput): ShadowDecisionDiff | null {
   try {
-    const campaign = opts.liveConfig?.campaign as
-      | {
-          state?: string;
-          flowRotation?: "weighted" | "sequential" | "random";
-          defaultSourceId?: string;
-        }
-      | null
-      | undefined;
-    if (!opts.liveConfig || !campaign) return null;
-
-    const uncapped =
-      (
-        opts.liveConfig as {
-          uncappedOffers?: Record<string, { offerId: string; url: string; status: string; redirectType?: string }>;
-        }
-      ).uncappedOffers ?? {};
-    const offers = Object.values(uncapped).map((o) => ({
-      offerId: o.offerId,
-      url: o.url,
-      status: o.status,
-      redirectType: (o.redirectType ?? "302") as "301" | "302" | "meta" | "js" | "remote" | "formsubmit" | "curl",
-      capped: false,
-    }));
-
-    const bundle = compileClickKernelBundle({
-      campaignId: opts.campaignId,
-      epoch: "shadow",
-      state: campaign.state ?? "active",
-      flowRotation: campaign.flowRotation,
-      defaultOfferId: (opts.liveConfig as { defaultOfferId?: string | null }).defaultOfferId ?? null,
-      defaultSourceId: campaign.defaultSourceId,
-      flows: opts.liveConfig.flows ?? [],
-      offers,
-    });
+    if (!opts.liveConfig?.campaign) return null;
+    const bundle = compileBundleFromLiveConfig(opts.campaignId, "shadow", opts.liveConfig);
 
     const shadow = evaluateClickKernel(bundle, {
       clickId: opts.clickId,
