@@ -123,55 +123,138 @@ function clickLog(decision: ClickDecisionInfo | null, status: number): string[] 
   ];
 }
 
+type ClickApiControlKey = (typeof CONTROL_PARAMETERS)[number];
+
+interface ParsedClickApiRequest {
+  requestUrl: URL;
+  credential: string;
+  ip: string | null;
+  userAgent: string | null;
+  language: string | null;
+  originLandingId: string | null;
+  uniquenessCookie: string | null;
+  requestedWith: string | null;
+  info: boolean;
+  log: boolean;
+  forceRedirectOffer: boolean;
+}
+
+function parseClickApiControlMap(
+  requestUrl: URL,
+): { ok: true; value: (name: ClickApiControlKey) => string | null } | { ok: false; error: string } {
+  const parsed = new Map<string, string | null>();
+  for (const name of CONTROL_PARAMETERS) {
+    const item = parameter(requestUrl, name);
+    if (!item.valid) return { ok: false, error: `Duplicate ${name} parameter` };
+    parsed.set(name, item.value);
+  }
+  return { ok: true, value: (name) => parsed.get(name) ?? null };
+}
+
+function validateClickApiDimensions(value: (name: ClickApiControlKey) => string | null): boolean {
+  const ip = value("ip");
+  const userAgent = value("user_agent");
+  const language = value("language");
+  const originLandingId = value("landing_id");
+  const uniquenessCookie = value("uniqueness_cookie");
+  const requestedWith = value("x_requested_with");
+  return !(
+    (ip !== null && (!isValidIpPattern(ip) || ip.includes("/"))) ||
+    !safeText(userAgent, 1024) ||
+    !safeText(language, 128) ||
+    !safeText(uniquenessCookie, 8192) ||
+    !safeText(requestedWith, 128) ||
+    (originLandingId !== null && numericId(originLandingId) === null)
+  );
+}
+
+function parseClickApiRequest(
+  rawUrl: string,
+  authHeader: string,
+): { ok: true; data: ParsedClickApiRequest } | { ok: false; status: 400 | 401; error: string } {
+  const requestUrl = new URL(rawUrl);
+  const control = parseClickApiControlMap(requestUrl);
+  if (!control.ok) return { ok: false, status: 400, error: control.error };
+  const value = control.value;
+  const bearer = /^Bearer ([^\s]+)$/i.exec(authHeader)?.[1] ?? null;
+  const queryToken = value("token");
+  if (queryToken && bearer && queryToken !== bearer)
+    return { ok: false, status: 400, error: "Conflicting Click API credentials" };
+  const credential = queryToken || bearer;
+  if (!credential) return { ok: false, status: 401, error: "Unauthorized" };
+  const version = value("version");
+  if (version !== null && version !== "3") return { ok: false, status: 400, error: "Unsupported Click API version" };
+  const flags = ["info", "log", "force_redirect_offer"] as const;
+  if (flags.some((key) => value(key) !== null && value(key) !== "0" && value(key) !== "1"))
+    return { ok: false, status: 400, error: "Click API flags must be 0 or 1" };
+  if (!validateClickApiDimensions(value)) return { ok: false, status: 400, error: "Invalid Click API input" };
+  for (const name of CONTROL_PARAMETERS) requestUrl.searchParams.delete(name);
+  return {
+    ok: true,
+    data: {
+      requestUrl,
+      credential,
+      ip: value("ip"),
+      userAgent: value("user_agent"),
+      language: value("language"),
+      originLandingId: value("landing_id"),
+      uniquenessCookie: value("uniqueness_cookie"),
+      requestedWith: value("x_requested_with"),
+      info: value("info") === "1",
+      log: value("log") === "1",
+      forceRedirectOffer: value("force_redirect_offer") === "1",
+    },
+  };
+}
+
+function buildClickApiHeaders(rawHeaders: Headers, req: ParsedClickApiRequest): Headers {
+  const headers = new Headers(rawHeaders);
+  headers.delete("authorization");
+  if (req.userAgent !== null) headers.set("user-agent", req.userAgent);
+  if (req.language !== null) headers.set("accept-language", req.language);
+  if (req.requestedWith !== null) headers.set("x-requested-with", req.requestedWith);
+  if (req.uniquenessCookie !== null) headers.set("cookie", cookieValue(req.uniquenessCookie));
+  return headers;
+}
+
+async function formatClickApiEnvelope(
+  original: Response,
+  decision: ClickDecisionInfo | null,
+  req: ParsedClickApiRequest,
+  cookiesTtl: number | null,
+): Promise<Record<string, unknown>> {
+  const destination = responseDestination(decision?.url ?? original.headers.get("location"), original.status);
+  const body = await original.clone().text();
+  const forceRedirectUrl = req.forceRedirectOffer && decision?.type === "redirect" ? destination : null;
+  const response: Record<string, unknown> = {
+    headers: safeResponseHeaders(original),
+    status: String(original.status),
+    body: forceRedirectUrl ?? body,
+    contentType: original.headers.get("content-type") ?? "",
+    uniqueness_cookie: findIdentityCookie(original, req.uniquenessCookie),
+    cookies_ttl: Math.ceil((cookiesTtl ?? 86_400) / 3600),
+  };
+  if (req.info && decision) {
+    response.info = {
+      ...clickInfo({ ...decision, url: destination }),
+      ...(req.originLandingId === null ? {} : { origin_landing_id: numericId(req.originLandingId) }),
+    };
+  }
+  if (req.log) response.log = clickLog(decision, original.status);
+  return response;
+}
+
 export function createClickApiRouter(runClick: ClickRunner = executeClick) {
   const router = new Hono<ClickApiEnv>();
 
   router.get("/v3", async (c) => {
     noStore(c);
-    const requestUrl = new URL(c.req.url);
-    const parsed = new Map<string, string | null>();
-    for (const name of CONTROL_PARAMETERS) {
-      const item = parameter(requestUrl, name);
-      if (!item.valid) return c.json({ error: `Duplicate ${name} parameter` }, 400);
-      parsed.set(name, item.value);
-    }
-    const value = (name: (typeof CONTROL_PARAMETERS)[number]) => parsed.get(name) ?? null;
-
-    const authHeader = c.req.header("authorization") ?? "";
-    const bearer = /^Bearer ([^\s]+)$/i.exec(authHeader)?.[1] ?? null;
-    const queryToken = value("token");
-    if (queryToken && bearer && queryToken !== bearer)
-      return c.json({ error: "Conflicting Click API credentials" }, 400);
-    const credential = queryToken || bearer;
-    if (!credential) return c.json({ error: "Unauthorized" }, 401);
-
-    const version = value("version");
-    const flags = ["info", "log", "force_redirect_offer"] as const;
-    if (version !== null && version !== "3") return c.json({ error: "Unsupported Click API version" }, 400);
-    if (flags.some((key) => value(key) !== null && value(key) !== "0" && value(key) !== "1")) {
-      return c.json({ error: "Click API flags must be 0 or 1" }, 400);
-    }
-
-    const ip = value("ip");
-    const userAgent = value("user_agent");
-    const language = value("language");
-    const originLandingId = value("landing_id");
-    const uniquenessCookie = value("uniqueness_cookie");
-    const requestedWith = value("x_requested_with");
-    if (
-      (ip !== null && (!isValidIpPattern(ip) || ip.includes("/"))) ||
-      !safeText(userAgent, 1024) ||
-      !safeText(language, 128) ||
-      !safeText(uniquenessCookie, 8192) ||
-      !safeText(requestedWith, 128) ||
-      (originLandingId !== null && numericId(originLandingId) === null)
-    ) {
-      return c.json({ error: "Invalid Click API input" }, 400);
-    }
-
+    const parsed = parseClickApiRequest(c.req.url, c.req.header("authorization") ?? "");
+    if (!parsed.ok) return c.json({ error: parsed.error }, parsed.status);
+    const req = parsed.data;
     let authentication;
     try {
-      authentication = await authenticateClickApiToken(c.env.DB, credential);
+      authentication = await authenticateClickApiToken(c.env.DB, req.credential);
     } catch {
       return c.json({ error: "Click API credential storage unavailable" }, 503);
     }
@@ -181,20 +264,11 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
         authentication.status,
       );
 
-    for (const name of CONTROL_PARAMETERS) requestUrl.searchParams.delete(name);
-    const headers = new Headers(c.req.raw.headers);
-    headers.delete("authorization");
-    if (userAgent !== null) headers.set("user-agent", userAgent);
-    if (language !== null) headers.set("accept-language", language);
-    if (requestedWith !== null) headers.set("x-requested-with", requestedWith);
-    if (uniquenessCookie !== null) headers.set("cookie", cookieValue(uniquenessCookie));
-
     const payload: Ct3TokenPayload = {
       clickId: crypto.randomUUID(),
       campaignId: authentication.campaign.id,
       offerId: authentication.campaign.default_offer_id ?? "",
       flowId: "",
-      // landing_id describes the caller's origin, never a destination selected by this Campaign.
       landingId: "",
       sourceId: authentication.campaign.default_source_id ?? undefined,
       variant: "",
@@ -203,49 +277,28 @@ export function createClickApiRouter(runClick: ClickRunner = executeClick) {
     const execution = { decision: null as ClickDecisionInfo | null };
     const options: ClickExecutionOptions = {
       input: {
-        url: requestUrl,
-        headers,
-        // Edge metadata belongs to the calling server when a different visitor IP is supplied.
-        cf: ip === null ? (c.req.raw as Request & { cf?: Record<string, unknown> }).cf : undefined,
-        ...(ip === null ? {} : { ip }),
+        url: req.requestUrl,
+        headers: buildClickApiHeaders(c.req.raw.headers, req),
+        cf: req.ip === null ? (c.req.raw as Request & { cf?: Record<string, unknown> }).cf : undefined,
+        ...(req.ip === null ? {} : { ip: req.ip }),
       },
       onDecision: (value) => {
         execution.decision = value;
       },
     };
-
     let original: Response;
     try {
       original = await runClick(c as Context<ClickApiEnv>, payload, options);
     } catch {
       return c.json({ error: "Click processing failed" }, 500);
     }
-    // The executor uses the Hono context to construct browser responses. Keep those headers inside
-    // the JSON envelope so API callers do not follow a redirect or receive browser cookies directly.
     c.header("location", undefined);
     c.header("set-cookie", undefined);
     c.header("server-timing", undefined);
-    const decision = execution.decision;
-    const destination = responseDestination(decision?.url ?? original.headers.get("location"), original.status);
-    const body = await original.clone().text();
-    const forceRedirectUrl =
-      parsed.get("force_redirect_offer") === "1" && decision?.type === "redirect" ? destination : null;
-    const response: Record<string, unknown> = {
-      headers: safeResponseHeaders(original),
-      status: String(original.status),
-      body: forceRedirectUrl ?? body,
-      contentType: original.headers.get("content-type") ?? "",
-      uniqueness_cookie: findIdentityCookie(original, uniquenessCookie),
-      cookies_ttl: Math.ceil((authentication.campaign.cookies_ttl ?? 86_400) / 3600),
-    };
-    if (value("info") === "1" && decision) {
-      response.info = {
-        ...clickInfo({ ...decision, url: destination }),
-        ...(originLandingId === null ? {} : { origin_landing_id: numericId(originLandingId) }),
-      };
-    }
-    if (value("log") === "1") response.log = clickLog(decision, original.status);
-    return c.json(response, 200);
+    return c.json(
+      await formatClickApiEnvelope(original, execution.decision, req, authentication.campaign.cookies_ttl),
+      200,
+    );
   });
 
   return router;
