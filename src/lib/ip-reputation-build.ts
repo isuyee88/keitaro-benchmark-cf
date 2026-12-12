@@ -1,6 +1,7 @@
 // ip-reputation-build.ts —— 从 KV 原始文件重建 IP 信誉分桶索引（代际切换）。
 // 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
 import type { Env } from "../types";
+import { readKvJson, readKvText } from "../infra/cache";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
 import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
@@ -135,24 +136,18 @@ export interface IpIndexStatus {
 
 /** 读取当前代际状态（管理 API/页面用；缺代际返回 null 字段）。 */
 export async function readIpIndexStatus(env: Pick<Env, "IP_DB_CACHE">): Promise<IpIndexStatus> {
-  try {
-    const generation = await env.IP_DB_CACHE.get("ipdb:idx:gen");
-    if (!generation) return { generation: null, builtAt: null, sources: null, buckets: null };
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${generation}:meta`);
-    if (!raw) return { generation, builtAt: null, sources: null, buckets: null };
-    const parsed = JSON.parse(raw) as {
-      builtAt?: unknown;
-      sources?: unknown;
-      buckets?: unknown;
-    };
-    return {
-      generation,
-      builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : null,
-      sources: parsed.sources && typeof parsed.sources === "object" ? (parsed.sources as Record<string, number>) : null,
-      buckets:
-        parsed.buckets && typeof parsed.buckets === "object" ? (parsed.buckets as { v4: number; v6: number }) : null,
-    };
-  } catch {
-    return { generation: null, builtAt: null, sources: null, buckets: null };
-  }
+  const generation = await readKvText(env.IP_DB_CACHE, "ipdb:idx:gen");
+  if (!generation) return { generation: null, builtAt: null, sources: null, buckets: null };
+  const parsed = await readKvJson<{ builtAt?: unknown; sources?: unknown; buckets?: unknown }>(
+    env.IP_DB_CACHE,
+    `ipdb:idx:${generation}:meta`,
+  );
+  if (!parsed) return { generation, builtAt: null, sources: null, buckets: null };
+  return {
+    generation,
+    builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : null,
+    sources: parsed.sources && typeof parsed.sources === "object" ? (parsed.sources as Record<string, number>) : null,
+    buckets:
+      parsed.buckets && typeof parsed.buckets === "object" ? (parsed.buckets as { v4: number; v6: number }) : null,
+  };
 }
