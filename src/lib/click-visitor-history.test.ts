@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
+import * as delivery from "./landing-delivery-runtime";
+import * as liveConfig from "./live-config-cache";
+import * as transfers from "./campaign-transfer";
+import * as historyCookie from "../../shared/visitor-history-cookie";
 import { createCt3 } from "../lib/ct3";
 import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 import { edgeCacheDouble, resetEdgeCache } from "../lib/testing/edge-cache-double";
@@ -197,6 +201,108 @@ describe("click-visitor-history pure adapter", () => {
 });
 
 describe("/c/:token integration with __trk_vh", () => {
+  for (const denial of ["error", "partial", "privacy", "cookies", "renewal", "empty", "flow", "allowed"]) {
+    it(`checks delivery permissions before decrypting history: ${denial}`, async () => {
+      const allowed = { status: "ok", privacy: true, cookies: true, collectingFlowIds: ["legacy"] } as const;
+      const controls = vi.spyOn(delivery, "loadDeliverySideEffectControlsCached");
+      controls.mockResolvedValue(allowed);
+      if (denial === "error") controls.mockRejectedValueOnce(new Error("unavailable"));
+      if (denial === "partial") controls.mockResolvedValueOnce({ status: "partial", reason: "unavailable" });
+      if (denial === "privacy") controls.mockResolvedValueOnce({ ...allowed, privacy: false });
+      if (denial === "cookies") controls.mockResolvedValueOnce({ ...allowed, cookies: false });
+      if (denial === "empty") controls.mockResolvedValueOnce({ status: "empty", privacy: true, cookies: true });
+      if (denial === "renewal")
+        controls.mockResolvedValueOnce(allowed).mockResolvedValueOnce({ ...allowed, cookies: false });
+      const flow = {
+        flowId: "legacy",
+        campaignId: "camp-1",
+        name: "Legacy",
+        state: "active",
+        type: "regular",
+        position: 1,
+        weight: 100,
+        offerId: "offer-1",
+        collectClicks: denial !== "flow",
+      };
+      const { env } = makeClickEnv(
+        { VISITOR_COOKIE_SECRET: VH_SECRET },
+        {
+          campaignJson: JSON.stringify({ campaignId: "camp-1", statePolicy: "exact" }),
+          flowsJson: JSON.stringify([flow, { ...flow, flowId: "other", flowDeliveryVersion: 2, position: 2 }]),
+        },
+      );
+      const token = await ct3.sign(makePayload({ flowId: flow.flowId }), CLICK_SECRET);
+      const vh = await encryptVisitorHistory(
+        recordVisitorHistory(null, { campaignId: "camp-1" }),
+        VH_SECRET,
+        ".isuyee.com",
+      );
+      const decrypt = vi.spyOn(historyCookie, "decryptVisitorHistory");
+      const res = await app.request(`https://p.isuyee.com/c/${token}`, { headers: { Cookie: `__trk_vh=${vh}` } }, env);
+      expect(res.status).toBe(denial === "error" || denial === "partial" ? 503 : 302);
+      expect(controls).toHaveBeenCalled();
+      expect(decrypt).toHaveBeenCalledTimes(denial === "allowed" ? 1 : 0);
+      const cookies = getSetCookies(res);
+      expect(Boolean(extractCookiePair(cookies, VISITOR_HISTORY_COOKIE_NAME))).toBe(denial === "allowed");
+      if (res.status === 302 && denial !== "privacy") expect(extractCookiePair(cookies, "uc")).not.toBeNull();
+    });
+  }
+
+  for (const cookies of [false, true]) {
+    it(`honors the destination Campaign's cookie permission after transfer: ${cookies}`, async () => {
+      const transfer = transfers.followCampaignTransfers;
+      const target = { id: "42", state: "active", archived_at: null };
+      const db = { prepare: () => ({ bind: () => ({ first: async () => target }) }) };
+      vi.spyOn(transfers, "followCampaignTransfers").mockImplementation((_, input, select) =>
+        transfer(db as never, input, select),
+      );
+      const flow = {
+        campaignId: "42",
+        flowId: "destination",
+        state: "active",
+        type: "regular",
+        position: 1,
+        weight: 100,
+        isDefault: 0,
+        actionType: "show_text",
+        actionPayload: "result",
+      };
+      vi.spyOn(liveConfig, "readLiveClickConfigCached").mockResolvedValue({
+        campaign: target,
+        campaignConfig: { campaignId: "42", state: "active" },
+        flows: [flow, { ...flow, flowId: "other", state: "disabled", flowDeliveryVersion: 2 }],
+      } as never);
+      const controls = vi.spyOn(delivery, "loadDeliverySideEffectControlsCached").mockResolvedValue({
+        status: "ok",
+        privacy: true,
+        cookies,
+        collectingFlowIds: [flow.flowId],
+      });
+      const { env } = makeClickEnv(
+        { VISITOR_COOKIE_SECRET: VH_SECRET },
+        {
+          campaignJson: JSON.stringify({ campaignId: "camp-1", statePolicy: "exact" }),
+          flowsJson: JSON.stringify([
+            { ...flow, campaignId: "camp-1", flowId: "send", actionType: "send_to_campaign", actionPayload: "42" },
+          ]),
+        },
+      );
+      const token = await ct3.sign(makePayload({ flowId: "send" }), CLICK_SECRET);
+      const vh = await encryptVisitorHistory(
+        recordVisitorHistory(null, { campaignId: "camp-1" }),
+        VH_SECRET,
+        ".isuyee.com",
+      );
+      const decrypt = vi.spyOn(historyCookie, "decryptVisitorHistory");
+      const res = await app.request(`https://p.isuyee.com/c/${token}`, { headers: { Cookie: `__trk_vh=${vh}` } }, env);
+      expect(res.status).toBe(200);
+      expect(controls.mock.calls[0]?.[1]).toBe("42");
+      expect(decrypt).toHaveBeenCalledTimes(cookies ? 1 : 0);
+      expect(Boolean(extractCookiePair(getSetCookies(res), VISITOR_HISTORY_COOKIE_NAME))).toBe(cookies);
+      expect(extractCookiePair(getSetCookies(res), "uc")).not.toBeNull();
+    });
+  }
+
   it("uses DO for history alone but skips both DOs on a full uc hit", async () => {
     const campaignJson = JSON.stringify({
       campaignId: "camp-1",

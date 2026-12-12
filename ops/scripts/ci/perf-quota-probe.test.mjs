@@ -12,6 +12,7 @@ import {
   formatProbeMarkdown,
   parseClickServerTiming,
   parseProbeArgs,
+  runLiveProbe,
 } from "./perf-quota-probe.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -126,6 +127,48 @@ test("unknown cache sources and missing telemetry cannot inflate hit rate", () =
   assert.equal(evaluateProbeCohorts(samples).summary.cacheHitRatePercent, 25);
 });
 
+test("Warm-Returning requires captured and sent __trk_vh", () => {
+  const [fresh, returning] = makeWarmSamples({ count: 2 });
+  for (const samples of [
+    [{ ...fresh, receivedCookies: ["uc"] }, returning],
+    [fresh, { ...returning, sentCookie: false }],
+    [fresh, { ...returning, sentCookieNames: ["uc"] }],
+    [fresh, { ...returning, sentCookieNames: undefined }],
+  ]) {
+    const evaluation = evaluateProbeCohorts(samples);
+    assert.equal(evaluation.cohorts.warmReturning.samples, 0);
+    assert.equal(evaluation.verdict.p95Passed, false);
+    assert.match(evaluation.verdict.reasons.join(" "), /__trk_vh/);
+  }
+});
+
+test("a returning 500 without cookies blocks gates but is not a valid returning visit", () => {
+  const samples = makeWarmSamples({ count: 400 });
+  samples.push({ ...samples[399], sentCookie: false, sentCookieNames: [], status: 500 });
+  const { cohorts, verdict, summary } = evaluateProbeCohorts(samples);
+  assert.equal(verdict.p95Passed, false);
+  assert.equal(summary.challengeP95Passed, false);
+  assert.equal(verdict.cachePassed, false);
+  assert.equal(cohorts.warmReturning.samples, 200);
+  assert.equal(cohorts.overall.samples, 401);
+  assert.equal(cohorts.overall.status302Count, 400);
+  assert.equal(cohorts.warm.samples, 401);
+  assert.equal(cohorts.warm.status302Count, 400);
+  assert.match(verdict.reasons.join(" "), /Warm-Returning.*1 non-302/);
+});
+
+test("slow warm-returning cohort fails independently of fast fresh visitors", () => {
+  const samples = makeWarmSamples({ count: 200, durationMs: (i) => (i >= 192 ? 250 : 10) });
+  const evaluation = evaluateProbeCohorts(samples);
+  assert.equal(evaluation.cohorts.warm.latencyMs.p95, 10);
+  assert.equal(evaluation.cohorts.warmReturning.latencyMs.p95, 250);
+  assert.equal(evaluation.verdict.p95Passed, false);
+  assert.equal(evaluation.summary.challengeP95Passed, false);
+  assert.match(evaluation.verdict.reasons.join(" "), /Warm-Returning.*250ms/i);
+  assert.match(formatProbeMarkdown(evaluation), /302 First-Hop P95.*Warm-Fresh.*10.*Warm-Returning.*250.*FAIL/);
+  assert.equal(evaluation.verdict.quotaPassed, null);
+});
+
 test("non-302 or missing status cannot pass even with fast cache hits", () => {
   for (const status of [200, 301, 500, undefined]) {
     const samples = makeWarmSamples({ count: 2 });
@@ -152,6 +195,9 @@ function makeWarmSamples({ count = 200, durationMs = 20, d1MissCount = 0, doPerS
     const cfgPart = isMiss ? "d1-live-config;dur=30, cfg-src:d1;dur=0" : "cfg-src:memo;dur=0";
     samples.push({
       cohort: i < count / 2 ? "warmFresh" : "warmReturning",
+      receivedCookies: i < count / 2 ? ["__trk_vh"] : [],
+      sentCookie: i >= count / 2,
+      sentCookieNames: i >= count / 2 ? ["__trk_vh"] : [],
       durationMs: typeof durationMs === "function" ? durationMs(i) : durationMs,
       status: 302,
       serverTiming: `worker;dur=5.0, ${cfgPart}, state-tier:tracked;dur=0, ${doSpans}, cap-src:memo;dur=0`,
@@ -223,6 +269,37 @@ test("formatProbeMarkdown renders Cold / Warm-Fresh / Warm-Returning cohorts and
   assert.match(md, /estimated/);
   assert.match(md, /UNVERIFIED/);
   assert.match(md, /Service Binding/);
+});
+
+test("legacy cookies neither create history samples nor block later history capture", async () => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    requests++;
+    res.writeHead(302, {
+      "set-cookie": req.url === "/later" && requests === 2 ? "__trk_vh=history" : "uc=legacy",
+      "server-timing": "cfg-src:memo",
+    });
+    res.end();
+  });
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const opts = { warmup: 1, iterations: 2 };
+    const missing = await runLiveProbe({ ...opts, url });
+    assert.equal(missing.cookieReplayed, false);
+    assert.equal(missing.config.warmReturningCount, 0);
+    assert.equal(
+      missing.samples.some((sample) => sample.cohort === "warmReturning"),
+      false,
+    );
+    assert.equal(missing.evaluation.verdict.quotaPassed, null);
+    requests = 0;
+    const later = await runLiveProbe({ ...opts, url: `${url}/later` });
+    assert.equal(later.cookieReplayed, true);
+    assert.equal(later.evaluation.cohorts.warmReturning.samples, 1);
+  } finally {
+    await new Promise((close) => server.close(close));
+  }
 });
 
 test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and rejects --strict without billing", async () => {

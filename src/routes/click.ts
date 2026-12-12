@@ -70,11 +70,7 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
-import {
-  buildClickVisitorHistorySetCookie,
-  readClickVisitorHistory,
-  type ClickVisitorHistoryContext,
-} from "../lib/click-visitor-history";
+import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "../lib/click-visitor-history";
 import type { FlowRecentVisits } from "../lib/flow-filter-runtime";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
@@ -972,13 +968,6 @@ export async function executeClick(
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
   let preCookiePerFlow: Record<string, boolean> = {};
-  const visitorHistoryCtx: ClickVisitorHistoryContext =
-    !options.dryRun && privacyCollectionAllowed && env.VISITOR_COOKIE_SECRET
-      ? await readClickVisitorHistory(env, requestUrl, input.headers, {
-          allowCollectingData: privacyCollectionAllowed,
-          honorGpc: runtime.privacy?.honorGpc,
-        })
-      : { enabled: false, sharedDomain: null, domainScope: "", state: null };
   if (
     !options.dryRun &&
     !entryHasV2 &&
@@ -1617,6 +1606,12 @@ export async function executeClick(
     return { campaigns, offers };
   })();
 
+  const historyAuthorized = (controls: DeliverySideEffectControls | null, flow?: FlowConfig) =>
+    controls?.status === "ok" &&
+    controls.privacy === true &&
+    controls.cookies === true &&
+    !!flow &&
+    controls.collectingFlowIds?.includes(flow.flowId) === true;
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
@@ -1632,6 +1627,7 @@ export async function executeClick(
     boundFlow: FlowConfig | undefined;
     selectedFlow: FlowConfig | undefined;
     capReservationId: string | null;
+    historyAllowed: boolean;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     const lifetimeFlows = flows
@@ -1706,7 +1702,8 @@ export async function executeClick(
     //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
     const rotation = campaignCfg?.flowRotation ?? "weighted";
     let sideEffectControls: DeliverySideEffectControls | null = null;
-    if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
+    const hasV2 = flows.some((flow) => flow.flowDeliveryVersion === 2);
+    if (hasV2) {
       try {
         // Filter evaluation may await other services; renew authorization immediately before affinity writes.
         sideEffectControls = await sideEffectControlsFor(payload.campaignId);
@@ -1811,7 +1808,9 @@ export async function executeClick(
       // 选中 flow 且未撞上限：保留凭据，随 Selection 带出，供「转走成功/下游失败」时对称退还。
       capReservationId = cap.reservationId;
     }
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId };
+    const historyAllowed =
+      selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow));
+    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId, historyAllowed };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -2086,11 +2085,20 @@ export async function executeClick(
       if (
         options.dryRun ||
         !privacyCollectionAllowed ||
-        entryDeliveryControls?.privacy === false ||
-        !visitorHistoryCtx.enabled
+        !env.VISITOR_COOKIE_SECRET ||
+        runtime.main.trackingCookies !== true ||
+        (entryHasV2 && !historyAuthorized(entryDeliveryControls, (parents[0] ?? terminal).selectedFlow)) ||
+        !parents.every((parent) => parent.historyAllowed) ||
+        !terminal.historyAllowed
       ) {
         return;
       }
+      // 历史不参与判重；入口、转走链和最终交付都允许后才读取、解密。
+      const visitorHistoryCtx = await readClickVisitorHistory(env, requestUrl, input.headers, {
+        allowCollectingData: privacyCollectionAllowed,
+        honorGpc: runtime.privacy?.honorGpc,
+      });
+      if (!visitorHistoryCtx.enabled) return;
       const vhHeader = await buildClickVisitorHistorySetCookie(
         env,
         visitorHistoryCtx,

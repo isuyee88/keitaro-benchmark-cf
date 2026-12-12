@@ -227,7 +227,8 @@ function normalizeSample(raw) {
     cohort: raw.cohort || "warmFresh",
     durationMs: typeof raw.durationMs === "number" ? raw.durationMs : 0,
     status: typeof raw.status === "number" ? raw.status : null,
-    sentCookie: Boolean(raw.sentCookie),
+    sentCookie: raw.sentCookie === true,
+    sentCookieNames: Array.isArray(raw.sentCookieNames) ? raw.sentCookieNames : [],
     receivedCookies: Array.isArray(raw.receivedCookies) ? raw.receivedCookies : [],
     timing,
   };
@@ -237,9 +238,8 @@ function normalizeSample(raw) {
  * Evaluate raw probe samples across Cold / Warm-Fresh / Warm-Returning cohorts
  * against the 3 click-path gates (P95 latency, hot-path cache hit rate, Workers req/click).
  *
- * Steady-state gate evaluation uses warm samples (warmFresh + warmReturning) when present,
- * falling back to all samples if only cold samples were supplied. Cold samples are always
- * reported separately so cold-start D1 misses never mask steady-state tail latency or vice versa.
+ * Both warm cohorts must independently meet latency targets. Cold-only summaries
+ * are descriptive and cannot establish steady-state performance.
  */
 export function evaluateProbeCohorts(samples, thresholds = {}) {
   const effectiveThresholds = {
@@ -252,8 +252,25 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
   const normalized = (Array.isArray(samples) ? samples : []).map(normalizeSample);
   const coldSamples = normalized.filter((s) => s.cohort === "cold");
   const warmFreshSamples = normalized.filter((s) => s.cohort === "warmFresh");
-  const warmReturningSamples = normalized.filter((s) => s.cohort === "warmReturning");
-  const warmSamples = [...warmFreshSamples, ...warmReturningSamples];
+  const warmSamples = normalized.filter((s) => s.cohort === "warmFresh" || s.cohort === "warmReturning");
+
+  // Cookie evidence qualifies visits, but must never hide failed attempts.
+  let capturedHistory = false;
+  let returningFailures = 0;
+  const warmReturningSamples = normalized.filter((sample) => {
+    if (sample.cohort === "warmReturning") {
+      if (sample.status !== 302) returningFailures += 1;
+      return capturedHistory && sample.sentCookie && sample.sentCookieNames.includes("__trk_vh");
+    }
+    if (
+      (sample.cohort === "cold" || sample.cohort === "warmFresh") &&
+      sample.status === 302 &&
+      sample.receivedCookies.includes("__trk_vh")
+    ) {
+      capturedHistory = true;
+    }
+    return false;
+  });
 
   const cohorts = {
     cold: summarizeCohort(coldSamples),
@@ -264,23 +281,31 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
   };
 
   const gateSummary = warmSamples.length > 0 ? cohorts.warm : cohorts.overall;
-  const p95Ms = gateSummary.latencyMs.p95;
+  const groups = [
+    ["Warm-Fresh", cohorts.warmFresh, cohorts.warmFresh.samples - cohorts.warmFresh.status302Count],
+    ["Warm-Returning", cohorts.warmReturning, returningFailures],
+  ];
   const cacheHitRatePercent = gateSummary.cache.hitRatePercent;
   const avgReqPerClick = gateSummary.workersQuota.avgReqPerClick;
   const p95ReqPerClick = gateSummary.workersQuota.p95ReqPerClick;
 
   const reasons = [];
 
-  const redirectsPassed = gateSummary.samples > 0 && gateSummary.status302Count === gateSummary.samples;
-  const p95Passed = redirectsPassed && p95Ms !== null && p95Ms < effectiveThresholds.redirect302P95Ms;
-  if (gateSummary.status302Count !== gateSummary.samples) {
-    reasons.push(`${gateSummary.samples - gateSummary.status302Count} non-302 or missing responses`);
-  } else if (!p95Passed) {
-    reasons.push(
-      p95Ms === null
-        ? "302 P95 unavailable (0 steady-state samples)"
-        : `302 P95 ${p95Ms}ms >= ${effectiveThresholds.redirect302P95Ms}ms`,
-    );
+  const redirectsPassed = groups.every(([, group, failures]) => group.samples > 0 && failures === 0);
+  const passesLatency = (limit) =>
+    redirectsPassed && groups.every(([, group]) => group.latencyMs.p95 !== null && group.latencyMs.p95 < limit);
+  const p95Passed = passesLatency(effectiveThresholds.redirect302P95Ms);
+  for (const [name, group, failures] of groups) {
+    if (failures) reasons.push(`${name}: ${failures} non-302 or missing responses`);
+    if (!group.samples) {
+      reasons.push(
+        name === "Warm-Returning"
+          ? "Warm-Returning unavailable: no captured and sent __trk_vh"
+          : "Warm-Fresh unavailable",
+      );
+    } else if (group.latencyMs.p95 >= effectiveThresholds.redirect302P95Ms) {
+      reasons.push(`${name}: 302 P95 ${group.latencyMs.p95}ms >= ${effectiveThresholds.redirect302P95Ms}ms`);
+    }
   }
 
   const cachePassed =
@@ -295,7 +320,7 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
 
   const quotaPassed = null;
   reasons.push("Workers quota unverified: Server-Timing is estimated, not reconciled billing data.");
-  const challengeP95Passed = redirectsPassed && p95Ms !== null && p95Ms < effectiveThresholds.challengeP95Ms;
+  const challengeP95Passed = passesLatency(effectiveThresholds.challengeP95Ms);
 
   const allPassed = p95Passed && cachePassed && quotaPassed === true;
 
@@ -351,7 +376,7 @@ export function formatProbeMarkdown(report) {
   if (report.timestamp) lines.push(`- **Timestamp**: \`${report.timestamp}\``);
   if (report.cookieReplayed !== undefined) {
     lines.push(
-      `- **Warm-Returning Cookie**: ${report.cookieReplayed ? `\`${report.cookieNames.join(", ")}\` replayed` : "none captured from warmup Set-Cookie"}`,
+      `- **Warm-Returning Cookie**: ${report.cookieReplayed ? `\`${report.cookieNames.join(", ")}\` replayed` : "__trk_vh not replayed"}`,
     );
   }
   lines.push(
@@ -361,7 +386,7 @@ export function formatProbeMarkdown(report) {
     "",
     "| Gate / 指标 | Value / 数值 | Threshold / 阈值 | Verdict |",
     "|---|---:|---:|---|",
-    `| 302 First-Hop P95 (首跳延迟) | ${fmtMs(summary.latencyMs?.p95)} | < ${thresholds.redirect302P95Ms} ms | ${verdict.p95Passed ? "PASS" : "FAIL"} |`,
+    `| 302 First-Hop P95 (首跳延迟) | Warm-Fresh ${fmtMs(cohorts.warmFresh.latencyMs.p95)} / Warm-Returning ${fmtMs(cohorts.warmReturning.latencyMs.p95)} | < ${thresholds.redirect302P95Ms} ms | ${verdict.p95Passed ? "PASS" : "FAIL"} |`,
     `| Hot-Path Cache Hit Rate (缓存命中率) | ${fmtPct(summary.cacheHitRatePercent)} | > ${thresholds.cacheHitRateMinPercent}% | ${verdict.cachePassed ? "PASS" : "FAIL"} |`,
     `| Workers ingress/click (estimated) | avg ${fmtNum(summary.avgReqPerClick)} / P95 ${fmtNum(summary.p95ReqPerClick)} | <= ${thresholds.maxReqPerClick} req/click | ${verdict.quotaPassed === null ? "UNVERIFIED" : verdict.quotaPassed ? "PASS" : "FAIL"} |`,
     "",
@@ -513,6 +538,7 @@ async function probeOnce(url, { cohort, cookieHeader = "", timeoutMs = 5000 } = 
     location,
     durationMs,
     sentCookie: Boolean(cookieHeader),
+    sentCookieNames: cookieHeader ? cookieHeader.split("; ").map((pair) => pair.split("=")[0]) : [],
     receivedCookies: [...captured.keys()],
     capturedJar: captured,
     serverTiming,
@@ -530,7 +556,7 @@ export async function runLiveProbe(opts) {
 
   for (let i = 0; i < opts.warmup; i += 1) {
     const sample = await probeOnce(opts.url, { cohort: "cold" });
-    if (sample.status === 302 && replayJar.size === 0 && sample.capturedJar.size > 0) {
+    if (sample.status === 302 && replayJar.size === 0 && sample.capturedJar.has("__trk_vh")) {
       for (const [k, v] of sample.capturedJar.entries()) replayJar.set(k, v);
     }
     const { capturedJar: _jar, ...serializable } = sample;
@@ -538,17 +564,17 @@ export async function runLiveProbe(opts) {
   }
 
   const freshCount = Math.floor(opts.iterations / 2);
-  const returningCount = opts.iterations - freshCount;
 
   for (let i = 0; i < freshCount; i += 1) {
     const sample = await probeOnce(opts.url, { cohort: "warmFresh" });
-    if (sample.status === 302 && replayJar.size === 0 && sample.capturedJar.size > 0) {
+    if (sample.status === 302 && replayJar.size === 0 && sample.capturedJar.has("__trk_vh")) {
       for (const [k, v] of sample.capturedJar.entries()) replayJar.set(k, v);
     }
     const { capturedJar: _jar, ...serializable } = sample;
     samples.push(serializable);
   }
 
+  const returningCount = replayJar.has("__trk_vh") ? opts.iterations - freshCount : 0;
   const replayCookieHeader = formatCookieHeader(replayJar);
   for (let i = 0; i < returningCount; i += 1) {
     const sample = await probeOnce(opts.url, {
@@ -576,7 +602,7 @@ export async function runLiveProbe(opts) {
       warmReturningCount: returningCount,
       strict: opts.strict,
     },
-    cookieReplayed: replayJar.size > 0,
+    cookieReplayed: evaluation.cohorts.warmReturning.samples > 0,
     cookieNames: [...replayJar.keys()],
     evaluation,
     samples,
