@@ -25,6 +25,7 @@ import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "
 import { handleBundlePublish, handleCanaryHealth } from "./bundles-canary-handlers";
 import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
 import { handleEntityCreate, handleEntityDelete } from "./entities-write-handlers";
+import { handleLogsStream } from "./logs-handlers";
 import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config-handlers";
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
 import {
@@ -319,6 +320,11 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/audit/:agentRunId",
     timedRequireApiKey("/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit, adaptersFactory),
     (c) => handleAuditQuery(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.get(
+    "/logs/:stream",
+    timedRequireApiKey("/api/v1/logs/:stream", V1_ENDPOINT_SCOPES.logsStream, adaptersFactory),
+    (c) => handleLogsStream(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.get(
     "/runtime-config",
