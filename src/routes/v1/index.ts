@@ -24,7 +24,7 @@ import {
 import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "../../lib/v1-ports";
 import { handleBundlePublish, handleCanaryHealth } from "./bundles-canary-handlers";
 import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
-import { handleEntityCreate, handleEntityDelete } from "./entities-write-handlers";
+import { handleEntityCreate, handleEntityDelete, handleRevisionRollback } from "./entities-write-handlers";
 import { handleLogsStream } from "./logs-handlers";
 import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config-handlers";
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
@@ -298,6 +298,34 @@ async function handleEmdashGo(c: Context<{ Bindings: Env }>, adapters: V1Adapter
   });
 }
 
+function mountV1EntityRoutes(router: Hono<{ Bindings: Env }>, adaptersFactory: V1AdaptersFactory) {
+  router.get(
+    "/entities/:type",
+    timedRequireApiKey("/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead, adaptersFactory),
+    (c) => handleEntitiesList(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.post(
+    "/entities/:type",
+    timedRequireApiKey("/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesOperate, adaptersFactory),
+    (c) => handleEntityCreate(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.get(
+    "/entities/:type/:id",
+    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead, adaptersFactory),
+    (c) => handleEntityGet(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.patch(
+    "/entities/:type/:id",
+    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, adaptersFactory),
+    (c) => handleEntityPatch(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.delete(
+    "/entities/:type/:id",
+    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesDelete, adaptersFactory),
+    (c) => handleEntityDelete(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+}
+
 export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaultV1Adapters): Hono<{ Bindings: Env }> {
   const router = new Hono<{ Bindings: Env }>();
 
@@ -320,6 +348,11 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/audit/:agentRunId",
     timedRequireApiKey("/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit, adaptersFactory),
     (c) => handleAuditQuery(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.post(
+    "/revisions/:revisionId/rollback",
+    timedRequireApiKey("/api/v1/revisions/:revisionId/rollback", V1_ENDPOINT_SCOPES.revisionsRollback, adaptersFactory),
+    (c) => handleRevisionRollback(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.get(
     "/logs/:stream",
@@ -346,31 +379,7 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     timedRequireApiKey("/api/v1/health/canary", V1_ENDPOINT_SCOPES.canaryHealth, adaptersFactory),
     (c) => handleCanaryHealth(c, resolveV1Adapters(c, adaptersFactory)),
   );
-  router.get(
-    "/entities/:type",
-    timedRequireApiKey("/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead, adaptersFactory),
-    (c) => handleEntitiesList(c, resolveV1Adapters(c, adaptersFactory)),
-  );
-  router.post(
-    "/entities/:type",
-    timedRequireApiKey("/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesOperate, adaptersFactory),
-    (c) => handleEntityCreate(c, resolveV1Adapters(c, adaptersFactory)),
-  );
-  router.get(
-    "/entities/:type/:id",
-    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead, adaptersFactory),
-    (c) => handleEntityGet(c, resolveV1Adapters(c, adaptersFactory)),
-  );
-  router.patch(
-    "/entities/:type/:id",
-    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, adaptersFactory),
-    (c) => handleEntityPatch(c, resolveV1Adapters(c, adaptersFactory)),
-  );
-  router.delete(
-    "/entities/:type/:id",
-    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesDelete, adaptersFactory),
-    (c) => handleEntityDelete(c, resolveV1Adapters(c, adaptersFactory)),
-  );
+  mountV1EntityRoutes(router, adaptersFactory);
   router.post(
     "/events/emdash-go",
     timedRequireApiKey("/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, adaptersFactory, { antiMixup: true }),
