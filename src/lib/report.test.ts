@@ -52,8 +52,8 @@ describe("conversionsSummarySql (#49)", () => {
   it("includeInConversions=true 的类型进入 conversions 口径", () => {
     const sql = conversionsSummarySql(types([{ id: "sale" }, { id: "lead", includeInConversions: false }]));
     expect(sql).toContain("conversion_type IN ('sale')");
-    // lead 只出现在 revenue CASE（includeInRevenue=true），conversions CASE 不含。
-    expect(sql.match(/'lead'/g)?.length).toBe(2);
+    // lead 只出现在 revenue / payout / unconverted_count CASE（includeInRevenue=true），conversions CASE 不含。
+    expect(sql.match(/'lead'/g)?.length).toBe(3);
   });
 
   it("includeInRevenue 独立于 conversions 口径", () => {
@@ -76,7 +76,7 @@ describe("conversionsSummarySql (#49)", () => {
     );
     // conversions + revenue 两处回落（rejected 列本就是 status='rejected'，不计数）。
     expect(sql).toContain("CASE WHEN 0 = 1 THEN 1 ELSE 0 END");
-    expect(sql).toContain("CASE WHEN 0 = 1 THEN revenue ELSE 0 END");
+    expect(sql).toContain("CASE WHEN 0 = 1 THEN COALESCE(revenue_account, revenue) ELSE 0 END");
   });
 
   it("单引号转义：类型 id 含 ' 时 SQL 注入被中和", () => {
