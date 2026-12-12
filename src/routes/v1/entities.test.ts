@@ -388,4 +388,111 @@ describe("V1 Entities Read Contract (/api/v1/entities/:type)", () => {
     };
     expect(archivedRow.archived_at).toBeTruthy();
   });
+
+  it("POST /api/v1/revisions/:revisionId/rollback enforces agent:operate, supports X-Dry-Run, restores prior state, and records new revision", async () => {
+    const operateToken = await seedKey(DB, "test-operate-rb", "agent:operate");
+
+    // Patch campaign 101 to inactive first to produce a revisionId
+    const patchRes = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-rb-setup-1",
+          "X-Actor-Trace": "buyer:bot:run-rb-setup",
+        },
+        body: JSON.stringify({ state: "inactive", name: "Camp Mutated" }),
+      },
+      makeEnv(),
+    );
+    expect(patchRes.status).toBe(200);
+    const patchBody = (await patchRes.json()) as { meta: { revisionId: string } };
+    const revId = patchBody.meta.revisionId;
+
+    // 1) agent:read must get 403
+    const denied = await app.request(
+      `/api/v1/revisions/${revId}/rollback`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${readToken}`,
+          "Idempotency-Key": "idem-rb-deny",
+          "X-Actor-Trace": "buyer:bot:run-rb-deny",
+        },
+      },
+      makeEnv(),
+    );
+    expect(denied.status).toBe(403);
+
+    // 2) Unknown revisionId returns 404
+    const missing = await app.request(
+      "/api/v1/revisions/non-existent-rev/rollback",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Idempotency-Key": "idem-rb-miss",
+          "X-Actor-Trace": "buyer:bot:run-rb-miss",
+        },
+      },
+      makeEnv(),
+    );
+    expect(missing.status).toBe(404);
+
+    // 3) X-Dry-Run: true previews rollback without mutating DB
+    const dry = await app.request(
+      `/api/v1/revisions/${revId}/rollback`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Idempotency-Key": "idem-rb-dry",
+          "X-Actor-Trace": "buyer:bot:run-rb-dry",
+          "X-Dry-Run": "true",
+        },
+      },
+      makeEnv(),
+    );
+    expect(dry.status).toBe(200);
+    const dryBody = (await dry.json()) as { data: { dryRun: boolean; restored: { state: string; name: string } } };
+    expect(dryBody.data.dryRun).toBe(true);
+    expect(dryBody.data.restored).toMatchObject({ state: "active", name: "Camp Active" });
+    const stillMutated = (await DB.prepare("SELECT state, name FROM campaigns WHERE id = 101").first()) as {
+      state: string;
+      name: string;
+    };
+    expect(stillMutated).toEqual({ state: "inactive", name: "Camp Mutated" });
+
+    // 4) Real rollback restores original state and records new revision
+    const committed = await app.request(
+      `/api/v1/revisions/${revId}/rollback`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Idempotency-Key": "idem-rb-commit",
+          "X-Actor-Trace": "buyer:bot:run-rb-commit",
+        },
+      },
+      makeEnv(),
+    );
+    expect(committed.status).toBe(200);
+    const committedBody = (await committed.json()) as {
+      ok: boolean;
+      data: { dryRun: boolean; restored: { state: string; name: string } };
+      meta: { revisionId?: string; replayed?: boolean };
+    };
+    expect(committedBody.ok).toBe(true);
+    expect(committedBody.data.dryRun).toBe(false);
+    expect(committedBody.data.restored).toMatchObject({ state: "active", name: "Camp Active" });
+    expect(committedBody.meta.revisionId).toBeTruthy();
+
+    const restoredRow = (await DB.prepare("SELECT state, name FROM campaigns WHERE id = 101").first()) as {
+      state: string;
+      name: string;
+    };
+    expect(restoredRow).toEqual({ state: "active", name: "Camp Active" });
+  });
 });
