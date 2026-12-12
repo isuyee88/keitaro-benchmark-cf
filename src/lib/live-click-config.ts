@@ -180,7 +180,7 @@ function hydrateLiveFlows(results: Array<{ results?: Row[] }>, campaignId: strin
   return (results[1].results ?? []).map((row) => {
     const id = String(row.id);
     const landingPool = pool(3, id, "landingId") as unknown as NonNullable<FlowConfig["landingPool"]>;
-    const offerPool = pool(4, id, "offerPool") as unknown as NonNullable<FlowConfig["offerPool"]>;
+    const offerPool = pool(4, id, "offerId") as unknown as NonNullable<FlowConfig["offerPool"]>;
     const base = toFlowConfig(row);
     const delivery = (results[8].results ?? []).find((item) => String(item.flow_id) === id);
     const version =
@@ -281,7 +281,7 @@ async function assertDeliveryPublicationsReady(db: DbLike, flows: FlowConfig[]):
   }
 }
 
-function resolveSourceAliases(source: Row | undefined): Record<string, string> {
+function resolveSourceAliases(source: Row | undefined): ReturnType<typeof storedInboundAliases> {
   return source?.status === "active" && !source.archived_at ? storedInboundAliases(source.inbound_parameters) : {};
 }
 
