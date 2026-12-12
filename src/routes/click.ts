@@ -72,7 +72,6 @@ import {
 } from "../lib/uniqueness-cookie";
 import {
   buildClickVisitorHistorySetCookie,
-  canShortCircuitWithVisitorHistory,
   readClickVisitorHistory,
   type ClickVisitorHistoryContext,
 } from "../lib/click-visitor-history";
@@ -972,7 +971,6 @@ export async function executeClick(
         !entryHasTransferFlow));
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
-  let preShortCircuitedByVisitorHistory = false;
   let preCookiePerFlow: Record<string, boolean> = {};
   const visitorHistoryCtx: ClickVisitorHistoryContext =
     !options.dryRun && privacyCollectionAllowed && env.VISITOR_COOKIE_SECRET
@@ -1010,23 +1008,6 @@ export async function executeClick(
       }
     }
   }
-  if (
-    !options.dryRun &&
-    !entryHasV2 &&
-    privacyCollectionAllowed &&
-    !preCheckNonIpBlock &&
-    !entryUsesIpClassList &&
-    (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
-    !preShortCircuitedByCookie &&
-    canShortCircuitWithVisitorHistory(visitorHistoryCtx, {
-      bindVisitors: entryCampaignCfg?.bindVisitors,
-      hasFlowUniqueFilter: entryUsesUniquenessFilter,
-      campaignId: entryPayload.campaignId,
-      ttlSeconds: Math.max(1, Math.round((entryTtlMs ?? 86_400_000) / 1000)),
-    })
-  ) {
-    preShortCircuitedByVisitorHistory = true;
-  }
   type UniqueBatchResult = { isUnique: boolean; dupe: string; perFlow: Record<string, boolean> };
   let parallelUniqueStub: UniqueStub | null = null;
   let parallelUniqueTask: Promise<{
@@ -1041,7 +1022,6 @@ export async function executeClick(
     !entryUsesIpClassList &&
     (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
     !preShortCircuitedByCookie &&
-    !preShortCircuitedByVisitorHistory &&
     !canSkipUniquenessDo &&
     env.UNIQUE_DO
   ) {
@@ -1463,23 +1443,6 @@ export async function executeClick(
           collectClickSpan(c, "unique-src:cookie", 0);
         }
       }
-    }
-    if (
-      !shortCircuitedByCookie &&
-      !parallelUniqueTask &&
-      (preShortCircuitedByVisitorHistory ||
-        canShortCircuitWithVisitorHistory(visitorHistoryCtx, {
-          bindVisitors: entryCampaignCfg?.bindVisitors,
-          hasFlowUniqueFilter: entryUsesUniquenessFilter,
-          campaignId: entryPayload.campaignId,
-          ttlSeconds: Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
-        }))
-    ) {
-      shortCircuitedByCookie = true;
-      unique = false;
-      globalUnique = false;
-      globalUniqueResolved = true;
-      collectClickSpan(c, "unique-src:trk-vh", 0);
     }
     if (!shortCircuitedByCookie) {
       if (canSkipUniquenessDo) {

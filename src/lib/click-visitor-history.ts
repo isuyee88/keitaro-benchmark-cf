@@ -3,7 +3,6 @@ import {
   decryptVisitorHistory,
   encryptVisitorHistory,
   formatVisitorHistorySetCookie,
-  hasRecentVisit,
   readCookieValue,
   recordVisitorHistory,
   resolveSharedCookieDomain,
@@ -18,6 +17,7 @@ export interface ClickVisitorHistoryEnv {
   VISITOR_COOKIE_SECRET_PREVIOUS?: string;
 }
 
+/** 近期访问记录不包含固定窗口边界或逐 Flow 判重状态。 */
 export interface ClickVisitorHistoryContext {
   enabled: boolean;
   sharedDomain: string | null;
@@ -91,27 +91,6 @@ export async function readClickVisitorHistory(
       state: null,
     };
   }
-}
-
-export function canShortCircuitWithVisitorHistory(
-  ctx: ClickVisitorHistoryContext,
-  opts: {
-    bindVisitors: string | null | undefined;
-    hasFlowUniqueFilter: boolean;
-    campaignId: string;
-    ttlSeconds: number;
-    nowSec?: number;
-  },
-): boolean {
-  if (!ctx.enabled || !ctx.state) return false;
-  if (opts.bindVisitors) return false;
-  if (opts.hasFlowUniqueFilter) return false;
-  if (!opts.campaignId) return false;
-  return hasRecentVisit(ctx.state, {
-    campaignId: opts.campaignId,
-    ttlSeconds: opts.ttlSeconds,
-    nowSec: opts.nowSec,
-  });
 }
 
 export async function buildClickVisitorHistorySetCookie(

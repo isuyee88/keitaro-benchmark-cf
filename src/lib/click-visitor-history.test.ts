@@ -9,11 +9,7 @@ import {
   encryptVisitorHistory,
   recordVisitorHistory,
 } from "../../shared/visitor-history-cookie";
-import {
-  buildClickVisitorHistorySetCookie,
-  canShortCircuitWithVisitorHistory,
-  readClickVisitorHistory,
-} from "./click-visitor-history";
+import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "./click-visitor-history";
 import type { Ct3TokenPayload } from "../types";
 
 vi.mock("../lib/edge-cache", async (importOriginal) => ({
@@ -198,65 +194,10 @@ describe("click-visitor-history pure adapter", () => {
     expect(tampered.enabled).toBe(true);
     expect(tampered.state).toBeNull();
   });
-
-  it("never short-circuits when bindVisitors is set or flow-level uniqueness filter is active", async () => {
-    const state = recordVisitorHistory(null, {
-      campaignId: "camp-1",
-      offerId: "offer-1",
-      landingId: "landing-1",
-      ts: 1_700_000_000,
-    });
-    const ctx = {
-      enabled: true,
-      sharedDomain: ".isuyee.com",
-      domainScope: ".isuyee.com",
-      state,
-    };
-
-    expect(
-      canShortCircuitWithVisitorHistory(ctx, {
-        bindVisitors: undefined,
-        hasFlowUniqueFilter: false,
-        campaignId: "camp-1",
-        ttlSeconds: 86_400,
-        nowSec: 1_700_000_100,
-      }),
-    ).toBe(true);
-
-    expect(
-      canShortCircuitWithVisitorHistory(ctx, {
-        bindVisitors: "s",
-        hasFlowUniqueFilter: false,
-        campaignId: "camp-1",
-        ttlSeconds: 86_400,
-        nowSec: 1_700_000_100,
-      }),
-    ).toBe(false);
-
-    expect(
-      canShortCircuitWithVisitorHistory(ctx, {
-        bindVisitors: "sl",
-        hasFlowUniqueFilter: false,
-        campaignId: "camp-1",
-        ttlSeconds: 86_400,
-        nowSec: 1_700_000_100,
-      }),
-    ).toBe(false);
-
-    expect(
-      canShortCircuitWithVisitorHistory(ctx, {
-        bindVisitors: undefined,
-        hasFlowUniqueFilter: true,
-        campaignId: "camp-1",
-        ttlSeconds: 86_400,
-        nowSec: 1_700_000_100,
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("/c/:token integration with __trk_vh", () => {
-  it("emits __trk_vh on first click and hits 0-DO fast dedup on second click carrying only __trk_vh", async () => {
+  it("uses DO for history alone but skips both DOs on a full uc hit", async () => {
     const campaignJson = JSON.stringify({
       campaignId: "camp-1",
       statePolicy: "exact",
@@ -301,7 +242,6 @@ describe("/c/:token integration with __trk_vh", () => {
     uniqueStub.isUniqueBatch.mockClear();
     globalUniqueStub.isUnique.mockClear();
 
-    // 2nd click: carries ONLY Cookie: __trk_vh=... (no `uc` cookie) -> 0 DO calls + unique-src:trk-vh
     const res2 = await app.request(
       `https://p.isuyee.com/c/${token}`,
       {
@@ -314,9 +254,19 @@ describe("/c/:token integration with __trk_vh", () => {
     );
     expect(res2.status).toBe(302);
     expect(uniqueStub.isUnique).toHaveBeenCalledTimes(0);
-    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(0);
-    expect(globalUniqueStub.isUnique).toHaveBeenCalledTimes(0);
-    expect(res2.headers.get("Server-Timing")).toContain("unique-src:trk-vh");
+    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(1);
+    expect(globalUniqueStub.isUnique).toHaveBeenCalledTimes(1);
+    const uc = extractCookiePair(setCookies1, "uc");
+    expect(uc).not.toBeNull();
+    const repeat = await app.request(
+      `https://p.isuyee.com/c/${token}`,
+      { headers: { Cookie: [uc, vhCookiePair].join("; ") } },
+      env,
+    );
+    expect(repeat.headers.get("Server-Timing")).toContain("unique-src:cookie");
+    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(1);
+    expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+    expect(globalUniqueStub.isUnique).toHaveBeenCalledTimes(1);
 
     const vhCookiePair2 = extractCookiePair(getSetCookies(res2), VISITOR_HISTORY_COOKIE_NAME);
     expect(vhCookiePair2).not.toBeNull();
@@ -332,6 +282,58 @@ describe("/c/:token integration with __trk_vh", () => {
       offerId: "offer-1",
       landingId: "landing-1",
     });
+  });
+
+  it("uses the new Flow's first-seen result even for a repeat campaign", async () => {
+    const history = recordVisitorHistory(null, { campaignId: "camp-1", offerId: "offer-1" });
+    const vh = await encryptVisitorHistory(history, VH_SECRET, ".isuyee.com");
+    const { env, uniqueStub, writeDataPoint } = makeClickEnv(
+      { VISITOR_COOKIE_SECRET: VH_SECRET },
+      {
+        campaignJson: JSON.stringify({ campaignId: "camp-1", statePolicy: "exact" }),
+        flowsJson: JSON.stringify([
+          {
+            flowId: "new-flow",
+            campaignId: "camp-1",
+            name: "New",
+            type: "regular",
+            state: "active",
+            position: 1,
+            weight: 100,
+            offerId: "offer-1",
+          },
+        ]),
+      },
+    );
+    uniqueStub.isUniqueBatch.mockResolvedValue({ isUnique: false, dupe: "ip_ua", perFlow: { "new-flow": true } });
+    const token = await ct3.sign(makePayload(), CLICK_SECRET);
+    const res = await app.request(`https://p.isuyee.com/c/${token}`, { headers: { Cookie: `__trk_vh=${vh}` } }, env);
+    expect(res.status).toBe(302);
+    expect(uniqueStub.isUniqueBatch.mock.calls[0]?.[2].flows).toEqual(["new-flow"]);
+    expect(writeDataPoint.mock.calls[0]?.[0].doubles[4]).toBe(1);
+  });
+
+  it("does not extend a fixed window when a repeat refreshes history just before expiry", async () => {
+    const { env, uniqueStub } = makeClickEnv(
+      { VISITOR_COOKIE_SECRET: VH_SECRET },
+      { campaignJson: JSON.stringify({ campaignId: "camp-1", statePolicy: "exact", cookiesTtl: 600 }) },
+    );
+    const token = await ct3.sign(makePayload(), CLICK_SECRET);
+    const url = `https://p.isuyee.com/c/${token}`;
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const first = getSetCookies(await app.request(url, {}, env));
+    const uc = extractCookiePair(first, "uc");
+    expect(uc).not.toBeNull();
+    clock.mockReturnValue(start + 590_000);
+    const repeat = await app.request(url, { headers: { Cookie: uc! } }, env);
+    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(1);
+    const recent = extractCookiePair(getSetCookies(repeat), VISITOR_HISTORY_COOKIE_NAME);
+    expect(recent).not.toBeNull();
+    clock.mockReturnValue(start + 601_000);
+    const next = await app.request(url, { headers: { Cookie: [uc, recent].join("; ") } }, env);
+    expect(next.status).toBe(302);
+    expect(uniqueStub.isUniqueBatch).toHaveBeenCalledTimes(2);
   });
 
   it("does NOT short-circuit when bindVisitors is active or when an active flow uses a uniqueness filter", async () => {
@@ -410,37 +412,48 @@ describe("/c/:token integration with __trk_vh", () => {
     expect(flowRes.headers.get("Server-Timing") ?? "").not.toContain("unique-src:trk-vh");
   });
 
-  it("suppresses __trk_vh Set-Cookie on Sec-GPC: 1 when honorGpc=true while still returning 302", async () => {
-    const runtimeSettings = JSON.stringify({
-      version: 1,
-      privacy: {
-        allowCollectingData: true,
-        consentMode: "off",
-        honorGpc: true,
-        ipMode: "full",
-      },
-    });
-    const { env } = makeClickEnv(
-      { VISITOR_COOKIE_SECRET: VH_SECRET },
-      { extraKv: { "settings:runtime:v1:test": runtimeSettings } },
-    );
-    const token = await ct3.sign(makePayload(), CLICK_SECRET);
-
-    const res = await app.request(
-      `https://p.isuyee.com/c/${token}`,
-      {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-          "Sec-GPC": "1",
+  for (const consentMode of ["off", "enforce"]) {
+    it(`suppresses history on GPC with consentMode=${consentMode}`, async () => {
+      const runtimeSettings = JSON.stringify({
+        version: 1,
+        privacy: {
+          allowCollectingData: true,
+          consentMode,
+          honorGpc: true,
+          ipMode: "full",
         },
-      },
-      env,
-    );
-    expect(res.status).toBe(302);
-    const setCookies = getSetCookies(res);
-    expect(setCookies.some((entry) => entry.startsWith(`${VISITOR_HISTORY_COOKIE_NAME}=`))).toBe(false);
-  });
+      });
+      const { env, uniqueStub, globalUniqueStub } = makeClickEnv(
+        { VISITOR_COOKIE_SECRET: VH_SECRET },
+        {
+          campaignJson: JSON.stringify({ campaignId: "camp-1", statePolicy: "exact" }),
+          extraKv: { "settings:runtime:v1:test": runtimeSettings },
+        },
+      );
+      const token = await ct3.sign(makePayload(), CLICK_SECRET);
 
+      const res = await app.request(
+        `https://p.isuyee.com/c/${token}`,
+        {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "Sec-GPC": "1",
+            Cookie: `__trk_vh=${await encryptVisitorHistory(recordVisitorHistory(null, { campaignId: "camp-1" }), VH_SECRET, ".isuyee.com")}`,
+          },
+        },
+        env,
+      );
+      expect(res.status).toBe(302);
+      if (consentMode === "enforce") {
+        expect(uniqueStub.isUniqueBatch).not.toHaveBeenCalled();
+        expect(uniqueStub.isUnique).not.toHaveBeenCalled();
+        expect(globalUniqueStub.isUnique).not.toHaveBeenCalled();
+        expect(extractCookiePair(getSetCookies(res), "uc")).toBeNull();
+      }
+      const setCookies = getSetCookies(res);
+      expect(setCookies.some((entry) => entry.startsWith(`${VISITOR_HISTORY_COOKIE_NAME}=`))).toBe(false);
+    });
+  }
   it("emits zero __trk_vh Set-Cookie headers when VISITOR_COOKIE_SECRET is unset", async () => {
     const { env } = makeClickEnv({});
     const token = await ct3.sign(makePayload(), CLICK_SECRET);
