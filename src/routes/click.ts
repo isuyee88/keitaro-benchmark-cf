@@ -35,7 +35,7 @@ import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource }
 import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
-import { trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
+import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -1439,6 +1439,7 @@ export async function executeClick(
       const canary = await trySelectFlowWithClickKernelFromKv({
         env,
         kv: env.DOMAIN_CONFIG_CACHE,
+        epoch: resolveBundleEpochFromConfigReads(configReads),
         campaignId: payload.campaignId,
         clickId,
         liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
