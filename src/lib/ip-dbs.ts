@@ -4,6 +4,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
+import { writeKvText } from "../infra/cache";
 import {
   IP_DB_SOURCES,
   splitCsvRow,
@@ -360,7 +361,26 @@ async function updateOneSource(
 
   // 仅在下载成功后才覆盖 KV；KV 写失败只标记该源 error，不阻断 run 的其它源。
   try {
-    await env.IP_DB_CACHE.put(`ipdb:raw:${source.id}`, body);
+    let putErr: unknown = null;
+    const ok = await writeKvText(
+      {
+        get: env.IP_DB_CACHE.get.bind(env.IP_DB_CACHE),
+        put: async (k: string, v: string, opts?: { expirationTtl?: number }) => {
+          try {
+            await env.IP_DB_CACHE.put(k, v, opts);
+          } catch (err) {
+            putErr = err;
+            throw err;
+          }
+        },
+        delete: env.IP_DB_CACHE.delete?.bind(env.IP_DB_CACHE) ?? (async () => {}),
+      },
+      `ipdb:raw:${source.id}`,
+      body,
+    );
+    if (!ok) {
+      throw putErr ?? new Error("kv put failed");
+    }
   } catch (err) {
     return writeErrorState(env, source, prev, nowIso, `kv put failed: ${fmtErr(err)}`, res.status);
   }
