@@ -70,4 +70,55 @@ describe("optimizer-engine executeApprovedProposal (#1190 P1-m)", () => {
     const scaleExec = await executeApprovedProposal(DB, scaleId, "admin");
     expect(scaleExec).toMatchObject({ ok: false, code: "unsupported_action" });
   });
+
+  it("blocks all optimization proposals fail-closed when ProfitDataQuality.safeForAutoOptimize is false", async () => {
+    const { generateOptimizationProposals } = await import("./optimizer-engine");
+    const { evaluateProfitDataQuality } = await import("./profit-quality");
+
+    const rows = [
+      {
+        campaignId: "59",
+        targetType: "zone" as const,
+        targetId: "zone-bad",
+        clicks: 40,
+        conversions: 0,
+        spend: 25,
+        revenue: 0,
+        payout: 5,
+      },
+      {
+        campaignId: "59",
+        targetType: "zone" as const,
+        targetId: "zone-good",
+        clicks: 100,
+        conversions: 8,
+        spend: 20,
+        revenue: 40,
+        payout: 5,
+      },
+    ];
+
+    const unsafeQuality = evaluateProfitDataQuality({
+      unconvertedCount: 2,
+      mappedSpend: 20,
+      unmappedSpend: 10,
+      windowEndIso: "2026-12-12T14:00:00.000Z",
+      nowIso: "2026-12-12T14:10:00.000Z",
+      maturityLagHours: 6,
+    });
+    expect(unsafeQuality.safeForAutoOptimize).toBe(false);
+    expect(generateOptimizationProposals(rows, {}, unsafeQuality)).toEqual([]);
+
+    const safeQuality = evaluateProfitDataQuality({
+      unconvertedCount: 0,
+      mappedSpend: 45,
+      unmappedSpend: 0,
+      windowEndIso: "2026-12-11T00:00:00.000Z",
+      nowIso: "2026-12-12T14:00:00.000Z",
+      maturityLagHours: 6,
+    });
+    expect(safeQuality.safeForAutoOptimize).toBe(true);
+    const allowed = generateOptimizationProposals(rows, {}, safeQuality);
+    expect(allowed.length).toBe(2);
+  });
 });
