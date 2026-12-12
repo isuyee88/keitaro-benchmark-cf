@@ -138,4 +138,51 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(Array.from(parseBlockedOfferIds(undefined))).toEqual([]);
     expect(Array.from(parseBlockedOfferIds(" 101, 202 , 101 "))).toEqual(["101", "202"]);
   });
+
+  it("readCanaryBundleFromKv reads precompiled single-key bundle from KV with L0 memo reuse", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle, resetClickKernelBundleL0 } = await import("./click-kernel-store");
+    const { readCanaryBundleFromKv } = await import("./click-kernel-canary");
+
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v1:ep1",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+    resetClickKernelBundleL0();
+
+    const first = await readCanaryBundleFromKv(kv, "59", "v1:ep1");
+    expect(first.source).toBe("kv");
+    expect(first.bundle?.campaignId).toBe("59");
+
+    const second = await readCanaryBundleFromKv(kv, "59", "v1:ep1");
+    expect(second.source).toBe("memo");
+    expect(second.bundle?.epoch).toBe("v1:ep1");
+  });
 });

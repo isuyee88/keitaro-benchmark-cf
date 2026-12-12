@@ -6,12 +6,33 @@
  * - 同步执行零 D1/KV/AE 读写：将已缓存 `LiveConfig` 投影为单键 `ClickKernelBundle`，交由 `evaluateClickKernel` 纯核裁决；
  * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
  */
-import { compileClickKernelBundle, evaluateClickKernel, type ClickKernelDecision } from "../core/click-kernel";
+import {
+  compileClickKernelBundle,
+  evaluateClickKernel,
+  type ClickKernelBundle,
+  type ClickKernelDecision,
+} from "../core/click-kernel";
 import type { NormalizedClickInput } from "./click-input";
-import { parseCanaryCampaignIds, shouldUseClickKernelCanary, type ClickKernelCanaryEnv } from "./click-kernel-store";
+import {
+  parseCanaryCampaignIds,
+  readClickKernelBundleCached,
+  shouldUseClickKernelCanary,
+  type ClickKernelCanaryEnv,
+} from "./click-kernel-store";
 import type { FlowConfig } from "./flow-config";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
+import type { KvLike } from "../infra/cache";
+
+export async function readCanaryBundleFromKv(
+  kv: KvLike | null | undefined,
+  campaignId: string,
+  epoch?: string | null,
+): Promise<{ source: "memo" | "kv" | "miss"; bundle: ClickKernelBundle | null }> {
+  const targetEpoch = epoch?.trim();
+  if (!targetEpoch) return { source: "miss", bundle: null };
+  return readClickKernelBundleCached(kv, targetEpoch, campaignId);
+}
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
@@ -26,6 +47,7 @@ export interface TrySelectCanaryInput {
   campaignId: string;
   clickId: string;
   liveConfig: LiveConfig | null | undefined;
+  bundle?: ClickKernelBundle | null;
   input: NormalizedClickInput;
   flows: readonly FlowConfig[];
   filterDeps?: FlowFilterDependencies;
@@ -56,8 +78,11 @@ function buildOfferSnapshots(live: NonNullable<LiveConfig>) {
 function extractCampaignMeta(live: NonNullable<LiveConfig>) {
   const campaign = live.campaign as {
     state?: string;
+    flowRotation?: "weighted" | "sequential" | "random";
     flow_rotation?: "weighted" | "sequential" | "random";
+    defaultOfferId?: string | null;
     default_offer_id?: string | null;
+    defaultSourceId?: string;
     default_source_id?: string;
   };
   const cfg = live.campaignConfig as {
@@ -65,30 +90,33 @@ function extractCampaignMeta(live: NonNullable<LiveConfig>) {
     flowRotation?: "weighted" | "sequential" | "random";
     defaultSourceId?: string;
   } | null;
+  const topDefaultOfferId = (live as { defaultOfferId?: string | null }).defaultOfferId;
   return {
     state: cfg?.state ?? campaign.state ?? "active",
-    flowRotation: cfg?.flowRotation ?? campaign.flow_rotation ?? "weighted",
-    defaultOfferId: campaign.default_offer_id ?? null,
-    defaultSourceId: cfg?.defaultSourceId ?? campaign.default_source_id ?? "",
+    flowRotation: cfg?.flowRotation ?? campaign.flowRotation ?? campaign.flow_rotation ?? "weighted",
+    defaultOfferId: topDefaultOfferId ?? campaign.defaultOfferId ?? campaign.default_offer_id ?? null,
+    defaultSourceId: cfg?.defaultSourceId ?? campaign.defaultSourceId ?? campaign.default_source_id ?? "",
   };
 }
 
 export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
   if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
   const live = opts.liveConfig;
-  if (!live?.campaign) return null;
+  if (!opts.bundle && !live?.campaign) return null;
 
-  const meta = extractCampaignMeta(live);
-  const bundle = compileClickKernelBundle({
-    campaignId: opts.campaignId,
-    epoch: "canary",
-    state: meta.state,
-    flowRotation: meta.flowRotation,
-    defaultOfferId: meta.defaultOfferId,
-    defaultSourceId: meta.defaultSourceId,
-    flows: opts.flows,
-    offers: buildOfferSnapshots(live),
-  });
+  const meta = live ? extractCampaignMeta(live) : null;
+  const bundle =
+    opts.bundle ??
+    compileClickKernelBundle({
+      campaignId: opts.campaignId,
+      epoch: "canary",
+      state: meta!.state,
+      flowRotation: meta!.flowRotation,
+      defaultOfferId: meta!.defaultOfferId,
+      defaultSourceId: meta!.defaultSourceId,
+      flows: opts.flows,
+      offers: buildOfferSnapshots(live!),
+    });
 
   const decision = evaluateClickKernel(bundle, {
     clickId: opts.clickId,
