@@ -13,10 +13,26 @@ import {
   type ClickKernelDecision,
 } from "../core/click-kernel";
 import type { NormalizedClickInput } from "./click-input";
-import { parseCanaryCampaignIds, shouldUseClickKernelCanary, type ClickKernelCanaryEnv } from "./click-kernel-store";
+import {
+  parseCanaryCampaignIds,
+  readClickKernelBundleCached,
+  shouldUseClickKernelCanary,
+  type ClickKernelCanaryEnv,
+} from "./click-kernel-store";
 import type { FlowConfig } from "./flow-config";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
+import type { KvLike } from "../infra/cache";
+
+export async function readCanaryBundleFromKv(
+  kv: KvLike | null | undefined,
+  campaignId: string,
+  epoch?: string | null,
+): Promise<{ source: "memo" | "kv" | "miss"; bundle: ClickKernelBundle | null }> {
+  const targetEpoch = epoch?.trim();
+  if (!targetEpoch) return { source: "miss", bundle: null };
+  return readClickKernelBundleCached(kv, targetEpoch, campaignId);
+}
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
@@ -62,8 +78,11 @@ function buildOfferSnapshots(live: NonNullable<LiveConfig>) {
 function extractCampaignMeta(live: NonNullable<LiveConfig>) {
   const campaign = live.campaign as {
     state?: string;
+    flowRotation?: "weighted" | "sequential" | "random";
     flow_rotation?: "weighted" | "sequential" | "random";
+    defaultOfferId?: string | null;
     default_offer_id?: string | null;
+    defaultSourceId?: string;
     default_source_id?: string;
   };
   const cfg = live.campaignConfig as {
@@ -71,11 +90,12 @@ function extractCampaignMeta(live: NonNullable<LiveConfig>) {
     flowRotation?: "weighted" | "sequential" | "random";
     defaultSourceId?: string;
   } | null;
+  const topDefaultOfferId = (live as { defaultOfferId?: string | null }).defaultOfferId;
   return {
     state: cfg?.state ?? campaign.state ?? "active",
-    flowRotation: cfg?.flowRotation ?? campaign.flow_rotation ?? "weighted",
-    defaultOfferId: campaign.default_offer_id ?? null,
-    defaultSourceId: cfg?.defaultSourceId ?? campaign.default_source_id ?? "",
+    flowRotation: cfg?.flowRotation ?? campaign.flowRotation ?? campaign.flow_rotation ?? "weighted",
+    defaultOfferId: topDefaultOfferId ?? campaign.defaultOfferId ?? campaign.default_offer_id ?? null,
+    defaultSourceId: cfg?.defaultSourceId ?? campaign.defaultSourceId ?? campaign.default_source_id ?? "",
   };
 }
 
@@ -116,4 +136,26 @@ export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): Canary
       ? undefined
       : opts.flows.find((f) => f.flowId === decision.flowId);
   return { handled: true, decision, selectedFlow };
+}
+
+export async function trySelectFlowWithClickKernelFromKv(
+  opts: Omit<TrySelectCanaryInput, "bundle"> & {
+    kv: KvLike | null | undefined;
+    epoch?: string | null;
+  },
+): Promise<(CanaryKernelSelection & { bundleSource: "memo" | "kv" | "compiled" }) | null> {
+  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch).catch(() => ({
+    source: "miss" as const,
+    bundle: null,
+  }));
+  const selection = trySelectFlowWithClickKernel({
+    ...opts,
+    bundle: cached.bundle,
+  });
+  if (!selection) return null;
+  return {
+    ...selection,
+    bundleSource: cached.bundle && cached.source !== "miss" ? cached.source : "compiled",
+  };
 }
