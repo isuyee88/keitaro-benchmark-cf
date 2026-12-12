@@ -3,12 +3,12 @@ import * as ipaddr from "ipaddr.js";
 import { z } from "zod";
 
 import { buildClickAttribution } from "../../shared/click-attribution";
+import { isClickIdIdentity } from "../../shared/click-id";
 import type { Env } from "../types";
 import { writeClickDataPoint } from "./ae";
 import { acquireClickAttributionStub, writeClickAttribution } from "./click-context-store";
 import { isLikelyBot, parseBrowser, parseCountry, parseDevice, parseOs } from "./dimensions";
 
-const PRINTABLE_ASCII_RE = /^[\x21-\x7E]{1,128}$/;
 const EMDASH_SITE_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const EMDASH_OFFER_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const EMDASH_SUB_ID_VALUE_RE = /^[\x21-\x7E]{1,100}$/;
@@ -19,9 +19,15 @@ const CLICK_ID_MACRO_RE = /(?:%7b|\{)(?:click_id|clickid|subid)(?:%7d|\})/gi;
 export const EMDASH_AB_ARMS = ["direct_302", "emdash_landing"] as const;
 export type EmdashAbArm = (typeof EMDASH_AB_ARMS)[number];
 
+const BLOCKED_INTERNAL_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home", ".lan", ".arpa"] as const;
+
+function isBlockedInternalHost(host: string): boolean {
+  return !host || host === "localhost" || BLOCKED_INTERNAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 function isSafePublicHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (!host || host === "localhost" || host.endsWith(".localhost")) return false;
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (isBlockedInternalHost(host)) return false;
   const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   const isIpLiteral = bare.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(bare) || /^0x[0-9a-f]+$|^\d+$/.test(bare);
   if (!isIpLiteral) return true;
@@ -37,10 +43,15 @@ function isSafePublicHost(hostname: string): boolean {
 }
 
 /**
- * Validates that an EmDash `/go` target URL is strictly `https:`, has no embedded credentials,
- * and does not target `localhost`, loopback, link-local, or private IP literals (SSRF / open-redirect guard).
+ * Validates that an EmDash `/go` target URL is strictly `https:`, has no embedded credentials
+ * or macro braces in the authority segment, and does not target `localhost`, internal TLDs,
+ * loopback, link-local, or private IP literals (SSRF / open-redirect guard).
  */
 export function isSafeEmdashTargetUrl(value: string): boolean {
+  const authority = /^https:\/\/([^/?#]*)/i.exec(value)?.[1];
+  if (!authority || authority.includes("{") || authority.includes("}") || /%7[bd]/i.test(authority)) {
+    return false;
+  }
   let url: URL;
   try {
     url = new URL(value);
@@ -100,7 +111,7 @@ export const v1EmdashGoSchema = z
     sourceId: z.string().trim().min(1).max(128).default("emdash_organic"),
     incomingClickId: z
       .string()
-      .regex(PRINTABLE_ASCII_RE, "incomingClickId must be 1..128 printable ASCII non-whitespace characters")
+      .refine(isClickIdIdentity, "incomingClickId must be a valid unified click ID or lowercase UUID")
       .optional(),
     placement: z.string().trim().max(64).optional(),
     emdashPostId: z.string().trim().max(128).optional(),

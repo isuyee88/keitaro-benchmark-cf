@@ -982,6 +982,50 @@ describe("POST /api/v1/events/emdash-go", () => {
     },
   };
 
+  it("returns 401 with anti-mixup headers and Server-Timing when token is missing or invalid", async () => {
+    const db = await createTestD1();
+    const badToken = "trk_live_emdash_invalid_token_value";
+    const cases: Array<{ label: string; headers: Record<string, string> }> = [
+      { label: "missing token", headers: { "content-type": "application/json" } },
+      {
+        label: "invalid token",
+        headers: {
+          authorization: `Bearer ${badToken}`,
+          "content-type": "application/json",
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const res = await app.request(
+        "/api/v1/events/emdash-go",
+        {
+          method: "POST",
+          headers: c.headers,
+          body: JSON.stringify(validPayload),
+        },
+        { DB: db } as any,
+      );
+      expect(res.status, c.label).toBe(401);
+      expect(res.headers.get("cache-control"), c.label).toBe("private, no-store, max-age=0");
+      expect(res.headers.get("vary"), c.label).toBe("Cookie, Accept-Encoding");
+      const st = res.headers.get("server-timing") ?? "";
+      expect(st, c.label).toContain("v1-auth;dur=");
+      expect(st, c.label).toContain("v1-total;dur=");
+      const body: any = await res.json();
+      expect(body).toEqual({
+        ok: false,
+        success: false,
+        error: {
+          code: "unauthorized",
+          message: "unauthorized",
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(body)).not.toContain(badToken);
+    }
+  });
+
   it("rejects agent:read and agent:operate with 403 unified V1 error envelope + v1_api_telemetry + anti-mixup headers", async () => {
     const db = await createTestD1();
     const readKey = await seedServiceKey(db, "agent:read");
@@ -1015,7 +1059,9 @@ describe("POST /api/v1/events/emdash-go", () => {
       expect(res.status).toBe(403);
       expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
       expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
-      expect(res.headers.get("server-timing") ?? "").toContain("v1-auth;dur=");
+      const st = res.headers.get("server-timing") ?? "";
+      expect(st).toContain("v1-auth;dur=");
+      expect(st).toContain("v1-total;dur=");
       const body: any = await res.json();
       expect(body).toEqual({
         ok: false,
@@ -1037,7 +1083,37 @@ describe("POST /api/v1/events/emdash-go", () => {
     expect(spy.events).toHaveLength(2);
   });
 
-  it("rejects non-https, credentialed, localhost, loopback, link-local, and private-IP targetUrl with 400 validation_error", async () => {
+  it("returns 400 invalid_json with anti-mixup headers and Server-Timing on malformed JSON body", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+
+    const res = await app.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+        },
+        body: "{not-valid-json",
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+    expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+    const st = res.headers.get("server-timing") ?? "";
+    expect(st).toContain("v1-auth;dur=");
+    expect(st).toContain("v1-validate;dur=");
+    expect(st).toContain("v1-total;dur=");
+    const err: any = await res.json();
+    expect(err.ok).toBe(false);
+    expect(err.success).toBe(false);
+    expect(err.error.code).toBe("invalid_json");
+  });
+
+  it("rejects non-https, credentialed, localhost/trailing-dot, internal TLD, authority-macro, loopback, link-local, private-IP targetUrl and invalid incomingClickId with 400 validation_error", async () => {
     const db = await createTestD1();
     const bridgeKey = await seedServiceKey(db, "emdash:bridge");
 
@@ -1045,7 +1121,15 @@ describe("POST /api/v1/events/emdash-go", () => {
       "http://partner.example.com/offer?subid={click_id}",
       "https://user:pass@partner.example.com/offer",
       "https://localhost/steal",
+      "https://localhost./steal",
       "https://sub.localhost/steal",
+      "https://sub.localhost./steal",
+      "https://printer.local/steal",
+      "https://metadata.google.internal/steal",
+      "https://1.0.0.127.in-addr.arpa/steal",
+      "https://{click_id}.example.com/offer",
+      "https://%7Bclick_id%7D.example.com/offer",
+      "https://example.com@{click_id}/offer",
       "https://127.0.0.1/steal",
       "https://169.254.169.254/latest/meta-data",
       "https://10.0.0.1/internal",
@@ -1071,11 +1155,39 @@ describe("POST /api/v1/events/emdash-go", () => {
       expect(res.status, `expected 400 for ${badUrl}`).toBe(400);
       expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
       expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+      const st = res.headers.get("server-timing") ?? "";
+      expect(st).toContain("v1-auth;dur=");
+      expect(st).toContain("v1-validate;dur=");
+      expect(st).toContain("v1-total;dur=");
       const err: any = await res.json();
       expect(err.ok).toBe(false);
       expect(err.success).toBe(false);
       expect(err.error.code).toBe("validation_error");
     }
+
+    const badClickIdRes = await app.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...validPayload, incomingClickId: "not-a-valid-click-id" }),
+      },
+      { DB: db } as any,
+    );
+    expect(badClickIdRes.status).toBe(400);
+    expect(badClickIdRes.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+    expect(badClickIdRes.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+    const badClickIdSt = badClickIdRes.headers.get("server-timing") ?? "";
+    expect(badClickIdSt).toContain("v1-auth;dur=");
+    expect(badClickIdSt).toContain("v1-validate;dur=");
+    expect(badClickIdSt).toContain("v1-total;dur=");
+    const badClickIdErr: any = await badClickIdRes.json();
+    expect(badClickIdErr.ok).toBe(false);
+    expect(badClickIdErr.success).toBe(false);
+    expect(badClickIdErr.error.code).toBe("validation_error");
   });
 
   it("issues distinct clickIds and 1:1 redirectUrls for 2 concurrent visitors, sets anti-mixup headers, schedules DO attribution via defer, and aligns CLICK_AE abExp/abArm", async () => {
@@ -1249,6 +1361,13 @@ describe("POST /api/v1/events/emdash-go", () => {
     );
 
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+    expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+    const st = res.headers.get("server-timing") ?? "";
+    expect(st).toContain("v1-auth;dur=");
+    expect(st).toContain("v1-validate;dur=");
+    expect(st).toContain("v1-commit;dur=");
+    expect(st).toContain("v1-total;dur=");
     const body: any = await res.json();
     expect(body.data.clickId).toBe(incomingClickId);
     expect(body.data.campaignId).toBe("cmp-explicit-1");
