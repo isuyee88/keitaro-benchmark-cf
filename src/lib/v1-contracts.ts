@@ -54,6 +54,7 @@ export const V1_ENDPOINT_SCOPES = {
   analyticsQuery: ["agent:read", "agent:operate"],
   costsIngest: ["agent:operate"],
   audit: ["agent:read", "agent:operate"],
+  entitiesRead: ["agent:read", "agent:operate"],
   emdashGo: ["emdash:bridge"],
 } as const satisfies Record<string, readonly ServiceApiScope[]>;
 
@@ -65,49 +66,25 @@ export interface V1EndpointDescriptor {
   dryRunSupported: boolean;
 }
 
+function ep(
+  method: "GET" | "POST",
+  path: string,
+  scopes: readonly ServiceApiScope[],
+  idempotent = true,
+  dryRunSupported = false,
+): V1EndpointDescriptor {
+  return { method, path, scopes, idempotent, dryRunSupported };
+}
+
 export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
-  {
-    method: "GET",
-    path: "/api/v1/capabilities",
-    scopes: V1_ENDPOINT_SCOPES.capabilities,
-    idempotent: true,
-    dryRunSupported: false,
-  },
-  {
-    method: "GET",
-    path: "/api/v1/overview",
-    scopes: V1_ENDPOINT_SCOPES.overview,
-    idempotent: true,
-    dryRunSupported: false,
-  },
-  {
-    method: "POST",
-    path: "/api/v1/analytics/query",
-    scopes: V1_ENDPOINT_SCOPES.analyticsQuery,
-    idempotent: true,
-    dryRunSupported: false,
-  },
-  {
-    method: "POST",
-    path: "/api/v1/costs/ingest",
-    scopes: V1_ENDPOINT_SCOPES.costsIngest,
-    idempotent: true,
-    dryRunSupported: true,
-  },
-  {
-    method: "GET",
-    path: "/api/v1/audit/:agentRunId",
-    scopes: V1_ENDPOINT_SCOPES.audit,
-    idempotent: true,
-    dryRunSupported: false,
-  },
-  {
-    method: "POST",
-    path: "/api/v1/events/emdash-go",
-    scopes: V1_ENDPOINT_SCOPES.emdashGo,
-    idempotent: false,
-    dryRunSupported: false,
-  },
+  ep("GET", "/api/v1/capabilities", V1_ENDPOINT_SCOPES.capabilities),
+  ep("GET", "/api/v1/overview", V1_ENDPOINT_SCOPES.overview),
+  ep("POST", "/api/v1/analytics/query", V1_ENDPOINT_SCOPES.analyticsQuery),
+  ep("POST", "/api/v1/costs/ingest", V1_ENDPOINT_SCOPES.costsIngest, true, true),
+  ep("GET", "/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit),
+  ep("GET", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead),
+  ep("GET", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead),
+  ep("POST", "/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, false),
 ] as const;
 
 export const V1_CAPABILITIES = {
