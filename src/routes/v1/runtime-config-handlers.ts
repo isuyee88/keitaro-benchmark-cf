@@ -10,7 +10,14 @@ import {
   type V1RuntimeConfigPutInput,
 } from "../../lib/v1-runtime-config";
 import { parseWriteHeaders, type WriteEnvelopeHeaders } from "../../lib/v1-write-guard";
-import { elapsedMs, finalizeV1Response, nowMs, parseJsonBody, recordAuthStage } from "./http-helpers";
+import {
+  elapsedMs,
+  finalizeIdempotentV1Outcome,
+  finalizeV1Response,
+  nowMs,
+  parseJsonBody,
+  recordAuthStage,
+} from "./http-helpers";
 
 export async function handleRuntimeConfigGet(c: Context<{ Bindings: Env }>, adapters: V1Adapters): Promise<Response> {
   const startedAt = nowMs();
@@ -112,37 +119,13 @@ export async function handleRuntimeConfigPut(c: Context<{ Bindings: Env }>, adap
       actorTrace: v.headers.actorTrace,
     });
   }
-  const outcome = res.outcome;
-  if (outcome.kind === "conflict") {
-    return finalizeV1Response(c, {
-      route,
-      status: 409,
-      body: v1Err(outcome.code, outcome.error),
-      startedAt,
-      authMs,
-      telemetry: adapters.telemetry,
-      actorTrace: v.headers.actorTrace,
-    });
-  }
-  const revisionId =
-    outcome.kind === "committed"
-      ? outcome.revisionIds[0]
-      : outcome.kind === "replayed"
-        ? (outcome.revisionId ?? undefined)
-        : undefined;
-  return finalizeV1Response(c, {
+  return finalizeIdempotentV1Outcome(c, {
     route,
-    status: outcome.statusCode as ContentfulStatusCode,
-    body: v1Ok(outcome.body, {
-      requestId,
-      replayed: outcome.kind === "replayed",
-      dryRun: outcome.kind === "dry_run",
-      revisionId,
-      telemetryStages: adapters.telemetry.getStages(),
-    }),
+    requestId,
     startedAt,
     authMs,
     telemetry: adapters.telemetry,
     actorTrace: v.headers.actorTrace,
+    outcome: res.outcome,
   });
 }
