@@ -27,6 +27,8 @@
 // - 不新增 D1 查询：cold fill 只复用 loadLiveClickConfig 的一次 batch 与 loadLandingHtml 的一次读。
 // - 命中/回源类型经 onSource 回报（memo|cache|kv|d1），供线上统计命中率。
 import { loadLiveClickConfig } from "./live-click-config";
+import { compileBundleFromLiveConfig } from "./click-kernel-canary";
+import { publishClickKernelBundle } from "./click-kernel-store";
 import { hotPathSession, hotPathReadMode, prepareStmt, queryOne, type HotPathReadMode } from "../infra/db";
 import { readKvText } from "../infra/cache";
 import {
@@ -1104,6 +1106,12 @@ async function prewarmCampaignConfig(
       await writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env));
       await cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds });
     }
+    const bundleEpoch = token ? `${version}:${token}` : version;
+    await publishClickKernelBundle(
+      cache,
+      compileBundleFromLiveConfig(campaignId, bundleEpoch, config),
+      ttlSeconds,
+    ).catch(() => false);
     return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */
