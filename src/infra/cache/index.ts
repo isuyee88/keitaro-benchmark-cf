@@ -41,9 +41,11 @@ export {
   deleteKvKey,
   readKvJson,
   readKvText,
+  readKvTextStatus,
   writeKvJson,
   writeKvText,
   type KvLike,
+  type KvTextStatusResult,
 } from "../../lib/kv-store";
 export { TieredCache, type TieredCacheOptions } from "../../lib/tiered-cache";
 
