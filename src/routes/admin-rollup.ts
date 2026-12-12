@@ -75,63 +75,84 @@ adminRollup.post("/", async (c) => {
   }
 });
 
-adminRollup.get("/status", async (c) => {
-  const limit = Number(c.req.query("limit") ?? 48);
-  const before = c.req.query("before");
-  const until = c.req.query("until_iso") ?? new Date().toISOString();
-  const canonical = (value: string) =>
-    value.length <= 64 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200)
-    return c.json({ ok: false, error: "bad limit, 1..200 required" }, 400);
-  if (before !== undefined && (!canonical(before) || !isHourISO(before)))
-    return c.json({ ok: false, error: "bad before, whole-hour UTC ISO required" }, 400);
-  if (!canonical(until)) return c.json({ ok: false, error: "bad until_iso, canonical UTC ISO required" }, 400);
-  // #528：Maintenance → System 日志改服务端检索（此前只在已加载的 48 行里客户端过滤，
-  // 排障要按错误文本翻页找历史记录）。q 同时匹配小时与错误文本，level 精确过滤成败。
-  const since = c.req.query("since_iso");
-  if (since !== undefined && (!canonical(since) || !isHourISO(since)))
-    return c.json({ ok: false, error: "bad since_iso, whole-hour UTC ISO required" }, 400);
-  if (since !== undefined && since >= until)
-    return c.json({ ok: false, error: "since_iso must be before until_iso" }, 400);
-  const rawLevel = c.req.query("level");
-  const level = rawLevel === "ok" || rawLevel === "error" ? rawLevel : undefined;
-  if (rawLevel !== undefined && !level) return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
-  let q: string | undefined;
-  try {
-    q = parseLogSearch(c.req.queries("q"));
-  } catch (error) {
-    return c.json({ ok: false, error: (error as Error).message }, 400);
-  }
+function isCanonicalUtcIso(value: string): boolean {
+  return value.length <= 64 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
 
+interface RollupStatusQuery {
+  limit: number;
+  before?: string;
+  until: string;
+  since?: string;
+  level?: "ok" | "error";
+  q?: string;
+}
+
+function parseRollupStatusQuery(
+  query: (key: string) => string | undefined,
+  queries: (key: string) => string[] | undefined,
+): { ok: true; value: RollupStatusQuery } | { ok: false; error: string } {
+  const limit = Number(query("limit") ?? 48);
+  const before = query("before");
+  const until = query("until_iso") ?? new Date().toISOString();
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) return { ok: false, error: "bad limit, 1..200 required" };
+  if (before !== undefined && (!isCanonicalUtcIso(before) || !isHourISO(before)))
+    return { ok: false, error: "bad before, whole-hour UTC ISO required" };
+  if (!isCanonicalUtcIso(until)) return { ok: false, error: "bad until_iso, canonical UTC ISO required" };
+  const since = query("since_iso");
+  if (since !== undefined && (!isCanonicalUtcIso(since) || !isHourISO(since)))
+    return { ok: false, error: "bad since_iso, whole-hour UTC ISO required" };
+  if (since !== undefined && since >= until) return { ok: false, error: "since_iso must be before until_iso" };
+  const rawLevel = query("level");
+  const level = rawLevel === "ok" || rawLevel === "error" ? rawLevel : undefined;
+  if (rawLevel !== undefined && !level) return { ok: false, error: "bad level, ok|error required" };
+  try {
+    return { ok: true, value: { limit, before, until, since, level, q: parseLogSearch(queries("q")) } };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+function buildRollupStatusWhere(q: RollupStatusQuery): { sql: string; params: (string | number)[] } {
   const where = ["hour_utc < ?"];
-  const params: (string | number)[] = [until];
-  if (since !== undefined) {
+  const params: (string | number)[] = [q.until];
+  if (q.since !== undefined) {
     where.push("hour_utc >= ?");
-    params.push(since);
+    params.push(q.since);
   }
-  if (before !== undefined) {
+  if (q.before !== undefined) {
     where.push("hour_utc < ?");
-    params.push(before);
+    params.push(q.before);
   }
-  if (level) {
+  if (q.level) {
     where.push("ok = ?");
-    params.push(level === "ok" ? 1 : 0);
+    params.push(q.level === "ok" ? 1 : 0);
   }
-  if (q) {
-    // LIKE 通配符按字面匹配：用户输入的 % 与 _ 不做通配。
-    const needle = `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
+  if (q.q) {
+    const needle = `%${q.q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
     where.push("(hour_utc LIKE ? ESCAPE '\\' OR error LIKE ? ESCAPE '\\')");
     params.push(needle, needle);
   }
+  return { sql: where.join(" AND "), params };
+}
+
+adminRollup.get("/status", async (c) => {
+  const parsed = parseRollupStatusQuery(
+    (k) => c.req.query(k),
+    (k) => c.req.queries(k),
+  );
+  if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+  const q = parsed.value;
+  const { sql, params } = buildRollupStatusWhere(q);
   try {
     const records = await queryAll<Record<string, unknown>>(
       c.env.DB,
       `SELECT hour_utc AS hour, rows, ok, error, updated_at AS updatedAt FROM rollup_runs
-       WHERE ${where.join(" AND ")} ORDER BY hour_utc DESC LIMIT ?`,
-      [...params, limit + 1],
+       WHERE ${sql} ORDER BY hour_utc DESC LIMIT ?`,
+      [...params, q.limit + 1],
     );
-    const hasMore = records.length > limit;
-    const runs = records.slice(0, limit).map((r: any) => ({
+    const hasMore = records.length > q.limit;
+    const runs = records.slice(0, q.limit).map((r) => ({
       hour: String(r.hour),
       rows: Number(r.rows) || 0,
       ok: Number(r.ok) === 1,
@@ -141,11 +162,11 @@ adminRollup.get("/status", async (c) => {
     return c.json({
       ok: true,
       runs,
-      limit,
-      until_iso: until,
-      since_iso: since ?? null,
-      level: level ?? null,
-      q,
+      limit: q.limit,
+      until_iso: q.until,
+      since_iso: q.since ?? null,
+      level: q.level ?? null,
+      q: q.q,
       has_more: hasMore,
       next_before: hasMore ? runs.at(-1)!.hour : null,
     });
