@@ -1,0 +1,63 @@
+# Next-Gen v2 目标态演进实施计划与进展回写（2026-12-12）
+
+> **日期**：2026-12-12（Asia/Shanghai）
+> **上位蓝图**：[`2026-12-12-next-gen-tracker-design.md`](../specs/2026-12-12-next-gen-tracker-design.md)（目标态演进方向）
+> **现阶段实施主线与红线**：[`2026-12-12-tracker-v2-strangler-architecture.md`](../specs/2026-12-12-tracker-v2-strangler-architecture.md) · [`2026-12-12-observability-identity-and-attribution-telemetry.md`](../specs/2026-12-12-observability-identity-and-attribution-telemetry.md)
+> **实测证据基线**：[`docs/evidence/2026-12-12-phase3-perf-quota-baseline.md`](../../evidence/2026-12-12-phase3-perf-quota-baseline.md)（生产 `gh-22b6e657` / `gh-08bd08bd`，DB `1.69.0`）
+
+---
+
+## 1. 最小化核心指标验证回写（全部已取得生产实测证据）
+
+| 核心目标 | 硬阈值 | 2026-12-12 生产实测结果 | 证据来源 | 状态 |
+|---|---|---|---|---|
+| **客户端 302 首跳 P95** | `< 150 ms`（挑战 `< 120 ms`） | 海外无代理 US 实测：`Warm-Fresh = 46.52 ms`，`Warm-Returning = 54.67 ms`（Worker P95 = `0 ms`）；单键冷读后 Cold Worker P95 `307 ms → 118 ms`（↓61.6%） | GHA Run `48983182350`（`gh-22b6e657`） | ✅ 已达标 |
+| **点击链路热缓存命中率** | `> 98%` | 海外与 5 国可见 Edge CDP 实测稳态 **`100%`**（`memo / l1`，0 D1 / 0 KV） | Run `48983182350` + Edge CDP 5 国实测 | ✅ 已达标 |
+| **Workers 额度消耗** | `≤ 2 req/click`（DO `≤ 1`） | Cloudflare GraphQL Analytics 账单实证：**`1.53 req/click`**，DO **`0.94 DO/click`**（0 errors） | CF GraphQL 4 分钟窗口核对 | ✅ 已达标 |
+| **共享加密访客历史 `__trk_vh`** | 三平面同密钥加解密 + 隐私门控 | 三平面生产 Worker 已同步 `VISITOR_COOKIE_SECRET`，`p.isuyee.com/c/59` 正常下发并回放 `__trk_vh` | Run `48983182350` | ✅ 已达标 |
+| **EmDash + Agents SDK 升级** | 升至最新稳定版 + 回归绿 | `agents` `0.33.0 → 0.36.0`，`@cloudflare/codemode` `0.5.6 → 0.5.7`，`emdash` `1.3.1 → 1.7.1` | `affiliate-cloudflare-stack` PR #76（已合入） | ✅ 已完成 |
+
+---
+
+## 2. 已落地实施回写（PR 清单）
+
+### 2.1 Tracker 平面（`isuyee88/keitaro-benchmark-cf`）
+
+- [x] **PR #1289** — Phase 1 唯一利润账本多币种统一、`service_api_keys` 多作用域、写操作三件套幂等/Dry-Run/审计、5 组 `/api/v1/*` 契约与 `__trk_vh` 协议（已合入 `main`）
+- [x] **PR #1290** — 点击热路径接入 `__trk_vh` 隐私门控 + `ops/scripts/ci/perf-quota-probe.mjs`（已合入 `main`）
+- [x] **PR #1291** — Phase 3 架构硬门禁（ESLint + backend-gates G3 禁 `src/core/click-kernel/**` import D1）与 0-D1 纯函数点击内核 + Flagship 端口（已合入 `main`）
+- [x] **PR #1292** — Phase 3 0 副作用异步影子评估适配器（`src/lib/click-kernel-shadow.ts`）与 `click.ts` `waitUntil` 接线（已合入 `main`）
+- [x] **PR #1293** — Phase 3 单键编译快照 KV 存储层（`src/lib/click-kernel-store.ts`）与 Campaign 灰度门控（已合入 `main`）
+- [x] **PR #1294** — 文档定位更正：明确 `2026-12-12-next-gen-tracker-design.md` 为目标态演进蓝图（已合入 `main`）
+- [x] **PR #1295** — Phase 4 前端 `Dashboard` bootstrap 预取键单一真源与单次请求复用（已合入 `main`）
+- [x] **PR #1296** — 修复 `perf-quota-probe.mjs` 缓存命中计数 + 新增 `three-plane-smoke.mjs` + `.github/workflows/overseas-perf-probe.yml`（已合入 `main`）
+- [x] **PR #1297 / #1300** — 归档 2026-12-12 海外复测、CF Analytics 账单与 5 国可见 Edge CDP 实测证据（已合入 `main`）
+- [x] **PR #1298 / #1299** — 单键冷读 `livecfg:v2:latest:<campaignId>` 与全站活跃 Campaign Cron 定时预热（已合入 `main` 并上线 `gh-08bd08bd`）
+- [x] **PR #1301** — Phase 2 优化器接入 `ProfitDataQuality.safeForAutoOptimize` fail-closed 前置安全闸门（已合入 `main`）
+- [ ] **PR #1302** — Cloudflare Workers Versions 渐进式灰度放量（5/25/50/100）与 3 秒一键回滚工具 `ops/scripts/dev/cf-gradual-deploy.mjs`（已提 PR，等待 CI 自动合入）
+- [ ] **PR #1303** — Next-Gen v2 `GET /api/v1/entities/:type` 与 `GET /api/v1/entities/:type/:id` 最小权限只读原子契约（已提 PR，等待 CI 自动合入）
+
+### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
+
+- [x] **PR #74** — Agent Hub 最小权限 `/api/v1/*` 客户端、Phase 2 安全基线（B2 两档新建策略、统一日敞口护栏、AI Gateway `cf-aig-collect-log-payload: false`）、W3C `traceparent` 与 EmDash `/go` 桥接 + `__trk_vh`（已合入 `main`，重复草稿 PR #75 已关闭）
+- [x] **PR #76** — 升级 Cloudflare Agents SDK `0.36.0`、`@cloudflare/codemode` `0.5.7` 与 `dongtaiworkers` `emdash` `1.7.1`（44/44 + 23/23 回归通过，已合入 `main`）
+- [x] 生产 Secrets 同步：已在 D1 `service_api_keys` 签发 4 把最小权限密钥并写入 `cloudflare-agent-feishu`（`TRACKER_KEY_AGENT_READ/OPERATE/DELETE`）与 `dongtaiworkers-emdash`（`TRACKER_KEY_EMDASH_BRIDGE`），三平面同步 `VISITOR_COOKIE_SECRET`。
+
+---
+
+## 3. 后续演进 Todo 清单（按优先级分波推进）
+
+### Wave A · 三平面线上部署与原子契约收口（当前进行中）
+- [ ] A1：补齐 `cloudflare-agent-feishu` `wrangler.toml` 历史 DO migration `v6` 声明并完成 Agent Hub 与 `dongtaiworkers-emdash` 最新 `main` 部署上线
+- [ ] A2：在生产执行 `ops/scripts/ci/three-plane-smoke.mjs`（含 `/api/v1/capabilities` W3C `traceparent` + EmDash `/go` 并发零串号）并归档全绿证据
+- [ ] A3：落地 `PATCH /api/v1/entities/:type/:id` 标准原子写契约（`agent:operate` 最小权限 + `Idempotency-Key` + `X-Dry-Run` + `X-Actor-Trace` + `entity_revisions` 审计 + 触发定向缓存失效）
+- [ ] A4：落地 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` 强制审批凭据门禁），补齐目标态 12 个标准原子接口
+
+### Wave B · Phase 2 单切片自主盈利实盘（PropellerAds × Impact/PB × `em.isuyee.com`）
+- [ ] B1：在生产启用 1 个隔离靶场 Campaign（配对照组），在 Agent Hub 将 `APPROVAL_POLICY_MODE` 切至 `enforce` 且 fail-closed
+- [ ] B2：跑满 7 天影子/回放对账（未批准删除 = 0、超时重复加预算 = 0、媒体暂停回读确认 = 100%）后切有限预算实盘
+
+### Wave C · Phase 3/4 渐进式灰度与前端对照收口
+- [ ] C1：使用 `ops/scripts/dev/cf-gradual-deploy.mjs` 按 `5% → 25% → 50% → 100%` 灰度验证 `click-kernel` 新内核与 Flagship (`cf-track`) 紧急熔断开关
+- [ ] C2：基于生产 RUM（LCP / INP / CLS P75）与买手任务耗时对照决定是否启动前端轻量 UI Kit 原型门禁（`/dev/kit`）
+- [ ] C3：全量技能切离老 `cf-tracking`（`t.isuyee.com`）后归档退役旧 Worker 与冗余脚本
