@@ -1541,4 +1541,34 @@ describe("POST /api/v1/events/emdash-go", () => {
     expect(badFpBody.error.code).toBe("validation_error");
     expect(spy.events[2].traceId).toBe(traceId);
   });
+
+  it("exposes POST /api/v1/events/emdash-cta with identical emdash:bridge contract & anti-mixup headers", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+
+    const res = await app.request(
+      "/api/v1/events/emdash-cta",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          siteKey: "em-isuyee",
+          offerSlug: "surfshark-vpn",
+          targetUrl: "https://partner.example.com/offer?subid={click_id}",
+        }),
+      },
+      { DB: db } as any,
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("private");
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const body = (await res.json()) as { ok: boolean; data: { clickId: string; redirectUrl: string } };
+    expect(body.ok).toBe(true);
+    expect(isUnifiedClickId(body.data.clickId)).toBe(true);
+    expect(body.data.redirectUrl).toContain(body.data.clickId);
+  });
 });

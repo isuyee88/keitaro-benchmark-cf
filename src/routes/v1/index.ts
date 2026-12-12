@@ -385,6 +385,11 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     timedRequireApiKey("/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, adaptersFactory, { antiMixup: true }),
     (c) => handleEmdashGo(c, resolveV1Adapters(c, adaptersFactory)),
   );
+  router.post(
+    "/events/emdash-cta",
+    timedRequireApiKey("/api/v1/events/emdash-cta", V1_ENDPOINT_SCOPES.emdashGo, adaptersFactory, { antiMixup: true }),
+    (c) => handleEmdashGo(c, resolveV1Adapters(c, adaptersFactory)),
+  );
 
   return router;
 }
