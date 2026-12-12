@@ -57,6 +57,17 @@ import { pairedRows, pairedVisitorBinding, pickPairedRow } from "../lib/paired-v
 import { loadEligiblePairedRows } from "../lib/paired-candidate-eligibility";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+import {
+  clickPhaseSegments,
+  collectClickMark,
+  collectClickSpan,
+  d7ZeroSignal,
+  formatClickServerTiming,
+  getClickSpans,
+  timedClickPhase as timed,
+  type ClickPhaseSegments,
+  type D7ZeroCtx,
+} from "../lib/click-telemetry";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
@@ -141,73 +152,22 @@ const ct3 = createCt3();
 /** #103：等权随机（flow_rotation=random）——忽略 weight，hash 抽签均匀落组内任一 active flow。 */
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
-/** 每请求的阶段耗时（供 Server-Timing 输出；WeakMap 避免污染 Context 类型）。 */
-const clickSpans = new WeakMap<object, Array<{ name: string; ms: number }>>();
-/** 阶段检查点（相对 handler 起点的累计毫秒）：直接写进 Server-Timing，无需开日志。 */
-const clickMarks = new WeakMap<object, Array<{ label: string; t: number }>>();
-export function collectClickMark(context: object, label: string, t: number): void {
-  const marks = clickMarks.get(context) ?? [];
-  marks.push({ label, t });
-  clickMarks.set(context, marks);
-}
-export function collectClickSpan(context: object, name: string, ms: number): void {
-  const spans = clickSpans.get(context) ?? [];
-  spans.push({ name, ms: Math.round(ms * 10) / 10 });
-  clickSpans.set(context, spans);
-}
-
-/** #1187 AE 分段耗时（d14–d16）口径的唯一实现：只读**已有** ph-* 检查点的差值，
- *  不新增 performance.now() 采样点、不新增 I/O、不改变 302 时序。
- *  某段两端标记缺一（该路径没有跑这个阶段，例如 blocked / parent / 无判重 / inline uncapped offer）
- *  → 0 = 未采集；与 src/lib/ae.ts ClickAnalyticsRow 注释、AE d14–d16 完全同源。
- *  同一批 marks 也写进 Server-Timing（ph-*），因此线上可用 curl 交叉核对 AE 值。 */
-export interface ClickPhaseSegments {
-  configMs: number;
-  uniqueMs: number;
-  capacityMs: number;
-}
-export function clickPhaseSegments(context: object): ClickPhaseSegments {
-  const marks = clickMarks.get(context) ?? [];
-  const between = (from: string, to: string) => {
-    const start = marks.find((mark) => mark.label === from)?.t;
-    const end = marks.find((mark) => mark.label === to)?.t;
-    return start === undefined || end === undefined ? 0 : Math.max(0, Math.round(end - start));
-  };
-  return {
-    configMs: between("start", "config-loaded"),
-    uniqueMs: between("pre-uniqueness", "post-uniqueness"),
-    capacityMs: between("pre-capacity-offer", "post-capacity-offer"),
-  };
-}
-
-/**
- * #perf 分阶段计时：阶段耗时进入 Server-Timing 响应头（生产可观测，无需开日志）。
- * enabled=false 时只做两次 performance.now()，不写头也不打日志。
- */
-async function timed<T>(enabled: boolean, context: object, phase: string, run: () => Promise<T>): Promise<T> {
-  const startedAt = performance.now();
-  try {
-    return await run();
-  } finally {
-    const ms = performance.now() - startedAt;
-    // 始终收集（响应头可观测）；日志只在 CLICK_TIMING_LOG=true 时输出，避免常态刷日志。
-    collectClickSpan(context, phase, ms);
-    if (enabled) console.log({ event: "click-timing", phase, ms: Math.round(ms * 10) / 10 });
-  }
-}
+export {
+  clickPhaseSegments,
+  collectClickMark,
+  collectClickSpan,
+  d7ZeroSignal,
+  type ClickPhaseSegments,
+  type D7ZeroCtx,
+};
 
 export const click = new Hono<{ Bindings: Env }>();
 
 // #perf：把点击热路径的分阶段耗时写进 Server-Timing 响应头，生产可直接用 curl 观测，无需开日志。
 click.use("*", async (c, next) => {
   await next();
-  const spans = clickSpans.get(c) ?? [];
-  const marks = clickMarks.get(c) ?? [];
-  if (!spans.length && !marks.length) return;
-  const value = [
-    ...marks.map((m) => `ph-${m.label};dur=${m.t}`),
-    ...spans.map((span) => `${span.name};dur=${span.ms}`),
-  ].join(", ");
+  const value = formatClickServerTiming(c);
+  if (!value) return;
   try {
     c.res.headers.append("Server-Timing", value);
   } catch {
@@ -317,34 +277,6 @@ function clearFlowCapExhaustedFor(campaignId: string, flowId: string): void {
 
 export function resetFlowCapExhaustedMemo(): void {
   flowCapExhaustedMemo.clear();
-}
-
-/** #1091 观测：AE 写盘时 double7(bridgeTimeMs) 非正的 collectClicks 行打标（仅审计异常，不伪造 0）。
- * 覆盖主302/v2/direct/action 四分支；blocked/:blocked 与 parent 无 outboundAction 语义，不打标。 */
-export interface D7ZeroCtx {
-  hasExecutionCtx: boolean;
-  ipReputationSettled: boolean;
-}
-export function d7ZeroSignal(row: ClickAnalyticsRow, ctx: D7ZeroCtx): Record<string, unknown> | null {
-  if (typeof row.bridgeTimeMs === "number" && row.bridgeTimeMs > 0) return null;
-  if (row.context?.outboundAction === undefined) return null;
-  const c = (row.context ?? {}) as Record<string, unknown>;
-  return {
-    event: "click_d7_zero",
-    clickId: row.clickId,
-    campaignId: row.campaignId,
-    offerId: row.offerId,
-    flowId: row.flowId,
-    outboundAction: row.context.outboundAction,
-    httpStatus: row.httpStatus,
-    bridgeTimeMs: row.bridgeTimeMs,
-    cfgSrc: typeof c.cfgSrc === "string" ? c.cfgSrc : undefined,
-    capSrc: typeof c.capSrc === "string" ? c.capSrc : undefined,
-    isUnique: row.isUnique,
-    isBot: row.isBot,
-    hasExecutionCtx: ctx.hasExecutionCtx,
-    ipReputationSettled: ctx.ipReputationSettled,
-  };
 }
 
 let hasProcessedLiveClick = false;
@@ -2802,7 +2734,7 @@ export async function executeClick(
     // #perf D1 落地证据：把本击命中了哪些回源段也记入 AE，才能按「真实用户」区分
     // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
     const servedFromD1: string[] = [];
-    for (const span of clickSpans.get(c) ?? []) {
+    for (const span of getClickSpans(c)) {
       // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
       if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
     }
