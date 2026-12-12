@@ -59,6 +59,8 @@ export const V1_ENDPOINT_SCOPES = {
   entitiesDelete: ["agent:delete"],
   runtimeConfigRead: ["agent:read", "agent:operate"],
   runtimeConfigOperate: ["agent:operate"],
+  bundlesPublish: ["agent:operate"],
+  canaryHealth: ["agent:read", "agent:operate"],
   emdashGo: ["emdash:bridge"],
 } as const satisfies Record<string, readonly ServiceApiScope[]>;
 
@@ -88,6 +90,8 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
   ep("GET", "/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit),
   ep("GET", "/api/v1/runtime-config", V1_ENDPOINT_SCOPES.runtimeConfigRead),
   ep("PUT", "/api/v1/runtime-config", V1_ENDPOINT_SCOPES.runtimeConfigOperate, true, true),
+  ep("POST", "/api/v1/bundles/:campaignId/publish", V1_ENDPOINT_SCOPES.bundlesPublish, true, true),
+  ep("GET", "/api/v1/health/canary", V1_ENDPOINT_SCOPES.canaryHealth),
   ep("GET", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead),
   ep("POST", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesOperate, true, true),
   ep("GET", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead),
