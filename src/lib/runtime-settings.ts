@@ -3,7 +3,7 @@
 // 点击实时分配通过 live-click-config 从 primary D1 读取，再复用 buildRuntimeSettings。
 // 此处 KV loader 保留给其他消费者和无 DB 的单测；未命中时由管理保存与 Cron 回填。
 import type { Env } from "../types";
-import { writeKvText } from "../infra/cache";
+import { readKvTextStrict, writeKvText } from "../infra/cache";
 import { queryAll } from "../infra/db";
 import {
   botSettingsSchema,
@@ -112,7 +112,7 @@ export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>
 export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
   const fallback = defaultRuntimeSettings();
   try {
-    const raw = await env.DOMAIN_CONFIG_CACHE.get(runtimeSettingsKey(env));
+    const raw = await readKvTextStrict(env.DOMAIN_CONFIG_CACHE, runtimeSettingsKey(env));
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<RuntimeSettings>;
     return {
