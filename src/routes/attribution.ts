@@ -23,31 +23,35 @@ function sinceDefault(): string {
   return new Date(Date.now() - 24 * 3600_000).toISOString();
 }
 
+async function readOptionalConversion(db: D1Database, clickId: string) {
+  try {
+    const rows = await readConversionAttribution(db, clickId);
+    return rows && rows.length > 0 ? rows : null;
+  } catch {
+    return null;
+  }
+}
+
 attribution.get("/", async (c) => {
   const clickId = c.req.query("clickId");
   if (!clickId) return c.json({ ok: false, error: "need ?clickId=" }, 400);
   const since = c.req.query("since_iso") || sinceDefault();
 
   // 主路：AE 回查（失败 → 502，不吞错）。
-  let ae: AttributionRow[] = [];
+  let ae: AttributionRow[];
   try {
-    ae = await queryClickMatch<AttributionRow>(
+    const raw = await queryClickMatch<AttributionRow>(
       c.env.ANALYTICS_SQL,
       clickMatchQuery(clickId, since, clickAeDataset(c.env.ENVIRONMENT)),
     );
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "ae match failed" }, 502);
+    ae = mapClickRows(raw);
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : "ae match failed";
+    return c.json({ ok: false, error: msg || "ae match failed" }, 502);
   }
-  ae = mapClickRows(ae);
 
   // 附路：D1 转化归因读封装（表不存在返回 null，不报错、不写）。
-  let conversion = null;
-  try {
-    const rows = await readConversionAttribution(c.env.DB, clickId);
-    conversion = rows && rows.length > 0 ? rows : null;
-  } catch {
-    conversion = null;
-  }
+  const conversion = await readOptionalConversion(c.env.DB, clickId);
 
   const matched = ae.length > 0;
   return c.json({

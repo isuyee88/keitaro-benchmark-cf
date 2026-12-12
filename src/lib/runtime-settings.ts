@@ -186,12 +186,18 @@ export function aliasParamNames(settings: RuntimeSettings, key: string): string[
   return [...seen];
 }
 
+function stripControlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) out += value[i];
+  }
+  return out;
+}
+
 function cleanParam(v: string | null): string {
   if (!v) return "";
-  return v
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .slice(0, 128);
+  return stripControlChars(v).trim().slice(0, 128);
 }
 
 /** #102：按 Global aliases 配置的别名列表取单个查询参数（首个非空命中）。
