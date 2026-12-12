@@ -1,10 +1,11 @@
-# 下一代边缘流量跟踪与自主盈利平台架构设计（Clean-Slate v2）
+# 下一代边缘流量跟踪与自主盈利平台架构设计（目标态演进蓝图 · Next-Gen v2）
 
-> ⚠️ **已过时（历史草案）**：经 2026-12-12 独立反方架构评审与用户拍板，本 Clean-Slate 分库重建草案不再作为实施依据。请以正式审批定稿 [`2026-12-12-tracker-v2-strangler-architecture.md`](2026-12-12-tracker-v2-strangler-architecture.md) 为准。
+> 🧭 **文档定位（目标态演进方向）**：本文件定义本项目的**中长期目标态架构与后续演进方向**（双平面物理边界、四层配置治理、12 个标准原子接口、精选内核复用与瘦身目标）。
+> **当前落地节奏与安全红线**：不采用一次性 Clean-Slate 分库大爆炸重建，而是以 [`2026-12-12-tracker-v2-strangler-architecture.md`](2026-12-12-tracker-v2-strangler-architecture.md)（v2.1 Strangler Fig 决策书）为**现阶段实施主线与门禁基线**，通过 Phase 0–4 分阶段渐进演进，逐步向本蓝图收敛。
+> **特别约束**：文中原草案提及的 `keitaro-benchmark-v1-*` 资源已被现役 `keitaro-benchmark-v1` Worker 占用，**严禁直接复用或覆盖**；后续若需独立迁库/新建资源，须另行独立命名与审批。
 
-> **日期**：2026-12-12
-> **状态**：已归档（被 v2.1 Strangler Fig 决策书取代）
-> **目标分支**：`v2/clean-slate`（基于 `isuyee88/keitaro-benchmark-cf` 独立分支重建，通过 Cloudflare Gradual Deployments + Flagship 渐进式灰度切换）
+> **日期**：2026-12-12（定位修订：2026-12-12）
+> **状态**：**生效中 — 后续演进方向与目标态蓝图**（当前执行节奏服从 v2.1 Strangler Fig 决策书）
 > **定位**：面向自有联盟买量团队的**极致盈利武器**（非多租户商业 SaaS）
 
 ---

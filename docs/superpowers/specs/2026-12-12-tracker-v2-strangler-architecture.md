@@ -1,8 +1,8 @@
 # 下一代自主盈利跟踪与三平面融合架构决策书（v2.1 · Strangler Fig）
 
 > **日期**：2026-12-12（Asia/Shanghai）
-> **状态**：**已审批拍板**（融合原 Clean-Slate 草案 + 反方架构评审 + 用户拍板的 3 项业务边界）
-> **取代文档**：[`2026-12-12-next-gen-tracker-design.md`](2026-12-12-next-gen-tracker-design.md)（标记为历史草案，不按原稿直接 Clean-Slate 分库重建）
+> **状态**：**已审批拍板（现阶段实施主线）**（融合目标态蓝图 + 反方架构评审 + 用户拍板的 3 项业务边界）
+> **配套演进方向**：[`2026-12-12-next-gen-tracker-design.md`](2026-12-12-next-gen-tracker-design.md)（作为中长期目标态与后续演进方向保留；执行节奏以本决策书的 Strangler Fig 五阶段门禁为准，不做一次性 Clean-Slate 分库重建，且严禁复用已被占用的 `keitaro-benchmark-v1-*` 资源）
 > **基线证据**：Tracker `main` @ `1bc32360`（生产活跃 `gh-ffda1b18` / DB `1.68.0`）；Agent Hub 活跃 `c64c2963`；EmDash `dongtaiworkers-emdash` 活跃 `b1b465a5`；`keitaro-benchmark-v1` 活跃 `75f1f03d`（仍绑定 `tracker-api.isuyee.com` 与 v1 资源，禁止直接覆盖）。
 
 ---
