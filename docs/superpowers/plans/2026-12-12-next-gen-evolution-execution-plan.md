@@ -40,7 +40,12 @@
 - [x] **PR #1305** — Next-Gen v2 `PATCH /api/v1/entities/:type/:id` 原子写契约（`agent:operate` + `Idempotency-Key` + `X-Dry-Run` + 审计 + 定向缓存失效）（已合入 `main`）
 - [x] **PR #1306** — Next-Gen v2 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` + `X-Approval-Id` 审批门禁）（已合入 `main`）
 - [x] **PR #1307** — Phase 3 `0-D1 / 0-AE` `click-kernel` 纯核灰度接管执行路径（`CLICK_KERNEL_MODE=canary` + `CLICK_KERNEL_CANARY_CAMPAIGNS` + `CLICK_KERNEL_BLOCKED_OFFERS` 熔断）（已合入 `main`）
-- [ ] **PR #1308** — Next-Gen v2 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（KV `config:runtime:v1` + 乐观锁 `expectedVersion` + `.strict()` 敏感键拒绝 + 审计）（已提 PR，等待 CI 自动合入）
+- [x] **PR #1308** — Next-Gen v2 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（KV `config:runtime:v1` + 乐观锁 `expectedVersion` + `.strict()` 敏感键拒绝 + 审计）（已合入 `main`）
+- [x] **PR #1309** — 回写 PR #1302–#1308 进展至演进实施计划（已合入 `main`）
+- [x] **PR #1310** — 横切关注点收口：抽离 `finalizeIdempotentV1Outcome` 统一实体写操作幂等/冲突/审计/遥测响应（已合入 `main`）
+- [ ] **PR #1311** — `click-kernel` 单键快照编译器 SSOT 收口（`compileBundleFromLiveConfig`）与 `prewarmCampaignConfig` 预热写入 KV `bundle:v1:<epoch>:<campaignId>`（已提 PR，等待 CI 自动合入）
+- [ ] **PR #1312 / #1313** — 将 `runtime-config-handlers.ts` 与 `handleCostIngest` 统一迁移至 `finalizeIdempotentV1Outcome`，消除 `/api/v1/*` 全部幂等写端点的重复响应逻辑（已提 PR，等待 CI 自动合入）
+- [x] **海外复测最新证据（Run `48998172789`，`gh-e10cafdd`，2026-12-12）**：`https://p.isuyee.com/c/59` `n=200` warm 实测 `Warm-Fresh P95 = 42.94 ms`、`Warm-Returning P95 = 19.3 ms`、缓存命中 **`100%`**（Worker P95 = `0 ms`）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
 
@@ -57,7 +62,8 @@
 - [ ] A2：在生产执行 `ops/scripts/ci/three-plane-smoke.mjs`（含 `/api/v1/capabilities` W3C `traceparent` + EmDash `/go` 并发零串号）并归档全绿证据
 - [x] A3：落地 `PATCH /api/v1/entities/:type/:id` 标准原子写契约（PR #1305 已合入 `main`）
 - [x] A4：落地 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` 强制审批凭据门禁，PR #1306 已合入 `main`）
-- [x] A5：落地 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（乐观锁 `expectedVersion` + 白名单 `.strict()` + 审计，PR #1308 待合入）
+- [x] A5：落地 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（乐观锁 `expectedVersion` + 白名单 `.strict()` + 审计，PR #1308 已合入 `main`）
+- [x] A6：收敛 `/api/v1/*` 全部幂等写端点横切响应封装 `finalizeIdempotentV1Outcome`（PR #1310 已合入，PR #1312/#1313 待合入）与 `click-kernel` 单键快照编译器 SSOT（PR #1311 待合入）
 
 ### Wave B · Phase 2 单切片自主盈利实盘（PropellerAds × Impact/PB × `em.isuyee.com`）
 - [ ] B1：在生产启用 1 个隔离靶场 Campaign（配对照组），在 Agent Hub 将 `APPROVAL_POLICY_MODE` 切至 `enforce` 且 fail-closed
