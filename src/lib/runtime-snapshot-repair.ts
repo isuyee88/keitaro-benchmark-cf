@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { deleteKvKey, readKvText, writeKvText } from "../infra/cache";
+import { deleteKvKey, listKvKeys, readKvText, readKvTextStrict, writeKvTextStrict } from "../infra/cache";
 import { prepareStmt, queryAll, queryOne } from "../infra/db";
 import { buildOfferConfig, readOfferPublicationRow, type OfferConfig } from "./offer-config";
 import { buildCampaignConfig, buildCampaignTombstone } from "./campaign-config";
@@ -150,45 +150,11 @@ function matchesSnapshot(current: string | null, expected: string | null, html =
  * This is eventual repair, not a replacement for the Flow publication lease or atomic CRUD.
  * Failed compensation stays visible and is explicitly retried even if our old write now exists. */
 async function readKvStrict(env: Env, key: string): Promise<string | null> {
-  let thrown = false;
-  const val = await readKvText(
-    {
-      get: async (k: string) => {
-        try {
-          return await env.DOMAIN_CONFIG_CACHE.get(k);
-        } catch (err) {
-          thrown = true;
-          throw err;
-        }
-      },
-      put: env.DOMAIN_CONFIG_CACHE.put.bind(env.DOMAIN_CONFIG_CACHE),
-      delete: env.DOMAIN_CONFIG_CACHE.delete.bind(env.DOMAIN_CONFIG_CACHE),
-    },
-    key,
-  );
-  if (thrown) throw new Error(`KV read failed: ${key}`);
-  return val;
+  return readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key);
 }
 
 async function writeKvStrict(env: Env, key: string, value: string): Promise<void> {
-  let thrown = false;
-  const ok = await writeKvText(
-    {
-      get: env.DOMAIN_CONFIG_CACHE.get.bind(env.DOMAIN_CONFIG_CACHE),
-      put: async (k: string, v: string, opts?: { expirationTtl?: number }) => {
-        try {
-          await env.DOMAIN_CONFIG_CACHE.put(k, v, opts);
-        } catch (err) {
-          thrown = true;
-          throw err;
-        }
-      },
-      delete: env.DOMAIN_CONFIG_CACHE.delete.bind(env.DOMAIN_CONFIG_CACHE),
-    },
-    key,
-    value,
-  );
-  if (!ok || thrown) throw new Error(`KV write failed: ${key}`);
+  await writeKvTextStrict(env.DOMAIN_CONFIG_CACHE, key, value);
 }
 
 async function deleteKvStrict(env: Env, key: string): Promise<void> {
@@ -290,7 +256,7 @@ export async function repairRuntimeSnapshots(
   const limit = Number.isFinite(options.limit ?? 10) ? Math.min(10, Math.max(1, Math.trunc(options.limit ?? 10))) : 10;
   const scanPrefix = kind === "pending" ? PENDING_PREFIX : publishedKind ? entityKey(publishedKind, "") : null;
   const keyPage = scanPrefix
-    ? await env.DOMAIN_CONFIG_CACHE.list({ prefix: scanPrefix, limit, ...(cursor ? { cursor } : {}) })
+    ? await listKvKeys(env.DOMAIN_CONFIG_CACHE, { prefix: scanPrefix, limit, ...(cursor ? { cursor } : {}) })
     : null;
   const rows = keyPage
     ? keyPage.keys.map(({ name }) => ({ id: name.slice(scanPrefix!.length) }))
@@ -329,8 +295,8 @@ export async function repairRuntimeSnapshots(
       const key = entityKey("offers", oid);
       try {
         const [current, pendingRaw] = await Promise.all([
-          env.DOMAIN_CONFIG_CACHE.get(key),
-          env.DOMAIN_CONFIG_CACHE.get(`${PENDING_PREFIX}${key}`),
+          readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key),
+          readKvTextStrict(env.DOMAIN_CONFIG_CACHE, `${PENDING_PREFIX}${key}`),
         ]);
         offerKvs.set(oid, current);
         if (pendingRaw !== null) offerPending.add(oid); // 中断修理意图：保留走 repairEntity 补偿
@@ -408,7 +374,7 @@ export async function repairRuntimeSnapshots(
   }
   result.cursor = keyPage
     ? !keyPage.list_complete
-      ? keyPage.cursor
+      ? (keyPage.cursor ?? "")
       : ""
     : kind !== "settings" && rows.length === limit
       ? previous

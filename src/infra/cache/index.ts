@@ -39,12 +39,16 @@ export {
 export {
   KV_MIN_EXPIRATION_TTL_SECONDS,
   deleteKvKey,
+  listKvKeys,
   readKvJson,
   readKvText,
   readKvTextStatus,
+  readKvTextStrict,
   writeKvJson,
   writeKvText,
+  writeKvTextStrict,
   type KvLike,
+  type KvListResult,
   type KvTextStatusResult,
 } from "../../lib/kv-store";
 export { TieredCache, type TieredCacheOptions } from "../../lib/tiered-cache";
