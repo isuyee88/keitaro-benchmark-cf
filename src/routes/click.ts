@@ -28,6 +28,7 @@ import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource }
 import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
+import { trySelectFlowWithClickKernel } from "../lib/click-kernel-canary";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -1631,6 +1632,32 @@ export async function executeClick(
     historyAllowed: boolean;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+    // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
+    // 走 0-D1/0-AE 纯核 click-kernel 裁决（跳过复杂多轨兼容分支），同时保留后续容灾与退还语义。
+    if (!boundFlow && !capped.size && !payload.flowId) {
+      const canary = trySelectFlowWithClickKernel({
+        env,
+        campaignId: payload.campaignId,
+        clickId,
+        liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
+        input: normalizedInput,
+        flows,
+        filterDeps: { unique, recentVisits: cookieRecentVisits, env: c.env },
+      });
+      if (canary) {
+        collectClickSpan(c, "kernel:canary", 0);
+        return {
+          payload,
+          campaignCfg,
+          flows,
+          tokenOffer,
+          boundFlow,
+          selectedFlow: canary.selectedFlow,
+          capReservationId: null,
+          historyAllowed: canary.selectedFlow?.collectClicks !== false,
+        };
+      }
+    }
     const lifetimeFlows = flows
       .filter((flow) => {
         if (flow.state !== "active" || flow.isDefault === 1) return false;

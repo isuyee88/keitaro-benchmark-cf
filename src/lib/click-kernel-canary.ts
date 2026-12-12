@@ -1,0 +1,105 @@
+/**
+ * src/lib/click-kernel-canary.ts —— Phase 3 点击热路径 0-D1 纯核灰度执行适配器。
+ *
+ * 契约：
+ * - 仅当 `CLICK_KERNEL_MODE=canary` 且当前 Campaign 命中 `CLICK_KERNEL_CANARY_CAMPAIGNS` 白名单时接管选流；
+ * - 同步执行零 D1/KV/AE 读写：将已缓存 `LiveConfig` 投影为单键 `ClickKernelBundle`，交由 `evaluateClickKernel` 纯核裁决；
+ * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
+ */
+import { compileClickKernelBundle, evaluateClickKernel, type ClickKernelDecision } from "../core/click-kernel";
+import type { NormalizedClickInput } from "./click-input";
+import { parseCanaryCampaignIds, shouldUseClickKernelCanary, type ClickKernelCanaryEnv } from "./click-kernel-store";
+import type { FlowConfig } from "./flow-config";
+import type { FlowFilterDependencies } from "./flow-filter-runtime";
+import type { LiveConfig } from "./live-config-cache";
+
+export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
+  CLICK_KERNEL_BLOCKED_OFFERS?: string;
+}
+
+export function parseBlockedOfferIds(raw: string | undefined): Set<string> {
+  return new Set(parseCanaryCampaignIds(raw));
+}
+
+export interface TrySelectCanaryInput {
+  env: ClickKernelCanaryExecEnv | undefined;
+  campaignId: string;
+  clickId: string;
+  liveConfig: LiveConfig | null | undefined;
+  input: NormalizedClickInput;
+  flows: readonly FlowConfig[];
+  filterDeps?: FlowFilterDependencies;
+}
+
+export interface CanaryKernelSelection {
+  handled: true;
+  decision: ClickKernelDecision;
+  selectedFlow: FlowConfig | undefined;
+}
+
+function buildOfferSnapshots(live: NonNullable<LiveConfig>) {
+  const uncapped =
+    (
+      live as {
+        uncappedOffers?: Record<string, { offerId: string; url: string; status: string; redirectType?: string }>;
+      }
+    ).uncappedOffers ?? {};
+  return Object.values(uncapped).map((o) => ({
+    offerId: o.offerId,
+    url: o.url,
+    status: o.status,
+    redirectType: (o.redirectType ?? "302") as "301" | "302" | "meta" | "js" | "remote" | "formsubmit" | "curl",
+    capped: false,
+  }));
+}
+
+function extractCampaignMeta(live: NonNullable<LiveConfig>) {
+  const campaign = live.campaign as {
+    state?: string;
+    flow_rotation?: "weighted" | "sequential" | "random";
+    default_offer_id?: string | null;
+    default_source_id?: string;
+  };
+  const cfg = live.campaignConfig as {
+    state?: string;
+    flowRotation?: "weighted" | "sequential" | "random";
+    defaultSourceId?: string;
+  } | null;
+  return {
+    state: cfg?.state ?? campaign.state ?? "active",
+    flowRotation: cfg?.flowRotation ?? campaign.flow_rotation ?? "weighted",
+    defaultOfferId: campaign.default_offer_id ?? null,
+    defaultSourceId: cfg?.defaultSourceId ?? campaign.default_source_id ?? "",
+  };
+}
+
+export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
+  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+  const live = opts.liveConfig;
+  if (!live?.campaign) return null;
+
+  const meta = extractCampaignMeta(live);
+  const bundle = compileClickKernelBundle({
+    campaignId: opts.campaignId,
+    epoch: "canary",
+    state: meta.state,
+    flowRotation: meta.flowRotation,
+    defaultOfferId: meta.defaultOfferId,
+    defaultSourceId: meta.defaultSourceId,
+    flows: opts.flows,
+    offers: buildOfferSnapshots(live),
+  });
+
+  const decision = evaluateClickKernel(bundle, {
+    clickId: opts.clickId,
+    input: opts.input,
+    filterDeps: opts.filterDeps,
+    blockedOfferIds: parseBlockedOfferIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
+  });
+
+  const selectedFlow =
+    decision.outcome === "not_found" || !decision.flowId
+      ? undefined
+      : opts.flows.find((f) => f.flowId === decision.flowId);
+  return { handled: true, decision, selectedFlow };
+}

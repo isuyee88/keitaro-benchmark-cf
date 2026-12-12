@@ -189,4 +189,6 @@ export interface Env {
   CLICK_KERNEL_MODE?: string;
   /** Phase 3 灰度 Campaign ID 逗号分隔白名单（如 "camp-1,camp-2" 或 "*"）。 */
   CLICK_KERNEL_CANARY_CAMPAIGNS?: string;
+  /** Phase 3 紧急熔断 Offer ID 逗号分隔列表（命中即 fail-closed 404）。 */
+  CLICK_KERNEL_BLOCKED_OFFERS?: string;
 }
