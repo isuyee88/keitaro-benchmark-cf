@@ -2,6 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Hono } from "hono";
 
+import { isUnifiedClickId } from "../../../shared/click-id";
 import { app } from "../../app";
 import { queryAll, queryOne } from "../../infra/db";
 import { createTestD1 } from "../../lib/testing/sqlite-d1";
@@ -1289,6 +1290,10 @@ describe("POST /api/v1/events/emdash-go", () => {
     expect(bodyB.ok).toBe(true);
     expect(bodyA.data.clickId).toBeTruthy();
     expect(bodyB.data.clickId).toBeTruthy();
+    expect(bodyA.data.clickId).toHaveLength(30);
+    expect(bodyB.data.clickId).toHaveLength(30);
+    expect(isUnifiedClickId(bodyA.data.clickId)).toBe(true);
+    expect(isUnifiedClickId(bodyB.data.clickId)).toBe(true);
     expect(bodyA.data.clickId).not.toBe(bodyB.data.clickId);
 
     const urlA = new URL(bodyA.data.redirectUrl);
@@ -1304,7 +1309,9 @@ describe("POST /api/v1/events/emdash-go", () => {
 
     expect(bodyA.data.campaignId).toBe("emdash:em-isuyee");
     expect(bodyA.data.offerId).toBe("surfshark-vpn");
-    expect(bodyA.data.sourceId).toBe("emdash_organic");
+    expect(bodyA.data.channel).toBe("referral");
+    expect(bodyA.data.searchEngine).toBeNull();
+    expect(bodyA.data.sourceId).toBe("emdash_referral");
     expect(bodyA.data.attributionScheduled).toBe(true);
     expect(bodyA.data.telemetryScheduled).toBe(true);
 
@@ -1323,7 +1330,7 @@ describe("POST /api/v1/events/emdash-go", () => {
     expect(pointA.indexes).toEqual(["emdash:em-isuyee"]);
     expect(pointA.blobs[1]).toBe("surfshark-vpn");
     expect(pointA.blobs[3]).toBe("post-123");
-    expect(pointA.blobs[4]).toBe("emdash_organic");
+    expect(pointA.blobs[4]).toBe("emdash_referral");
     expect(pointA.blobs[16]).toBe("exp-2026-q4");
     expect(pointA.blobs[17]).toBe("emdash_landing");
 
@@ -1388,5 +1395,150 @@ describe("POST /api/v1/events/emdash-go", () => {
     expect(aePoints[0].blobs[0]).toBe(incomingClickId);
     expect(aePoints[0].blobs[16]).toBe("fallback_s4");
     expect(aePoints[0].blobs[17]).toBe("fallback_s5");
+  });
+
+  it("classifies Google organic_search vs gclid paid_search override, validates fpHash/sessionId, and propagates W3C traceparent", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+    const aePoints: any[] = [];
+    const spy = createSpyTelemetryPort();
+    const testApp = new Hono<{ Bindings: any }>();
+    testApp.route(
+      "/api/v1",
+      createV1Router((env) => ({
+        ...createDefaultV1Adapters(env),
+        telemetry: spy.port,
+      })),
+    );
+
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const spanId = "00f067aa0ba902b7";
+    const traceparent = `00-${traceId}-${spanId}-01`;
+    const validFpHash = `h1:${"deadbeef".repeat(4)}`;
+    const sessionId = "sid_m9x2k1_abc123";
+
+    // 1. Google search referrer + valid fpHash/sessionId + W3C traceparent -> organic_search + unified 30-char clickId
+    const organicRes = await testApp.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+          traceparent,
+          "X-Correlation-Id": "corr-obs2-001",
+        },
+        body: JSON.stringify({
+          siteKey: "em-isuyee",
+          offerSlug: "surfshark-vpn",
+          targetUrl: "https://partner.example.com/offer?subid={click_id}",
+          siteHost: "em.isuyee.com",
+          sessionId,
+          fpHash: validFpHash,
+          visitor: {
+            country: "US",
+            userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0",
+            referrer: "https://www.google.com/search?q=x",
+          },
+        }),
+      },
+      { DB: db, CLICK_AE: { writeDataPoint: (p: any) => aePoints.push(p) } } as any,
+    );
+
+    expect(organicRes.status).toBe(200);
+    expect(organicRes.headers.get("x-trace-id")).toBe(traceId);
+    const organicBody: any = await organicRes.json();
+    expect(organicBody.ok).toBe(true);
+    expect(organicBody.data.clickId).toHaveLength(30);
+    expect(isUnifiedClickId(organicBody.data.clickId)).toBe(true);
+    expect(organicBody.data.channel).toBe("organic_search");
+    expect(organicBody.data.searchEngine).toBe("google");
+    expect(organicBody.data.sourceId).toBe("emdash_organic_search");
+
+    expect(spy.events).toHaveLength(1);
+    expect(spy.events[0]).toMatchObject({
+      event: "v1_api_telemetry",
+      route: "/api/v1/events/emdash-go",
+      status: 200,
+      traceId,
+      correlationId: "corr-obs2-001",
+    });
+
+    expect(aePoints).toHaveLength(1);
+    expect(aePoints[0].blobs[4]).toBe("emdash_organic_search");
+    expect(aePoints[0].blobs[10]).toBe("https://www.google.com/search?q=x");
+    const reqCtx = JSON.parse(aePoints[0].blobs[18]);
+    expect(reqCtx).toMatchObject({
+      channel: "organic_search",
+      searchEngine: "google",
+      sessionId,
+      fpHash: validFpHash,
+    });
+    const extraCtx = JSON.parse(aePoints[0].blobs[19]);
+    expect(extraCtx).toMatchObject({
+      channel: "organic_search",
+      searchEngine: "google",
+      sessionId,
+      fpHash: validFpHash,
+    });
+
+    // 2. gclid overrides Google organic referrer -> paid_search
+    const paidRes = await testApp.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+          traceparent: `00-${"0".repeat(32)}-${spanId}-01`, // invalid all-zero traceId must NOT propagate
+        },
+        body: JSON.stringify({
+          siteKey: "em-isuyee",
+          offerSlug: "surfshark-vpn",
+          targetUrl: "https://partner.example.com/offer?subid={click_id}",
+          clickTokens: { gclid: "Cj0KCQiA-paid-override" },
+          visitor: {
+            referrer: "https://www.google.com/search?q=x",
+          },
+        }),
+      },
+      { DB: db, CLICK_AE: { writeDataPoint: (p: any) => aePoints.push(p) } } as any,
+    );
+
+    expect(paidRes.status).toBe(200);
+    expect(paidRes.headers.get("x-trace-id")).toBeNull();
+    const paidBody: any = await paidRes.json();
+    expect(paidBody.data.channel).toBe("paid_search");
+    expect(paidBody.data.searchEngine).toBeNull();
+    expect(paidBody.data.sourceId).toBe("paid_search");
+    expect(isUnifiedClickId(paidBody.data.clickId)).toBe(true);
+    expect(spy.events[1].traceId).toBeUndefined();
+
+    // 3. Invalid fpHash (raw fingerprint string) rejected with 400 validation_error
+    const badFpRes = await testApp.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+          traceparent,
+        },
+        body: JSON.stringify({
+          siteKey: "em-isuyee",
+          offerSlug: "surfshark-vpn",
+          targetUrl: "https://partner.example.com/offer?subid={click_id}",
+          fpHash: "raw-canvas-webgl-fingerprint-plaintext",
+        }),
+      },
+      { DB: db } as any,
+    );
+
+    expect(badFpRes.status).toBe(400);
+    expect(badFpRes.headers.get("x-trace-id")).toBe(traceId);
+    const badFpBody: any = await badFpRes.json();
+    expect(badFpBody.ok).toBe(false);
+    expect(badFpBody.error.code).toBe("validation_error");
+    expect(spy.events[2].traceId).toBe(traceId);
   });
 });

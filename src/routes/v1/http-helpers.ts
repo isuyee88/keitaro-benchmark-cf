@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Env } from "../../types";
 import { apiKeyPrincipalOf, requireApiKey, type ServiceApiScope } from "../../lib/api-key-auth";
 import { noStore } from "../../lib/cache";
+import { parseTraceParent } from "../../lib/traffic-channel";
 import { v1Err } from "../../lib/v1-contracts";
 import type { V1Adapters, V1TelemetryEventMeta, V1TelemetryPort } from "../../lib/v1-ports";
 
@@ -14,6 +15,22 @@ const AUTH_MS_VAR = "v1AuthMs";
 const ADAPTERS_VAR = "v1Adapters";
 const EMDASH_GO_CACHE_CONTROL = "private, no-store, max-age=0";
 const EMDASH_GO_VARY = "Cookie, Accept-Encoding";
+const CORRELATION_ID_RE = /^[\x21-\x7E]{1,128}$/;
+
+export interface V1RequestTrace {
+  traceId?: string;
+  correlationId?: string;
+}
+
+export function extractV1Trace(c: Context<{ Bindings: Env }>): V1RequestTrace {
+  const parsed = parseTraceParent(c.req.header("traceparent"));
+  const rawCorrelationId = c.req.header("x-correlation-id")?.trim();
+  const correlationId = rawCorrelationId && CORRELATION_ID_RE.test(rawCorrelationId) ? rawCorrelationId : undefined;
+  return {
+    ...(parsed ? { traceId: parsed.traceId } : {}),
+    ...(correlationId ? { correlationId } : {}),
+  };
+}
 
 type V1VarContext = { get(key: string): unknown; set(key: string, value: unknown): void };
 
@@ -106,6 +123,10 @@ export function timedRequireApiKey(
       } else {
         noStore(c);
       }
+      const trace = extractV1Trace(c);
+      if (trace.traceId) {
+        c.header("X-Trace-Id", trace.traceId);
+      }
       const serverTiming = adapters.telemetry.toServerTimingHeader();
       if (serverTiming) {
         c.header("Server-Timing", serverTiming);
@@ -116,6 +137,8 @@ export function timedRequireApiKey(
         route,
         status: mapped.status,
         scope: principal?.scope ?? "anonymous",
+        ...(trace.traceId ? { traceId: trace.traceId } : {}),
+        ...(trace.correlationId ? { correlationId: trace.correlationId } : {}),
         totalMs: authMs,
         stages: adapters.telemetry.getStages(),
       });
@@ -155,6 +178,10 @@ export function finalizeV1Response(
   } else {
     noStore(c);
   }
+  const trace = extractV1Trace(c);
+  if (trace.traceId) {
+    c.header("X-Trace-Id", trace.traceId);
+  }
   const serverTiming = opts.telemetry.toServerTimingHeader();
   if (serverTiming) {
     c.header("Server-Timing", serverTiming);
@@ -165,6 +192,8 @@ export function finalizeV1Response(
     route: opts.route,
     status: opts.status,
     scope: principal?.scope ?? "anonymous",
+    ...(trace.traceId ? { traceId: trace.traceId } : {}),
+    ...(trace.correlationId ? { correlationId: trace.correlationId } : {}),
     ...(opts.actorTrace ? { actorTrace: opts.actorTrace } : {}),
     totalMs,
     stages: opts.telemetry.getStages(),

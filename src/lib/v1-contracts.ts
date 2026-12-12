@@ -8,10 +8,13 @@ export {
   EMDASH_AB_ARMS,
   expandEmdashGoTargetUrl,
   isSafeEmdashTargetUrl,
+  v1EmdashClickTokensSchema,
   v1EmdashGoSchema,
   v1EmdashSubIdsSchema,
+  v1EmdashUtmSchema,
   v1EmdashVisitorSchema,
   type EmdashAbArm,
+  type V1EmdashBridgeContext,
   type V1EmdashGoInput,
   type V1EmdashSubIds,
 } from "./v1-emdash-go";
@@ -352,6 +355,8 @@ export interface V1TelemetryEvent {
   route: string;
   status: number;
   scope: ServiceApiScope | "anonymous";
+  traceId?: string;
+  correlationId?: string;
   actorTrace?: string;
   totalMs: number;
   stages: Record<string, number>;

@@ -301,7 +301,8 @@ async function handleEmdashGo(c: Context<{ Bindings: Env }>, adapters: V1Adapter
   }
 
   const commitStart = nowMs();
-  const result = await adapters.emdashBridge.issueOutbound(parsed.data, { defer: makeDefer(c) });
+  const cf = (c.req.raw as { cf?: Record<string, unknown> }).cf;
+  const result = await adapters.emdashBridge.issueOutbound(parsed.data, { defer: makeDefer(c), cf });
   adapters.telemetry.recordStage("commit", elapsedMs(commitStart));
 
   return finalizeV1Response(c, {
