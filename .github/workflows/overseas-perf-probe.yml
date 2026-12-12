@@ -1,0 +1,64 @@
+name: overseas-perf-probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      click_url:
+        description: "Target click URL to probe (e.g. https://p.isuyee.com/c/59)"
+        required: true
+        default: "https://p.isuyee.com/c/59"
+        type: string
+      iterations:
+        description: "Steady-state iterations (split Warm-Fresh / Warm-Returning)"
+        required: false
+        default: "200"
+        type: string
+      warmup:
+        description: "Warmup iterations"
+        required: false
+        default: "5"
+        type: string
+      emdash_go_path:
+        description: "Optional EmDash /go path for concurrent zero-mixup smoke (e.g. /go?offer_id=demo)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: overseas 302 P95 + cache + three-plane smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+      - name: Run perf-quota-probe against target click URL
+        run: |
+          node ops/scripts/ci/perf-quota-probe.mjs \
+            --url "${{ inputs.click_url }}" \
+            --warmup "${{ inputs.warmup }}" \
+            --iterations "${{ inputs.iterations }}" \
+            --out perf-quota-report.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run three-plane smoke check
+        env:
+          TRACKER_KEY_AGENT_READ: ${{ secrets.TRACKER_KEY_AGENT_READ }}
+        run: |
+          args=(--tracker https://p.isuyee.com --emdash https://em.isuyee.com --agent https://agent.isuyee.com)
+          if [ -n "${{ inputs.emdash_go_path }}" ]; then
+            args+=(--go-path "${{ inputs.emdash_go_path }}")
+          fi
+          node ops/scripts/ci/three-plane-smoke.mjs "${args[@]}" | tee three-plane-smoke.json
+      - name: Upload probe artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overseas-perf-probe-${{ github.run_id }}
+          path: |
+            perf-quota-report.json
+            three-plane-smoke.json
+          retention-days: 14
