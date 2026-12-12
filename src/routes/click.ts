@@ -27,6 +27,7 @@ import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
+import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -2154,6 +2155,34 @@ export async function executeClick(
         isBot: isBotFinal,
         cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
       });
+      if (!options.dryRun && isClickKernelShadowEnabled(env)) {
+        const legacyOutcome =
+          value.type === "action" || value.type === "do_nothing"
+            ? "action"
+            : selectedFlow?.directUrl
+              ? "direct"
+              : value.offerId
+                ? "offer"
+                : "not_found";
+        defer(
+          Promise.resolve().then(() => {
+            runClickKernelShadowCompare({
+              campaignId: value.campaignId,
+              clickId,
+              liveConfig: live,
+              input: normalizedInput,
+              legacy: {
+                outcome: legacyOutcome,
+                flowId: value.flowId || null,
+                offerId: value.offerId || null,
+                landingId: value.landingId || null,
+                directUrl: selectedFlow?.directUrl ?? null,
+                actionType: selectedFlow?.actionType ?? null,
+              },
+            });
+          }),
+        );
+      }
     };
     if (canCollectClick)
       for (const [index, parent] of parents.entries()) {
