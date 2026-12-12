@@ -91,11 +91,14 @@ function main() {
     ? buildRollbackSpec(opts.stable)
     : buildGradualSplit(opts.stable, opts.candidate, opts.canary);
   const message =
-    opts.message || (opts.rollback ? `rollback to ${opts.stable}` : `gradual canary ${opts.canary}% -> ${opts.candidate}`);
+    opts.message ||
+    (opts.rollback ? `rollback to ${opts.stable}` : `gradual canary ${opts.canary}% -> ${opts.candidate}`);
   const args = buildWranglerDeployArgs({ worker: opts.worker, specs, message });
 
   if (!opts.apply) {
-    console.log(JSON.stringify({ dryRun: true, worker: opts.worker, specs, command: `wrangler ${args.join(" ")}` }, null, 2));
+    console.log(
+      JSON.stringify({ dryRun: true, worker: opts.worker, specs, command: `wrangler ${args.join(" ")}` }, null, 2),
+    );
     return;
   }
 
