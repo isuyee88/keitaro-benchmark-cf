@@ -25,6 +25,7 @@ import {
 import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "../../lib/v1-ports";
 import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
 import { handleEntityCreate, handleEntityDelete } from "./entities-write-handlers";
+import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config-handlers";
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
 import {
   elapsedMs,
@@ -340,6 +341,16 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/audit/:agentRunId",
     timedRequireApiKey("/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit, adaptersFactory),
     (c) => handleAuditQuery(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.get(
+    "/runtime-config",
+    timedRequireApiKey("/api/v1/runtime-config", V1_ENDPOINT_SCOPES.runtimeConfigRead, adaptersFactory),
+    (c) => handleRuntimeConfigGet(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.put(
+    "/runtime-config",
+    timedRequireApiKey("/api/v1/runtime-config", V1_ENDPOINT_SCOPES.runtimeConfigOperate, adaptersFactory),
+    (c) => handleRuntimeConfigPut(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.get(
     "/entities/:type",
