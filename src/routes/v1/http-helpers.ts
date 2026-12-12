@@ -6,8 +6,9 @@ import type { Env } from "../../types";
 import { apiKeyPrincipalOf, requireApiKey, type ServiceApiScope } from "../../lib/api-key-auth";
 import { noStore } from "../../lib/cache";
 import { parseTraceParent } from "../../lib/traffic-channel";
-import { v1Err } from "../../lib/v1-contracts";
+import { v1Err, v1Ok } from "../../lib/v1-contracts";
 import type { V1Adapters, V1TelemetryEventMeta, V1TelemetryPort } from "../../lib/v1-ports";
+import type { IdempotentWriteOutcome } from "../../lib/v1-write-guard";
 
 export type V1AdaptersFactory = (env: Env) => V1Adapters;
 
@@ -220,4 +221,59 @@ export function makeDefer(c: Context<{ Bindings: Env }>): (task: Promise<unknown
       /* app.request tests may run without an ExecutionContext */
     }
   };
+}
+
+/**
+ * 集中收敛 /api/v1/* 幂等写操作（committed / replayed / dry_run / conflict）的横切响应封装：
+ * 统一处理 409 冲突映射、revisionId 提取、onCommitted 钩子（如缓存失效）与遥测信封。
+ */
+export async function finalizeIdempotentV1Outcome<T>(
+  c: Context<{ Bindings: Env }>,
+  opts: {
+    route: string;
+    requestId: string;
+    startedAt: number;
+    authMs: number;
+    telemetry: V1TelemetryPort;
+    actorTrace: string;
+    outcome: IdempotentWriteOutcome<T>;
+    onCommitted?: () => Promise<void> | void;
+  },
+): Promise<Response> {
+  const { outcome } = opts;
+  if (outcome.kind === "conflict") {
+    return finalizeV1Response(c, {
+      route: opts.route,
+      status: 409,
+      body: v1Err(outcome.code, outcome.error),
+      startedAt: opts.startedAt,
+      authMs: opts.authMs,
+      telemetry: opts.telemetry,
+      actorTrace: opts.actorTrace,
+    });
+  }
+  if (outcome.kind === "committed" && opts.onCommitted) {
+    await opts.onCommitted();
+  }
+  const revisionId =
+    outcome.kind === "committed"
+      ? outcome.revisionIds[0]
+      : outcome.kind === "replayed"
+        ? (outcome.revisionId ?? undefined)
+        : undefined;
+  return finalizeV1Response(c, {
+    route: opts.route,
+    status: outcome.statusCode as ContentfulStatusCode,
+    body: v1Ok(outcome.body, {
+      requestId: opts.requestId,
+      replayed: outcome.kind === "replayed",
+      dryRun: outcome.kind === "dry_run",
+      revisionId,
+      telemetryStages: opts.telemetry.getStages(),
+    }),
+    startedAt: opts.startedAt,
+    authMs: opts.authMs,
+    telemetry: opts.telemetry,
+    actorTrace: opts.actorTrace,
+  });
 }
