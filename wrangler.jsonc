@@ -117,6 +117,10 @@
     "RETENTION_CONTEXT_DAYS": "90",
     "RETENTION_STATUS_HISTORY_DAYS": "180",
     "RETENTION_ROLLUP_DAYS": "365",
+    // Phase 3 click-kernel 灰度开关（默认 canary + 空白名单 = 零影响；可在 Workers 控制台直接热加 Campaign ID 切入 0-D1 纯核）。
+    "CLICK_KERNEL_MODE": "canary",
+    "CLICK_KERNEL_CANARY_CAMPAIGNS": "59",
+    "CLICK_KERNEL_BLOCKED_OFFERS": "",
   },
   "preview_urls": true,
   // SPA 托管：client 构建产物由 @cloudflare/vite-plugin 自动指向（无需写 directory）。
