@@ -49,7 +49,32 @@
 
 ---
 
-## 4. 尚未闭环项（诚实披露）
+## 4. `gh-22b6e657` 单键冷读上线后复测与 `__trk_vh` 回访闭环（2026-12-12 UTC `14:03–14:09`）
 
-1. **`Warm-Returning`（`__trk_vh` 回访）未取证**：生产 Worker 尚未注入 `VISITOR_COOKIE_SECRET`，待三平面统一注入共享 Secret 后补跑。
-2. **三平面端到端 `/api/v1/*` + EmDash `/go` 并发零串号**：Tracker `/api/health`（200, DB `1.69.0`）与 Agent Hub `/health`（200）已通；待 `affiliate-cloudflare-stack` PR #74 合入部署并签发最小权限 `service_api_keys` 后执行 `ops/scripts/ci/three-plane-smoke.mjs` 全量验证。
+### 4.1 海外无代理正式复测（Run `48983182350` · 基线 `gh-22b6e657`）
+
+- **样本量与分组**：`Cold n=5`、`Warm-Fresh n=20`、`Warm-Returning n=20`（共享 `VISITOR_COOKIE_SECRET` 已同步三平面 Worker，`__trk_vh, uc` 正常下发并回放）。
+
+| 分组 | n | 302 成功 | 客户端 P50 | 客户端 P95 | Worker P95 | 缓存命中率 | 缓存来源 `cfg-src` |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Cold（预热） | 5 | 4 | 61.62 ms | **465.03 ms**（原 777.95 ms） | **118 ms**（原 307 ms，**↓ 61.6%**） | 80% | `l1:1, kv:2, memo:2` |
+| **Warm-Fresh** | **20** | **20** | **40.64 ms** | **46.52 ms** | **0 ms** | **100%** | **`memo:20`** |
+| **Warm-Returning (`__trk_vh`)** | **20** | **20** | **30.84 ms** | **54.67 ms** | **0 ms** | **100%** | **`memo:20`** |
+
+### 4.2 真实可见 Edge 浏览器（CDP）5 国 × 3 次冷/热对比（`https://p.isuyee.com/c/59`）
+
+- **口径声明**：每次使用独立无痕 Context + 禁用浏览器缓存 + Clash `global` 模式真实海外出口 IP。
+
+| 国家 | 真实海外 IP | CF Colo | 上线前冷击 (`kv`) | 上线后单键冷击 (`#2 kv`) | 热启动 (`#3 l1`) | 冷击降幅 |
+|---|---|---|---:|---:|---:|---:|
+| JP | `144.48.80.163` | NRT | 811 ms | **313 ms** | **10 ms** | ↓ 61.4% |
+| GB | `82.38.223.137` | LHR | 38 ms | **54 ms** | **15 ms** | — |
+| DE | `85.234.100.16` | FRA | 67 ms | **19 ms** | **14 ms** | ↓ 71.6% |
+| HK | `61.18.128.11` | HKG | 1155 ms | **463 ms** | **20 ms** | ↓ 59.9% |
+| US | `92.118.204.231` | PHX | 285 ms | **75 ms** | **5 ms** | ↓ 73.7% |
+
+---
+
+## 5. 尚未闭环项（诚实披露）
+
+1. **三平面端到端 `/api/v1/*` + EmDash `/go` 并发零串号**：Tracker `/api/health`（200, DB `1.69.0`）、Agent Hub `/health`（200）、4 把最小权限 `service_api_keys` 与共享 `VISITOR_COOKIE_SECRET` 均已就位，且 `affiliate-cloudflare-stack` PR #74 已合入 `main`；待补齐 `cloudflare-agent-feishu` 历史 DO migration `v6` 声明并部署 Agent Hub / EmDash 最新 `main` 后执行 `ops/scripts/ci/three-plane-smoke.mjs` 全量验证。
