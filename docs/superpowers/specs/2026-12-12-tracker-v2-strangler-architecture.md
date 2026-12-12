@@ -32,7 +32,7 @@
    - **最小化点击性能与 Workers 额度红线（硬验收底线）**：
      - 客户端 302 首跳 **`P95 < 150ms`**（挑战目标 `120ms`，地区 × 路径 × 冷热分组验收）；
      - 热路径缓存命中率 **`> 98%`**（区分 L0 内存 / L1 Cache API / KV / D1 回源并由埋点实证，不允许合并统计）；
-     - 除去后台管理请求外，点击链路 Cloudflare Workers 额度消耗严格控制在 **`≤ 2 req/click`**（即：Edge 主入口 1 次 Worker 请求 + 至多 1 次 DO 合并调用；严禁每点击散落触发多次 DO/Service Binding/KV 中心回源，且埋点须记录每次点击的 `do_calls` / `kv_reads` / `d1_reads` / `cache_hit` 以供直接核算）。
+     - 除去后台管理请求外，点击链路 Cloudflare Workers 额度消耗严格控制在 **`≤ 2 req/click`**（按[跨仓验收方案 §3](../plans/2026-12-12-phase1-cross-plane-wiring.md)核对实际计费入站；DO、KV、D1 与缓存分层另报，严禁以耗时推算账单）。
 
 ---
 
