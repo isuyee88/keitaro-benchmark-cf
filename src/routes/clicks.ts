@@ -35,6 +35,20 @@ interface ParsedBaseClickFilters {
   filters: FilterRule[];
 }
 
+function parseClickDateRange(
+  c: Context<{ Bindings: Env }>,
+): { ok: true; until?: string; since: string } | { ok: false; error: string } {
+  const until = c.req.query("until_iso");
+  if (!isValidSince(until)) return { ok: false, error: "bad ?until_iso=, ISO timestamp required" };
+  const rawSince = c.req.query("since_iso");
+  if (!isValidSince(rawSince)) return { ok: false, error: "bad ?since_iso=, ISO timestamp required" };
+  const since = sinceFromQuery(rawSince);
+  if (until && Date.parse(until) <= Date.parse(since)) {
+    return { ok: false, error: "until_iso must be after since_iso" };
+  }
+  return { ok: true, until: until || undefined, since };
+}
+
 function parseBaseClickFilters(
   c: Context<{ Bindings: Env }>,
 ): { ok: true; data: ParsedBaseClickFilters } | { ok: false; error: string } {
@@ -48,21 +62,14 @@ function parseBaseClickFilters(
   if (before && Number.isNaN(Date.parse(before))) return { ok: false, error: "bad ?before=, ISO timestamp required" };
   const beforeId = c.req.query("before_id") || undefined;
   if (beforeId && beforeId.length > 128) return { ok: false, error: "before_id too long" };
-  const until = c.req.query("until_iso");
-  if (!isValidSince(until)) return { ok: false, error: "bad ?until_iso=, ISO timestamp required" };
+  const range = parseClickDateRange(c);
+  if (!range.ok) return range;
   const campaignId = c.req.query("campaign_id") || undefined;
   const offerId = c.req.query("offer_id") || undefined;
   const country = c.req.query("country") || undefined;
   const subId = c.req.query("sub_id") || undefined;
-  for (const v of [campaignId, offerId, country, subId]) {
-    if (v && v.length > 128) return { ok: false, error: "filter too long" };
-  }
-  const rawSince = c.req.query("since_iso");
-  if (!isValidSince(rawSince)) return { ok: false, error: "bad ?since_iso=, ISO timestamp required" };
-  const since = sinceFromQuery(rawSince);
-  if (until && Date.parse(until) <= Date.parse(since)) {
-    return { ok: false, error: "until_iso must be after since_iso" };
-  }
+  if ([campaignId, offerId, country, subId].some((v) => v && v.length > 128))
+    return { ok: false, error: "filter too long" };
   try {
     const filters = parseFilterRules(c.req.query("filters"), "clicks");
     return {
@@ -71,8 +78,8 @@ function parseBaseClickFilters(
         idSearch,
         before,
         beforeId,
-        until: until || undefined,
-        since,
+        until: range.until,
+        since: range.since,
         campaignId,
         offerId,
         country,
@@ -122,44 +129,54 @@ clicks.get("/export", async (c) => {
   }
 });
 
-clicks.get("/", async (c) => {
-  const base = parseBaseClickFilters(c);
-  if (!base.ok) return c.json({ ok: false, error: base.error }, 400);
+function parseClicksListPagination(
+  c: Context<{ Bindings: Env }>,
+):
+  | { ok: true; limit: number; sortCol?: ClickSortKey; sortDir?: "asc" | "desc"; offset?: number }
+  | { ok: false; error: string } {
   const rawLimit = c.req.query("limit");
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    return c.json({ ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
+    return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
   }
-  // #35：服务端排序参数。sort 必须命中白名单键；order 只允许 asc/desc（默认 asc）；
-  // offset 为非负整数字面量（AE SQL 限制，不能走绑定参数）；until_iso 为可选 ISO 上界。
   const sortParam = c.req.query("sort") || undefined;
   const sortCol = sortParam && Object.hasOwn(CLICK_SORT_COLUMNS, sortParam) ? (sortParam as ClickSortKey) : undefined;
   if (sortParam && !sortCol) {
-    return c.json({ ok: false, error: `bad ?sort=, allowed: ${Object.keys(CLICK_SORT_COLUMNS).join(",")}` }, 400);
+    return { ok: false, error: `bad ?sort=, allowed: ${Object.keys(CLICK_SORT_COLUMNS).join(",")}` };
   }
   const orderRaw = c.req.query("order");
   const sortDir = orderRaw === "asc" || orderRaw === "desc" ? orderRaw : undefined;
-  if (orderRaw && !sortDir) return c.json({ ok: false, error: "bad ?order=, asc|desc" }, 400);
-  const sortActive = Boolean(sortCol);
-  let offset = 0;
-  if (sortActive && c.req.query("offset")) {
-    offset = Number(c.req.query("offset"));
-    if (!Number.isInteger(offset) || offset < 0 || offset > MAX_OFFSET) {
-      return c.json({ ok: false, error: `bad ?offset=, 0..${MAX_OFFSET}` }, 400);
+  if (orderRaw && !sortDir) return { ok: false, error: "bad ?order=, asc|desc" };
+  let offset: number | undefined;
+  if (sortCol && c.req.query("offset")) {
+    const parsedOffset = Number(c.req.query("offset"));
+    if (!Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > MAX_OFFSET) {
+      return { ok: false, error: `bad ?offset=, 0..${MAX_OFFSET}` };
     }
+    offset = parsedOffset;
+  } else if (sortCol) {
+    offset = 0;
   }
+  return { ok: true, limit, sortCol, sortDir, offset };
+}
+
+clicks.get("/", async (c) => {
+  const base = parseBaseClickFilters(c);
+  if (!base.ok) return c.json({ ok: false, error: base.error }, 400);
+  const page = parseClicksListPagination(c);
+  if (!page.ok) return c.json({ ok: false, error: page.error }, 400);
   try {
     return c.json(
       await loadClicksPage(c.env, {
         ...base.data,
-        limit,
-        sortCol,
-        sortDir,
-        offset: sortActive ? offset : undefined,
+        limit: page.limit,
+        sortCol: page.sortCol,
+        sortDir: page.sortDir,
+        offset: page.offset,
         cacheKeySuffix: c.req.url.split("?")[1] ?? "",
       }),
     );
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (e instanceof FilterExpansionError) return c.json({ ok: false, error: e.message }, 400);
     return c.json({ ok: false, ...safeQueryError(c) }, 502);
   }
