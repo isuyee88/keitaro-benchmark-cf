@@ -403,10 +403,14 @@ async function revalidateL1Selector(
   const token = await readCampaignEpochAuthoritative(env, campaignId);
   if (token === undefined) return; // KV 读失败 → 同上
   if (version === snapshot.version && token === snapshot.token) return;
-  // 选择器已变：把本 isolate 的 memo 换成权威值，并删本 colo 快照 → 下一击走权威路径并回填。
+  // 选择器已变：把本 isolate 的 memo 换成权威值，并删本 colo 快照与单键 KV 快照 → 下一击走权威路径并回填。
   versionMemo = { at: Date.now(), value: version };
   epochMemo.set(campaignId, { token, at: Date.now() });
   await deleteL1Snapshot(campaignId, cacheBase);
+  const cache = kv(env);
+  if (cache && typeof cache.delete === "function") {
+    await cache.delete(liveConfigLatestKey(campaignId)).catch(() => {});
+  }
 }
 
 /**
