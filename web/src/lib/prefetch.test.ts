@@ -99,15 +99,21 @@ describe("query-key clustering: prefetch key ↦ page useQuery key (#899)", () =
     expectPrefixMatch(pageKey, conversionsDefaultQueryKey(NOW));
   });
 
-  it("dashboard: prefetch keys equal Dashboard standalone query keys for a fixed default 24h window", () => {
+  it("dashboard: prefetch key equals Dashboard bootstrap query key for a fixed default 24h window", () => {
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, NOW);
-    const campaignId = "";
-    const pageSummary: unknown[] = ["dash", "summary", since, until, campaignId];
-    const pageRecent: unknown[] = ["dash", "recent", since, until, campaignId];
-    const [campaigns, summary, recent] = dashboardDefaultQueryKeys(NOW);
-    expect(campaigns).toEqual(["dash", "campaigns"]); // 完全确定性 key，可命中
-    expect(summary).toEqual(pageSummary);
-    expect(recent).toEqual(pageRecent);
+    const expectedBootstrap: unknown[] = [
+      "dash",
+      "bootstrap",
+      since,
+      until,
+      "",
+      "hour",
+      "campaignId,landingId,offerId,sourceId",
+      true,
+      true,
+      null,
+    ];
+    expect(dashboardDefaultQueryKeys(NOW)).toEqual([expectedBootstrap]);
   });
 
   it("s2s logs: prefetch key equals S2SLogs default queue first-screen key", () => {
@@ -136,14 +142,12 @@ describe("query-key clustering: prefetch key ↦ page useQuery key (#899)", () =
       expect(added.length, `${route} should dispatch at least one prefetch`).toBeGreaterThan(0);
     }
 
-    // clicks / conversions / s2s / dashboard-campaigns 逐字命中各自首屏默认 key。
+    // clicks / conversions / s2s / dashboard-bootstrap 逐字命中各自首屏默认 key。
     const keys = prefetchCalls().map(([opt]) => opt.queryKey);
-    const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, NOW);
+    const [expectedDashboardBootstrap] = dashboardDefaultQueryKeys(NOW);
     expect(keys).toContainEqual(clicksDefaultQueryKey(NOW));
     expect(keys).toContainEqual(conversionsDefaultQueryKey(NOW));
     expect(keys).toContainEqual(s2sLogsDefaultQueryKey());
-    expect(keys).toContainEqual(["dash", "campaigns"]);
-    expect(keys).toContainEqual(["dash", "summary", since, until, ""]);
-    expect(keys).toContainEqual(["dash", "recent", since, until, ""]);
+    expect(keys).toContainEqual(expectedDashboardBootstrap);
   });
 });

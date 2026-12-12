@@ -187,4 +187,6 @@ export interface Env {
   EDGE_FP_INJECTION?: string;
   /** Phase 3 点击热路径换核模式：off（默认）| shadow（0 副作用异步影子对比）| canary（灰度）。 */
   CLICK_KERNEL_MODE?: string;
+  /** Phase 3 灰度 Campaign ID 逗号分隔白名单（如 "camp-1,camp-2" 或 "*"）。 */
+  CLICK_KERNEL_CANARY_CAMPAIGNS?: string;
 }

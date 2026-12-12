@@ -138,6 +138,31 @@ export function serializeDashboardPreferences(preferences: ReadonlyPreferences):
   return JSON.stringify(normalizePreferences(preferences));
 }
 
+/** Phase 4 SSOT: Dashboard bootstrap queryKey shared by Dashboard.tsx and prefetch.ts. */
+export function dashboardBootstrapQueryKey(params: {
+  since: string;
+  until?: string;
+  campaignId: string;
+  bucket: "hour" | "day" | "month";
+  panelDimsKey: string;
+  needSummary: boolean;
+  needRecent: boolean;
+  compareSinceIso: string | null;
+}): readonly unknown[] {
+  return [
+    "dash",
+    "bootstrap",
+    params.since,
+    params.until,
+    params.campaignId,
+    params.bucket,
+    params.panelDimsKey,
+    params.needSummary,
+    params.needRecent,
+    params.compareSinceIso,
+  ];
+}
+
 /** Missing conversion attribution must not become a known zero after row normalization. */
 export function dashboardPanelMetricValue(
   dimension: DashboardPanelKey,
