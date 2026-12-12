@@ -216,4 +216,176 @@ describe("V1 Entities Read Contract (/api/v1/entities/:type)", () => {
     );
     expect(conflict.status).toBe(409);
   });
+
+  it("POST /api/v1/entities/:type enforces agent:operate, supports X-Dry-Run, idempotency, and creates campaign/offer", async () => {
+    const operateToken = await seedKey(DB, "test-operate-post", "agent:operate");
+
+    const denied = await app.request(
+      "/api/v1/entities/campaign",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${readToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-post-1",
+          "X-Actor-Trace": "buyer:bot:run-post-1",
+        },
+        body: JSON.stringify({ name: "Denied Camp" }),
+      },
+      makeEnv(),
+    );
+    expect(denied.status).toBe(403);
+
+    const dry = await app.request(
+      "/api/v1/entities/campaign",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-post-dry",
+          "X-Actor-Trace": "buyer:bot:run-post-dry",
+          "X-Dry-Run": "true",
+        },
+        body: JSON.stringify({ name: "New Camp Dry", state: "inactive" }),
+      },
+      makeEnv(),
+    );
+    expect(dry.status).toBe(200);
+    const dryBody = (await dry.json()) as { ok: boolean; data: { dryRun: boolean; item: { name: string } } };
+    expect(dryBody.ok).toBe(true);
+    expect(dryBody.data.dryRun).toBe(true);
+    expect(dryBody.data.item.name).toBe("New Camp Dry");
+    const dryRow = await DB.prepare("SELECT id FROM campaigns WHERE name = 'New Camp Dry'").first();
+    expect(dryRow).toBeNull();
+
+    const created = await app.request(
+      "/api/v1/entities/offer",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-post-offer-1",
+          "X-Actor-Trace": "buyer:bot:run-post-offer-1",
+        },
+        body: JSON.stringify({ name: "Created Offer", url: "https://offer.example/new", status: "active" }),
+      },
+      makeEnv(),
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      ok: boolean;
+      data: { dryRun: boolean; item: { id: string; name: string } };
+      meta: { revisionId?: string; replayed?: boolean };
+    };
+    expect(createdBody.ok).toBe(true);
+    expect(createdBody.data.item.name).toBe("Created Offer");
+    expect(createdBody.meta.replayed).toBe(false);
+    expect(createdBody.meta.revisionId).toBeTruthy();
+
+    const replay = await app.request(
+      "/api/v1/entities/offer",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-post-offer-1",
+          "X-Actor-Trace": "buyer:bot:run-post-offer-1",
+        },
+        body: JSON.stringify({ name: "Created Offer", url: "https://offer.example/new", status: "active" }),
+      },
+      makeEnv(),
+    );
+    expect(replay.status).toBe(201);
+    const replayBody = (await replay.json()) as { meta: { replayed?: boolean } };
+    expect(replayBody.meta.replayed).toBe(true);
+  });
+
+  it("DELETE /api/v1/entities/:type/:id enforces agent:delete + X-Approval-Id gate, supports X-Dry-Run and soft-archives with revision", async () => {
+    const operateToken = await seedKey(DB, "test-operate-del", "agent:operate");
+    const deleteToken = await seedKey(DB, "test-delete", "agent:delete");
+
+    // 1) agent:operate must get 403
+    const opDenied = await app.request(
+      "/api/v1/entities/campaign/102",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Idempotency-Key": "idem-del-1",
+          "X-Actor-Trace": "buyer:bot:run-del-1",
+          "X-Approval-Id": "apr-123456",
+        },
+      },
+      makeEnv(),
+    );
+    expect(opDenied.status).toBe(403);
+
+    // 2) agent:delete without X-Approval-Id must fail closed with 403
+    const noApproval = await app.request(
+      "/api/v1/entities/campaign/102",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${deleteToken}`,
+          "Idempotency-Key": "idem-del-no-apr",
+          "X-Actor-Trace": "buyer:bot:run-del-no-apr",
+        },
+      },
+      makeEnv(),
+    );
+    expect(noApproval.status).toBe(403);
+
+    // 3) X-Dry-Run: true does not archive
+    const dryDel = await app.request(
+      "/api/v1/entities/campaign/102",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${deleteToken}`,
+          "Idempotency-Key": "idem-del-dry",
+          "X-Actor-Trace": "buyer:bot:run-del-dry",
+          "X-Approval-Id": "apr-123456",
+          "X-Dry-Run": "true",
+        },
+      },
+      makeEnv(),
+    );
+    expect(dryDel.status).toBe(200);
+    const stillThere = (await DB.prepare("SELECT archived_at FROM campaigns WHERE id = 102").first()) as {
+      archived_at: string | null;
+    };
+    expect(stillThere.archived_at).toBeNull();
+
+    // 4) Real delete soft-archives and records entity_revisions
+    const deleted = await app.request(
+      "/api/v1/entities/campaign/102",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${deleteToken}`,
+          "Idempotency-Key": "idem-del-commit",
+          "X-Actor-Trace": "buyer:bot:run-del-commit",
+          "X-Approval-Id": "apr-123456",
+        },
+      },
+      makeEnv(),
+    );
+    expect(deleted.status).toBe(200);
+    const deletedBody = (await deleted.json()) as {
+      ok: boolean;
+      data: { dryRun: boolean; archived: boolean };
+      meta: { revisionId?: string };
+    };
+    expect(deletedBody.ok).toBe(true);
+    expect(deletedBody.data.archived).toBe(true);
+    expect(deletedBody.meta.revisionId).toBeTruthy();
+
+    const archivedRow = (await DB.prepare("SELECT archived_at FROM campaigns WHERE id = 102").first()) as {
+      archived_at: string | null;
+    };
+    expect(archivedRow.archived_at).toBeTruthy();
+  });
 });

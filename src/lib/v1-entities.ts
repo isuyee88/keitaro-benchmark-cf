@@ -121,6 +121,151 @@ function normalizePersistedState(type: V1PatchableEntityType, state: "active" | 
   return state === "active" ? "active" : "inactive";
 }
 
+export const v1EntityCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    state: z.enum(["active", "inactive", "paused"]).optional(),
+    status: z.enum(["active", "paused"]).optional(),
+    alias: z.string().trim().min(1).max(128).optional(),
+    url: z
+      .string()
+      .trim()
+      .url()
+      .refine((u) => u.startsWith("https://"), { message: "url must start with https://" })
+      .optional(),
+  })
+  .strict();
+export type V1EntityCreateInput = z.infer<typeof v1EntityCreateSchema>;
+
+export const V1_CREATABLE_ENTITY_TYPES = ["campaign", "offer"] as const;
+export type V1CreatableEntityType = (typeof V1_CREATABLE_ENTITY_TYPES)[number];
+
+export function parseV1CreatableEntityType(raw: string | undefined): V1CreatableEntityType | null {
+  if (!raw) return null;
+  const norm = raw.trim().toLowerCase();
+  return (V1_CREATABLE_ENTITY_TYPES as readonly string[]).includes(norm) ? (norm as V1CreatableEntityType) : null;
+}
+
+export interface V1EntityCreateResult {
+  type: V1CreatableEntityType;
+  dryRun: boolean;
+  item: Record<string, unknown>;
+}
+
+export async function createV1EntityIdempotent(
+  db: DbLike,
+  params: {
+    type: V1CreatableEntityType;
+    input: V1EntityCreateInput;
+    headers: WriteEnvelopeHeaders;
+    route: string;
+  },
+): Promise<IdempotentWriteOutcome<V1EntityCreateResult>> {
+  const nowIso = new Date().toISOString();
+  const id = Math.floor(Date.now() % 1_000_000_000);
+  const spec = ENTITY_SPECS[params.type];
+
+  let item: Record<string, unknown>;
+  let insertSql: string;
+  let binds: unknown[];
+
+  if (params.type === "campaign") {
+    const state = params.input.state === "active" ? "active" : "inactive";
+    item = { id: String(id), name: params.input.name, state, alias: params.input.alias ?? null, updated_at: nowIso };
+    insertSql = `INSERT INTO ${spec.table} (id, name, state, alias, updated_at) VALUES (?, ?, ?, ?, ?)`;
+    binds = [id, params.input.name, state, params.input.alias ?? null, nowIso];
+  } else {
+    const status = params.input.status ?? (params.input.state === "active" ? "active" : "paused");
+    const url = params.input.url ?? "https://offer.invalid";
+    item = { id: String(id), name: params.input.name, state: status, url, updated_at: nowIso };
+    insertSql = `INSERT INTO ${spec.table} (id, name, url, status, updated_at) VALUES (?, ?, ?, ?, ?)`;
+    binds = [id, params.input.name, url, status, nowIso];
+  }
+
+  return executeIdempotentWrite<V1EntityCreateResult>(db, {
+    headers: params.headers,
+    method: "POST",
+    path: params.route,
+    payload: { type: params.type, ...params.input },
+    plan: () => ({
+      statusCode: params.headers.dryRun ? 200 : 201,
+      responseBody: { type: params.type, dryRun: params.headers.dryRun, item },
+      statements: [prepareStmt(db, insertSql, binds)],
+      revisions: [
+        {
+          entityType: params.type,
+          entityId: String(id),
+          action: "v1_entity_create",
+          before: null,
+          after: item,
+          actorTrace: params.headers.actorTrace,
+        },
+      ],
+    }),
+  });
+}
+
+export interface V1EntityDeleteResult {
+  type: V1PatchableEntityType;
+  id: string;
+  dryRun: boolean;
+  archived: boolean;
+  approvalId: string;
+}
+
+export async function deleteV1EntityIdempotent(
+  db: DbLike,
+  params: {
+    type: V1PatchableEntityType;
+    id: string;
+    approvalId: string;
+    headers: WriteEnvelopeHeaders;
+    route: string;
+  },
+): Promise<{ found: false } | { found: true; outcome: IdempotentWriteOutcome<V1EntityDeleteResult> }> {
+  const spec = ENTITY_SPECS[params.type];
+  const existing = await getV1EntityById(db, params.type, params.id);
+  if (!existing) return { found: false };
+
+  const nowIso = new Date().toISOString();
+  const stmt = prepareStmt(
+    db,
+    `UPDATE ${spec.table} SET archived_at = ? WHERE CAST(id AS TEXT) = ? AND archived_at IS NULL`,
+    [nowIso, params.id.trim()],
+  );
+  const after = { ...existing, archived_at: nowIso };
+
+  const outcome = await executeIdempotentWrite<V1EntityDeleteResult>(db, {
+    headers: params.headers,
+    method: "DELETE",
+    path: params.route,
+    payload: { type: params.type, id: params.id.trim(), approvalId: params.approvalId },
+    plan: () => ({
+      statusCode: 200,
+      responseBody: {
+        type: params.type,
+        id: params.id.trim(),
+        dryRun: params.headers.dryRun,
+        archived: !params.headers.dryRun,
+        approvalId: params.approvalId,
+      },
+      statements: [stmt],
+      revisions: [
+        {
+          entityType: params.type,
+          entityId: params.id.trim(),
+          action: "v1_entity_delete",
+          before: existing,
+          after,
+          actorTrace: `${params.headers.actorTrace}|apr:${params.approvalId}`,
+        },
+      ],
+    }),
+  });
+
+  return { found: true, outcome };
+}
+
 export async function patchV1EntityIdempotent(
   db: DbLike,
   params: {
