@@ -98,4 +98,122 @@ describe("V1 Entities Read Contract (/api/v1/entities/:type)", () => {
     );
     expect(missing.status).toBe(404);
   });
+
+  it("PATCH /api/v1/entities/:type/:id enforces agent:operate, supports X-Dry-Run, idempotent replay, 409 mismatch, and writes entity_revisions", async () => {
+    const operateToken = await seedKey(DB, "test-operate", "agent:operate");
+
+    // 1) agent:read must get 403
+    const denied = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${readToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-patch-1",
+          "X-Actor-Trace": "buyer:bot:run-patch-1",
+        },
+        body: JSON.stringify({ state: "inactive" }),
+      },
+      makeEnv(),
+    );
+    expect(denied.status).toBe(403);
+
+    // 2) X-Dry-Run: true returns diff without mutating DB
+    const dry = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-patch-dry",
+          "X-Actor-Trace": "buyer:bot:run-patch-dry",
+          "X-Dry-Run": "true",
+        },
+        body: JSON.stringify({ state: "inactive", name: "Camp Dry" }),
+      },
+      makeEnv(),
+    );
+    expect(dry.status).toBe(200);
+    const dryBody = (await dry.json()) as {
+      ok: boolean;
+      data: { dryRun: boolean; before: { state: string }; after: { state: string; name: string } };
+    };
+    expect(dryBody.ok).toBe(true);
+    expect(dryBody.data.dryRun).toBe(true);
+    expect(dryBody.data.before.state).toBe("active");
+    expect(dryBody.data.after).toMatchObject({ state: "inactive", name: "Camp Dry" });
+    const unchanged = (await DB.prepare("SELECT state, name FROM campaigns WHERE id = 101").first()) as {
+      state: string;
+      name: string;
+    };
+    expect(unchanged).toEqual({ state: "active", name: "Camp Active" });
+
+    // 3) Real commit updates DB + records entity_revisions
+    const committed = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-patch-commit-1",
+          "X-Actor-Trace": "buyer:bot:run-patch-commit-1",
+        },
+        body: JSON.stringify({ state: "inactive" }),
+      },
+      makeEnv(),
+    );
+    expect(committed.status).toBe(200);
+    const committedBody = (await committed.json()) as {
+      ok: boolean;
+      data: { dryRun: boolean; after: { state: string } };
+      meta: { replayed?: boolean; revisionId?: string };
+    };
+    expect(committedBody.ok).toBe(true);
+    expect(committedBody.data.dryRun).toBe(false);
+    expect(committedBody.data.after.state).toBe("inactive");
+    expect(committedBody.meta.replayed).toBe(false);
+    expect(committedBody.meta.revisionId).toBeTruthy();
+
+    const updated = (await DB.prepare("SELECT state FROM campaigns WHERE id = 101").first()) as { state: string };
+    expect(updated.state).toBe("inactive");
+
+    // 4) Same Idempotency-Key + same payload replays cleanly
+    const replayed = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-patch-commit-1",
+          "X-Actor-Trace": "buyer:bot:run-patch-commit-1",
+        },
+        body: JSON.stringify({ state: "inactive" }),
+      },
+      makeEnv(),
+    );
+    expect(replayed.status).toBe(200);
+    const replayedBody = (await replayed.json()) as { meta: { replayed?: boolean } };
+    expect(replayedBody.meta.replayed).toBe(true);
+
+    // 5) Same Idempotency-Key + different payload returns 409
+    const conflict = await app.request(
+      "/api/v1/entities/campaign/101",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${operateToken}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-patch-commit-1",
+          "X-Actor-Trace": "buyer:bot:run-patch-commit-1",
+        },
+        body: JSON.stringify({ state: "active" }),
+      },
+      makeEnv(),
+    );
+    expect(conflict.status).toBe(409);
+  });
 });

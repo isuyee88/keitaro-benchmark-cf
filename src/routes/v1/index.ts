@@ -23,7 +23,7 @@ import {
   type V1CostIngestInput,
 } from "../../lib/v1-contracts";
 import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "../../lib/v1-ports";
-import { handleEntitiesList, handleEntityGet } from "./entities-handlers";
+import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
 import {
   elapsedMs,
@@ -349,6 +349,11 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/entities/:type/:id",
     timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead, adaptersFactory),
     (c) => handleEntityGet(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.patch(
+    "/entities/:type/:id",
+    timedRequireApiKey("/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, adaptersFactory),
+    (c) => handleEntityPatch(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.post(
     "/events/emdash-go",
