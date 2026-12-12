@@ -284,4 +284,21 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(fallbackRes?.bundleSource).toBe("compiled");
     expect(fallbackRes?.selectedFlow?.flowId).toBe("flow-us");
   });
+
+  it("resolveBundleEpochFromConfigReads derives bundle epoch from version and optional token", async () => {
+    const { resolveBundleEpochFromConfigReads } = await import("./click-kernel-canary");
+    expect(
+      resolveBundleEpochFromConfigReads({
+        version: { state: "l1", token: "v2" },
+        epoch: { state: "l1", token: "ep2" },
+      }),
+    ).toBe("v2:ep2");
+    expect(
+      resolveBundleEpochFromConfigReads({
+        version: { state: "memo", token: "v3" },
+        epoch: { state: "memo", token: null },
+      }),
+    ).toBe("v3");
+    expect(resolveBundleEpochFromConfigReads({ version: { state: "miss" } })).toBeNull();
+  });
 });

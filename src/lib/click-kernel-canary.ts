@@ -24,6 +24,15 @@ import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
 import type { KvLike } from "../infra/cache";
 
+export function resolveBundleEpochFromConfigReads(
+  reads: Partial<Record<string, { state?: string; token?: string | null }>> | undefined,
+): string | null {
+  const version = reads?.version?.token?.trim();
+  if (!version) return null;
+  const epoch = reads?.epoch?.token?.trim();
+  return epoch ? `${version}:${epoch}` : version;
+}
+
 export async function readCanaryBundleFromKv(
   kv: KvLike | null | undefined,
   campaignId: string,
