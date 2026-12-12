@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // ops/scripts/ci/perf-quota-probe.mjs
 // Minimal scriptable verification probe for click-path performance, cache hit rate,
-// and Cloudflare Workers billable request consumption (0 external deps, pure ESM Node 24).
+// and estimated Standard request usage. Server-Timing cannot verify billing.
 //
-// Verifies the 3 hard click-path baselines in a single command:
+// Probe latency and cache; report the quota target for independent reconciliation:
 //   1) Client first-hop 302 P95 < 150ms (configurable --p95-ms, challenge target 120ms)
 //   2) Hot-path cache hit rate > 98% (configurable --cache-hit-pct)
 //   3) Non-admin Cloudflare Workers billable requests <= 2 req/click (configurable --max-req-per-click)
@@ -28,23 +28,9 @@ const COOKIE_DEDUP_SOURCES = new Set(["cookie", "trk-vh", "cookie-only"]);
 const PROBE_COOKIES = ["__trk_vh", "uc"];
 
 /**
- * Parse a click response `Server-Timing` header into structured telemetry and a
- * deterministic Cloudflare Workers billable request estimate.
- *
- * Workers billable request estimation formula (non-admin direct click path):
- *   - Base edge Worker fetch: 1 req/click
- *   - Observed DO RPC spans: +1 each for `unique-batch`, `unique-single`, `global-unique`,
- *     `do-visitor-binding`, `click-context`
- *   - Cookie dedup guard: when `unique-src` is `cookie` | `trk-vh` | `cookie-only`,
- *     uniqueness DO calls (`unique-batch`, `unique-single`, `global-unique`) are 0
- *   - Async attribution DO fallback: when `state-tier:exact` is declared and no
- *     `click-context` span was synchronously observed, no extra sync span is double-counted,
- *     while `asyncAttributionDoEstimate` records +1 if `stateTier === "exact"` and `doCalls === 0`
- *     so callers can inspect the exact-tier async budget separately; `estimatedWorkersReqs`
- *     equals `1 + doCalls + asyncAttributionDoEstimate` (see breakdown fields).
- *
- * Cache hit rule (for steady-state sample):
- *   `cfgSrc !== null && cfgSrc !== "d1" && (capSrc === null || capSrc !== "d1")`
+ * Standard: one external Worker ingress per direct click. Service Bindings add
+ * no ingress; estimate DO requests separately from spans and the exact-tier heuristic.
+ * https://developers.cloudflare.com/workers/platform/pricing/
  */
 export function parseClickServerTiming(header) {
   const result = {
@@ -57,6 +43,7 @@ export function parseClickServerTiming(header) {
     d1Calls: 0,
     kvFallbackCalls: 0,
     estimatedWorkersReqs: 1,
+    estimatedDoReqs: 0,
     spans: [],
   };
 
@@ -143,16 +130,16 @@ export function parseClickServerTiming(header) {
   result.doCalls = effectiveDoCalls;
   result.d1Calls = d1Calls;
   result.kvFallbackCalls = kvFallbackCalls;
-  result.estimatedWorkersReqs = 1 + effectiveDoCalls + exactAsyncDoOverhead;
+  result.estimatedDoReqs = effectiveDoCalls + exactAsyncDoOverhead;
 
   return result;
 }
 
 export function isCacheHit(timing) {
-  if (!timing || timing.cfgSrc === null) return false;
-  if (timing.cfgSrc === "d1") return false;
-  if (timing.capSrc !== null && timing.capSrc === "d1") return false;
-  return true;
+  return (
+    ["memo", "l1", "cache", "kv"].includes(timing?.cfgSrc) &&
+    [null, "none", "memo", "cache", "kv"].includes(timing.capSrc)
+  );
 }
 
 export function computePercentiles(values) {
@@ -185,7 +172,7 @@ function summarizeCohort(samples) {
   const cfgBySrc = {};
   const capBySrc = {};
   const uniqueBySrc = {};
-  let cacheEligible = 0;
+  const cacheEligible = samples.length;
   let cacheHits = 0;
   let status302Count = 0;
 
@@ -196,8 +183,7 @@ function summarizeCohort(samples) {
     if (t.cfgSrc) cfgBySrc[t.cfgSrc] = (cfgBySrc[t.cfgSrc] || 0) + 1;
     if (t.capSrc) capBySrc[t.capSrc] = (capBySrc[t.capSrc] || 0) + 1;
     if (t.uniqueSrc) uniqueBySrc[t.uniqueSrc] = (uniqueBySrc[t.uniqueSrc] || 0) + 1;
-    if (t.cfgSrc !== null) {
-      cacheEligible += 1;
+    if (s.status === 302) {
       if (isCacheHit(t)) cacheHits += 1;
     }
   }
@@ -221,6 +207,8 @@ function summarizeCohort(samples) {
       capBySrc,
     },
     workersQuota: {
+      evidence: "estimated",
+      avgDoReqPerClick: computePercentiles(samples.map((s) => s.timing.estimatedDoReqs ?? s.timing.doCalls ?? 0)).avg,
       avgReqPerClick: reqStats.avg,
       p95ReqPerClick: reqStats.p95,
       maxReqPerClick: reqStats.max,
@@ -238,7 +226,7 @@ function normalizeSample(raw) {
   return {
     cohort: raw.cohort || "warmFresh",
     durationMs: typeof raw.durationMs === "number" ? raw.durationMs : 0,
-    status: typeof raw.status === "number" ? raw.status : 302,
+    status: typeof raw.status === "number" ? raw.status : null,
     sentCookie: Boolean(raw.sentCookie),
     receivedCookies: Array.isArray(raw.receivedCookies) ? raw.receivedCookies : [],
     timing,
@@ -283,8 +271,11 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
 
   const reasons = [];
 
-  const p95Passed = gateSummary.samples > 0 && p95Ms !== null && p95Ms < effectiveThresholds.redirect302P95Ms;
-  if (!p95Passed) {
+  const redirectsPassed = gateSummary.samples > 0 && gateSummary.status302Count === gateSummary.samples;
+  const p95Passed = redirectsPassed && p95Ms !== null && p95Ms < effectiveThresholds.redirect302P95Ms;
+  if (gateSummary.status302Count !== gateSummary.samples) {
+    reasons.push(`${gateSummary.samples - gateSummary.status302Count} non-302 or missing responses`);
+  } else if (!p95Passed) {
     reasons.push(
       p95Ms === null
         ? "302 P95 unavailable (0 steady-state samples)"
@@ -293,10 +284,8 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
   }
 
   const cachePassed =
-    gateSummary.cache.eligible > 0 &&
-    cacheHitRatePercent !== null &&
-    cacheHitRatePercent > effectiveThresholds.cacheHitRateMinPercent;
-  if (!cachePassed) {
+    redirectsPassed && cacheHitRatePercent !== null && cacheHitRatePercent > effectiveThresholds.cacheHitRateMinPercent;
+  if (!cachePassed && redirectsPassed) {
     reasons.push(
       cacheHitRatePercent === null
         ? "Cache hit rate unavailable (no cfg-src Server-Timing observed)"
@@ -304,19 +293,11 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
     );
   }
 
-  const quotaPassed =
-    gateSummary.samples > 0 && avgReqPerClick !== null && avgReqPerClick <= effectiveThresholds.maxReqPerClick;
-  if (!quotaPassed) {
-    reasons.push(
-      avgReqPerClick === null
-        ? "Workers req/click unavailable (0 steady-state samples)"
-        : `Workers req/click avg ${avgReqPerClick} > ${effectiveThresholds.maxReqPerClick}`,
-    );
-  }
+  const quotaPassed = null;
+  reasons.push("Workers quota unverified: Server-Timing is estimated, not reconciled billing data.");
+  const challengeP95Passed = redirectsPassed && p95Ms !== null && p95Ms < effectiveThresholds.challengeP95Ms;
 
-  const challengeP95Passed = gateSummary.samples > 0 && p95Ms !== null && p95Ms < effectiveThresholds.challengeP95Ms;
-
-  const allPassed = p95Passed && cachePassed && quotaPassed;
+  const allPassed = p95Passed && cachePassed && quotaPassed === true;
 
   return {
     thresholds: effectiveThresholds,
@@ -328,6 +309,8 @@ export function evaluateProbeCohorts(samples, thresholds = {}) {
       workerDurMs: gateSummary.workerDurMs,
       cacheHitRatePercent,
       avgReqPerClick,
+      quotaEvidence: gateSummary.workersQuota.evidence,
+      avgDoReqPerClick: gateSummary.workersQuota.avgDoReqPerClick,
       p95ReqPerClick,
       challengeP95Passed,
     },
@@ -376,15 +359,15 @@ export function formatProbeMarkdown(report) {
     "",
     "### 1. Gate Verdicts / 门禁判定",
     "",
-    "| Gate / 指标 | Observed / 实测 | Threshold / 阈值 | Verdict |",
+    "| Gate / 指标 | Value / 数值 | Threshold / 阈值 | Verdict |",
     "|---|---:|---:|---|",
     `| 302 First-Hop P95 (首跳延迟) | ${fmtMs(summary.latencyMs?.p95)} | < ${thresholds.redirect302P95Ms} ms | ${verdict.p95Passed ? "PASS" : "FAIL"} |`,
     `| Hot-Path Cache Hit Rate (缓存命中率) | ${fmtPct(summary.cacheHitRatePercent)} | > ${thresholds.cacheHitRateMinPercent}% | ${verdict.cachePassed ? "PASS" : "FAIL"} |`,
-    `| Workers Billable Req/Click (额度消耗) | avg ${fmtNum(summary.avgReqPerClick)} / P95 ${fmtNum(summary.p95ReqPerClick)} | <= ${thresholds.maxReqPerClick} req/click | ${verdict.quotaPassed ? "PASS" : "FAIL"} |`,
+    `| Workers ingress/click (estimated) | avg ${fmtNum(summary.avgReqPerClick)} / P95 ${fmtNum(summary.p95ReqPerClick)} | <= ${thresholds.maxReqPerClick} req/click | ${verdict.quotaPassed === null ? "UNVERIFIED" : verdict.quotaPassed ? "PASS" : "FAIL"} |`,
     "",
     "### 2. Cohort Latency & Quota / 冷热分层（Cold / Warm-Fresh / Warm-Returning）",
     "",
-    "| Cohort / 分组 | n | 302s | P50 | P95 | P99 | Worker P95 | Cache Hit | Avg Req/Click | Avg DO |",
+    "| Cohort / 分组 | n | 302s | P50 | P95 | P99 | Worker P95 | Cache Hit | Avg Worker ingress (estimated) | Avg DO requests (estimated) |",
     "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
   );
 
@@ -398,13 +381,13 @@ export function formatProbeMarkdown(report) {
   for (const [label, c] of cohortRows) {
     if (!c) continue;
     lines.push(
-      `| ${label} | ${c.samples} | ${c.status302Count} | ${fmtMs(c.latencyMs?.p50)} | ${fmtMs(c.latencyMs?.p95)} | ${fmtMs(c.latencyMs?.p99)} | ${fmtMs(c.workerDurMs?.p95)} | ${fmtPct(c.cache?.hitRatePercent)} | ${fmtNum(c.workersQuota?.avgReqPerClick)} | ${fmtNum(c.workersQuota?.avgDoCalls)} |`,
+      `| ${label} | ${c.samples} | ${c.status302Count} | ${fmtMs(c.latencyMs?.p50)} | ${fmtMs(c.latencyMs?.p95)} | ${fmtMs(c.latencyMs?.p99)} | ${fmtMs(c.workerDurMs?.p95)} | ${fmtPct(c.cache?.hitRatePercent)} | ${fmtNum(c.workersQuota?.avgReqPerClick)} | ${fmtNum(c.workersQuota?.avgDoReqPerClick)} |`,
     );
   }
 
   lines.push(
     "",
-    "### 3. Cache `bySrc` & Workers Req/Click Breakdown / 缓存来源与账单拆解",
+    "### 3. Cache `bySrc` & Workers Req/Click Breakdown / 缓存来源与请求估算",
     "",
     "| Cohort / 分组 | `cfg-src` bySrc | `cap-src` bySrc | `unique-src` bySrc | D1 Calls | KV Calls |",
     "|---|---|---|---|---:|---:|",
@@ -426,7 +409,7 @@ export function formatProbeMarkdown(report) {
 
   lines.push(
     "",
-    "> Formula: `estimatedWorkersReqs = 1 (Edge Worker) + doCalls (unique-batch|unique-single|global-unique|do-visitor-binding|click-context; 0 uniqueness DO when unique-src is cookie|trk-vh|cookie-only)`.",
+    "> [Workers Standard](https://developers.cloudflare.com/workers/platform/pricing/): 1 Worker ingress per direct click; Service Bindings add no ingress. DO requests are estimated separately. Server-Timing is not billing evidence.",
   );
 
   return `${lines.join("\n")}\n`;
@@ -603,10 +586,10 @@ export async function runLiveProbe(opts) {
 function printHelp() {
   console.log(`Usage: node ops/scripts/ci/perf-quota-probe.mjs --url <clickUrl> [options]
 
-Verify 3 click-path baselines in one command (uses redirect: "manual"):
+Probe click-path metrics in one command (uses redirect: "manual"):
   1) 302 first-hop P95 < --p95-ms (default: 150, challenge: 120)
   2) Hot-path cache hit rate > --cache-hit-pct (default: 98)
-  3) Workers billable req/click <= --max-req-per-click (default: 2)
+  3) Workers ingress/click (estimated only; billing unverified) target <= --max-req-per-click (default: 2)
 
 Options:
   --url <clickUrl>          Target click URL to probe (required)
@@ -616,7 +599,7 @@ Options:
   --cache-hit-pct <pct>     Minimum hot-path cache hit rate percentage (default: 98)
   --max-req-per-click <N>   Maximum estimated Workers billable requests per click (default: 2)
   --out <file>              Write full JSON report to file
-  --strict                  Exit with code 1 when any gate fails
+  --strict                  Exit with code 1 when any gate fails or is unverified
   --help, -h                Show this help message`);
 }
 

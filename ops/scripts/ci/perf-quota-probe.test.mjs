@@ -92,7 +92,7 @@ test("parseClickServerTiming: (b) __trk_vh returning hit estimates 1 req/click a
   assert.equal(parsed.estimatedWorkersReqs, 1);
 });
 
-test("parseClickServerTiming: (c) fresh visit with unique-batch + global-unique estimates 3 req/click (>2 gate)", () => {
+test("parseClickServerTiming: (c) Standard estimates one Worker ingress separately from two DO requests", () => {
   const parsed = parseClickServerTiming(
     "worker;dur=42.5, cfg-src:kv;dur=0, state-tier:exact;dur=0, unique-batch;dur=12.4, global-unique;dur=18.2, cap-src:memo;dur=0",
   );
@@ -103,7 +103,9 @@ test("parseClickServerTiming: (c) fresh visit with unique-batch + global-unique 
   assert.equal(parsed.doCalls, 2);
   assert.equal(parsed.kvFallbackCalls, 1);
   assert.equal(parsed.d1Calls, 0);
-  assert.equal(parsed.estimatedWorkersReqs, 3);
+  assert.equal(parsed.estimatedWorkersReqs, 1);
+  assert.equal(parsed.estimatedDoReqs, 2);
+  assert.equal(parseClickServerTiming("service-binding, state-tier:exact").estimatedWorkersReqs, 1);
 });
 
 test("parseClickServerTiming: (d) d1-live-config cache miss records d1Calls and cfgSrc=d1", () => {
@@ -115,6 +117,25 @@ test("parseClickServerTiming: (d) d1-live-config cache miss records d1Calls and 
   assert.equal(parsed.d1Calls, 2);
   assert.equal(parsed.doCalls, 0);
   assert.equal(parsed.estimatedWorkersReqs, 1);
+});
+
+test("unknown cache sources and missing telemetry cannot inflate hit rate", () => {
+  const samples = ["cfg-src:cache, cap-src:none", "cfg-src:unknown", "cfg-src:memo, cap-src:other", ""].map(
+    (serverTiming) => ({ status: 302, durationMs: 10, serverTiming }),
+  );
+  assert.equal(evaluateProbeCohorts(samples).summary.cacheHitRatePercent, 25);
+});
+
+test("non-302 or missing status cannot pass even with fast cache hits", () => {
+  for (const status of [200, 301, 500, undefined]) {
+    const samples = makeWarmSamples({ count: 2 });
+    samples[0].status = status;
+    const evaluation = evaluateProbeCohorts(samples);
+    assert.equal(evaluation.verdict.p95Passed, false);
+    assert.equal(evaluation.summary.challengeP95Passed, false);
+    assert.equal(evaluation.verdict.cachePassed, false);
+    assert.match(evaluation.verdict.reasons.join(" "), /non-302/);
+  }
 });
 
 function makeWarmSamples({ count = 200, durationMs = 20, d1MissCount = 0, doPerSample = [] }) {
@@ -142,7 +163,7 @@ function makeWarmSamples({ count = 200, durationMs = 20, d1MissCount = 0, doPerS
 test("evaluateProbeCohorts: P95 latency gate passes at 149ms and fails at 151ms", () => {
   const passEval = evaluateProbeCohorts(makeWarmSamples({ count: 20, durationMs: 149 }));
   assert.equal(passEval.verdict.p95Passed, true);
-  assert.equal(passEval.verdict.allPassed, true);
+  assert.equal(passEval.verdict.allPassed, false);
 
   const failEval = evaluateProbeCohorts(makeWarmSamples({ count: 20, durationMs: 151 }));
   assert.equal(failEval.verdict.p95Passed, false);
@@ -155,7 +176,7 @@ test("evaluateProbeCohorts: cache hit rate gate passes at 98.5% and fails at 97%
   const passEval = evaluateProbeCohorts(makeWarmSamples({ count: 200, durationMs: 40, d1MissCount: 3 }));
   assert.equal(passEval.summary.cacheHitRatePercent, 98.5);
   assert.equal(passEval.verdict.cachePassed, true);
-  assert.equal(passEval.verdict.allPassed, true);
+  assert.equal(passEval.verdict.allPassed, false);
 
   // 200 samples, 6 misses => 194/200 = 97% (<= 98% FAIL)
   const failEval = evaluateProbeCohorts(makeWarmSamples({ count: 200, durationMs: 40, d1MissCount: 6 }));
@@ -165,33 +186,15 @@ test("evaluateProbeCohorts: cache hit rate gate passes at 98.5% and fails at 97%
   assert.ok(failEval.verdict.reasons.some((r) => r.includes("97%")));
 });
 
-test("evaluateProbeCohorts: Workers req/click gate passes at 1.5 and fails at 2.2", () => {
-  // 10 samples: 5 with 0 DO (1 req) + 5 with 1 DO (2 req) => avg 1.5 req/click (<= 2 PASS)
-  const passEval = evaluateProbeCohorts(
-    makeWarmSamples({
-      count: 10,
-      durationMs: 30,
-      doPerSample: [1, 1, 1, 1, 1, 0, 0, 0, 0, 0],
-    }),
-  );
-  assert.equal(passEval.summary.avgReqPerClick, 1.5);
-  assert.equal(passEval.verdict.quotaPassed, true);
-  assert.equal(passEval.verdict.allPassed, true);
-
-  // 10 samples: 6 with 2 DO (3 req) + 4 with 0 DO (1 req) => (18+4)/10 = 2.2 req/click (> 2 FAIL)
-  const failEval = evaluateProbeCohorts(
-    makeWarmSamples({
-      count: 10,
-      durationMs: 30,
-      doPerSample: [2, 2, 2, 2, 2, 2, 0, 0, 0, 0],
-    }),
-  );
-  assert.equal(failEval.summary.avgReqPerClick, 2.2);
-  assert.equal(failEval.verdict.quotaPassed, false);
-  assert.equal(failEval.verdict.allPassed, false);
-  assert.ok(failEval.verdict.reasons.some((r) => r.includes("2.2")));
+test("Server-Timing cannot verify quota even with fast cached redirects", () => {
+  const evaluation = evaluateProbeCohorts(makeWarmSamples({ count: 2, doPerSample: [2, 1] }));
+  assert.equal(evaluation.summary.avgReqPerClick, 1);
+  assert.equal(evaluation.summary.avgDoReqPerClick, 1.5);
+  assert.equal(evaluation.summary.quotaEvidence, "estimated");
+  assert.equal(evaluation.verdict.quotaPassed, null);
+  assert.equal(evaluation.verdict.allPassed, false);
+  assert.match(evaluation.verdict.reasons.join(" "), /billing/i);
 });
-
 test("formatProbeMarkdown renders Cold / Warm-Fresh / Warm-Returning cohorts and verdicts", () => {
   const samples = [
     {
@@ -211,15 +214,18 @@ test("formatProbeMarkdown renders Cold / Warm-Fresh / Warm-Returning cohorts and
     evaluation,
   });
 
-  assert.match(md, /Click-Path Perf & Workers Quota Probe \(PASS\)/);
+  assert.match(md, /Click-Path Perf & Workers Quota Probe \(FAIL\)/);
   assert.match(md, /Cold \(冷启动\/预热\)/);
   assert.match(md, /Warm-Fresh \(无 Cookie 新访客\)/);
   assert.match(md, /Warm-Returning \(带 Cookie 回访\)/);
   assert.match(md, /`__trk_vh` replayed/);
   assert.match(md, /cfg-src/);
+  assert.match(md, /estimated/);
+  assert.match(md, /UNVERIFIED/);
+  assert.match(md, /Service Binding/);
 });
 
-test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and exits 0 under --strict", async () => {
+test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and rejects --strict without billing", async () => {
   let reqIndex = 0;
   let sawFreshWithoutCookie = 0;
   let sawReturningWithCookie = 0;
@@ -281,14 +287,13 @@ test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and exits 0 
       "12",
       "--out",
       outFile,
-      "--strict",
     ]);
 
     assert.equal(sawLandingFollow, 0, "probe must use redirect: manual and never follow Location");
     assert.equal(sawFreshWithoutCookie, 8, "2 warmup + 6 warmFresh requests without Cookie");
     assert.equal(sawReturningWithCookie, 6, "6 warmReturning requests carrying captured Cookie");
 
-    assert.match(stdout, /Click-Path Perf & Workers Quota Probe \(PASS\)/);
+    assert.match(stdout, /Click-Path Perf & Workers Quota Probe \(FAIL\)/);
     assert.match(stdout, /__trk_vh/);
 
     const report = JSON.parse(readFileSync(outFile, "utf8"));
@@ -297,14 +302,14 @@ test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and exits 0 
     assert.equal(report.evaluation.cohorts.cold.samples, 2);
     assert.equal(report.evaluation.cohorts.warmFresh.samples, 6);
     assert.equal(report.evaluation.cohorts.warmReturning.samples, 6);
-    assert.equal(report.evaluation.cohorts.warmFresh.workersQuota.avgReqPerClick, 2);
+    assert.equal(report.evaluation.cohorts.warmFresh.workersQuota.avgReqPerClick, 1);
     assert.equal(report.evaluation.cohorts.warmReturning.workersQuota.avgReqPerClick, 1);
     assert.equal(report.evaluation.cohorts.warmReturning.workersQuota.avgDoCalls, 0);
-    assert.equal(report.evaluation.summary.avgReqPerClick, 1.5);
+    assert.equal(report.evaluation.summary.avgReqPerClick, 1);
     assert.equal(report.evaluation.summary.cacheHitRatePercent, 100);
-    assert.equal(report.evaluation.verdict.allPassed, true);
+    assert.equal(report.evaluation.verdict.allPassed, false);
 
-    // Also verify --strict exits 1 when a gate fails (e.g., max-req-per-click=1 with avg 1.5)
+    // Even a generous threshold cannot replace billing evidence.
     await assert.rejects(
       execFileAsync(process.execPath, [
         PROBE_SCRIPT,
@@ -315,7 +320,7 @@ test("live HTTP CLI probe replays __trk_vh cookie in Warm-Returning and exits 0 
         "--iterations",
         "4",
         "--max-req-per-click",
-        "1",
+        "99",
         "--strict",
       ]),
       (err) => err?.code === 1 && /Click-Path Perf & Workers Quota Probe \(FAIL\)/.test(err.stdout || ""),
