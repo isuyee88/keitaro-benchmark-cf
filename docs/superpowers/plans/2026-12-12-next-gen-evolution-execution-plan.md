@@ -61,8 +61,11 @@
 - [x] **PR #1325** — Next-Gen v2 §4.2 `POST /api/v1/revisions/:revisionId/rollback`（一键撤销写操作，已合入 `main`）
 - [x] **PR #1333** — 抽离 `src/lib/click-route-helpers.ts` 单一真源辅助模块（已合入 `main`）
 - [x] **PR #1334** — 回写 PR #1327/#1332 与队列进展（已合入 `main`）
+- [x] **PR #1331** — 抽离 `src/lib/click-telemetry.ts` 单一真源遥测模块（已合入 `main`）
+- [x] **PR #1335** — `cf-gradual-deploy.mjs` 新增金丝雀 SLO 自动门禁 `evaluateCanaryReadiness`（已合入 `main`）
+- [x] **PR #1337** — 回写 PR #1325/#1333/#1334 与全部 12+ V1 标准接口落地进展（已合入 `main`）
 - [ ] **PR #1323 / #1329** — KV 单一入口第五/六批（`ip-reputation-lookup.ts` `readKvTextStatus`、`listKvKeys`/`readKvTextStrict`/`writeKvTextStrict` 彻底清零 `runtime-settings` / `ip-dbs` / `runtime-snapshot-repair` 剩余直接 KV 调用，合入后 **W1: `10 -> 0`**，等待 CI 自动合入）
-- [ ] **PR #1330 / #1331 / #1335 / #1336** — `wrangler.jsonc` 启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式 + 抽离 `click-telemetry.ts` + `cf-gradual-deploy.mjs` 金丝雀 SLO 自动门禁 + `POST /api/v1/events/emdash-cta` 契约对齐（等待 CI 自动合入）
+- [ ] **PR #1330 / #1336** — `wrangler.jsonc` 启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式 + `POST /api/v1/events/emdash-cta` 契约对齐（等待 CI 自动合入）
 - [x] **海外复测最新证据（Run `49004655495`，`gh-40137d23`，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Cold Worker P95 = 18 ms`、`Warm-Fresh P95 = 47.99 ms`、`Warm-Returning P95 = 28.87 ms`、缓存命中 **`100%`**（**0 D1 / 0 KV**）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
