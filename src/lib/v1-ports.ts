@@ -5,6 +5,7 @@
 //   - V1AnalyticsPort：封装账户币种汇总（有 ANALYTICS_SQL 走 loadStatsSummary，无则 D1-only 回落）、多维度转化分组与 zone 成本汇总。
 //   - V1CostIngestPort：封装 external_bindings 批量反查与多账号隔离的 zone_account_conv_hourly UPSERT 语句构造。
 //   - V1AuditPort：封装 entity_revisions 按 agentRunId 精确后缀匹配查询（零 LIKE 50-byte 限制风险）。
+//   - V1EmdashBridgePort：封装 EmDash `/go` 出站 clickId 签发、目标 URL 展开、非阻塞 DO 归因调度与 CLICK_AE 落盘。
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
 
 import type { Env } from "../types";
@@ -27,7 +28,10 @@ import {
   type V1MappedCostRow,
   type V1TelemetryPort,
 } from "./v1-contracts";
+import { createDefaultEmdashBridgePort, type V1EmdashBridgePort, type V1EmdashBridgeResult } from "./v1-emdash-go";
 import { executeIdempotentWrite, type IdempotentWriteOutcome, type WriteEnvelopeHeaders } from "./v1-write-guard";
+
+export { type V1EmdashBridgePort, type V1EmdashBridgeResult } from "./v1-emdash-go";
 
 export {
   V1TelemetryCollector,
@@ -83,6 +87,7 @@ export interface V1Adapters {
   analytics: V1AnalyticsPort;
   costIngest: V1CostIngestPort;
   audit: V1AuditPort;
+  emdashBridge: V1EmdashBridgePort;
 }
 
 interface D1ConversionSummaryRow {
@@ -390,5 +395,6 @@ export function createDefaultV1Adapters(env: Env): V1Adapters {
     analytics: createDefaultAnalyticsPort(env),
     costIngest: createDefaultCostIngestPort(env.DB),
     audit: createDefaultAuditPort(env.DB),
+    emdashBridge: createDefaultEmdashBridgePort(env),
   };
 }

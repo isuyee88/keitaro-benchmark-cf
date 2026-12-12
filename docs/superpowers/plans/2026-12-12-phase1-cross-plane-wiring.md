@@ -43,6 +43,7 @@ Tracker 已在 `migrations/0083_v2_three_plane_foundation.sql` 引入 `service_a
 | `/api/v1/analytics/query` | `POST` | `agent:read`, `agent:operate` | 是 | 否 | 统一账户币种利润查询 + `dataQuality`（`fxComplete`, `costCoverageRatio`, `maturityStatus`, `safeForAutoOptimize`, `blockReasons`） |
 | `/api/v1/costs/ingest` | `POST` | `agent:operate` | 是 | 是 | 按 `(platform, accountId, externalCampaignId)` 经 `external_bindings` 写入 `zone_account_conv_hourly` 并回吐 `unmappedRows` / `unmappedSpend` / `unmappedCampaignIds` |
 | `/api/v1/audit/:agentRunId` | `GET` | `agent:read`, `agent:operate` | 是 | 否 | 按 `agentRunId`（1..128 位可打印非空 ASCII）回查 `entity_revisions`（支持 `?limit=1..200`，默认 100） |
+| `/api/v1/events/emdash-go` | `POST` | `emdash:bridge` | 否 | 否 | EmDash `/go` 出站归因桥接：签发唯一 `clickId`、展开安全 `https:` 目标 URL、经 `waitUntil` 异步调度 `CLICK_CONTEXT_DO` 归因与 `CLICK_AE` A/B 埋点，并强制附 `Cache-Control: private, no-store, max-age=0` 与 `Vary: Cookie, Accept-Encoding` |
 
 #### 精确请求头契约（对齐 `V1_WRITE_HEADERS` 与 `parseWriteHeaders`）
 

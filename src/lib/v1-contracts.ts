@@ -4,6 +4,17 @@ import { z } from "zod";
 
 import { SERVICE_API_SCOPES, type ServiceApiScope } from "./api-key-auth";
 import { parseSummaryBound } from "./stats-summary";
+export {
+  EMDASH_AB_ARMS,
+  expandEmdashGoTargetUrl,
+  isSafeEmdashTargetUrl,
+  v1EmdashGoSchema,
+  v1EmdashSubIdsSchema,
+  v1EmdashVisitorSchema,
+  type EmdashAbArm,
+  type V1EmdashGoInput,
+  type V1EmdashSubIds,
+} from "./v1-emdash-go";
 
 export const V1_API_VERSION = "v1" as const;
 
@@ -40,6 +51,7 @@ export const V1_ENDPOINT_SCOPES = {
   analyticsQuery: ["agent:read", "agent:operate"],
   costsIngest: ["agent:operate"],
   audit: ["agent:read", "agent:operate"],
+  emdashGo: ["emdash:bridge"],
 } as const satisfies Record<string, readonly ServiceApiScope[]>;
 
 export interface V1EndpointDescriptor {
@@ -84,6 +96,13 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
     path: "/api/v1/audit/:agentRunId",
     scopes: V1_ENDPOINT_SCOPES.audit,
     idempotent: true,
+    dryRunSupported: false,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/events/emdash-go",
+    scopes: V1_ENDPOINT_SCOPES.emdashGo,
+    idempotent: false,
     dryRunSupported: false,
   },
 ] as const;

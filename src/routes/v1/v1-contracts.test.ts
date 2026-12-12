@@ -960,3 +960,314 @@ describe("Ports & Adapters decoupling via createV1Router", () => {
     expect(body.summary).toBeDefined();
   });
 });
+
+describe("POST /api/v1/events/emdash-go", () => {
+  const validPayload = {
+    siteKey: "em-isuyee",
+    offerSlug: "surfshark-vpn",
+    targetUrl: "https://partner.example.com/offer?aff=42&subid={click_id}&sub1=existing_s1",
+    placement: "hero_cta",
+    emdashPostId: "post-123",
+    abExp: "exp-2026-q4",
+    abArm: "emdash_landing" as const,
+    subIds: {
+      sub1: "zone-should-not-overwrite",
+      sub2: "creative-A",
+      sub3: "article-top",
+    },
+    visitor: {
+      country: "US",
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36",
+      referrer: "https://em.isuyee.com/guides/best-vpn",
+    },
+  };
+
+  it("rejects agent:read and agent:operate with 403 unified V1 error envelope + v1_api_telemetry + anti-mixup headers", async () => {
+    const db = await createTestD1();
+    const readKey = await seedServiceKey(db, "agent:read");
+    const opKey = await seedServiceKey(db, "agent:operate");
+    const spy = createSpyTelemetryPort();
+    const testApp = new Hono<{ Bindings: any }>();
+    testApp.route(
+      "/api/v1",
+      createV1Router((env) => ({
+        ...createDefaultV1Adapters(env),
+        telemetry: spy.port,
+      })),
+    );
+
+    for (const [scope, token] of [
+      ["agent:read", readKey.token],
+      ["agent:operate", opKey.token],
+    ] as const) {
+      const res = await testApp.request(
+        "/api/v1/events/emdash-go",
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(validPayload),
+        },
+        { DB: db } as any,
+      );
+      expect(res.status).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+      expect(res.headers.get("server-timing") ?? "").toContain("v1-auth;dur=");
+      const body: any = await res.json();
+      expect(body).toEqual({
+        ok: false,
+        success: false,
+        error: {
+          code: "forbidden",
+          message: "forbidden",
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(body)).not.toContain(token);
+      expect(spy.events[spy.events.length - 1]).toMatchObject({
+        event: "v1_api_telemetry",
+        route: "/api/v1/events/emdash-go",
+        status: 403,
+      });
+      void scope;
+    }
+    expect(spy.events).toHaveLength(2);
+  });
+
+  it("rejects non-https, credentialed, localhost, loopback, link-local, and private-IP targetUrl with 400 validation_error", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+
+    const badUrls = [
+      "http://partner.example.com/offer?subid={click_id}",
+      "https://user:pass@partner.example.com/offer",
+      "https://localhost/steal",
+      "https://sub.localhost/steal",
+      "https://127.0.0.1/steal",
+      "https://169.254.169.254/latest/meta-data",
+      "https://10.0.0.1/internal",
+      "https://172.16.5.1/internal",
+      "https://192.168.1.10/internal",
+      "https://[::1]/steal",
+      "javascript:alert(1)",
+    ];
+
+    for (const badUrl of badUrls) {
+      const res = await app.request(
+        "/api/v1/events/emdash-go",
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bridgeKey.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ ...validPayload, targetUrl: badUrl }),
+        },
+        { DB: db } as any,
+      );
+      expect(res.status, `expected 400 for ${badUrl}`).toBe(400);
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+      const err: any = await res.json();
+      expect(err.ok).toBe(false);
+      expect(err.success).toBe(false);
+      expect(err.error.code).toBe("validation_error");
+    }
+  });
+
+  it("issues distinct clickIds and 1:1 redirectUrls for 2 concurrent visitors, sets anti-mixup headers, schedules DO attribution via defer, and aligns CLICK_AE abExp/abArm", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+
+    const aePoints: any[] = [];
+    const writeDataPoint = vi.fn((point: any) => {
+      aePoints.push(point);
+    });
+    const putAttribution = vi.fn().mockResolvedValue("captured");
+    const clickContextDo = {
+      idFromName: vi.fn((name: string) => ({ name })),
+      get: vi.fn(() => ({ putAttribution })),
+    };
+
+    const deferredTasks: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (p: Promise<unknown>) => {
+        deferredTasks.push(p);
+      },
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+
+    const env = {
+      DB: db,
+      CLICK_AE: { writeDataPoint },
+      CLICK_CONTEXT_DO: clickContextDo,
+    } as any;
+
+    const visitorAPayload = {
+      ...validPayload,
+      targetUrl: "https://partner.example.com/offer?aff=42&subid=%7Bclick_id%7D&sub1=keep_a",
+      subIds: { sub1: "override_ignored", sub2: "zone-A", sub3: "crea-A" },
+      visitor: {
+        country: "US",
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604.1",
+        referrer: "https://em.isuyee.com/a",
+      },
+    };
+    const visitorBPayload = {
+      ...validPayload,
+      offerSlug: "nord-vpn",
+      targetUrl: "https://partner.example.com/offer?aff=99&clickid={CLICKID}",
+      abExp: "exp-2026-q4",
+      abArm: "direct_302" as const,
+      subIds: { sub1: "zone-B", sub2: "crea-B" },
+      visitor: {
+        country: "DE",
+        userAgent: "Mozilla/5.0 (Windows NT 10.0) Firefox/130.0",
+        referrer: "https://em.isuyee.com/b",
+      },
+    };
+
+    const [resA, resB] = await Promise.all([
+      app.request(
+        "/api/v1/events/emdash-go",
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bridgeKey.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(visitorAPayload),
+        },
+        env,
+        executionCtx,
+      ),
+      app.request(
+        "/api/v1/events/emdash-go",
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bridgeKey.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(visitorBPayload),
+        },
+        env,
+        executionCtx,
+      ),
+    ]);
+
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    for (const res of [resA, resB]) {
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect(res.headers.get("vary")).toBe("Cookie, Accept-Encoding");
+      const st = res.headers.get("server-timing") ?? "";
+      expect(st).toContain("v1-auth;dur=");
+      expect(st).toContain("v1-validate;dur=");
+      expect(st).toContain("v1-commit;dur=");
+      expect(st).toContain("v1-total;dur=");
+    }
+
+    const bodyA: any = await resA.json();
+    const bodyB: any = await resB.json();
+    expect(bodyA.ok).toBe(true);
+    expect(bodyB.ok).toBe(true);
+    expect(bodyA.data.clickId).toBeTruthy();
+    expect(bodyB.data.clickId).toBeTruthy();
+    expect(bodyA.data.clickId).not.toBe(bodyB.data.clickId);
+
+    const urlA = new URL(bodyA.data.redirectUrl);
+    expect(urlA.searchParams.get("subid")).toBe(bodyA.data.clickId);
+    expect(urlA.searchParams.get("sub1")).toBe("keep_a"); // existing param NOT overwritten
+    expect(urlA.searchParams.get("sub2")).toBe("zone-A");
+    expect(urlA.searchParams.get("sub3")).toBe("crea-A");
+
+    const urlB = new URL(bodyB.data.redirectUrl);
+    expect(urlB.searchParams.get("clickid")).toBe(bodyB.data.clickId);
+    expect(urlB.searchParams.get("sub1")).toBe("zone-B");
+    expect(urlB.searchParams.get("sub2")).toBe("crea-B");
+
+    expect(bodyA.data.campaignId).toBe("emdash:em-isuyee");
+    expect(bodyA.data.offerId).toBe("surfshark-vpn");
+    expect(bodyA.data.sourceId).toBe("emdash_organic");
+    expect(bodyA.data.attributionScheduled).toBe(true);
+    expect(bodyA.data.telemetryScheduled).toBe(true);
+
+    // Wait for deferred DO attribution tasks
+    await Promise.all(deferredTasks);
+    expect(putAttribution).toHaveBeenCalledTimes(2);
+    const attrClickIds = putAttribution.mock.calls.map((call) => call[0].clickId).sort();
+    expect(attrClickIds).toEqual([bodyA.data.clickId, bodyB.data.clickId].sort());
+
+    // Verify CLICK_AE alignment: blobs[0]=clickId, blobs[3]=landingId, blobs[4]=sourceId, blobs[16]=sub_id_4(abExp), blobs[17]=sub_id_5(abArm)
+    expect(writeDataPoint).toHaveBeenCalledTimes(2);
+    const pointA = aePoints.find((p) => p.blobs[0] === bodyA.data.clickId);
+    const pointB = aePoints.find((p) => p.blobs[0] === bodyB.data.clickId);
+    expect(pointA).toBeDefined();
+    expect(pointB).toBeDefined();
+    expect(pointA.indexes).toEqual(["emdash:em-isuyee"]);
+    expect(pointA.blobs[1]).toBe("surfshark-vpn");
+    expect(pointA.blobs[3]).toBe("post-123");
+    expect(pointA.blobs[4]).toBe("emdash_organic");
+    expect(pointA.blobs[16]).toBe("exp-2026-q4");
+    expect(pointA.blobs[17]).toBe("emdash_landing");
+
+    expect(pointB.blobs[1]).toBe("nord-vpn");
+    expect(pointB.blobs[16]).toBe("exp-2026-q4");
+    expect(pointB.blobs[17]).toBe("direct_302");
+  });
+
+  it("preserves incomingClickId verbatim without inventing a duplicate and leaves existing query params intact when no macro is present", async () => {
+    const db = await createTestD1();
+    const bridgeKey = await seedServiceKey(db, "emdash:bridge");
+    const aePoints: any[] = [];
+
+    const incomingClickId = "11111111-2222-4333-8444-555555555555";
+    const res = await app.request(
+      "/api/v1/events/emdash-go",
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridgeKey.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          siteKey: "em-isuyee",
+          offerSlug: "offer-no-macro",
+          targetUrl: "https://partner.example.com/lp?subid=preset_partner_val&foo=bar",
+          incomingClickId,
+          campaignId: "cmp-explicit-1",
+          offerId: "off-explicit-9",
+          sourceId: "paid_push",
+          subIds: { sub1: "z1", sub4: "fallback_s4", sub5: "fallback_s5" },
+        }),
+      },
+      { DB: db, CLICK_AE: { writeDataPoint: (p: any) => aePoints.push(p) } } as any,
+    );
+
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data.clickId).toBe(incomingClickId);
+    expect(body.data.campaignId).toBe("cmp-explicit-1");
+    expect(body.data.offerId).toBe("off-explicit-9");
+    expect(body.data.sourceId).toBe("paid_push");
+    expect(body.data.attributionScheduled).toBe(false);
+    expect(body.data.telemetryScheduled).toBe(true);
+
+    const outUrl = new URL(body.data.redirectUrl);
+    // No clickId placeholder present -> must NOT clobber existing subid query param
+    expect(outUrl.searchParams.get("subid")).toBe("preset_partner_val");
+    expect(outUrl.searchParams.get("foo")).toBe("bar");
+    expect(outUrl.searchParams.get("sub1")).toBe("z1");
+    expect(outUrl.searchParams.get("sub4")).toBe("fallback_s4");
+    expect(outUrl.searchParams.get("sub5")).toBe("fallback_s5");
+
+    expect(aePoints).toHaveLength(1);
+    expect(aePoints[0].blobs[0]).toBe(incomingClickId);
+    expect(aePoints[0].blobs[16]).toBe("fallback_s4");
+    expect(aePoints[0].blobs[17]).toBe("fallback_s5");
+  });
+});
