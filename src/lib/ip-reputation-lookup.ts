@@ -48,8 +48,9 @@ export type ObserveIpdbRead = (
 ) => void;
 
 let generationMemo: { value: string | null; at: number; outcome: IpdbOutcome } | null = null;
+type AsnMemoEntry<T> = { value: T | null; expiresAt: number | null; failed?: true };
 /** ASN 列表 isolate 内 memo：key = `<gen>:<kind>`；缺键只短暂缓存以等待 KV 跨键传播。 */
-const asnMemo = new Map<string, { value: number[] | null; expiresAt: number | null; failed?: true }>();
+const asnMemo = new Map<string, AsnMemoEntry<number[]>>();
 
 function generationKey(gen: string, base: string): string {
   return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
@@ -60,37 +61,47 @@ function generationEdgeTtlSec(env: IpLookupEnv): number {
   return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, ipdbGenerationTtlSeconds(env));
 }
 
-async function fetchGenerationFromKv(env: IpLookupEnv, observe?: ObserveIpdbRead): Promise<string | null> {
-  const kv = env.IP_DB_CACHE;
+async function readGenerationMeta(env: IpLookupEnv, gen: string, observe?: ObserveIpdbRead): Promise<string | null> {
+  const started = observe ? performance.now() : 0;
+  observe?.("metadata", "kv", "pending");
   let value: string | null = null;
   let outcome: IpdbOutcome = "error";
-  let part: IpdbPart = "generation";
-  let started = observe ? performance.now() : 0;
+  try {
+    // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
+    // meta 对每个代际不可变 → 可与内容键同源长缓存。
+    const meta = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:meta`, { cacheTtl: contentKvCacheTtlSeconds(env) });
+    if (meta) {
+      const parsed = JSON.parse(meta) as { version?: unknown; generation?: unknown; complete?: unknown };
+      if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
+    }
+    outcome = value ? "value" : meta === null ? "empty" : "error";
+  } catch {
+    value = null;
+  }
+  observe?.("metadata", "kv", outcome, performance.now() - started, value ?? undefined);
+  return value;
+}
+
+async function fetchGenerationFromKv(env: IpLookupEnv, observe?: ObserveIpdbRead): Promise<string | null> {
+  const started = observe ? performance.now() : 0;
+  let value: string | null = null;
+  let outcome: IpdbOutcome = "error";
   try {
     // #1187：裸读会退回 KV 默认 60s 边缘缓存且冷 isolate 每击回中心（实测冷击 ipdb=365ms）。
     // gen 指针边缘缓存（默认 86400s）后，冷 colo 的间隔点击不再逐击回中心。
-    observe?.(part, "kv", "pending");
-    const gen = await kv.get(GENERATION_KEY, { cacheTtl: generationEdgeTtlSec(env) });
-    outcome = gen ? "value" : "empty";
-    observe?.(part, "kv", outcome, performance.now() - started);
+    observe?.("generation", "kv", "pending");
+    const gen = await env.IP_DB_CACHE.get(GENERATION_KEY, { cacheTtl: generationEdgeTtlSec(env) });
+    observe?.("generation", "kv", gen ? "value" : "empty", performance.now() - started);
     if (gen) {
-      // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
-      // meta 对每个代际不可变 → 可与内容键同源长缓存。
-      part = "metadata";
-      started = observe ? performance.now() : 0;
-      observe?.(part, "kv", "pending");
-      const meta = await kv.get(`ipdb:idx:${gen}:meta`, { cacheTtl: contentKvCacheTtlSeconds(env) });
-      if (meta) {
-        const parsed = JSON.parse(meta) as { version?: unknown; generation?: unknown; complete?: unknown };
-        if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
-      }
-      outcome = value ? "value" : meta === null ? "empty" : "error";
-      observe?.(part, "kv", outcome, performance.now() - started, value ?? undefined);
+      value = await readGenerationMeta(env, gen, observe);
+      outcome = value ? "value" : "error";
+    } else {
+      outcome = "empty";
     }
   } catch {
     value = null;
     outcome = "error";
-    observe?.(part, "kv", outcome, performance.now() - started);
+    observe?.("generation", "kv", outcome, performance.now() - started);
   }
   generationMemo = { value, at: Date.now(), outcome };
   return value;
@@ -123,10 +134,7 @@ export function resetIpReputationGenerationMemo(): void {
   generationMemo = null;
 }
 
-const carrierMemo = new Map<
-  string,
-  { value: Record<string, string> | null; expiresAt: number | null; failed?: true }
->();
+const carrierMemo = new Map<string, AsnMemoEntry<Record<string, string>>>();
 
 /** 测试用：清空 ASN memo（代际切换时由 readAsn 的 key 前缀自然隔离，无需在此清理）。 */
 export function resetAsnMemo(): void {
@@ -142,56 +150,80 @@ export function resetBucketMemo(): void {
   bucketMemo.clear();
 }
 
+function storeAsnMemo<T>(
+  memoMap: Map<string, AsnMemoEntry<T>>,
+  memoKey: string,
+  env: IpLookupEnv,
+  value: T | null,
+  missing: boolean,
+): T | null {
+  const latest = memoMap.get(memoKey);
+  if (latest?.value) return latest.value;
+  if (value !== null) {
+    memoMap.set(memoKey, { value, expiresAt: null });
+  } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
+    memoMap.set(
+      memoKey,
+      missing
+        ? { value: null, expiresAt: Date.now() + ipdbAsnMissingTtlSeconds(env) * 1000 }
+        : { value: null, expiresAt: Date.now() + (latest?.failed ? ASN_ERROR_RETRY_MS : 0), failed: true },
+    );
+  }
+  if (memoMap.size > ASN_MEMO_MAX_ENTRIES) {
+    const oldest = memoMap.keys().next().value;
+    if (oldest !== undefined) memoMap.delete(oldest);
+  }
+  return value;
+}
+
+async function readAsnMemoizedJson<T>(
+  env: IpLookupEnv,
+  memoMap: Map<string, AsnMemoEntry<T>>,
+  memoKey: string,
+  kvKey: string,
+  part: IpdbPart,
+  parsePayload: (parsed: unknown) => T | null,
+  observe?: ObserveIpdbRead,
+): Promise<T | null> {
+  const cached = memoMap.get(memoKey);
+  if (cached && (cached.expiresAt === null || Date.now() < cached.expiresAt)) {
+    observe?.(part, "memo", cached.value ? "value" : cached.failed ? "error" : "empty", 0);
+    return cached.value;
+  }
+  const started = observe ? performance.now() : 0;
+  observe?.(part, "kv", "pending");
+  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) });
+  let value: T | null = null;
+  if (kvRes.status === "hit") {
+    try {
+      value = parsePayload(JSON.parse(kvRes.value));
+    } catch {
+      // Treat malformed JSON as retryable failure.
+    }
+  }
+  const missing = kvRes.status === "miss";
+  observe?.(part, "kv", value ? "value" : missing ? "empty" : "error", performance.now() - started);
+  return storeAsnMemo(memoMap, memoKey, env, value, missing);
+}
+
+function parseCarrierPayload(parsed: unknown): Record<string, string> | null {
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, string>) : null;
+}
+
 async function readMobileCarrierMap(
   env: IpLookupEnv,
   gen: string,
   observe?: ObserveIpdbRead,
 ): Promise<Record<string, string> | null> {
-  const cached = carrierMemo.get(gen);
-  if (cached && (cached.expiresAt === null || Date.now() < cached.expiresAt)) {
-    observe?.("carrier", "memo", cached.value ? "value" : cached.failed ? "error" : "empty", 0);
-    return cached.value;
-  }
-  let value: Record<string, string> | null = null;
-  let missing = false;
-  const started = observe ? performance.now() : 0;
-  observe?.("carrier", "kv", "pending");
-  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:asn:mobile-carrier`, {
-    cacheTtl: contentKvCacheTtlSeconds(env),
-  });
-  if (kvRes.status === "miss") {
-    missing = true;
-  } else if (kvRes.status === "hit") {
-    try {
-      const parsed: unknown = JSON.parse(kvRes.value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        value = parsed as Record<string, string>;
-      }
-    } catch {
-      // Treat malformed JSON as retryable failure.
-    }
-  }
-  observe?.("carrier", "kv", value ? "value" : missing ? "empty" : "error", performance.now() - started);
-  const latest = carrierMemo.get(gen);
-  if (latest?.value) return latest.value;
-  if (value !== null) {
-    carrierMemo.set(gen, { value, expiresAt: null });
-  } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
-    if (missing) {
-      carrierMemo.set(gen, { value: null, expiresAt: Date.now() + ipdbAsnMissingTtlSeconds(env) * 1000 });
-    } else {
-      carrierMemo.set(gen, {
-        value: null,
-        expiresAt: Date.now() + (latest?.failed ? ASN_ERROR_RETRY_MS : 0),
-        failed: true,
-      });
-    }
-  }
-  if (carrierMemo.size > ASN_MEMO_MAX_ENTRIES) {
-    const oldest = carrierMemo.keys().next().value;
-    if (oldest !== undefined) carrierMemo.delete(oldest);
-  }
-  return value;
+  return readAsnMemoizedJson(
+    env,
+    carrierMemo,
+    gen,
+    `ipdb:idx:${gen}:asn:mobile-carrier`,
+    "carrier",
+    parseCarrierPayload,
+    observe,
+  );
 }
 
 export async function lookupMobileCarrier(
@@ -231,6 +263,30 @@ function writeBucketEdgeCache(
   return task;
 }
 
+async function readBucketFromEdgeCache(
+  cache: Promise<LiveConfigApiCache> | null,
+  url: string,
+  observe?: ObserveIpdbRead,
+): Promise<BucketRead | null> {
+  if (!cache) return null;
+  const started = observe ? performance.now() : 0;
+  observe?.("bucket", "cache_api", "pending");
+  try {
+    const hit = await (await cache).match(url);
+    if (hit) {
+      recordCacheOutcome("ipdb", "hit", "cache");
+      const result = decodeBucket(await hit.text());
+      observe?.("bucket", "cache_api", result.outcome, performance.now() - started);
+      return result;
+    }
+    observe?.("bucket", "cache_api", "miss", performance.now() - started);
+  } catch {
+    observe?.("bucket", "cache_api", "error", performance.now() - started);
+    // 缓存不可用 → 继续走 KV。
+  }
+  return null;
+}
+
 async function doReadBucket(
   env: IpLookupEnv,
   cacheBase: string,
@@ -243,23 +299,8 @@ async function doReadBucket(
   const key = generationKey(gen, baseKey);
   const cache = edgeCache();
   const url = `${cacheBase}/.ipdb-cache/${key}`;
-  if (cache) {
-    const started = observe ? performance.now() : 0;
-    observe?.("bucket", "cache_api", "pending");
-    try {
-      const hit = await (await cache).match(url);
-      if (hit) {
-        recordCacheOutcome("ipdb", "hit", "cache");
-        const result = decodeBucket(await hit.text());
-        observe?.("bucket", "cache_api", result.outcome, performance.now() - started);
-        return result;
-      }
-      observe?.("bucket", "cache_api", "miss", performance.now() - started);
-    } catch {
-      observe?.("bucket", "cache_api", "error", performance.now() - started);
-      // 缓存不可用 → 继续走 KV。
-    }
-  }
+  const edgeHit = await readBucketFromEdgeCache(cache, url, observe);
+  if (edgeHit) return edgeHit;
   const started = observe ? performance.now() : 0;
   observe?.("bucket", "kv", "pending");
   const kvRes = await readKvTextStatus(env.IP_DB_CACHE, key, { cacheTtl: contentKvCacheTtlSeconds(env) });
@@ -301,6 +342,12 @@ async function readBucket(
   return result.value;
 }
 
+function parseAsnListPayload(parsed: unknown): number[] | null {
+  return Array.isArray(parsed) && parsed.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
+    ? parsed
+    : null;
+}
+
 async function readAsn(
   env: IpLookupEnv,
   gen: string,
@@ -308,54 +355,15 @@ async function readAsn(
   observe?: ObserveIpdbRead,
 ): Promise<number[] | null> {
   // 代际内 ASN 列表是不变量：命中 memo 即零 KV 往返（点击热路径每击省 2 次 KV）。
-  const memoKey = `${gen}:${kind}`;
-  const cached = asnMemo.get(memoKey);
-  const part = kind === "hosting" ? "asn_hosting" : "asn_vpn";
-  if (cached && (cached.expiresAt === null || Date.now() < cached.expiresAt)) {
-    observe?.(part, "memo", cached.value ? "value" : cached.failed ? "error" : "empty", 0);
-    return cached.value;
-  }
-  let value: number[] | null = null;
-  let missing = false;
-  const started = observe ? performance.now() : 0;
-  observe?.(part, "kv", "pending");
-  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:asn:${kind}`, {
-    cacheTtl: contentKvCacheTtlSeconds(env),
-  });
-  if (kvRes.status === "miss") {
-    missing = true;
-  } else if (kvRes.status === "hit") {
-    try {
-      const parsed: unknown = JSON.parse(kvRes.value);
-      if (Array.isArray(parsed) && parsed.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))
-        value = parsed;
-    } catch {
-      // Treat malformed JSON as retryable failure.
-    }
-  }
-  observe?.(part, "kv", value ? "value" : missing ? "empty" : "error", performance.now() - started);
-  const latest = asnMemo.get(memoKey);
-  if (latest?.value) return latest.value;
-  if (value !== null) {
-    asnMemo.set(memoKey, { value, expiresAt: null });
-  } else if (!latest || latest.expiresAt === null || Date.now() >= latest.expiresAt) {
-    if (missing) {
-      // KV may still be propagating this key across locations.
-      asnMemo.set(memoKey, { value: null, expiresAt: Date.now() + ipdbAsnMissingTtlSeconds(env) * 1000 });
-    } else {
-      // Allow an immediate retry once, then bound reads during a sustained failure.
-      asnMemo.set(memoKey, {
-        value: null,
-        expiresAt: Date.now() + (latest?.failed ? ASN_ERROR_RETRY_MS : 0),
-        failed: true,
-      });
-    }
-  }
-  if (asnMemo.size > ASN_MEMO_MAX_ENTRIES) {
-    const oldest = asnMemo.keys().next().value;
-    if (oldest !== undefined) asnMemo.delete(oldest);
-  }
-  return value;
+  return readAsnMemoizedJson(
+    env,
+    asnMemo,
+    `${gen}:${kind}`,
+    `ipdb:idx:${gen}:asn:${kind}`,
+    kind === "hosting" ? "asn_hosting" : "asn_vpn",
+    parseAsnListPayload,
+    observe,
+  );
 }
 
 function createReader(env: IpLookupEnv, cacheBase: string, gen: string): IpIndexReader {
