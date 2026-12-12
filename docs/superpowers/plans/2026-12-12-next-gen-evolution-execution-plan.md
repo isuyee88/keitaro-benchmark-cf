@@ -58,9 +58,11 @@
 - [x] **PR #1328** — 回写 PR #1312/#1319/#1325–#1327 演进进展（已合入 `main`）
 - [x] **PR #1327** — Next-Gen v2 `GET /api/v1/logs/:stream` 日志流查询契约（已合入 `main`）
 - [x] **PR #1332** — 回写 PR #1320/#1326/#1328 与 `W2=0` 里程碑（已合入 `main`）
+- [x] **PR #1325** — Next-Gen v2 §4.2 `POST /api/v1/revisions/:revisionId/rollback`（一键撤销写操作，已合入 `main`）
+- [x] **PR #1333** — 抽离 `src/lib/click-route-helpers.ts` 单一真源辅助模块（已合入 `main`）
+- [x] **PR #1334** — 回写 PR #1327/#1332 与队列进展（已合入 `main`）
 - [ ] **PR #1323 / #1329** — KV 单一入口第五/六批（`ip-reputation-lookup.ts` `readKvTextStatus`、`listKvKeys`/`readKvTextStrict`/`writeKvTextStrict` 彻底清零 `runtime-settings` / `ip-dbs` / `runtime-snapshot-repair` 剩余直接 KV 调用，合入后 **W1: `10 -> 0`**，等待 CI 自动合入）
-- [ ] **PR #1325** — Next-Gen v2 §4.2 `POST /api/v1/revisions/:revisionId/rollback`（一键撤销写操作，已解决冲突并重新对齐 `main`，等待 CI 自动合入）
-- [ ] **PR #1330 / #1331 / #1333** — `wrangler.jsonc` 启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式 + 抽离 `click-telemetry.ts` 与 `click-route-helpers.ts` 单一真源模块（等待 CI 自动合入）
+- [ ] **PR #1330 / #1331 / #1335 / #1336** — `wrangler.jsonc` 启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式 + 抽离 `click-telemetry.ts` + `cf-gradual-deploy.mjs` 金丝雀 SLO 自动门禁 + `POST /api/v1/events/emdash-cta` 契约对齐（等待 CI 自动合入）
 - [x] **海外复测最新证据（Run `49004655495`，`gh-40137d23`，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Cold Worker P95 = 18 ms`、`Warm-Fresh P95 = 47.99 ms`、`Warm-Returning P95 = 28.87 ms`、缓存命中 **`100%`**（**0 D1 / 0 KV**）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
@@ -79,7 +81,7 @@
 - [x] A3：落地 `PATCH /api/v1/entities/:type/:id` 标准原子写契约（PR #1305 已合入 `main`）
 - [x] A4：落地 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` 强制审批凭据门禁，PR #1306 已合入 `main`）
 - [x] A5：落地 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（乐观锁 `expectedVersion` + 白名单 `.strict()` + 审计，PR #1308 已合入 `main`）
-- [x] A6：收敛 `/api/v1/*` 全部幂等写端点横切响应封装 `finalizeIdempotentV1Outcome`（PR #1310/#1312/#1313 已合入）、`click-kernel` 单键快照编译器及 KV 直读（PR #1311/#1316 已合入），并补齐 §4.2 剩余标准接口（`bundles/:campaignId/publish`、`health/canary`、`logs/:stream` PR #1326/#1327 已合入；`rollback` PR #1325 待合入）
+- [x] A6：收敛 `/api/v1/*` 全部幂等写端点横切响应封装 `finalizeIdempotentV1Outcome`（PR #1310/#1312/#1313 已合入）、`click-kernel` 单键快照编译器及 KV 直读（PR #1311/#1316 已合入），**并全量合入 §4.2 全部 12+ 标准原子接口**（`bundles/:campaignId/publish`、`health/canary`、`logs/:stream`、`revisions/:revisionId/rollback` PR #1325–#1327 已合入；`emdash-cta` 别名 PR #1336 待合入）
 - [x] A7：推进 `check-backend-gates.mjs` W1/W2 架构治理（**W2 已正式清零** PR #1320 已合入；KV 单一入口收敛 PR #1317/#1318/#1319/#1321 已合入，#1323/#1329 待合入实现 W1 清零）
 
 ### Wave B · Phase 2 单切片自主盈利实盘（PropellerAds × Impact/PB × `em.isuyee.com`）
