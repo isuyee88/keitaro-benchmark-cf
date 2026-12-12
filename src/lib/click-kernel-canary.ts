@@ -99,24 +99,30 @@ function extractCampaignMeta(live: NonNullable<LiveConfig>) {
   };
 }
 
+export function compileBundleFromLiveConfig(
+  campaignId: string,
+  epoch: string,
+  live: NonNullable<LiveConfig>,
+): ClickKernelBundle {
+  const meta = extractCampaignMeta(live);
+  return compileClickKernelBundle({
+    campaignId,
+    epoch,
+    state: meta.state,
+    flowRotation: meta.flowRotation,
+    defaultOfferId: meta.defaultOfferId,
+    defaultSourceId: meta.defaultSourceId,
+    flows: live.flows ?? [],
+    offers: buildOfferSnapshots(live),
+  });
+}
+
 export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
   if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
   const live = opts.liveConfig;
   if (!opts.bundle && !live?.campaign) return null;
 
-  const meta = live ? extractCampaignMeta(live) : null;
-  const bundle =
-    opts.bundle ??
-    compileClickKernelBundle({
-      campaignId: opts.campaignId,
-      epoch: "canary",
-      state: meta!.state,
-      flowRotation: meta!.flowRotation,
-      defaultOfferId: meta!.defaultOfferId,
-      defaultSourceId: meta!.defaultSourceId,
-      flows: opts.flows,
-      offers: buildOfferSnapshots(live!),
-    });
+  const bundle = opts.bundle ?? compileBundleFromLiveConfig(opts.campaignId, "canary", live!);
 
   const decision = evaluateClickKernel(bundle, {
     clickId: opts.clickId,

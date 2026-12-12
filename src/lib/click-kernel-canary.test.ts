@@ -186,6 +186,33 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(second.bundle?.epoch).toBe("v1:ep1");
   });
 
+  it("compileBundleFromLiveConfig produces canonical bundle and reuses precompiled bundle in canary evaluation", async () => {
+    const live = makeLiveConfig()!;
+    const { compileBundleFromLiveConfig } = await import("./click-kernel-canary");
+    const bundle = compileBundleFromLiveConfig("59", "epoch-42", live);
+    expect(bundle.campaignId).toBe("59");
+    expect(bundle.epoch).toBe("epoch-42");
+    expect(bundle.flows).toHaveLength(2);
+    expect(bundle.offers["offer-us"]?.url).toBe("https://merchant.example/us?subid={subid}");
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const res = trySelectFlowWithClickKernel({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      campaignId: "59",
+      clickId: "clk-precompiled",
+      liveConfig: live,
+      bundle,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(res?.handled).toBe(true);
+    expect(res?.selectedFlow?.flowId).toBe("flow-us");
+  });
+
   it("trySelectFlowWithClickKernelFromKv prefers precompiled KV bundle and falls back to liveConfig when miss", async () => {
     const { compileClickKernelBundle } = await import("../core/click-kernel");
     const { publishClickKernelBundle, resetClickKernelBundleL0 } = await import("./click-kernel-store");
