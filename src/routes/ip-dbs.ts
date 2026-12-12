@@ -4,6 +4,7 @@
 // POST /update → 手动更新：缺 ids 用配置里启用的 source，否则显式 ids；未知/超长 400，锁 409，无 KV 503，其它 502。
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { z } from "zod";
 
 import type { Env } from "../types";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
@@ -27,6 +28,18 @@ function neverState(sourceId: string): IpDbState {
     error: null,
   };
 }
+
+const ipDbUpdateBodySchema = z
+  .object({
+    ids: z
+      .array(
+        z.string().refine((id) => IP_DB_SOURCES.some((src) => src.id === id), { message: "unknown source id" }),
+        { error: "ids must be an array of strings" },
+      )
+      .max(IP_DB_SOURCES.length, `ids must be at most ${IP_DB_SOURCES.length} entries`)
+      .optional(),
+  })
+  .passthrough();
 
 async function readBody(c: Context<{ Bindings: Env }>): Promise<Record<string, unknown> | null> {
   try {
@@ -84,29 +97,20 @@ ipDbs.post("/update", async (c) => {
     return c.json({ ok: false, status: 503, error: "IP_DB_CACHE missing" }, 503);
   }
 
-  const body = await readBody(c);
-  // body 必须可解析为对象；缺 body 或非对象的 JSON 都按 400 处理（ids 缺失走配置默认，见下）。
-  let ids: string[];
-  if (body === null) {
+  const rawBody = await readBody(c);
+  if (rawBody === null) {
     return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
   }
-
-  if (body.ids === undefined) {
+  const parsed = ipDbUpdateBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "invalid ip-dbs body" }, 400);
+  }
+  let ids: string[];
+  if (parsed.data.ids === undefined) {
     const config = await loadIpDbConfig(c.env.DB);
     ids = IP_DB_SOURCES.filter((src) => config.sources[src.id].enabled).map((src) => src.id);
   } else {
-    if (!Array.isArray(body.ids)) {
-      return c.json({ ok: false, status: 400, error: "ids must be an array of strings" }, 400);
-    }
-    if (body.ids.length > IP_DB_SOURCES.length) {
-      return c.json({ ok: false, status: 400, error: `ids must be at most ${IP_DB_SOURCES.length} entries` }, 400);
-    }
-    for (const id of body.ids) {
-      if (typeof id !== "string" || !IP_DB_SOURCES.some((src) => src.id === id)) {
-        return c.json({ ok: false, status: 400, error: "unknown source id" }, 400);
-      }
-    }
-    ids = [...new Set(body.ids as string[])];
+    ids = [...new Set(parsed.data.ids)];
   }
 
   try {
