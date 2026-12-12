@@ -55,11 +55,12 @@ export const V1_ENDPOINT_SCOPES = {
   costsIngest: ["agent:operate"],
   audit: ["agent:read", "agent:operate"],
   entitiesRead: ["agent:read", "agent:operate"],
+  entitiesOperate: ["agent:operate"],
   emdashGo: ["emdash:bridge"],
 } as const satisfies Record<string, readonly ServiceApiScope[]>;
 
 export interface V1EndpointDescriptor {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PATCH";
   path: string;
   scopes: readonly ServiceApiScope[];
   idempotent: boolean;
@@ -67,7 +68,7 @@ export interface V1EndpointDescriptor {
 }
 
 function ep(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   path: string,
   scopes: readonly ServiceApiScope[],
   idempotent = true,
@@ -84,6 +85,7 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
   ep("GET", "/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit),
   ep("GET", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead),
   ep("GET", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead),
+  ep("PATCH", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, true, true),
   ep("POST", "/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, false),
 ] as const;
 
