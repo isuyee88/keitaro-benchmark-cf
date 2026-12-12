@@ -8,7 +8,7 @@ export interface KvListResult {
 }
 
 export interface KvLike {
-  get(key: string): Promise<string | null>;
+  get(key: string, options?: { cacheTtl?: number }): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   delete(key: string): Promise<void>;
   list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<KvListResult>;
@@ -43,14 +43,29 @@ export async function writeKvTextStrict(
   }
 }
 
-export async function readKvText(kv: KvLike | undefined | null, key: string): Promise<string | null> {
-  if (!kv || typeof kv.get !== "function") return null;
+export type KvTextStatusResult = { status: "hit"; value: string } | { status: "miss" } | { status: "error" };
+
+export async function readKvTextStatus(
+  kv: KvLike | undefined | null,
+  key: string,
+  options?: { cacheTtl?: number },
+): Promise<KvTextStatusResult> {
+  if (!kv || typeof kv.get !== "function") return { status: "miss" };
   try {
-    const raw = await kv.get(key);
-    return typeof raw === "string" ? raw : null;
+    const raw = options ? await kv.get(key, options) : await kv.get(key);
+    return typeof raw === "string" ? { status: "hit", value: raw } : { status: "miss" };
   } catch {
-    return null;
+    return { status: "error" };
   }
+}
+
+export async function readKvText(
+  kv: KvLike | undefined | null,
+  key: string,
+  options?: { cacheTtl?: number },
+): Promise<string | null> {
+  const res = await readKvTextStatus(kv, key, options);
+  return res.status === "hit" ? res.value : null;
 }
 
 export async function readKvJson<T>(kv: KvLike | undefined | null, key: string): Promise<T | null> {

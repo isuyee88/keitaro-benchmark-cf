@@ -18,6 +18,7 @@ import { bucketKeyV4, bucketKeyV6, decodeBucket, normalizeIp, type IpIndexEntry 
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import { recordCacheOutcome } from "./cache-telemetry";
+import { readKvTextStatus } from "../infra/cache";
 
 type IpLookupEnv = Pick<
   Env,
@@ -155,19 +156,20 @@ async function readMobileCarrierMap(
   let missing = false;
   const started = observe ? performance.now() : 0;
   observe?.("carrier", "kv", "pending");
-  try {
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:mobile-carrier`, {
-      cacheTtl: contentKvCacheTtlSeconds(env),
-    });
-    missing = raw === null;
-    if (raw !== null) {
-      const parsed: unknown = JSON.parse(raw);
+  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:asn:mobile-carrier`, {
+    cacheTtl: contentKvCacheTtlSeconds(env),
+  });
+  if (kvRes.status === "miss") {
+    missing = true;
+  } else if (kvRes.status === "hit") {
+    try {
+      const parsed: unknown = JSON.parse(kvRes.value);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         value = parsed as Record<string, string>;
       }
+    } catch {
+      // Treat malformed JSON as retryable failure.
     }
-  } catch {
-    // Treat transient read errors as retryable failures.
   }
   observe?.("carrier", "kv", value ? "value" : missing ? "empty" : "error", performance.now() - started);
   const latest = carrierMemo.get(gen);
@@ -258,15 +260,14 @@ async function doReadBucket(
       // 缓存不可用 → 继续走 KV。
     }
   }
-  let raw: string | null;
   const started = observe ? performance.now() : 0;
   observe?.("bucket", "kv", "pending");
-  try {
-    raw = await env.IP_DB_CACHE.get(key, { cacheTtl: contentKvCacheTtlSeconds(env) });
-  } catch {
+  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, key, { cacheTtl: contentKvCacheTtlSeconds(env) });
+  if (kvRes.status === "error") {
     observe?.("bucket", "kv", "error", performance.now() - started);
     return { value: null, outcome: "error" };
   }
+  const raw = kvRes.status === "hit" ? kvRes.value : null;
   const result = decodeBucket(raw);
   observe?.("bucket", "kv", result.outcome, performance.now() - started);
   recordCacheOutcome("ipdb", "miss", "kv");
@@ -318,16 +319,19 @@ async function readAsn(
   let missing = false;
   const started = observe ? performance.now() : 0;
   observe?.(part, "kv", "pending");
-  try {
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:asn:${kind}`, { cacheTtl: contentKvCacheTtlSeconds(env) });
-    missing = raw === null;
-    if (raw !== null) {
-      const parsed: unknown = JSON.parse(raw);
+  const kvRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:asn:${kind}`, {
+    cacheTtl: contentKvCacheTtlSeconds(env),
+  });
+  if (kvRes.status === "miss") {
+    missing = true;
+  } else if (kvRes.status === "hit") {
+    try {
+      const parsed: unknown = JSON.parse(kvRes.value);
       if (Array.isArray(parsed) && parsed.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))
         value = parsed;
+    } catch {
+      // Treat malformed JSON as retryable failure.
     }
-  } catch {
-    // Treat transient read errors and malformed JSON as retryable failures.
   }
   observe?.(part, "kv", value ? "value" : missing ? "empty" : "error", performance.now() - started);
   const latest = asnMemo.get(memoKey);

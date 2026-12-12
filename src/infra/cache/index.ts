@@ -42,12 +42,14 @@ export {
   listKvKeys,
   readKvJson,
   readKvText,
+  readKvTextStatus,
   readKvTextStrict,
   writeKvJson,
   writeKvText,
   writeKvTextStrict,
   type KvLike,
   type KvListResult,
+  type KvTextStatusResult,
 } from "../../lib/kv-store";
 export { TieredCache, type TieredCacheOptions } from "../../lib/tiered-cache";
 
