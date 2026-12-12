@@ -1,7 +1,6 @@
 // rum-summary.ts —— #1195 D9 F3 RUM 消费面：只读聚合 RUM_AE 为每 metric 的摘要（分位 + 达标率）。
 //
-// 背景：RUM 采集（src/lib/rum.ts 写 RUM_AE，indexes=[__rum, metric, path]，doubles=[at, value]，
-// blobs=[delta, path]）只落库无消费面。本文件把 AE 原始行折叠成管理端可读的 CWV 概览。
+// 本文件按 rum.ts 定义的字段读取 RUM_AE，把原始行聚合为管理端可读的 CWV 概览。
 //
 // 纪律：
 //   - **只读**：仅 SELECT，绝不在管理端新增任何写路径/写端点。
@@ -9,7 +8,7 @@
 //   - 只聚合 value（double2），不落任何敏感字段（不读取 token/query/完整 URL）。
 //   - 查询失败/超时/绑定缺失一律降级返回 null，绝不把 AE 故障变成管理端 5xx 依赖。
 import type { Env } from "../types";
-import { RUM_INDEX, RUM_METRIC_NAMES, type RumMetricName } from "./rum";
+import { RUM_AE_FIELDS, RUM_ANON_PATH, RUM_INDEX, RUM_METRIC_NAMES, type RumMetricName } from "./rum";
 
 /** 单条内存 AGG 源行（由 AE SQL 投影而来；metric/value 为必要字段，path 可选）。 */
 export interface RumRow {
@@ -26,7 +25,7 @@ export interface RumMetricSummary {
   p75: number | null;
   p90: number | null;
   p95: number | null;
-  /** 达标样本数：LCP<2500ms / INP<200ms / CLS<0.1；无官方阈值的 metric（FCP/TTFB）为 null。 */
+  /** CWV 达标样本数：LCP ≤ 2500ms / INP ≤ 200ms / CLS ≤ 0.1。FCP/TTFB 为 null。 */
   good: number | null;
   /** good/n；无阈值或 n=0 时 null。 */
   goodRatio: number | null;
@@ -55,8 +54,7 @@ export interface RumSummary {
   topPaths: RumPathStat[];
 }
 
-// CWV 官方阈值（#1148）：LCP 良好 < 2500ms；INP 良好 < 200ms；CLS 良好 < 0.1。
-// FCP/TTFB 无官方「良好」阈值，达标率恒 null（不虚报）。
+// 仅为三项 Core Web Vitals（#1148）计算达标率。
 const GOOD_THRESHOLD: Partial<Record<RumMetricName, number>> = { LCP: 2500, INP: 200, CLS: 0.1 };
 
 /** 默认窗口小时数；可被 env RUM_SUMMARY_WINDOW_HOURS 覆盖（见 defaultWindowHours）。 */
@@ -95,7 +93,7 @@ export function summarizeRumMetrics(rows: readonly RumRow[]): RumMetricSummary[]
     const sorted = [...values].sort((a, b) => a - b);
     const sum = values.reduce((s, x) => s + x, 0);
     const threshold = GOOD_THRESHOLD[metric];
-    const good = threshold === undefined ? null : values.filter((v) => v < threshold).length;
+    const good = threshold === undefined ? null : values.filter((v) => v <= threshold).length;
     out.push({
       metric,
       n: values.length,
@@ -112,14 +110,14 @@ export function summarizeRumMetrics(rows: readonly RumRow[]): RumMetricSummary[]
 
 /**
  * 按 path 分组的前若干条（限单 metric，默认 LCP——CWV 头条指标）。
- * 匿名上报 path 在写端为 `__anon` 哨兵，按此归组展示（不含敏感 URL）。
+ * 匿名上报在 AE 中保存空路径，摘要归到 `__anon`。
  */
 export function summarizeRumPaths(rows: readonly RumRow[], metric: RumMetricName = "LCP", top = 8): RumPathStat[] {
   const groups = new Map<string, number[]>();
   for (const r of rows) {
     if (r.metric !== metric) continue;
     if (typeof r?.value !== "number" || !Number.isFinite(r.value) || r.value < 0) continue;
-    const path = typeof r.path === "string" && r.path ? r.path : "__anon";
+    const path = typeof r.path === "string" && r.path ? r.path : RUM_ANON_PATH;
     const list = groups.get(path) ?? [];
     list.push(r.value);
     groups.set(path, list);
@@ -128,7 +126,7 @@ export function summarizeRumPaths(rows: readonly RumRow[], metric: RumMetricName
   const stats: RumPathStat[] = [];
   for (const [path, values] of groups) {
     const sorted = [...values].sort((a, b) => a - b);
-    const good = threshold === undefined ? null : values.filter((v) => v < threshold).length;
+    const good = threshold === undefined ? null : values.filter((v) => v <= threshold).length;
     stats.push({
       path,
       n: values.length,
@@ -170,13 +168,18 @@ function clampFetchLimit(raw: number | undefined): number {
 }
 
 function buildRumSql(dataset: string, since: string, until: string, limit: number): string {
-  // index2=metric、double2=value、blob2=path（对齐 writePoint 契约）；只投影，不读取敏感字段。
+  const metric = `blob${RUM_AE_FIELDS.blobs.indexOf("metric") + 1}`;
+  const path = `blob${RUM_AE_FIELDS.blobs.indexOf("path") + 1}`;
+  const value = `double${RUM_AE_FIELDS.doubles.indexOf("value") + 1}`;
+  const metricNames = RUM_METRIC_NAMES.map((name) => `'${name}'`).join(",");
+  // AE SQL 要求 ORDER BY 的 timestamp 同时出现在投影中。
   return [
-    "SELECT index2 AS metric, double2 AS value, blob2 AS path",
+    `SELECT ${metric} AS metric, ${value} AS value, ${path} AS path, timestamp`,
     `FROM events.analyticsEngine."${dataset}"`,
-    `WHERE index1 = '${RUM_INDEX}' AND index2 IN ('LCP','INP','CLS','FCP','TTFB')`,
+    `WHERE index1 = '${RUM_INDEX}' AND ${metric} IN (${metricNames})`,
     "  AND timestamp >= $since AND timestamp < $until",
-    "  AND double2 >= 0",
+    `  AND ${value} >= 0`,
+    "ORDER BY timestamp DESC",
     `LIMIT ${limit}`,
   ].join("\n");
 }
