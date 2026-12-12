@@ -12,10 +12,17 @@ import {
   type V1EntityCreateInput,
   type V1PatchableEntityType,
 } from "../../lib/v1-entities";
-import { v1Err, v1Ok } from "../../lib/v1-contracts";
+import { v1Err } from "../../lib/v1-contracts";
 import type { V1Adapters } from "../../lib/v1-ports";
 import { parseWriteHeaders, type WriteEnvelopeHeaders } from "../../lib/v1-write-guard";
-import { elapsedMs, finalizeV1Response, nowMs, parseJsonBody, recordAuthStage } from "./http-helpers";
+import {
+  elapsedMs,
+  finalizeIdempotentV1Outcome,
+  finalizeV1Response,
+  nowMs,
+  parseJsonBody,
+  recordAuthStage,
+} from "./http-helpers";
 
 const APPROVAL_ID_RE = /^[\x21-\x7e]{4,128}$/;
 
@@ -97,37 +104,14 @@ export async function handleEntityCreate(c: Context<{ Bindings: Env }>, adapters
     route: `/api/v1/entities/${v.type}`,
   });
   adapters.telemetry.recordStage("commit", elapsedMs(commitStart));
-  if (outcome.kind === "conflict") {
-    return finalizeV1Response(c, {
-      route,
-      status: 409,
-      body: v1Err(outcome.code, outcome.error),
-      startedAt,
-      authMs,
-      telemetry: adapters.telemetry,
-      actorTrace: v.headers.actorTrace,
-    });
-  }
-  const revisionId =
-    outcome.kind === "committed"
-      ? outcome.revisionIds[0]
-      : outcome.kind === "replayed"
-        ? (outcome.revisionId ?? undefined)
-        : undefined;
-  return finalizeV1Response(c, {
+  return finalizeIdempotentV1Outcome(c, {
     route,
-    status: outcome.statusCode as ContentfulStatusCode,
-    body: v1Ok(outcome.body, {
-      requestId,
-      replayed: outcome.kind === "replayed",
-      dryRun: outcome.kind === "dry_run",
-      revisionId,
-      telemetryStages: adapters.telemetry.getStages(),
-    }),
+    requestId,
     startedAt,
     authMs,
     telemetry: adapters.telemetry,
     actorTrace: v.headers.actorTrace,
+    outcome,
   });
 }
 
@@ -205,40 +189,18 @@ export async function handleEntityDelete(c: Context<{ Bindings: Env }>, adapters
       actorTrace: v.headers.actorTrace,
     });
   }
-  const outcome = res.outcome;
-  if (outcome.kind === "conflict") {
-    return finalizeV1Response(c, {
-      route,
-      status: 409,
-      body: v1Err(outcome.code, outcome.error),
-      startedAt,
-      authMs,
-      telemetry: adapters.telemetry,
-      actorTrace: v.headers.actorTrace,
-    });
-  }
-  if (outcome.kind === "committed" && c.env.DOMAIN_CONFIG_CACHE) {
-    await invalidateConfigForEntity(c.env, v.type, v.id).catch(() => {});
-  }
-  const revisionId =
-    outcome.kind === "committed"
-      ? outcome.revisionIds[0]
-      : outcome.kind === "replayed"
-        ? (outcome.revisionId ?? undefined)
-        : undefined;
-  return finalizeV1Response(c, {
+  return finalizeIdempotentV1Outcome(c, {
     route,
-    status: outcome.statusCode as ContentfulStatusCode,
-    body: v1Ok(outcome.body, {
-      requestId,
-      replayed: outcome.kind === "replayed",
-      dryRun: outcome.kind === "dry_run",
-      revisionId,
-      telemetryStages: adapters.telemetry.getStages(),
-    }),
+    requestId,
     startedAt,
     authMs,
     telemetry: adapters.telemetry,
     actorTrace: v.headers.actorTrace,
+    outcome: res.outcome,
+    onCommitted: async () => {
+      if (c.env.DOMAIN_CONFIG_CACHE) {
+        await invalidateConfigForEntity(c.env, v.type, v.id).catch(() => {});
+      }
+    },
   });
 }
