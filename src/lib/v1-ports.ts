@@ -28,7 +28,7 @@ import {
   type V1MappedCostRow,
   type V1TelemetryPort,
 } from "./v1-contracts";
-import { createDefaultEmdashBridgePort, type V1EmdashBridgePort, type V1EmdashBridgeResult } from "./v1-emdash-go";
+import { createDefaultEmdashBridgePort, type V1EmdashBridgePort } from "./v1-emdash-go";
 import { executeIdempotentWrite, type IdempotentWriteOutcome, type WriteEnvelopeHeaders } from "./v1-write-guard";
 
 export { type V1EmdashBridgeContext, type V1EmdashBridgePort, type V1EmdashBridgeResult } from "./v1-emdash-go";

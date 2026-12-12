@@ -103,6 +103,7 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
   ep("PATCH", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, true, true),
   ep("DELETE", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesDelete, true, true),
   ep("POST", "/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, false),
+  ep("POST", "/api/v1/events/emdash-cta", V1_ENDPOINT_SCOPES.emdashGo, false),
 ] as const;
 
 export const V1_CAPABILITIES = {
