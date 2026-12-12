@@ -44,6 +44,7 @@ import { readCacheJson, resetLiveConfigApiCache, writeCacheJson } from "./livecf
 import {
   deleteL1Snapshot,
   l1RevalidationDue,
+  parseL1Snapshot,
   readL1Snapshot,
   writeL1Snapshot,
   type LiveConfigL1Snapshot,
@@ -97,6 +98,8 @@ const kv = (env: Env): LiveConfigCache | null =>
 export const liveConfigVersionKey = "livecfg:v1:version";
 export const liveConfigCacheKey = (version: string, campaignId: string): string =>
   `livecfg:v2:${version}:${campaignId}`;
+/** Phase 3 单键稳定快照 KV 键：冷 colo 1 次 KV 读直接拿到 {version, token, config}，省去 2 轮串行往返。 */
+export const liveConfigLatestKey = (campaignId: string): string => `livecfg:v2:latest:${campaignId}`;
 export const landingHtmlCacheKey = (version: string, landingId: string): string =>
   `livecfg:v2:${version}:landing:${landingId}`;
 /**
@@ -548,14 +551,17 @@ function fillConfigCache(a: FillConfigArgs) {
     );
   }
   if (configL1SnapshotEnabled(a.env)) {
+    const snap: LiveConfigL1Snapshot<LiveConfig> = { version: a.version, token: a.token, config: a.config };
     tasks.push(
-      writeL1Snapshot<LiveConfig>(
-        a.campaignId,
-        a.cacheBase,
-        { version: a.version, token: a.token, config: a.config },
-        configL1SnapshotTtlSeconds(a.env),
-      ).catch(() => {}),
+      writeL1Snapshot<LiveConfig>(a.campaignId, a.cacheBase, snap, configL1SnapshotTtlSeconds(a.env)).catch(() => {}),
     );
+    if (cache && typeof cache.put === "function") {
+      tasks.push(
+        cache
+          .put(liveConfigLatestKey(a.campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds })
+          .catch(() => {}),
+      );
+    }
   }
   if (a.defer) for (const task of tasks) a.defer(task);
   else for (const task of tasks) void task;
@@ -598,15 +604,20 @@ function serveL1Snapshot(
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
   defer: DeferTask,
+  source: "l1" | "kv" = "l1",
 ): LiveConfig {
   const now = Date.now();
   versionMemo = { at: now, value: snapshot.version };
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
   scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
-  refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot, defer);
-  onSource?.("l1");
-  recordCacheOutcome("live-config", "hit", "l1");
+  if (source === "kv") {
+    seedL1Snapshot(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config, defer);
+  } else {
+    refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot, defer);
+  }
+  onSource?.(source);
+  recordCacheOutcome("live-config", "hit", source);
   return snapshot.config;
 }
 
@@ -693,7 +704,25 @@ export async function readLiveClickConfigCached(
     if (snapshot) {
       observe?.("version", "l1", snapshot.version);
       observe?.("epoch", "l1", snapshot.token);
-      return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer);
+      return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer, "l1");
+    }
+    // Phase 3 单键冷读：L1 Cache API miss 时先用 1 次 KV 读稳定单键 livecfg:v2:latest:<campaignId>，
+    // 跳过「2 次选择器 KV + 1 次内容 KV」的两轮串行跨洋往返；命中即后台重验并补写本 colo L1。
+    const cache = kv(env);
+    if (cache && typeof cache.get === "function") {
+      const kvStarted = observe ? performance.now() : 0;
+      try {
+        const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
+        const kvSnap = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
+        observe?.("kv", kvSnap ? "hit" : "miss", undefined, performance.now() - kvStarted);
+        if (kvSnap) {
+          observe?.("version", "kv", kvSnap.version);
+          observe?.("epoch", "kv", kvSnap.token);
+          return serveL1Snapshot(env, campaignId, cacheBase, kvSnap, onSource, defer, "kv");
+        }
+      } catch {
+        observe?.("kv", "error", undefined, performance.now() - kvStarted);
+      }
     }
   }
   const observeVersion: ObserveSelector | undefined = observe && ((...args) => observe("version", ...args));

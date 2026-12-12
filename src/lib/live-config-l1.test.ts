@@ -453,4 +453,31 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     expect(selectorCalls.length).toBeGreaterThan(0);
     for (const call of selectorCalls) expect(call[1]).toBeUndefined();
   });
+
+  it("Phase 3 单键冷读：冷 colo L1 miss 时 1 次 KV 读 livecfg:v2:latest:<id> 直接返回，避免 2 轮串行 KV 往返", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "3600" });
+    const snapshot: LiveConfigL1Snapshot<LiveConfig> = {
+      version: "v-single",
+      token: null,
+      config: cfg({ campaign: { id: 59, default_offer_id: "offer-59", default_source_id: "src-59" } as never }),
+    };
+    await kv.cache.put("livecfg:v2:latest:59", JSON.stringify(snapshot));
+    const loader = vi.fn(async () => cfg());
+    const sources: LiveConfigCacheSource[] = [];
+    const deferred: Promise<unknown>[] = [];
+    const defer = (p: Promise<unknown>) => {
+      deferred.push(p);
+    };
+
+    const out = await readLiveClickConfigCached(env, "59", "replica", loader, (s) => sources.push(s), undefined, defer);
+
+    expect(out?.campaign).toMatchObject({ id: 59 });
+    expect(loader).not.toHaveBeenCalled();
+    expect(sources).toEqual(["kv"]);
+    // 响应返回前热路径只读单键快照，绝不读 versioned 内容键（后台重验经 defer 异步进行）
+    expect(kv.getMock.mock.calls[0]?.[0]).toBe("livecfg:v2:latest:59");
+    expect(kv.getMock.mock.calls[0]?.[1]).toEqual({ cacheTtl: 3600 });
+    expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigCacheKey("v-single", "59"))).toBe(false);
+    await Promise.allSettled(deferred);
+  });
 });
