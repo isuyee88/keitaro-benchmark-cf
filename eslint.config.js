@@ -114,6 +114,31 @@ export default tseslint.config(
     },
   },
   {
+    // Phase 3（v2.1 Strangler Fig）：点击热路径纯核（src/core/click-kernel/**）严禁 import D1 /
+    // infra/db 或旧 live-click-config/live-config-cache，确保编译快照路由内核 0 D1 耦合。
+    files: ["src/core/click-kernel/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "**/infra/db",
+                "**/infra/db/*",
+                "**/live-click-config",
+                "**/live-config-cache",
+                "**/hot-path-session",
+              ],
+              message: "Phase 3 点击热路径纯核禁止 import D1 / infra/db / live-click-config（须走单键编译快照）。",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // 棘轮白名单（只减不增）：以下文件在 2026-12-03 实测已超 max-lines 门槛，整体豁免
     // 体量/复杂度三规则，直到被拆分进 src/infra 或 web/src/features（#719 Phase 3）。
     // 拆完一个即从本列表删除对应路径，不得新增条目（新文件/新超标文件必须先拆分）。
