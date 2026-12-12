@@ -1100,12 +1100,9 @@ async function prewarmCampaignConfig(
     await writeApiJson(apiUrl, config, ttlSeconds);
     // 本 colo 的 L1 快照同步换成新代次配置：保存方 colo 立即零陈旧；其余 colo 由点击侧后台重验纠正。
     if (configL1SnapshotEnabled(env)) {
-      await writeL1Snapshot<LiveConfig>(
-        campaignId,
-        cacheBase,
-        { version, token, config },
-        configL1SnapshotTtlSeconds(env),
-      );
+      const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
+      await writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env));
+      await cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds });
     }
     return "written";
   } catch {
