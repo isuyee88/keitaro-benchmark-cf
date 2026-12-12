@@ -70,6 +70,7 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
+import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "../lib/click-visitor-history";
 import type { FlowRecentVisits } from "../lib/flow-filter-runtime";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
@@ -1605,6 +1606,12 @@ export async function executeClick(
     return { campaigns, offers };
   })();
 
+  const historyAuthorized = (controls: DeliverySideEffectControls | null, flow?: FlowConfig) =>
+    controls?.status === "ok" &&
+    controls.privacy === true &&
+    controls.cookies === true &&
+    !!flow &&
+    controls.collectingFlowIds?.includes(flow.flowId) === true;
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
@@ -1620,6 +1627,7 @@ export async function executeClick(
     boundFlow: FlowConfig | undefined;
     selectedFlow: FlowConfig | undefined;
     capReservationId: string | null;
+    historyAllowed: boolean;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     const lifetimeFlows = flows
@@ -1694,7 +1702,8 @@ export async function executeClick(
     //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
     const rotation = campaignCfg?.flowRotation ?? "weighted";
     let sideEffectControls: DeliverySideEffectControls | null = null;
-    if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
+    const hasV2 = flows.some((flow) => flow.flowDeliveryVersion === 2);
+    if (hasV2) {
       try {
         // Filter evaluation may await other services; renew authorization immediately before affinity writes.
         sideEffectControls = await sideEffectControlsFor(payload.campaignId);
@@ -1799,7 +1808,9 @@ export async function executeClick(
       // 选中 flow 且未撞上限：保留凭据，随 Selection 带出，供「转走成功/下游失败」时对称退还。
       capReservationId = cap.reservationId;
     }
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId };
+    const historyAllowed =
+      selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow));
+    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId, historyAllowed };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -2070,7 +2081,34 @@ export async function executeClick(
       defer(globalUniquePromise.catch(() => null));
     }
     const globalUniqueBit = globalUnique === true ? 1 : 0;
-    const appendUniquenessCookie = async () => {
+    const appendVisitorHistoryCookie = async (visit: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (
+        options.dryRun ||
+        !privacyCollectionAllowed ||
+        !env.VISITOR_COOKIE_SECRET ||
+        runtime.main.trackingCookies !== true ||
+        (entryHasV2 && !historyAuthorized(entryDeliveryControls, (parents[0] ?? terminal).selectedFlow)) ||
+        !parents.every((parent) => parent.historyAllowed) ||
+        !terminal.historyAllowed
+      ) {
+        return;
+      }
+      // 历史不参与判重；入口、转走链和最终交付都允许后才读取、解密。
+      const visitorHistoryCtx = await readClickVisitorHistory(env, requestUrl, input.headers, {
+        allowCollectingData: privacyCollectionAllowed,
+        honorGpc: runtime.privacy?.honorGpc,
+      });
+      if (!visitorHistoryCtx.enabled) return;
+      const vhHeader = await buildClickVisitorHistorySetCookie(
+        env,
+        visitorHistoryCtx,
+        visit,
+        requestUrl.protocol === "https:",
+      );
+      if (vhHeader) c.header("Set-Cookie", vhHeader, { append: true });
+    };
+    const appendUniquenessCookie = async (visit?: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (visit) await appendVisitorHistoryCookie(visit);
       if (
         options.dryRun ||
         !privacyCollectionAllowed ||
@@ -2494,7 +2532,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
@@ -2605,7 +2643,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
@@ -2903,7 +2941,11 @@ export async function executeClick(
     // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
     // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
     const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-    await appendUniquenessCookie();
+    await appendUniquenessCookie({
+      campaignId: payload.campaignId,
+      offerId,
+      landingId: resolvedLandingId,
+    });
     if (privacyCollectionAllowed) c.header("Set-Cookie", cookieVal, { append: true });
 
     // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.

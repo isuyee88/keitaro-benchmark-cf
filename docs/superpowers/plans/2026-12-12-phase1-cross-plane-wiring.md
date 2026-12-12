@@ -163,17 +163,12 @@ Tracker 已在 `migrations/0083_v2_three_plane_foundation.sql` 引入 `service_a
 
 #### 指标 C：除去后台请求外 `≤ 2 req/click` Cloudflare Workers 账单额度消耗
 
-- **精确账单拆解公式**：
-
-  $$\text{Workers Billed Requests / Click} = \underbrace{1}_{\text{Edge Worker fetch}} + \underbrace{N_{\text{DO}}}_{\le 1\text{（按需单次合并 DO 调用）}} + \underbrace{N_{\text{SB}}}_{0\text{（直跳）；}1\text{（仅 EmDash 桥接入口）}}$$
+- **计费口径**：先确认套餐。按 [Workers Standard 定价](https://developers.cloudflare.com/workers/platform/pricing/)，Service Binding 不另加入站请求；DO RPC 单列。仅在同一隔离窗口计算 `Worker_req / N_sent`。一次点击触发的其他外部入站也要计入，不能只测首跳就声称全链路达标。
 
   - **直跳主路径（`/c/*` → 302）稳态预算**：
-    1. **Edge Worker 主请求**：固定 `1 req/click`；
-    2. **Durable Object 子请求（`N_DO`）**：
-       - 默认 `edge` / 边缘签名 Cookie 判重命中 / 静态 Bot 短路 / 非高水位 Offer Cap：**`0` 次 DO RTT**（总计 **`1 req/click`**）；
-       - 仅当开启强一致判重（`exact` / `bindVisitors` / `uniqueness` 过滤 / 跨 Campaign 转走）或高水位 Offer Cap 原子预留时，允许**至多 `1` 次合并 DO 调用**（总计 **`≤ 2 req/click`**）；
-       - 严禁单次点击散落多次访问 `UniqueShard` + `GlobalUniqueShard` + `ClickContextShard` 导致 `> 2 req/click`。
-    3. **D1 / AE / KV 零额外同步成本**：
+    1. 入口、后续访问和后台请求分列，排除不属于本批点击的流量。
+    2. 单列 `DO_req / N_sent`，目标均值不超过 1。判重命中不代表其他归因、容量调用也为零。
+    3. **D1 / AE / KV 独立观测目标**：
        - **0 次同步 D1 读**（配置与容量均命中 L0 `memo` / L1 `Cache API` / KV）；
        - **0 次同步 AE SQL 查询**（点击落盘仅走非阻塞 `CLICK_AE.writeDataPoint` / `CACHE_AE.writeDataPoint`，不计入额外 Worker 请求）；
        - **KV 读优先被 L0/L1 吸收**（仅 L1 过期/未命中时回源 KV，受 `CLICK_CONFIG_CACHE_TTL` 单一真源治理）；
@@ -187,7 +182,7 @@ Tracker 已在 `migrations/0083_v2_three_plane_foundation.sql` 引入 `service_a
 | `cache_source` | `Server-Timing` `cfg-src:<memo\|cache\|kv\|d1>` & `cap-src:<none\|memo\|cache\|kv\|d1>` + `CLICK_AE.context.cfgSrc/capSrc` | 稳态 `d1` 占比 `< 2%`（命中率 `> 98%`） |
 | `d1_reads` | `CLICK_AE.context.d1From`（空 = 0 回源）及开启诊断头时的 `x-d1-usage` / `Server-Timing: db;desc="q=.. r=.. w=.."` | 稳态 `= 0` |
 | `kv_reads` | `CACHE_AE`（`blob2='kv'`）及探针单点击计数扩展 | 稳态每千点击回源受 TTL 控制，L0+L1 吸收绝大部分读 |
-| `do_calls` | `CLICK_AE` `d15`（`uniqueMs`）+ `state-tier` + Phase 3 探针单点击计数扩展 | 稳态每点击均值 `≤ 1`（含 Worker 主请求总计 `≤ 2 req/click`） |
+| `do_calls` | 实际 RPC 计数与 DO 用量核对，不能由 `uniqueMs` 推算 | 独立目标：稳态每点击均值 `≤ 1` |
 
 - **Cloudflare Analytics / Workers Logs 账单核账步骤**：
   1. 选定静默验证窗口（如 15 分钟，记录精确 UTC 起止时间 `T0..T1`），隔离测试 Campaign ID 并停止期间一切后台 Cron / Admin 批量脚本干扰；
@@ -196,7 +191,7 @@ Tracker 已在 `migrations/0083_v2_three_plane_foundation.sql` 引入 `service_a
      - **Cloudflare Dashboard / GraphQL Analytics（Workers Invocations）**：读取 `keitaro-benchmark-cf` 在 `T0..T1` 的总 `requests`（扣除同期 `/api/admin/*` 与 Cron 触发数 `N_bg`）得到 `Worker_req`；
      - **Cloudflare Durable Objects Analytics**：读取 `UniqueShard` / `GlobalUniqueShard` / `ClickContextShard` 在 `T0..T1` 的总 `requests` 得到 `DO_req`；
      - **Workers Logs / `CLICK_AE` / `CACHE_AE`**：读取同期该 Campaign 的 `clicks` 数、分层 `cfgSrc`/`capSrc` 分布、`d7` P95 与 `d14..d16` 分段耗时；
-  4. 计算 **`(Worker_req + DO_req) / N_sent`**，必须满足 **`≤ 2.0 req/click`**（直跳无强一致 DO 场景应接近 `1.0 req/click`），且实测客户端 302 P95 `< 150ms`、缓存命中率 `> 98%` 同步成立，方可判定通过。
+  4. 仅以可归属的实际计费入站量验收 `Worker_req / N_sent ≤ 2`。调用量须与计费口径核对，不重复扣除后台。样本不足、混入其他流量、仅有采样或探针估算时，额度为未知，不通过；延迟、缓存独立验收。
 
 ### 3.2 SSOT + Ports & Adapters 埋点规范与字段映射总表
 

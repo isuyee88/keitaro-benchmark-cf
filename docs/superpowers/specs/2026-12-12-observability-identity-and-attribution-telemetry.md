@@ -51,7 +51,7 @@
 - **Workers 额度与性能硬指标（用户红线）**：
   - 客户端 302 首跳 **`P95 < 150ms`**（挑战 `120ms`）；
   - 路由/容量热路径缓存命中率 **`> 98%`**（`CACHE_AE` 分层披露 `memo/cache/kv/d1`）；
-  - 除去后台管理请求外，点击链路 Cloudflare Workers 账单请求消耗 **`≤ 2 req/click`**（Edge Worker `fetch` 1 次 + 至多 1 次 DO 合并异步/硬限额调用；0 同步 D1 读、0 同步 AE SQL）。
+  - 除去后台管理请求外，点击链路 Cloudflare Workers 账单请求消耗 **`≤ 2 req/click`**（计费入站与 DO 请求分列，见[跨仓验收方案 §3](../plans/2026-12-12-phase1-cross-plane-wiring.md)；无核账证据不得判通过）。
 
 ---
 
@@ -91,7 +91,7 @@
 
 ---
 
-## 5. 全站共享加密访客历史 Cookie 协议（`__trk_vh` · 302 0-DO 快速判重与三平面共享）
+## 5. 全站共享加密访客历史 Cookie 协议（`__trk_vh` · 近期访问与唯一性分离）
 
 为满足**除去后台请求外 `≤ 2 req/click`** 与 **302 首跳 `P95 < 150ms`**，同时让追踪端（Tracker）、内容端（EmDash）与编排端（Agent Hub）都能在边缘零 I/O 解码访客近期访问过的 Campaign / Offer / Landing 轨迹，定义全站统一的加密第一方 Cookie 协议：
 
@@ -119,7 +119,7 @@
 - **跨不同根域（eTLD+1）边界**：`diy.suyee.org`、`p.isenmy.com`、`liveandletsfly.info` 受浏览器同源模型限制不可共享 `.isuyee.com` Cookie，它们使用**同一套 `vh1` 加解密协议与字段契约**在各自根域签发独立 Cookie；跨根域跳转时仅通过签名出站参数传递单次上下文。
 
 ### 5.3 302 快速去重、公共缓存隔离与隐私红线
-1. **302 快速判重省 DO 额度**：`hasRecentVisit(state, { campaignId, offerId, landingId, ttlSeconds, nowSec })` 在边缘 `< 0.5ms` 完成判断——若 Cookie 已证明该访客在窗口内访问过同一目标，可直接判定为非唯一（0 DO 调用）；仅在 Cookie 缺失/过期/首次访问时按策略回落服务端 `UniqueShard` DO，**财务计数与硬 Cap 永远不依赖可被客户端清除的 Cookie**。
+1. **近期访问不裁决唯一性**：`__trk_vh` 只记录最近访问的组合与时间，刷新不会延长固定判重窗口。只有既有 `uc` 判据完整命中才允许按原策略跳过对应判重调用；其余保留原分层逻辑。Campaign 重复不代表新 Flow 重复。验证：600 秒窗口内第 590 秒复访，第 601 秒应重新判定；首次进入另一 Flow 须独立计数。财务计数与硬 Cap 不依赖历史 Cookie。
 2. **绝不污染 EmDash 公共边缘缓存**：仅在 `Cache-Control: private, no-store, max-age=0` 的写/跳转端点（Tracker `/c/*`、EmDash `/go`）下发 `Set-Cookie: __trk_vh=...`；EmDash 内容文章页继续 100% 吃公共页面缓存，绝不输出 `Set-Cookie`。
 3. **隐私与同意优先**：当 `privacy.allowCollectingData === false` 或 `Sec-GPC: 1` / `tc_consent=denied` 时，禁止下发或更新 `__trk_vh`。
 
