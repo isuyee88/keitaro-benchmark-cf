@@ -72,6 +72,9 @@
 - [x] **PR #1340** — 回写 `PR #1330` 线上金丝雀与 Run `49023924848` 海外实测（已合入 `main`）
 - [x] **PR #1342 / #1343** — `ip-reputation-lookup.ts` 抽离 `readAsnMemoizedJson` 单一真源并全量收敛 `readKvTextStatus`（`max-lines <= 400`、`W1=0, W2=0`，已合入 `main`）
 - [x] **PR #1341** — 打通 `resolveBundleEpochFromConfigReads` 传入 `click.ts`，Campaign `59` 命中预编译 `bundle:v1:<epoch>:<campaignId>`（已合入 `main` 并上线生产 `gh-0a8b83e1`）
+- [x] **PR #1344** — 回写 `PR #1336`/`#1340`–`#1343` 与 Run `49028420998` 实测证据（已合入 `main`）
+- [x] **PR #1345 / #1347** — 拆解高复杂度热点函数（`runtime-snapshot-repair.ts` `repairRuntimeSnapshots`、`offer-capacity-cache.ts` `resolveCapacityOfferCached` 均降至 ESLint 0 警告，`check-backend-gates.mjs --strict` 维持 `errors=0, warns=0`，已合入 `main`）
+- [ ] **PR #1346** — 拆解 `click-input.ts` `normalizeClickInput`/`deviceModel`（0 警告 + 26/26 单测通过，保留全部 inbound aliases，等待 CI 自动合入）
 - [x] **海外复测最新证据（Run `49028420998`，`gh-0a8b83e1` + Campaign `59` 预编译单键直读实盘启用，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Server-Timing` 命中 **`kernel:canary:kv;dur=0`**、`Warm-Fresh P95 = 37.05 ms`、`Warm-Returning (__trk_vh) P95 = 33.01 ms`、`Warm 综合 P95 = 35.12 ms`（`Worker P95 = 0 ms`）、缓存命中 **`100%`**（**0 D1 / 0 DO**、平均 **`1 req/click`**）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
