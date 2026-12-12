@@ -527,6 +527,7 @@ describe("POST /api/admin/tracking-links", () => {
       expect((await app.request("/c/1", {}, env())).status).toBe(302);
       // Only the live-config version key may be consulted; routing data never comes from KV.
       expect(vi.mocked(KV.get).mock.calls.map((call: unknown[]) => call[0])).toEqual([
+        "livecfg:v2:latest:1",
         "livecfg:v1:version",
         "livecfg:v1:epoch:1",
         "livecfg:v1:offer-epoch:1",
@@ -738,6 +739,7 @@ describe("POST /api/admin/tracking-links", () => {
       }
       expect(clickIds[1]).not.toBe(clickIds[0]);
       expect(kvGet.mock.calls.map(([key]) => key)).toEqual([
+        "livecfg:v2:latest:1",
         "livecfg:v1:version",
         "livecfg:v1:epoch:1",
         "livecfg:v1:offer-epoch:1",
@@ -769,6 +771,7 @@ describe("POST /api/admin/tracking-links", () => {
       expect(point.blobs.slice(1, 3)).toEqual(["1", "1"]); // offerId / flowId
       expect(session).toHaveBeenCalledWith("first-unconstrained");
       expect(kvGet.mock.calls.map(([key]) => key)).toEqual([
+        "livecfg:v2:latest:1",
         "livecfg:v1:version",
         "livecfg:v1:epoch:1",
         "livecfg:v1:offer-epoch:1",
