@@ -88,3 +88,38 @@
    - EmDash 返回 `302 Location: <redirectUrl>` + `Cache-Control: private, no-store, max-age=0` + `Vary: Cookie, Accept-Encoding` + `Server-Timing`，零双账、零串号、失败自动回退本地跳转。
 3. **联盟回传与利润对账闭环**：
    - 联盟 Postback 携带同一 30 字符 `click_id` 回到 Tracker `/api/postback`，Tracker 经 `CLICK_CONTEXT_DO`（7–90 天）+ `conversion_attribution`（长期续费兜底）精准定位到原 `campaignId` / `offerId` / `landingId`（EmDash 文章 ID） / `sourceId`（付费来源或 `emdash_organic_search` 等），实现**付费投放利润与自然 SEO/内容站收益在同一本账里分渠道核算、互不污染**。
+
+---
+
+## 5. 全站共享加密访客历史 Cookie 协议（`__trk_vh` · 302 0-DO 快速判重与三平面共享）
+
+为满足**除去后台请求外 `≤ 2 req/click`** 与 **302 首跳 `P95 < 150ms`**，同时让追踪端（Tracker）、内容端（EmDash）与编排端（Agent Hub）都能在边缘零 I/O 解码访客近期访问过的 Campaign / Offer / Landing 轨迹，定义全站统一的加密第一方 Cookie 协议：
+
+### 5.1 协议格式与密码学契约（SSOT：`shared/visitor-history-cookie.ts`）
+- **Cookie 名称**：`__trk_vh`
+- **编码格式**：`vh1.<16字符base64url IV>.<base64url密文+16B GCM Tag>`（总长硬上限 `≤ 1024 B`，5 条记录实测 `~240–360 B`，远低于 RFC 6265 4096 B 限制）。
+- **加密算法**：WebCrypto **HKDF-SHA256**（salt=`"trk-vh-salt-v1"`, info=`"trk-vh-aes-gcm-v1"`）派生 **AES-256-GCM** 密钥，随机 12 字节 IV，128-bit 认证标签，**AAD 绑定 `"trk-vh:v1:" + domainScope`**（防跨环境/跨根域重放）。
+- **密钥轮换**：支持 `VISITOR_COOKIE_SECRET`（当前写+读）与 `VISITOR_COOKIE_SECRET_PREVIOUS`（仅读回退），双密钥零停机轮换；密钥仅存 Cloudflare Worker Secrets，三平面共享同值。
+- **明文载荷（严格零 PII / 零 IP / 零 UA）**：
+  ```json
+  {
+    "v": 1,
+    "vid": "<16hex匿名访客ID>",
+    "h": [
+      ["<campaignId>", "<offerId>", "<landingId>", 1765520000]
+    ]
+  }
+  ```
+  - 最多保留最近 **5 条**（`MAX_HISTORY_ENTRIES = 5`），按 `(campaignId, offerId, landingId)` 做 LRU 更新时间戳并置顶，超过 5 条淘汰最旧；单个 ID 字段限 `≤ 64` 可打印 ASCII，避免 Cookie 膨胀。
+
+### 5.2 同根域共享与跨根域边界
+- **同可注册父域共享**：对同一父域下的子域（如 `p.isuyee.com`、`em.isuyee.com`、`diy.isuyee.com`、`t3.isuyee.com`、`top.isuyee.com`），通过 `resolveSharedCookieDomain(hostname, sharedRoots)` 统一输出：
+  `__trk_vh=vh1.<...>; Domain=.isuyee.com; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax`
+  使追踪端与内容端 100% 读写同一套全站 Cookie。
+- **跨不同根域（eTLD+1）边界**：`diy.suyee.org`、`p.isenmy.com`、`liveandletsfly.info` 受浏览器同源模型限制不可共享 `.isuyee.com` Cookie，它们使用**同一套 `vh1` 加解密协议与字段契约**在各自根域签发独立 Cookie；跨根域跳转时仅通过签名出站参数传递单次上下文。
+
+### 5.3 302 快速去重、公共缓存隔离与隐私红线
+1. **302 快速判重省 DO 额度**：`hasRecentVisit(state, { campaignId, offerId, landingId, ttlSeconds, nowSec })` 在边缘 `< 0.5ms` 完成判断——若 Cookie 已证明该访客在窗口内访问过同一目标，可直接判定为非唯一（0 DO 调用）；仅在 Cookie 缺失/过期/首次访问时按策略回落服务端 `UniqueShard` DO，**财务计数与硬 Cap 永远不依赖可被客户端清除的 Cookie**。
+2. **绝不污染 EmDash 公共边缘缓存**：仅在 `Cache-Control: private, no-store, max-age=0` 的写/跳转端点（Tracker `/c/*`、EmDash `/go`）下发 `Set-Cookie: __trk_vh=...`；EmDash 内容文章页继续 100% 吃公共页面缓存，绝不输出 `Set-Cookie`。
+3. **隐私与同意优先**：当 `privacy.allowCollectingData === false` 或 `Sec-GPC: 1` / `tc_consent=denied` 时，禁止下发或更新 `__trk_vh`。
+
