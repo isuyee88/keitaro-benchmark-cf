@@ -28,7 +28,17 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
       { id: "o1", name: "Editable offer", url: "https://offer.example.test", status: "paused", network_id: "n300" },
       ...catalog("o", "Offer", { url: "https://offer.example.test", status: "active" }),
     ],
-    flows: [{ id: "f1", name: "Editable flow", campaign_id: "c1", offer_id: "o300", state: "inactive" }],
+    flows: [
+      {
+        id: "f1",
+        name: "Editable flow",
+        campaign_id: "c1",
+        campaign_ids: ["c1"],
+        campaign_count: 1,
+        offer_id: "o300",
+        state: "inactive",
+      },
+    ],
     landings: catalog("l", "Landing", { campaign_id: "c1", type: "local", state: "active" }),
     sources: catalog("s", "Source", { type: "manual", status: "active" }),
     networks: catalog("n", "Network", { status: "active" }),
@@ -54,15 +64,22 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
         body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
       });
     unexpected = [...unexpected, `${route.request().method()} ${new URL(route.request().url()).pathname}`];
+    expect.soft(unexpected, "Every API request must be handled by the relation fixture").toEqual([]);
     return respond(route, 503, { ok: false, error: "Unmocked API request" });
   });
+  await page.route("**/api/rum", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
   await mockBrandingApi(page);
   await mockCampaignClickApiMetadata(page);
   await mockSettingsApi(page);
   await page.route("**/api/admin/auth/me**", (route) =>
     respond(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );
-  await page.route("**/api/report/**", (route) => respond(route, 200, { ok: true, rows: [] }));
+  await page.route(
+    /\/api\/report\/(group|networks|over|progression|progression\/landings|range|saved)(\?|$)/,
+    (route) => (route.request().method() === "GET" ? respond(route, 200, { ok: true, rows: [] }) : route.fallback()),
+  );
   await page.route("**/api/runtime/currency", (route) => respond(route, 200, { currency: "USD", rates: { USD: 1 } }));
   await page.route("**/api/admin/flows/*/monitoring-tasks**", (route) => respond(route, 200, { ok: true, tasks: [] }));
   // Network 编辑器会预拉连接器配置（NetworkConnectorPanel）；不桩会算作「未 mock 的 API 请求」。
@@ -390,6 +407,68 @@ test("#292 keyboard navigation scrolls the active option into view and Group nam
   await expect(groups.getByRole("option", { name: "Duplicate group", exact: true })).toHaveCount(1);
 });
 
+test("#881 keeps the keyboard cursor when loading the next relation page", async ({ page }) => {
+  const fixture = await relationFixture(page);
+  await page.goto("/offers/o1");
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Affiliate network ID");
+  await expect(input).toHaveValue("Network 300");
+  await input.click();
+  const list = options(page, "Affiliate network ID");
+  await expect(list.getByRole("option", { name: /^Network 050\b/ })).toBeVisible();
+  for (let index = 0; index < 52; index++) await input.press("ArrowDown");
+  const activeId = await input.getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(page.locator(`[id="${activeId}"]`)).toContainText("Network 050");
+  await list.getByRole("button", { name: "Load more", exact: true }).click();
+  await expect(list.getByRole("option", { name: /^Network 051\b/ })).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute("aria-activedescendant", activeId!);
+  await input.press("ArrowDown");
+  const nextId = await input.getAttribute("aria-activedescendant");
+  await expect(page.locator(`[id="${nextId}"]`)).toContainText("Network 051");
+  await input.press("Enter");
+  await expect(input).toHaveValue("Network 051");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.store.offers[0].network_id).toBe("n051");
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("#881 selects a literal Group name and clears it as a separate action", async ({ page }) => {
+  const fixture = await relationFixture(page, { groups: [{ id: "g1", name: "__clear__" }] });
+  await page.goto("/offers/o1");
+  await page.getByTestId("fullpage-entity-editor").getByRole("button", { name: "Settings", exact: true }).click();
+  const input = combo(page, "Group");
+  const list = await search(page, "Group", "__clear__");
+  await list.getByRole("option", { name: "__clear__", exact: true }).click();
+  await expect(input).toHaveValue("__clear__");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+
+  await input.click();
+  await expect(list).toBeVisible();
+  await expect(input).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);
+  const selected = list.getByRole("option", { name: "__clear__", exact: true });
+  await expect(selected).toHaveAttribute("aria-selected", "true");
+  const clear = list.getByRole("option").first();
+  await input.press("ArrowUp");
+  await expect(input).toHaveAttribute("aria-activedescendant", (await clear.getAttribute("id"))!);
+  await expect(selected).toHaveAttribute("aria-selected", "true");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(input).not.toHaveAttribute("aria-activedescendant", /.+/);
+
+  await input.press("ArrowDown");
+  await expect(input).toHaveAttribute("aria-activedescendant", (await clear.getAttribute("id"))!);
+  await selected.hover();
+  await expect(input).toHaveAttribute("aria-activedescendant", (await selected.getAttribute("id"))!);
+  await input.press("Enter");
+  await expect(input).toHaveValue("__clear__");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fixture.saves.length).toBe(1);
+  expect(fixture.saves[0].body.group_name).toBe("__clear__");
+});
+
 test("#292 failed search and later page show retry without clearing the selected relation", async ({ page }) => {
   const fixture = await relationFixture(page);
   let searchFailure = true;
@@ -558,6 +637,8 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
   await page.getByLabel("Row 1 weight").fill("37");
   await page.getByLabel("Row 1 position").fill("5");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "← Back", exact: true }).click();
   await page.getByRole("link", { name: "Editable flow", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(combo(page, "Row 1 landing")).toHaveValue("Landing 299");
@@ -597,6 +678,8 @@ test("#292/#318 Flow rows and independent pools remain readable and preserve wei
     landing_pool: [{ landing_id: "l298", weight: 100, position: 0 }],
     offer_pool: [{ offer_id: "o298", weight: 27, position: 4 }],
   });
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "← Back", exact: true }).click();
   await page.getByRole("link", { name: "Editable flow", exact: true }).click();
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(combo(page, "Landing pool 1 target")).toHaveValue("Landing 298");
