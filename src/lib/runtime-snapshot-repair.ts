@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { deleteKvKey, readKvText, writeKvText } from "../infra/cache";
 import { prepareStmt, queryAll, queryOne } from "../infra/db";
 import { buildOfferConfig, readOfferPublicationRow, type OfferConfig } from "./offer-config";
 import { buildCampaignConfig, buildCampaignTombstone } from "./campaign-config";
@@ -44,7 +45,7 @@ export function runtimeSnapshotRepairStatusKey(env: Env): string {
 }
 
 async function readState(env: Env): Promise<RepairState> {
-  const raw = await env.DOMAIN_CONFIG_CACHE.get(runtimeSnapshotRepairStatusKey(env));
+  const raw = await readKvText(env.DOMAIN_CONFIG_CACHE, runtimeSnapshotRepairStatusKey(env));
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -148,30 +149,77 @@ function matchesSnapshot(current: string | null, expected: string | null, html =
 /** KV has no CAS. Re-read after publication and compensate observed management changes.
  * This is eventual repair, not a replacement for the Flow publication lease or atomic CRUD.
  * Failed compensation stays visible and is explicitly retried even if our old write now exists. */
+async function readKvStrict(env: Env, key: string): Promise<string | null> {
+  let thrown = false;
+  const val = await readKvText(
+    {
+      get: async (k: string) => {
+        try {
+          return await env.DOMAIN_CONFIG_CACHE.get(k);
+        } catch (err) {
+          thrown = true;
+          throw err;
+        }
+      },
+      put: env.DOMAIN_CONFIG_CACHE.put.bind(env.DOMAIN_CONFIG_CACHE),
+      delete: env.DOMAIN_CONFIG_CACHE.delete.bind(env.DOMAIN_CONFIG_CACHE),
+    },
+    key,
+  );
+  if (thrown) throw new Error(`KV read failed: ${key}`);
+  return val;
+}
+
+async function writeKvStrict(env: Env, key: string, value: string): Promise<void> {
+  let thrown = false;
+  const ok = await writeKvText(
+    {
+      get: env.DOMAIN_CONFIG_CACHE.get.bind(env.DOMAIN_CONFIG_CACHE),
+      put: async (k: string, v: string, opts?: { expirationTtl?: number }) => {
+        try {
+          await env.DOMAIN_CONFIG_CACHE.put(k, v, opts);
+        } catch (err) {
+          thrown = true;
+          throw err;
+        }
+      },
+      delete: env.DOMAIN_CONFIG_CACHE.delete.bind(env.DOMAIN_CONFIG_CACHE),
+    },
+    key,
+    value,
+  );
+  if (!ok || thrown) throw new Error(`KV write failed: ${key}`);
+}
+
+async function deleteKvStrict(env: Env, key: string): Promise<void> {
+  const ok = await deleteKvKey(env.DOMAIN_CONFIG_CACHE, key);
+  if (!ok) throw new Error(`KV delete failed: ${key}`);
+}
+
 async function repairEntity(env: Env, kind: EntityKind, id: string): Promise<boolean> {
   const key = entityKey(kind, id);
   const pendingKey = `${PENDING_PREFIX}${key}`;
-  let pending = (await env.DOMAIN_CONFIG_CACHE.get(pendingKey)) !== null;
+  let pending = (await readKvStrict(env, pendingKey)) !== null;
   let row = await readEntity(env, kind, id);
   let repaired = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const current = await env.DOMAIN_CONFIG_CACHE.get(key);
+    const current = await readKvStrict(env, key);
     const expected = projectEntity(kind, id, row, current);
     if (matchesSnapshot(current, expected, kind === "landings")) {
-      if (pending) await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      if (pending) await deleteKvStrict(env, pendingKey);
       return repaired;
     }
     // Intent protects interrupted repair; the D1 sweep independently recovers failed CRUD writes.
     if (!pending) {
-      await env.DOMAIN_CONFIG_CACHE.put(pendingKey, "1");
+      await writeKvStrict(env, pendingKey, "1");
       pending = true;
     }
-    if (expected === null) await env.DOMAIN_CONFIG_CACHE.delete(key);
-    else await env.DOMAIN_CONFIG_CACHE.put(key, expected);
+    if (expected === null) await deleteKvStrict(env, key);
+    else await writeKvStrict(env, key, expected);
     repaired = true;
     const latest = await readEntity(env, kind, id);
     if (JSON.stringify(latest) === JSON.stringify(row)) {
-      await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      await deleteKvStrict(env, pendingKey);
       return true;
     }
     row = latest;
@@ -182,7 +230,7 @@ async function repairEntity(env: Env, kind: EntityKind, id: string): Promise<boo
 async function repairSettings(env: Env): Promise<boolean> {
   const key = runtimeSettingsKey(env);
   const pendingKey = `${PENDING_PREFIX}${key}`;
-  let pending = (await env.DOMAIN_CONFIG_CACHE.get(pendingKey)) !== null;
+  let pending = (await readKvStrict(env, pendingKey)) !== null;
   const load = async () =>
     buildRuntimeSettings(
       await queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings ORDER BY key"),
@@ -191,20 +239,20 @@ async function repairSettings(env: Env): Promise<boolean> {
   let repaired = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const expected = JSON.stringify(settings);
-    if (matchesSnapshot(await env.DOMAIN_CONFIG_CACHE.get(key), expected)) {
-      if (pending) await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+    if (matchesSnapshot(await readKvStrict(env, key), expected)) {
+      if (pending) await deleteKvStrict(env, pendingKey);
       return repaired;
     }
     if (!pending) {
-      await env.DOMAIN_CONFIG_CACHE.put(pendingKey, "1");
+      await writeKvStrict(env, pendingKey, "1");
       pending = true;
     }
     // Deliberately bypass the interactive writer's swallowed-error policy: repair must report failure.
-    await env.DOMAIN_CONFIG_CACHE.put(key, expected);
+    await writeKvStrict(env, key, expected);
     repaired = true;
     const latest = await load();
     if (JSON.stringify(settings) === JSON.stringify(latest)) {
-      await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      await deleteKvStrict(env, pendingKey);
       return true;
     }
     settings = latest;
@@ -339,7 +387,7 @@ export async function repairRuntimeSnapshots(
         }
       } else if (kind === "settings") repaired = await repairSettings(env);
       else if (kind === "flows") {
-        if ((await env.DOMAIN_CONFIG_CACHE.get(`flows:${id}`)) === null)
+        if ((await readKvText(env.DOMAIN_CONFIG_CACHE, `flows:${id}`)) === null)
           repaired = await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, id);
       } else if (kind === "campaign_tombstones") {
         // Re-check suppression after listing: a concurrent restore must not become an archive.
@@ -368,7 +416,8 @@ export async function repairRuntimeSnapshots(
   // Rotate every page, not only at table exhaustion: large tables must not starve privacy/settings repair.
   const nextKind = KINDS[(KINDS.indexOf(kind) + 1) % KINDS.length];
   const cursors = { ...state.cursors, [kind]: result.cursor };
-  await env.DOMAIN_CONFIG_CACHE.put(
+  await writeKvStrict(
+    env,
     runtimeSnapshotRepairStatusKey(env),
     JSON.stringify({
       version: 1,
