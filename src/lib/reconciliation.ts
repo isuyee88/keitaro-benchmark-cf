@@ -365,7 +365,7 @@ export function windowWithinAeRetention(window: ReconWindow, nowMs: number, rete
 
 const I1_LEDGER_SQL = `
 SELECT substr(created_at, 1, 10) AS day, status, COALESCE(conversion_type, '') AS conversion_type,
-       capacity_counted, COUNT(*) AS count, COALESCE(SUM(revenue), 0) AS revenue
+       capacity_counted, COUNT(*) AS count, COALESCE(SUM(COALESCE(revenue_account, revenue)), 0) AS revenue
 FROM conversions
 WHERE created_at >= ? AND created_at < ?
 GROUP BY day, status, conversion_type, capacity_counted`;
@@ -379,7 +379,7 @@ function i1ReportSql(types?: MetricConversionType[]): string {
 SELECT substr(created_at, 1, 10) AS day,
   SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END) AS conversions,
   SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
-  COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0) AS revenue
+  COALESCE(SUM(CASE WHEN ${revCase} THEN COALESCE(revenue_account, revenue) ELSE 0 END), 0) AS revenue
 FROM conversions
 WHERE created_at >= ? AND created_at < ?
 GROUP BY day`;

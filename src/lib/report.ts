@@ -285,20 +285,28 @@ export function conversionMetricConditions(types?: MetricConversionType[]): { co
   };
   return { conversions: condition("includeInConversions"), revenue: condition("includeInRevenue") };
 }
+function sanitizeAccountCurrency(accountCurrency: string | undefined): string {
+  const normalized = (accountCurrency ?? "").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(normalized) ? normalized : "USD";
+}
+
 export function conversionsSummarySql(
   types: Array<{ id: string; includeInConversions: boolean; includeInRevenue: boolean }>,
   withUntil = false,
+  accountCurrency = "USD",
 ): string {
   const { conversions: convCase, revenue: revCase } = conversionMetricConditions(types);
+  const safeAcct = sanitizeAccountCurrency(accountCurrency);
   return `
 SELECT
   COUNT(*)                                                        AS total,
   SUM(CASE WHEN ${convCase} THEN 1 ELSE 0 END)                    AS conversions,
   SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END)            AS rejected,
   SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN 1 ELSE 0 END) AS rebills,
-  COALESCE(SUM(CASE WHEN ${revCase} THEN revenue ELSE 0 END), 0)  AS revenue,
-  COALESCE(SUM(CASE WHEN ${revCase} THEN payout  ELSE 0 END), 0)  AS payout,
-  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN revenue ELSE 0 END), 0) AS revenue_rebill
+  COALESCE(SUM(CASE WHEN ${revCase} THEN COALESCE(revenue_account, revenue) ELSE 0 END), 0) AS revenue,
+  COALESCE(SUM(CASE WHEN ${revCase} THEN COALESCE(payout_account, payout) ELSE 0 END), 0) AS payout,
+  COALESCE(SUM(CASE WHEN status = 'approved' AND conversion_type = 'rebill' THEN COALESCE(revenue_account, revenue) ELSE 0 END), 0) AS revenue_rebill,
+  SUM(CASE WHEN ${revCase} AND revenue_account IS NULL AND UPPER(TRIM(COALESCE(currency, ''))) != '' AND UPPER(TRIM(COALESCE(currency, ''))) != UPPER(TRIM(COALESCE(NULLIF(account_currency, ''), '${safeAcct}'))) THEN 1 ELSE 0 END) AS unconverted_count
 FROM conversions
 WHERE created_at >= ?${withUntil ? "\n  AND created_at < ?" : ""}`;
 }

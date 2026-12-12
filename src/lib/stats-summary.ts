@@ -27,6 +27,7 @@ interface ConversionRow {
   rebills?: number;
   revenue?: number;
   payout?: number;
+  unconverted_count?: number;
 }
 
 export interface StatsSummaryPayload {
@@ -48,6 +49,8 @@ export interface StatsSummaryPayload {
   conversionRate: number;
   currencies: string[];
   currencyBreakdown: ConversionCurrencyRow[];
+  unconvertedCount: number;
+  fxComplete: boolean;
 }
 
 /** Normalize explicit ISO bounds so D1 text timestamps and AE share the same UTC interval. */
@@ -106,11 +109,35 @@ function asNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function inferFallbackUnconvertedCount(currencyRows: ConversionCurrencyRow[], accountCurrency: string): number {
+  const acct = accountCurrency.trim().toUpperCase() || "USD";
+  let count = 0;
+  for (const row of currencyRows) {
+    const cur = row.currency.trim().toUpperCase();
+    if (cur && cur !== acct) {
+      count += Math.max(0, Math.trunc(row.conversions));
+    }
+  }
+  return count;
+}
+
+function resolveUnconvertedCount(
+  conv: ConversionRow | null,
+  currencyRows: ConversionCurrencyRow[],
+  options: { hasUnconvertedColumn?: boolean; accountCurrency?: string },
+): number {
+  if (options.hasUnconvertedColumn) {
+    return Math.max(0, Math.trunc(asNumber(conv?.unconverted_count)));
+  }
+  return inferFallbackUnconvertedCount(currencyRows, options.accountCurrency ?? "USD");
+}
+
 function buildSummaryPayload(
   params: { since: string; until?: string; campaignId?: string },
   click: ClickRow | undefined,
   conv: ConversionRow | null,
   currencyRows: ConversionCurrencyRow[],
+  options: { hasUnconvertedColumn?: boolean; accountCurrency?: string } = {},
 ): StatsSummaryPayload {
   const clicks = asNumber(click?.clicks);
   const uniques = asNumber(click?.uniques);
@@ -123,6 +150,7 @@ function buildSummaryPayload(
   const revenue = asNumber(conv?.revenue);
   const payout = asNumber(conv?.payout);
   const profit = revenue - cost;
+  const unconvertedCount = resolveUnconvertedCount(conv, currencyRows, options);
   return {
     ok: true,
     since: params.since,
@@ -142,14 +170,45 @@ function buildSummaryPayload(
     currencies: currencyRows.map((row) => row.currency),
     // 逐币种核对口径；单币种窗口仍返回（通常只有 ["USD"]），不伪造缺失。
     currencyBreakdown: currencyRows,
+    unconvertedCount,
+    fxComplete: unconvertedCount === 0,
   };
+}
+
+async function resolveSummaryRuntimeContext(
+  env: Env,
+  options: { conversionTypes?: MetricConversionType[]; accountCurrency?: string },
+): Promise<{ types: MetricConversionType[] | undefined; accountCurrency: string }> {
+  const needsRuntime =
+    Boolean(env.DOMAIN_CONFIG_CACHE) &&
+    (options.conversionTypes === undefined || options.accountCurrency === undefined);
+  const runtime = needsRuntime ? await loadRuntimeSettings(env) : undefined;
+  return {
+    types: options.conversionTypes ?? runtime?.conversionTypes,
+    accountCurrency: options.accountCurrency ?? runtime?.main?.currency ?? "USD",
+  };
+}
+
+function buildFilteredSummaryQuery(
+  params: { since: string; until?: string; campaignId?: string },
+  types: MetricConversionType[] | undefined,
+  accountCurrency: string,
+): { sql: string; bindings: string[]; hasUnconvertedColumn: boolean } {
+  const hasUnconvertedColumn = types !== undefined;
+  const baseSql = hasUnconvertedColumn ? conversionsSummarySql(types, false, accountCurrency) : SUMMARY_CONVERSIONS_SQL;
+  const untilClause = params.until ? "\n  AND created_at < ?" : "";
+  const campaignClause = params.campaignId ? "\n  AND campaign_id = ?" : "";
+  const bindings = [params.since];
+  if (params.until) bindings.push(params.until);
+  if (params.campaignId) bindings.push(params.campaignId);
+  return { sql: `${baseSql}${untilClause}${campaignClause}`, bindings, hasUnconvertedColumn };
 }
 
 /** Compute or read-through cached summary metrics across AE clicks and D1 conversions. */
 export async function loadStatsSummary(
   env: Env,
   params: { since: string; until?: string; campaignId?: string },
-  options: { kv?: EdgeJsonCache; conversionTypes?: MetricConversionType[] } = {},
+  options: { kv?: EdgeJsonCache; conversionTypes?: MetricConversionType[]; accountCurrency?: string } = {},
 ): Promise<StatsSummaryPayload> {
   const { since, until, campaignId } = params;
   const dataset = clickAeDataset(env.ENVIRONMENT);
@@ -159,17 +218,17 @@ export async function loadStatsSummary(
 
   // #49 口径开关：conversion types 的 includeInConversions / includeInRevenue 接入汇总。
   // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
-  const types =
-    options.conversionTypes ?? (env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env)).conversionTypes : undefined);
-  const baseSql = types !== undefined ? conversionsSummarySql(types) : SUMMARY_CONVERSIONS_SQL;
-  const filteredSummarySql = `${baseSql}${until ? "\n  AND created_at < ?" : ""}${campaignId ? "\n  AND campaign_id = ?" : ""}`;
-  const bindings = [since, ...(until ? [until] : []), ...(campaignId ? [campaignId] : [])];
+  const { types, accountCurrency } = await resolveSummaryRuntimeContext(env, options);
+  const { sql, bindings, hasUnconvertedColumn } = buildFilteredSummaryQuery(params, types, accountCurrency);
   const [clickRows, conv, currencyRows] = await Promise.all([
     queryReport<ClickRow>(env.ANALYTICS_SQL, summaryClicksQuery(since, until, campaignId, dataset)),
-    queryOne<ConversionRow>(env.DB, filteredSummarySql, bindings),
+    queryOne<ConversionRow>(env.DB, sql, bindings),
     queryConversionCurrencies(env.DB, since, until, campaignId, types),
   ]);
-  const body = buildSummaryPayload(params, clickRows[0], conv, currencyRows);
+  const body = buildSummaryPayload(params, clickRows[0], conv, currencyRows, {
+    hasUnconvertedColumn,
+    accountCurrency,
+  });
   await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env));
   return body;
 }
