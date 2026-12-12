@@ -80,20 +80,77 @@ const PAID_SOCIAL_MEDIUMS = new Set(["paid_social", "paidsocial", "paid-social",
 const PAID_PUSH_NATIVE_MEDIUMS = new Set(["push", "native", "pop", "display", "cpm", "banner", "paid"]);
 const EMAIL_MEDIUMS = new Set(["email", "newsletter"]);
 
+const NON_SEARCH_SUBDOMAINS = new Set([
+  "mail",
+  "docs",
+  "drive",
+  "calendar",
+  "meet",
+  "ads",
+  "analytics",
+  "sites",
+  "finance",
+  "sports",
+  "disk",
+  "cloud",
+  "translate",
+  "play",
+  "maps",
+  "accounts",
+  "console",
+  "workspace",
+  "sheets",
+  "slides",
+  "forms",
+  "photos",
+  "chat",
+  "groups",
+  "classroom",
+  "keep",
+  "contacts",
+  "pay",
+  "wallet",
+  "store",
+  "support",
+  "developers",
+  "developer",
+  "admin",
+  "music",
+  "tv",
+  "weather",
+  "shopping",
+  "news",
+]);
+
+function hasExcludedSubdomainPrefix(host: string, domainSuffixRe: RegExp): boolean {
+  const match = domainSuffixRe.exec(host);
+  if (!match) return true;
+  const prefix = host.slice(0, match.index);
+  if (!prefix) return false;
+  const labels = prefix.replace(/\.+$/, "").split(".").filter(Boolean);
+  return labels.some((label) => NON_SEARCH_SUBDOMAINS.has(label));
+}
+
+const GOOGLE_DOMAIN_RE = /(?:^|\.)google\.(?:com|[a-z]{2,3}(?:\.[a-z]{2})?)$/;
+const YAHOO_DOMAIN_RE = /(?:^|\.)yahoo\.(?:com|co\.jp)$/;
+const YANDEX_DOMAIN_RE = /(?:^|\.)yandex\.[a-z]{2,4}$/;
+
 const SEARCH_ENGINE_RULES: ReadonlyArray<{ engine: string; match: (host: string) => boolean }> = [
   {
     engine: "google",
-    match: (h) =>
-      h === "google.com" || h.endsWith(".google.com") || /(?:^|\.)google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(h),
+    match: (h) => GOOGLE_DOMAIN_RE.test(h) && !hasExcludedSubdomainPrefix(h, GOOGLE_DOMAIN_RE),
   },
   { engine: "bing", match: (h) => h === "bing.com" || h.endsWith(".bing.com") },
   {
     engine: "yahoo",
-    match: (h) => h === "yahoo.com" || h.endsWith(".yahoo.com") || h === "yahoo.co.jp" || h.endsWith(".yahoo.co.jp"),
+    match: (h) => YAHOO_DOMAIN_RE.test(h) && !hasExcludedSubdomainPrefix(h, YAHOO_DOMAIN_RE),
   },
   { engine: "duckduckgo", match: (h) => h === "duckduckgo.com" || h.endsWith(".duckduckgo.com") },
   { engine: "baidu", match: (h) => h === "baidu.com" || h.endsWith(".baidu.com") },
-  { engine: "yandex", match: (h) => /(?:^|\.)yandex\.[a-z]{2,4}$/.test(h) },
+  {
+    engine: "yandex",
+    match: (h) => YANDEX_DOMAIN_RE.test(h) && !hasExcludedSubdomainPrefix(h, YANDEX_DOMAIN_RE),
+  },
   { engine: "sogou", match: (h) => h === "sogou.com" || h.endsWith(".sogou.com") },
   { engine: "brave", match: (h) => h === "search.brave.com" || h.endsWith(".search.brave.com") },
   { engine: "ecosia", match: (h) => h === "ecosia.org" || h.endsWith(".ecosia.org") },
@@ -146,16 +203,21 @@ function stripWww(host: string): string {
   return host.startsWith("www.") ? host.slice(4) : host;
 }
 
-function extractReferrerHost(referrer: string | undefined): string {
-  if (!nonEmpty(referrer)) return "";
+function extractReferrerHost(referrer: string | undefined): string | null {
+  if (!nonEmpty(referrer)) return null;
   try {
-    return new URL(referrer!.trim()).hostname.toLowerCase().replace(/\.+$/, "");
+    const parsed = new URL(referrer!.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+    return host || null;
   } catch {
-    return "";
+    return null;
   }
 }
 
-function detectSearchEngine(host: string): string | null {
+function detectSearchEngine(host: string | null): string | null {
   if (!host) return null;
   for (const rule of SEARCH_ENGINE_RULES) {
     if (rule.match(host)) return rule.engine;
@@ -163,7 +225,7 @@ function detectSearchEngine(host: string): string | null {
   return null;
 }
 
-function isOrganicSocialHost(host: string): boolean {
+function isOrganicSocialHost(host: string | null): boolean {
   if (!host) return false;
   return SOCIAL_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }

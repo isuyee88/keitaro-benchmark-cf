@@ -113,13 +113,18 @@ describe("classifyTrafficChannel 8-tier priority table", () => {
 
   it("Tier 5: organic_search across Google, Bing, Yahoo, DuckDuckGo, Baidu, Yandex, Sogou, Brave, Ecosia, Perplexity, ChatGPT", () => {
     const cases: Array<[string, string]> = [
+      ["https://google.com/search?q=affiliate+tracker", "google"],
       ["https://www.google.com/search?q=affiliate+tracker", "google"],
       ["https://www.google.co.uk/search?q=vpn", "google"],
+      ["https://www.google.co.jp/search?q=vpn", "google"],
+      ["https://m.google.com/search?q=vpn", "google"],
       ["https://www.bing.com/search?q=vpn", "bing"],
+      ["https://www.yahoo.com/", "yahoo"],
       ["https://search.yahoo.com/search?p=vpn", "yahoo"],
       ["https://duckduckgo.com/?q=vpn", "duckduckgo"],
       ["https://www.baidu.com/s?wd=vpn", "baidu"],
       ["https://yandex.ru/search/?text=vpn", "yandex"],
+      ["https://www.yandex.ru/search/?text=vpn", "yandex"],
       ["https://www.sogou.com/web?query=vpn", "sogou"],
       ["https://search.brave.com/search?q=vpn", "brave"],
       ["https://www.ecosia.org/search?q=vpn", "ecosia"],
@@ -133,6 +138,54 @@ describe("classifyTrafficChannel 8-tier priority table", () => {
         channel: "organic_search",
         searchEngine: expectedEngine,
         defaultSourceId: "emdash_organic_search",
+      });
+    }
+  });
+
+  it("classifies non-search subdomains on Google/Yahoo/Yandex as referral, not organic_search", () => {
+    const nonSearchReferrers = [
+      "https://mail.google.com/mail/u/0/#inbox",
+      "https://docs.google.com/document/d/abc",
+      "https://drive.google.com/file/d/abc/view",
+      "https://calendar.google.com/calendar/u/0/r",
+      "https://meet.google.com/abc-defg-hij",
+      "https://ads.google.com/aw/overview",
+      "https://analytics.google.com/analytics/web/",
+      "https://sites.google.com/view/demo",
+      "https://translate.google.com/",
+      "https://play.google.com/store/apps",
+      "https://maps.google.com/",
+      "https://mail.yahoo.com/d/folders/1",
+      "https://finance.yahoo.com/quote/AAPL",
+      "https://sports.yahoo.com/nba/",
+      "https://mail.yandex.ru/",
+      "https://disk.yandex.ru/d/abc",
+      "https://cloud.yandex.ru/",
+    ];
+
+    for (const referrer of nonSearchReferrers) {
+      expect(classifyTrafficChannel({ referrer }), referrer).toEqual({
+        channel: "referral",
+        searchEngine: null,
+        defaultSourceId: "emdash_referral",
+      });
+    }
+  });
+
+  it("rejects non-http(s) referrer protocols (ftp, javascript, custom schemes) as direct", () => {
+    const rejectedReferrers = [
+      "ftp://google.com/search?q=vpn",
+      "javascript:alert(1)",
+      "customapp://www.google.com/open",
+      "data:text/html,<h1>hi</h1>",
+      "file:///C:/Users/demo/index.html",
+    ];
+
+    for (const referrer of rejectedReferrers) {
+      expect(classifyTrafficChannel({ referrer }), referrer).toEqual({
+        channel: "direct",
+        searchEngine: null,
+        defaultSourceId: "emdash_direct",
       });
     }
   });
