@@ -129,6 +129,60 @@ describe("evaluateProfitDataQuality", () => {
     expect(q.safeForAutoOptimize).toBe(false);
     expect(q.blockReasons).toEqual(["cost_unmapped"]);
   });
+
+  it("fails closed on NaN, Infinity, or negative mappedSpend / unmappedSpend", () => {
+    const base = {
+      unconvertedCount: 0,
+      windowEndIso: "2026-11-14T00:00:00.000Z",
+      nowIso: "2026-11-16T00:00:00.000Z",
+      maturityLagHours: 24,
+    };
+    const cases = [
+      { mappedSpend: Number.NaN, unmappedSpend: 0 },
+      { mappedSpend: 100, unmappedSpend: Number.NaN },
+      { mappedSpend: Number.POSITIVE_INFINITY, unmappedSpend: 0 },
+      { mappedSpend: 100, unmappedSpend: Number.NEGATIVE_INFINITY },
+      { mappedSpend: -10, unmappedSpend: 0 },
+      { mappedSpend: 100, unmappedSpend: -5 },
+    ];
+    for (const spend of cases) {
+      const q = evaluateProfitDataQuality({ ...base, ...spend });
+      expect(q.costCoverageRatio).toBeNull();
+      expect(q.unmappedSpend).toBe(0);
+      expect(q.safeForAutoOptimize).toBe(false);
+      expect(q.blockReasons).toContain("cost_coverage_low");
+    }
+  });
+
+  it("validates minCostCoverageRatio with Number.isFinite and clamps to [0, 1]", () => {
+    const base = {
+      unconvertedCount: 0,
+      mappedSpend: 90,
+      unmappedSpend: 10,
+      windowEndIso: "2026-11-14T00:00:00.000Z",
+      nowIso: "2026-11-16T00:00:00.000Z",
+      maturityLagHours: 24,
+    };
+    // NaN / Infinity default back to 0.95 -> 0.9 < 0.95 triggers cost_coverage_low
+    const qNaN = evaluateProfitDataQuality({ ...base, minCostCoverageRatio: Number.NaN });
+    expect(qNaN.blockReasons).toEqual(["cost_unmapped", "cost_coverage_low"]);
+    const qInf = evaluateProfitDataQuality({ ...base, minCostCoverageRatio: Number.POSITIVE_INFINITY });
+    expect(qInf.blockReasons).toEqual(["cost_unmapped", "cost_coverage_low"]);
+
+    // Clamped to 1: 1.5 -> 1 -> 1.0 coverage passes coverage check
+    const qAboveOne = evaluateProfitDataQuality({
+      ...base,
+      mappedSpend: 100,
+      unmappedSpend: 0,
+      minCostCoverageRatio: 1.5,
+    });
+    expect(qAboveOne.safeForAutoOptimize).toBe(true);
+    expect(qAboveOne.blockReasons).toEqual([]);
+
+    // Clamped to 0: -0.5 -> 0 -> 0.9 coverage passes coverage check (only cost_unmapped remains)
+    const qBelowZero = evaluateProfitDataQuality({ ...base, minCostCoverageRatio: -0.5 });
+    expect(qBelowZero.blockReasons).toEqual(["cost_unmapped"]);
+  });
 });
 
 describe("multi-currency account-currency aggregation alignment", () => {
@@ -301,7 +355,17 @@ describe("multi-currency account-currency aggregation alignment", () => {
     expect(events.find((e) => e.conversionId === "c-capi-fallback")?.revenue).toBe(30);
   });
 
-  it("loadStatsSummary fallback path (without DOMAIN_CONFIG_CACHE) infers unconvertedCount from non-USD currencyRows", async () => {
+  it("conversionsSummarySql returns unconverted_count=0 (not NULL) on an empty conversions table", async () => {
+    const db = await createTestD1();
+    dbs.push(db);
+    const row = db.raw.prepare(conversionsSummarySql(DEFAULT_TYPES, true, "USD")).get(SINCE, UNTIL) as Record<
+      string,
+      number | null
+    >;
+    expect(row.unconverted_count).toBe(0);
+  });
+
+  it("loadStatsSummary fallback path (without DOMAIN_CONFIG_CACHE) infers unconvertedCount from non-USD currencyRows and sanitizes accountCurrency", async () => {
     const db = await createTestD1();
     dbs.push(db);
     db.raw
@@ -323,5 +387,14 @@ describe("multi-currency account-currency aggregation alignment", () => {
     const stats = await loadStatsSummary(env, { since: SINCE, until: UNTIL });
     expect(stats.unconvertedCount).toBe(1);
     expect(stats.fxComplete).toBe(false);
+
+    // Invalid accountCurrency falls back to USD just like conversionsSummarySql
+    const statsInvalidAcct = await loadStatsSummary(
+      env,
+      { since: SINCE, until: UNTIL },
+      { accountCurrency: "INVALID_CURRENCY" },
+    );
+    expect(statsInvalidAcct.unconvertedCount).toBe(1);
+    expect(statsInvalidAcct.fxComplete).toBe(false);
   });
 });

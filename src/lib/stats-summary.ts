@@ -5,6 +5,7 @@ import {
   SUMMARY_CONVERSIONS_SQL,
   conversionsSummarySql,
   queryReport,
+  sanitizeAccountCurrency,
   summaryClicksQuery,
   type MetricConversionType,
 } from "./report";
@@ -109,8 +110,12 @@ function asNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+// Conservative fallback for SUMMARY_CONVERSIONS_SQL (when DOMAIN_CONFIG_CACHE is absent):
+// SUMMARY_CONVERSIONS_SQL intentionally avoids reading revenue_account to preserve the
+// covering index idx_conversions_created_status_amounts, so its sum is raw `revenue`.
+// Therefore any non-accountCurrency rows must conservatively be counted as unconverted.
 function inferFallbackUnconvertedCount(currencyRows: ConversionCurrencyRow[], accountCurrency: string): number {
-  const acct = accountCurrency.trim().toUpperCase() || "USD";
+  const acct = sanitizeAccountCurrency(accountCurrency);
   let count = 0;
   for (const row of currencyRows) {
     const cur = row.currency.trim().toUpperCase();

@@ -30,20 +30,38 @@ export interface ProfitDataQuality {
 
 const DEFAULT_MIN_COST_COVERAGE_RATIO = 0.95;
 
+function isInvalidSpend(value: number | undefined): boolean {
+  return value !== undefined && (!Number.isFinite(value) || value < 0);
+}
+
+function normalizeMinCoverageRatio(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_MIN_COST_COVERAGE_RATIO;
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
 function evaluateCostQuality(
   mappedRaw: number | undefined,
   unmappedRaw: number | undefined,
   minRatioRaw: number | undefined,
 ): { costCoverageRatio: number | null; unmappedSpend: number; reasons: ProfitBlockReason[] } {
-  const mappedSpend = Math.max(0, mappedRaw ?? 0);
-  const unmappedSpend = Math.max(0, unmappedRaw ?? 0);
+  if (isInvalidSpend(mappedRaw) || isInvalidSpend(unmappedRaw)) {
+    return {
+      costCoverageRatio: null,
+      unmappedSpend: 0,
+      reasons: ["cost_coverage_low"],
+    };
+  }
+  const mappedSpend = mappedRaw ?? 0;
+  const unmappedSpend = unmappedRaw ?? 0;
   const totalSpend = mappedSpend + unmappedSpend;
   const costCoverageRatio = totalSpend > 0 ? Math.round((mappedSpend / totalSpend) * 10000) / 10000 : null;
   const reasons: ProfitBlockReason[] = [];
   if (unmappedSpend > 0) {
     reasons.push("cost_unmapped");
   }
-  const minRatio = minRatioRaw ?? DEFAULT_MIN_COST_COVERAGE_RATIO;
+  const minRatio = normalizeMinCoverageRatio(minRatioRaw);
   if (costCoverageRatio !== null && costCoverageRatio < minRatio) {
     reasons.push("cost_coverage_low");
   }
