@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { unpackZip } from "../../lib/landing-site/zip";
 import { replaceLandingSite } from "../../lib/landing-site/store";
 import type { Env } from "../../types";
+import { readKvText, writeKvText } from "../../infra/cache";
 import { queryOne } from "../../infra/db";
 
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
@@ -36,7 +37,7 @@ export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
   const zipKey = (id: string) => `landing-zip:${id}`;
 
   r.get("/:id/zip", async (c) => {
-    const raw = await c.env.LANDING_PAGE_CACHE.get(zipKey(c.req.param("id")));
+    const raw = await readKvText(c.env.LANDING_PAGE_CACHE, zipKey(c.req.param("id")));
     if (!raw) return c.json({ ok: true, zip: null });
     try {
       const env = JSON.parse(raw) as ZipEnvelope;
@@ -102,7 +103,7 @@ export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
       );
     }
     await replaceLandingSite(c.env, id, unpacked.files);
-    await c.env.LANDING_PAGE_CACHE.put(zipKey(id), JSON.stringify(envelope));
+    await writeKvText(c.env.LANDING_PAGE_CACHE, zipKey(id), JSON.stringify(envelope));
     return c.json({ ok: true, zip: { name: envelope.name, size: envelope.size, uploadedAt: envelope.uploadedAt } });
   });
 }
