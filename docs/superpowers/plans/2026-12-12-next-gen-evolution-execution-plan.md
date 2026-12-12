@@ -34,8 +34,13 @@
 - [x] **PR #1297 / #1300** — 归档 2026-12-12 海外复测、CF Analytics 账单与 5 国可见 Edge CDP 实测证据（已合入 `main`）
 - [x] **PR #1298 / #1299** — 单键冷读 `livecfg:v2:latest:<campaignId>` 与全站活跃 Campaign Cron 定时预热（已合入 `main` 并上线 `gh-08bd08bd`）
 - [x] **PR #1301** — Phase 2 优化器接入 `ProfitDataQuality.safeForAutoOptimize` fail-closed 前置安全闸门（已合入 `main`）
-- [ ] **PR #1302** — Cloudflare Workers Versions 渐进式灰度放量（5/25/50/100）与 3 秒一键回滚工具 `ops/scripts/dev/cf-gradual-deploy.mjs`（已提 PR，等待 CI 自动合入）
-- [ ] **PR #1303** — Next-Gen v2 `GET /api/v1/entities/:type` 与 `GET /api/v1/entities/:type/:id` 最小权限只读原子契约（已提 PR，等待 CI 自动合入）
+- [x] **PR #1302** — Cloudflare Workers Versions 渐进式灰度放量（5/25/50/100）与 3 秒一键回滚工具 `ops/scripts/dev/cf-gradual-deploy.mjs`（已合入 `main`）
+- [x] **PR #1303** — Next-Gen v2 `GET /api/v1/entities/:type` 与 `GET /api/v1/entities/:type/:id` 最小权限只读原子契约（已合入 `main`）
+- [x] **PR #1304** — Next-Gen v2 目标态演进实施计划与进展回写（已合入 `main`）
+- [x] **PR #1305** — Next-Gen v2 `PATCH /api/v1/entities/:type/:id` 原子写契约（`agent:operate` + `Idempotency-Key` + `X-Dry-Run` + 审计 + 定向缓存失效）（已合入 `main`）
+- [x] **PR #1306** — Next-Gen v2 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` + `X-Approval-Id` 审批门禁）（已合入 `main`）
+- [x] **PR #1307** — Phase 3 `0-D1 / 0-AE` `click-kernel` 纯核灰度接管执行路径（`CLICK_KERNEL_MODE=canary` + `CLICK_KERNEL_CANARY_CAMPAIGNS` + `CLICK_KERNEL_BLOCKED_OFFERS` 熔断）（已合入 `main`）
+- [ ] **PR #1308** — Next-Gen v2 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（KV `config:runtime:v1` + 乐观锁 `expectedVersion` + `.strict()` 敏感键拒绝 + 审计）（已提 PR，等待 CI 自动合入）
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
 
@@ -48,10 +53,11 @@
 ## 3. 后续演进 Todo 清单（按优先级分波推进）
 
 ### Wave A · 三平面线上部署与原子契约收口（当前进行中）
-- [ ] A1：补齐 `cloudflare-agent-feishu` `wrangler.toml` 历史 DO migration `v6` 声明并完成 Agent Hub 与 `dongtaiworkers-emdash` 最新 `main` 部署上线
+- [ ] A1：补齐 `cloudflare-agent-feishu` `wrangler.toml` 历史 DO migration `v6`（`TeamTaskStore` / `WorkbenchSessionStore`）声明并完成 Agent Hub 与 `dongtaiworkers-emdash` 最新 `main` 部署上线
 - [ ] A2：在生产执行 `ops/scripts/ci/three-plane-smoke.mjs`（含 `/api/v1/capabilities` W3C `traceparent` + EmDash `/go` 并发零串号）并归档全绿证据
-- [ ] A3：落地 `PATCH /api/v1/entities/:type/:id` 标准原子写契约（`agent:operate` 最小权限 + `Idempotency-Key` + `X-Dry-Run` + `X-Actor-Trace` + `entity_revisions` 审计 + 触发定向缓存失效）
-- [ ] A4：落地 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` 强制审批凭据门禁），补齐目标态 12 个标准原子接口
+- [x] A3：落地 `PATCH /api/v1/entities/:type/:id` 标准原子写契约（PR #1305 已合入 `main`）
+- [x] A4：落地 `POST /api/v1/entities/:type` 与 `DELETE /api/v1/entities/:type/:id`（`agent:delete` 强制审批凭据门禁，PR #1306 已合入 `main`）
+- [x] A5：落地 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（乐观锁 `expectedVersion` + 白名单 `.strict()` + 审计，PR #1308 待合入）
 
 ### Wave B · Phase 2 单切片自主盈利实盘（PropellerAds × Impact/PB × `em.isuyee.com`）
 - [ ] B1：在生产启用 1 个隔离靶场 Campaign（配对照组），在 Agent Hub 将 `APPROVAL_POLICY_MODE` 切至 `enforce` 且 fail-closed
