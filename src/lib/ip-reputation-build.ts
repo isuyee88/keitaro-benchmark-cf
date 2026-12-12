@@ -1,7 +1,7 @@
 // ip-reputation-build.ts —— 从 KV 原始文件重建 IP 信誉分桶索引（代际切换）。
 // 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
 import type { Env } from "../types";
-import { readKvJson, readKvText } from "../infra/cache";
+import { readKvJson, readKvText, writeKvText } from "../infra/cache";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
 import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
@@ -49,6 +49,41 @@ function generationToken(nowMs: number): string {
  * 重建索引。只编译 settings 中启用的源；原始文件缺失的源跳过。
  * 索引完全由派生数据构成，失败时保留旧代指针不变。
  */
+async function readRawSourcesStrict(
+  kv: Env["IP_DB_CACHE"],
+  enabledIds: readonly string[],
+): Promise<Map<string, string>> {
+  const raw = new Map<string, string>();
+  let readFailed = false;
+  await Promise.all(
+    enabledIds.map(async (id) => {
+      let readErr = false;
+      const body = await readKvText(
+        {
+          get: async (k: string) => {
+            try {
+              return await kv.get(k);
+            } catch {
+              readErr = true;
+              throw new Error("kv read failed");
+            }
+          },
+          put: kv.put?.bind(kv) ?? (async () => {}),
+          delete: kv.delete?.bind(kv) ?? (async () => {}),
+        },
+        `ipdb:raw:${id}`,
+      );
+      if (readErr) {
+        readFailed = true;
+        return;
+      }
+      if (typeof body === "string" && body) raw.set(id, body);
+    }),
+  );
+  if (readFailed) throw new IpIndexReadError();
+  return raw;
+}
+
 export async function rebuildIpReputationIndex(
   env: Pick<Env, "IP_DB_CACHE">,
   config: IpDbSettings,
@@ -58,19 +93,7 @@ export async function rebuildIpReputationIndex(
   const enabledIds = IP_DB_SOURCES.filter((source) => config.sources[source.id]?.enabled === true).map(
     (source) => source.id,
   );
-  const raw = new Map<string, string>();
-  let readFailed = false;
-  await Promise.all(
-    enabledIds.map(async (id) => {
-      try {
-        const body = await env.IP_DB_CACHE.get(`ipdb:raw:${id}`);
-        if (typeof body === "string" && body) raw.set(id, body);
-      } catch {
-        readFailed = true;
-      }
-    }),
-  );
-  if (readFailed) throw new IpIndexReadError();
+  const raw = await readRawSourcesStrict(env.IP_DB_CACHE, enabledIds);
 
   const index = buildIpIndex(raw, enabledIds);
   const indexedEnabled = enabledIds.filter((id) => IP_INDEX_SOURCE_IDS.includes(id));
@@ -112,11 +135,15 @@ export async function rebuildIpReputationIndex(
 
   for (const batch of chunk(records, WRITE_CONCURRENCY)) {
     await Promise.all(
-      batch.map((record) => env.IP_DB_CACHE.put(record.key, record.value, { expirationTtl: INDEX_TTL_SECONDS })),
+      batch.map(async (record) => {
+        const ok = await writeKvText(env.IP_DB_CACHE, record.key, record.value, INDEX_TTL_SECONDS);
+        if (!ok) throw new Error(`kv put failed: ${record.key}`);
+      }),
     );
   }
   // 指针最后写，并与数据同 TTL：过期后代际整体失效（读取方回落 unclassified），不会指向已过期数据。
-  await env.IP_DB_CACHE.put("ipdb:idx:gen", generation, { expirationTtl: INDEX_TTL_SECONDS });
+  const genOk = await writeKvText(env.IP_DB_CACHE, "ipdb:idx:gen", generation, INDEX_TTL_SECONDS);
+  if (!genOk) throw new Error("kv put failed: ipdb:idx:gen");
 
   return {
     generation,
