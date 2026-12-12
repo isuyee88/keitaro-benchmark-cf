@@ -30,10 +30,8 @@ type IpLookupEnv = Pick<
   | "IPDB_ASN_MISSING_TTL_MS"
   | "IPDB_BUCKET_CACHE_TTL_SEC"
 >;
-
 const GENERATION_KEY = "ipdb:idx:gen";
 const ASN_ERROR_RETRY_MS = 5_000;
-/** ASN memo 条目上限：实际只有 `<gen>:hosting` / `<gen>:vpn` 两种 key，上限仅防代际频繁切换时无界增长。 */
 const ASN_MEMO_MAX_ENTRIES = 16;
 
 export type IpdbPart = "generation" | "metadata" | "bucket" | "asn_hosting" | "asn_vpn" | "carrier";
@@ -66,17 +64,21 @@ async function readGenerationMeta(env: IpLookupEnv, gen: string, observe?: Obser
   observe?.("metadata", "kv", "pending");
   let value: string | null = null;
   let outcome: IpdbOutcome = "error";
-  try {
-    // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
-    // meta 对每个代际不可变 → 可与内容键同源长缓存。
-    const meta = await env.IP_DB_CACHE.get(`ipdb:idx:${gen}:meta`, { cacheTtl: contentKvCacheTtlSeconds(env) });
-    if (meta) {
-      const parsed = JSON.parse(meta) as { version?: unknown; generation?: unknown; complete?: unknown };
+  // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
+  // meta 对每个代际不可变 → 可与内容键同源长缓存。
+  const metaRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:meta`, {
+    cacheTtl: contentKvCacheTtlSeconds(env),
+  });
+  if (metaRes.status === "hit") {
+    try {
+      const parsed = JSON.parse(metaRes.value) as { version?: unknown; generation?: unknown; complete?: unknown };
       if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
+    } catch {
+      value = null;
     }
-    outcome = value ? "value" : meta === null ? "empty" : "error";
-  } catch {
-    value = null;
+    outcome = value ? "value" : "error";
+  } else if (metaRes.status === "miss") {
+    outcome = "empty";
   }
   observe?.("metadata", "kv", outcome, performance.now() - started, value ?? undefined);
   return value;
@@ -86,11 +88,16 @@ async function fetchGenerationFromKv(env: IpLookupEnv, observe?: ObserveIpdbRead
   const started = observe ? performance.now() : 0;
   let value: string | null = null;
   let outcome: IpdbOutcome = "error";
-  try {
-    // #1187：裸读会退回 KV 默认 60s 边缘缓存且冷 isolate 每击回中心（实测冷击 ipdb=365ms）。
-    // gen 指针边缘缓存（默认 86400s）后，冷 colo 的间隔点击不再逐击回中心。
-    observe?.("generation", "kv", "pending");
-    const gen = await env.IP_DB_CACHE.get(GENERATION_KEY, { cacheTtl: generationEdgeTtlSec(env) });
+  // #1187：裸读会退回 KV 默认 60s 边缘缓存且冷 isolate 每击回中心（实测冷击 ipdb=365ms）。
+  // gen 指针边缘缓存（默认 86400s）后，冷 colo 的间隔点击不再逐击回中心。
+  observe?.("generation", "kv", "pending");
+  const genRes = await readKvTextStatus(env.IP_DB_CACHE, GENERATION_KEY, {
+    cacheTtl: generationEdgeTtlSec(env),
+  });
+  if (genRes.status === "error") {
+    observe?.("generation", "kv", "error", performance.now() - started);
+  } else {
+    const gen = genRes.status === "hit" ? genRes.value : null;
     observe?.("generation", "kv", gen ? "value" : "empty", performance.now() - started);
     if (gen) {
       value = await readGenerationMeta(env, gen, observe);
@@ -98,10 +105,6 @@ async function fetchGenerationFromKv(env: IpLookupEnv, observe?: ObserveIpdbRead
     } else {
       outcome = "empty";
     }
-  } catch {
-    value = null;
-    outcome = "error";
-    observe?.("generation", "kv", outcome, performance.now() - started);
   }
   generationMemo = { value, at: Date.now(), outcome };
   return value;
