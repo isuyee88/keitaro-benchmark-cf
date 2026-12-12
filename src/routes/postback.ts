@@ -239,13 +239,21 @@ postback.on(["GET", "POST"], "/", async (c) => {
   if (rawBody !== undefined && (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))) {
     return c.json({ ok: false, status: 400, error: "invalid postback body" }, 400);
   }
+  function hasControlChar(value: string): boolean {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f) return true;
+    }
+    return false;
+  }
+
   const body = normalizedBody(rawBody, params, aliasConfig);
   const attributionFields = ["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const;
   if (
     attributionFields.some(
       (key) =>
         body[key] !== undefined &&
-        (typeof body[key] !== "string" || body[key]!.length > 128 || /[\u0000-\u001f\u007f]/.test(body[key]!)),
+        (typeof body[key] !== "string" || body[key]!.length > 128 || hasControlChar(body[key]!)),
     )
   ) {
     return c.json({ ok: false, status: 400, error: "invalid attribution field" }, 400);
