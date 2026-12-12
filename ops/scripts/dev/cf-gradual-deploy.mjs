@@ -79,6 +79,22 @@ export function buildWranglerDeployArgs({ worker, specs, message }) {
   return ["versions", "deploy", ...specs, "--name", worker, "--yes", "--message", message];
 }
 
+export function evaluateCanaryReadiness(canaryHealth, probeMetrics) {
+  const maxP95 = Number(canaryHealth?.slo?.clickP95Ms ?? 150);
+  const minHit = Number(canaryHealth?.slo?.cacheHitPct ?? 98);
+  const reasons = [];
+  if (typeof probeMetrics?.p95Ms !== "number" || probeMetrics.p95Ms > maxP95) {
+    reasons.push(`p95 ${probeMetrics?.p95Ms ?? "n/a"}ms > ${maxP95}ms`);
+  }
+  if (typeof probeMetrics?.cacheHitPct !== "number" || probeMetrics.cacheHitPct < minHit) {
+    reasons.push(`cacheHit ${probeMetrics?.cacheHitPct ?? "n/a"}% < ${minHit}%`);
+  }
+  if (typeof probeMetrics?.errorRatePct !== "number" || probeMetrics.errorRatePct > 0.05) {
+    reasons.push(`errorRate ${probeMetrics?.errorRatePct ?? "n/a"}% > 0.05%`);
+  }
+  return { pass: reasons.length === 0, reasons, maxP95, minHit };
+}
+
 function main() {
   const opts = parseGradualArgs(process.argv.slice(2));
   if (opts.help) {

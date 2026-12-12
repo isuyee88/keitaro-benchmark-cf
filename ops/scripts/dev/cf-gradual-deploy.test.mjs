@@ -5,6 +5,7 @@ import {
   buildGradualSplit,
   buildRollbackSpec,
   buildWranglerDeployArgs,
+  evaluateCanaryReadiness,
   parseGradualArgs,
   pickLatestGhTaggedVersion,
 } from "./cf-gradual-deploy.mjs";
@@ -71,4 +72,26 @@ test("parseGradualArgs and buildWranglerDeployArgs construct safe argv arrays", 
     "--message",
     "gradual 25%",
   ]);
+});
+
+test("evaluateCanaryReadiness enforces SLO P95, cache hit, and zero error gates", () => {
+  const ok = evaluateCanaryReadiness(
+    {
+      cloudflareVersion: { id: "v-cand" },
+      slo: { clickP95Ms: 120, cacheHitPct: 99.5 },
+    },
+    { p95Ms: 47.99, cacheHitPct: 100, errorRatePct: 0 },
+  );
+  assert.equal(ok.pass, true);
+  assert.equal(ok.reasons.length, 0);
+
+  const slow = evaluateCanaryReadiness(
+    {
+      cloudflareVersion: { id: "v-cand" },
+      slo: { clickP95Ms: 120, cacheHitPct: 99.5 },
+    },
+    { p95Ms: 185, cacheHitPct: 98.2, errorRatePct: 0.2 },
+  );
+  assert.equal(slow.pass, false);
+  assert.equal(slow.reasons.length, 3);
 });
