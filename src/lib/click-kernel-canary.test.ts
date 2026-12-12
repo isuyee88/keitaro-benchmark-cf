@@ -185,4 +185,76 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(second.source).toBe("memo");
     expect(second.bundle?.epoch).toBe("v1:ep1");
   });
+
+  it("trySelectFlowWithClickKernelFromKv prefers precompiled KV bundle and falls back to liveConfig when miss", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle, resetClickKernelBundleL0 } = await import("./click-kernel-store");
+    const { trySelectFlowWithClickKernelFromKv } = await import("./click-kernel-canary");
+
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v2:ep2",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+
+    const hitRes = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "v2:ep2",
+      campaignId: "59",
+      clickId: "clk-kv-hit",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(hitRes?.handled).toBe(true);
+    expect(hitRes?.bundleSource).toBe("memo");
+    expect(hitRes?.selectedFlow?.flowId).toBe("flow-us");
+
+    const fallbackRes = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "missing-epoch",
+      campaignId: "59",
+      clickId: "clk-kv-miss",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(fallbackRes?.handled).toBe(true);
+    expect(fallbackRes?.bundleSource).toBe("compiled");
+    expect(fallbackRes?.selectedFlow?.flowId).toBe("flow-us");
+  });
 });

@@ -28,7 +28,7 @@ import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource }
 import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
-import { trySelectFlowWithClickKernel } from "../lib/click-kernel-canary";
+import { trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -1635,8 +1635,9 @@ export async function executeClick(
     // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
     // 走 0-D1/0-AE 纯核 click-kernel 裁决（跳过复杂多轨兼容分支），同时保留后续容灾与退还语义。
     if (!boundFlow && !capped.size && !payload.flowId) {
-      const canary = trySelectFlowWithClickKernel({
+      const canary = await trySelectFlowWithClickKernelFromKv({
         env,
+        kv: env.DOMAIN_CONFIG_CACHE,
         campaignId: payload.campaignId,
         clickId,
         liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
@@ -1645,7 +1646,7 @@ export async function executeClick(
         filterDeps: { unique, recentVisits: cookieRecentVisits, env: c.env },
       });
       if (canary) {
-        collectClickSpan(c, "kernel:canary", 0);
+        collectClickSpan(c, `kernel:canary:${canary.bundleSource}`, 0);
         return {
           payload,
           campaignCfg,

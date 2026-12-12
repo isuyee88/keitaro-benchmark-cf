@@ -131,3 +131,25 @@ export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): Canary
       : opts.flows.find((f) => f.flowId === decision.flowId);
   return { handled: true, decision, selectedFlow };
 }
+
+export async function trySelectFlowWithClickKernelFromKv(
+  opts: Omit<TrySelectCanaryInput, "bundle"> & {
+    kv: KvLike | null | undefined;
+    epoch?: string | null;
+  },
+): Promise<(CanaryKernelSelection & { bundleSource: "memo" | "kv" | "compiled" }) | null> {
+  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch).catch(() => ({
+    source: "miss" as const,
+    bundle: null,
+  }));
+  const selection = trySelectFlowWithClickKernel({
+    ...opts,
+    bundle: cached.bundle,
+  });
+  if (!selection) return null;
+  return {
+    ...selection,
+    bundleSource: cached.bundle && cached.source !== "miss" ? cached.source : "compiled",
+  };
+}
