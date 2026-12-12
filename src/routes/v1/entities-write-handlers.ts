@@ -12,6 +12,7 @@ import {
   type V1EntityCreateInput,
   type V1PatchableEntityType,
 } from "../../lib/v1-entities";
+import { rollbackV1RevisionIdempotent } from "../../lib/v1-rollback";
 import { v1Err } from "../../lib/v1-contracts";
 import type { V1Adapters } from "../../lib/v1-ports";
 import { parseWriteHeaders, type WriteEnvelopeHeaders } from "../../lib/v1-write-guard";
@@ -200,6 +201,81 @@ export async function handleEntityDelete(c: Context<{ Bindings: Env }>, adapters
     onCommitted: async () => {
       if (c.env.DOMAIN_CONFIG_CACHE) {
         await invalidateConfigForEntity(c.env, v.type, v.id).catch(() => {});
+      }
+    },
+  });
+}
+
+export async function handleRevisionRollback(c: Context<{ Bindings: Env }>, adapters: V1Adapters): Promise<Response> {
+  const startedAt = nowMs();
+  const authMs = recordAuthStage(c, adapters.telemetry);
+  const requestId = crypto.randomUUID();
+  const route = "/api/v1/revisions/:revisionId/rollback";
+
+  const headerRes = parseWriteHeaders(c);
+  if (!headerRes.ok) {
+    return finalizeV1Response(c, {
+      route,
+      status: headerRes.status as ContentfulStatusCode,
+      body: v1Err(headerRes.code, headerRes.error),
+      startedAt,
+      authMs,
+      telemetry: adapters.telemetry,
+    });
+  }
+  const revisionId = (c.req.param("revisionId") ?? "").trim();
+  if (!revisionId) {
+    return finalizeV1Response(c, {
+      route,
+      status: 400,
+      body: v1Err("invalid_revision_id", "Missing revisionId"),
+      startedAt,
+      authMs,
+      telemetry: adapters.telemetry,
+      actorTrace: headerRes.headers.actorTrace,
+    });
+  }
+
+  const commitStart = nowMs();
+  const res = await rollbackV1RevisionIdempotent(c.env.DB, {
+    revisionId,
+    headers: headerRes.headers,
+    route: `/api/v1/revisions/${revisionId}/rollback`,
+  });
+  adapters.telemetry.recordStage("commit", elapsedMs(commitStart));
+  if (res.status === "not_found") {
+    return finalizeV1Response(c, {
+      route,
+      status: 404,
+      body: v1Err("not_found", "Revision not found"),
+      startedAt,
+      authMs,
+      telemetry: adapters.telemetry,
+      actorTrace: headerRes.headers.actorTrace,
+    });
+  }
+  if (res.status === "unsupported") {
+    return finalizeV1Response(c, {
+      route,
+      status: 400,
+      body: v1Err("unsupported_rollback", res.reason),
+      startedAt,
+      authMs,
+      telemetry: adapters.telemetry,
+      actorTrace: headerRes.headers.actorTrace,
+    });
+  }
+  return finalizeIdempotentV1Outcome(c, {
+    route,
+    requestId,
+    startedAt,
+    authMs,
+    telemetry: adapters.telemetry,
+    actorTrace: headerRes.headers.actorTrace,
+    outcome: res.outcome,
+    onCommitted: async () => {
+      if (c.env.DOMAIN_CONFIG_CACHE) {
+        await invalidateConfigForEntity(c.env, res.entityType, res.entityId).catch(() => {});
       }
     },
   });
