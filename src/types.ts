@@ -185,4 +185,6 @@ export interface Env {
   CONNECTOR_VAULT_KEY_PREVIOUS?: string;
   /** #881 Phase 3：管理端边缘首屏预注入回退开关。默认开；设为 false/0/off 关闭内联 window.__DSH_INITIAL__。 */
   EDGE_FP_INJECTION?: string;
+  /** Phase 3 点击热路径换核模式：off（默认）| shadow（0 副作用异步影子对比）| canary（灰度）。 */
+  CLICK_KERNEL_MODE?: string;
 }
