@@ -51,7 +51,7 @@ describe("POST /api/admin/api-keys", () => {
     expect(body.key.token).toBeUndefined();
     expect(body.key.key_hash).toBeUndefined();
 
-    const row = await db.prepare("SELECT key_hash FROM external_api_keys WHERE name = ?").bind("overview").first();
+    const row = await db.prepare("SELECT key_hash FROM service_api_keys WHERE name = ?").bind("overview").first();
     expect(row.key_hash).toBe(await hashApiKey(body.token)); // 库里是哈希
     expect(row.key_hash).not.toBe(body.token); // 绝不是明文
     expect(row.key_hash).toMatch(/^[0-9a-f]{64}$/);
