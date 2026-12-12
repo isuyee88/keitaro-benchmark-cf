@@ -160,6 +160,10 @@ export interface Env {
   LANDING_DELIVERY_PUBLISHER?: string;
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
+  /** Shared AES-256-GCM secret (>=32 chars) for cross-plane __trk_vh visitor history cookie. */
+  VISITOR_COOKIE_SECRET?: string;
+  /** Previous AES-256-GCM secret for zero-downtime __trk_vh key rotation. */
+  VISITOR_COOKIE_SECRET_PREVIOUS?: string;
   POSTBACK_KEY: string;
   // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
   POSTBACK_GLOBAL_KEY_MODE?: string;

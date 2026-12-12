@@ -70,6 +70,12 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
+import {
+  buildClickVisitorHistorySetCookie,
+  canShortCircuitWithVisitorHistory,
+  readClickVisitorHistory,
+  type ClickVisitorHistoryContext,
+} from "../lib/click-visitor-history";
 import type { FlowRecentVisits } from "../lib/flow-filter-runtime";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
@@ -966,7 +972,15 @@ export async function executeClick(
         !entryHasTransferFlow));
   let preEvaluatedCookieState: UniquenessCookieState | null = null;
   let preShortCircuitedByCookie = false;
+  let preShortCircuitedByVisitorHistory = false;
   let preCookiePerFlow: Record<string, boolean> = {};
+  const visitorHistoryCtx: ClickVisitorHistoryContext =
+    !options.dryRun && privacyCollectionAllowed && env.VISITOR_COOKIE_SECRET
+      ? await readClickVisitorHistory(env, requestUrl, input.headers, {
+          allowCollectingData: privacyCollectionAllowed,
+          honorGpc: runtime.privacy?.honorGpc,
+        })
+      : { enabled: false, sharedDomain: null, domainScope: "", state: null };
   if (
     !options.dryRun &&
     !entryHasV2 &&
@@ -996,6 +1010,23 @@ export async function executeClick(
       }
     }
   }
+  if (
+    !options.dryRun &&
+    !entryHasV2 &&
+    privacyCollectionAllowed &&
+    !preCheckNonIpBlock &&
+    !entryUsesIpClassList &&
+    (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
+    !preShortCircuitedByCookie &&
+    canShortCircuitWithVisitorHistory(visitorHistoryCtx, {
+      bindVisitors: entryCampaignCfg?.bindVisitors,
+      hasFlowUniqueFilter: entryUsesUniquenessFilter,
+      campaignId: entryPayload.campaignId,
+      ttlSeconds: Math.max(1, Math.round((entryTtlMs ?? 86_400_000) / 1000)),
+    })
+  ) {
+    preShortCircuitedByVisitorHistory = true;
+  }
   type UniqueBatchResult = { isUnique: boolean; dupe: string; perFlow: Record<string, boolean> };
   let parallelUniqueStub: UniqueStub | null = null;
   let parallelUniqueTask: Promise<{
@@ -1010,6 +1041,7 @@ export async function executeClick(
     !entryUsesIpClassList &&
     (entryCampaignCfg?.listMode ?? "blacklist") !== "whitelist" &&
     !preShortCircuitedByCookie &&
+    !preShortCircuitedByVisitorHistory &&
     !canSkipUniquenessDo &&
     env.UNIQUE_DO
   ) {
@@ -1431,6 +1463,23 @@ export async function executeClick(
           collectClickSpan(c, "unique-src:cookie", 0);
         }
       }
+    }
+    if (
+      !shortCircuitedByCookie &&
+      !parallelUniqueTask &&
+      (preShortCircuitedByVisitorHistory ||
+        canShortCircuitWithVisitorHistory(visitorHistoryCtx, {
+          bindVisitors: entryCampaignCfg?.bindVisitors,
+          hasFlowUniqueFilter: entryUsesUniquenessFilter,
+          campaignId: entryPayload.campaignId,
+          ttlSeconds: Math.max(1, Math.round((ttlMs ?? 86_400_000) / 1000)),
+        }))
+    ) {
+      shortCircuitedByCookie = true;
+      unique = false;
+      globalUnique = false;
+      globalUniqueResolved = true;
+      collectClickSpan(c, "unique-src:trk-vh", 0);
     }
     if (!shortCircuitedByCookie) {
       if (canSkipUniquenessDo) {
@@ -2070,7 +2119,25 @@ export async function executeClick(
       defer(globalUniquePromise.catch(() => null));
     }
     const globalUniqueBit = globalUnique === true ? 1 : 0;
-    const appendUniquenessCookie = async () => {
+    const appendVisitorHistoryCookie = async (visit: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (
+        options.dryRun ||
+        !privacyCollectionAllowed ||
+        entryDeliveryControls?.privacy === false ||
+        !visitorHistoryCtx.enabled
+      ) {
+        return;
+      }
+      const vhHeader = await buildClickVisitorHistorySetCookie(
+        env,
+        visitorHistoryCtx,
+        visit,
+        requestUrl.protocol === "https:",
+      );
+      if (vhHeader) c.header("Set-Cookie", vhHeader, { append: true });
+    };
+    const appendUniquenessCookie = async (visit?: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (visit) await appendVisitorHistoryCookie(visit);
       if (
         options.dryRun ||
         !privacyCollectionAllowed ||
@@ -2494,7 +2561,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
@@ -2605,7 +2672,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
@@ -2903,7 +2970,11 @@ export async function executeClick(
     // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
     // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
     const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-    await appendUniquenessCookie();
+    await appendUniquenessCookie({
+      campaignId: payload.campaignId,
+      offerId,
+      landingId: resolvedLandingId,
+    });
     if (privacyCollectionAllowed) c.header("Set-Cookie", cookieVal, { append: true });
 
     // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.
