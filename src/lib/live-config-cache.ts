@@ -62,6 +62,14 @@ export interface LandingHtmlValue {
 
 /** 缓存命中/回源来源：memo=进程内、l1=colo-local 快照、cache=Cache API、kv=KV、d1=回源 D1。 */
 export type LiveConfigCacheSource = "memo" | "l1" | "cache" | "kv" | "d1";
+type CacheReadState = "memo" | "stale" | "kv" | "in_flight" | "l1" | "hit" | "miss" | "error" | "unbound";
+type ObserveSelector = (source: CacheReadState, token: string | null, ms?: number) => void;
+export type ObserveConfigCache = (
+  part: "version" | "epoch" | "epoch_recheck" | "memo" | "l1" | "cache_api" | "kv" | "d1",
+  state: CacheReadState,
+  token?: string | null,
+  ms?: number,
+) => void;
 
 export type LiveConfigLoader = (
   database: D1Database,
@@ -170,13 +178,18 @@ export function resetLiveConfigCacheMemos(): void {
   resetLiveConfigApiCache();
 }
 
-function memoGet(memoKey: string, ttlMs: number): LiveConfig | null {
+function memoGet(memoKey: string, ttlMs: number, observe?: ObserveConfigCache): LiveConfig | null {
   const entry = liveConfigMemo.get(memoKey);
-  if (!entry) return null;
+  if (!entry) {
+    observe?.("memo", "miss");
+    return null;
+  }
   if (Date.now() - entry.savedAt > ttlMs) {
+    observe?.("memo", "stale");
     liveConfigMemo.delete(memoKey);
     return null;
   }
+  observe?.("memo", "hit");
   return entry.config;
 }
 
@@ -245,16 +258,25 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
  * #976 SWR（Stale-While-Revalidate）：当热 isolate 已有旧值且调用方提供 `defer`（302 热路径）时，
  * 超过 selector TTL 也立刻 0ms 返回旧值，同时把 KV 刷新放进 `waitUntil` 后台执行，彻底消灭 302 主路径每 5s 的 KV 尖峰。
  */
-export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promise<string | null> {
+export async function readLiveConfigVersion(
+  env: Env,
+  defer?: DeferTask,
+  observe?: ObserveSelector,
+): Promise<string | null> {
   const now = Date.now();
   const selectorMs = configSelectorMemoMs(env);
-  if (versionMemo && now - versionMemo.at <= selectorMs) return versionMemo.value;
+  if (versionMemo && now - versionMemo.at <= selectorMs) {
+    observe?.("memo", versionMemo.value, 0);
+    return versionMemo.value;
+  }
+  let state: CacheReadState = "unbound";
   const refresh = (): Promise<string | null> => {
     if (!versionRefreshInFlight) {
       const p = (async () => {
         const cache = kv(env);
         let value: string | null = null;
         if (cache && typeof cache.get === "function") {
+          state = "kv";
           try {
             // #P-C2：可选 selector 边缘缓存——把冷 colo 的 selector 中心往返降为边缘命中（默认 0=不启用）。
             const edgeTtl = selectorEdgeCacheTtlSeconds(env);
@@ -264,6 +286,7 @@ export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promis
                 : await cache.get(liveConfigVersionKey);
             value = raw && raw.trim() ? raw.trim() : null;
           } catch {
+            state = "error";
             value = null;
           }
         }
@@ -279,10 +302,16 @@ export async function readLiveConfigVersion(env: Env, defer?: DeferTask): Promis
   const swrMs = configSelectorSwrSeconds(env) * 1000;
   if (versionMemo && versionMemo.value !== null && defer && swrMs > 0 && now - versionMemo.at <= selectorMs + swrMs) {
     // SWR 宽限期内：0ms 返回旧值，后台 waitUntil 异步刷新（in-flight 去重防惊群）
+    observe?.("stale", versionMemo.value, 0);
     if (!versionRefreshInFlight) defer(refresh().catch(() => null));
     return versionMemo.value;
   }
-  return refresh();
+  if (!observe) return refresh();
+  const started = performance.now();
+  if (versionRefreshInFlight) state = "in_flight";
+  const value = await refresh();
+  observe(state, value, performance.now() - started);
+  return value;
 }
 
 /** 管理写路径成功后的全局版本 bump：覆写新随机 token（best-effort，失败 TTL 兜底）。 */
@@ -402,11 +431,13 @@ export async function readCampaignEpoch(
   env: Env,
   campaignId: string,
   defer?: DeferTask,
+  observe?: ObserveSelector,
 ): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> {
   const now = Date.now();
   const selectorMs = configSelectorMemoMs(env);
   const cached = epochMemo.get(campaignId);
   if (cached && now - cached.at <= selectorMs) {
+    observe?.("memo", cached.token, 0);
     return { status: "known", token: cached.token };
   }
   const refresh = (): Promise<{ status: "known"; token: string | null } | { status: "unavailable" }> => {
@@ -443,10 +474,24 @@ export async function readCampaignEpoch(
   const swrMs = configSelectorSwrSeconds(env) * 1000;
   if (cached && defer && swrMs > 0 && now - cached.at <= selectorMs + swrMs) {
     // #976 SWR：热 isolate 已有旧 epoch 且在 SWR 宽限期内（有 defer）时 0ms 放行，后台 waitUntil 刷新（in-flight 去重防惊群）。
+    observe?.("stale", cached.token, 0);
     if (!epochRefreshInFlight.has(campaignId)) defer(refresh().catch(() => null));
     return { status: "known", token: cached.token };
   }
-  return refresh();
+  if (!observe) return refresh();
+  const started = performance.now();
+  const state = epochRefreshInFlight.has(campaignId)
+    ? "in_flight"
+    : typeof kv(env)?.get === "function"
+      ? "kv"
+      : "unbound";
+  const result = await refresh();
+  observe(
+    result.status === "known" || state === "in_flight" ? state : "error",
+    result.status === "known" ? result.token : null,
+    performance.now() - started,
+  );
+  return result;
 }
 
 /** 代次化键：有代次时使用新命名空间；无代次沿用旧键（兼容已预热条目）。 */
@@ -631,6 +676,7 @@ export async function readLiveClickConfigCached(
   onSource?: (source: LiveConfigCacheSource) => void,
   cacheBase?: string,
   defer?: DeferTask,
+  observe?: ObserveConfigCache,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
   // #perf：若全局 version memo 仍有效，先查进程内 config memo（0 KV 往返）；
@@ -641,15 +687,27 @@ export async function readLiveClickConfigCached(
   // #perf-L1：冷 isolate 的 colo-local 快照快路径——1 次 Cache API 读拿到「配置 + 选择器」，
   // 彻底跳过跨区 KV 选择器往返（实测 ~180ms）。命中即后台重验（见 scheduleL1Revalidation）。
   if (!memoVersionValid && defer && configL1SnapshotEnabled(env)) {
+    const started = observe ? performance.now() : 0;
     const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
-    if (snapshot) return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer);
+    observe?.("l1", snapshot ? "hit" : "miss", undefined, performance.now() - started);
+    if (snapshot) {
+      observe?.("version", "l1", snapshot.version);
+      observe?.("epoch", "l1", snapshot.token);
+      return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer);
+    }
   }
+  const observeVersion: ObserveSelector | undefined = observe && ((...args) => observe("version", ...args));
+  const observeEpoch: ObserveSelector | undefined = observe && ((...args) => observe("epoch", ...args));
   let version: string | null;
   let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
   if (memoVersionValid) {
     version = versionMemo!.value;
+    observeVersion?.("memo", version, 0);
   } else {
-    const [v, ep] = await Promise.all([readLiveConfigVersion(env, defer), readCampaignEpoch(env, campaignId, defer)]);
+    const [v, ep] = await Promise.all([
+      readLiveConfigVersion(env, defer, observeVersion),
+      readCampaignEpoch(env, campaignId, defer, observeEpoch),
+    ]);
     version = v;
     prefetchedEpoch = ep;
   }
@@ -662,14 +720,19 @@ export async function readLiveClickConfigCached(
   // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
   // 内容 memo 采用 epoch 分片键 + env TTL：命中即零 KV/D1；编辑会改 epoch → 键变 → miss → 重读。
   const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
-  let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId, defer));
+  let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId, defer, observeEpoch));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
     recordCacheOutcome("live-config", "bypass", "d1");
     return loader(env.DB, campaignId, readMode);
   }
   if (epochRevision !== revisionAtRead) {
-    epoch = await readCampaignEpoch(env, campaignId);
+    epoch = await readCampaignEpoch(
+      env,
+      campaignId,
+      undefined,
+      observe && ((...args) => observe("epoch_recheck", ...args)),
+    );
     if (epoch.status === "unavailable") {
       onSource?.("d1");
       recordCacheOutcome("live-config", "bypass", "d1");
@@ -678,7 +741,7 @@ export async function readLiveClickConfigCached(
   }
   const revisionAtFill = epochRevision;
   const { memoKey, kvKey } = epochScopedNames(version, epoch.token, campaignId);
-  const memo = memoGet(memoKey, ttlMs);
+  const memo = memoGet(memoKey, ttlMs, observe);
   if (memo !== null) {
     onSource?.("memo");
     recordCacheOutcome("live-config", "hit", "memo");
@@ -686,7 +749,9 @@ export async function readLiveClickConfigCached(
   }
   const cache = kv(env);
   const apiUrl = epochScopedApiUrl(version, epoch.token, campaignId, cacheBase);
+  const apiStarted = observe ? performance.now() : 0;
   const api = await readApiJson(apiUrl, isLiveConfig);
+  observe?.("cache_api", api ? "hit" : "miss", undefined, performance.now() - apiStarted);
   if (api) {
     memoSet(memoKey, api);
     seedL1Snapshot(env, campaignId, cacheBase, version, epoch.token, api, defer);
@@ -696,8 +761,10 @@ export async function readLiveClickConfigCached(
   }
 
   if (cache && typeof cache.get === "function") {
+    const kvStarted = observe ? performance.now() : 0;
     try {
       const hit = parseConfig(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
+      observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
       if (hit) {
         memoSet(memoKey, hit);
         seedL1Snapshot(env, campaignId, cacheBase, version, epoch.token, hit, defer);
@@ -706,12 +773,14 @@ export async function readLiveClickConfigCached(
         return hit;
       }
     } catch {
+      observe?.("kv", "error", undefined, performance.now() - kvStarted);
       /* 缓存读故障不影响正确性：退化回 D1。 */
     }
   }
 
   // 冷回源 singleflight：同 isolate 并发穿透同 campaign 时只回源一次（防击穿，削 900ms 尖峰）。
   let fillPromise = inFlight.get(memoKey) as Promise<LiveConfig> | undefined;
+  if (fillPromise) observe?.("d1", "in_flight");
   if (!fillPromise) {
     const p = loader(env.DB, campaignId, readMode).then((config) => {
       if (config)
@@ -746,10 +815,16 @@ async function readEntityEpoch(
   keyFn: (id: string) => string,
   id: string,
   defer?: DeferTask,
+  observe?: ObserveSelector,
 ): Promise<string | null> {
   const now = Date.now();
   const cached = memoMap.get(id);
-  if (cached && now - cached.at <= configSelectorMemoMs(env)) return cached.token;
+  if (cached && now - cached.at <= configSelectorMemoMs(env)) {
+    observe?.("memo", cached.token, 0);
+    return cached.token;
+  }
+  const started = observe ? performance.now() : 0;
+  let state: CacheReadState = "unbound";
   const refresh = async (): Promise<string | null> => {
     const cache = kv(env);
     if (!cache || typeof cache.get !== "function") {
@@ -757,6 +832,7 @@ async function readEntityEpoch(
       return null;
     }
     try {
+      state = "kv";
       // #1187（2026-12-10）：与 readLiveConfigVersion / readCampaignEpoch 保持一致——
       // 实体 epoch 键同样遵守 CONFIG_SELECTOR_EDGE_TTL_SEC（默认 0=关闭，保持编辑后 5s 传播）。
       // 此前这里是裸 `cache.get()`，只能吃 KV 默认 60s 边缘缓存；低流量 colo（点击间隔常 >60s）
@@ -767,20 +843,30 @@ async function readEntityEpoch(
       memoMap.set(id, { token, at: Date.now() });
       return token;
     } catch {
+      state = "error";
       return null;
     }
   };
   // SWR：热 isolate 已有旧 offer/landing epoch 且具备 defer 时 0ms 返回，后台异步刷新 KV。
   if (cached && defer) {
+    observe?.("stale", cached.token, 0);
     memoMap.set(id, { token: cached.token, at: now });
     defer(refresh());
     return cached.token;
   }
-  return refresh();
+  if (!observe) return refresh();
+  const token = await refresh();
+  observe(state, token, performance.now() - started);
+  return token;
 }
 
-export function readOfferEpoch(env: Env, offerId: string, defer?: DeferTask): Promise<string | null> {
-  return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId, defer);
+export function readOfferEpoch(
+  env: Env,
+  offerId: string,
+  defer?: DeferTask,
+  observe?: ObserveSelector,
+): Promise<string | null> {
+  return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId, defer, observe);
 }
 
 /** #932：容量触顶/恢复跃迁时由 writeCapacityCache 直接写入指定 epoch token（先写新键再切换 epoch，避免回源 D1 惊群）。 */
@@ -821,18 +907,38 @@ export async function readLandingHtmlCached(
   loader: LandingHtmlLoader = defaultLandingLoader,
   cacheBase?: string,
   defer?: DeferTask,
+  onSource?: (source: "memo" | "cache" | "kv" | "d1" | "in_flight" | "none") => void,
+  observe?: ObserveConfigCache,
 ): Promise<LandingHtmlValue | null> {
-  if (!landingId) return null;
+  if (!landingId) {
+    onSource?.("none");
+    return null;
+  }
   const [version, landingEpoch] = await Promise.all([
-    readLiveConfigVersion(env),
-    readEntityEpoch(env, landingEpochMemo, landingEpochKey, landingId),
+    readLiveConfigVersion(env, undefined, observe && ((...args) => observe("version", ...args))),
+    readEntityEpoch(
+      env,
+      landingEpochMemo,
+      landingEpochKey,
+      landingId,
+      undefined,
+      observe && ((...args) => observe("epoch", ...args)),
+    ),
   ]);
-  if (version === null) return loader(env, landingId); // 降级：直接回源，不写缓存
+  if (version === null) {
+    onSource?.(env.DB ? "d1" : "kv");
+    return loader(env, landingId); // 降级：直接回源，不写缓存
+  }
 
   const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
   const memoKey = landingEpoch ? `${version}:${landingEpoch}:${landingId}` : `${version}:${landingId}`;
   const cached = landingMemo.get(memoKey);
-  if (cached && Date.now() - cached.savedAt <= ttlMs) return cached.value;
+  if (cached && Date.now() - cached.savedAt <= ttlMs) {
+    observe?.("memo", "hit");
+    onSource?.("memo");
+    return cached.value;
+  }
+  observe?.("memo", cached ? "stale" : "miss");
 
   const cache = kv(env);
   const kvKey = landingEpoch
@@ -841,25 +947,33 @@ export async function readLandingHtmlCached(
   const apiUrl = landingEpoch
     ? `${cacheBase ?? DEFAULT_CACHE_BASE}/__livecfg/v2/${version}/landing/${landingEpoch}/${landingId}`
     : landingApiUrl(version, landingId, cacheBase);
+  const apiStarted = observe ? performance.now() : 0;
   const api = await readApiJson(apiUrl, isLandingValue);
+  observe?.("cache_api", api ? "hit" : "miss", undefined, performance.now() - apiStarted);
   if (api) {
+    onSource?.("cache");
     landingMemo.set(memoKey, { savedAt: Date.now(), value: api });
     return api;
   }
 
   if (cache && typeof cache.get === "function") {
+    const kvStarted = observe ? performance.now() : 0;
     try {
       const hit = parseLanding(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
+      observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
       if (hit) {
+        onSource?.("kv");
         landingMemo.set(memoKey, { savedAt: Date.now(), value: hit });
         return hit;
       }
     } catch {
+      observe?.("kv", "error", undefined, performance.now() - kvStarted);
       /* 退化回源 */
     }
   }
 
   let fillPromise = inFlight.get(memoKey) as Promise<LandingHtmlValue | null> | undefined;
+  onSource?.(fillPromise ? "in_flight" : env.DB ? "d1" : "kv");
   if (!fillPromise) {
     const p = loader(env, landingId).then((value) => {
       if (value) {

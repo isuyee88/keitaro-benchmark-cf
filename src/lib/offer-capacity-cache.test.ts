@@ -195,7 +195,18 @@ describe("#perf 容量判定边缘缓存", () => {
     resetCapacityMemo();
     const calls = countRoundTrips(DB);
     const src: string[] = [];
-    await resolveCapacityOfferCached(env, "1", DB, "https://p.example", (s) => src.push(s));
+    const observe = vi.fn();
+    await resolveCapacityOfferCached(
+      env,
+      "1",
+      DB,
+      "https://p.example",
+      (s) => src.push(s),
+      undefined,
+      undefined,
+      observe,
+    );
+    expect(observe).toHaveBeenCalledWith("kv", "stale", undefined, expect.any(Number));
     expect(src).toEqual(["d1"]);
     expect(calls.length).toBe(1);
   });

@@ -10,6 +10,7 @@ import { syncCampaignConfig } from "../lib/campaign-config";
 import { syncCampaignFlows } from "../lib/flow-config";
 import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 import { resetCapacityMemo } from "../lib/offer-capacity-cache";
+import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
 
 const ua = "Mozilla/5.0";
 // per_hour cap（短窗口，不触发 all_time 的终身账本读取，简化测试数据面）。
@@ -90,6 +91,22 @@ describe("Limit clicks cap refund (#442)", () => {
     expect(cold.headers.get("server-timing") ?? "").toContain("cap-src:d1");
     expect(fixture.writeClick).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).d1From).toContain("cap-src:d1");
+    expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).performance).toMatchObject({
+      config_loaded_ms: expect.any(Number),
+      ipdb_wait_ms: 0,
+      ipdb_wait_mode: "disabled",
+      route_ready_ms: expect.any(Number),
+      isolate_first_click: expect.any(Boolean),
+      cache: {
+        config: "d1",
+        config_reads: {
+          version: { state: "kv", token: "cap-src-version-1", ms: expect.any(Number) },
+          epoch: { state: "kv", token: null, ms: expect.any(Number) },
+          memo: { state: "miss" },
+        },
+        offer_capacity: "d1",
+      },
+    });
 
     fixture.writeClick.mockClear();
     const warm = await click();
@@ -97,6 +114,12 @@ describe("Limit clicks cap refund (#442)", () => {
     expect(warm.headers.get("server-timing") ?? "").toMatch(/cap-src:(memo|cache|kv)/);
     expect(fixture.writeClick).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).d1From ?? "").not.toContain("cap-src:d1");
+    expect(JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).performance.cache).toMatchObject({
+      config_reads: {
+        version: { state: "memo", token: "cap-src-version-1", ms: 0 },
+        memo: { state: "hit" },
+      },
+    });
   });
 
   it("refunds the selected Flow's reserved slot when it transfers to another Campaign", async () => {
@@ -114,6 +137,48 @@ describe("Limit clicks cap refund (#442)", () => {
     // 转走成功：仅退还父 flow 2 的预留，终端 flow 7 无名额不退还。
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith({ flowId: "2", reservationId: RESERVATION_ID });
+  });
+
+  it("records actual synchronous IPDB wait separately from cache lookup durations", async () => {
+    resetIpReputationGenerationMemo();
+    await fixture.DB.prepare(
+      "UPDATE flows SET landing_offer_mode='paired',offer_id='4',direct_url=NULL,action_type=NULL,action_payload=NULL WHERE id=2",
+    ).run();
+    await fixture.DB.prepare("INSERT OR REPLACE INTO app_settings(key,value) VALUES('ip_reputation',?)")
+      .bind(JSON.stringify({ enabled: true, observeOnly: false }))
+      .run();
+    await fixture.DB.prepare("INSERT OR REPLACE INTO app_settings(key,value) VALUES('bots',?)")
+      .bind(JSON.stringify({ evidenceMode: "enforce" }))
+      .run();
+    await publish();
+    values.set("livecfg:v1:version", "ipdb-timing-test");
+    fixture.env.IP_DB_CACHE = {
+      get: vi.fn(async (key: string) => {
+        if (key === "ipdb:idx:gen") {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return "telemetry-test";
+        }
+        if (key === "ipdb:idx:telemetry-test:meta") {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return '{"version":2,"generation":"telemetry-test","complete":true}';
+        }
+        return null;
+      }),
+    } as unknown as KVNamespace;
+
+    const response = await click();
+    expect(response.status).toBe(302);
+    const telemetry = JSON.parse(fixture.writeClick.mock.calls[0][0].blobs[19]).performance;
+    expect(telemetry.ipdb_wait_mode).toBe("bot_enforce");
+    expect(telemetry.ipdb_wait_ms).toBeGreaterThan(0);
+    expect(telemetry.cache.ipdb_generation).toBe("telemetry-test");
+    expect(telemetry.cache.ipdb).toMatchObject({
+      generation: { kv: { outcome: "value", ms: expect.any(Number) } },
+      metadata: { kv: { outcome: "value", ms: expect.any(Number) } },
+      bucket: { kv: { outcome: "empty", ms: expect.any(Number) } },
+    });
+    expect(telemetry.route_ready_ms).toBeGreaterThanOrEqual(telemetry.config_loaded_ms + telemetry.ipdb_wait_ms - 1);
+    resetIpReputationGenerationMemo();
   });
 
   it("refunds the terminal Flow's reserved slot when downstream delivery fails", async () => {
