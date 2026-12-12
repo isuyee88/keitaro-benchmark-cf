@@ -338,72 +338,38 @@ function fill(
  * 版本不可用/开关关闭 → 逐击 D1（旧行为）。任何读故障都退化为回源，不误判 exhausted。
  * onSource 回报本次来源供线上统计（d1 即发生了一次 160ms 往返）。
  */
-export async function resolveCapacityOfferCached(
+async function readCapacityVersionAndEpoch(
   env: Env,
   offerId: string,
-  db: D1Database | undefined = env.DB,
-  cacheBase: string = DEFAULT_CACHE_BASE,
-  onSource?: (source: CapacitySource) => void,
-  /** 业务时钟：「今天」的判定用它（调用方可能带固定时钟）；缓存新鲜度恒用真实墙钟。 */
-  nowMs?: number,
   defer?: DeferTask,
   observe?: ObserveConfigCache,
-): Promise<CapacityOffer> {
-  if (!db) {
-    // 无 DB 绑定：既没查缓存也没回源，不能谎报 d1（否则 d1From 归因把「无存储」算成冷击）。
-    onSource?.("none");
-    return null;
-  }
-  if (!offerId || !capacityCacheEnabled(env)) {
-    onSource?.("d1");
-    recordCap(env, "bypass", "d1");
-    return fromD1(db, offerId, nowMs);
-  }
-
-  let version: string | null;
-  let offerEpoch: string | null;
+): Promise<{ ok: true; version: string; offerEpoch: string | null } | { ok: false }> {
   try {
-    [version, offerEpoch] = await Promise.all([
+    const [version, offerEpoch] = await Promise.all([
       readLiveConfigVersion(env, defer, observe && ((...args) => observe("version", ...args))),
       readOfferEpoch(env, offerId, defer, observe && ((...args) => observe("epoch", ...args))),
     ]);
+    return version === null ? { ok: false } : { ok: true, version, offerEpoch };
   } catch {
-    // #720/#753 韧性（承 #968 事故）：版本/代次读取故障（瞬态 KV、活体配置、服务降级）→
-    // 退化为逐击 D1 回源，而非把异常抛到 click 宽 catch 变成 503 打翻整次点击。
-    onSource?.("d1");
-    recordCap(env, "bypass", "d1");
-    return fromD1(db, offerId, nowMs);
+    return { ok: false };
   }
-  if (version === null) {
-    // 降级：无版本 → 不写缓存（绝不用常量版本冒充），直接回源。
-    onSource?.("d1");
-    recordCap(env, "bypass", "d1");
-    return fromD1(db, offerId, nowMs);
-  }
+}
 
-  const keys = scopedCapacityKeys(version, offerEpoch, offerId, cacheBase);
-  const ttlMs = capacityCacheTtlMs(env);
-  const highWatermarkMs = capacityHighWatermarkTtlMs(env);
-  const businessNow = nowMs ?? Date.now();
-  const hitMemo = memo.get(keys.memoKey);
-  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
-    observe?.("memo", "hit");
-    onSource?.("memo");
-    recordCap(env, "hit", "memo");
-    return hitMemo.value;
-  }
-  observe?.("memo", hitMemo ? "stale" : "miss");
-
-  // 以下每层都在**读到之后**取当前时刻判活：用进入本函数时的旧 now 会让条目显得更年轻，
-  // 把一次 Cache/KV 读的耗时漏算进新鲜度窗口。
-  let fromApi;
+async function readCapacityFromCacheApi(
+  keys: ReturnType<typeof scopedCapacityKeys>,
+  ttlMs: number,
+  businessNow: number,
+  highWatermarkMs: number,
+  observe?: ObserveConfigCache,
+): Promise<Entry | null> {
+  let fromApi: Entry | undefined;
   let apiFailed = false;
   const apiStarted = observe ? performance.now() : 0;
   try {
     fromApi = await readApi(keys.apiUrl);
   } catch {
     apiFailed = true;
-    fromApi = undefined; // Cache API 读故障→跳过该层，继续 KV/D1 回源，不抛。
+    fromApi = undefined;
   }
   const apiFresh = fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow, highWatermarkMs);
   observe?.(
@@ -412,34 +378,45 @@ export async function resolveCapacityOfferCached(
     undefined,
     performance.now() - apiStarted,
   );
-  if (fromApi && apiFresh) {
-    memo.set(keys.memoKey, fromApi);
-    onSource?.("cache");
-    recordCap(env, "hit", "cache");
-    return fromApi.value;
-  }
+  return fromApi && apiFresh ? fromApi : null;
+}
 
+async function readCapacityFromKv(
+  env: Env,
+  keys: ReturnType<typeof scopedCapacityKeys>,
+  ttlMs: number,
+  businessNow: number,
+  highWatermarkMs: number,
+  defer?: DeferTask,
+  observe?: ObserveConfigCache,
+): Promise<Entry | null> {
   const kv = kvCache(env);
-  if (kv && typeof kv.get === "function") {
-    const kvStarted = observe ? performance.now() : 0;
-    try {
-      const parsed = parse(await kv.get(keys.kvKey, { cacheTtl: Math.max(30, Math.round(ttlMs / 1000)) }));
-      const kvFresh = parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs);
-      observe?.("kv", kvFresh ? "hit" : parsed.hit ? "stale" : "miss", undefined, performance.now() - kvStarted);
-      if (parsed.hit && kvFresh) {
-        memo.set(keys.memoKey, parsed.entry);
-        seedCapacityCacheApi(env, keys.apiUrl, parsed.entry, defer);
-        onSource?.("kv");
-        recordCap(env, "hit", "kv");
-        return parsed.entry.value;
-      }
-    } catch {
-      observe?.("kv", "error", undefined, performance.now() - kvStarted);
-      /* Kv 读故障 → 退化回 D1 */
+  if (!kv || typeof kv.get !== "function") return null;
+  const kvStarted = observe ? performance.now() : 0;
+  try {
+    const parsed = parse(await kv.get(keys.kvKey, { cacheTtl: Math.max(30, Math.round(ttlMs / 1000)) }));
+    const kvFresh = parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs);
+    observe?.("kv", kvFresh ? "hit" : parsed.hit ? "stale" : "miss", undefined, performance.now() - kvStarted);
+    if (parsed.hit && kvFresh) {
+      memo.set(keys.memoKey, parsed.entry);
+      seedCapacityCacheApi(env, keys.apiUrl, parsed.entry, defer);
+      return parsed.entry;
     }
+  } catch {
+    observe?.("kv", "error", undefined, performance.now() - kvStarted);
   }
+  return null;
+}
 
-  // 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次。
+async function fillCapacitySingleflight(
+  env: Env,
+  db: D1Database,
+  offerId: string,
+  keys: ReturnType<typeof scopedCapacityKeys>,
+  nowMs?: number,
+  defer?: DeferTask,
+  observe?: ObserveConfigCache,
+): Promise<CapacityOffer> {
   let fillPromise = inFlight.get(keys.memoKey);
   if (fillPromise) observe?.("d1", "in_flight");
   if (!fillPromise) {
@@ -452,7 +429,93 @@ export async function resolveCapacityOfferCached(
     p.finally(() => inFlight.delete(keys.memoKey));
     fillPromise = p;
   }
-  const value = await fillPromise;
+  return fillPromise;
+}
+
+function emitCapacityHit(
+  env: Env,
+  source: Exclude<CapacitySource, "d1" | "none">,
+  onSource?: (source: CapacitySource) => void,
+): void {
+  onSource?.(source);
+  recordCap(env, "hit", source);
+}
+
+function bypassToD1(
+  env: Env,
+  db: D1Database,
+  offerId: string,
+  nowMs?: number,
+  onSource?: (source: CapacitySource) => void,
+): Promise<CapacityOffer> {
+  onSource?.("d1");
+  recordCap(env, "bypass", "d1");
+  return fromD1(db, offerId, nowMs);
+}
+
+function readCapacityFromMemo(
+  keys: ReturnType<typeof scopedCapacityKeys>,
+  ttlMs: number,
+  businessNow: number,
+  highWatermarkMs: number,
+  observe?: ObserveConfigCache,
+): Entry | null {
+  const hitMemo = memo.get(keys.memoKey);
+  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
+    observe?.("memo", "hit");
+    return hitMemo;
+  }
+  observe?.("memo", hitMemo ? "stale" : "miss");
+  return null;
+}
+
+/**
+ * Resolve Offer capacity state and runtime metadata with isolate memo -> Cache API -> KV -> D1.
+ * Calls `onSource` with `memo|cache|kv|d1|none` when present.
+ */
+export async function resolveCapacityOfferCached(
+  env: Env,
+  offerId: string,
+  db: D1Database | undefined = env.DB,
+  cacheBase: string = DEFAULT_CACHE_BASE,
+  onSource?: (source: CapacitySource) => void,
+  /** 业务时钟：「今天」的判定用它（调用方可能带固定时钟）；缓存新鲜度恒用真实墙钟。 */
+  nowMs?: number,
+  defer?: DeferTask,
+  observe?: ObserveConfigCache,
+): Promise<CapacityOffer> {
+  if (!db) {
+    onSource?.("none");
+    return null;
+  }
+  if (!offerId || !capacityCacheEnabled(env)) return bypassToD1(env, db, offerId, nowMs, onSource);
+  const versionState = await readCapacityVersionAndEpoch(env, offerId, defer, observe);
+  if (!versionState.ok) return bypassToD1(env, db, offerId, nowMs, onSource);
+
+  const keys = scopedCapacityKeys(versionState.version, versionState.offerEpoch, offerId, cacheBase);
+  const ttlMs = capacityCacheTtlMs(env);
+  const highWatermarkMs = capacityHighWatermarkTtlMs(env);
+  const businessNow = nowMs ?? Date.now();
+  const memoHit = readCapacityFromMemo(keys, ttlMs, businessNow, highWatermarkMs, observe);
+  if (memoHit) {
+    emitCapacityHit(env, "memo", onSource);
+    return memoHit.value;
+  }
+
+  const apiHit = await readCapacityFromCacheApi(keys, ttlMs, businessNow, highWatermarkMs, observe);
+  if (apiHit) {
+    memo.set(keys.memoKey, apiHit);
+    emitCapacityHit(env, "cache", onSource);
+    return apiHit.value;
+  }
+
+  const kvHit = await readCapacityFromKv(env, keys, ttlMs, businessNow, highWatermarkMs, defer, observe);
+  if (kvHit) {
+    emitCapacityHit(env, "kv", onSource);
+    return kvHit.value;
+  }
+
+  const value = await fillCapacitySingleflight(env, db, offerId, keys, nowMs, defer, observe);
   onSource?.("d1");
   recordCap(env, "miss", "d1");
   return value;
