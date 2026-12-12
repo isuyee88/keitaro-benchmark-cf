@@ -66,8 +66,10 @@
 - [x] **PR #1337** — 回写 PR #1325/#1333/#1334 与全部 12+ V1 标准接口落地进展（已合入 `main`）
 - [x] **PR #1323 / #1329** — KV 单一入口第五/六批彻底清零（`ip-reputation-lookup.ts` `readKvTextStatus`、`listKvKeys`/`readKvTextStrict`/`writeKvTextStrict` 清除全仓全部直接 KV binding 调用，**`check-backend-gates.mjs --strict` 正式通过：`errors=0, warns=0, W1=0, W2=0`**，已合入 `main`）
 - [x] **PR #1338** — 回写 PR #1331/#1335/#1337 进展（已合入 `main`）
-- [ ] **PR #1330 / #1336** — `wrangler.jsonc` 启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式 + `POST /api/v1/events/emdash-cta` 契约对齐（等待 CI 自动合入）
-- [x] **海外复测最新证据（Run `49004655495`，`gh-40137d23`，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Cold Worker P95 = 18 ms`、`Warm-Fresh P95 = 47.99 ms`、`Warm-Returning P95 = 28.87 ms`、缓存命中 **`100%`**（**0 D1 / 0 KV**）。
+- [x] **PR #1339** — 回写 PR #1323/#1329 合入与 `--strict` `W1=0/W2=0` 双清零里程碑（已合入 `main`）
+- [x] **PR #1330** — `wrangler.jsonc` 正式启用隔离靶场 Campaign `59` 的 Phase 3 `click-kernel` canary 模式（已合入 `main` 并上线生产 `gh-bba52ebd`）
+- [ ] **PR #1336** — `POST /api/v1/events/emdash-cta` 契约对齐（等待 CI 自动合入）
+- [x] **海外复测最新证据（Run `49023924848`，`gh-bba52ebd` + Campaign `59` `click-kernel` canary 实盘启用，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Server-Timing` 命中 `kernel:canary:compiled;dur=0`、`Warm-Fresh P95 = 52.83 ms`、`Warm-Returning (__trk_vh) P95 = 22.64 ms`、`Warm 综合 P95 = 42.56 ms`（`Worker P95 = 0 ms`）、缓存命中 **`100%`**（**0 D1 / 0 DO**、平均 **`1 req/click`**）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
 
