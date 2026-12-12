@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { deleteKvKey } from "../infra/cache";
 import {
   BRANDING_KINDS,
   BRANDING_MAX_BYTES,
@@ -113,7 +114,7 @@ adminBranding.delete("/:kind", async (c) => {
   const raw = c.req.param("kind");
   if (!isBrandingKind(raw)) return c.json({ ok: false, status: 400, error: "kind must be logo or favicon" }, 400);
   try {
-    await c.env.LANDING_PAGE_CACHE.delete(`branding:${raw}`);
+    await deleteKvKey(c.env.LANDING_PAGE_CACHE, `branding:${raw}`);
     return c.json({ ok: true, deleted: true });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "branding delete failed" }, 502);

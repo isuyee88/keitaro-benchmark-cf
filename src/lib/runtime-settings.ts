@@ -3,6 +3,7 @@
 // 点击实时分配通过 live-click-config 从 primary D1 读取，再复用 buildRuntimeSettings。
 // 此处 KV loader 保留给其他消费者和无 DB 的单测；未命中时由管理保存与 Cron 回填。
 import type { Env } from "../types";
+import { writeKvText } from "../infra/cache";
 import { queryAll } from "../infra/db";
 import {
   botSettingsSchema,
@@ -156,10 +157,9 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
 
 /** D1 remains committed on publication failure; bounded Cron reconciliation repairs stale as well as missing snapshots. */
 export async function putRuntimeSettings(env: Env, settings: RuntimeSettings): Promise<void> {
-  try {
-    await env.DOMAIN_CONFIG_CACHE.put(runtimeSettingsKey(env), JSON.stringify(settings));
-  } catch (e) {
-    console.warn("[settings] runtime settings cache write failed", e);
+  const ok = await writeKvText(env.DOMAIN_CONFIG_CACHE, runtimeSettingsKey(env), JSON.stringify(settings));
+  if (!ok) {
+    console.warn("[settings] runtime settings cache write failed");
   }
 }
 
