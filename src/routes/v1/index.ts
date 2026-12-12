@@ -23,7 +23,7 @@ import {
 } from "../../lib/v1-contracts";
 import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "../../lib/v1-ports";
 import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
-import { handleEntityCreate, handleEntityDelete } from "./entities-write-handlers";
+import { handleEntityCreate, handleEntityDelete, handleRevisionRollback } from "./entities-write-handlers";
 import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config-handlers";
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
 import {
@@ -318,6 +318,11 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/audit/:agentRunId",
     timedRequireApiKey("/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit, adaptersFactory),
     (c) => handleAuditQuery(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.post(
+    "/revisions/:revisionId/rollback",
+    timedRequireApiKey("/api/v1/revisions/:revisionId/rollback", V1_ENDPOINT_SCOPES.revisionsRollback, adaptersFactory),
+    (c) => handleRevisionRollback(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.get(
     "/runtime-config",
