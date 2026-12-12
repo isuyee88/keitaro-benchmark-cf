@@ -22,6 +22,7 @@ import {
   type V1CostIngestInput,
 } from "../../lib/v1-contracts";
 import { createDefaultV1Adapters, type V1Adapters, type V1TelemetryPort } from "../../lib/v1-ports";
+import { handleBundlePublish, handleCanaryHealth } from "./bundles-canary-handlers";
 import { handleEntitiesList, handleEntityGet, handleEntityPatch } from "./entities-handlers";
 import { handleEntityCreate, handleEntityDelete } from "./entities-write-handlers";
 import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config-handlers";
@@ -328,6 +329,16 @@ export function createV1Router(adaptersFactory: V1AdaptersFactory = createDefaul
     "/runtime-config",
     timedRequireApiKey("/api/v1/runtime-config", V1_ENDPOINT_SCOPES.runtimeConfigOperate, adaptersFactory),
     (c) => handleRuntimeConfigPut(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.post(
+    "/bundles/:campaignId/publish",
+    timedRequireApiKey("/api/v1/bundles/:campaignId/publish", V1_ENDPOINT_SCOPES.bundlesPublish, adaptersFactory),
+    (c) => handleBundlePublish(c, resolveV1Adapters(c, adaptersFactory)),
+  );
+  router.get(
+    "/health/canary",
+    timedRequireApiKey("/api/v1/health/canary", V1_ENDPOINT_SCOPES.canaryHealth, adaptersFactory),
+    (c) => handleCanaryHealth(c, resolveV1Adapters(c, adaptersFactory)),
   );
   router.get(
     "/entities/:type",
