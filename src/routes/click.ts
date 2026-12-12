@@ -22,7 +22,14 @@ import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponseAsync } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
-import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
+import {
+  botEvidenceSettingsFrom,
+  enrichClickRowWithIpReputation,
+  flowMatches,
+  resolveClickCost,
+  resolvePrivacyCollectionAllowed,
+} from "../lib/click-route-helpers";
+export { flowMatches, resolveClickCost, resolvePrivacyCollectionAllowed };
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
 import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
@@ -100,13 +107,8 @@ import {
   type OfferRecord,
 } from "../lib/click-legacy-snapshots";
 import { loadSourceInboundAliases } from "../lib/source-config";
-import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
-import {
-  enforceBotDecision,
-  evaluateBotEvidence,
-  type BotEvidenceSettings,
-  type BotEvidenceSource,
-} from "../lib/bot-evidence";
+import { isConfiguredBot, loadRuntimeSettings } from "../lib/runtime-settings";
+import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSource } from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
 import {
   classifyClickIp,
@@ -124,78 +126,7 @@ import type { BotSettings } from "../lib/settings";
 
 const ct3 = createCt3();
 
-/** #1198 F3：解析请求中的 tc_consent Cookie 与 GPC/DNT 信号，结合 privacy 设置判定是否允许采集/落 Cookie。 */
-export function resolvePrivacyCollectionAllowed(
-  privacy: RuntimeSettings["privacy"] | undefined,
-  header: (name: string) => string | undefined,
-): boolean {
-  if (privacy?.allowCollectingData !== true) return false;
-  if (privacy.consentMode !== "enforce") return true;
-
-  const cookieHeader = header("cookie") ?? "";
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq === -1) continue;
-    const name = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    if (name === "tc_consent" && val.toLowerCase() === "denied") {
-      return false;
-    }
-  }
-
-  if (privacy.honorGpc) {
-    const gpc = header("sec-gpc")?.trim();
-    const dnt = header("dnt")?.trim();
-    if (gpc === "1" || dnt === "1") return false;
-  }
-
-  return true;
-}
-
-/** #304：把 settings.BotSettings 投影为影子证据所需的设置形状（避免 bot-evidence↔runtime 循环依赖）。 */
-function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
-  return {
-    emptyUaAsBot: bots.emptyUaAsBot,
-    enableUserAgentList: bots.enableUserAgentList,
-    extraSignatures: bots.extraSignatures,
-    uaRules: bots.uaRules,
-    enableIpList: bots.enableIpList,
-    extraIpList: bots.extraIpList,
-    enableDatacenterAsnList: bots.enableDatacenterAsnList,
-    customAsnList: bots.customAsnList,
-    enableTrustedBotList: bots.enableTrustedBotList,
-    trustedAsnList: bots.trustedAsnList,
-    trustedIpList: bots.trustedIpList,
-  };
-}
-
 /** Landing HTML 读取迁移至 live-config-cache（缓存 miss 回源 + 热点击命中零 D1）。 */
-
-/** Compatibility adapter for callers with the original seven-dimension test contract. */
-export function flowMatches(
-  flow: FlowConfig,
-  dims: { country: string; device: string; subId: string; keyword: string },
-  sourceId: string,
-  unique = true,
-  flowClicksToday: Map<string, number> | null = null,
-): boolean {
-  const input = normalizeClickInput({
-    url: new URL("https://input.example/"),
-    cf: { country: dims.country },
-    sourceFallback: sourceId,
-  });
-  const available = (value: string) => ({ state: "available" as const, value });
-  const values = {
-    ...input.values,
-    device: available(dims.device),
-    subid: available(dims.subId),
-    keyword: available(dims.keyword),
-  };
-  const counts = flowClicksToday
-    ? new Map([...flowClicksToday].map(([id, value]) => [id, { per_hour: value, rolling_24h: value, all_time: value }]))
-    : null;
-  return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
-}
 
 /**
  * #753 子系统 B / B1：flow 是否消费 uniqueness 判定（filters 含 `uniqueness` 行）。
@@ -321,36 +252,6 @@ export interface ClickExecutionOptions {
   onReputation?: (reputation: IpReputation) => void;
 }
 
-/** #135 per-click cost 解析：委托 lib/cost-model 的唯一实现（不再保留第二套算法）。
- *  口径优先级：explicit 覆写 > bots.skipBotCost 排除已判定 Bot > costAuto 参数 > 静态值（cpm/1000）。
- *  campaignCfg 缺失/旧快照无字段 → 全回退 0（回归不破）。 */
-export function resolveClickCost(
-  campaignCfg: CampaignConfig | null,
-  runtime: RuntimeSettings,
-  requestUrl: URL,
-  input?: NormalizedClickInput,
-  bot?: { isBot: boolean },
-): number {
-  const paramCost = campaignCfg?.costAuto
-    ? input
-      ? input.canonical.cost
-      : resolveAliasParam(requestUrl, runtime, "cost")
-    : "";
-  return resolveClickCostModel(
-    {
-      model: campaignCfg?.costModel ?? "cpc",
-      staticCost: Number(campaignCfg?.cost),
-      // 兼容历史快照：costAuto 可能以 1/0 数值或 true/false 出现，统一按真值收敛。
-      costAuto: Boolean(campaignCfg?.costAuto),
-    },
-    {
-      paramCost,
-      isBot: bot?.isBot ?? false,
-      skipBotCost: runtime.bots?.skipBotCost === true,
-    },
-  );
-}
-
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
@@ -416,38 +317,6 @@ function clearFlowCapExhaustedFor(campaignId: string, flowId: string): void {
 
 export function resetFlowCapExhaustedMemo(): void {
   flowCapExhaustedMemo.clear();
-}
-
-/** 异步富化点击 AE 行：把 waitUntil 中完成的 IP 信誉分类、运营商与 hosting Bot 证据合入最终 AE 行。 */
-function enrichClickRowWithIpReputation(
-  row: ClickAnalyticsRow,
-  rep: IpReputation | null,
-  carrier: string | null,
-  botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting">,
-  botSettings: BotSettings,
-): ClickAnalyticsRow {
-  if (!rep && !carrier) return row;
-  const nextReqCtx: ClickRequestContext = {
-    ...(row.requestContext ?? {}),
-    ...(rep ? ipReputationContext(rep) : {}),
-    ...(carrier && !row.requestContext?.mobileOperator ? { mobileOperator: carrier } : {}),
-  };
-  let nextBotScore = row.botScore;
-  if (rep?.ipClass === "hosting") {
-    const ev = evaluateBotEvidence(
-      { ...botSourceBase, ipReputationHosting: true },
-      botEvidenceSettingsFrom(botSettings),
-    );
-    if (ev.reasons.length) nextReqCtx.bot_reason = ev.reasons;
-    nextReqCtx.bot_score = ev.score;
-    nextBotScore = ev.score;
-  }
-  return {
-    ...row,
-    ipScore: rep?.score ?? row.ipScore,
-    ...(nextBotScore !== undefined ? { botScore: nextBotScore } : {}),
-    requestContext: nextReqCtx,
-  };
 }
 
 /** #1091 观测：AE 写盘时 double7(bridgeTimeMs) 非正的 collectClicks 行打标（仅审计异常，不伪造 0）。
