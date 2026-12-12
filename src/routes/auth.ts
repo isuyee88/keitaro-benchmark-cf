@@ -12,37 +12,23 @@ import { countAdministrators, findUserByUsername, parsePermissions, verifyPasswo
 
 export const auth = new Hono<{ Bindings: Env }>();
 
+import type { Context } from "hono";
+
 interface LoginBody {
   username?: unknown;
   password?: unknown;
 }
 
-auth.post("/login", async (c) => {
-  const env = c.env;
+type AuthContext = Context<{ Bindings: Env }>;
 
-  // 1) 登录限流（防爆破）：按客户端 IP 分桶，避免单点打满后把管理员一起锁死。
-  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const rl = await env.ADMIN_RATE_LIMITER.limit({ key: `admin-login:${ip}` });
-  if (!rl.success) {
-    c.header("Retry-After", "60");
-    return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
-  }
-
-  // 2) JWT secret 必须存在；env 凭据仅在没有活跃 administrator（旧单管理员回退）时需要。
-  if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32) {
-    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
-  }
-  const hasAdmins = env.DB ? (await countAdministrators(env.DB)) > 0 : false;
-  // 没有活跃 administrator（旧单管理员回退）时，env 凭据必须配置，否则 fail-closed 500（在解析 body 前判定）。
-  if (!hasAdmins && (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD)) {
-    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
-  }
-
+async function parseLoginCredentials(
+  c: AuthContext,
+): Promise<{ ok: true; username: string; password: string } | { ok: false; response: Response }> {
   let body: LoginBody;
   try {
     body = (await c.req.json()) as LoginBody;
   } catch {
-    return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+    return { ok: false, response: c.json({ ok: false, status: 400, error: "JSON body required" }, 400) };
   }
   if (
     !body ||
@@ -53,112 +39,114 @@ auth.post("/login", async (c) => {
     !body.username ||
     !body.password
   ) {
-    return c.json({ ok: false, status: 400, error: "username/password required" }, 400);
+    return { ok: false, response: c.json({ ok: false, status: 400, error: "username/password required" }, 400) };
   }
+  return { ok: true, username: body.username, password: body.password };
+}
 
-  // 3) 账号来源：存在活跃 administrator 时 users 表优先；没有时回退 env 凭据（常量时间比较，不短路）。
-  if (hasAdmins) {
-    const user = await findUserByUsername(env.DB, body.username);
-    const passwordOk = user ? await verifyPassword(body.password, user.password_hash) : false;
-    if (!user || !passwordOk) {
-      await writeAuditLogs(c, [
-        {
-          category: "auth",
-          entityType: "user",
-          entityId: user ? String(user.id) : body.username,
-          action: "auth.login.failed",
-          method: "POST",
-          url: "/api/admin/auth/login",
-          status: 401,
-          error: "invalid credentials",
-          metadata: JSON.stringify({
-            username: body.username,
-            ip,
-            source: "users_table",
-            userFound: Boolean(user),
-          }),
-        },
-      ]);
-      return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
-    }
-    const { token, expiresIn } = await signJwt(user.username, env.ADMIN_JWT_SECRET, Date.now(), {
-      role: user.role,
-      permissions: parsePermissions(user.permissions) as Record<string, string[]>,
-      // #666 A3：登录签发当前 token_version；后续吊销比对基于它。
-      tokenVersion: user.token_version,
-    });
-    await writeAuditLogs(c, [
-      {
-        category: "auth",
-        entityType: "user",
-        entityId: String(user.id),
-        action: "auth.login.success",
-        method: "POST",
-        url: "/api/admin/auth/login",
-        status: 200,
-        metadata: JSON.stringify({
-          username: user.username,
-          role: user.role,
-          ip,
-          source: "users_table",
-        }),
-      },
-    ]);
-    return c.json({
-      ok: true,
-      token,
-      token_type: "Bearer",
-      expires_in: expiresIn,
-      role: user.role,
-      // #680：前端续期判断依据。
-      token_version: user.token_version,
-    });
-  }
-
-  const userOk = safeEqual(body.username, env.ADMIN_USERNAME);
-  const passOk = safeEqual(body.password, env.ADMIN_PASSWORD);
-  if (!userOk || !passOk) {
-    await writeAuditLogs(c, [
-      {
-        category: "auth",
-        entityType: "user",
-        entityId: body.username,
-        action: "auth.login.failed",
-        method: "POST",
-        url: "/api/admin/auth/login",
-        status: 401,
-        error: "invalid credentials",
-        metadata: JSON.stringify({
-          username: body.username,
-          ip,
-          source: "env_admin",
-        }),
-      },
-    ]);
-    return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
-  }
-
-  const { token, expiresIn } = await signJwt(env.ADMIN_USERNAME, env.ADMIN_JWT_SECRET, Date.now(), {
-    role: "administrator",
-  });
+async function writeLoginAudit(
+  c: AuthContext,
+  opts: { entityId: string; ok: boolean; metadata: Record<string, unknown> },
+): Promise<void> {
   await writeAuditLogs(c, [
     {
       category: "auth",
       entityType: "user",
-      entityId: env.ADMIN_USERNAME,
-      action: "auth.login.success",
+      entityId: opts.entityId,
+      action: opts.ok ? "auth.login.success" : "auth.login.failed",
       method: "POST",
       url: "/api/admin/auth/login",
-      status: 200,
-      metadata: JSON.stringify({
-        username: env.ADMIN_USERNAME,
-        role: "administrator",
-        ip,
-        source: "env_admin",
-      }),
+      status: opts.ok ? 200 : 401,
+      ...(opts.ok ? {} : { error: "invalid credentials" }),
+      metadata: JSON.stringify(opts.metadata),
     },
   ]);
+}
+
+async function loginWithUsersTable(
+  c: AuthContext,
+  username: string,
+  password: string,
+  ip: string,
+  secret: string,
+): Promise<Response> {
+  const user = await findUserByUsername(c.env.DB, username);
+  const passwordOk = user ? await verifyPassword(password, user.password_hash) : false;
+  if (!user || !passwordOk) {
+    await writeLoginAudit(c, {
+      entityId: user ? String(user.id) : username,
+      ok: false,
+      metadata: { username, ip, source: "users_table", userFound: Boolean(user) },
+    });
+    return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
+  }
+  const { token, expiresIn } = await signJwt(user.username, secret, Date.now(), {
+    role: user.role,
+    permissions: parsePermissions(user.permissions) as Record<string, string[]>,
+    tokenVersion: user.token_version,
+  });
+  await writeLoginAudit(c, {
+    entityId: String(user.id),
+    ok: true,
+    metadata: { username: user.username, role: user.role, ip, source: "users_table" },
+  });
+  return c.json({
+    ok: true,
+    token,
+    token_type: "Bearer",
+    expires_in: expiresIn,
+    role: user.role,
+    token_version: user.token_version,
+  });
+}
+
+async function loginWithEnvAdmin(
+  c: AuthContext,
+  username: string,
+  password: string,
+  ip: string,
+  secret: string,
+): Promise<Response> {
+  const userOk = safeEqual(username, c.env.ADMIN_USERNAME!);
+  const passOk = safeEqual(password, c.env.ADMIN_PASSWORD!);
+  if (!userOk || !passOk) {
+    await writeLoginAudit(c, {
+      entityId: username,
+      ok: false,
+      metadata: { username, ip, source: "env_admin" },
+    });
+    return c.json({ ok: false, status: 401, error: "invalid credentials" }, 401);
+  }
+  const adminUser = c.env.ADMIN_USERNAME!;
+  const { token, expiresIn } = await signJwt(adminUser, secret, Date.now(), { role: "administrator" });
+  await writeLoginAudit(c, {
+    entityId: adminUser,
+    ok: true,
+    metadata: { username: adminUser, role: "administrator", ip, source: "env_admin" },
+  });
   return c.json({ ok: true, token, token_type: "Bearer", expires_in: expiresIn, role: "administrator" });
+}
+
+auth.post("/login", async (c) => {
+  const env = c.env;
+  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const rl = await env.ADMIN_RATE_LIMITER.limit({ key: `admin-login:${ip}` });
+  if (!rl.success) {
+    c.header("Retry-After", "60");
+    return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
+  }
+  if (!env.ADMIN_JWT_SECRET || env.ADMIN_JWT_SECRET.length < 32) {
+    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
+  }
+  const hasAdmins = env.DB ? (await countAdministrators(env.DB)) > 0 : false;
+  if (!hasAdmins && (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD)) {
+    return c.json({ ok: false, status: 500, error: "admin auth not configured" }, 500);
+  }
+  const parsed = await parseLoginCredentials(c);
+  if (!parsed.ok) return parsed.response;
+  return hasAdmins
+    ? loginWithUsersTable(c, parsed.username, parsed.password, ip, env.ADMIN_JWT_SECRET)
+    : loginWithEnvAdmin(c, parsed.username, parsed.password, ip, env.ADMIN_JWT_SECRET);
 });
 
 // 会话自检：前端设置页用它确认服务端仍认可当前 token（而不只是本地有字符串）。
