@@ -56,11 +56,12 @@ export const V1_ENDPOINT_SCOPES = {
   audit: ["agent:read", "agent:operate"],
   entitiesRead: ["agent:read", "agent:operate"],
   entitiesOperate: ["agent:operate"],
+  entitiesDelete: ["agent:delete"],
   emdashGo: ["emdash:bridge"],
 } as const satisfies Record<string, readonly ServiceApiScope[]>;
 
 export interface V1EndpointDescriptor {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   scopes: readonly ServiceApiScope[];
   idempotent: boolean;
@@ -68,7 +69,7 @@ export interface V1EndpointDescriptor {
 }
 
 function ep(
-  method: "GET" | "POST" | "PATCH",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   scopes: readonly ServiceApiScope[],
   idempotent = true,
@@ -84,8 +85,10 @@ export const V1_ENDPOINTS: readonly V1EndpointDescriptor[] = [
   ep("POST", "/api/v1/costs/ingest", V1_ENDPOINT_SCOPES.costsIngest, true, true),
   ep("GET", "/api/v1/audit/:agentRunId", V1_ENDPOINT_SCOPES.audit),
   ep("GET", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesRead),
+  ep("POST", "/api/v1/entities/:type", V1_ENDPOINT_SCOPES.entitiesOperate, true, true),
   ep("GET", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesRead),
   ep("PATCH", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesOperate, true, true),
+  ep("DELETE", "/api/v1/entities/:type/:id", V1_ENDPOINT_SCOPES.entitiesDelete, true, true),
   ep("POST", "/api/v1/events/emdash-go", V1_ENDPOINT_SCOPES.emdashGo, false),
 ] as const;
 
