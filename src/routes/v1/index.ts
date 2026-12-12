@@ -7,7 +7,6 @@
 //   - GET  /audit/:agentRunId     (scopes: agent:read | agent:operate)
 //   - POST /events/emdash-go      (scopes: emdash:bridge; Cache-Control: private, no-store, max-age=0 + Vary)
 import { Hono, type Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import type { Env } from "../../types";
 import { evaluateProfitDataQuality } from "../../lib/profit-quality";
@@ -29,6 +28,7 @@ import { handleRuntimeConfigGet, handleRuntimeConfigPut } from "./runtime-config
 import { parseWriteHeaders } from "../../lib/v1-write-guard";
 import {
   elapsedMs,
+  finalizeIdempotentV1Outcome,
   finalizeV1Response,
   makeDefer,
   nowMs,
@@ -193,38 +193,15 @@ async function handleCostIngest(c: Context<{ Bindings: Env }>, adapters: V1Adapt
   });
   adapters.telemetry.recordStage("commit", elapsedMs(commitStart));
 
-  if (outcome.kind === "conflict") {
-    return finalizeV1Response(c, {
-      route,
-      status: 409,
-      body: v1Err(outcome.code, outcome.error),
-      startedAt,
-      authMs,
-      telemetry: adapters.telemetry,
-      actorTrace: headers.actorTrace,
-    });
-  }
-
-  const isDryRun = outcome.kind === "dry_run";
-  const isReplayed = outcome.kind === "replayed";
-  return finalizeV1Response(c, {
+  return finalizeIdempotentV1Outcome(c, {
     route,
-    status: outcome.statusCode as ContentfulStatusCode,
-    body: v1Ok(outcome.body, {
-      requestId,
-      replayed: isReplayed,
-      dryRun: isDryRun,
-      telemetryStages: adapters.telemetry.getStages(),
-    }),
+    requestId,
     startedAt,
     authMs,
     telemetry: adapters.telemetry,
     actorTrace: headers.actorTrace,
-    meta: {
-      replayed: isReplayed,
-      dryRun: isDryRun,
-      unmappedRows: outcome.body.unmappedRows,
-    },
+    outcome,
+    extraMeta: (body) => ({ unmappedRows: body.unmappedRows }),
   });
 }
 
