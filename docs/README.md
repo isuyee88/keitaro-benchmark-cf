@@ -33,7 +33,7 @@
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
 | `docs/plans/` | 1 | 实施计划 |
-| `docs/superpowers/` | 5 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、跨仓接线契约与 Phase 1 实施计划 |
+| `docs/superpowers/` | 6 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、演进实施计划与回写、跨仓接线契约与 Phase 1 实施计划 |
 | `docs/reviews/` | 16 | 评审报告（按日期） |
 | `docs/archive/` | 13 | 历史归档（12 篇快照 + 1 归档索引，不参与活文档维护） |
 
@@ -102,13 +102,14 @@
 - [evidence/2026-12-m1-release.md](evidence/2026-12-m1-release.md)
 - [parity-evidence/g1-2026-11-30/g1-evidence.md](parity-evidence/g1-2026-11-30/g1-evidence.md)
 
-## 架构决策与实施计划（`docs/superpowers/`，5 篇）
+## 架构决策与实施计划（`docs/superpowers/`，6 篇）
 
-> v2.1 自主盈利跟踪与三平面融合架构主线（现阶段权威决策书 + 目标态演进蓝图 + 全链路可观测性规范 + Phase 1 实施与跨仓接线契约）。
+> v2.1 自主盈利跟踪与三平面融合架构主线（现阶段权威决策书 + 目标态演进蓝图 + 演进实施计划与进展回写 + 全链路可观测性规范 + Phase 1 实施与跨仓接线契约）。
 
 - [superpowers/specs/2026-12-12-tracker-v2-strangler-architecture.md](superpowers/specs/2026-12-12-tracker-v2-strangler-architecture.md) — **已审批权威决策书（现阶段实施主线）**：v2.1 Strangler Fig 三平面融合架构、用户 B1–B3 边界与五阶段硬门禁
 - [superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md](superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md) — **SSOT 规范（Obs-1/Obs-2）**：四大正交追踪 ID、全渠道 8 级分类器、AI Gateway Custom Metadata 与 W3C `traceparent` 传播
 - [superpowers/specs/2026-12-12-next-gen-tracker-design.md](superpowers/specs/2026-12-12-next-gen-tracker-design.md) — **目标态演进蓝图（后续演进方向）**：双平面物理边界、四层配置治理、12 个标准原子接口与长期瘦身目标（当前按 v2.1 Strangler Fig 渐进落地，不做一次性分库重建）
+- [superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md](superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md) — **Next-Gen v2 目标态演进实施计划与进展回写**：最小化指标验收回写、已落地 14+ PR 索引与 Wave A/B/C 分波 Todo 清单
 - [superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md](superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md) — Phase 1 实施计划（唯一利润账本可信化与 `/api/v1/*` 三平面最小契约）
 - [superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md](superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md) — Phase 1 跨仓接线契约（Agent Hub / EmDash `/go`）与最小化性能/Workers 额度验证方案
 
