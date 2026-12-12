@@ -10,6 +10,7 @@
  *   3) 扩量（scale_up）：conversions >= minConversionsForScale 且 roi >= minRoiScaleUp（默认 +30%）。
  */
 import { executeSql, queryAll, queryOne, type DbLike } from "../infra/db";
+import type { ProfitDataQuality } from "./profit-quality";
 
 export interface OptimizerInputRow {
   campaignId: string;
@@ -117,11 +118,17 @@ function evaluateRow(row: OptimizerInputRow, cfg: typeof DEFAULTS): ProposalDraf
   return null;
 }
 
-/** 纯函数：给定指标快照，产出待审批优化提案（只提案不执行）。 */
+/** 纯函数：给定指标快照，产出待审批优化提案（只提案不执行）。
+ *  Phase 2 安全闸门：若提供 `dataQuality` 且 `safeForAutoOptimize === false`（缺汇率/成本未映射/收益未成熟），
+ *  fail-closed 阻断全部自动优化提案，防止误杀或错扩。 */
 export function generateOptimizationProposals(
   rows: readonly OptimizerInputRow[],
   thresholds: OptimizerThresholds = {},
+  dataQuality?: ProfitDataQuality,
 ): ProposalDraft[] {
+  if (dataQuality && !dataQuality.safeForAutoOptimize) {
+    return [];
+  }
   const cfg = { ...DEFAULTS, ...thresholds };
   const out: ProposalDraft[] = [];
   for (const row of rows) {
