@@ -1,4 +1,4 @@
-export const CACHE_LAYERS = ["live-config", "offer-capacity", "ipdb", "kv-store", "report"] as const;
+export const CACHE_LAYERS = ["read-cached", "live-config", "offer-capacity", "ipdb", "kv-store", "report"] as const;
 
 export type CacheLayer = (typeof CACHE_LAYERS)[number];
 
@@ -59,6 +59,7 @@ function createEmptyCounters(): MutableLayerCounters {
 
 function createRegistry(): Record<CacheLayer, MutableLayerCounters> {
   return {
+    "read-cached": createEmptyCounters(),
     "live-config": createEmptyCounters(),
     "offer-capacity": createEmptyCounters(),
     ipdb: createEmptyCounters(),
