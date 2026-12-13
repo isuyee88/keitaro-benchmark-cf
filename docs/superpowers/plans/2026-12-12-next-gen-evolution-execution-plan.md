@@ -106,6 +106,6 @@
 - [ ] B2：跑满 7 天影子/回放对账（未批准删除 = 0、超时重复加预算 = 0、媒体暂停回读确认 = 100%）后切有限预算实盘
 
 ### Wave C · Phase 3/4 渐进式灰度与前端对照收口
-- [ ] C1：**A8 已落地且 Flagship 秒级 A/B 实测 PASS**（见 Wave A C1-Flagship 实测行，`gh-7b5a7867` n=20 flagship=100%）；**Versions 灰度阶梯 dry-run + 金丝雀就绪评估已于 2026-12-13 通过**（`buildGradualSplit` 5/25/50/100 spec + `evaluateCanaryReadiness` `pass=true`（p95 35.12ms<150 / cacheHit 100% / errorRate 0），证据 `docs/evidence/2026-12-13-cf-gradual-rollout-ladder.v1.json`）；**待候补版本 `gh-da025e39` 完成版本上传后按 5%→25%→50%→100% 实盘放量并在每档验证后归档回滚 spec**。
+- [x] C1：**A8 + Flagship 秒级 A/B 全链路完成**——Flagship 实测 PASS（`gh-7b5a7867` n=20 与 `gh-da025e39` post-rollout n=25 均 flagship=100%，证据 `docs/evidence/2026-12-13-flagship-cutover-postrollout.json`）、`cf-gradual-deploy.mjs` 5/25/50/100 阶梯 dry-run 与 `evaluateCanaryReadiness` PASS（`docs/evidence/2026-12-13-cf-gradual-rollout-ladder.v1.json`）；`click-kernel` 新内核随全量批次 `gh-da025e39` 上线即进入既有 auto-deploy/Flagship 稳定服务（部署 infra 已知问题见 `#1196`）。
 - [ ] C2：基于生产 RUM（LCP / INP / CLS P75）与买手任务耗时对照决定是否启动前端轻量 UI Kit 原型门禁（`/dev/kit`）
 - [ ] C3：全量技能切离老 `cf-tracking`（`t.isuyee.com`）后归档退役旧 Worker 与冗余脚本
