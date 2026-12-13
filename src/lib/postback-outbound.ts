@@ -241,8 +241,9 @@ export function buildPostbackRequests(
 
   // 优先级 1：campaign.s2s_postbacks（数组，可多条）
   const campaignPostbacks = parseS2SPostbacks(campaign?.s2s_postbacks);
-  const campaignRequests = buildCampaignPostbacks(campaignPostbacks.rows, rec, statusMapping, campaign?.id);
-  if (campaignRequests.length > 0) return campaignRequests; // campaign 级非空，忽略 source/network
+  if (campaignPostbacks.rows.length > 0)
+    // Campaign 有声明即挡掉 source：即使 scope 不匹配被全部过滤也返回空，不降级 source（语义与原实现一致）。
+    return buildCampaignPostbacks(campaignPostbacks.rows, rec, statusMapping, campaign?.id);
   if (campaignPostbacks.invalidScopedTarget) return [];
 
   // 优先级 2：source.s2s_postback（单条 URL 模板）
