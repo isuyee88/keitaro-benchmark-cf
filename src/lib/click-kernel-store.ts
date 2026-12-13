@@ -8,15 +8,14 @@
  */
 import { clickKernelBundleSchema, type ClickKernelBundle } from "../core/click-kernel";
 import { TieredCache, readKvJson, writeKvJson, type KvLike } from "../infra/cache";
+import { CACHE_L0_MAX_ENTRIES, CACHE_L0_TTL_MS } from "./tiered-cache";
 
 export const CLICK_KERNEL_BUNDLE_PREFIX = "bundle:v1";
-const BUNDLE_L0_TTL_MS = 15_000;
-const BUNDLE_L0_MAX_ENTRIES = 256;
 const DEFAULT_BUNDLE_TTL_SECONDS = 3600;
 
 const bundleL0 = new TieredCache<string, ClickKernelBundle | null>({
-  ttlMs: BUNDLE_L0_TTL_MS,
-  maxEntries: BUNDLE_L0_MAX_ENTRIES,
+  ttlMs: CACHE_L0_TTL_MS,
+  maxEntries: CACHE_L0_MAX_ENTRIES,
 });
 
 export function resetClickKernelBundleL0(): void {

@@ -10,11 +10,15 @@
 
 type L0Entry<V> = {
   value: V;
-  /** `performance.now()` 纪元内的写入时间戳；由 `performance.now()` 注入以便测试可控。 */
+  /** 写入时间戳（`Date.now` 纪元，便于测试伪造时钟）。 */
   insertedAt: number;
   /** 条目实际采用的 TTL（支持按读覆盖 env 驱动 TTL，缺省为实例构造值）。 */
   ttlMs: number;
 };
+
+/** L0（isolate 内存 LRU）统一 TTL/容量 —— 全仓仅此一处定义（缓存管理 SSOT，D-P4）。 */
+export const CACHE_L0_TTL_MS = 15_000;
+export const CACHE_L0_MAX_ENTRIES = 256;
 
 export interface TieredReadOptions {
   /** 本次读取覆盖 TTL（毫秒）；缺省用条目写入时的 TTL。 */
