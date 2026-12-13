@@ -62,6 +62,10 @@ export interface Env {
    * #719 配置单一化：容量判定缓存（offer-capacity-cache.ts）与路由配置/Landing HTML 缓存
    * （live-config-cache.ts）共用同一个值，不再各自维护独立的 TTL 开关。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** Flagship 运行时调参聚合 flag 键名（默认 `runtime-tunables`）；改 Dashboard 值即可调 TTL，无需重部署。 */
+  RUNTIME_TUNABLES_FLAG_KEY?: string;
+  /** Flagship click-kernel 聚合 flag 键名（默认 `click-kernel-routing`）。 */
+  CLICK_KERNEL_FLAG_KEY?: string;
   /** 可调运行时参数（可在 Cloudflare Workers 控制台直接修改，非法/缺失回落默认值）： */
   CONFIG_SELECTOR_MEMO_MS?: string; // 版本/代次选择器 memo 重读间隔 ms（默认 5000）
   /** 选择器（version/epoch）SWR 宽限期秒数：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。 */

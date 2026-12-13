@@ -6,6 +6,7 @@
  * 任何缺失/非数字/越界值均安全回退到经过压测验证的默认值。
  */
 import type { Env } from "../types";
+import { getRuntimeTunablesSync } from "./runtime-tunables";
 
 export function parseEnvInt(raw: string | number | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
@@ -79,6 +80,9 @@ export function selectorEdgeCacheTtlSeconds(env?: Partial<Pick<Env, "CONFIG_SELE
 
 /** 1. 配置版本/代次选择器 isolate memo 重读间隔（ms），默认 5000ms（5s），允许 500..60000ms。 */
 export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_MEMO_MS">>): number {
+  // 运行时调参（Flagship）优先：与 env 同名变量，改值即验证、无需重部署。
+  const tuned = getRuntimeTunablesSync()?.configSelectorMemoMs;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);
 }
 
@@ -89,6 +93,8 @@ export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_ME
  * 0ms 返回旧值并通过 `waitUntil` 后台刷新；超窗或无 `defer` 时同步 await KV。
  */
 export function configSelectorSwrSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_SWR_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.configSelectorSwrSeconds;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.CONFIG_SELECTOR_SWR_SEC, 30, 0, 300);
 }
 
@@ -206,6 +212,8 @@ export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS"
 
 /** 11. Offer 容量高水位（用量 ≥90%）动态收窄缓存 TTL（ms），默认 15000ms（15s），允许 3..300s。 */
 export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIGH_WATERMARK_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.capacityHighWatermarkTtlSeconds;
+  if (tuned !== undefined) return tuned * 1000;
   return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, 15, 3, 300) * 1000;
 }
 // #1187 D1 F3：容量「独立 cap 短 TTL」判定为**不新增** CAPACITY_SLOT_TTL_SEC（等价已有机制，避免重复造死开关）：
@@ -246,6 +254,8 @@ export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TT
 export function ipdbGenerationTtlSeconds(
   env?: Partial<Pick<Env, "IPDB_GENERATION_TTL_SEC" | "IPDB_GENERATION_TTL_MS">>,
 ): number {
+  const tuned = getRuntimeTunablesSync()?.ipdbGenerationTtlSeconds;
+  if (tuned !== undefined) return tuned;
   if (
     env?.IPDB_GENERATION_TTL_SEC !== undefined &&
     env.IPDB_GENERATION_TTL_SEC !== null &&
@@ -291,6 +301,8 @@ export function ipdbAsnMissingTtlSeconds(
 
 /** IP 声誉分桶 Cache API 边缘缓存 TTL（秒），默认 86400s（24 小时），允许 60..604800s。 */
 export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_CACHE_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.ipdbBucketCacheTtlSeconds;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.IPDB_BUCKET_CACHE_TTL_SEC, 86_400, 60, 604_800);
 }
 /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */

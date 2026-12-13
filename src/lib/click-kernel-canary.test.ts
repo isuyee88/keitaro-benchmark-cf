@@ -7,6 +7,7 @@ import {
   trySelectFlowWithClickKernelFromKv,
 } from "./click-kernel-canary";
 import type { LiveConfig } from "./live-config-cache";
+import type { FlagshipBindingLike } from "../core/click-kernel";
 
 function makeLiveConfig(): LiveConfig {
   return {
@@ -314,15 +315,19 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
       headers: new Headers({ "user-agent": "Mozilla/5.0" }),
       cf: { country: "US" },
     });
-    const getObjectValue = vi.fn(async () => ({
-      mode: "canary" as const,
-      canaryCampaignIds: ["59"],
-      blockedOfferIds: ["offer-us"],
-    }));
+    const getObjectDetails = vi.fn(async (_flagKey: string, _defaultValue: unknown) => ({
+      flagKey: "click-kernel-routing",
+      value: {
+        mode: "canary",
+        canaryCampaignIds: ["59"],
+        blockedOfferIds: ["offer-us"],
+      },
+      reason: "static",
+    })) as unknown as FlagshipBindingLike["getObjectDetails"];
 
     const resolved = await resolveRuntimeClickKernelFlags({
       env: {
-        FLAGS: { getObjectValue },
+        FLAGS: { getObjectDetails },
         CLICK_KERNEL_MODE: "off",
         CLICK_KERNEL_CANARY_CAMPAIGNS: "",
         CLICK_KERNEL_BLOCKED_OFFERS: "",
@@ -337,11 +342,11 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
       canaryCampaignIds: ["59"],
       blockedOfferIds: ["offer-us"],
     });
-    expect(getObjectValue).toHaveBeenCalledTimes(1);
+    expect(getObjectDetails).toHaveBeenCalledTimes(1);
 
     const selection = await trySelectFlowWithClickKernelFromKv({
       env: {
-        FLAGS: { getObjectValue },
+        FLAGS: { getObjectDetails },
         CLICK_KERNEL_MODE: "off",
       },
       kv: null,
