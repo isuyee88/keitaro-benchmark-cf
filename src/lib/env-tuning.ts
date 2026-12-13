@@ -63,6 +63,8 @@ export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_K
   // #1187（2026-12-10）：必须夹到平台上限。此前配置写 2592000（30 天）→ 超过 86400 上限被平台忽略，
   // 实际退回默认 60s，使「内容键 30 天边缘缓存」从未生效：低流量 colo 每 >60s 就回中心，
   // 实测 /c/64 冷击 worker=376ms 其中 ipdb=365ms，而随后连打仅 10–26ms。
+  const tuned = getRuntimeTunablesSync()?.contentKvCacheTtlSeconds;
+  if (tuned !== undefined) return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, tuned);
   return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 2_592_000));
 }
 
@@ -74,6 +76,8 @@ export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_K
  * 允许 0 或 30..300；0=关闭即完全回滚到现状。
  */
 export function selectorEdgeCacheTtlSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_EDGE_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.selectorEdgeTtlSeconds;
+  if (tuned !== undefined) return tuned >= 30 ? tuned : 0;
   const raw = parseEnvInt(env?.CONFIG_SELECTOR_EDGE_TTL_SEC, 0, 0, 300);
   return raw >= 30 ? raw : 0;
 }
@@ -245,6 +249,8 @@ export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_M
 
 /** #D-C 首批：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
 export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">>): number {
+  const tuned = getRuntimeTunablesSync()?.flowClickCountTtlMs;
+  if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
   return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
 }
 /**
