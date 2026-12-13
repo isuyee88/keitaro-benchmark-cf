@@ -27,6 +27,19 @@ export interface FlagshipProviderPort {
   getJsonFlag<T>(key: string, fallback: T, context?: FlagshipEvaluationContext): Promise<T>;
 }
 
+/**
+ * Cloudflare Flagship binding 的结构化最小契约（`env.FLAGS`）。
+ * 只依赖官方 `getObjectValue` 单一方法，便于本地 fixture / 单测注入假实现；
+ * 真实 binding 类型见 `worker-configuration.d.ts` 的 `Flagship`。
+ */
+export interface FlagshipBindingLike {
+  getObjectValue<T extends object>(
+    flagKey: string,
+    defaultValue: T,
+    context?: Record<string, unknown>,
+  ): Promise<unknown>;
+}
+
 export interface ResolvedClickKernelFlags {
   source: "flagship" | "fallback";
   flags: ClickKernelRuntimeFlags;
