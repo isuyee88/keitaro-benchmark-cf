@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeClickInput } from "./click-input";
-import { parseBlockedOfferIds, trySelectFlowWithClickKernel } from "./click-kernel-canary";
+import {
+  parseBlockedOfferIds,
+  resolveRuntimeClickKernelFlags,
+  trySelectFlowWithClickKernel,
+  trySelectFlowWithClickKernelFromKv,
+} from "./click-kernel-canary";
 import type { LiveConfig } from "./live-config-cache";
 
 function makeLiveConfig(): LiveConfig {
@@ -300,5 +305,55 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
       }),
     ).toBe("v3");
     expect(resolveBundleEpochFromConfigReads({ version: { state: "miss" } })).toBeNull();
+  });
+
+  it("resolves Flagship env.FLAGS binding with single getObjectValue call and safe env fallback", async () => {
+    const live = makeLiveConfig()!;
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const getObjectValue = vi.fn(async () => ({
+      mode: "canary" as const,
+      canaryCampaignIds: ["59"],
+      blockedOfferIds: ["offer-us"],
+    }));
+
+    const resolved = await resolveRuntimeClickKernelFlags({
+      env: {
+        FLAGS: { getObjectValue },
+        CLICK_KERNEL_MODE: "off",
+        CLICK_KERNEL_CANARY_CAMPAIGNS: "",
+        CLICK_KERNEL_BLOCKED_OFFERS: "",
+      },
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+    });
+    expect(resolved.source).toBe("flagship");
+    expect(resolved.flags).toEqual({
+      mode: "canary",
+      canaryCampaignIds: ["59"],
+      blockedOfferIds: ["offer-us"],
+    });
+    expect(getObjectValue).toHaveBeenCalledTimes(1);
+
+    const selection = await trySelectFlowWithClickKernelFromKv({
+      env: {
+        FLAGS: { getObjectValue },
+        CLICK_KERNEL_MODE: "off",
+      },
+      kv: null,
+      campaignId: "59",
+      clickId: "clk-flagship-1",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+      flagshipContext: { host: "p.isuyee.com", country: "US" },
+    });
+    expect(selection?.handled).toBe(true);
+    expect(selection?.decision.outcome).toBe("not_found");
+    expect(selection?.decision.reason).toBe("offer_blocked");
   });
 });
