@@ -115,3 +115,28 @@ export class TieredCache<K = string, V = unknown> {
     this.lru.set(key, entry);
   }
 }
+
+/**
+ * SWR 后台刷新单飞助手：同 key 同时只保留一个后台任务（防回源惊群）。
+ * 任务吞掉异常（保留旧值，下次 get 视窗口再次触发）；`defer` 提供时挂到 waitUntil 以免响应后被取消。
+ * 流程：`inFlight` 命中则跳过；否则注册任务 → 不 await（fire-and-forget / defer）。
+ */
+export function scheduleSwrRefresh<K>(
+  inFlight: Map<K, Promise<void>>,
+  key: K,
+  refresh: () => Promise<unknown>,
+  defer?: (task: Promise<unknown>) => void,
+): void {
+  if (inFlight.has(key)) return;
+  const run = (async () => {
+    try {
+      await refresh();
+    } catch {
+      // 吞错：保留旧值，不做后台重试风暴。
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+  inFlight.set(key, run);
+  if (defer) defer(run);
+}
