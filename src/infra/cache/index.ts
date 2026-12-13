@@ -11,7 +11,7 @@
  *       2) 提供 `readThroughKvJson()`：在 KV 之上自动叠加 isolate 内 L0 + Singleflight 去重，
  *          避免并发冷读重复消耗 KV 额度（#753「KV 读 ↓85%」）。
  */
-import { TieredCache } from "../../lib/tiered-cache";
+import { CACHE_L0_MAX_ENTRIES, CACHE_L0_TTL_MS, TieredCache } from "../../lib/tiered-cache";
 import { recordCacheOutcome } from "../../lib/cache-telemetry";
 import { deleteKvKey as deleteKvKeyInternal, readKvJson, writeKvJson, type KvLike } from "../../lib/kv-store";
 
@@ -53,9 +53,7 @@ export {
 } from "../../lib/kv-store";
 export { TieredCache, type TieredCacheOptions } from "../../lib/tiered-cache";
 
-const KV_L0_TTL_MS = 15_000;
-const KV_L0_MAX_ENTRIES = 256;
-const kvL0 = new TieredCache<string, unknown>({ ttlMs: KV_L0_TTL_MS, maxEntries: KV_L0_MAX_ENTRIES });
+const kvL0 = new TieredCache<string, unknown>({ ttlMs: CACHE_L0_TTL_MS, maxEntries: CACHE_L0_MAX_ENTRIES });
 
 /** 测试隔离用：清空 KV 读穿的模块级 L0 缓存。 */
 export function resetKvCacheL0(): void {
