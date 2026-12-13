@@ -3,7 +3,7 @@
 // PUT  /:key        → 保存一页设置（key ∈ SETTINGS_SCHEMAS 白名单），成功写审计
 // GET  /audit       → #14 设置变更审计（操作者 + 前后值，新→旧）
 // 鉴权：/api/admin/* 全局 requireAdmin（src/app.ts），本路由不重复。
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
@@ -40,6 +40,32 @@ async function readRows(env: Env): Promise<Array<{ key: string; value: string }>
   return queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings");
 }
 
+function postbackSection(canRevealKey: boolean, rawKey: string, hasKey: boolean) {
+  return canRevealKey
+    ? { path: "/api/postback", key: rawKey, hasKey, method: "POST" }
+    : { path: "/api/postback", key: hasKey ? "••••" : "", hasKey, hint: hasKey ? "••••" : "", method: "POST" };
+}
+
+async function logMaskedKeyAccess(
+  env: Env,
+  claims: { sub?: string } | null | undefined,
+  role: Role,
+  canRevealKey: boolean,
+): Promise<void> {
+  if (canRevealKey) return;
+  await batchInsertAdminLogs(env.DB, [
+    {
+      category: "settings",
+      entityType: "settings",
+      action: "postback_key_masked",
+      method: "GET",
+      url: "/api/admin/settings",
+      status: 200,
+      metadata: JSON.stringify({ actor: claims?.sub ?? "unknown", role }),
+    },
+  ]);
+}
+
 settings.get("/", async (c) => {
   // 响应含 POSTBACK_KEY（仅管理员或 settings:write 可见）；禁止任何中间层缓存。
   c.header("Cache-Control", "no-store");
@@ -51,19 +77,7 @@ settings.get("/", async (c) => {
     const canRevealKey = role === "administrator" || canAccess(role, permissions, "settings", "write");
     const rawKey = c.env.POSTBACK_KEY ?? "";
     const hasKey = rawKey.length > 0;
-    if (!canRevealKey) {
-      await batchInsertAdminLogs(c.env.DB, [
-        {
-          category: "settings",
-          entityType: "settings",
-          action: "postback_key_masked",
-          method: "GET",
-          url: "/api/admin/settings",
-          status: 200,
-          metadata: JSON.stringify({ actor: claims?.sub ?? "unknown", role }),
-        },
-      ]);
-    }
+    await logMaskedKeyAccess(c.env, claims, role, canRevealKey);
     // GET is read-only. Cron and settings writes publish the runtime snapshot.
     return c.json({
       ok: true,
@@ -78,9 +92,7 @@ settings.get("/", async (c) => {
       },
       botSettingsRevision: await botSettingsRevision(rows.find((row) => row.key === "bots")?.value ?? null),
       // #1192 F2：仅当 administrator 或持有 settings:write 时返回明文 key；只读账号返回掩码。
-      postback: canRevealKey
-        ? { path: "/api/postback", key: rawKey, hasKey, method: "POST" }
-        : { path: "/api/postback", key: hasKey ? "••••" : "", hasKey, hint: hasKey ? "••••" : "", method: "POST" },
+      postback: postbackSection(canRevealKey, rawKey, hasKey),
     });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings query failed" }, 502);
@@ -173,89 +185,162 @@ settings.put("/fx-rates", async (c) => {
   }
 });
 
-settings.put("/:key", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const key = c.req.param("key");
+type SaveRequestOutcome =
+  | { ok: true; key: SettingsKey; revision: string | undefined; value: Record<string, unknown>; body: unknown }
+  | { ok: false; status: 400; body: Record<string, unknown> };
+
+async function parseSaveRequest(c: Context<{ Bindings: Env }>): Promise<SaveRequestOutcome> {
+  const key = c.req.param("key") as SettingsKey;
   if (!isSettingsKey(key)) {
-    return c.json({ ok: false, status: 400, error: `unknown settings key: ${key}` }, 400);
+    return { ok: false, status: 400, body: { ok: false, status: 400, error: `unknown settings key: ${key}` } };
   }
   const revision = key === "bots" ? c.req.header("if-match") : undefined;
-  if (revision !== undefined && !/^"[0-9a-f]{64}"$/.test(revision))
-    return c.json({ ok: false, status: 400, error: "A single Bot settings revision is required." }, 400);
-
+  if (revision !== undefined && !/^"[0-9a-f]{64}"$/.test(revision)) {
+    return {
+      ok: false,
+      status: 400,
+      body: { ok: false, status: 400, error: "A single Bot settings revision is required." },
+    };
+  }
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
-    return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+    return { ok: false, status: 400, body: { ok: false, status: 400, error: "JSON body required" } };
   }
-
   let value: Record<string, unknown>;
   try {
-    value = parseSettingsValue(key as SettingsKey, body);
+    value = parseSettingsValue(key, body);
   } catch (e: any) {
-    return c.json(
-      {
+    return {
+      ok: false,
+      status: 400,
+      body: {
         ok: false,
         status: 400,
         error: "validation failed",
         issues: (e?.issues ?? []).map((i: any) => ({ path: (i.path ?? []).join("."), message: i.message })),
       },
-      400,
-    );
+    };
   }
+  return { ok: true, key, revision, value, body };
+}
 
+/** Older clients do not know the uaRules field. An explicit [] still clears it. */
+function shouldPreserveUaCatalog(key: SettingsKey, body: unknown): boolean {
+  return key === "bots" && typeof body === "object" && body !== null && !Object.hasOwn(body, "uaRules");
+}
+
+async function prepareBotCatalogValue(
+  key: SettingsKey,
+  value: Record<string, unknown>,
+  body: unknown,
+  prev: { value: string } | null | undefined,
+): Promise<Record<string, unknown>> {
+  if (!shouldPreserveUaCatalog(key, body) || !prev) return value;
+  const stored = mergeStoredSettings([{ key: "bots", value: prev.value }]).bots as BotSettings;
+  const transferred = importUaRules(stored.uaRules, [], String(value.extraSignatures ?? ""));
+  return parseSettingsValue("bots", {
+    ...value,
+    uaRules: stored.uaRules,
+    extraSignatures: transferred.extraSignatures,
+  });
+}
+
+async function persistConditionalSetting(
+  db: D1Database,
+  key: string,
+  value: Record<string, unknown>,
+  prevValue: string | null,
+  preserveCatalog: boolean,
+  revision: string | undefined,
+): Promise<{ changes: number }> {
+  const withCond = preserveCatalog || revision !== undefined;
+  return executeSql(
+    db,
+    `INSERT INTO app_settings (key, value)
+     SELECT ?, ? WHERE ? = 0 OR (SELECT value FROM app_settings WHERE key = ?) IS ?
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE ? = 0 OR app_settings.value = ?`,
+    [key, JSON.stringify(value), withCond ? 1 : 0, key, prevValue, withCond ? 1 : 0, prevValue],
+  );
+}
+
+type SaveOutcome = { ok: true } | { ok: false; status: 409 | 412; body: { ok: false; error: string } };
+
+/** 条件写 + 乐观锁守卫 + 写穿运行时快照；审计留在调用方（需要 JWT 身份）。 */
+async function persistSettingWithGuards(
+  db: D1Database,
+  env: Env,
+  key: SettingsKey,
+  finalValue: Record<string, unknown>,
+  prevValue: string | null,
+  preserveCatalog: boolean,
+  revision: string | undefined,
+): Promise<SaveOutcome> {
+  const saved = await persistConditionalSetting(db, key, finalValue, prevValue, preserveCatalog, revision);
+  if (revision !== undefined && saved.changes === 0)
+    return { ok: false, status: 412, body: { ok: false, error: "Bot settings changed. Reload before saving again." } };
+  if (preserveCatalog && saved.changes === 0)
+    return { ok: false, status: 409, body: { ok: false, error: "Bot settings changed. Reload before saving again." } };
+  // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
+  await refreshRuntimeSettings(env);
+  // Global Bot settings are embedded in each routing snapshot. A new generation
+  // retires those snapshots without purging unrelated cached assets.
+  if (key === "bots") await bumpLiveConfigVersion(env);
+  return { ok: true };
+}
+
+async function assertBotRevisionUnchanged(
+  db: D1Database,
+  key: SettingsKey,
+  revision: string | undefined,
+  prev: { value: string } | null | undefined,
+): Promise<boolean> {
+  return revision === undefined || revision === (await botSettingsRevision(prev?.value ?? null));
+}
+
+async function recordSettingAudit(
+  c: Context<{ Bindings: Env }>,
+  key: SettingsKey,
+  prevValue: string | null,
+  value: Record<string, unknown>,
+): Promise<void> {
+  const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
+  await writeSettingsAudit(c.env, key, claims?.sub || "unknown", prevValue, value);
+}
+
+settings.put("/:key", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const req = await parseSaveRequest(c);
+  if (!req.ok) return c.json(req.body, req.status);
+  const { key, revision, value, body } = req;
   try {
     // #14：审计的 before 取写入前的原始行（首存为 null，表示该页此前是代码默认值）。
     const prev = await queryOne<{ value: string }>(c.env.DB, "SELECT value FROM app_settings WHERE key = ?", [key]);
-    if (revision !== undefined && revision !== (await botSettingsRevision(prev?.value ?? null)))
+    if (!(await assertBotRevisionUnchanged(c.env.DB, key, revision, prev)))
       return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
 
-    // Older clients do not know the catalog field. An explicit [] still clears it.
-    const preserveCatalog = key === "bots" && body && typeof body === "object" && !Object.hasOwn(body, "uaRules");
-    if (preserveCatalog && prev) {
-      const stored = mergeStoredSettings([{ key: "bots", value: prev.value }]).bots as BotSettings;
-      const transferred = importUaRules(stored.uaRules, [], String(value.extraSignatures ?? ""));
-      value = parseSettingsValue("bots", {
-        ...value,
-        uaRules: stored.uaRules,
-        extraSignatures: transferred.extraSignatures,
-      });
-    }
+    const preserveCatalog = shouldPreserveUaCatalog(key, body);
+    const transferred = await prepareBotCatalogValue(key, value, body, prev);
     // #500：Bot IP 名单保存规范化（前端已先归一；后端权威持久化再归一一次，防止绕过前端直写）。
     // 仅归一 extraIpList / trustedIpList；runtime 读取不做归并（避免点击热路径额外 CPU）。
-    if (key === "bots") value = normalizeBotIpLists(value);
+    const finalValue = key === "bots" ? normalizeBotIpLists(transferred) : transferred;
 
-    const saved = await executeSql(
+    const persisted = await persistSettingWithGuards(
       c.env.DB,
-      `INSERT INTO app_settings (key, value)
-       SELECT ?, ? WHERE ? = 0 OR (SELECT value FROM app_settings WHERE key = ?) IS ?
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       WHERE ? = 0 OR app_settings.value = ?`,
-      [
-        key,
-        JSON.stringify(value),
-        preserveCatalog || revision !== undefined ? 1 : 0,
-        key,
-        prev?.value ?? null,
-        preserveCatalog || revision !== undefined ? 1 : 0,
-        prev?.value ?? null,
-      ],
+      c.env,
+      key,
+      finalValue,
+      prev?.value ?? null,
+      preserveCatalog,
+      revision,
     );
-    if (revision !== undefined && saved.changes === 0)
-      return c.json({ ok: false, status: 412, error: "Bot settings changed. Reload before saving again." }, 412);
-    if (preserveCatalog && saved.changes === 0)
-      return c.json({ ok: false, status: 409, error: "Bot settings changed. Reload before saving again." }, 409);
-    // 写穿运行时快照：下次点击立即读到新值；缓存写失败不阻断保存（loadRuntimeSettings 会降级默认值）。
-    await refreshRuntimeSettings(c.env);
-    // Global Bot settings are embedded in each routing snapshot. A new generation
-    // retires those snapshots without purging unrelated cached assets.
-    if (key === "bots") await bumpLiveConfigVersion(c.env);
+    if (!persisted.ok) return c.json(persisted.body, { status: persisted.status });
     // 操作者来自 requireAdmin 已验过的同一枚 JWT；解不出 sub 时记 "unknown"（不伪造身份）。
-    const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
-    await writeSettingsAudit(c.env, key as SettingsKey, claims?.sub || "unknown", prev?.value ?? null, value);
-    return c.json({ ok: true, key, value });
+    await recordSettingAudit(c, key, prev?.value ?? null, finalValue);
+    return c.json({ ok: true, key, value: finalValue });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "settings write failed" }, 502);
   }
