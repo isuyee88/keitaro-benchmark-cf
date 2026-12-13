@@ -1,0 +1,181 @@
+{
+  "options": {
+    "url": "https://p.isuyee.com/c/59",
+    "samples": 15,
+    "expectFlagSource": "flagship",
+    "minPct": 100,
+    "timeoutMs": 10000,
+    "jsonOut": "docs/evidence/2026-12-13-flagship-cutover-baseline.pre.json"
+  },
+  "samples": [
+    {
+      "status": 302,
+      "durationMs": 1094,
+      "kernel": {
+        "bundleSource": "kv",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=22.0, ph-start;dur=0, ph-config-loaded;dur=10, ph-pre-normalize;dur=13, ph-post-uniqueness;dur=13, ph-pre-select-flow;dur=13, ph-pre-transfers;dur=22, ph-pre-redirect;dur=22, d1-live-config;dur=10, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=3, unique-src:cookie-only;dur=0, kernel:canary:kv;dur=0, select-flow;dur=9, transfers;dur=0, outbound-subid;dur=0, total;dur=22.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 901,
+      "kernel": {
+        "bundleSource": "kv",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=14.0, ph-start;dur=0, ph-config-loaded;dur=10, ph-pre-normalize;dur=10, ph-post-uniqueness;dur=10, ph-pre-select-flow;dur=10, ph-pre-transfers;dur=14, ph-pre-redirect;dur=14, d1-live-config;dur=10, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:kv;dur=0, select-flow;dur=4, transfers;dur=0, outbound-subid;dur=0, total;dur=14.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 241,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 246,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 235,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 241,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 235,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 233,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 237,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 231,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 222,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 235,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 217,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 221,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    },
+    {
+      "status": 302,
+      "durationMs": 243,
+      "kernel": {
+        "bundleSource": "memo",
+        "flagSource": null,
+        "durMs": 0
+      },
+      "serverTiming": "worker;dur=0.0, ph-start;dur=0, ph-config-loaded;dur=0, ph-pre-normalize;dur=0, ph-post-uniqueness;dur=0, ph-pre-select-flow;dur=0, ph-pre-transfers;dur=0, ph-pre-redirect;dur=0, d1-live-config;dur=0, cfg-src:memo;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:memo;dur=0, select-flow;dur=0, transfers;dur=0, outbound-subid;dur=0, total;dur=0.0;desc=\"Total Response Time\""
+    }
+  ],
+  "evaluation": {
+    "samples": 15,
+    "missingSpanSamples": 15,
+    "counts": {
+      "flagship": 0,
+      "fallback": 0
+    },
+    "bundleCounts": {
+      "memo": 0,
+      "kv": 0,
+      "compiled": 0
+    },
+    "expectFlagSource": "flagship",
+    "expectedCount": 0,
+    "observedPct": 0,
+    "minPct": 100,
+    "pass": false
+  },
+  "report": "# Flagship cutover probe — https://p.isuyee.com/c/59\n\n- samples: **15**\n- expected flag source: `flagship` >= 100%\n- observed: `0%` (flagship=0, fallback=0, missing-span=15)\n- bundle sources: none\n- verdict: **FAIL**\n"
+}

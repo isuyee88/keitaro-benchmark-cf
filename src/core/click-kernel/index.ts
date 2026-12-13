@@ -18,6 +18,7 @@ export {
   clickKernelRuntimeFlagsSchema,
   resolveClickKernelFlags,
   type ClickKernelRuntimeFlags,
+  type FlagshipBindingLike,
   type FlagshipEvaluationContext,
   type FlagshipProviderPort,
   type ResolvedClickKernelFlags,

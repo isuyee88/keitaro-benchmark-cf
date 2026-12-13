@@ -7,7 +7,7 @@ import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing
 import { buildRuntimeSettings } from "./runtime-settings";
 import { storedInboundAliases } from "./source-config";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
-import { executeBatch, hotPathSession, prepareStmt, type HotPathReadMode } from "../infra/db";
+import { executeBatch, hotPathSession, prepareStmt, type DbLike, type HotPathReadMode } from "../infra/db";
 import { flowRowColumns, visibleFlowIdsSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
@@ -21,61 +21,18 @@ export type UncappedOfferSnapshot = OfferLandingMetadata & {
   networkOfferParameters?: NetworkOfferParameter[];
 };
 
-/**
- * Campaign-scoped Flow membership comes from the one shared rule in `flow-visibility.ts`, so the
- * click hot path, the published KV snapshot (`flow-config.ts`), the admin list (`entities.ts`) and
- * cache invalidation (`live-config-cache.ts`) cannot drift apart.
- */
 const visibleFlowIds = visibleFlowIdsSql;
 
-/**
- * One primary batch captures the mutable routing graph; no KV reads or history writes.
- * Per-Campaign routing fields come from the association when present, so the same shared Flow
- * can be Default in one Campaign and Regular (or inactive) in another.
- */
-export async function loadLiveClickConfig(
-  database: D1Database,
-  campaignId: string,
-  readMode: HotPathReadMode = "replica",
-) {
-  // 点击热路径读允许就近副本（见 hot-path-session.ts）；管理端/一致性敏感路径仍走主库。
-  const db = hotPathSession(database, readMode);
-  const poolMatches = (path: string, table: string, column: string) => `
-    (SELECT COUNT(*) FROM json_each(v.payload_json,'$.${path}') j WHERE json_extract(j.value,'$.weight')>0)
-      =(SELECT COUNT(*) FROM ${table} p WHERE p.flow_id=f.id AND p.weight>0)
-    AND NOT EXISTS (SELECT 1 FROM json_each(v.payload_json,'$.${path}') j
-      LEFT JOIN ${table} p ON p.flow_id=f.id AND p.${column}=json_extract(j.value,'$.${path === "landingPool" ? "landingId" : "offerId"}') AND p.weight>0
-      WHERE json_extract(j.value,'$.weight')>0 AND
-        (p.flow_id IS NULL OR p.weight<>json_extract(j.value,'$.weight') OR p.position<>json_extract(j.value,'$.position')))`;
-  // 原子快照需真实 D1 batch；测试桩未实现 batch 时早抛，避免逐条探测污染调用记录。
-  if (typeof db.batch !== "function") throw new Error("Live routing storage batch unavailable");
-  const results = await executeBatch<Row>(db, [
-    prepareStmt(db, "SELECT * FROM campaigns WHERE id=?", [campaignId]),
-    prepareStmt(
-      db,
-      // flowRowColumns() lists every flows column explicitly and takes the five routing columns
-      // from the association. A `SELECT f.*, COALESCE(...) AS weight …` shape here duplicated
-      // five column names; a bare duplicate name resolves to the FIRST occurrence at SQL level
-      // (the mirror), so per-Campaign overrides could silently lose to the Flow row.
-      `SELECT ${flowRowColumns()}
-         FROM flows f
-         LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
-         WHERE f.id IN ${visibleFlowIds}
-         ORDER BY f.created_at, f.id`,
-      [campaignId, campaignId, campaignId],
-    ),
-    prepareStmt(db, `SELECT * FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
-      campaignId,
-      campaignId,
-    ]),
-    prepareStmt(db, `SELECT * FROM flow_landing_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
-      campaignId,
-      campaignId,
-    ]),
-    prepareStmt(db, `SELECT * FROM flow_offer_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
-      campaignId,
-      campaignId,
-    ]),
+const poolMatchesSql = (path: string, table: string, column: string) => `
+  (SELECT COUNT(*) FROM json_each(v.payload_json,'$.${path}') j WHERE json_extract(j.value,'$.weight')>0)
+    =(SELECT COUNT(*) FROM ${table} p WHERE p.flow_id=f.id AND p.weight>0)
+  AND NOT EXISTS (SELECT 1 FROM json_each(v.payload_json,'$.${path}') j
+    LEFT JOIN ${table} p ON p.flow_id=f.id AND p.${column}=json_extract(j.value,'$.${path === "landingPool" ? "landingId" : "offerId"}') AND p.weight>0
+    WHERE json_extract(j.value,'$.weight')>0 AND
+      (p.flow_id IS NULL OR p.weight<>json_extract(j.value,'$.weight') OR p.position<>json_extract(j.value,'$.position')))`;
+
+function buildVersionAndContextStatements(db: DbLike, campaignId: string) {
+  return [
     prepareStmt(
       db,
       `WITH current_versions AS (SELECT v.*,
@@ -86,8 +43,8 @@ export async function loadLiveClickConfig(
       AND v.schema_revision=f.schema_revision
       AND json_extract(v.payload_json,'$.campaignId')=?
       AND json_extract(v.payload_json,'$.offerSelection')=f.offer_selection
-      AND ${poolMatches("landingPool", "flow_landing_pool", "landing_id")}
-      AND ${poolMatches("offerPool", "flow_offer_pool", "offer_id")}
+      AND ${poolMatchesSql("landingPool", "flow_landing_pool", "landing_id")}
+      AND ${poolMatchesSql("offerPool", "flow_offer_pool", "offer_id")}
       AND NOT EXISTS (SELECT 1 FROM json_each(v.payload_json,'$.landingPool') j
         LEFT JOIN runtime_landing_versions lv ON lv.landing_id=json_extract(j.value,'$.landingId') AND lv.content_hash=json_extract(j.value,'$.landingVersionId')
         LEFT JOIN landings l ON l.id=lv.landing_id
@@ -106,8 +63,6 @@ export async function loadLiveClickConfig(
       `WITH current_versions AS (SELECT v.*,ROW_NUMBER() OVER (PARTITION BY v.flow_id ORDER BY v.created_at DESC,v.flow_version_id) version_rank
       FROM runtime_flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.id IN ${visibleFlowIds} AND ${currentDeliveryVersionSql("f", "v", "?")})
       SELECT flow_id,flow_version_id,payload_json FROM current_versions WHERE version_rank=1`,
-      // 5 binds: 2 for ${visibleFlowIds}, then 3 inside currentDeliveryVersionSql — the payload's
-      // `campaignId` plus the two per-Campaign default-Offer fallbacks in its `pairs` CTE.
       [campaignId, campaignId, campaignId, campaignId, campaignId],
     ),
     prepareStmt(
@@ -130,6 +85,34 @@ export async function loadLiveClickConfig(
           OR EXISTS (SELECT 1 FROM flow_schema_rows r WHERE r.flow_id=f.id AND r.weight>0 AND l.id=COALESCE(NULLIF(r.landing_id,''),f.landing_id)))))`,
       [campaignId, campaignId],
     ),
+  ];
+}
+
+function buildLiveClickBatchStatements(db: DbLike, campaignId: string) {
+  return [
+    prepareStmt(db, "SELECT * FROM campaigns WHERE id=?", [campaignId]),
+    prepareStmt(
+      db,
+      `SELECT ${flowRowColumns()}
+         FROM flows f
+         LEFT JOIN campaign_flows cf ON cf.flow_id = f.id AND cf.campaign_id = ?
+         WHERE f.id IN ${visibleFlowIds}
+         ORDER BY f.created_at, f.id`,
+      [campaignId, campaignId, campaignId],
+    ),
+    prepareStmt(db, `SELECT * FROM flow_schema_rows WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
+      campaignId,
+      campaignId,
+    ]),
+    prepareStmt(db, `SELECT * FROM flow_landing_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
+      campaignId,
+      campaignId,
+    ]),
+    prepareStmt(db, `SELECT * FROM flow_offer_pool WHERE flow_id IN ${visibleFlowIds} ORDER BY position,id`, [
+      campaignId,
+      campaignId,
+    ]),
+    ...buildVersionAndContextStatements(db, campaignId),
     prepareStmt(
       db,
       `SELECT id FROM landings WHERE state='active' AND archived_at IS NULL
@@ -153,12 +136,39 @@ export async function loadLiveClickConfig(
           )`,
       [campaignId, campaignId, campaignId, campaignId, campaignId],
     ),
-  ]);
-  if (results.some((result) => !result.success)) throw new Error("Live routing storage unavailable");
-  const campaign = results[0].results?.[0];
-  if (!campaign || campaign.state !== "active" || campaign.archived_at !== null) return null;
-  const campaignConfig = buildCampaignConfig({ ...campaign, id: String(campaign.id) });
-  if (!campaignConfig) throw new Error("Live Campaign configuration unavailable");
+  ];
+}
+
+const canonicalPool = (value: Row[], key: string) =>
+  JSON.stringify(
+    value
+      .filter((row) => Number(row.weight) > 0)
+      .map((row) => [row[key], Number(row.weight), Number(row.position)])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  );
+
+function findMatchingIndependentVersion(
+  versions: Row[],
+  id: string,
+  campaignId: string,
+  offerSelection: FlowConfig["offerSelection"],
+  landingPool: NonNullable<FlowConfig["landingPool"]>,
+  offerPool: NonNullable<FlowConfig["offerPool"]>,
+): Row | undefined {
+  return versions.find((item) => {
+    if (String(item.flow_id) !== id) return false;
+    const payload = JSON.parse(String(item.payload_json)) as Row;
+    return (
+      payload.campaignId === campaignId &&
+      payload.offerSelection === offerSelection &&
+      canonicalPool(payload.landingPool as Row[], "landingId") ===
+        canonicalPool(landingPool as unknown as Row[], "landingId") &&
+      canonicalPool(payload.offerPool as Row[], "offerId") === canonicalPool(offerPool as unknown as Row[], "offerId")
+    );
+  });
+}
+
+function hydrateLiveFlows(results: Array<{ results?: Row[] }>, campaignId: string): FlowConfig[] {
   const children = (index: number, flowId: string) =>
     (results[index].results ?? []).filter((row) => String(row.flow_id) === flowId);
   const pool = (index: number, flowId: string, key: string) =>
@@ -167,14 +177,7 @@ export async function loadLiveClickConfig(
       weight: Number(row.weight),
       position: Number(row.position),
     }));
-  const canonicalPool = (value: Row[], key: string) =>
-    JSON.stringify(
-      value
-        .filter((row) => Number(row.weight) > 0)
-        .map((row) => [row[key], Number(row.weight), Number(row.position)])
-        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    );
-  const flows: FlowConfig[] = (results[1].results ?? []).map((row) => {
+  return (results[1].results ?? []).map((row) => {
     const id = String(row.id);
     const landingPool = pool(3, id, "landingId") as unknown as NonNullable<FlowConfig["landingPool"]>;
     const offerPool = pool(4, id, "offerId") as unknown as NonNullable<FlowConfig["offerPool"]>;
@@ -182,28 +185,23 @@ export async function loadLiveClickConfig(
     const delivery = (results[8].results ?? []).find((item) => String(item.flow_id) === id);
     const version =
       delivery ??
-      (base.landingOfferMode !== "independent"
-        ? null
-        : (results[5].results ?? []).find((item) => {
-            if (String(item.flow_id) !== id) return false;
-            const payload = JSON.parse(String(item.payload_json)) as Row;
-            return (
-              payload.campaignId === campaignId &&
-              payload.offerSelection === base.offerSelection &&
-              canonicalPool(payload.landingPool as Row[], "landingId") ===
-                canonicalPool(landingPool as unknown as Row[], "landingId") &&
-              canonicalPool(payload.offerPool as Row[], "offerId") ===
-                canonicalPool(offerPool as unknown as Row[], "offerId")
-            );
-          }));
+      (base.landingOfferMode === "independent"
+        ? findMatchingIndependentVersion(
+            results[5].results ?? [],
+            id,
+            campaignId,
+            base.offerSelection,
+            landingPool,
+            offerPool,
+          )
+        : null);
     const pairedRequirement = (results[9].results ?? []).find((item) => String(item.id) === id);
-    // The reader rollout cannot upgrade an old local After Flow by itself. Once
-    // a v2 version has existed, however, a mismatch must never downgrade it.
     const requiresPairedVersion =
       pairedRequirement &&
       (Number(pairedRequirement.had_delivery_version) === 1 || Number(pairedRequirement.has_nonlegacy_landing) === 1);
-    if ((base.landingOfferMode === "independent" || requiresPairedVersion) && base.state === "active" && !version)
+    if ((base.landingOfferMode === "independent" || requiresPairedVersion) && base.state === "active" && !version) {
       throw new Error(`Flow ${id} immutable runtime is not ready`);
+    }
     return {
       ...base,
       campaignId,
@@ -219,24 +217,18 @@ export async function loadLiveClickConfig(
       ...(delivery ? { flowDeliveryVersion: 2 as const } : {}),
     };
   });
-  for (const flow of flows) {
-    if (
-      flow.flowDeliveryVersion === 2 &&
-      !(await loadAuthenticatedDeliveryVersion(db, flow.flowId, flow.flowVersionId!))
-    )
-      throw new Error(`Flow ${flow.flowId} delivery publication is unavailable`);
-  }
-  const settingsRows = (results[6].results ?? []).map((row) => ({ key: String(row.key), value: String(row.value) }));
-  const settings = buildRuntimeSettings(settingsRows);
-  let privacySnapshotConfirmed = false;
+}
+
+function resolvePrivacyConfirmed(settingsRows: Array<{ key: string; value: string }>): boolean {
   try {
     const stored = JSON.parse(settingsRows.find((row) => row.key === "privacy")?.value ?? "null");
-    privacySnapshotConfirmed = typeof stored?.allowCollectingData === "boolean";
+    return typeof stored?.allowCollectingData === "boolean";
   } catch {
-    /* Invalid stored privacy settings cannot authorize raw context capture. */
+    return false;
   }
-  const source = results[7].results?.[0];
-  // #perf：随 LiveConfig 一次 batch 缓存 paired 候选可用性集合，热路径 0ms 内存过滤，消除每次点击的 D1 batch。
+}
+
+function collectPairedEligibility(campaign: Row, flows: FlowConfig[], landingRows: Row[], offerRows: Row[]) {
   const checkedLandingIds = new Set<string>();
   const checkedOfferIds = new Set<string>();
   if (campaign.default_offer_id) checkedOfferIds.add(String(campaign.default_offer_id));
@@ -248,14 +240,19 @@ export async function loadLiveClickConfig(
       if (row.offerId) checkedOfferIds.add(row.offerId);
     }
   }
-  const activeLandingIds = (results[10]?.results ?? []).map((row) => String(row.id));
-  const offerRows = (results[11]?.results ?? []) as Row[];
-  const activeOfferIds = offerRows.map((row) => String(row.id));
+  return {
+    activeLandingIds: landingRows.map((row) => String(row.id)),
+    activeOfferIds: offerRows.map((row) => String(row.id)),
+    checkedLandingIds: [...checkedLandingIds],
+    checkedOfferIds: [...checkedOfferIds],
+  };
+}
+
+function buildUncappedOfferSnapshots(offerRows: Row[]): Record<string, UncappedOfferSnapshot> {
   const uncappedOffers: Record<string, UncappedOfferSnapshot> = {};
   for (const row of offerRows) {
-    if (Number(row.conversion_cap_enabled) === 1) continue;
+    if (Number(row.conversion_cap_enabled) === 1 || typeof row.url !== "string" || !row.url) continue;
     const offerId = String(row.id);
-    if (typeof row.url !== "string" || !row.url) continue;
     uncappedOffers[offerId] = {
       ...offerLandingMetadata({
         name: typeof row.name === "string" ? row.name : undefined,
@@ -270,6 +267,47 @@ export async function loadLiveClickConfig(
       ),
     };
   }
+  return uncappedOffers;
+}
+
+async function assertDeliveryPublicationsReady(db: DbLike, flows: FlowConfig[]): Promise<void> {
+  for (const flow of flows) {
+    if (
+      flow.flowDeliveryVersion === 2 &&
+      !(await loadAuthenticatedDeliveryVersion(db, flow.flowId, flow.flowVersionId!))
+    ) {
+      throw new Error(`Flow ${flow.flowId} delivery publication is unavailable`);
+    }
+  }
+}
+
+function resolveSourceAliases(source: Row | undefined): ReturnType<typeof storedInboundAliases> {
+  return source?.status === "active" && !source.archived_at ? storedInboundAliases(source.inbound_parameters) : {};
+}
+
+/**
+ * One primary batch captures the mutable routing graph; no KV reads or history writes.
+ * Per-Campaign routing fields come from the association when present, so the same shared Flow
+ * can be Default in one Campaign and Regular (or inactive) in another.
+ */
+export async function loadLiveClickConfig(
+  database: D1Database,
+  campaignId: string,
+  readMode: HotPathReadMode = "replica",
+) {
+  const db = hotPathSession(database, readMode);
+  if (typeof db.batch !== "function") throw new Error("Live routing storage batch unavailable");
+  const results = await executeBatch<Row>(db, buildLiveClickBatchStatements(db, campaignId));
+  if (results.some((result) => !result.success)) throw new Error("Live routing storage unavailable");
+  const campaign = results[0].results?.[0];
+  if (!campaign || campaign.state !== "active" || campaign.archived_at !== null) return null;
+  const campaignConfig = buildCampaignConfig({ ...campaign, id: String(campaign.id) });
+  if (!campaignConfig) throw new Error("Live Campaign configuration unavailable");
+  const flows = hydrateLiveFlows(results, campaignId);
+  await assertDeliveryPublicationsReady(db, flows);
+  const settingsRows = (results[6].results ?? []).map((row) => ({ key: String(row.key), value: String(row.value) }));
+  const settings = buildRuntimeSettings(settingsRows);
+  const offerRows = (results[11]?.results ?? []) as Row[];
   return {
     campaign,
     campaignConfig,
@@ -277,16 +315,10 @@ export async function loadLiveClickConfig(
     runtimeSettings: {
       ...settings,
       bots: { ...settings.bots, uaRules: routingUaRules(settings.bots.uaRules) },
-      privacySnapshotConfirmed,
+      privacySnapshotConfirmed: resolvePrivacyConfirmed(settingsRows),
     },
-    sourceAliases:
-      source?.status === "active" && !source.archived_at ? storedInboundAliases(source.inbound_parameters) : {},
-    pairedEligibility: {
-      activeLandingIds,
-      activeOfferIds,
-      checkedLandingIds: [...checkedLandingIds],
-      checkedOfferIds: [...checkedOfferIds],
-    },
-    uncappedOffers,
+    sourceAliases: resolveSourceAliases(results[7].results?.[0]),
+    pairedEligibility: collectPairedEligibility(campaign, flows, (results[10]?.results ?? []) as Row[], offerRows),
+    uncappedOffers: buildUncappedOfferSnapshots(offerRows),
   };
 }

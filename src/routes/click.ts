@@ -1446,9 +1446,14 @@ export async function executeClick(
         input: normalizedInput,
         flows,
         filterDeps: { unique, recentVisits: cookieRecentVisits, env: c.env },
+        flagshipContext: {
+          host: new URL(c.req.url).hostname,
+          country:
+            normalizedInput.values.country?.state === "available" ? normalizedInput.values.country.value : undefined,
+        },
       });
       if (canary) {
-        collectClickSpan(c, `kernel:canary:${canary.bundleSource}`, 0);
+        collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
         return {
           payload,
           campaignCfg,
