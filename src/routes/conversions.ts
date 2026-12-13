@@ -45,45 +45,74 @@ const IMPORT_MAX_ROWS = 200;
 // History is a live audit view; context_snapshot_iso only freezes visitor context.
 const positiveId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
-conversions.get("/:id/history", async (c) => {
-  const id = c.req.param("id");
-  const before = c.req.query("before_id");
-  const rawLimit = c.req.query("limit") ?? "50";
+function parseHistoryParams(
+  id: string,
+  before: string | undefined,
+  rawLimit: string,
+): { ok: true; limit: number } | { ok: false } {
   if (
     !positiveId(id) ||
     (before !== undefined && !positiveId(before)) ||
     !positiveId(rawLimit) ||
     Number(rawLimit) > 100
   )
-    return c.json({ ok: false, error: "positive row/cursor ids and limit 1..100 required" }, 400);
+    return { ok: false };
+  return { ok: true, limit: Number(rawLimit) };
+}
+
+async function loadConversionHistory(
+  db: Env["DB"],
+  conversionRowId: number,
+  beforeId: number | undefined,
+  limit: number,
+): Promise<
+  | { kind: "ok"; conversionId: string; rows: Array<Record<string, unknown>>; nextBeforeId: number | null }
+  | { kind: "missing" }
+  | { kind: "error" }
+> {
   try {
-    const limit = Number(rawLimit);
     const queries = [
-      prepareStmt(c.env.DB, "SELECT conversion_id FROM conversions WHERE id = ?", [Number(id)]),
+      prepareStmt(db, "SELECT conversion_id FROM conversions WHERE id = ?", [conversionRowId]),
       prepareStmt(
-        c.env.DB,
+        db,
         `SELECT id,from_status AS fromStatus,from_conversion_type AS fromConversionType,
         from_status_raw AS fromStatusRaw,to_status AS toStatus,to_conversion_type AS toConversionType,
         to_status_raw AS toStatusRaw,source,observed_at AS observedAt
-        FROM conversion_status_history WHERE conversion_row_id = ?${before ? " AND id < ?" : ""}
+        FROM conversion_status_history WHERE conversion_row_id = ?${beforeId ? " AND id < ?" : ""}
         ORDER BY id DESC LIMIT ?`,
-        [Number(id), ...(before ? [Number(before)] : []), limit + 1],
+        [conversionRowId, ...(beforeId ? [beforeId] : []), limit + 1],
       ),
     ];
-    const result = await executeBatch(c.env.DB, queries);
+    const result = await executeBatch(db, queries);
     const conversion = result[0]?.results?.[0] as { conversion_id: string } | undefined;
-    if (!conversion) return c.json({ ok: false, error: "conversion not found" }, 404);
+    if (!conversion) return { kind: "missing" };
     const allRows = (result[1]?.results ?? []) as Array<Record<string, unknown>>;
     const rows = allRows.slice(0, limit);
-    return c.json({
-      ok: true,
+    return {
+      kind: "ok",
       conversionId: conversion.conversion_id,
       rows,
       nextBeforeId: allRows.length > limit ? Number(rows.at(-1)?.id) : null,
-    });
+    };
   } catch {
-    return c.json({ ok: false, error: "conversion history unavailable" }, 502);
+    return { kind: "error" };
   }
+}
+
+conversions.get("/:id/history", async (c) => {
+  const parsed = parseHistoryParams(c.req.param("id"), c.req.query("before_id"), c.req.query("limit") ?? "50");
+  if (!parsed.ok) return c.json({ ok: false, error: "positive row/cursor ids and limit 1..100 required" }, 400);
+  const id = Number(c.req.param("id"));
+  const before = c.req.query("before_id");
+  const history = await loadConversionHistory(c.env.DB, id, before ? Number(before) : undefined, parsed.limit);
+  if (history.kind === "missing") return c.json({ ok: false, error: "conversion not found" }, 404);
+  if (history.kind === "error") return c.json({ ok: false, error: "conversion history unavailable" }, 502);
+  return c.json({
+    ok: true,
+    conversionId: history.conversionId,
+    rows: history.rows,
+    nextBeforeId: history.nextBeforeId,
+  });
 });
 
 conversions.post("/import", async (c) => {
@@ -174,6 +203,29 @@ interface ParsedConversionListQuery {
   offset?: number;
 }
 
+function parseContextSnapshotIso(raw: string | undefined): { ok: true; value: string } | { ok: false; error: string } {
+  if (
+    raw &&
+    (!/^\d{4}-\d{2}-\d{2}T/.test(raw) || !Number.isFinite(Date.parse(raw)) || Date.parse(raw) > Date.now() + 300_000)
+  ) {
+    return { ok: false, error: "bad context_snapshot_iso" };
+  }
+  return { ok: true, value: raw ? new Date(raw).toISOString() : new Date().toISOString() };
+}
+
+function parseConversionCursor(
+  query: (key: string) => string | undefined,
+): { ok: true; before?: string; beforeId?: number } | { ok: false; error: string } {
+  const before = query("before");
+  if (before && Number.isNaN(Date.parse(before))) return { ok: false, error: "bad ?before=, ISO timestamp required" };
+  const rawBeforeId = query("before_id");
+  if (!rawBeforeId) return { ok: true, before, beforeId: undefined };
+  const beforeId = Number(rawBeforeId);
+  if (!Number.isSafeInteger(beforeId) || beforeId < 1)
+    return { ok: false, error: "bad ?before_id=, positive integer required" };
+  return { ok: true, before, beforeId };
+}
+
 function parseConversionTimeAndCursor(query: (key: string) => string | undefined):
   | {
       ok: true;
@@ -188,15 +240,8 @@ function parseConversionTimeAndCursor(query: (key: string) => string | undefined
   const rawSince = query("since_iso");
   if (!isValidSince(rawSince)) return { ok: false, error: "bad ?since_iso=, ISO timestamp required" };
   const since = sinceFromQuery(rawSince, 24 * 7);
-  const rawContextSnapshot = query("context_snapshot_iso");
-  if (
-    rawContextSnapshot &&
-    (!/^\d{4}-\d{2}-\d{2}T/.test(rawContextSnapshot) ||
-      !Number.isFinite(Date.parse(rawContextSnapshot)) ||
-      Date.parse(rawContextSnapshot) > Date.now() + 300_000)
-  )
-    return { ok: false, error: "bad context_snapshot_iso" };
-  const contextSnapshotISO = rawContextSnapshot ? new Date(rawContextSnapshot).toISOString() : new Date().toISOString();
+  const snapshot = parseContextSnapshotIso(query("context_snapshot_iso"));
+  if (!snapshot.ok) return snapshot;
   const rawUntil = query("until_iso");
   if (!isValidSince(rawUntil)) return { ok: false, error: "bad ?until_iso=, ISO timestamp required" };
   const until = rawUntil || undefined;
@@ -205,16 +250,9 @@ function parseConversionTimeAndCursor(query: (key: string) => string | undefined
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT)
     return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
-  const before = query("before");
-  if (before && Number.isNaN(Date.parse(before))) return { ok: false, error: "bad ?before=, ISO timestamp required" };
-  const rawBeforeId = query("before_id");
-  let beforeId: number | undefined;
-  if (rawBeforeId) {
-    beforeId = Number(rawBeforeId);
-    if (!Number.isSafeInteger(beforeId) || beforeId < 1)
-      return { ok: false, error: "bad ?before_id=, positive integer required" };
-  }
-  return { ok: true, since, until, contextSnapshotISO, before, beforeId, limit };
+  const cursor = parseConversionCursor(query);
+  if (!cursor.ok) return cursor;
+  return { ...cursor, since, until, contextSnapshotISO: snapshot.value, limit, ok: true };
 }
 
 function parseConversionDimensionFilters(query: (key: string) => string | undefined):
