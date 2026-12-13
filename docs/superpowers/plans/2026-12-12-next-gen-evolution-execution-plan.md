@@ -132,7 +132,7 @@
 > 目标：统一读 port + TTL/键 SSOT + 真 SWR 全覆盖（内容 memo / Landing / offer-capacity 现均为「过期即同步回源、无 SWR 旧值」，demo C/D/F 已证实）。
 - [x] D-P1：内容 memo 真 SWR（PR #1403 已合入）——`memoGet` 返回 `hit|stale`（SWR 窗 = selector SWR），`readLiveClickConfigCached`/`readLandingHtmlCached` 窗口内返回旧值 + `scheduleSwrRefresh` 单飞后台刷新；冷回源与 SWR 复用同一 `fillFresh`/`fillLandingFresh`（cache_api→kv→singleflight D1，杜绝两份回源路径）
 - [x] D-P2：offer-capacity memo 真 SWR（PR #1403 已合入）——`capacityFreshness` 统一 hit/stale/out；**高水位（≥90%）条目不放行 SWR**（近满精准止停语义保留，既有高水位测试仍断言 20s 时回源 d1）；memo 过期窗口内返回旧值 + 单飞后台刷新
-- [ ] D-P3：统一读 port + telemetry（`readCached(key,{ttlMs,swrMs},loader,observe)` 收敛各模块重复 memo/inFlight）
+- [x] D-P3：统一读 port + telemetry（PR #1406 已合入）——`TieredCache` 扩展 `TieredReadOptions{ttlMs?,swrMs?,onRead?,defer?}`（按读覆盖 env 驱动 TTL / 回读状态回报 / SWR 后台刷新可挂 waitUntil，向后兼容）；新增 `src/lib/read-cached.ts` `CachedReader<T>` 统一 L0 读 port（`read` 一次完成 hit/SWR 旧值/单飞回源 + `recordCacheOutcome("read-cached",…,memo|memo_swr|memo_miss)`；`set/invalidate` 服务写端失效）；`cache-telemetry` 增补 `read-cached` 层；**消费者迁移（live-config 内容/Landing/offer-capacity memo 改走 port）为下一批**；eslint 0 / typecheck 0 / vitest 19+16 绿
 - [ ] D-P4：TTL/键 SSOT 审计收敛（全仓 grep `CACHE_TTL`/`expirationTtl`/`max-age`，按 AGENTS §3.4 统一到 `CLICK_CONFIG_CACHE_TTL` 派生）
 - [ ] D-P5：写端失效闭环（编辑 → bump epoch/version + L0 invalidate 显式化；补「编辑即失效 + 新读命中」往返测试）
 - [ ] D-验：固化 `cache-swr-contract.test.ts`（A–F 全断言真 SWR 基线）+ `--strict` PASS + 生产 health/命中率回读
