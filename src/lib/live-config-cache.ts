@@ -44,6 +44,7 @@ import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
 import { readCacheJson, resetLiveConfigApiCache, writeCacheJson } from "./livecfg-cache-store";
 import { scheduleSwrRefresh } from "./tiered-cache";
+import { CachedReader } from "./read-cached";
 import {
   deleteL1Snapshot,
   l1RevalidationDue,
@@ -142,8 +143,14 @@ let versionMemo: { at: number; value: string | null } | null = null;
 /** 单 isolate 的 campaign 代次 memo：本轮应使用哪个 epoch token（一致性守卫，秒级刷新）。 */
 const epochMemo = new Map<string, { token: string | null; at: number }>();
 
-/** 单 isolate 的 Landing HTML memo：键含 version(+epoch)（编辑或版本变更即换键失效），TTL 用 env。 */
-const landingMemo = new Map<string, { savedAt: number; value: LandingHtmlValue }>();
+/** 单 isolate 的 Landing HTML memo：统一 L0 读 port（TieredCache SWR + 单飞 + telemetry），键含 version(+epoch)。
+ *  TTL/SWR 按读传参（env 驱动）；`set`/`invalidateAll` 服务写端失效。 */
+const landingTier = new CachedReader<LandingHtmlValue>({
+  ttlMs: 86_400_000,
+  swrMs: 0,
+  maxEntries: 200,
+  layer: "live-config",
+});
 
 /** 单 isolate 的 Landing / Offer 代次 memo（一致性守卫，按 configSelectorMemoMs 刷新，默认 5s）。 */
 const landingEpochMemo = new Map<string, { token: string | null; at: number }>();
@@ -173,7 +180,7 @@ let epochRevision = 0;
 /** 测试/运维用：清空全部进程内 memo（隔离单测，不改变写入语义）。 */
 export function resetLiveConfigCacheMemos(): void {
   liveConfigMemo.clear();
-  landingMemo.clear();
+  landingTier.invalidateAll();
   versionMemo = null;
   epochMemo.clear();
   landingEpochMemo.clear();
@@ -341,7 +348,7 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
   if (!cache || typeof cache.put !== "function") {
     versionMemo = { at: Date.now(), value: null };
     liveConfigMemo.clear();
-    landingMemo.clear();
+    landingTier.invalidateAll();
     epochMemo.clear();
     landingEpochMemo.clear();
     offerEpochMemo.clear();
@@ -353,7 +360,7 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
     bumped = true;
     versionMemo = { at: Date.now(), value: token };
     liveConfigMemo.clear();
-    landingMemo.clear();
+    landingTier.invalidateAll();
     epochMemo.clear();
     landingEpochMemo.clear();
     offerEpochMemo.clear();
@@ -361,7 +368,7 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
     console.warn({ event: "livecfg_cache_version_bump_failed" });
     versionMemo = { at: Date.now(), value: null };
     liveConfigMemo.clear();
-    landingMemo.clear();
+    landingTier.invalidateAll();
     epochMemo.clear();
     landingEpochMemo.clear();
     offerEpochMemo.clear();
@@ -1004,7 +1011,7 @@ export async function readLandingHtmlCached(
     observe?.("cache_api", api ? "hit" : "miss", undefined, performance.now() - apiStarted);
     if (api) {
       onSource?.("cache");
-      landingMemo.set(memoKey, { savedAt: Date.now(), value: api });
+      landingTier.set(memoKey, api, { ttlMs });
       return api;
     }
 
@@ -1015,7 +1022,7 @@ export async function readLandingHtmlCached(
         observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
         if (hit) {
           onSource?.("kv");
-          landingMemo.set(memoKey, { savedAt: Date.now(), value: hit });
+          landingTier.set(memoKey, hit, { ttlMs });
           return hit;
         }
       } catch {
@@ -1030,7 +1037,7 @@ export async function readLandingHtmlCached(
       const p = loader(env, landingId).then((value) => {
         if (value) {
           fillLandingCache(env, version, landingId, apiUrl, kvKey, value, defer);
-          landingMemo.set(memoKey, { savedAt: Date.now(), value });
+          landingTier.set(memoKey, value, { ttlMs });
         }
         return value;
       });
@@ -1040,26 +1047,18 @@ export async function readLandingHtmlCached(
     }
     return fillPromise;
   };
-  const cached = landingMemo.get(memoKey);
-  if (cached) {
-    const age = Date.now() - cached.savedAt;
-    if (age <= ttlMs) {
-      observe?.("memo", "hit");
+  const swrMs = configSelectorSwrSeconds(env) * 1000;
+  return landingTier.read({
+    key: memoKey,
+    ttlMs,
+    swrMs,
+    loader: () => fillLandingFresh(),
+    defer,
+    onRead: (state) => observe?.("memo", state === "hit" ? "hit" : state === "swr" ? "stale" : "miss"),
+    onSource: () => {
       onSource?.("memo");
-      return cached.value;
-    }
-    const swrMs = configSelectorSwrSeconds(env) * 1000;
-    if (swrMs > 0 && age <= ttlMs + swrMs) {
-      // 真 SWR：过期但窗口内 → 同步返回旧值 + 单飞后台刷新（memo 保留，下次命中）。
-      observe?.("memo", "stale");
-      onSource?.("memo");
-      scheduleSwrRefresh(memoSwrRefreshInFlight, memoKey, fillLandingFresh, defer);
-      return cached.value;
-    }
-    landingMemo.delete(memoKey);
-  }
-  observe?.("memo", cached ? "stale" : "miss");
-  return fillLandingFresh();
+    },
+  });
 }
 
 /** 回源读当前 active Landing HTML（原 click.ts 私有实现迁移至此，供缓存 miss 回源）。 */
