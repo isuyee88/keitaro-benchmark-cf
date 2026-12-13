@@ -111,6 +111,7 @@
 - [superpowers/specs/2026-12-12-next-gen-tracker-design.md](superpowers/specs/2026-12-12-next-gen-tracker-design.md) — **目标态演进蓝图（后续演进方向）**：双平面物理边界、四层配置治理、12 个标准原子接口与长期瘦身目标（当前按 v2.1 Strangler Fig 渐进落地，不做一次性分库重建）
 - [superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md](superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md) — **Next-Gen v2 目标态演进实施计划与进展回写**：最小化指标验收回写、已落地 14+ PR 索引与 Wave A/B/C 分波 Todo 清单
 - [superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md](superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md) — Phase 1 实施计划（唯一利润账本可信化与 `/api/v1/*` 三平面最小契约）
+- [superpowers/plans/2026-12-13-ip-reputation-hotpath-optimization.md](superpowers/plans/2026-12-13-ip-reputation-hotpath-optimization.md) — IP 信誉热路径优化实施计划（ASN 门控 + D1 读复制，二阶段，Test-first）
 - [superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md](superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md) — Phase 1 跨仓接线契约（Agent Hub / EmDash `/go`）与最小化性能/Workers 额度验证方案
 
 ## 简报与计划（4 篇）
@@ -140,6 +141,7 @@
 - [campaign-editor-ux-review.md](campaign-editor-ux-review.md)
 - [campaign-visitor-binding.md](campaign-visitor-binding.md)
 - [click-302-p95-2026-11-26.md](click-302-p95-2026-11-26.md)
+- [click-over150-diagnosis-2026-12-13.md](click-over150-diagnosis-2026-12-13.md) — 8h 点击日志 >150ms 逐条归因（冷首/非冷首、IPDB 冷桶、TTL 与预热评估）
 - [click-context-contract.md](click-context-contract.md)
 - [click-hot-path-latency-2026-11-16.md](click-hot-path-latency-2026-11-16.md)
 - [cloudflare-architecture-research.md](cloudflare-architecture-research.md)
@@ -161,6 +163,7 @@
 - [i18n-migration-tracking.md](i18n-migration-tracking.md)
 - [inbound-parameters.md](inbound-parameters.md)
 - [industry-benchmark.md](industry-benchmark.md)
+- [ip-reputation-hotpath-optimization-design-2026-12-13.md](ip-reputation-hotpath-optimization-design-2026-12-13.md) — IP 信誉热路径优化设计：ASN 先行门控（Flagship）+ IP 桶 D1 读复制，含 P95 证据
 - [issue-master-tracker-2026-12-06.md](issue-master-tracker-2026-12-06.md)
 - [keitaro-core-business-manual-checklist.md](keitaro-core-business-manual-checklist.md)
 - [keitaro-recon-settings.md](keitaro-recon-settings.md)
