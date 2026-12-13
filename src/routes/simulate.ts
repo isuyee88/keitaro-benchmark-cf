@@ -73,6 +73,61 @@ const simulateSchema = z
     }
   });
 
+interface SimulateCaptures {
+  decision: ClickDecisionInfo | null;
+  reputation: IpReputation | null;
+}
+
+/** 决策字段快照：null 决策 → 全 null；否则逐字段平铺（避免 ?./?? 的复杂度计数，语义不变）。 */
+function clickDecisionSnapshot(d: ClickDecisionInfo | null): {
+  flowId: string | null;
+  offerId: string | null;
+  landingId: string | null;
+  clickId: string | null;
+  type: string | null;
+  isBot: boolean | null;
+  unique: boolean | null;
+  streamUnique: boolean | null;
+  globalUnique: boolean | null;
+} {
+  if (!d) {
+    return {
+      flowId: null,
+      offerId: null,
+      landingId: null,
+      clickId: null,
+      type: null,
+      isBot: null,
+      unique: null,
+      streamUnique: null,
+      globalUnique: null,
+    };
+  }
+  return {
+    flowId: d.flowId,
+    offerId: d.offerId,
+    landingId: d.landingId,
+    clickId: d.clickId,
+    type: d.type,
+    isBot: d.isBot,
+    unique: d.unique,
+    streamUnique: d.streamUnique,
+    globalUnique: d.globalUnique,
+  };
+}
+
+/** 模拟响应 payload：httpStatus/destination + 决策快照 + 声誉（ASN 类名单不参与，模拟为点击 API 断言 IP）。 */
+function buildSimulateResult(response: Response, captured: SimulateCaptures): Record<string, unknown> {
+  return {
+    httpStatus: response.status,
+    destination: response.headers.get("location"),
+    ...clickDecisionSnapshot(captured.decision),
+    reputation: captured.reputation,
+    // Click API 断言 IP 没有 request.cf，ASN 类名单不参与本次判断。
+    asnEvaluated: false,
+  };
+}
+
 export const simulate = new Hono<{ Bindings: Env }>();
 
 simulate.post("/", async (c) => {
@@ -131,21 +186,6 @@ simulate.post("/", async (c) => {
 
   return c.json({
     ok: true,
-    result: {
-      httpStatus: response.status,
-      destination: response.headers.get("location"),
-      flowId: captured.decision?.flowId ?? null,
-      offerId: captured.decision?.offerId ?? null,
-      landingId: captured.decision?.landingId ?? null,
-      clickId: captured.decision?.clickId ?? null,
-      type: captured.decision?.type ?? null,
-      isBot: captured.decision?.isBot ?? null,
-      unique: captured.decision?.unique ?? null,
-      streamUnique: captured.decision?.streamUnique ?? null,
-      globalUnique: captured.decision?.globalUnique ?? null,
-      reputation: captured.reputation,
-      // Click API asserted IP 没有 request.cf，ASN 类名单不参与本次判断。
-      asnEvaluated: false,
-    },
+    result: buildSimulateResult(response, captured),
   });
 });
