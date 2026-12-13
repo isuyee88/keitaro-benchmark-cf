@@ -4,6 +4,7 @@
 //       归因冲突拒绝写入；有变化的出站任务随同一事务版本化，避免全等重放重复外发。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
+import { hasControlChar } from "../lib/control-chars";
 import { drainConversionContexts } from "../lib/conversion-context";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 import type { Ct3TokenPayload, Env } from "../types";
@@ -239,14 +240,6 @@ postback.on(["GET", "POST"], "/", async (c) => {
   if (rawBody !== undefined && (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))) {
     return c.json({ ok: false, status: 400, error: "invalid postback body" }, 400);
   }
-  function hasControlChar(value: string): boolean {
-    for (let i = 0; i < value.length; i += 1) {
-      const code = value.charCodeAt(i);
-      if (code <= 0x1f || code === 0x7f) return true;
-    }
-    return false;
-  }
-
   const body = normalizedBody(rawBody, params, aliasConfig);
   const attributionFields = ["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const;
   if (
