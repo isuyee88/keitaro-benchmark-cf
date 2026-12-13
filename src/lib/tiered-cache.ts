@@ -12,7 +12,20 @@ type L0Entry<V> = {
   value: V;
   /** `performance.now()` 纪元内的写入时间戳；由 `performance.now()` 注入以便测试可控。 */
   insertedAt: number;
+  /** 条目实际采用的 TTL（支持按读覆盖 env 驱动 TTL，缺省为实例构造值）。 */
+  ttlMs: number;
 };
+
+export interface TieredReadOptions {
+  /** 本次读取覆盖 TTL（毫秒）；缺省用条目写入时的 TTL。 */
+  ttlMs?: number;
+  /** 本次读取覆盖 SWR 附加窗口（毫秒）。 */
+  swrMs?: number;
+  /** 回读状态回调：fresh=新鲜命中，stale=SWR 命中（返回旧值+后台刷新），load=进入 loader。 */
+  onRead?: (state: "fresh" | "stale" | "load") => void;
+  /** SWR 后台刷新任务可挂到 waitUntil；缺省 fire-and-forget。 */
+  defer?: (task: Promise<unknown>) => void;
+}
 
 export interface TieredCacheOptions {
   /** 新值的有效期（毫秒）。命中窗口 `[insertedAt, insertedAt + ttlMs)`。 */
@@ -44,33 +57,38 @@ export class TieredCache<K = string, V = unknown> {
    * 读热路径：L0 命中直接返回；SWR 期内返回旧值并后台刷新；miss 走 Singleflight 并发去重 loader。
    * 保证同 key 的并发调用只触发一次 loader，所有调用者拿到同一结果或同一错误。
    */
-  async get(key: K, loader: () => Promise<V>): Promise<V> {
+  async get(key: K, loader: () => Promise<V>, opts?: TieredReadOptions): Promise<V> {
     const entry = this.lru.get(key);
     const nowAt = this.now();
     if (entry !== undefined) {
-      if (nowAt < entry.insertedAt + this.ttlMs) {
+      const ttlMs = entry.ttlMs;
+      const swrMs = opts?.swrMs ?? this.swrMs;
+      if (nowAt < entry.insertedAt + ttlMs) {
         this.#bumpLru(key);
+        opts?.onRead?.("fresh");
         return entry.value;
       }
-      if (this.swrMs > 0 && nowAt < entry.insertedAt + this.ttlMs + this.swrMs) {
+      if (swrMs > 0 && nowAt < entry.insertedAt + ttlMs + swrMs) {
         this.#bumpLru(key);
-        this.#refresh(key, loader);
+        opts?.onRead?.("stale");
+        this.#refresh(key, loader, opts);
         return entry.value;
       }
       // 超过 SWR 窗口：视作 miss，先从 LRU 移除再走 Singleflight。
       this.lru.delete(key);
     }
-    return this.#load(key, loader);
+    opts?.onRead?.("load");
+    return this.#load(key, loader, opts);
   }
 
-  /** Push-on-Write 用：写 L0（更新时间戳并提升 LRU 次序）。 */
-  set(key: K, value: V): void {
+  /** Push-on-Write 用：写 L0（更新时间戳并提升 LRU 次序）；可选覆盖条目 TTL。 */
+  set(key: K, value: V, opts?: { ttlMs?: number }): void {
     this.lru.delete(key);
     if (this.lru.size >= this.maxEntries) {
       const oldest = this.lru.keys().next().value as K | undefined;
       if (oldest !== undefined) this.lru.delete(oldest);
     }
-    this.lru.set(key, { value, insertedAt: this.now() });
+    this.lru.set(key, { value, insertedAt: this.now(), ttlMs: opts?.ttlMs ?? this.ttlMs });
   }
 
   invalidate(key: K): void {
@@ -82,7 +100,7 @@ export class TieredCache<K = string, V = unknown> {
   }
 
   /** Singleflight：同 key 正在进行的 loader Promise 共享一次；完成后从 pending 移除，不缓存错误。 */
-  #load(key: K, loader: () => Promise<V>): Promise<V> {
+  #load(key: K, loader: () => Promise<V>, opts?: TieredReadOptions): Promise<V> {
     const existing = this.pending.get(key);
     if (existing !== undefined) return existing;
     // Isolate 单线程：本 promise 已在 pending 中，同 key 的新 #load 只会在这个 finally
@@ -90,7 +108,7 @@ export class TieredCache<K = string, V = unknown> {
     const run = (async () => {
       try {
         const value = await loader();
-        this.set(key, value);
+        this.set(key, value, opts);
         return value;
       } finally {
         this.pending.delete(key);
@@ -100,11 +118,12 @@ export class TieredCache<K = string, V = unknown> {
     return run;
   }
 
-  /** SWR 后台刷新：fire-and-forget；刷新失败不影响已返回的旧值（吞错，不缓存错误）。 */
-  #refresh(key: K, loader: () => Promise<V>): void {
-    void this.#load(key, loader).catch(() => {
+  /** SWR 后台刷新；刷新失败不影响已返回的旧值（吞错，不缓存错误）。可挂 waitUntil。 */
+  #refresh(key: K, loader: () => Promise<V>, opts?: TieredReadOptions): void {
+    const task = this.#load(key, loader, opts).catch(() => {
       // 保留旧值；下次 get 视窗口情况再次触发刷新或重新加载。
     });
+    if (opts?.defer) opts.defer(task);
   }
 
   /** 提升 LRU 访问次序（Map 以插入顺序为迭代序，末尾 = 最新）。 */
