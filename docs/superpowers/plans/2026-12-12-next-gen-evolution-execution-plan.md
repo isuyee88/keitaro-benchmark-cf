@@ -129,8 +129,8 @@
 ### Wave D · 缓存管理重构（2026-12-13 会话 `session-1d37000f-…` 重规划）
 > 完整方案：`docs/superpowers/plans/2026-12-13-cache-management-refactor.md`（demo = `.agents/worktrees/ip-reputation-hotpath-opt/tmp/dsh-diag-2026-12-13/cache-swr-demo.test.ts`）。
 > 目标：统一读 port + TTL/键 SSOT + 真 SWR 全覆盖（内容 memo / Landing / offer-capacity 现均为「过期即同步回源、无 SWR 旧值」，demo C/D/F 已证实）。
-- [ ] D-P1：内容 memo 真 SWR（`live-config-cache.ts` `memoGet` 返回 `hit|stale`，窗口内返回旧值 + 既有 singleflight 后台刷新；超窗视为 miss；`readLiveClickConfigCached` / `readLandingHtmlCached` 接入；demo C/D 断言翻转为真 SWR）
-- [ ] D-P2：offer-capacity memo 真 SWR（`resolveCapacityOfferCached` 同步迁移，容量守卫语义逐字保留）
+- [x] D-P1：内容 memo 真 SWR（PR #1403 已合入）——`memoGet` 返回 `hit|stale`（SWR 窗 = selector SWR），`readLiveClickConfigCached`/`readLandingHtmlCached` 窗口内返回旧值 + `scheduleSwrRefresh` 单飞后台刷新；冷回源与 SWR 复用同一 `fillFresh`/`fillLandingFresh`（cache_api→kv→singleflight D1，杜绝两份回源路径）
+- [x] D-P2：offer-capacity memo 真 SWR（PR #1403 已合入）——`capacityFreshness` 统一 hit/stale/out；**高水位（≥90%）条目不放行 SWR**（近满精准止停语义保留，既有高水位测试仍断言 20s 时回源 d1）；memo 过期窗口内返回旧值 + 单飞后台刷新
 - [ ] D-P3：统一读 port + telemetry（`readCached(key,{ttlMs,swrMs},loader,observe)` 收敛各模块重复 memo/inFlight）
 - [ ] D-P4：TTL/键 SSOT 审计收敛（全仓 grep `CACHE_TTL`/`expirationTtl`/`max-age`，按 AGENTS §3.4 统一到 `CLICK_CONFIG_CACHE_TTL` 派生）
 - [ ] D-P5：写端失效闭环（编辑 → bump epoch/version + L0 invalidate 显式化；补「编辑即失效 + 新读命中」往返测试）
