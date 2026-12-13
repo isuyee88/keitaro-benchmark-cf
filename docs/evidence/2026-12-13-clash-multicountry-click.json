@@ -1,0 +1,44 @@
+[
+  {
+    "country": "HK",
+    "ip": "61.18.128.12",
+    "loc": "HK",
+    "colo": "HKG",
+    "serverTiming": "Server-Timing: worker;dur=312.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=11, ph-pre-normalize;dur=12, ph-post-uniqueness;dur=12, ph-pre-select-flow;dur=12, ph-pre-transfers;dur=312, ph-pre-redirect;dur=312, d1-live-config;dur=11, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=1, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=300, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=312.0;desc=\"Total Response Time\""
+  },
+  {
+    "country": "JP",
+    "ip": "144.48.80.163",
+    "loc": "JP",
+    "colo": "NRT",
+    "serverTiming": "Server-Timing: worker;dur=125.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=31, ph-pre-normalize;dur=37, ph-post-uniqueness;dur=37, ph-pre-select-flow;dur=37, ph-pre-transfers;dur=125, ph-pre-redirect;dur=125, d1-live-config;dur=31, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=6, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=88, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=125.0;desc=\"Total Response Time\""
+  },
+  {
+    "country": "SG",
+    "ip": "45.129.228.163",
+    "loc": "SG",
+    "colo": "SIN",
+    "serverTiming": "Server-Timing: worker;dur=498.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=42, ph-pre-normalize;dur=45, ph-post-uniqueness;dur=45, ph-pre-select-flow;dur=45, ph-pre-transfers;dur=498, ph-pre-redirect;dur=498, d1-live-config;dur=42, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=3, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=453, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=498.0;desc=\"Total Response Time\""
+  },
+  {
+    "country": "DE",
+    "ip": "85.234.100.16",
+    "loc": "DE",
+    "colo": "FRA",
+    "serverTiming": "Server-Timing: worker;dur=48.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=17, ph-pre-normalize;dur=23, ph-post-uniqueness;dur=23, ph-pre-select-flow;dur=23, ph-pre-transfers;dur=48, ph-pre-redirect;dur=48, d1-live-config;dur=17, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=6, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=25, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=48.0;desc=\"Total Response Time\""
+  },
+  {
+    "country": "UK",
+    "ip": "82.38.223.137",
+    "loc": "GB",
+    "colo": "LHR",
+    "serverTiming": "Server-Timing: worker;dur=25.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=11, ph-pre-normalize;dur=14, ph-post-uniqueness;dur=14, ph-pre-select-flow;dur=14, ph-pre-transfers;dur=25, ph-pre-redirect;dur=25, d1-live-config;dur=11, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=3, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=11, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=25.0;desc=\"Total Response Time\""
+  },
+  {
+    "country": "US",
+    "ip": "92.118.204.232",
+    "loc": "US",
+    "colo": "PHX",
+    "serverTiming": "Server-Timing: worker;dur=107.0 | Server-Timing: ph-start;dur=0, ph-config-loaded;dur=7, ph-pre-normalize;dur=7, ph-post-uniqueness;dur=7, ph-pre-select-flow;dur=7, ph-pre-transfers;dur=107, ph-pre-redirect;dur=107, d1-live-config;dur=7, cfg-src:l1;dur=0, state-tier:tracked;dur=0, ipdb;dur=0, unique-src:cookie-only;dur=0, kernel:canary:kv:flagship;dur=0, select-flow;dur=100, transfers;dur=0, outbound-subid;dur=0 | Server-Timing: total;dur=107.0;desc=\"Total Response Time\""
+  }
+]
