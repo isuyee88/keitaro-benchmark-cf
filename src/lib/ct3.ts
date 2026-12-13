@@ -54,6 +54,73 @@ async function hmacSha256(key: string, payload: string): Promise<Uint8Array> {
   return new Uint8Array(sig.slice(0, 16)); // 128-bit trunc
 }
 
+// {subid:_} 是同一签名 ct3 载荷的替代传输表示；只恢复其定宽分隔符，不做任何验签/TTL 修改。
+function normalizeCt3Separator(token: string): string {
+  if (!token.includes(".") && token[SIGNATURE_LENGTH] === "_") {
+    return `${token.slice(0, SIGNATURE_LENGTH)}.${token.slice(SIGNATURE_LENGTH + 1)}`;
+  }
+  return token;
+}
+
+function splitCt3Token(token: string): { sigB64: string; payloadJson: string } | null {
+  const dot = token.indexOf(".");
+  if (dot <= 0 || token.indexOf(".", dot + 1) !== -1) return null;
+  const sigB64 = token.slice(0, dot);
+  const payloadB64 = token.slice(dot + 1);
+  if (!/^[A-Za-z0-9_-]+$/.test(sigB64) || !/^[A-Za-z0-9_-]+$/.test(payloadB64)) return null;
+  try {
+    return { sigB64, payloadJson: new TextDecoder().decode(bytesFromB64url(payloadB64)) };
+  } catch {
+    return null;
+  }
+}
+
+async function matchesSecrets(
+  candidateSig: Uint8Array,
+  payloadJson: string,
+  secrets: readonly string[],
+): Promise<boolean> {
+  for (const secret of secrets) {
+    try {
+      const expect = await hmacSha256(secret, payloadJson);
+      if (constantTimeEqual(candidateSig, expect)) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+// 载荷形状校验：与历史未命中/格式错语义一致（全部返回 null，不回显原因）。
+function isValidCt3PayloadShape(payload: Ct3TokenPayload): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  return (
+    typeof payload.clickId === "string" &&
+    typeof payload.campaignId === "string" &&
+    typeof payload.offerId === "string" &&
+    typeof payload.flowId === "string" &&
+    typeof payload.landingId === "string" &&
+    typeof payload.variant === "string" &&
+    typeof payload.issuedAt === "string" &&
+    (payload.sourceId === undefined || typeof payload.sourceId === "string")
+  );
+}
+
+function decodeCt3Payload(json: string, maxAgeMs?: number): Ct3TokenPayload | null {
+  let payload: Ct3TokenPayload;
+  try {
+    payload = JSON.parse(json) as Ct3TokenPayload;
+  } catch {
+    return null;
+  }
+  if (!isValidCt3PayloadShape(payload)) return null;
+  const issuedAt = Date.parse(payload.issuedAt);
+  if (Number.isNaN(issuedAt)) return null;
+  const maxAge = typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : TOKEN_TTL_MS;
+  if (Date.now() - issuedAt > maxAge || issuedAt > Date.now() + 5 * 60 * 1000) return null;
+  return payload;
+}
+
 export interface Ct3Service {
   sign(payload: Ct3TokenPayload, secret: string): Promise<string>;
   /**
@@ -79,73 +146,22 @@ export function createCt3(): Ct3Service {
 
     async verify(token, currentSecret, previousSecret, maxAgeMs) {
       if (typeof token !== "string") return null;
-      // {subid:_} is an alternate transport representation of the same signed ct3 payload.
-      // Restore only its fixed-width separator, then run the unchanged signature and TTL checks.
-      if (!token.includes(".") && token[SIGNATURE_LENGTH] === "_") {
-        token = `${token.slice(0, SIGNATURE_LENGTH)}.${token.slice(SIGNATURE_LENGTH + 1)}`;
-      }
-      const dot = token.indexOf(".");
-      if (dot <= 0 || token.indexOf(".", dot + 1) !== -1) return null;
-      const sigB64 = token.slice(0, dot);
-      const payloadB64 = token.slice(dot + 1);
-      if (!/^[A-Za-z0-9_-]+$/.test(sigB64) || !/^[A-Za-z0-9_-]+$/.test(payloadB64)) return null;
-      let payloadJson: string;
-      try {
-        payloadJson = new TextDecoder().decode(bytesFromB64url(payloadB64));
-      } catch {
-        return null;
-      }
-
-      // 1) 恒定时间验签（当前钥优先，回退到上轮钥）
+      const normalized = normalizeCt3Separator(token);
+      const parts = splitCt3Token(normalized);
+      if (!parts) return null;
       let candidateSig: Uint8Array;
       try {
-        candidateSig = bytesFromB64url(sigB64);
+        candidateSig = bytesFromB64url(parts.sigB64);
       } catch {
         return null;
       }
       if (candidateSig.length !== 16) return null;
-      let sigOk = false;
-      for (const secret of new Set(
-        [currentSecret, previousSecret].filter((value) => typeof value === "string" && value.length > 0),
-      )) {
-        try {
-          const expect = await hmacSha256(secret, payloadJson);
-          if (constantTimeEqual(candidateSig, expect)) {
-            sigOk = true;
-            break;
-          }
-        } catch {
-          return null;
-        }
-      }
-      if (!sigOk) return null;
-
-      // 2) 过期校验（签名通过才看时间，且过期也不回显原因，仍返回 null）
-      let payload: Ct3TokenPayload;
-      try {
-        payload = JSON.parse(payloadJson) as Ct3TokenPayload;
-      } catch {
-        return null;
-      }
-      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-      if (
-        typeof payload.clickId !== "string" ||
-        typeof payload.campaignId !== "string" ||
-        typeof payload.offerId !== "string" ||
-        typeof payload.flowId !== "string" ||
-        typeof payload.landingId !== "string" ||
-        typeof payload.variant !== "string" ||
-        typeof payload.issuedAt !== "string" ||
-        (payload.sourceId !== undefined && typeof payload.sourceId !== "string")
-      )
-        return null;
-      const issuedAt = Date.parse(payload.issuedAt);
-      if (Number.isNaN(issuedAt)) return null;
-      const maxAge =
-        typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : TOKEN_TTL_MS;
-      if (Date.now() - issuedAt > maxAge || issuedAt > Date.now() + 5 * 60 * 1000) return null;
-
-      return payload;
+      const secrets = [
+        ...new Set([currentSecret, previousSecret].filter((v) => typeof v === "string" && v.length > 0)),
+      ];
+      if (secrets.length === 0) return null;
+      if (!(await matchesSecrets(candidateSig, parts.payloadJson, secrets))) return null;
+      return decodeCt3Payload(parts.payloadJson, maxAgeMs);
     },
   };
 }
