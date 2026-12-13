@@ -1,8 +1,9 @@
 // tracking-links.ts —— 管理侧签发跟踪链接（M6 F1 运营闭环入口）。
 // Ordinary Campaign entry = stable `/c/<id>`; explicit target selections keep legacy signed links.
 // Every click still generates fresh signed downstream attribution (see src/routes/click.ts).
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
+import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import { createCt3 } from "../lib/ct3";
@@ -50,30 +51,36 @@ const FLOW_TARGET_SELECT = `SELECT f.landing_offer_mode, f.state, f.direct_url, 
 
 export const trackingLinks = new Hono<{ Bindings: Env }>();
 
-trackingLinks.post("/", async (c) => {
+type LinkRequest =
+  | { ok: true; data: z.infer<typeof createSchema>; macros: string[] }
+  | { ok: false; status: 400; body: Record<string, unknown> };
+
+async function parseCreateRequest(c: Context<{ Bindings: Env }>): Promise<LinkRequest> {
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
-    return c.json({ ok: false, status: 400, error: "JSON object body required" }, 400);
+    return { ok: false, status: 400, body: { ok: false, status: 400, error: "JSON object body required" } };
   }
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
-    return c.json(
-      {
+    return {
+      ok: false,
+      status: 400,
+      body: {
         ok: false,
         status: 400,
         error: "validation failed",
         issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       },
-      400,
-    );
+    };
   }
-
   const macroSelection = validateOutboundMacros(parsed.data.macros);
   if (!macroSelection.ok) {
-    return c.json(
-      {
+    return {
+      ok: false,
+      status: 400,
+      body: {
         ok: false,
         status: 400,
         error:
@@ -81,46 +88,66 @@ trackingLinks.post("/", async (c) => {
             ? "duplicate outbound macro"
             : "unsupported outbound macro",
       },
-      400,
-    );
+    };
   }
+  return { ok: true, data: parsed.data, macros: macroSelection.macros };
+}
 
-  if (!c.env.DB) return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
+type CampaignOutcome =
+  | { ok: true; campaign: CampaignRow; campaignId: string }
+  | { ok: false; status: 404; body: { ok: false; error: string } };
+
+async function resolveActiveCampaign(db: D1Database, campaignId: string): Promise<CampaignOutcome> {
+  if (!db) return { ok: false, status: 404, body: { ok: false, error: "campaign not found" } };
   const campaign = await queryOne<CampaignRow>(
-    c.env.DB,
+    db,
     "SELECT id, default_offer_id, domain_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
-    [parsed.data.campaignId],
+    [campaignId],
   );
   if (!campaign || campaign.state !== "active")
-    return c.json({ ok: false, status: 404, error: "campaign not found or inactive" }, 404);
-  const campaignId = String(campaign.id);
-  if (!/^[1-9]\d*$/.test(campaignId) || !Number.isSafeInteger(Number(campaignId)))
-    return c.json({ ok: false, status: 404, error: "campaign not found" }, 404);
+    return { ok: false, status: 404, body: { ok: false, error: "campaign not found or inactive" } };
+  const id = String(campaign.id);
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))
+    return { ok: false, status: 404, body: { ok: false, error: "campaign not found" } };
+  return { ok: true, campaign, campaignId: id };
+}
 
-  // An explicit Flow must resolve inside this Campaign, rather than silently falling back to its Offer.
-  // Membership is the shared association rule, not `f.campaign_id` (a derived mirror naming one
-  // arbitrary link): a Flow attached to Campaign 1 and 2 must be signable from both.
-  const flowId = parsed.data.flowId;
+type BoundFlowOutcome =
+  { ok: true; flow: FlowTargetRow | null } | { ok: false; status: 400 | 404; body: { ok: false; error: string } };
+
+async function resolveBoundFlow(db: D1Database, campaignId: string, flowId: string): Promise<BoundFlowOutcome> {
   const boundFlow = flowId
     ? await queryOne<FlowTargetRow>(
-        c.env.DB,
+        db,
         FLOW_TARGET_SELECT + ` WHERE f.id = ? AND ${flowVisibleForCampaignSql("f")} AND f.archived_at IS NULL`,
         [flowId, campaignId, campaignId],
       )
     : null;
   if (boundFlow && !["paired", "independent"].includes(boundFlow.landing_offer_mode))
-    return c.json({ ok: false, status: 400, error: "unsupported Flow mode" }, 400);
+    return { ok: false, status: 400, body: { ok: false, error: "unsupported Flow mode" } };
   if (flowId && (!boundFlow || boundFlow.state !== "active"))
-    return c.json({ ok: false, status: 404, error: "flow not found or inactive" }, 404);
+    return { ok: false, status: 404, body: { ok: false, error: "flow not found or inactive" } };
+  return { ok: true, flow: boundFlow };
+}
 
-  let offerId = parsed.data.offerId || campaign.default_offer_id || "";
+type OfferOutcome =
+  { ok: true; offerId: string } | { ok: false; status: 400 | 404; body: { ok: false; error: string } };
+
+async function resolveOfferId(
+  db: D1Database,
+  offerIdInput: string | undefined,
+  campaign: CampaignRow,
+  boundFlow: FlowTargetRow | null,
+  baseUrl: string,
+): Promise<OfferOutcome> {
+  let offerId = offerIdInput || campaign.default_offer_id || "";
   if (offerId) {
     const offer = await queryOne<{ id: string }>(
-      c.env.DB,
+      db,
       "SELECT id FROM offers WHERE id = ? AND archived_at IS NULL AND status = 'active'",
       [offerId],
     );
-    if (!offer && parsed.data.offerId) return c.json({ ok: false, status: 404, error: "offer not found" }, 404);
+    if (!offer && offerIdInput) return { ok: false, status: 404, body: { ok: false, error: "offer not found" } };
     if (!offer) offerId = "";
   }
   if (!offerId) {
@@ -128,26 +155,70 @@ trackingLinks.post("/", async (c) => {
     const candidates = boundFlow
       ? [boundFlow]
       : await queryAll<FlowTargetRow>(
-          c.env.DB,
+          db,
           FLOW_TARGET_SELECT +
             ` WHERE ${flowVisibleForCampaignSql("f")} AND f.landing_offer_mode IN ('paired','independent') AND f.state = 'active' AND f.archived_at IS NULL`,
-          [campaignId, campaignId],
+          [campaignIdStr(campaign), campaignIdStr(campaign)],
         );
     if (
       !candidates.some(
         (flow) =>
-          resolveFlowTarget({ directUrl: flow.direct_url, actionType: flow.action_type }, c.req.url).mode !==
+          resolveFlowTarget({ directUrl: flow.direct_url, actionType: flow.action_type }, baseUrl).mode !==
             "landings" || Number(flow.has_offer_target) > 0,
       )
     ) {
-      return c.json(
-        { ok: false, status: 400, error: "offerId required unless an active Flow has a runnable target" },
-        400,
-      );
+      return {
+        ok: false,
+        status: 400,
+        body: { ok: false, error: "offerId required unless an active Flow has a runnable target" },
+      };
     }
   }
+  return { ok: true, offerId };
+}
 
-  const readiness = await trackingReadiness(c.env.DB, campaignId, offerId, flowId, c.req.url, c.env.TRACKER_ORIGIN);
+function campaignIdStr(campaign: CampaignRow): string {
+  return String(campaign.id);
+}
+
+async function resolveSigningOrigin(db: D1Database, campaign: CampaignRow, requestUrl: string): Promise<string> {
+  let origin = new URL(requestUrl).origin;
+  if (!campaign.domain_id) return origin;
+  const boundDomain = await queryOne<{ hostname: string; https_only: number | null; is_ssl: number | null }>(
+    db,
+    "SELECT hostname, https_only, is_ssl FROM domains WHERE id = ? AND archived_at IS NULL",
+    [campaign.domain_id],
+  );
+  const host = boundDomain?.hostname?.trim().toLowerCase();
+  if (host && /^[a-z0-9.-]+$/.test(host)) {
+    const protocol = boundDomain?.https_only === 0 && boundDomain?.is_ssl === 0 ? "http:" : "https:";
+    origin = `${protocol}//${host}`;
+  }
+  return origin;
+}
+
+trackingLinks.post("/", async (c) => {
+  const req = await parseCreateRequest(c);
+  if (!req.ok) return c.json(req.body, req.status);
+  const { data, macros } = req;
+
+  const campaignRes = await resolveActiveCampaign(c.env.DB, data.campaignId);
+  if (!campaignRes.ok) return c.json(campaignRes.body, campaignRes.status);
+
+  const flowRes = await resolveBoundFlow(c.env.DB, campaignRes.campaignId, data.flowId);
+  if (!flowRes.ok) return c.json(flowRes.body, flowRes.status);
+
+  const offerRes = await resolveOfferId(c.env.DB, data.offerId, campaignRes.campaign, flowRes.flow, c.req.url);
+  if (!offerRes.ok) return c.json(offerRes.body, offerRes.status);
+
+  const readiness = await trackingReadiness(
+    c.env.DB,
+    campaignRes.campaignId,
+    offerRes.offerId,
+    data.flowId,
+    c.req.url,
+    c.env.TRACKER_ORIGIN,
+  );
   if (readiness)
     return c.json(
       {
@@ -159,53 +230,35 @@ trackingLinks.post("/", async (c) => {
       409,
     );
   const issuedAt = new Date().toISOString();
-  const explicitSelection = [
-    parsed.data.offerId,
-    flowId,
-    parsed.data.landingId,
-    parsed.data.variant,
-    parsed.data.sourceId,
-  ].some(Boolean);
+  const explicitSelection = [data.offerId, data.flowId, data.landingId, data.variant, data.sourceId].some(Boolean);
   const token = explicitSelection
     ? await ct3.sign(
         {
           // 链接签发 id（非点击 id）：仅用于让 token 结构合法，点击时会被替换。
           clickId: crypto.randomUUID(),
-          campaignId,
-          offerId,
-          flowId,
-          landingId: parsed.data.landingId,
-          variant: parsed.data.variant,
-          sourceId: parsed.data.sourceId,
+          campaignId: campaignRes.campaignId,
+          offerId: offerRes.offerId,
+          flowId: data.flowId,
+          landingId: data.landingId,
+          variant: data.variant,
+          sourceId: data.sourceId,
           issuedAt,
         },
         c.env.CLICK_TOKEN_SECRET,
       )
     : null;
-  let origin = new URL(c.req.url).origin;
-  if (campaign.domain_id) {
-    const boundDomain = await queryOne<{ hostname: string; https_only: number | null; is_ssl: number | null }>(
-      c.env.DB,
-      "SELECT hostname, https_only, is_ssl FROM domains WHERE id = ? AND archived_at IS NULL",
-      [campaign.domain_id],
-    );
-    const host = boundDomain?.hostname?.trim().toLowerCase();
-    if (host && /^[a-z0-9.-]+$/.test(host)) {
-      const protocol = boundDomain?.https_only === 0 && boundDomain?.is_ssl === 0 ? "http:" : "https:";
-      origin = `${protocol}//${host}`;
-    }
-  }
-  const url = renderOutboundTrackingLink(`${origin}/c/${token ?? campaignId}`, macroSelection.macros);
+  const origin = await resolveSigningOrigin(c.env.DB, campaignRes.campaign, c.req.url);
+  const url = renderOutboundTrackingLink(`${origin}/c/${token ?? campaignRes.campaignId}`, macros);
 
   return c.json({
     ok: true,
     status: 200,
     url,
     token,
-    campaignId,
-    offerId,
-    campaignState: campaign.state,
+    campaignId: campaignRes.campaignId,
+    offerId: offerRes.offerId,
+    campaignState: campaignRes.campaign.state,
     issuedAt,
-    ...(macroSelection.macros.length ? { macros: macroSelection.macros } : {}),
+    ...(macros.length ? { macros } : {}),
   });
 });
