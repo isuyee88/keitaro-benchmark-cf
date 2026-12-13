@@ -112,6 +112,52 @@ export function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+type AdminCheckError = { status: 401 | 403 | 500 | 503; error: string };
+
+function adminSecretCheck(c: { env: Env }): AdminCheckError | null {
+  const secret = c.env.ADMIN_JWT_SECRET;
+  if (!secret || secret.length < 32) return { status: 500, error: "ADMIN_JWT_SECRET missing or too short" };
+  return null;
+}
+
+/** #666 A3：token 带 token_version 时向 D1 读活跃用户当前版本比对；不等/缺失 → 401，DB 不可达 → 503。 */
+async function revokedSessionCheck(
+  c: Context<{ Bindings: Env }>,
+  claims: { token_version?: number; sub: string },
+): Promise<AdminCheckError | null> {
+  if (claims.token_version === undefined) return null;
+  try {
+    const version = await queryOne<{ token_version: number }>(
+      c.env.DB,
+      "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
+      [claims.sub],
+    );
+    return !version || version.token_version !== claims.token_version
+      ? { status: 401, error: "session revoked" }
+      : null;
+  } catch {
+    return { status: 503, error: "auth unavailable" };
+  }
+}
+
+/** #70 对象级权限：非 administrator → 用户管理/隐私/API-keys 仅管理员；其余段按对象权限（未映射 fail-closed）。 */
+function roleAccessError(
+  c: Context<{ Bindings: Env }>,
+  claims: { role?: "administrator" | "member"; permissions?: unknown },
+): AdminCheckError | null {
+  const role = claims.role ?? "administrator";
+  if (role === "administrator") return null;
+  const segment = adminSegment(c.req.path);
+  if (segment === "auth") return null;
+  if (segment === "users" || segment === "privacy" || segment === "api-keys")
+    return { status: 403, error: "forbidden" };
+  const object = OBJECT_BY_SEGMENT[segment];
+  const action = ["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase()) ? "read" : "write";
+  const permissions = parsePermissions(JSON.stringify(claims.permissions ?? {}));
+  if (!object || !canAccess(role, permissions, object, action)) return { status: 403, error: "forbidden" };
+  return null;
+}
+
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   noStore(c);
   // 登录端点自身放行（它负责换取 token）；其余 /api/admin/* 一律要求有效 JWT。
@@ -120,51 +166,21 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   const token = bearerToken(c.req.header("authorization"));
   if (!token) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
 
-  const secret = c.env.ADMIN_JWT_SECRET;
-  if (!secret || secret.length < 32) {
-    return c.json({ ok: false, status: 500, error: "ADMIN_JWT_SECRET missing or too short" }, 500);
-  }
+  const secretError = adminSecretCheck(c);
+  if (secretError) return c.json({ ok: false, ...secretError }, secretError.status);
 
-  const claims = await verifyJwt(token, secret);
+  const claims = await verifyJwt(token, c.env.ADMIN_JWT_SECRET);
   if (!claims) return c.json({ ok: false, status: 401, error: "unauthorized" }, 401);
 
-  // #666 A3：吊销比对。token 带 token_version 时，向 D1 读活跃用户当前版本；
-  // 不等（改密/改角色/改权限/归档已递增）→ 立即 401（12h 窗口内吊销生效）。
-  // 旧 token（无 token_version）不读 DB（兼容 & 免热路径）；管理流量低频，直接点查可接受。
-  if (claims.token_version !== undefined) {
-    try {
-      const version = await queryOne<{ token_version: number }>(
-        c.env.DB,
-        "SELECT token_version FROM users WHERE username = ? AND archived_at IS NULL",
-        [claims.sub],
-      );
-      if (!version || version.token_version !== claims.token_version) {
-        return c.json({ ok: false, status: 401, error: "session revoked" }, 401);
-      }
-    } catch {
-      // DB 不可达：不作为授权事故（fail-open 保留可用性？否——撤销语义要求 fail-closed）。
-      return c.json({ ok: false, status: 503, error: "auth unavailable" }, 503);
-    }
-  }
+  // #666 A3：吊销比对（旧 token 无 token_version 不读 DB，兼容 & 免热路径；管理流量低频，直接点查可接受）。
+  const revoked = await revokedSessionCheck(c, claims as { token_version?: number; sub: string });
+  if (revoked) return c.json({ ok: false, ...revoked }, revoked.status);
 
   // #70：对象级权限。旧 token 无 role 视为 administrator（向后兼容）。
-  const role = claims.role ?? "administrator";
   // #486：投影读取权复核复用同一份验签结果，不重复验签。
   (c as unknown as ClaimsContext).set(ADMIN_CLAIMS_KEY, claims);
-  if (role !== "administrator") {
-    const segment = adminSegment(c.req.path);
-    if (segment !== "auth") {
-      // #70：用户管理、隐私合规（DSAR）与 API 密钥签发/撤销仅管理员；其余段按对象权限（未映射段 fail-closed）。
-      if (segment === "users" || segment === "privacy" || segment === "api-keys")
-        return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
-      const object = OBJECT_BY_SEGMENT[segment];
-      const action = ["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase()) ? "read" : "write";
-      const permissions = parsePermissions(JSON.stringify(claims.permissions ?? {}));
-      if (!object || !canAccess(role, permissions, object, action)) {
-        return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
-      }
-    }
-  }
+  const accessError = roleAccessError(c, claims as { role?: "administrator" | "member"; permissions?: unknown });
+  if (accessError) return c.json({ ok: false, ...accessError }, accessError.status);
 
   await next();
 };
