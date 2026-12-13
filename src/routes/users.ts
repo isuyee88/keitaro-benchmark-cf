@@ -6,19 +6,17 @@ import { z } from "zod";
 
 import type { Env } from "../types";
 import { executeSql, isUniqueError, queryAll, queryOne } from "../infra/db";
+import { apiKeysTableAvailable, registerUserApiKeyRoutes } from "./user-api-keys";
 import { adminClaimsOf, bearerToken } from "../lib/auth";
-import { writeAuditLogs } from "../lib/admin-logs";
+import { writeAuditLogs, type AdminLogEntry } from "../lib/admin-logs";
 import { verifyJwt } from "../lib/jwt";
 import {
   AUTH_OBJECTS,
   ROLES,
-  apiKeyPublic,
   countUsers,
-  generateApiKey,
   hashPassword,
   parsePermissions,
   userPublic,
-  type ApiKeyRow,
   type Role,
   type UserRow,
 } from "../lib/users";
@@ -51,28 +49,6 @@ const updateSchema = z
     permissions: permissionShape.optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: "no fields to update" });
-
-const apiKeyNameSchema = z.object({
-  name: z.string().trim().min(1).max(64),
-});
-
-/** 在日志里脱敏 API key 明文，只留展示前缀（#468 CF 配套，防误打点）。 */
-function redactKey(raw: string): string {
-  return `…${raw.slice(0, 4)}`;
-}
-
-/**
- * 校验 user_api_keys 表是否已就绪。生产在 lead 落表前返回 503，避免把「缺表」伪装成业务错误。
- * DDL（评估用）：见 we5-report.md —— 仅当 lead 批准迁移后才应存在该表。
- */
-async function apiKeysTableAvailable(db: Env["DB"]): Promise<boolean> {
-  try {
-    await executeSql(db, "SELECT 1 FROM user_api_keys LIMIT 0");
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** 权限对象白名单校验：未知对象直接 400（不静默丢弃）；动作仅 read/write。 */
 function sanitizePermissions(raw: Record<string, unknown> | undefined): string {
@@ -201,45 +177,58 @@ users.post("/", async (c) => {
   return c.json({ ok: true, user: row ? publicUser(row) : null }, 201);
 });
 
-users.put("/:id", async (c) => {
-  c.header("Cache-Control", "no-store");
+function parseUserId(c: { req: { param: (k: string) => string } }): number | null {
   const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  const existing = await queryOne<UserRow>(
-    c.env.DB,
+  return Number.isInteger(id) && id >= 1 ? id : null;
+}
+
+async function loadEditableUser(db: Env["DB"], id: number): Promise<UserRow | null> {
+  return queryOne<UserRow>(
+    db,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ? AND archived_at IS NULL",
     [id],
   );
-  if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
-  const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success)
-    return c.json({ ok: false, status: 400, error: "invalid user payload", issues: parsed.error.issues }, 400);
-  const body = parsed.data;
+}
 
-  // 最后管理员保护：管理员降级为 member 前需仍有其他活跃管理员。
-  if (existing.role === "administrator" && body.role === "member") {
-    const admins = await queryOne<{ n: number }>(
-      c.env.DB,
-      "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL AND id != ?",
-      [id],
-    );
-    if (Number(admins?.n ?? 0) === 0)
-      return c.json({ ok: false, status: 409, error: "cannot demote the last administrator" }, 409);
+/** 最后管理员保护：管理员降级为 member 前需仍有其他活跃管理员；无碍时返回 null。 */
+async function lastAdminGuard(db: Env["DB"], id: number, currentRole: Role, nextRole?: Role): Promise<string | null> {
+  if (currentRole !== "administrator" || nextRole !== "member") return null;
+  const admins = await queryOne<{ n: number }>(
+    db,
+    "SELECT COUNT(*) AS n FROM users WHERE role = 'administrator' AND archived_at IS NULL AND id != ?",
+    [id],
+  );
+  return Number(admins?.n ?? 0) === 0 ? "cannot demote the last administrator" : null;
+}
+
+function sanitizePermissionsSafely(
+  raw: Record<string, unknown> | undefined,
+): { ok: true; permissions: string | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, permissions: undefined };
+  try {
+    return { ok: true, permissions: sanitizePermissions(raw) };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
   }
-  let permissions: string | undefined;
-  if (body.permissions) {
-    try {
-      permissions = sanitizePermissions(body.permissions);
-    } catch (error) {
-      return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
-    }
-  }
-  const passwordHash = body.password ? await hashPassword(body.password) : undefined;
-  // #666 A3：只要发生角色/权限/口令/用户名变更，就递增 token_version 吊销该用户所有旧会话令牌。
-  const revoke =
-    body.password || body.role !== undefined || body.permissions !== undefined || body.username !== undefined;
+}
+
+interface UserUpdateBody {
+  username?: string;
+  role?: Role;
+  permissions?: Record<string, unknown>;
+  password?: string;
+}
+
+async function applyUserUpdate(
+  db: Env["DB"],
+  id: number,
+  body: UserUpdateBody,
+  permissions: string | undefined,
+  passwordHash: string | undefined,
+  revoke: boolean,
+): Promise<UserRow | null> {
   await executeSql(
-    c.env.DB,
+    db,
     `UPDATE users SET
       username = COALESCE(?, username),
       password_hash = COALESCE(?, password_hash),
@@ -250,54 +239,85 @@ users.put("/:id", async (c) => {
      WHERE id = ? AND archived_at IS NULL`,
     [body.username ?? null, passwordHash ?? null, body.role ?? null, permissions ?? null, id],
   );
-  const savedRow = await queryOne<UserRow>(
-    c.env.DB,
+  return queryOne<UserRow>(
+    db,
     "SELECT id, username, password_hash, role, permissions, token_version FROM users WHERE id = ?",
     [id],
   );
-  const actor = (await currentUsername(c)) ?? "unknown";
-  if (savedRow) {
-    const beforePermissions = parsePermissions(existing.permissions);
-    const afterPermissions = parsePermissions(savedRow.permissions);
-    const roleChanged = existing.role !== savedRow.role;
-    const permissionsChanged = JSON.stringify(beforePermissions) !== JSON.stringify(afterPermissions);
-    const entries = [
-      {
-        category: "user",
-        entityType: "user",
-        entityId: String(id),
-        action: "user.update",
-        method: "PUT",
-        url: `/api/admin/users/${id}`,
-        status: 200,
-        metadata: JSON.stringify({
-          actor,
-          targetUserId: id,
-          before: { username: existing.username, role: existing.role, permissions: beforePermissions },
-          after: { username: savedRow.username, role: savedRow.role, permissions: afterPermissions },
-          passwordChanged: Boolean(body.password),
-        }),
-      },
-    ];
-    if (roleChanged || permissionsChanged) {
-      entries.push({
-        category: "user",
-        entityType: "user",
-        entityId: String(id),
-        action: "user.permission_change",
-        method: "PUT",
-        url: `/api/admin/users/${id}`,
-        status: 200,
-        metadata: JSON.stringify({
-          actor,
-          targetUserId: id,
-          before: { role: existing.role, permissions: beforePermissions },
-          after: { role: savedRow.role, permissions: afterPermissions },
-        }),
-      });
-    }
-    await writeAuditLogs(c, entries);
+}
+
+/** 审计条目：user.update +（角色/权限变化时）user.permission_change。 */
+function buildUserUpdateAudit(
+  existing: UserRow,
+  savedRow: UserRow,
+  body: UserUpdateBody,
+  actor: string,
+  id: number,
+): AdminLogEntry[] {
+  const beforePermissions = parsePermissions(existing.permissions);
+  const afterPermissions = parsePermissions(savedRow.permissions);
+  const roleChanged = existing.role !== savedRow.role;
+  const permissionsChanged = JSON.stringify(beforePermissions) !== JSON.stringify(afterPermissions);
+  const base: Omit<AdminLogEntry, "action"> = {
+    category: "user",
+    entityType: "user",
+    entityId: String(id),
+    method: "PUT",
+    url: `/api/admin/users/${id}`,
+    status: 200,
+  };
+  const entries: AdminLogEntry[] = [
+    {
+      ...base,
+      action: "user.update",
+      metadata: JSON.stringify({
+        actor,
+        targetUserId: id,
+        before: { username: existing.username, role: existing.role, permissions: beforePermissions },
+        after: { username: savedRow.username, role: savedRow.role, permissions: afterPermissions },
+        passwordChanged: Boolean(body.password),
+      }),
+    },
+  ];
+  if (roleChanged || permissionsChanged) {
+    entries.push({
+      ...base,
+      action: "user.permission_change",
+      metadata: JSON.stringify({
+        actor,
+        targetUserId: id,
+        before: { role: existing.role, permissions: beforePermissions },
+        after: { role: savedRow.role, permissions: afterPermissions },
+      }),
+    });
   }
+  return entries;
+}
+
+users.put("/:id", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = parseUserId(c);
+  if (!id) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  const existing = await loadEditableUser(c.env.DB, id);
+  if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+  const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json({ ok: false, status: 400, error: "invalid user payload", issues: parsed.error.issues }, 400);
+  const body = parsed.data as UserUpdateBody;
+
+  // 最后管理员保护：管理员降级为 member 前需仍有其他活跃管理员。
+  const adminError = await lastAdminGuard(c.env.DB, id, existing.role, body.role);
+  if (adminError) return c.json({ ok: false, status: 409, error: adminError }, 409);
+  const permissionResult = sanitizePermissionsSafely(body.permissions);
+  if (!permissionResult.ok) return c.json({ ok: false, status: 400, error: permissionResult.error }, 400);
+  const passwordHash = body.password ? await hashPassword(body.password) : undefined;
+  // #666 A3：只要发生角色/权限/口令/用户名变更，就递增 token_version 吊销该用户所有旧会话令牌。
+  const revoke = Boolean(
+    body.password || body.role !== undefined || body.permissions !== undefined || body.username !== undefined,
+  );
+  const savedRow = await applyUserUpdate(c.env.DB, id, body, permissionResult.permissions, passwordHash, revoke);
+  const actor = (await currentUsername(c)) ?? "unknown";
+  if (savedRow) await writeAuditLogs(c, buildUserUpdateAudit(existing, savedRow, body, actor, id));
   return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
 });
 
@@ -341,94 +361,5 @@ users.delete("/:id", async (c) => {
   return c.json({ ok: true, archived: id });
 });
 
-// ---- #468 API keys（用户级凭据）----
-
-/** 校验目标用户存在且未归档；不存在返回 404 标记。 */
-async function requireActiveUser(db: Env["DB"], id: number): Promise<UserRow | null> {
-  return queryOne<UserRow>(db, "SELECT id, username, role FROM users WHERE id = ? AND archived_at IS NULL", [id]);
-}
-
-users.get("/:id/api-keys", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  if (!(await apiKeysTableAvailable(c.env.DB)))
-    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
-  if (!(await requireActiveUser(c.env.DB, id))) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
-  const rows = await queryAll<ApiKeyRow>(
-    c.env.DB,
-    "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE user_id = ? ORDER BY id ASC",
-    [id],
-  );
-  return c.json({ ok: true, apiKeys: rows.map(apiKeyPublic) });
-});
-
-users.post("/:id/api-keys", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id < 1) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  if (!(await apiKeysTableAvailable(c.env.DB)))
-    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
-  if (!(await requireActiveUser(c.env.DB, id))) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
-  const parsed = apiKeyNameSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success)
-    return c.json({ ok: false, status: 400, error: "invalid api key payload", issues: parsed.error.issues }, 400);
-  const { raw, hash, prefix } = await generateApiKey();
-  const insert = await executeSql(
-    c.env.DB,
-    "INSERT INTO user_api_keys (user_id, name, key_hash, key_prefix, status) VALUES (?, ?, ?, ?, 'active')",
-    [id, parsed.data.name, hash, prefix],
-  );
-  const row =
-    insert.lastRowId !== null
-      ? await queryOne<ApiKeyRow>(
-          c.env.DB,
-          "SELECT id, user_id, name, key_hash, key_prefix, status, created_at, revoked_at FROM user_api_keys WHERE id = ?",
-          [insert.lastRowId],
-        )
-      : null;
-  // 打点：#468 记录创建（明文已脱敏为前缀；错误不影响主流程）。
-  try {
-    await executeSql(
-      c.env.DB,
-      "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_create', NULL, ?)",
-      [String(id), JSON.stringify({ name: parsed.data.name, key: redactKey(raw) })],
-    );
-  } catch {
-    // 审计写入失败不阻断创建。
-  }
-  return c.json({ ok: true, apiKey: row ? apiKeyPublic(row) : null, raw }, 201);
-});
-
-users.post("/:id/api-keys/:keyId/revoke", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const id = Number(c.req.param("id"));
-  const keyId = Number(c.req.param("keyId"));
-  if (!Number.isInteger(id) || id < 1 || !Number.isInteger(keyId) || keyId < 1)
-    return c.json({ ok: false, status: 400, error: "bad id" }, 400);
-  if (!(await apiKeysTableAvailable(c.env.DB)))
-    return c.json({ ok: false, status: 503, error: "API key storage not provisioned yet" }, 503);
-  const existing = await queryOne<{ id: number; name: string; key_prefix: string; status: string }>(
-    c.env.DB,
-    "SELECT id, name, key_prefix, status FROM user_api_keys WHERE id = ? AND user_id = ?",
-    [keyId, id],
-  );
-  if (!existing) return c.json({ ok: false, status: 404, error: "api key not found" }, 404);
-  if (existing.status === "revoked") return c.json({ ok: false, status: 409, error: "api key already revoked" }, 409);
-  await executeSql(
-    c.env.DB,
-    "UPDATE user_api_keys SET status = 'revoked', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?",
-    [keyId, id],
-  );
-  // 打点：记录撤销（明文脱敏）。
-  try {
-    await executeSql(
-      c.env.DB,
-      "INSERT INTO admin_logs (category, entity_type, entity_id, action, error, metadata) VALUES ('maintenance', 'user', ?, 'api_key_revoke', NULL, ?)",
-      [String(id), JSON.stringify({ name: existing.name, key: existing.key_prefix })],
-    );
-  } catch {
-    // 审计写入失败不阻断撤销。
-  }
-  return c.json({ ok: true, revoked: keyId });
-});
+// #468 API keys（用户级凭据）→ 域拆分至 ./user-api-keys.ts（路径/行为不变）。
+registerUserApiKeyRoutes(users);
