@@ -37,7 +37,7 @@ import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickCo
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
 import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
-import { preloadRuntimeTunables } from "../lib/runtime-tunables";
+import { preloadRuntimeTunables, getRuntimeTunablesDebug } from "../lib/runtime-tunables";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -230,6 +230,8 @@ click.get("/:token", async (c) => {
   });
   // 生效 TTL 观测通道：Dashboard 改 runtime-tunables 后 ~5s，此处应变为新值（真实浏览器 DevTools 可见）。
   collectClickSpan(c, `cfg-ttl:${liveConfigCacheTtlSeconds(env)}`, 0);
+  const tunDebug = getRuntimeTunablesDebug();
+  if (tunDebug) collectClickSpan(c, `tun-debug:${tunDebug}`, 0);
   if (/^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
     // Public IDs are not capabilities: primary Campaign state must authorize every click.
     // Query parameters describe inbound traffic and never select the delivery target.
