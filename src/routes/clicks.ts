@@ -129,35 +129,55 @@ clicks.get("/export", async (c) => {
   }
 });
 
-function parseClicksListPagination(
-  c: Context<{ Bindings: Env }>,
-):
-  | { ok: true; limit: number; sortCol?: ClickSortKey; sortDir?: "asc" | "desc"; offset?: number }
-  | { ok: false; error: string } {
+function parseLimitParam(c: Context<{ Bindings: Env }>): { ok: true; limit: number } | { ok: false; error: string } {
   const rawLimit = c.req.query("limit");
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
     return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
   }
+  return { ok: true, limit };
+}
+
+function parseSortParam(
+  c: Context<{ Bindings: Env }>,
+): { ok: true; sortCol?: ClickSortKey; sortDir?: "asc" | "desc" } | { ok: false; error: string } {
   const sortParam = c.req.query("sort") || undefined;
-  const sortCol = sortParam && Object.hasOwn(CLICK_SORT_COLUMNS, sortParam) ? (sortParam as ClickSortKey) : undefined;
-  if (sortParam && !sortCol) {
+  if (sortParam && !Object.hasOwn(CLICK_SORT_COLUMNS, sortParam)) {
     return { ok: false, error: `bad ?sort=, allowed: ${Object.keys(CLICK_SORT_COLUMNS).join(",")}` };
   }
+  const sortCol = sortParam ? (sortParam as ClickSortKey) : undefined;
   const orderRaw = c.req.query("order");
   const sortDir = orderRaw === "asc" || orderRaw === "desc" ? orderRaw : undefined;
   if (orderRaw && !sortDir) return { ok: false, error: "bad ?order=, asc|desc" };
-  let offset: number | undefined;
-  if (sortCol && c.req.query("offset")) {
-    const parsedOffset = Number(c.req.query("offset"));
-    if (!Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > MAX_OFFSET) {
-      return { ok: false, error: `bad ?offset=, 0..${MAX_OFFSET}` };
-    }
-    offset = parsedOffset;
-  } else if (sortCol) {
-    offset = 0;
+  return { ok: true, sortCol, sortDir };
+}
+
+function parseOffsetParam(c: Context<{ Bindings: Env }>): number | { ok: false; error: string } {
+  const raw = c.req.query("offset");
+  if (!raw) return 0;
+  const parsedOffset = Number(raw);
+  if (!Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > MAX_OFFSET) {
+    return { ok: false, error: `bad ?offset=, 0..${MAX_OFFSET}` };
   }
-  return { ok: true, limit, sortCol, sortDir, offset };
+  return parsedOffset;
+}
+
+function parseClicksListPagination(
+  c: Context<{ Bindings: Env }>,
+):
+  | { ok: true; limit: number; sortCol?: ClickSortKey; sortDir?: "asc" | "desc"; offset?: number }
+  | { ok: false; error: string } {
+  const limitParam = parseLimitParam(c);
+  if (!limitParam.ok) return limitParam;
+  const sortParam = parseSortParam(c);
+  if (!sortParam.ok) return sortParam;
+  let offset: number | undefined;
+  if (sortParam.sortCol) {
+    const parsedOffset = parseOffsetParam(c);
+    if (typeof parsedOffset !== "number") return parsedOffset;
+    offset = parsedOffset;
+  }
+  return { ok: true, limit: limitParam.limit, sortCol: sortParam.sortCol, sortDir: sortParam.sortDir, offset };
 }
 
 clicks.get("/", async (c) => {
