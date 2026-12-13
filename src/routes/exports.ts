@@ -40,28 +40,38 @@ const postExportBodySchema = z
   })
   .strict();
 
-exports.get("/", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const rawLimit = c.req.query("limit");
+function parseExportListQuery(
+  query: (key: string) => string | undefined,
+):
+  | { ok: true; limit: number; offset: number; requestedSnapshot?: number; search: string }
+  | { ok: false; error: string } {
+  const rawLimit = query("limit");
   const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    return c.json({ ok: false, status: 400, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
+    return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
   }
-  const offset = Number(c.req.query("offset") ?? 0);
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + limit))
-    return c.json({ ok: false, status: 400, error: "offset must be a non-negative safe integer" }, 400);
-  const rawSnapshot = c.req.query("snapshot_id");
+  const offset = Number(query("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + limit)) {
+    return { ok: false, error: "offset must be a non-negative safe integer" };
+  }
+  const rawSnapshot = query("snapshot_id");
   const requestedSnapshot = rawSnapshot === undefined ? undefined : Number(rawSnapshot);
   if (
     requestedSnapshot !== undefined &&
     (!rawSnapshot || !Number.isSafeInteger(requestedSnapshot) || requestedSnapshot < 0)
-  )
-    return c.json({ ok: false, status: 400, error: "snapshot_id must be a non-negative safe integer" }, 400);
-  const rawSearch = c.req.query("q") ?? "";
-  if (rawSearch.length > 200) return c.json({ ok: false, status: 400, error: "q must be at most 200 characters" }, 400);
-  const search = rawSearch.trim();
-  // An insertion ID bounds membership even for reports recorded with an old created_at.
-  // Existing windows keep their bound when a row is removed; refresh starts a new window.
+  ) {
+    return { ok: false, error: "snapshot_id must be a non-negative safe integer" };
+  }
+  const rawSearch = query("q") ?? "";
+  if (rawSearch.length > 200) return { ok: false, error: "q must be at most 200 characters" };
+  return { ok: true, limit, offset, requestedSnapshot, search: rawSearch.trim() };
+}
+
+exports.get("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const q = parseExportListQuery((key) => c.req.query(key));
+  if (!q.ok) return c.json({ ok: false, status: 400, error: q.error }, 400);
+  const { limit, offset, requestedSnapshot, search } = q;
   const snapshotId =
     requestedSnapshot ??
     Number(

@@ -9,8 +9,13 @@
 import {
   compileClickKernelBundle,
   evaluateClickKernel,
+  resolveClickKernelFlags,
   type ClickKernelBundle,
   type ClickKernelDecision,
+  type ClickKernelRuntimeFlags,
+  type FlagshipBindingLike,
+  type FlagshipEvaluationContext,
+  type FlagshipProviderPort,
 } from "../core/click-kernel";
 import type { NormalizedClickInput } from "./click-input";
 import {
@@ -45,10 +50,51 @@ export async function readCanaryBundleFromKv(
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
+  FLAGS?: FlagshipBindingLike;
 }
 
 export function parseBlockedOfferIds(raw: string | undefined): Set<string> {
   return new Set(parseCanaryCampaignIds(raw));
+}
+
+function normalizeKernelMode(raw: string | undefined): "off" | "shadow" | "canary" {
+  const mode = (raw ?? "").trim().toLowerCase();
+  if (mode === "canary" || mode === "shadow") return mode;
+  return "off";
+}
+
+export function createFlagshipProvider(binding: FlagshipBindingLike | undefined): FlagshipProviderPort | null {
+  if (!binding || typeof binding.getObjectValue !== "function") return null;
+  return {
+    getJsonFlag<T>(key: string, fallback: T, context?: FlagshipEvaluationContext): Promise<T> {
+      return binding.getObjectValue(
+        key,
+        fallback as unknown as object,
+        context as unknown as Record<string, unknown>,
+      ) as Promise<T>;
+    },
+  };
+}
+
+export async function resolveRuntimeClickKernelFlags(opts: {
+  env: ClickKernelCanaryExecEnv | undefined;
+  campaignId: string;
+  host?: string;
+  country?: string;
+}): Promise<{ source: "flagship" | "fallback"; flags: ClickKernelRuntimeFlags }> {
+  return resolveClickKernelFlags({
+    provider: createFlagshipProvider(opts.env?.FLAGS),
+    envFallback: {
+      mode: normalizeKernelMode(opts.env?.CLICK_KERNEL_MODE),
+      canaryCampaignIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
+      blockedOfferIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
+    },
+    context: {
+      campaignId: opts.campaignId,
+      ...(opts.host ? { host: opts.host } : {}),
+      ...(opts.country ? { country: opts.country } : {}),
+    },
+  });
 }
 
 export interface TrySelectCanaryInput {
@@ -60,6 +106,7 @@ export interface TrySelectCanaryInput {
   input: NormalizedClickInput;
   flows: readonly FlowConfig[];
   filterDeps?: FlowFilterDependencies;
+  resolvedFlags?: ClickKernelRuntimeFlags;
 }
 
 export interface CanaryKernelSelection {
@@ -127,17 +174,25 @@ export function compileBundleFromLiveConfig(
 }
 
 export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
-  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+  const flags = opts.resolvedFlags;
+  const enabled = flags
+    ? flags.mode === "canary" &&
+      (flags.canaryCampaignIds.includes("*") || flags.canaryCampaignIds.includes(opts.campaignId))
+    : shouldUseClickKernelCanary(opts.env, opts.campaignId);
+  if (!enabled) return null;
   const live = opts.liveConfig;
   if (!opts.bundle && !live?.campaign) return null;
 
   const bundle = opts.bundle ?? compileBundleFromLiveConfig(opts.campaignId, "canary", live!);
+  const blockedOfferIds = flags
+    ? new Set(flags.blockedOfferIds)
+    : parseBlockedOfferIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS);
 
   const decision = evaluateClickKernel(bundle, {
     clickId: opts.clickId,
     input: opts.input,
     filterDeps: opts.filterDeps,
-    blockedOfferIds: parseBlockedOfferIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
+    blockedOfferIds,
   });
 
   const selectedFlow =
@@ -148,12 +203,25 @@ export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): Canary
 }
 
 export async function trySelectFlowWithClickKernelFromKv(
-  opts: Omit<TrySelectCanaryInput, "bundle"> & {
+  opts: Omit<TrySelectCanaryInput, "bundle" | "resolvedFlags"> & {
     kv: KvLike | null | undefined;
     epoch?: string | null;
+    flagshipContext?: { host?: string; country?: string };
   },
-): Promise<(CanaryKernelSelection & { bundleSource: "memo" | "kv" | "compiled" }) | null> {
-  if (!shouldUseClickKernelCanary(opts.env, opts.campaignId)) return null;
+): Promise<
+  (CanaryKernelSelection & { bundleSource: "memo" | "kv" | "compiled"; flagSource: "flagship" | "fallback" }) | null
+> {
+  const resolved = await resolveRuntimeClickKernelFlags({
+    env: opts.env,
+    campaignId: opts.campaignId,
+    host: opts.flagshipContext?.host,
+    country: opts.flagshipContext?.country,
+  });
+  const flags = resolved.flags;
+  const enabled =
+    flags.mode === "canary" &&
+    (flags.canaryCampaignIds.includes("*") || flags.canaryCampaignIds.includes(opts.campaignId));
+  if (!enabled) return null;
   const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch).catch(() => ({
     source: "miss" as const,
     bundle: null,
@@ -161,10 +229,12 @@ export async function trySelectFlowWithClickKernelFromKv(
   const selection = trySelectFlowWithClickKernel({
     ...opts,
     bundle: cached.bundle,
+    resolvedFlags: flags,
   });
   if (!selection) return null;
   return {
     ...selection,
     bundleSource: cached.bundle && cached.source !== "miss" ? cached.source : "compiled",
+    flagSource: resolved.source,
   };
 }
