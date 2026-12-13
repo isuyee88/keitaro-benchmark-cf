@@ -73,8 +73,11 @@
 - [x] **PR #1342 / #1343** — `ip-reputation-lookup.ts` 抽离 `readAsnMemoizedJson` 单一真源并全量收敛 `readKvTextStatus`（`max-lines <= 400`、`W1=0, W2=0`，已合入 `main`）
 - [x] **PR #1341** — 打通 `resolveBundleEpochFromConfigReads` 传入 `click.ts`，Campaign `59` 命中预编译 `bundle:v1:<epoch>:<campaignId>`（已合入 `main` 并上线生产 `gh-0a8b83e1`）
 - [x] **PR #1344** — 回写 `PR #1336`/`#1340`–`#1343` 与 Run `49028420998` 实测证据（已合入 `main`）
-- [x] **PR #1345 / #1346 / #1347 / #1350** — 拆解高复杂度热点函数（`runtime-snapshot-repair.ts`、`click-input.ts`、`offer-capacity-cache.ts`、`click-url.ts`、`click-request-context.ts` 均降至 ESLint 0 警告，`check-backend-gates.mjs --strict` 维持 `errors=0, warns=0`，保留全部 inbound parameter aliases，已合入 `main` 并上线生产 `gh-d3326140`）
-- [ ] **PR #1349 / #1351 / #1352** — 拆解 `live-click-config.ts`、`click-response.ts` 与 `runtime-settings.ts`（均已验证 ESLint 0 警告 + typecheck exit 0 + 对应单测全绿，等待 CI 自动合入）
+- [x] **PR #1345 / #1346 / #1347 / #1350 / #1351 / #1352 / #1354 / #1357** — 拆解高复杂度热点函数并清零正则/未使用变量告警（`runtime-snapshot-repair.ts`、`click-input.ts`、`offer-capacity-cache.ts`、`click-url.ts`、`click-request-context.ts`、`click-response.ts`、`runtime-settings.ts`、`auth.ts`、`attribution.ts`、`click-api.ts`、`clicks.ts` 均已合入 `main`，`check-backend-gates.mjs --strict` 维持 `errors=0, warns=0`，保留全部 inbound parameter aliases）
+- [ ] **PR #1349 / #1355 / #1358 / #1359 / #1360** — 拆解 `live-click-config.ts`、`capi.ts`、`exports.ts`、`conversions.ts`、`postback.ts`、`progression-rollup-diagnostic.ts`（均已验证 typecheck + 对应单测全绿，等待 CI 自动合入；**`#1356` `admin-rollup.ts` + `cost.ts` 已于 2026-12-13 合入 `main` @ `0b4902df` 并上线 `gh-0b4902df`**）
+- [ ] **PR #1362** — **A8 落地**：Cloudflare Flagship (`cf-track` / `env.FLAGS`) 生产接线已完成并提交（`wrangler.jsonc` 声明 `flagship` binding 含 `previews`、`src/types.ts` 补 `Env.FLAGS`、`src/core/click-kernel/flags.ts` 新增 `FlagshipBindingLike` 端口、`click-kernel-canary.ts` 接入 `resolveRuntimeClickKernelFlags/createFlagshipProvider`、`click.ts` 传 host/country 定向并埋点 `flagSource`）；验证 `eslint 0 告警`、`typecheck exit 0`、`vitest 137/137`、`--strict errors=0 warns=0`、`wrangler --dry-run` 输出 `env.FLAGS (0a29bf26…) Flagship`，等待 CI 自动合入
+- [ ] **PR #1363** — C1 工具：`ops/scripts/ci/flagship-cutover-probe.mjs`（线上校验 `Server-Timing kernel:canary:<bundle>:<flag>` 证明 Flagship 真实接管而非静默 fallback，`--expect-flag-source`/`--json-out`，`node --test 7/7`），等待 CI 自动合入
+- [x] **Flagship (`cf-track` / `env.FLAGS`) 接入核查结论（2026-12-13）**：经代码核实，`PR #1291` 仅在 `src/core/click-kernel/flags.ts` 落地了 `FlagshipProviderPort` 抽象端口与 `resolveClickKernelFlags` 解析器（以及 `click-kernel.test.ts` 桩单测），**尚未**在 `wrangler.jsonc` 声明 `flagship` binding（`env.FLAGS`，`cf-track` ID `0a29bf26-ab16-48b5-8143-da4c7a57c94d`），也未在 `src/types.ts`、`src/lib/click-kernel-canary.ts` 与 `src/routes/click.ts` 完成生产适配器接线（目前仍使用静态 `env.CLICK_KERNEL_*` 变量）；已补充列入下方 **A8 / C1** 计划并将在下一批 PR 立即补齐。
 - [x] **海外复测最新证据（Run `49028420998`，`gh-0a8b83e1` + Campaign `59` 预编译单键直读实盘启用，2026-12-12，n=205）**：`https://p.isuyee.com/c/59` 实测 `Server-Timing` 命中 **`kernel:canary:kv;dur=0`**、`Warm-Fresh P95 = 37.05 ms`、`Warm-Returning (__trk_vh) P95 = 33.01 ms`、`Warm 综合 P95 = 35.12 ms`（`Worker P95 = 0 ms`）、缓存命中 **`100%`**（**0 D1 / 0 DO**、平均 **`1 req/click`**）。
 
 ### 2.2 编排与内容平面（`isuyee88/affiliate-cloudflare-stack`）
@@ -95,12 +98,13 @@
 - [x] A5：落地 L3b 四层配置治理 `GET/PUT /api/v1/runtime-config`（乐观锁 `expectedVersion` + 白名单 `.strict()` + 审计，PR #1308 已合入 `main`）
 - [x] A6：收敛 `/api/v1/*` 全部幂等写端点横切响应封装 `finalizeIdempotentV1Outcome`（PR #1310/#1312/#1313 已合入）、`click-kernel` 单键快照编译器及 KV 直读（PR #1311/#1316/#1341 已合入），**并全量合入 §4.2 全部 12+ 标准原子接口**（`bundles/:campaignId/publish`、`health/canary`、`logs/:stream`、`revisions/:revisionId/rollback`、`events/emdash-cta` PR #1325–#1327/#1336 已全部合入 `main`）
 - [x] A7：推进 `check-backend-gates.mjs` W1/W2 架构治理（**W1=0、W2=0 正式双清零！** PR #1317/#1318/#1319/#1320/#1321/#1323/#1329 已全部合入 `main`，`check-backend-gates.mjs --strict` 通过 `errors=0, warns=0`）
+- [ ] A8：补齐 **Cloudflare Flagship (`cf-track`, `0a29bf26-ab16-48b5-8143-da4c7a57c94d`)** 生产接线——在 `wrangler.jsonc`（含 `previews`）声明 `flagship` binding (`FLAGS`)、`src/types.ts` 声明 `FLAGS?: Flagship`，并在 `src/lib/click-kernel-canary.ts` 与 `src/routes/click.ts` 实现 `FlagshipProviderPort` 生产适配器接入 `resolveClickKernelFlags`，支持 0 部署秒级切换 A/B Test 流量分桶、灰度白名单与紧急熔断 `blockedOfferIds`（`env.CLICK_KERNEL_*` 保留为 Flagship 不可达时的 fail-safe fallback）
 
 ### Wave B · Phase 2 单切片自主盈利实盘（PropellerAds × Impact/PB × `em.isuyee.com`）
 - [ ] B1：在生产启用 1 个隔离靶场 Campaign（配对照组），在 Agent Hub 将 `APPROVAL_POLICY_MODE` 切至 `enforce` 且 fail-closed
 - [ ] B2：跑满 7 天影子/回放对账（未批准删除 = 0、超时重复加预算 = 0、媒体暂停回读确认 = 100%）后切有限预算实盘
 
 ### Wave C · Phase 3/4 渐进式灰度与前端对照收口
-- [ ] C1：使用 `ops/scripts/dev/cf-gradual-deploy.mjs` 按 `5% → 25% → 50% → 100%` 灰度验证 `click-kernel` 新内核与 Flagship (`cf-track`) 紧急熔断开关
+- [ ] C1：完成 **A8** 后，使用 `ops/scripts/dev/cf-gradual-deploy.mjs` 按 `5% → 25% → 50% → 100%` 灰度验证 `click-kernel` 新内核与 Flagship (`cf-track` / `env.FLAGS`) 秒级 A/B Test 切换及紧急熔断开关
 - [ ] C2：基于生产 RUM（LCP / INP / CLS P75）与买手任务耗时对照决定是否启动前端轻量 UI Kit 原型门禁（`/dev/kit`）
 - [ ] C3：全量技能切离老 `cf-tracking`（`t.isuyee.com`）后归档退役旧 Worker 与冗余脚本

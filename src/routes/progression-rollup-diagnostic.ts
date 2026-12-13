@@ -154,6 +154,38 @@ progressionRollupDiagnostic.get("/", async (c) => {
   );
 });
 
+async function runDiagnosticPublishPipeline(
+  db: D1Database,
+  analyticsSql: Env["ANALYTICS_SQL"],
+  lease: Parameters<typeof failRollup>[1],
+  deadlineAt: number,
+) {
+  const sourceResult = await readRollupSource(analyticsSql, identity);
+  if (!sourceResult.ok) {
+    await failRollup(db, lease, sourceResult.code);
+    return { ok: false as const, code: sourceResult.code };
+  }
+  const source = sourceResult.source;
+  const sourceRecorded = await recordRollupSource(db, lease, source);
+  if (!sourceRecorded.ok) {
+    await failRollup(db, lease, sourceRecorded.code);
+    return { ok: false as const, code: sourceRecorded.code };
+  }
+  const groupsWritten = await writeRollupGroups(db, lease, source.groups, deadlineAt);
+  if (!groupsWritten.ok) {
+    await failRollup(db, lease, groupsWritten.code);
+    return { ok: false as const, code: groupsWritten.code };
+  }
+  const published = await publishRollup(db, lease, deadlineAt);
+  if (!published.ok) {
+    // A transport error after the CAS may have committed. Keep publication_unknown
+    // unknown; marking the lease failed here could overwrite a real published state.
+    if (published.code !== "publication_unknown") await failRollup(db, lease, published.code);
+    return { ok: false as const, code: published.code };
+  }
+  return { ok: true as const, source };
+}
+
 progressionRollupDiagnostic.post("/", async (c) => {
   noStore(c);
   if (c.env.ENVIRONMENT !== "preview") return c.json({ ok: false, status: 404 }, 404);
@@ -171,30 +203,9 @@ progressionRollupDiagnostic.post("/", async (c) => {
   const acquired = await acquireRollup(c.env.DB, identity, attempt, workerVersion(c.env));
   if (!acquired.ok) return failureResponse(c, acquired.code);
   const lease = acquired.lease;
-  const deadlineAt = Date.now() + 20_000;
-  const sourceResult = await readRollupSource(c.env.ANALYTICS_SQL, identity);
-  if (!sourceResult.ok) {
-    await failRollup(c.env.DB, lease, sourceResult.code);
-    return failureResponse(c, sourceResult.code);
-  }
-  const source = sourceResult.source;
-  const sourceRecorded = await recordRollupSource(c.env.DB, lease, source);
-  if (!sourceRecorded.ok) {
-    await failRollup(c.env.DB, lease, sourceRecorded.code);
-    return failureResponse(c, sourceRecorded.code);
-  }
-  const groupsWritten = await writeRollupGroups(c.env.DB, lease, source.groups, deadlineAt);
-  if (!groupsWritten.ok) {
-    await failRollup(c.env.DB, lease, groupsWritten.code);
-    return failureResponse(c, groupsWritten.code);
-  }
-  const published = await publishRollup(c.env.DB, lease, deadlineAt);
-  if (!published.ok) {
-    // A transport error after the CAS may have committed. Keep publication_unknown
-    // unknown; marking the lease failed here could overwrite a real published state.
-    if (published.code !== "publication_unknown") await failRollup(c.env.DB, lease, published.code);
-    return failureResponse(c, published.code);
-  }
+  const pipeline = await runDiagnosticPublishPipeline(c.env.DB, c.env.ANALYTICS_SQL, lease, Date.now() + 20_000);
+  if (!pipeline.ok) return failureResponse(c, pipeline.code);
+  const source = pipeline.source;
   const read = await readRollup(c.env.DB, identity, DIAGNOSTIC_FLOW);
   if (
     read.state !== "published" ||
