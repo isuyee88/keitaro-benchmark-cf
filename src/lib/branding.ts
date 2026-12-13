@@ -109,24 +109,27 @@ async function etagOf(bytes: Uint8Array): Promise<string> {
     .join("")}"`;
 }
 
+function base64DecodedSize(data: string): number {
+  return (data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+}
+
+function hasValidKindAndMime(o: BrandingAsset): boolean {
+  return Boolean(o) && isBrandingKind(o.kind) && typeof o.mime === "string" && BRANDING_TYPES[o.kind].includes(o.mime);
+}
+
+function hasValidData(o: BrandingAsset): boolean {
+  return typeof o.data === "string" && Boolean(o.data) && BASE64.test(o.data) && base64DecodedSize(o.data) === o.size;
+}
+
+function hasValidMeta(o: BrandingAsset): boolean {
+  return typeof o.etag === "string" && typeof o.size === "number" && o.size > 0 && o.size <= BRANDING_MAX_BYTES;
+}
+
 export function parseAsset(raw: string | null | undefined): BrandingAsset | null {
   if (!raw) return null;
   try {
     const o = JSON.parse(raw) as BrandingAsset;
-    if (
-      !o ||
-      !isBrandingKind(o.kind) ||
-      typeof o.mime !== "string" ||
-      !BRANDING_TYPES[o.kind].includes(o.mime) ||
-      typeof o.data !== "string" ||
-      !o.data ||
-      !BASE64.test(o.data) ||
-      (o.data.length / 4) * 3 - (o.data.endsWith("==") ? 2 : o.data.endsWith("=") ? 1 : 0) !== o.size ||
-      typeof o.etag !== "string" ||
-      typeof o.size !== "number" ||
-      o.size <= 0 ||
-      o.size > BRANDING_MAX_BYTES
-    ) {
+    if (!hasValidKindAndMime(o) || !hasValidData(o) || !hasValidMeta(o)) {
       return null;
     }
     return o;
