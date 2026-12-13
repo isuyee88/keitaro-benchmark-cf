@@ -21,6 +21,10 @@ export const RUNTIME_TUNABLES_FLAG_KEY = "runtime-tunables";
 export const runtimeTunablesSchema = z.object({
   /** 内容缓存层（config / landing / 容量）基础 TTL（秒）。 */
   configCacheTtlSeconds: z.number().int().positive().max(86_400).optional(),
+  /** 内容键 KV 读的边缘缓存 TTL（秒）。 */
+  contentKvCacheTtlSeconds: z.number().int().min(30).max(86_400).optional(),
+  /** 失效选择器 KV 读的边缘缓存 TTL（秒，0=关闭）。 */
+  selectorEdgeTtlSeconds: z.number().int().min(0).max(300).optional(),
   /** 失效选择器（version / epoch）memo 重读间隔（毫秒）。 */
   configSelectorMemoMs: z.number().int().positive().max(60_000).optional(),
   /** 失效选择器 SWR 宽限（秒）。 */

@@ -7,7 +7,14 @@ import {
   runtimeTunablesSchema,
 } from "./runtime-tunables";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
-import { capacityHighWatermarkTtlMs, configSelectorMemoMs, ipdbBucketCacheTtlSeconds } from "./env-tuning";
+import {
+  capacityHighWatermarkTtlMs,
+  configSelectorMemoMs,
+  contentKvCacheTtlSeconds,
+  flowClickCountTtlMs,
+  ipdbBucketCacheTtlSeconds,
+  selectorEdgeCacheTtlSeconds,
+} from "./env-tuning";
 import { type FlagshipBindingLike } from "../core/click-kernel/flags";
 
 function bindingWith(getObjectDetails: FlagshipBindingLike["getObjectDetails"]): FlagshipBindingLike {
@@ -42,6 +49,9 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
         configSelectorMemoMs: 1_234,
         capacityHighWatermarkTtlSeconds: 7,
         ipdbBucketCacheTtlSeconds: 3_600,
+        contentKvCacheTtlSeconds: 120,
+        selectorEdgeTtlSeconds: 60,
+        flowClickCountTtlMs: 9_000,
       },
       reason: "static",
     }));
@@ -55,6 +65,9 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
     expect(configSelectorMemoMs({ CONFIG_SELECTOR_MEMO_MS: "5000" } as never)).toBe(1_234);
     expect(capacityHighWatermarkTtlMs({ CAPACITY_HIGH_WATERMARK_TTL_SEC: "15" } as never)).toBe(7_000);
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "86400" } as never)).toBe(3_600);
+    expect(contentKvCacheTtlSeconds({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "2592000" } as never)).toBe(120);
+    expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "0" } as never)).toBe(60);
+    expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "5000" } as never)).toBe(9_000);
 
     // memo 过期 → env 兜底（行为与今天完全一致）。
     vi.setSystemTime(1_000 + 5_001);
