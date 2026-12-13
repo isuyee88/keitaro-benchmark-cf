@@ -8,6 +8,7 @@ import type {
   RateLimit,
   Fetcher,
 } from "@cloudflare/workers-types";
+import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
 // 业务侧 M1 预留：冻结 token 载荷字段名（M2 起使用，勿改）
 // ct3 token 只携带 offerId 等引用，不携带 destination。
@@ -191,4 +192,6 @@ export interface Env {
   CLICK_KERNEL_CANARY_CAMPAIGNS?: string;
   /** Phase 3 紧急熔断 Offer ID 逗号分隔列表（命中即 fail-closed 404）。 */
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
+  /** Cloudflare Flagship (`cf-track`) binding — 秒级全球灰度与 A/B Test 分桶切换。 */
+  FLAGS?: FlagshipBindingLike;
 }
