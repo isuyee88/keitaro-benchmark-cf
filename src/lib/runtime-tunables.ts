@@ -81,7 +81,9 @@ async function fetchRuntimeTunables(
     const details = await binding.getObjectDetails<Record<string, unknown>>(
       flagKey,
       FLAG_ABSENT_SENTINEL as unknown as Record<string, unknown>,
-      context,
+      // 求值 context 缺省给空对象：SDK 对 undefined context 会按 schema 校验失败（errorCode → 我们回退 env），
+      // 空对象与 click-kernel 路径（总有 context）行为一致，避免旗舰永远不生效。
+      context ?? {},
     );
     // 诚实判定：缺失/失败（errorCode）或原样回退哨兵 → 视为未配置。
     if (details.errorCode || details.value === FLAG_ABSENT_SENTINEL) return null;
