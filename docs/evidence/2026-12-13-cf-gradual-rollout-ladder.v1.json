@@ -1,0 +1,29 @@
+{
+  "baseline": "gh-7b5a7867",
+  "candidate": "gh-da025e39 (latest main)",
+  "date": "2026-12-13",
+  "ladder": {
+    "5": [
+      "7675b0be-d072-4301-a309-6d3966ebe757@95",
+      "gh-da025e39@5"
+    ],
+    "25": [
+      "7675b0be-d072-4301-a309-6d3966ebe757@75",
+      "gh-da025e39@25"
+    ],
+    "50": [
+      "7675b0be-d072-4301-a309-6d3966ebe757@50",
+      "gh-da025e39@50"
+    ],
+    "100": [
+      "gh-da025e39@100"
+    ]
+  },
+  "readiness": {
+    "pass": true,
+    "reasons": [],
+    "maxP95": 150,
+    "minHit": 98,
+    "source": "Run 49028420998 gh-0a8b83e1 Warm P95 35.12ms / live flagship probe n=20 all 302"
+  }
+}
