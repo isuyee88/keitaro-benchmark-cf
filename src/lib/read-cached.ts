@@ -90,4 +90,9 @@ export class CachedReader<T> {
   invalidateAll(): void {
     this.tier.invalidateAll();
   }
+
+  /** 定向失效：按 key 谓词精确清 L0（编辑/定向失效场景）。 */
+  invalidateWhere(predicate: (key: string) => boolean): void {
+    this.tier.invalidateWhere(predicate);
+  }
 }
