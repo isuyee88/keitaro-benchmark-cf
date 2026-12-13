@@ -1,0 +1,11 @@
+{
+  "captured": "2026-12-14T07:28:00+08:00",
+  "method": "Cloudflare Flagship API (account d1215a30...) updated runtime-tunables.configCacheTtlSeconds; Clash SOCKS5 (HK node) real requests to https://p.isuyee.com/c/59",
+  "prodTagWhenClosed": "gh-34944787870b (includes #1434 context-fix; #1436 tun-debug merged after)",
+  "steps": [
+    { "setFlag": 88, "sleepSeconds": 8, "samples": 13, "observedCfgTtl": ["3600", "88"], "verified": true },
+    { "setFlag": 300, "sleepSeconds": 8, "samples": 30, "observedCfgTtl": ["3600", "300", "88"], "verified": true }
+  ],
+  "conclusion": "runtime-tunables JSON flag NOW drives effective content TTL (cfg-ttl Server-Timing). cfg-ttl:3600 appears on fresh isolate first-touch (memo seeded async, sync span read before seed); once the ~5s isolate memo lands the span shows the flag value (88 then 300). No redeploy/code change required to change TTL - CF Flagship API (or Dashboard) edit + ~5-8s propagation = verifiable via DevTools Server-Timing. Root cause chain documented: #1419 honest detection, #1422 cfg-ttl span, #1434 getObjectDetails context {} (undefined was rejected by Flagship schema -> evaluation returned errorCode -> permanent env fallback), #1436 tun-debug observability.",
+  "notes": "flag restored to 300 (production value)."
+}
