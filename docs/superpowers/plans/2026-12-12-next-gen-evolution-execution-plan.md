@@ -137,5 +137,6 @@
 - [ ] D-P4：TTL/键 SSOT 审计收敛（全仓 grep `CACHE_TTL`/`expirationTtl`/`max-age`，按 AGENTS §3.4 统一到 `CLICK_CONFIG_CACHE_TTL` 派生）
 - [x] D-P5（prep，PR #1410）：写端失效闭环前置——`CachedReader/TieredCache.invalidateWhere`（编辑/定向失效按 key 精确清 L0）+ `set` Push-on-Write 已有 + 往返测试（read-cached.test.ts invalidateWhere case）；正式闭环（bump epoch/version + 各写路径显式 invalidate + 「编辑即失效 + 新读命中」契约测试）随 D-P5 主体进行
 - [ ] D-验：固化 `cache-swr-contract.test.ts`（A–F 全断言真 SWR 基线）+ `--strict` PASS + 生产 health/命中率回读
+- [x] **Flagship 无部署快速对照（2026-12-13 生产直采 n=10，`flagship-cutover-probe` → PASS）**：Wave D（SWR 缓存重构）随主自动部署上线后，用已上线 `cf-track`（FLAGS，`click-kernel-routing`）**不重新部署**即时对照——`flagship=10/10 fallback=0`、`kernel:canary:memo|kv:flagship;dur=0`、`cfg-src:memo`、`d1-live-config;dur=0`、`total dur=0ms`（memo）/18–43ms（冷首击）；对比切核前 `kernel:canary:kv` 时代 → 热路径零 D1/KV、Flagship 秒级开关无需重部署（证据 `docs/evidence/2026-12-13-cache-swr-quick-compare.json`）
 
 > **Wave D 收尾后恢复的等待靶区（tracker/std 平面）**：`campaign-lifecycle.ts prepareCampaignActivation`（130 行/44）、`conversion-context.ts drainConversionContexts`（118 行/42）、`postback-outbound.ts`（文件 422 行 + resolveMacroValue 17 / isS2SPostback 20 / buildPostbackRequests 30）、`clicks.ts`（clickDetailQuery 18 + 内联 34）、`simulate.ts(26)`、`users.ts(96 行/26)` 及全仓其余 complexity/max-lines 余项。
