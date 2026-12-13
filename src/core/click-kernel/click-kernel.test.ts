@@ -253,13 +253,15 @@ describe("Phase 3 Click Kernel (0-D1 compiled snapshot & shadow evaluation)", ()
 
   it("resolves Flagship flags with single-flag evaluation and safe fallback to env defaults", async () => {
     const provider: FlagshipProviderPort = {
-      async getJsonFlag<T>(_key: string, fallback: T): Promise<T> {
+      async getJsonFlag<T extends object>(): Promise<{ found: true; value: T } | { found: false }> {
         return {
-          ...fallback,
-          mode: "shadow",
-          canaryCampaignIds: ["camp-1"],
-          blockedOfferIds: ["offer-bad"],
-        } as T;
+          found: true,
+          value: {
+            mode: "shadow",
+            canaryCampaignIds: ["camp-1"],
+            blockedOfferIds: ["offer-bad"],
+          } as T,
+        };
       },
     };
 
@@ -273,8 +275,21 @@ describe("Phase 3 Click Kernel (0-D1 compiled snapshot & shadow evaluation)", ()
     expect(resolved.flags.canaryCampaignIds).toEqual(["camp-1"]);
     expect(resolved.flags.blockedOfferIds).toEqual(["offer-bad"]);
 
+    const missingProvider: FlagshipProviderPort = {
+      async getJsonFlag<T extends object>(): Promise<{ found: true; value: T } | { found: false }> {
+        return { found: false }; // flag 缺失 → 诚实回退，绝不误标 flagship
+      },
+    };
+    const missing = await resolveClickKernelFlags({
+      provider: missingProvider,
+      envFallback: { mode: "off", canaryCampaignIds: ["camp-env"], blockedOfferIds: [] },
+      context: { campaignId: "camp-1", host: "p.isuyee.com", country: "US" },
+    });
+    expect(missing.source).toBe("fallback");
+    expect(missing.flags.canaryCampaignIds).toEqual(["camp-env"]);
+
     const failingProvider: FlagshipProviderPort = {
-      async getJsonFlag<T>(): Promise<T> {
+      async getJsonFlag<T extends object>(): Promise<{ found: true; value: T } | { found: false }> {
         throw new Error("flagship unavailable");
       },
     };

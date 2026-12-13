@@ -7,6 +7,7 @@
  * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
  */
 import {
+  FLAG_ABSENT_SENTINEL,
   compileClickKernelBundle,
   evaluateClickKernel,
   resolveClickKernelFlags,
@@ -50,6 +51,8 @@ export async function readCanaryBundleFromKv(
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
+  /** 覆盖聚合 flag 键名（默认 `click-kernel-routing`），无需改代码即可指向真实 flag。 */
+  CLICK_KERNEL_FLAG_KEY?: string;
   FLAGS?: FlagshipBindingLike;
 }
 
@@ -64,14 +67,22 @@ function normalizeKernelMode(raw: string | undefined): "off" | "shadow" | "canar
 }
 
 export function createFlagshipProvider(binding: FlagshipBindingLike | undefined): FlagshipProviderPort | null {
-  if (!binding || typeof binding.getObjectValue !== "function") return null;
+  if (!binding || typeof binding.getObjectDetails !== "function") return null;
   return {
-    getJsonFlag<T>(key: string, fallback: T, context?: FlagshipEvaluationContext): Promise<T> {
-      return binding.getObjectValue(
-        key,
-        fallback as unknown as object,
-        context as unknown as Record<string, unknown>,
-      ) as Promise<T>;
+    async getJsonFlag<T extends object>(
+      key: string,
+      context?: FlagshipEvaluationContext,
+    ): Promise<{ found: true; value: T } | { found: false }> {
+      const details = await binding.getObjectDetails<T>(key, FLAG_ABSENT_SENTINEL as unknown as T, {
+        ...(context?.campaignId ? { campaignId: context.campaignId } : {}),
+        ...(context?.host ? { host: context.host } : {}),
+        ...(context?.country ? { country: context.country } : {}),
+      });
+      // 诚实判定：flag 缺失（errorCode）或 SDK 原样回传哨兵默认值 → 未真实命中。
+      if (details.errorCode || details.value === FLAG_ABSENT_SENTINEL) {
+        return { found: false };
+      }
+      return { found: true, value: details.value };
     },
   };
 }
@@ -89,6 +100,7 @@ export async function resolveRuntimeClickKernelFlags(opts: {
       canaryCampaignIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
       blockedOfferIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
     },
+    flagKey: opts.env?.CLICK_KERNEL_FLAG_KEY,
     context: {
       campaignId: opts.campaignId,
       ...(opts.host ? { host: opts.host } : {}),

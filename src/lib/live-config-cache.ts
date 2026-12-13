@@ -43,6 +43,7 @@ import { landingConfigKey } from "./landing-config";
 import { flowCampaignReferencesSql } from "./flow-visibility";
 import { recordCacheOutcome } from "./cache-telemetry";
 import { readCacheJson, resetLiveConfigApiCache, writeCacheJson } from "./livecfg-cache-store";
+import { getRuntimeTunablesSync } from "./runtime-tunables";
 import { scheduleSwrRefresh } from "./tiered-cache";
 import { CachedReader } from "./read-cached";
 import {
@@ -273,8 +274,11 @@ function parseLanding(raw: string | null | undefined): LandingHtmlValue | null {
   return isLandingValue(parsed) ? parsed : null;
 }
 
-/** TTL 秒数：可经 CLICK_CONFIG_CACHE_TTL 覆盖，非法/越界回落默认 300。 */
+/** TTL 秒数：可经 CLICK_CONFIG_CACHE_TTL 覆盖，非法/越界回落默认 300；Flagship 运行时调参优先。 */
 export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL">): number {
+  // 内容缓存层（config/landing/容量）唯一 TTL 名：Flagship runtime-tunables 覆盖 env，改值即验证。
+  const tuned = getRuntimeTunablesSync()?.configCacheTtlSeconds;
+  if (tuned !== undefined) return tuned;
   const raw = Number(env.CLICK_CONFIG_CACHE_TTL);
   if (Number.isFinite(raw) && raw > 0) return Math.min(raw, MAX_TTL_SECONDS);
   return DEFAULT_TTL_SECONDS;

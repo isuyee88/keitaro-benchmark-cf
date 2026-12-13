@@ -14,9 +14,12 @@ export {
 
 export {
   CLICK_KERNEL_FLAG_KEY,
+  CLICK_KERNEL_FLAG_KEY_ENV,
+  FLAG_ABSENT_SENTINEL,
   DEFAULT_CLICK_KERNEL_FLAGS,
   clickKernelRuntimeFlagsSchema,
   resolveClickKernelFlags,
+  resolveFlagKey,
   type ClickKernelRuntimeFlags,
   type FlagshipBindingLike,
   type FlagshipEvaluationContext,

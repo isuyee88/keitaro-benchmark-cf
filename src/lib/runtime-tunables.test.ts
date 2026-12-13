@@ -1,0 +1,86 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getRuntimeTunablesSync,
+  preloadRuntimeTunables,
+  readRuntimeTunables,
+  resetRuntimeTunables,
+  runtimeTunablesSchema,
+} from "./runtime-tunables";
+import { liveConfigCacheTtlSeconds } from "./live-config-cache";
+import { capacityHighWatermarkTtlMs, configSelectorMemoMs, ipdbBucketCacheTtlSeconds } from "./env-tuning";
+import { type FlagshipBindingLike } from "../core/click-kernel/flags";
+
+function bindingWith(getObjectDetails: FlagshipBindingLike["getObjectDetails"]): FlagshipBindingLike {
+  return { getObjectDetails };
+}
+
+afterEach(() => {
+  resetRuntimeTunables();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
+  it("flag 缺失（errorCode / 哨兵默认值）→ null，绝不误判命中", async () => {
+    const missing = vi.fn(async (_k: string, def: unknown) => ({ flagKey: "runtime-tunables", value: def }));
+    expect(
+      await readRuntimeTunables(bindingWith(missing as unknown as FlagshipBindingLike["getObjectDetails"])),
+    ).toBeNull();
+    expect(getRuntimeTunablesSync()).toBeNull();
+
+    const errored = vi.fn(async () => ({ flagKey: "runtime-tunables", value: {}, errorCode: "flag_not_found" }));
+    expect(
+      await readRuntimeTunables(bindingWith(errored as unknown as FlagshipBindingLike["getObjectDetails"])),
+    ).toBeNull();
+  });
+
+  it("真实命中 → 解析并进入 memo；getter 优先使用旗舰值，reset 后回落 env", async () => {
+    const details = vi.fn(async (_k: string, _def: unknown) => ({
+      flagKey: "runtime-tunables",
+      value: {
+        configCacheTtlSeconds: 42,
+        configSelectorMemoMs: 1_234,
+        capacityHighWatermarkTtlSeconds: 7,
+        ipdbBucketCacheTtlSeconds: 3_600,
+      },
+      reason: "static",
+    }));
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const value = await readRuntimeTunables(bindingWith(details as unknown as FlagshipBindingLike["getObjectDetails"]));
+    expect(value).toMatchObject({ configCacheTtlSeconds: 42, configSelectorMemoMs: 1_234 });
+    // memo 新鲜窗口内：getter 使用旗舰覆盖值（env 被忽略）。
+    expect(getRuntimeTunablesSync()).not.toBeNull();
+    expect(liveConfigCacheTtlSeconds({ CLICK_CONFIG_CACHE_TTL: "300" } as never)).toBe(42);
+    expect(configSelectorMemoMs({ CONFIG_SELECTOR_MEMO_MS: "5000" } as never)).toBe(1_234);
+    expect(capacityHighWatermarkTtlMs({ CAPACITY_HIGH_WATERMARK_TTL_SEC: "15" } as never)).toBe(7_000);
+    expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "86400" } as never)).toBe(3_600);
+
+    // memo 过期 → env 兜底（行为与今天完全一致）。
+    vi.setSystemTime(1_000 + 5_001);
+    expect(getRuntimeTunablesSync()).toBeNull();
+    expect(liveConfigCacheTtlSeconds({ CLICK_CONFIG_CACHE_TTL: "300" } as never)).toBe(300);
+    resetRuntimeTunables();
+  });
+
+  it("非法结构 fail-open 为 null（不把坏值塞进 TTL 决策）", async () => {
+    const bad = vi.fn(async () => ({ flagKey: "runtime-tunables", value: { configCacheTtlSeconds: "oops" } }));
+    expect(
+      await readRuntimeTunables(bindingWith(bad as unknown as FlagshipBindingLike["getObjectDetails"])),
+    ).toBeNull();
+    expect(runtimeTunablesSchema.safeParse({ configCacheTtlSeconds: 42 }).success).toBe(true);
+  });
+
+  it("preload 后台预热：defer 收到任务，memo 落定后同步 getter 生效", async () => {
+    const details = vi.fn(async () => ({
+      flagKey: "runtime-tunables",
+      value: { configCacheTtlSeconds: 99 },
+    }));
+    const tasks: Array<Promise<unknown>> = [];
+    preloadRuntimeTunables(bindingWith(details as unknown as FlagshipBindingLike["getObjectDetails"]), {
+      defer: (t) => tasks.push(t),
+    });
+    await Promise.allSettled(tasks);
+    expect(liveConfigCacheTtlSeconds({ CLICK_CONFIG_CACHE_TTL: "300" } as never)).toBe(99);
+  });
+});

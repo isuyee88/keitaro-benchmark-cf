@@ -36,6 +36,7 @@ import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickCo
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
 import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
+import { preloadRuntimeTunables } from "../lib/runtime-tunables";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -215,6 +216,17 @@ export interface ClickExecutionOptions {
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
+  // 旗舰运行时调参预热（免重部署调 TTL 等参数）：memo 未过期时 0 开销，过期则后台求值（不阻塞 302）。
+  preloadRuntimeTunables(env.FLAGS, {
+    flagKey: env.RUNTIME_TUNABLES_FLAG_KEY,
+    defer: (task) => {
+      try {
+        c.executionCtx?.waitUntil(task);
+      } catch {
+        /* 测试环境无 executionCtx：保持 fire-and-forget。 */
+      }
+    },
+  });
   if (/^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
     // Public IDs are not capabilities: primary Campaign state must authorize every click.
     // Query parameters describe inbound traffic and never select the delivery target.
