@@ -68,39 +68,69 @@ export async function signJwt(
   return { token: `${data}.${b64url(sig)}`, expiresIn: JWT_TTL_SECONDS };
 }
 
+/** 解码 JSON 段（无效结构 → null）。 */
+function decodeJsonPart<T>(part: string): T | null {
+  try {
+    return JSON.parse(new TextDecoder().decode(b64urlDecode(part))) as T;
+  } catch {
+    return null;
+  }
+}
+
+function hmacHeaderOk(header: { alg?: string } | null): boolean {
+  return header?.alg === "HS256";
+}
+
+/** 常量时间验签（异常视为失败）。 */
+async function verifySignature(secret: string, head: string, body: string, sig: string): Promise<boolean> {
+  try {
+    return await crypto.subtle.verify("HMAC", await key(secret), b64urlDecode(sig), enc.encode(`${head}.${body}`));
+  } catch {
+    return false;
+  }
+}
+
+function claimsShapeOk(claims: unknown): claims is AdminClaims {
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) return false;
+  const c = claims as Partial<AdminClaims>;
+  return (
+    typeof c.sub === "string" &&
+    typeof c.exp === "number" &&
+    Number.isFinite(c.exp) &&
+    typeof c.iat === "number" &&
+    Number.isFinite(c.iat)
+  );
+}
+
+/** #70/#666 可选字段合法性；缺省 = 旧单管理员/无吊销要求（向后兼容）。 */
+function claimsOptionalFieldsOk(claims: AdminClaims): boolean {
+  if (claims.role !== undefined && claims.role !== "member" && claims.role !== "administrator") return false;
+  if (
+    claims.permissions !== undefined &&
+    (!claims.permissions || typeof claims.permissions !== "object" || Array.isArray(claims.permissions))
+  )
+    return false;
+  if (
+    claims.token_version !== undefined &&
+    (typeof claims.token_version !== "number" || !Number.isInteger(claims.token_version) || claims.token_version < 0)
+  )
+    return false;
+  return true;
+}
+
 /** 验签 + 过期校验；任何异常/结构不符 → null（调用方统一 401）。 */
 export async function verifyJwt(token: string, secret: string, nowMs = Date.now()): Promise<AdminClaims | null> {
   if (typeof token !== "string" || !secret) return null;
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
   const [head, body, sig] = parts;
-  if (parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
-  try {
-    const header = JSON.parse(new TextDecoder().decode(b64urlDecode(head))) as { alg?: string; typ?: string } | null;
-    if (header?.alg !== "HS256") return null;
-    const ok = await crypto.subtle.verify("HMAC", await key(secret), b64urlDecode(sig), enc.encode(`${head}.${body}`));
-    if (!ok) return null;
+  const header = decodeJsonPart<{ alg?: string } | null>(head);
+  if (!hmacHeaderOk(header)) return null;
+  if (!(await verifySignature(secret, head, body, sig))) return null;
 
-    const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as AdminClaims | null;
-    if (!claims || typeof claims.sub !== "string" || typeof claims.exp !== "number" || typeof claims.iat !== "number")
-      return null;
-    if (Array.isArray(claims) || !Number.isFinite(claims.exp) || !Number.isFinite(claims.iat)) return null;
-    if (claims.exp * 1000 <= nowMs) return null;
-    // #70：role/permissions 若存在必须合法；缺省 = 旧单管理员（向后兼容）。
-    if (claims.role !== undefined && claims.role !== "member" && claims.role !== "administrator") return null;
-    if (
-      claims.permissions !== undefined &&
-      (!claims.permissions || typeof claims.permissions !== "object" || Array.isArray(claims.permissions))
-    )
-      return null;
-    // #666 A3：token_version 若存在必须为非负整数；缺省 = 无吊销要求（兼容旧 token）。
-    if (
-      claims.token_version !== undefined &&
-      (typeof claims.token_version !== "number" || !Number.isInteger(claims.token_version) || claims.token_version < 0)
-    )
-      return null;
-    return claims;
-  } catch {
-    return null;
-  }
+  const claims = decodeJsonPart<AdminClaims | null>(body);
+  if (!claimsShapeOk(claims)) return null;
+  if (claims.exp * 1000 <= nowMs) return null;
+  if (!claimsOptionalFieldsOk(claims)) return null;
+  return claims;
 }
