@@ -126,8 +126,9 @@
 - [ ] C2：基于生产 RUM（LCP / INP / CLS P75）与买手任务耗时对照决定是否启动前端轻量 UI Kit 原型门禁（`/dev/kit`）
 - [ ] C3：全量技能切离老 `cf-tracking`（`t.isuyee.com`）后归档退役旧 Worker 与冗余脚本
 
-### Wave D · 缓存管理重构（2026-12-13 会话 `session-1d37000f-…` 重规划）
+### Wave D · 缓存管理重构（**2026-12-13 用户定案：全项目重构的最高优先批次，未改变整体方向**）
 > 完整方案：`docs/superpowers/plans/2026-12-13-cache-management-refactor.md`（demo = `.agents/worktrees/ip-reputation-hotpath-opt/tmp/dsh-diag-2026-12-13/cache-swr-demo.test.ts`）。
+> 优先级说明（用户 2026-12-13）：缓存管理只是**提到最高优先**，仍是同一「整个项目重构」目标的子批；Wave D 收尾后回到 tracker/std 平面其余靶区。
 > 目标：统一读 port + TTL/键 SSOT + 真 SWR 全覆盖（内容 memo / Landing / offer-capacity 现均为「过期即同步回源、无 SWR 旧值」，demo C/D/F 已证实）。
 - [x] D-P1：内容 memo 真 SWR（PR #1403 已合入）——`memoGet` 返回 `hit|stale`（SWR 窗 = selector SWR），`readLiveClickConfigCached`/`readLandingHtmlCached` 窗口内返回旧值 + `scheduleSwrRefresh` 单飞后台刷新；冷回源与 SWR 复用同一 `fillFresh`/`fillLandingFresh`（cache_api→kv→singleflight D1，杜绝两份回源路径）
 - [x] D-P2：offer-capacity memo 真 SWR（PR #1403 已合入）——`capacityFreshness` 统一 hit/stale/out；**高水位（≥90%）条目不放行 SWR**（近满精准止停语义保留，既有高水位测试仍断言 20s 时回源 d1）；memo 过期窗口内返回旧值 + 单飞后台刷新
@@ -135,3 +136,5 @@
 - [ ] D-P4：TTL/键 SSOT 审计收敛（全仓 grep `CACHE_TTL`/`expirationTtl`/`max-age`，按 AGENTS §3.4 统一到 `CLICK_CONFIG_CACHE_TTL` 派生）
 - [ ] D-P5：写端失效闭环（编辑 → bump epoch/version + L0 invalidate 显式化；补「编辑即失效 + 新读命中」往返测试）
 - [ ] D-验：固化 `cache-swr-contract.test.ts`（A–F 全断言真 SWR 基线）+ `--strict` PASS + 生产 health/命中率回读
+
+> **Wave D 收尾后恢复的等待靶区（tracker/std 平面）**：`campaign-lifecycle.ts prepareCampaignActivation`（130 行/44）、`conversion-context.ts drainConversionContexts`（118 行/42）、`postback-outbound.ts`（文件 422 行 + resolveMacroValue 17 / isS2SPostback 20 / buildPostbackRequests 30）、`clicks.ts`（clickDetailQuery 18 + 内联 34）、`simulate.ts(26)`、`users.ts(96 行/26)` 及全仓其余 complexity/max-lines 余项。
