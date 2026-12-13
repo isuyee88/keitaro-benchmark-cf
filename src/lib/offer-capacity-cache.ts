@@ -49,6 +49,7 @@ import type { NetworkOfferParameter } from "./network-offer-parameters";
 import type { OfferLandingMetadata } from "./offer-landing-metadata";
 import { recordCacheOutcome, type CacheOutcome } from "./cache-telemetry";
 import { writeCacheOutcomePoint } from "./cache-telemetry-ae";
+import { scheduleSwrRefresh } from "./tiered-cache";
 import type { Env } from "../types";
 
 /** resolveCapacityOffer 的返回形状（null = 无可服务 Offer）。 */
@@ -91,6 +92,7 @@ const memo = new Map<string, Entry>();
 /** 测试/运维：清空进程内 memo（不影响缓存语义）。 */
 export function resetCapacityMemo(): void {
   memo.clear();
+  memoSwrRefreshInFlight.clear();
 }
 
 /** #932：写回路径直接把新 epoch 的完整 CapacityOffer 写入本 isolate memo（避免同 isolate 再读 KV/Cache）。 */
@@ -118,6 +120,8 @@ function recordCap(env: Env, outcome: CacheOutcome, cohort: string): void {
 
 /** 冷回源 singleflight：同 isolate 并发判定同 Offer 时只回源一次（防击穿，削 900ms 尖峰）。 */
 const inFlight = new Map<string, Promise<CapacityOffer>>();
+/** memo SWR 后台刷新 singleflight（防惊群，一次过期只后台刷一次）。 */
+const memoSwrRefreshInFlight = new Map<string, Promise<void>>();
 
 function apiCache(): Promise<LiveConfigApiCache> | null {
   return liveConfigApiCache();
@@ -219,19 +223,25 @@ export function isHighWatermarkCapacity(entry: Entry): boolean {
   return dayHigh || totalHigh;
 }
 
-const fresh = (
+/** 统一新鲜度判定：新鲜(hit)/SWR 宽限(stale)/失效(out)；高水位收窄有效 TTL 且**不放行 SWR**（近满需精准止停）。 */
+function capacityFreshness(
   entry: Entry,
   wallNow: number,
   ttlMs: number,
+  swrMs: number,
   businessNowMs: number,
   highWatermarkTtlMs: number,
-): boolean => {
-  const effectiveTtl = isHighWatermarkCapacity(entry) ? Math.min(ttlMs, highWatermarkTtlMs) : ttlMs;
-  return wallNow - entry.at >= 0 && wallNow - entry.at <= effectiveTtl && isSameCapacityDay(entry, businessNowMs);
-};
+): "hit" | "stale" | "out" {
+  const highWatermark = isHighWatermarkCapacity(entry);
+  const effectiveTtl = highWatermark ? Math.min(ttlMs, highWatermarkTtlMs) : ttlMs;
+  const age = wallNow - entry.at;
+  if (age < 0 || !isSameCapacityDay(entry, businessNowMs)) return "out";
+  if (age <= effectiveTtl) return "hit";
+  if (highWatermark || swrMs <= 0 || age > effectiveTtl + swrMs) return "out";
+  return "stale";
+}
 
-/**
- * 回源 D1。**必须保持调用方原本的参数个数**：调用方没给 nowMs 时不传第三参，
+/** 回源 D1。**必须保持调用方原本的参数个数**：调用方没给 nowMs 时不传第三参，
  * 不写 `resolveCapacityOffer(db, offerId, undefined)`——多一个实参就改变了可观察的调用契约
  * （既有测试按 2 参断言回源调用，业务时钟缺省也应继续由被调方自己取 Date.now()）。
  */
@@ -371,7 +381,7 @@ async function readCapacityFromCacheApi(
     apiFailed = true;
     fromApi = undefined;
   }
-  const apiFresh = fromApi && fresh(fromApi, Date.now(), ttlMs, businessNow, highWatermarkMs);
+  const apiFresh = fromApi && capacityFreshness(fromApi, Date.now(), ttlMs, 0, businessNow, highWatermarkMs) === "hit";
   observe?.(
     "cache_api",
     apiFailed ? "error" : apiFresh ? "hit" : fromApi ? "stale" : "miss",
@@ -395,7 +405,8 @@ async function readCapacityFromKv(
   const kvStarted = observe ? performance.now() : 0;
   try {
     const parsed = parse(await kv.get(keys.kvKey, { cacheTtl: Math.max(30, Math.round(ttlMs / 1000)) }));
-    const kvFresh = parsed.hit && fresh(parsed.entry, Date.now(), ttlMs, businessNow, highWatermarkMs);
+    const kvFresh =
+      parsed.hit && capacityFreshness(parsed.entry, Date.now(), ttlMs, 0, businessNow, highWatermarkMs) === "hit";
     observe?.("kv", kvFresh ? "hit" : parsed.hit ? "stale" : "miss", undefined, performance.now() - kvStarted);
     if (parsed.hit && kvFresh) {
       memo.set(keys.memoKey, parsed.entry);
@@ -456,17 +467,20 @@ function bypassToD1(
 function readCapacityFromMemo(
   keys: ReturnType<typeof scopedCapacityKeys>,
   ttlMs: number,
+  swrMs: number,
   businessNow: number,
   highWatermarkMs: number,
   observe?: ObserveConfigCache,
-): Entry | null {
+): { state: "hit" | "stale"; entry: Entry } | null {
   const hitMemo = memo.get(keys.memoKey);
-  if (hitMemo && fresh(hitMemo, Date.now(), ttlMs, businessNow, highWatermarkMs)) {
-    observe?.("memo", "hit");
-    return hitMemo;
+  if (!hitMemo) {
+    observe?.("memo", "miss");
+    return null;
   }
-  observe?.("memo", hitMemo ? "stale" : "miss");
-  return null;
+  const freshness = capacityFreshness(hitMemo, Date.now(), ttlMs, swrMs, businessNow, highWatermarkMs);
+  if (freshness === "out") memo.delete(keys.memoKey);
+  observe?.("memo", freshness === "hit" ? "hit" : "stale");
+  return freshness === "out" ? null : { state: freshness, entry: hitMemo };
 }
 
 /**
@@ -496,27 +510,29 @@ export async function resolveCapacityOfferCached(
   const ttlMs = capacityCacheTtlMs(env);
   const highWatermarkMs = capacityHighWatermarkTtlMs(env);
   const businessNow = nowMs ?? Date.now();
-  const memoHit = readCapacityFromMemo(keys, ttlMs, businessNow, highWatermarkMs, observe);
-  if (memoHit) {
+  // SWR 宽限 = 一个内容 TTL（无新增开关）：过期但同 isolate 在窗口内返回旧值 + 单飞后台刷新。
+  const fillCapacityFresh = async (): Promise<CapacityOffer> => {
+    const apiHit = await readCapacityFromCacheApi(keys, ttlMs, businessNow, highWatermarkMs, observe);
+    if (apiHit) {
+      memo.set(keys.memoKey, apiHit);
+      emitCapacityHit(env, "cache", onSource);
+      return apiHit.value;
+    }
+    const kvHit = await readCapacityFromKv(env, keys, ttlMs, businessNow, highWatermarkMs, defer, observe);
+    if (kvHit) {
+      emitCapacityHit(env, "kv", onSource);
+      return kvHit.value;
+    }
+    const value = await fillCapacitySingleflight(env, db, offerId, keys, nowMs, defer, observe);
+    onSource?.("d1");
+    recordCap(env, "miss", "d1");
+    return value;
+  };
+  const memoRead = readCapacityFromMemo(keys, ttlMs, ttlMs, businessNow, highWatermarkMs, observe);
+  if (memoRead) {
     emitCapacityHit(env, "memo", onSource);
-    return memoHit.value;
+    if (memoRead.state === "stale") scheduleSwrRefresh(memoSwrRefreshInFlight, keys.memoKey, fillCapacityFresh, defer);
+    return memoRead.entry.value;
   }
-
-  const apiHit = await readCapacityFromCacheApi(keys, ttlMs, businessNow, highWatermarkMs, observe);
-  if (apiHit) {
-    memo.set(keys.memoKey, apiHit);
-    emitCapacityHit(env, "cache", onSource);
-    return apiHit.value;
-  }
-
-  const kvHit = await readCapacityFromKv(env, keys, ttlMs, businessNow, highWatermarkMs, defer, observe);
-  if (kvHit) {
-    emitCapacityHit(env, "kv", onSource);
-    return kvHit.value;
-  }
-
-  const value = await fillCapacitySingleflight(env, db, offerId, keys, nowMs, defer, observe);
-  onSource?.("d1");
-  recordCap(env, "miss", "d1");
-  return value;
+  return fillCapacityFresh();
 }
