@@ -47,11 +47,19 @@ export type RuntimeTunables = z.infer<typeof runtimeTunablesSchema>;
 const TUNABLES_MEMO_MS = 5_000;
 let tunablesMemo: { at: number; value: RuntimeTunables | null } | null = null;
 let tunablesInFlight: Promise<RuntimeTunables | null> | null = null;
+/** 最近一次求值诊断（供 Server-Timing 观测根因，勿依赖此做逻辑）。 */
+let tunablesDebug: string | null = null;
 
 /** 测试隔离用：清空 memo 与单飞。 */
 export function resetRuntimeTunables(): void {
   tunablesMemo = null;
   tunablesInFlight = null;
+  tunablesDebug = null;
+}
+
+/** 最近一次求值结果诊断：ok:<ttl> / err:<errorCode> / sentinel / noload / throw:<msg> / nobinding。 */
+export function getRuntimeTunablesDebug(): string | null {
+  return tunablesDebug;
 }
 
 /** 同步读取当前生效的 Flagship 调参（memo 过期/未加载 → null，getter 自动走 env 兜底）。 */
@@ -76,7 +84,10 @@ async function fetchRuntimeTunables(
   flagKey: string,
   context?: Record<string, unknown>,
 ): Promise<RuntimeTunables | null> {
-  if (!binding || typeof binding.getObjectDetails !== "function") return null;
+  if (!binding || typeof binding.getObjectDetails !== "function") {
+    tunablesDebug = "nobinding";
+    return null;
+  }
   try {
     const details = await binding.getObjectDetails<Record<string, unknown>>(
       flagKey,
@@ -86,9 +97,20 @@ async function fetchRuntimeTunables(
       context ?? {},
     );
     // 诚实判定：缺失/失败（errorCode）或原样回退哨兵 → 视为未配置。
-    if (details.errorCode || details.value === FLAG_ABSENT_SENTINEL) return null;
-    return normalizeTunables(details.value);
-  } catch {
+    if (details.errorCode) {
+      tunablesDebug = `err:${details.errorCode}`;
+      return null;
+    }
+    if (details.value === FLAG_ABSENT_SENTINEL) {
+      tunablesDebug = "sentinel";
+      return null;
+    }
+    const value = normalizeTunables(details.value);
+    tunablesDebug =
+      value && value.configCacheTtlSeconds !== undefined ? `ok:${value.configCacheTtlSeconds}` : "unparseable";
+    return value;
+  } catch (error) {
+    tunablesDebug = `throw:${error instanceof Error ? error.message.slice(0, 60) : String(error)}`;
     return null;
   }
 }
