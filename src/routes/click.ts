@@ -12,6 +12,7 @@ import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import {
   readLandingHtmlCached,
+  liveConfigCacheTtlSeconds,
   readLiveClickConfigCached,
   type LandingHtmlValue,
   type LiveConfig,
@@ -227,6 +228,8 @@ click.get("/:token", async (c) => {
       }
     },
   });
+  // 生效 TTL 观测通道：Dashboard 改 runtime-tunables 后 ~5s，此处应变为新值（真实浏览器 DevTools 可见）。
+  collectClickSpan(c, `cfg-ttl:${liveConfigCacheTtlSeconds(env)}`, 0);
   if (/^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
     // Public IDs are not capabilities: primary Campaign state must authorize every click.
     // Query parameters describe inbound traffic and never select the delivery target.
