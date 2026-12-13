@@ -1,16 +1,10 @@
 // ip-reputation-lookup.ts —— 点击热路径的索引读取：KV 分桶 + Cache API + 代际指针。
-// 代际指针在 isolate 内 memo 默认 24h（IPDB_GENERATION_TTL_SEC），避免每击多读一次 KV；桶读取走 Cache API（默认 24h），冷读回源 KV。
+// 代际指针逻辑与 isolate memo 的唯一真源在 ip-reputation-generation.ts（本文件仅消费）。
 // ASN 列表是代际内不变量（随代际切换一次写、7 天 TTL），因此在 isolate 内 memo：每击累计 KV 往返
 // 从 3 次（bucket + hosting + vpn）降到 1 次（bucket 命中 Cache API 后为 0 次）。
 // 任何读取失败都返回 null → 分类器回落 unclassified（fail-open，不阻断点击）。
 import type { Env } from "../types";
-import {
-  KV_EDGE_CACHE_TTL_MAX_SEC,
-  contentKvCacheTtlSeconds,
-  ipdbAsnMissingTtlSeconds,
-  ipdbBucketCacheTtlSeconds,
-  ipdbGenerationTtlSeconds,
-} from "./env-tuning";
+import { contentKvCacheTtlSeconds, ipdbAsnMissingTtlSeconds, ipdbBucketCacheTtlSeconds } from "./env-tuning";
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
@@ -19,6 +13,17 @@ import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import { recordCacheOutcome } from "./cache-telemetry";
 import { readKvTextStatus } from "../infra/cache";
+import {
+  generationKey,
+  readGeneration,
+  resetIpReputationGenerationMemo,
+  type IpdbPart,
+  type IpdbSource,
+  type IpdbOutcome,
+  type ObserveIpdbRead,
+} from "./ip-reputation-generation";
+
+export { resetIpReputationGenerationMemo, type IpdbPart, type IpdbSource, type IpdbOutcome, type ObserveIpdbRead };
 
 type IpLookupEnv = Pick<
   Env,
@@ -30,112 +35,12 @@ type IpLookupEnv = Pick<
   | "IPDB_ASN_MISSING_TTL_MS"
   | "IPDB_BUCKET_CACHE_TTL_SEC"
 >;
-const GENERATION_KEY = "ipdb:idx:gen";
 const ASN_ERROR_RETRY_MS = 5_000;
 const ASN_MEMO_MAX_ENTRIES = 16;
 
-export type IpdbPart = "generation" | "metadata" | "bucket" | "asn_hosting" | "asn_vpn" | "carrier";
-export type IpdbSource = "memo" | "cache_api" | "kv";
-export type IpdbOutcome = "value" | "empty" | "error" | "miss" | "stale" | "pending";
-export type ObserveIpdbRead = (
-  part: IpdbPart,
-  source: IpdbSource,
-  outcome: IpdbOutcome,
-  ms?: number,
-  generation?: string,
-) => void;
-
-let generationMemo: { value: string | null; at: number; outcome: IpdbOutcome } | null = null;
 type AsnMemoEntry<T> = { value: T | null; expiresAt: number | null; failed?: true };
 /** ASN 列表 isolate 内 memo：key = `<gen>:<kind>`；缺键只短暂缓存以等待 KV 跨键传播。 */
 const asnMemo = new Map<string, AsnMemoEntry<number[]>>();
-
-function generationKey(gen: string, base: string): string {
-  return base.replace("ipdb:idx:", `ipdb:idx:${gen}:`);
-}
-
-/** gen 指针的边缘缓存 TTL：与 isolate memo（IPDB_GENERATION_TTL_SEC，默认 86400s）对齐并夹到 KV 上限。 */
-function generationEdgeTtlSec(env: IpLookupEnv): number {
-  return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, ipdbGenerationTtlSeconds(env));
-}
-
-async function readGenerationMeta(env: IpLookupEnv, gen: string, observe?: ObserveIpdbRead): Promise<string | null> {
-  const started = observe ? performance.now() : 0;
-  observe?.("metadata", "kv", "pending");
-  let value: string | null = null;
-  let outcome: IpdbOutcome = "error";
-  // KV 跨键复制无序：指针可见不代表桶已可见。meta 最后写且必须完整，才把“缺桶”解释为空。
-  // meta 对每个代际不可变 → 可与内容键同源长缓存。
-  const metaRes = await readKvTextStatus(env.IP_DB_CACHE, `ipdb:idx:${gen}:meta`, {
-    cacheTtl: contentKvCacheTtlSeconds(env),
-  });
-  if (metaRes.status === "hit") {
-    try {
-      const parsed = JSON.parse(metaRes.value) as { version?: unknown; generation?: unknown; complete?: unknown };
-      if (parsed.version === 2 && parsed.generation === gen && parsed.complete === true) value = gen;
-    } catch {
-      value = null;
-    }
-    outcome = value ? "value" : "error";
-  } else if (metaRes.status === "miss") {
-    outcome = "empty";
-  }
-  observe?.("metadata", "kv", outcome, performance.now() - started, value ?? undefined);
-  return value;
-}
-
-async function fetchGenerationFromKv(env: IpLookupEnv, observe?: ObserveIpdbRead): Promise<string | null> {
-  const started = observe ? performance.now() : 0;
-  let value: string | null = null;
-  let outcome: IpdbOutcome = "error";
-  // #1187：裸读会退回 KV 默认 60s 边缘缓存且冷 isolate 每击回中心（实测冷击 ipdb=365ms）。
-  // gen 指针边缘缓存（默认 86400s）后，冷 colo 的间隔点击不再逐击回中心。
-  observe?.("generation", "kv", "pending");
-  const genRes = await readKvTextStatus(env.IP_DB_CACHE, GENERATION_KEY, {
-    cacheTtl: generationEdgeTtlSec(env),
-  });
-  if (genRes.status === "error") {
-    observe?.("generation", "kv", "error", performance.now() - started);
-  } else {
-    const gen = genRes.status === "hit" ? genRes.value : null;
-    observe?.("generation", "kv", gen ? "value" : "empty", performance.now() - started);
-    if (gen) {
-      value = await readGenerationMeta(env, gen, observe);
-      outcome = value ? "value" : "error";
-    } else {
-      outcome = "empty";
-    }
-  }
-  generationMemo = { value, at: Date.now(), outcome };
-  return value;
-}
-
-async function readGeneration(
-  env: IpLookupEnv,
-  now: number,
-  defer?: (task: Promise<unknown>) => void,
-  observe?: ObserveIpdbRead,
-): Promise<string | null> {
-  if (generationMemo && now - generationMemo.at < ipdbGenerationTtlSeconds(env) * 1000) {
-    observe?.("generation", "memo", generationMemo.outcome, 0, generationMemo.value ?? undefined);
-    return generationMemo.value;
-  }
-  // SWR：热 isolate 已有有效代际指针且处于点击热路径时，0ms 返回旧代际，后台 waitUntil 静默刷新，
-  // 消除到期时的 2 跳串行 KV（gen + meta）阻塞。
-  if (generationMemo?.value && defer) {
-    const generation = generationMemo.value;
-    generationMemo = { ...generationMemo, at: now };
-    observe?.("generation", "memo", "stale", 0, generation);
-    defer(fetchGenerationFromKv(env).catch(() => null));
-    return generationMemo.value;
-  }
-  return fetchGenerationFromKv(env, observe);
-}
-
-/** 测试/管理端可主动失效 isolate 内代际缓存。 */
-export function resetIpReputationGenerationMemo(): void {
-  generationMemo = null;
-}
 
 const carrierMemo = new Map<string, AsnMemoEntry<Record<string, string>>>();
 
