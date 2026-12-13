@@ -69,138 +69,196 @@ function parseFlow(input: unknown): FlowRuntimeVersionInput {
 // Identify only an explicit anchor href placeholder. This lexer never rewrites
 // the document. Delivery must use HTMLRewriter's actual `a[href]` element handler.
 // Raw text, comments and duplicate href attributes cannot activate a capability.
+
+const RAW_TEXT_TAGS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+]);
+const VOID_ELEMENTS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+const INERT_CONTEXTS = new Set(["select", "option", "template", "frameset"]);
+
+function skipHtmlComment(html: string, start: number): number | null {
+  const end = html.indexOf("-->", start + 4);
+  return end < 0 ? null : end + 3;
+}
+
+function skipDeclaration(html: string, start: number): number | null {
+  let cursor = start + 2;
+  let quote = "";
+  while (cursor < html.length) {
+    const char = html[cursor];
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === ">") {
+      cursor++;
+      break;
+    }
+    cursor++;
+  }
+  return cursor > html.length || html[cursor - 1] !== ">" ? null : cursor;
+}
+
+function readTagName(html: string, start: number): { name: string; cursor: number } | null {
+  let cursor = start;
+  if (!/[A-Za-z]/.test(html[cursor] ?? "")) return null;
+  while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
+  return { name: html.slice(start, cursor).toLowerCase(), cursor };
+}
+
+function parseAttributeValue(html: string, cursor: number): { value: string; cursor: number } | null {
+  let at = cursor;
+  while (/[\t\n\f\r ]/.test(html[at] ?? "")) at++;
+  const quote = html[at];
+  if (quote === "'" || quote === '"') {
+    const end = html.indexOf(quote, at + 1);
+    if (end < 0) return null;
+    return { value: html.slice(at + 1, end), cursor: end + 1 };
+  }
+  const valueStart = at;
+  while (at < html.length && !/[\t\n\f\r >]/.test(html[at])) at++;
+  return { value: html.slice(valueStart, at), cursor: at };
+}
+
+function parseAttributes(
+  html: string,
+  cursor: number,
+): { attributes: { name: string; value: string }[]; cursor: number } | null {
+  const attributes: { name: string; value: string }[] = [];
+  while (cursor < html.length) {
+    while (/[\t\n\f\r /]/.test(html[cursor] ?? "")) cursor++;
+    if (html[cursor] === ">") {
+      cursor++;
+      return { attributes, cursor };
+    }
+    const attributeStart = cursor;
+    while (cursor < html.length && !/[\t\n\f\r />=]/.test(html[cursor])) cursor++;
+    if (cursor === attributeStart) {
+      cursor++;
+      continue;
+    }
+    const attributeName = html.slice(attributeStart, cursor).toLowerCase();
+    while (/[\t\n\f\r ]/.test(html[cursor] ?? "")) cursor++;
+    let value = "";
+    if (html[cursor] === "=") {
+      const parsedValue = parseAttributeValue(html, cursor + 1);
+      if (parsedValue === null) return null;
+      value = parsedValue.value;
+      cursor = parsedValue.cursor;
+    }
+    attributes.push({ name: attributeName, value });
+  }
+  return null;
+}
+
+function skipRawText(html: string, from: number, name: string): number | null {
+  const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "ig");
+  close.lastIndex = from;
+  const match = close.exec(html);
+  if (!match) return null;
+  const end = html.indexOf(">", match.index);
+  if (end < 0) return null;
+  return end + 1;
+}
+
+function skipClosingTag(html: string, start: number, stack: string[]): number | null {
+  let cursor = start + 2;
+  while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
+  const closingName = html.slice(start + 2, cursor).toLowerCase();
+  const end = html.indexOf(">", cursor);
+  if (!closingName || end < 0) return null;
+  const stackIndex = stack.lastIndexOf(closingName);
+  if (stackIndex >= 0) stack.splice(stackIndex);
+  return end + 1;
+}
+
+function isOfferAnchor(
+  attributes: readonly { name: string; value: string }[],
+  stack: readonly string[],
+  inertContexts: ReadonlySet<string>,
+): boolean {
+  if (inertContexts.has(stack[stack.length - 1] ?? "")) return false;
+  const hrefs = attributes.filter((attribute) => attribute.name === "href");
+  return hrefs.length === 1 && hrefs[0].value === "{offer}";
+}
+
+function advancePastRawTextSection(html: string, offset: number, name: string): number | null {
+  if (name === "plaintext") return null;
+  return skipRawText(html, offset, name);
+}
+
+function anchorActivatesCta(
+  name: string,
+  attributes: readonly { name: string; value: string }[],
+  stack: readonly string[],
+): boolean {
+  return name === "a" && isOfferAnchor(attributes, stack, INERT_CONTEXTS);
+}
+
+function skipMarkupPreamble(html: string, start: number): number | null {
+  if (html.startsWith("<!--", start)) return skipHtmlComment(html, start);
+  return skipDeclaration(html, start);
+}
+
 function hasCta(html: string): boolean {
-  let offset = 0;
-  const rawText = new Set([
-    "script",
-    "style",
-    "textarea",
-    "title",
-    "xmp",
-    "iframe",
-    "noembed",
-    "noframes",
-    "noscript",
-    "plaintext",
-  ]);
-  const voidElements = new Set([
-    "area",
-    "base",
-    "br",
-    "col",
-    "embed",
-    "hr",
-    "img",
-    "input",
-    "link",
-    "meta",
-    "param",
-    "source",
-    "track",
-    "wbr",
-  ]);
   const stack: string[] = [];
-  const inertContexts = new Set(["select", "option", "template", "frameset"]);
+  let offset = 0;
   while (offset < html.length) {
     const start = html.indexOf("<", offset);
     if (start < 0) return false;
-    if (html.startsWith("<!--", start)) {
-      const end = html.indexOf("-->", start + 4);
-      if (end < 0) return false;
-      offset = end + 3;
-      continue;
-    }
-    if (html[start + 1] === "!" || html[start + 1] === "?") {
-      let cursor = start + 2;
-      let quote = "";
-      while (cursor < html.length) {
-        const char = html[cursor];
-        if (quote) {
-          if (char === quote) quote = "";
-        } else if (char === "'" || char === '"') {
-          quote = char;
-        } else if (char === ">") {
-          cursor++;
-          break;
-        }
-        cursor++;
-      }
-      if (cursor > html.length || html[cursor - 1] !== ">") return false;
-      offset = cursor;
+    if (html.startsWith("<!--", start) || html[start + 1] === "!" || html[start + 1] === "?") {
+      const next = skipMarkupPreamble(html, start);
+      if (next === null) return false;
+      offset = next;
       continue;
     }
     if (html[start + 1] === "/") {
-      let cursor = start + 2;
-      while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
-      const closingName = html.slice(start + 2, cursor).toLowerCase();
-      const end = html.indexOf(">", cursor);
-      if (!closingName || end < 0) return false;
-      const stackIndex = stack.lastIndexOf(closingName);
-      if (stackIndex >= 0) stack.splice(stackIndex);
-      offset = end + 1;
+      const next = skipClosingTag(html, start, stack);
+      if (next === null) return false;
+      offset = next;
       continue;
     }
-    let cursor = start + 1;
-    if (!/[A-Za-z]/.test(html[cursor] ?? "")) {
-      offset = cursor;
+    const parsed = readTagName(html, start + 1);
+    if (!parsed) {
+      offset = start + 1;
       continue;
     }
-    while (/[A-Za-z0-9:-]/.test(html[cursor] ?? "")) cursor++;
-    const name = html.slice(start + 1, cursor).toLowerCase();
-    const attributes: { name: string; value: string }[] = [];
-    let closed = false;
-    while (cursor < html.length) {
-      while (/[\t\n\f\r /]/.test(html[cursor] ?? "")) cursor++;
-      if (html[cursor] === ">") {
-        cursor++;
-        closed = true;
-        break;
-      }
-      const attributeStart = cursor;
-      while (cursor < html.length && !/[\t\n\f\r />=]/.test(html[cursor])) cursor++;
-      if (cursor === attributeStart) {
-        cursor++;
-        continue;
-      }
-      const attributeName = html.slice(attributeStart, cursor).toLowerCase();
-      while (/[\t\n\f\r ]/.test(html[cursor] ?? "")) cursor++;
-      let value = "";
-      if (html[cursor] === "=") {
-        cursor++;
-        while (/[\t\n\f\r ]/.test(html[cursor] ?? "")) cursor++;
-        const quote = html[cursor];
-        if (quote === "'" || quote === '"') {
-          const end = html.indexOf(quote, cursor + 1);
-          if (end < 0) return false;
-          value = html.slice(cursor + 1, end);
-          cursor = end + 1;
-        } else {
-          const valueStart = cursor;
-          while (cursor < html.length && !/[\t\n\f\r >]/.test(html[cursor])) cursor++;
-          value = html.slice(valueStart, cursor);
-        }
-      }
-      attributes.push({ name: attributeName, value });
-    }
-    if (!closed) return false;
-    if (name === "a") {
-      const hrefs = attributes.filter((attribute) => attribute.name === "href");
-      if (hrefs.length === 1 && hrefs[0].value === "{offer}" && !stack.some((parent) => inertContexts.has(parent)))
-        return true;
-    }
-    offset = cursor;
-    if (rawText.has(name)) {
-      if (name === "plaintext") return false;
-      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "ig");
-      close.lastIndex = offset;
-      const match = close.exec(html);
-      if (!match) return false;
-      const end = html.indexOf(">", match.index);
-      if (end < 0) return false;
-      offset = end + 1;
+    const name = parsed.name;
+    const attrs = parseAttributes(html, parsed.cursor);
+    if (!attrs) return false;
+    if (anchorActivatesCta(name, attrs.attributes, stack)) return true;
+    offset = attrs.cursor;
+    if (RAW_TEXT_TAGS.has(name)) {
+      const next = advancePastRawTextSection(html, offset, name);
+      if (next === null) return false;
+      offset = next;
       continue;
     }
-    if (!voidElements.has(name)) stack.push(name);
+    if (!VOID_ELEMENTS.has(name)) stack.push(name);
   }
   return false;
 }
