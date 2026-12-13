@@ -71,61 +71,97 @@ export function guardSharedCampaignRoutes(query: EntityQuery, checks: RouteCheck
   return { sql: query.sql + conditions.map((condition) => ` AND ${condition}`).join(""), params };
 }
 
-/** Validate the prepared routing and bind its exact dependencies to the eventual write. */
-export async function prepareCampaignActivation(
+type RevisionRow = {
+  id: number;
+  schema_revision: string;
+  runtime_revision: string;
+  weight: number;
+  is_default: number;
+};
+
+type ActivationContext = { generation: { generation: number } | null; revisions: RevisionRow[] };
+
+async function loadActivationContext(db: D1Database, campaignId?: string): Promise<ActivationContext> {
+  if (!campaignId) return { generation: null, revisions: [] };
+  const [generation, revisions] = await Promise.all([
+    queryOne<{ generation: number }>(db, "SELECT generation FROM flow_campaign_publications WHERE campaign_id=?", [
+      campaignId,
+    ]),
+    queryAll<RevisionRow>(db, activeFlows, [campaignId]),
+  ]);
+  return { generation, revisions };
+}
+
+type EditSwap = { flowId: string; replacement?: Record<string, unknown> } | undefined;
+
+function collectFlowDetails(
   db: D1Database,
-  next: Record<string, unknown>,
-  requestUrl: string,
+  revisions: RevisionRow[],
+  edit: EditSwap,
   campaignId?: string,
-  edit?: { flowId: string; replacement?: Record<string, unknown> },
-  trackerOrigin?: string,
-  environment: LandingPublicationEnvironment = {},
-): Promise<{ error: string } | PreparedRoutes> {
-  const generation = campaignId
-    ? await queryOne<{ generation: number }>(
-        db,
-        "SELECT generation FROM flow_campaign_publications WHERE campaign_id=?",
-        [campaignId],
-      )
-    : null;
-  const revisions = campaignId
-    ? await queryAll<{
-        id: number;
-        schema_revision: string;
-        runtime_revision: string;
-        weight: number;
-        is_default: number;
-      }>(db, activeFlows, [campaignId])
-    : [];
+): Promise<Array<Record<string, unknown> | null>> {
+  const details: Array<Record<string, unknown> | null> = [];
+  return (async () => {
+    for (const revision of revisions) {
+      if (String(revision.id) === edit?.flowId) continue;
+      const detail = await loadFlowDetail(db, String(revision.id));
+      details.push(detail ? { ...detail, weight: revision.weight, is_default: revision.is_default } : null);
+    }
+    if (edit?.replacement && edit.replacement.state === "active" && String(edit.replacement.campaign_id) === campaignId)
+      details.push(edit.replacement);
+    return details;
+  })();
+}
+
+type OfferGuard = Exclude<Awaited<ReturnType<typeof prepareIndependentOfferTargets>>, { error: string }>;
+type CombinedOfferGuard = Exclude<Awaited<ReturnType<typeof combineIndependentTargetGuards>>, { error: string }>;
+type OriginalOffers = Exclude<Awaited<ReturnType<typeof prepareOfferUrlTargets>>, { error: string }>;
+
+type FlowValidationResult =
+  | {
+      ok: true;
+      refs: Array<{ type: "offer" | "landing" | "campaign"; id: string }>;
+      offerGuards: OfferGuard[];
+      independentIds: string[];
+      runtimeGuards: LandingPublicationGuard[];
+      coversAll: boolean;
+    }
+  | { ok: false; error: string };
+
+/** 该 Flow 是否无条件覆盖全部流量（default 或无滤独立/强权重），驱动「必须有 fallback 或无条件目标」判定。 */
+function coversAllFor(detail: Record<string, unknown>, campaign: Record<string, unknown>): boolean {
+  const filters = parseFlowFilters(detail.filters);
+  const unconditional = filters.ok && filters.config.rows.length === 0;
+  const kind = Number(detail.is_default ?? 0);
+  return (
+    kind === 1 || (unconditional && (kind === 2 || campaign.flow_rotation !== "weighted" || Number(detail.weight) > 0))
+  );
+}
+
+async function validateFlowRoutes(
+  db: D1Database,
+  details: Array<Record<string, unknown> | null>,
+  fallback: string,
+  requestUrl: string,
+  trackerOrigin: string | undefined,
+  campaign: Record<string, unknown>,
+  environment: LandingPublicationEnvironment,
+): Promise<FlowValidationResult> {
   const refs: Array<{ type: "offer" | "landing" | "campaign"; id: string }> = [];
-  const fallback = String(next.default_offer_id || "");
   if (fallback) refs.push({ type: "offer", id: fallback });
-  let coversAll = false;
+  const offerGuards: OfferGuard[] = [];
   const independentIds: string[] = [];
   const runtimeGuards: LandingPublicationGuard[] = [];
-  const offerGuards: Array<Exclude<Awaited<ReturnType<typeof prepareIndependentOfferTargets>>, { error: string }>> = [];
-  const details: Array<Record<string, unknown> | null> = [];
-  for (const revision of revisions) {
-    if (String(revision.id) === edit?.flowId) continue;
-    const detail = await loadFlowDetail(db, String(revision.id));
-    details.push(detail ? { ...detail, weight: revision.weight, is_default: revision.is_default } : null);
-  }
-  if (edit?.replacement?.state === "active" && String(edit.replacement.campaign_id) === campaignId)
-    details.push(edit.replacement);
+  let coversAll = false;
   for (const detail of details) {
-    if (!detail) return { error: "Flow changed; reload Campaign before activating" };
-    const issue = await validatePreparedFlowTargets(db, detail, fallback, requestUrl, {
-      trackerOrigin,
-      campaign: next,
-    });
-    if (issue) return { error: `Flow ${issue.flowId} ${issue.targetType} ${issue.targetId}: ${issue.reason}` };
+    if (!detail) return { ok: false, error: "Flow changed; reload Campaign before activating" };
+    const issue = await validatePreparedFlowTargets(db, detail, fallback, requestUrl, { trackerOrigin, campaign });
+    if (issue)
+      return { ok: false, error: `Flow ${issue.flowId} ${issue.targetType} ${issue.targetId}: ${issue.reason}` };
     refs.push(...gatherPreparedFlowTargetReferences(detail, fallback, requestUrl));
     if (detail.landing_offer_mode === "independent") {
-      const offerGuard = await prepareIndependentOfferTargets(db, detail, requestUrl, {
-        trackerOrigin,
-        campaign: next,
-      });
-      if ("error" in offerGuard) return offerGuard;
+      const offerGuard = await prepareIndependentOfferTargets(db, detail, requestUrl, { trackerOrigin, campaign });
+      if ("error" in offerGuard) return { ok: false, error: offerGuard.error };
       offerGuards.push(offerGuard);
       independentIds.push(
         ...(detail.landing_pool as Array<Record<string, unknown>>)
@@ -139,22 +175,32 @@ export async function prepareCampaignActivation(
           fallbackOfferId: fallback,
           requestUrl,
           trackerOrigin,
-          campaign: next,
+          campaign,
           LANDING_DELIVERY_PUBLISHER: environment.LANDING_DELIVERY_PUBLISHER,
         }),
       );
-    const filters = parseFlowFilters(detail.filters);
-    const unconditional = filters.ok && filters.config.rows.length === 0;
-    const kind = Number(detail.is_default ?? 0);
-    if (kind === 1 || (unconditional && (kind === 2 || next.flow_rotation !== "weighted" || Number(detail.weight) > 0)))
-      coversAll = true;
+    coversAll = coversAll || coversAllFor(detail, campaign);
   }
-  if (!coversAll && !fallback)
-    return { error: "Campaign requires an active default Offer or an unconditional active Flow target" };
-  const manifest = [...new Map(refs.map((ref) => [`${ref.type}:${ref.id}`, ref])).values()];
-  const contentGuard = await independentLandingGuard(db, independentIds);
-  if ("error" in contentGuard) return { error: contentGuard.error };
-  const deliveryGuard = combineLandingPublicationGuards([...runtimeGuards, contentGuard]);
+  return { ok: true, refs, offerGuards, independentIds, runtimeGuards, coversAll };
+}
+
+/** 报错点名引用来源 + 可执行修复提示（默认 Offer vs flow Offer）。 */
+function referenceOrigin(ref: { type: string; id: string }, fallback: string): { origin: string; hint: string } {
+  const isDefaultOffer = ref.type === "offer" && String(ref.id) === String(fallback);
+  return {
+    origin: isDefaultOffer ? `Campaign default Offer ${ref.id}` : `${ref.type} ${ref.id}`,
+    hint: isDefaultOffer
+      ? " — set this Campaign's default Offer to an active Offer, or publish a Flow whose active Offer covers all traffic."
+      : " — set this item to active (and not archived), or remove it from the Campaign/Flow.",
+  };
+}
+
+/** 校验 manifest 中每个引用均在库中 active 且未归档。 */
+async function activeReferenceError(
+  db: D1Database,
+  manifest: Array<{ type: "offer" | "landing" | "campaign"; id: string }>,
+  fallback: string,
+): Promise<string | null> {
   for (const ref of manifest) {
     const table = ref.type === "offer" ? "offers" : ref.type === "landing" ? "landings" : "campaigns";
     const state = ref.type === "offer" ? "status" : "state";
@@ -163,29 +209,26 @@ export async function prepareCampaignActivation(
         ref.id,
       ]))
     ) {
-      // 报错点名引用来源：campaign 默认 Offer（fallback）vs flow 的 offer，避免用户猜「哪一环」；
-      // 再附一句可执行修复提示，让用户在界面上即可解，无需查库（2026-12-06 flow 归档可用性反馈）。
-      const origin =
-        ref.type === "offer" && String(ref.id) === String(fallback)
-          ? `Campaign default Offer ${ref.id}`
-          : `${ref.type} ${ref.id}`;
-      const hint =
-        ref.type === "offer" && String(ref.id) === String(fallback)
-          ? " — set this Campaign's default Offer to an active Offer, or publish a Flow whose active Offer covers all traffic."
-          : " — set this item to active (and not archived), or remove it from the Campaign/Flow.";
-      return { error: `${origin} target is missing, inactive or archived${hint}` };
+      const { origin, hint } = referenceOrigin(ref, fallback);
+      return `${origin} target is missing, inactive or archived${hint}`;
     }
   }
+  return null;
+}
+
+function buildActivationChecks(
+  manifest: Array<{ type: "offer" | "landing" | "campaign"; id: string }>,
+  deliveryGuard: LandingPublicationGuard,
+  offerGuard: CombinedOfferGuard,
+  originalOffers: OriginalOffers,
+  campaignId: string | undefined,
+  generation: { generation: number } | null,
+  revisions: RevisionRow[],
+): RouteCheck[] {
   const dependencyGuard = `NOT EXISTS (SELECT 1 FROM json_each(?) ref WHERE
     (json_extract(ref.value,'$.type')='offer' AND NOT EXISTS (SELECT 1 FROM offers WHERE id=json_extract(ref.value,'$.id') AND status='active' AND archived_at IS NULL)) OR
     (json_extract(ref.value,'$.type')='landing' AND NOT EXISTS (SELECT 1 FROM landings WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)) OR
     (json_extract(ref.value,'$.type')='campaign' AND NOT EXISTS (SELECT 1 FROM campaigns WHERE id=json_extract(ref.value,'$.id') AND state='active' AND archived_at IS NULL)))`;
-  const offerGuard = combineIndependentTargetGuards(offerGuards);
-  const originalOffers = await prepareOfferUrlTargets(
-    db,
-    manifest.filter((ref) => ref.type === "offer").map((ref) => ref.id),
-  );
-  if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
   const checks: RouteCheck[] = [
     { sql: dependencyGuard, params: [JSON.stringify(manifest)] },
     deliveryGuard,
@@ -203,7 +246,42 @@ export async function prepareCampaignActivation(
       params: [campaignId, JSON.stringify(revisions.map((row) => [row.id, row.schema_revision, row.runtime_revision]))],
     });
   }
-  return routeGuards(checks, !campaignId);
+  return checks;
+}
+
+/** Validate the prepared routing and bind its exact dependencies to the eventual write. */
+export async function prepareCampaignActivation(
+  db: D1Database,
+  next: Record<string, unknown>,
+  requestUrl: string,
+  campaignId?: string,
+  edit?: { flowId: string; replacement?: Record<string, unknown> },
+  trackerOrigin?: string,
+  environment: LandingPublicationEnvironment = {},
+): Promise<{ error: string } | PreparedRoutes> {
+  const { generation, revisions } = await loadActivationContext(db, campaignId);
+  const details = await collectFlowDetails(db, revisions, edit, campaignId);
+  const fallback = String(next.default_offer_id || "");
+  const flowValidation = await validateFlowRoutes(db, details, fallback, requestUrl, trackerOrigin, next, environment);
+  if (!flowValidation.ok) return flowValidation;
+  if (!flowValidation.coversAll && !fallback)
+    return { error: "Campaign requires an active default Offer or an unconditional active Flow target" };
+  const manifest = [...new Map(flowValidation.refs.map((ref) => [`${ref.type}:${ref.id}`, ref])).values()];
+  const contentGuard = await independentLandingGuard(db, flowValidation.independentIds);
+  if ("error" in contentGuard) return { error: contentGuard.error };
+  const deliveryGuard = combineLandingPublicationGuards([...flowValidation.runtimeGuards, contentGuard]);
+  const referenceError = await activeReferenceError(db, manifest, fallback);
+  if (referenceError) return { error: referenceError };
+  const offerGuard = combineIndependentTargetGuards(flowValidation.offerGuards);
+  const originalOffers = await prepareOfferUrlTargets(
+    db,
+    manifest.filter((ref) => ref.type === "offer").map((ref) => ref.id),
+  );
+  if ("error" in originalOffers) return { error: `Offer ${originalOffers.offerId}: ${originalOffers.error}` };
+  return routeGuards(
+    buildActivationChecks(manifest, deliveryGuard, offerGuard, originalOffers, campaignId, generation, revisions),
+    !campaignId,
+  );
 }
 
 /**
