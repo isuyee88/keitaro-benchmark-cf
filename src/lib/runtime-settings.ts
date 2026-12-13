@@ -3,6 +3,7 @@
 // 点击实时分配通过 live-click-config 从 primary D1 读取，再复用 buildRuntimeSettings。
 // 此处 KV loader 保留给其他消费者和无 DB 的单测；未命中时由管理保存与 Cron 回填。
 import type { Env } from "../types";
+import { stripControlChars } from "./control-chars";
 import { readKvTextStrict, writeKvText } from "../infra/cache";
 import { queryAll } from "../infra/db";
 import {
@@ -184,15 +185,6 @@ export function aliasParamNames(settings: RuntimeSettings, key: string): string[
     seen.add(name);
   }
   return [...seen];
-}
-
-function stripControlChars(value: string): string {
-  let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code > 0x1f && code !== 0x7f) out += value[i];
-  }
-  return out;
 }
 
 function cleanParam(v: string | null): string {
