@@ -42,6 +42,7 @@ export class TieredCache<K = string, V = unknown> {
   private readonly ttlMs: number;
   private readonly swrMs: number;
   private readonly maxEntries: number;
+  /** 时间源：缺省 `Date.now`（与既有 memo 的 savedAt 语义一致，便于测试伪造时钟）；测试可注入固定时钟。 */
   private readonly now: () => number;
   private readonly lru = new Map<K, L0Entry<V>>();
   private readonly pending = new Map<K, Promise<V>>();
@@ -50,7 +51,7 @@ export class TieredCache<K = string, V = unknown> {
     this.ttlMs = opts.ttlMs;
     this.swrMs = opts.swrMs ?? 0;
     this.maxEntries = opts.maxEntries ?? 512;
-    this.now = opts.now ?? (() => performance.now());
+    this.now = opts.now ?? (() => Date.now());
   }
 
   /**
@@ -61,7 +62,7 @@ export class TieredCache<K = string, V = unknown> {
     const entry = this.lru.get(key);
     const nowAt = this.now();
     if (entry !== undefined) {
-      const ttlMs = entry.ttlMs;
+      const ttlMs = opts?.ttlMs ?? entry.ttlMs;
       const swrMs = opts?.swrMs ?? this.swrMs;
       if (nowAt < entry.insertedAt + ttlMs) {
         this.#bumpLru(key);
@@ -97,6 +98,13 @@ export class TieredCache<K = string, V = unknown> {
 
   invalidateAll(): void {
     this.lru.clear();
+  }
+
+  /** 定向失效：删除满足谓词的条目（编辑/定向失效时按 key 前缀精确清 L0）。 */
+  invalidateWhere(predicate: (key: K) => boolean): void {
+    for (const key of [...this.lru.keys()]) {
+      if (predicate(key)) this.lru.delete(key);
+    }
   }
 
   /** Singleflight：同 key 正在进行的 loader Promise 共享一次；完成后从 pending 移除，不缓存错误。 */

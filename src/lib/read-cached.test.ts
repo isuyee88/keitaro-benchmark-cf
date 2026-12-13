@@ -64,6 +64,20 @@ describe("CachedReader（统一 L0 读 port）", () => {
     expect(loader).toHaveBeenCalledTimes(2);
   });
 
+  it("invalidateWhere 定向失效：只删满足谓词的键，其余保留", async () => {
+    const { reader } = makeReader<number>({ ttlMs: 1000 });
+    const loader = vi.fn(async () => 1);
+    await reader.read({ key: "v1:c1", loader });
+    await reader.read({ key: "v1:c2", loader });
+    await reader.read({ key: "v2:c1", loader });
+    expect(loader).toHaveBeenCalledTimes(3);
+    reader.invalidateWhere((k) => k.startsWith("v1:") && k.endsWith(":c1"));
+    expect(await reader.read({ key: "v1:c1", loader })).toBe(1); // 被定向失效 → 重走 loader
+    expect(await reader.read({ key: "v1:c2", loader })).toBe(1); // 未命中谓词 → memo 保留
+    expect(await reader.read({ key: "v2:c1", loader })).toBe(1); // 未命中谓词 → memo 保留
+    expect(loader).toHaveBeenCalledTimes(4);
+  });
+
   it("set/invalidate 支持写端失效：失效后重走 loader", async () => {
     const { reader } = makeReader<number>({ ttlMs: 1000 });
     const loader = vi.fn(async () => 1);
