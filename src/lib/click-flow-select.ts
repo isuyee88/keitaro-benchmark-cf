@@ -40,28 +40,57 @@ export function hash32(s: string): number {
   return h >>> 0;
 }
 
+/** 稳定升序：position 优先，同 position 按 id 字典序（与内核求值器共用同一排序源）。 */
+export function sortByPosition<T extends { position: number }>(items: readonly T[], idOf: (item: T) => string): T[] {
+  return [...items].sort((a, b) => a.position - b.position || idOf(a).localeCompare(idOf(b)));
+}
+
+/** 加权抽签（weight>0 过滤 + total 行走；调用方负责把候选集筛到有效子集）。 */
+export function pickWeightedItem<T extends { weight: number; position: number }>(
+  items: readonly T[],
+  idOf: (item: T) => string,
+  seed: string,
+): T | null {
+  const active = sortByPosition(
+    items.filter((item) => item.weight > 0),
+    idOf,
+  );
+  if (active.length === 0) return null;
+  const total = active.reduce((sum, item) => sum + item.weight, 0);
+  let r = hash32(seed) % total;
+  for (const item of active) {
+    if (r < item.weight) return item;
+    r -= item.weight;
+  }
+  return active[active.length - 1];
+}
+
+/** 等权随机抽签（忽略 weight；调用方负责筛选有效候选）。 */
+export function pickRandomItem<T extends { position: number }>(
+  items: readonly T[],
+  idOf: (item: T) => string,
+  seed: string,
+): T | null {
+  const ordered = sortByPosition(items, idOf);
+  return ordered.length === 0 ? null : ordered[hash32(seed) % ordered.length]!;
+}
+
 /** 加权轮换：position 升序稳定排序后按权重抽签；total=0（全 0 权重）时返回 null。 */
 export function pickWeighted(flows: FlowConfig[], seed: string): FlowConfig | null {
-  const candidates = flows
-    .filter((f) => f.state === "active" && f.weight > 0)
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  if (candidates.length === 0) return null;
-  const total = candidates.reduce((sum, f) => sum + f.weight, 0);
-  let r = hash32(seed) % total;
-  for (const f of candidates) {
-    if (r < f.weight) return f;
-    r -= f.weight;
-  }
-  return candidates[candidates.length - 1];
+  return pickWeightedItem(
+    flows.filter((f) => f.state === "active"),
+    (f) => f.flowId,
+    seed,
+  );
 }
 
 /** #103：等权随机（flow_rotation=random）——忽略 weight，hash 抽签均匀落组内任一 active flow。 */
 export function pickRandom(flows: FlowConfig[], seed: string): FlowConfig | null {
-  const candidates = flows
-    .filter((f) => f.state === "active")
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  if (candidates.length === 0) return null;
-  return candidates[hash32(seed) % candidates.length];
+  return pickRandomItem(
+    flows.filter((f) => f.state === "active"),
+    (f) => f.flowId,
+    seed,
+  );
 }
 
 /**
