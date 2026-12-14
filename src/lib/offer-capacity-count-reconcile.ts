@@ -100,19 +100,15 @@ async function reconcileOneOffer(
   return "updated";
 }
 
-/**
- * 重算并校正物化容量计数器。按 Offer 分页处理；无漂移跳过写；孤儿计数器清零。
- * 在每日调度槽调用（见 src/cron.ts），失败由调用方记日志，不阻断其余 cron 任务。
- */
-export async function reconcileCapacityCounters(
+/** 分页扫描 counted 转化并逐 Offer 对账（updated/unchanged 计数回填 result）。 */
+async function scanCountedOffers(
   db: D1Database,
-  opts: CapacityCountReconcileOptions = {},
-): Promise<CapacityCountReconcileResult> {
-  const nowMs = opts.nowMs ?? Date.now();
-  const pageSize = opts.pageSize ?? 100;
-  const maxPages = opts.maxPages ?? 2_000;
-  const result: CapacityCountReconcileResult = { offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 };
-  const counted = new Set<string>();
+  nowMs: number,
+  pageSize: number,
+  maxPages: number,
+  result: CapacityCountReconcileResult,
+  counted: Set<string>,
+): Promise<void> {
   let offset = 0;
   while (result.pages < maxPages) {
     const rows = await queryAll<{ offer_id: string }>(db, COUNTED_OFFERS_PAGE_SQL, [pageSize, offset]);
@@ -129,7 +125,15 @@ export async function reconcileCapacityCounters(
     offset += Math.max(rows.length, 1);
     if (rows.length < pageSize) break;
   }
-  // 孤儿计数器清零：计数器中存在但当下没有任何 counted 转化的 Offer，避免旧的 day_used 造成过早耗尽。
+}
+
+/** 孤儿计数器清零：不再有 counted 转化的 Offer 逐行 NOT EXISTS 原子复核置零。 */
+async function clearOrphanCounters(
+  db: D1Database,
+  nowMs: number,
+  counted: Set<string>,
+  result: CapacityCountReconcileResult,
+): Promise<void> {
   let counterOffset = 0;
   const orphanPageSize = 100;
   for (;;) {
@@ -158,5 +162,22 @@ export async function reconcileCapacityCounters(
     counterOffset += Math.max(rows.length, 1);
     if (rows.length < orphanPageSize) break;
   }
+}
+
+/**
+ * 重算并校正物化容量计数器。按 Offer 分页处理；无漂移跳过写；孤儿计数器清零。
+ * 在每日调度槽调用（见 src/cron.ts），失败由调用方记日志，不阻断其余 cron 任务。
+ */
+export async function reconcileCapacityCounters(
+  db: D1Database,
+  opts: CapacityCountReconcileOptions = {},
+): Promise<CapacityCountReconcileResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const pageSize = opts.pageSize ?? 100;
+  const maxPages = opts.maxPages ?? 2_000;
+  const result: CapacityCountReconcileResult = { offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 };
+  const counted = new Set<string>();
+  await scanCountedOffers(db, nowMs, pageSize, maxPages, result, counted);
+  await clearOrphanCounters(db, nowMs, counted, result);
   return result;
 }
