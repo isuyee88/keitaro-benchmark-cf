@@ -1,13 +1,26 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeClickInput } from "./click-input";
 import {
   parseBlockedOfferIds,
+  resetClickKernelFlagsMemo,
   resolveRuntimeClickKernelFlags,
   trySelectFlowWithClickKernel,
   trySelectFlowWithClickKernelFromKv,
 } from "./click-kernel-canary";
 import type { LiveConfig } from "./live-config-cache";
 import type { FlagshipBindingLike } from "../core/click-kernel";
+
+afterEach(() => {
+  resetClickKernelFlagsMemo();
+});
+
+function deferredFlag() {
+  let resolve!: (value: { flagKey: string; value: unknown }) => void;
+  const promise = new Promise<{ flagKey: string; value: unknown }>((resolveFn) => {
+    resolve = resolveFn;
+  });
+  return { promise, resolve };
+}
 
 function makeLiveConfig(): LiveConfig {
   return {
@@ -360,5 +373,88 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(selection?.handled).toBe(true);
     expect(selection?.decision.outcome).toBe("not_found");
     expect(selection?.decision.reason).toBe("offer_blocked");
+  });
+
+  it("memoizes real Flagship flag evaluations per context and resets on demand", async () => {
+    const getObjectDetails = vi.fn(async () => ({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: [] },
+      reason: "static",
+    })) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const env = { FLAGS: { getObjectDetails }, CLICK_KERNEL_MODE: "off" };
+
+    const first = await resolveRuntimeClickKernelFlags({
+      env,
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+    });
+    expect(first.source).toBe("flagship");
+    const second = await resolveRuntimeClickKernelFlags({
+      env,
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+    });
+    expect(second).toEqual(first);
+    expect(getObjectDetails).toHaveBeenCalledTimes(1);
+
+    await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "p.isuyee.com", country: "DE" });
+    expect(getObjectDetails).toHaveBeenCalledTimes(2);
+
+    resetClickKernelFlagsMemo();
+    await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "p.isuyee.com", country: "US" });
+    expect(getObjectDetails).toHaveBeenCalledTimes(3);
+  });
+
+  it("dedupes concurrent Flagship evaluations for the same context", async () => {
+    const gate = deferredFlag();
+    const getObjectDetails = vi.fn(() => gate.promise) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const env = { FLAGS: { getObjectDetails }, CLICK_KERNEL_MODE: "off" };
+    const a = resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    const b = resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    gate.resolve({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: [] },
+    });
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(ra.source).toBe("flagship");
+    expect(rb).toEqual(ra);
+    expect(getObjectDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cache fallback results so env changes apply immediately", async () => {
+    const getObjectDetails = vi.fn(async () => ({
+      flagKey: "click-kernel-routing",
+      value: {},
+      errorCode: "flag_not_found",
+    })) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const env = {
+      FLAGS: { getObjectDetails },
+      CLICK_KERNEL_MODE: "canary",
+      CLICK_KERNEL_CANARY_CAMPAIGNS: "59",
+      CLICK_KERNEL_BLOCKED_OFFERS: "",
+    };
+    const first = await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    expect(first.source).toBe("fallback");
+    const second = await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    expect(second.source).toBe("fallback");
+    expect(getObjectDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards an in-flight Flagship result after reset", async () => {
+    const gate = deferredFlag();
+    const getObjectDetails = vi.fn(() => gate.promise) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const env = { FLAGS: { getObjectDetails }, CLICK_KERNEL_MODE: "off" };
+    const pending = resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    resetClickKernelFlagsMemo();
+    gate.resolve({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: [] },
+    });
+    await pending;
+    const next = await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
+    expect(next.source).toBe("flagship");
+    expect(getObjectDetails).toHaveBeenCalledTimes(2);
   });
 });

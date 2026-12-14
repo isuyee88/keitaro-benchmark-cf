@@ -3,7 +3,7 @@
  *
  * 架构不变量：
  * - KV 读写一律经 `src/infra/cache`（`readKvJson` / `writeKvJson`），禁止散落裸调用；
- * - TTL 单一真源：由调用方传入 `CLICK_CONFIG_CACHE_TTL`（默认 3600s）；
+ * - TTL：由调用方传入生效 TTL（版本化内容键用 contentWriteTtlSeconds；默认 3600s）；
  * - 损坏快照绝不污染 L0 memo，安全降级返回 `source: "miss"`。
  */
 import { clickKernelBundleSchema, type ClickKernelBundle } from "../core/click-kernel";
@@ -31,6 +31,13 @@ export interface BundleReadResult {
   bundle: ClickKernelBundle | null;
 }
 
+export interface BundleReadOptions {
+  /** KV 边缘缓存 TTL（秒）；缺省按平台默认 60s。key 含 epoch，调长不引入跨版本陈旧。 */
+  cacheTtlSeconds?: number;
+  /** L0（isolate memo）TTL 覆盖（毫秒）；缺省用 TieredCache 的 15s。 */
+  l0TtlMs?: number;
+}
+
 export async function publishClickKernelBundle(
   kv: KvLike | null | undefined,
   bundle: ClickKernelBundle,
@@ -48,18 +55,27 @@ export async function readClickKernelBundleCached(
   kv: KvLike | null | undefined,
   epoch: string,
   campaignId: string,
+  options: BundleReadOptions = {},
 ): Promise<BundleReadResult> {
   if (!epoch || !campaignId) return { source: "miss", bundle: null };
   const key = clickKernelBundleKey(epoch, campaignId);
   let ranLoader = false;
-  const loaded = await bundleL0.get(key, async () => {
-    ranLoader = true;
-    if (!kv) return null;
-    const raw = await readKvJson<unknown>(kv, key);
-    if (raw === null) return null;
-    const parsed = clickKernelBundleSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  });
+  const loaded = await bundleL0.get(
+    key,
+    async () => {
+      ranLoader = true;
+      if (!kv) return null;
+      const raw = await readKvJson<unknown>(
+        kv,
+        key,
+        options.cacheTtlSeconds ? { cacheTtl: options.cacheTtlSeconds } : undefined,
+      );
+      if (raw === null) return null;
+      const parsed = clickKernelBundleSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    },
+    options.l0TtlMs ? { ttlMs: options.l0TtlMs } : undefined,
+  );
   if (!loaded) {
     bundleL0.invalidate(key);
     return { source: "miss", bundle: null };

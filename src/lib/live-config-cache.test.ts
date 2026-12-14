@@ -16,6 +16,7 @@ import {
   liveConfigCacheKey,
   liveConfigEpochKey,
   landingHtmlCacheKey,
+  liveConfigLatestKey,
   liveConfigVersionKey,
   type LiveConfig,
   type LiveConfigCacheSource,
@@ -127,7 +128,7 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
     expect(kv.putMock).toHaveBeenCalledWith(
       liveConfigCacheKey("vA", "2"),
       JSON.stringify(value),
-      expect.objectContaining({ expirationTtl: 300 }),
+      expect.objectContaining({ expirationTtl: 3600 }),
     );
   });
 
@@ -269,8 +270,8 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
     expect(loader).not.toHaveBeenCalled();
   });
 
-  it("CLICK_CONFIG_CACHE_TTL 生效（写 KV 用配置值）", async () => {
-    const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: "120" });
+  it("写 KV 过期取 max(配置 TTL, 内容 KV 读取 cacheTtl)——配置更大时用配置值", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: "7200" });
     await seedVersion(kv, "vA");
     await readLiveClickConfigCached(
       env,
@@ -278,10 +279,10 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
       "replica",
       vi.fn(async () => cfg()),
     );
-    expect(kv.putMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), { expirationTtl: 120 });
+    expect(kv.putMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), { expirationTtl: 7200 });
   });
 
-  it("CLICK_CONFIG_CACHE_TTL 非法 → 回落默认 300", async () => {
+  it("CLICK_CONFIG_CACHE_TTL 非法 → base 回落 300 且写入不短于内容 KV 读取 cacheTtl（3600）", async () => {
     for (const ttl of ["0", "-1", "abc"]) {
       const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: ttl });
       await seedVersion(kv, `vI-${ttl}`);
@@ -291,8 +292,25 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
         "replica",
         vi.fn(async () => cfg()),
       );
-      expect(kv.putMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), { expirationTtl: 300 });
+      expect(kv.putMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), { expirationTtl: 3600 });
     }
+  });
+
+  it("显式配置内容键 KV 边缘缓存 TTL 时，版本化键写入过期不短于读取 cacheTtl", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: "300", CLICK_CONFIG_KV_CACHE_TTL_SEC: "86400" });
+    await seedVersion(kv, "vA");
+    await readLiveClickConfigCached(
+      env,
+      "12c",
+      "replica",
+      vi.fn(async () => cfg()),
+    );
+    const kvWrite = kv.putMock.mock.calls.find(([key]) => key === liveConfigCacheKey("vA", "12c"));
+    expect(kvWrite).toBeDefined();
+    expect(kvWrite?.[2]).toEqual({ expirationTtl: 86400 });
+    // 无 version 的 latest 快照必须保持基础 config TTL（不可被内容 KV 读取 cacheTtl 拉长到 24h）。
+    const latestWrite = kv.putMock.mock.calls.find(([key]) => key === liveConfigLatestKey("12c"));
+    expect(latestWrite?.[2]).toEqual({ expirationTtl: 300 });
   });
 });
 
@@ -320,7 +338,22 @@ describe("readLandingHtmlCached（landing 缓存）", () => {
     expect(kv.putMock).toHaveBeenCalledWith(
       landingHtmlCacheKey("vA", "L2"),
       JSON.stringify(value),
-      expect.objectContaining({ expirationTtl: 300 }),
+      expect.objectContaining({ expirationTtl: 3600 }),
+    );
+  });
+
+  it("landing 版本化键写入过期遵循内容 KV 读取 cacheTtl（显式 86400）", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: "300", CLICK_CONFIG_KV_CACHE_TTL_SEC: "86400" });
+    await seedVersion(kv, "vA");
+    await readLandingHtmlCached(
+      env,
+      "L2e",
+      vi.fn(async () => landing()),
+    );
+    expect(kv.putMock).toHaveBeenCalledWith(
+      landingHtmlCacheKey("vA", "L2e"),
+      JSON.stringify(landing()),
+      expect.objectContaining({ expirationTtl: 86400 }),
     );
   });
 

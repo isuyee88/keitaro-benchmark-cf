@@ -17,6 +17,7 @@
  *   node ops/scripts/dev/module-deliver.mjs pr      --dir <path> --branch <b> --title <t> --body <file>
  *   node ops/scripts/dev/module-deliver.mjs ci      --pr <n> [--wait <sec>]
  *   node ops/scripts/dev/module-deliver.mjs merge   --pr <n> [--force-nonblocking]
+ *   node ops/scripts/dev/module-deliver.mjs issue   --title <t> [--body <file>] [--labels a,b]
  *
  * 退出码：0 成功；1 失败；2 前置不满足（如阻塞门禁红）。
  */
@@ -683,6 +684,34 @@ function autopilot() {
   ok(wantMerge ? "merged" : "pr-ready");
 }
 
+/**
+ * 8) 创建 GitHub Issue —— Issue 是工作状态唯一来源；供 click-slow-report --issue 等工具复用。
+ *    用法：module-deliver.mjs issue --title <t> [--body <file>] [--labels a,b]
+ */
+function issue() {
+  const title = arg("title");
+  const body = arg("body");
+  const labels = arg("labels");
+  if (!title) throw new Error("issue 需要 --title（可选 --body <file> --labels a,b）");
+  const repo = "isuyee88/keitaro-benchmark-cf";
+  const ghArgs = ["issue", "create", "--repo", repo, "--title", title];
+  if (body) ghArgs.push("--body-file", body);
+  for (const label of labels
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    ghArgs.push("--label", label);
+  }
+  const r = runGh(ghArgs, REPO, { allowFail: true });
+  if (r.code !== 0) {
+    console.error(`[FAIL] 创建 Issue 失败\n${r.out.slice(-800)}`);
+    process.exit(1);
+  }
+  const url = /https:\/\/github\.com\/[^\s]+\/issues\/\d+/.exec(r.out)?.[0] ?? r.out.trim();
+  console.log(url);
+  return url;
+}
+
 /** 追加一行 JSONL 收据：供下一轮或外部 watcher 以「拉」方式获知结果，无需公网 webhook。 */
 function writeReceipt(path, receipt) {
   try {
@@ -693,7 +722,7 @@ function writeReceipt(path, receipt) {
 }
 
 const cmd = process.argv[2];
-const table = { setup, verify, baseline, pr, ci, merge, "merge-when-ready": mergeWhenReady, autopilot };
+const table = { setup, verify, baseline, pr, ci, merge, "merge-when-ready": mergeWhenReady, autopilot, issue };
 if (!table[cmd]) {
   console.error(`用法: node ops/scripts/dev/module-deliver.mjs <${Object.keys(table).join("|")}> [--flags]`);
   process.exit(1);

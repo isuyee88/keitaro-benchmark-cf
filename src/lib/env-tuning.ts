@@ -7,6 +7,7 @@
  */
 import type { Env } from "../types";
 import { getRuntimeTunablesSync } from "./runtime-tunables";
+import { CACHE_L0_TTL_MS } from "./tiered-cache";
 
 export function parseEnvInt(raw: string | number | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
@@ -252,6 +253,16 @@ export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TT
   const tuned = getRuntimeTunablesSync()?.flowClickCountTtlMs;
   if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
   return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
+}
+
+/**
+ * 22. L0（isolate memo）TTL：Flagship `l0TtlMs` 优先，缺省 CACHE_L0_TTL_MS（15s），夹在 1s..60s。
+ * 当前用于 click-kernel 编译快照的 L0；key 含 epoch，调长只延长旧代次在 isolate 内的复用，不引入可见陈旧。
+ */
+export function l0MemoTtlMs(): number {
+  const tuned = getRuntimeTunablesSync()?.l0TtlMs;
+  if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
+  return CACHE_L0_TTL_MS;
 }
 /**
  * IP 声誉代际指针缓存 TTL（秒），默认 86400s（24 小时），允许 5..604800s；
