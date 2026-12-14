@@ -208,6 +208,76 @@ function inIndexedHostingAsns(asn: number, indexed?: readonly number[] | Readonl
   return indexed instanceof Set ? indexed.has(asn) : (indexed as readonly number[]).includes(asn);
 }
 
+/** 原生 CF 证据（非名单）：分数、TLS、协议、RTT、头缺失启发式。 */
+function collectRequestEvidence(source: BotEvidenceSource, byName: Set<string>): void {
+  if (source.botScore !== undefined && source.botScore < 30) byName.add("bm_score:lt30");
+  if (source.clientTrustScore !== undefined && source.clientTrustScore < 30) byName.add("client_trust_score:lt30");
+  if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
+  if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
+  const rtt = effectiveClientRtt(source);
+  if (rtt !== null && rtt < 2) byName.add("rtt_anomaly:lt2ms");
+  if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
+    byName.add("heuristic:headless_ua");
+}
+
+function matchesDatacenterAsn(
+  asn: number | null,
+  source: BotEvidenceSource,
+  builtinDc: ReadonlySet<number>,
+  settings: BotEvidenceSettings,
+): boolean {
+  return (
+    settings.enableDatacenterAsnList &&
+    asn !== null &&
+    (source.ipReputationHosting === true ||
+      inIndexedHostingAsns(asn, source.indexedHostingAsns) ||
+      builtinDc.has(asn) ||
+      asnInList(asn, settings.customAsnList))
+  );
+}
+
+/** UA/IP/ASN 名单证据（与 isConfiguredBot 语义对齐）。 */
+function collectListEvidence(
+  source: BotEvidenceSource,
+  settings: BotEvidenceSettings,
+  byName: Set<string>,
+  asn: number | null,
+  builtinDc: ReadonlySet<number>,
+): void {
+  if (isLikelyBot(source.ua)) byName.add("heuristic:ua");
+  if (settings.emptyUaAsBot && !source.ua.trim()) byName.add("empty_ua");
+  if (matchesConfiguredUa(source.ua, settings)) byName.add("list:ua");
+  if (settings.enableIpList && source.ip && ipMatchesList(source.ip, settings.extraIpList)) byName.add("list:ip");
+  if (matchesDatacenterAsn(asn, source, builtinDc, settings)) byName.add(`datacenter_asn:${asn}`);
+  // 同源证据只计一次：已按 ASN 命中数据中心时不再按组织名加分。
+  if (
+    settings.enableDatacenterAsnList &&
+    ![...byName].some((reason) => reason.startsWith("datacenter_asn:")) &&
+    HOSTING_ORG.test(source.asOrganization ?? "")
+  )
+    byName.add("hosting_org");
+}
+
+/** 信任 ASN/IP 排除优先于名单拒绝；Cloudflare 决定性 verified 不受信任清单覆盖。 */
+function applyTrustExclusion(
+  byName: Set<string>,
+  source: BotEvidenceSource,
+  settings: BotEvidenceSettings,
+  asn: number | null,
+  verified: boolean,
+): boolean {
+  let trusted = false;
+  if (settings.enableTrustedBotList) {
+    if (asn !== null && asnInList(asn, settings.trustedAsnList)) trusted = true;
+    if (source.ip && settings.trustedIpList && ipMatchesList(source.ip, settings.trustedIpList)) trusted = true;
+  }
+  if (trusted && !verified) {
+    for (const reason of [...byName]) byName.delete(reason);
+  }
+  if (trusted && byName.size === 0) byName.add(TRUST_REASON);
+  return trusted;
+}
+
 /**
  * 计算影子 Bot 证据。纯函数、不抛错。
  * verified_bot 决定性 → 只保留该理由并 score=100；否则收集原生 cf 与名单证据。
@@ -220,56 +290,15 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
   const asn = normaliseAsn(source.asn);
 
   const verified = Boolean((source.verifiedBotCategory ?? "").trim() || source.botVerified === true);
-
   if (verified) {
     byName.add("verified_bot");
   } else {
-    // —— request 原生证据（非名单）——
-    if (source.botScore !== undefined && source.botScore < 30) byName.add("bm_score:lt30");
-    if (source.clientTrustScore !== undefined && source.clientTrustScore < 30) byName.add("client_trust_score:lt30");
-    if (tlsLessThan12(source.tlsVersion)) byName.add("tls_version:lt12");
-    if (source.httpProtocol === "HTTP/1.0") byName.add("http:http10");
-    const rtt = effectiveClientRtt(source);
-    if (rtt !== null && rtt < 2) byName.add("rtt_anomaly:lt2ms");
-    if (!(source.acceptLanguageHeader ?? "").trim() && !(source.clientAcceptEncoding ?? "").trim())
-      byName.add("heuristic:headless_ua");
-
-    // —— UA/名单证据（与 isConfiguredBot 语义对齐）——
-    if (isLikelyBot(source.ua)) byName.add("heuristic:ua");
-    if (settings.emptyUaAsBot && !source.ua.trim()) byName.add("empty_ua");
-    if (matchesConfiguredUa(source.ua, settings)) byName.add("list:ua");
-    if (settings.enableIpList && source.ip && ipMatchesList(source.ip, settings.extraIpList)) byName.add("list:ip");
-    if (
-      settings.enableDatacenterAsnList &&
-      asn !== null &&
-      (source.ipReputationHosting === true ||
-        inIndexedHostingAsns(asn, source.indexedHostingAsns) ||
-        builtinDc.has(asn) ||
-        asnInList(asn, settings.customAsnList))
-    )
-      byName.add(`datacenter_asn:${asn}`);
-    // 同源证据只计一次：已按 ASN 命中数据中心时不再按组织名加分。
-    if (
-      settings.enableDatacenterAsnList &&
-      ![...byName].some((reason) => reason.startsWith("datacenter_asn:")) &&
-      HOSTING_ORG.test(source.asOrganization ?? "")
-    )
-      byName.add("hosting_org");
+    collectRequestEvidence(source, byName);
+    collectListEvidence(source, settings, byName, asn, builtinDc);
     protocolEvidence(source, (reason) => byName.add(reason));
   }
 
-  // —— 信任 ASN/IP 排除优先于名单拒绝 ——
-  let trusted = false;
-  if (settings.enableTrustedBotList) {
-    if (asn !== null && asnInList(asn, settings.trustedAsnList)) trusted = true;
-    if (source.ip && settings.trustedIpList && ipMatchesList(source.ip, settings.trustedIpList)) trusted = true;
-  }
-  // 被信任来源不应计入任何 Bot 正向证据；唯一例外是 Cloudflare 决定性 verified（不受信任清单覆盖）。
-  if (trusted && !verified) {
-    for (const reason of [...byName]) byName.delete(reason);
-  }
-  if (trusted && byName.size === 0) byName.add(TRUST_REASON);
-
+  const trusted = applyTrustExclusion(byName, source, settings, asn, verified);
   const reasons = sortReasons([...byName]);
   const rawScore = verified ? 100 : reasons.reduce((acc, reason) => acc + weightOf(reason), 0);
   return {

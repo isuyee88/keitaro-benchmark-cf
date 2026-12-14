@@ -4,6 +4,7 @@
 //       归因冲突拒绝写入；有变化的出站任务随同一事务版本化，避免全等重放重复外发。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
 import { Hono } from "hono";
+import { hasControlChar } from "../lib/control-chars";
 import { drainConversionContexts } from "../lib/conversion-context";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 import type { Ct3TokenPayload, Env } from "../types";
@@ -245,7 +246,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
     attributionFields.some(
       (key) =>
         body[key] !== undefined &&
-        (typeof body[key] !== "string" || body[key]!.length > 128 || /[\u0000-\u001f\u007f]/.test(body[key]!)),
+        (typeof body[key] !== "string" || body[key]!.length > 128 || hasControlChar(body[key]!)),
     )
   ) {
     return c.json({ ok: false, status: 400, error: "invalid attribution field" }, 400);

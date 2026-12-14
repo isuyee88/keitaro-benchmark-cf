@@ -209,6 +209,51 @@ function hostOf(url: string, header?: string | null): string {
 
 export type HostPolicyLoader = (env: Env, host: string) => Promise<HostTrackingDomainRow | null>;
 
+/** robots.txt 显式响应（allow_indexing → Allow / Disallow），非 robots 路径 → null。 */
+function robotsResponse(
+  c: Context<{ Bindings: Env; Variables: { hostPolicy: HostPolicy } }>,
+  policy: HostPolicy,
+  path: string,
+): Response | null {
+  if (path !== "/robots.txt") return null;
+  return c.newResponse(robotsTxtBody(policy.noindex), {
+    status: 200,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+  });
+}
+
+/** 绑定域着陆页别名：`/<alias>` 命中即交付，否则 null。 */
+async function resolveLandingAliasResponse(
+  c: Context<{ Bindings: Env; Variables: { hostPolicy: HostPolicy } }>,
+  path: string,
+  host: string,
+): Promise<Response | null> {
+  const seg = path.startsWith("/") ? path.slice(1) : path;
+  if (!seg || seg.includes("/") || !isValidLandingAlias(seg)) return null;
+  const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
+  return aliasRow ? deliverLandingByAlias(c.env, aliasRow, c.req.raw) : null;
+}
+
+/** 非资产路径的后继裁决：别名 → 管理 gate → catch → 404；全部放行 → "next"。 */
+async function serveTrackedHostPath(
+  c: Context<{ Bindings: Env; Variables: { hostPolicy: HostPolicy } }>,
+  policy: HostPolicy,
+  path: string,
+  host: string,
+  url: URL,
+): Promise<Response | "next"> {
+  const alias = await resolveLandingAliasResponse(c, path, host);
+  if (alias) return alias;
+  if (policy.adminDashboardAllowed) return "next";
+  if (policy.catchEnabled) {
+    if (policy.catchNotFoundCampaignId) return c.redirect(`/c/${policy.catchNotFoundCampaignId}${url.search}`, 302);
+    // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。
+    return c.json({ ok: false, status: 404, error: "catch_not_found enabled but no default campaign is set" }, 404);
+  }
+  // 未开启 catch：服务态域上不得回落到管理 SPA（否则 deep link 绕过 admin gate）→ 显式 404。
+  return c.json({ ok: false, status: 404 }, 404);
+}
+
 /** Host 策略中间件工厂。loader 可注入（测试）；默认走「KV 缓存 → D1」。 */
 export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomainForHostPolicy) {
   return async function hostPolicyMiddleware(
@@ -243,18 +288,11 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
     const path = req.path;
 
     // 1) robots.txt：先于一切，返回显式 robots 内容（allow_indexing 决定 Disallow/Allow）。
-    if (path === "/robots.txt") {
-      return c.newResponse(robotsTxtBody(policy.noindex), {
-        status: 200,
-        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },
-      });
-    }
+    const robots = robotsResponse(c, policy, path);
+    if (robots) return robots;
 
     // 2) ssl_redirect（https_only）：http → https 301，保留 path+query。
-    if (policy.redirectToHttps) {
-      const target = `https://${host}${url.pathname}${url.search}`;
-      return c.redirect(target, 301);
-    }
+    if (policy.redirectToHttps) return c.redirect(`https://${host}${url.pathname}${url.search}`, 301);
 
     // X-Robots-Tag 落到所有被服务域响应（managed 域不索引）。
     if (policy.noindex) c.header("X-Robots-Tag", "noindex");
@@ -272,28 +310,8 @@ export function createHostPolicyMiddleware(loader: HostPolicyLoader = loadDomain
         : c.json({ ok: false, status: 404, error: "admin panel is not enabled on this domain" }, 404);
     }
 
-    // 5) 绑定域名的着陆页 URL 别名（/<alias>）：优先于 catch_not_found 与 SPA 兜底，
-    //    让用户可直接在已绑定域名根路径下通过 `https://<domain>/<alias>` 访问着陆页。
-    const seg = path.startsWith("/") ? path.slice(1) : path;
-    if (seg && !seg.includes("/") && isValidLandingAlias(seg)) {
-      const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
-      if (aliasRow) return deliverLandingByAlias(c.env, aliasRow, c.req.raw);
-    }
-
-    // 6) 未知（非服务、非资产、非入口、非着陆页别名）路径：
-    // 管理面板开启时，未知路径交给 SPA（深链由 React Router 接管），不得被 catch 劫持——
-    // 否则 admin_dashboard=1 且 catch_not_found=1 的域上，/campaigns/ 之类深链会被 302 到 Campaign。
-    if (policy.adminDashboardAllowed) return next();
-    if (policy.catchEnabled) {
-      if (policy.catchNotFoundCampaignId) {
-        const target = `/c/${policy.catchNotFoundCampaignId}${url.search}`;
-        return c.redirect(target, 302);
-      }
-      // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。
-      return c.json({ ok: false, status: 404, error: "catch_not_found enabled but no default campaign is set" }, 404);
-    }
-    // 未开启 catch：服务态域上不得回落到管理 SPA（否则 deep link 绕过 admin gate）→ 显式 404。
-    if (!policy.adminDashboardAllowed) return c.json({ ok: false, status: 404 }, 404);
-    return next();
+    // 5-6) 别名 / 未知路径裁决：管理开启→SPA，catch→302/404，否则显式 404。
+    const reply = await serveTrackedHostPath(c, policy, path, host, url);
+    return reply === "next" ? next() : reply;
   };
 }

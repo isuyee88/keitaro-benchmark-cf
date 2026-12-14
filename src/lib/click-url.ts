@@ -7,6 +7,53 @@ import { underscoreCt3Token } from "./ct3";
 
 const PLACEHOLDER_RE = /\{(subid|click_id)(:_)?\}/gi;
 
+function replaceOfferPlaceholders(
+  offerUrl: string,
+  clickToken: string,
+): {
+  url: string;
+  hasPlaceholder: boolean;
+  protectedParams: Set<string>;
+} {
+  const hasPlaceholder = PLACEHOLDER_RE.test(offerUrl);
+  PLACEHOLDER_RE.lastIndex = 0;
+  const protectedParams = new Set<string>();
+  if (!hasPlaceholder) return { url: offerUrl, hasPlaceholder: false, protectedParams };
+  try {
+    for (const [name, value] of new URL(offerUrl).searchParams) {
+      PLACEHOLDER_RE.lastIndex = 0;
+      if (PLACEHOLDER_RE.test(value)) protectedParams.add(name);
+    }
+  } catch {
+    // A malformed URL is returned after replacing only the supported token placeholders below.
+  }
+  const url = offerUrl.replace(PLACEHOLDER_RE, (_token, _key, modifier?: string) =>
+    modifier ? underscoreCt3Token(clickToken) : clickToken,
+  );
+  return { url, hasPlaceholder: true, protectedParams };
+}
+
+function mergeOutboundRedirectParams(
+  u: URL,
+  clickToken: string,
+  param: string,
+  protectedParams: Set<string>,
+  outboundParams: Record<string, string>,
+  networkParams: Record<string, string>,
+): void {
+  const signedParams = Object.fromEntries(
+    Object.entries(outboundParams).filter(
+      ([, value]) => clickToken && (value.includes(clickToken) || value.includes(underscoreCt3Token(clickToken))),
+    ),
+  );
+  const params = { ...outboundParams, ...networkParams, ...signedParams };
+  for (const [name, value] of Object.entries(params)) {
+    if (name && name !== param && name !== "token" && !protectedParams.has(name) && value !== "") {
+      u.searchParams.set(name, value);
+    }
+  }
+}
+
 export function buildOfferRedirectUrl(
   offerUrl: string,
   clickToken: string,
@@ -14,38 +61,13 @@ export function buildOfferRedirectUrl(
   outboundParams: Record<string, string> = {},
   networkParams: Record<string, string> = {},
 ): string {
-  const hasTokenPlaceholder = PLACEHOLDER_RE.test(offerUrl);
-  PLACEHOLDER_RE.lastIndex = 0;
-  const protectedParams = new Set<string>();
-  if (hasTokenPlaceholder) {
-    try {
-      for (const [name, value] of new URL(offerUrl).searchParams) {
-        PLACEHOLDER_RE.lastIndex = 0;
-        if (PLACEHOLDER_RE.test(value)) protectedParams.add(name);
-      }
-    } catch {
-      // A malformed URL is returned after replacing only the supported token placeholders below.
-    }
-    offerUrl = offerUrl.replace(PLACEHOLDER_RE, (_token, _key, modifier?: string) =>
-      modifier ? underscoreCt3Token(clickToken) : clickToken,
-    );
-  }
+  const replaced = replaceOfferPlaceholders(offerUrl, clickToken);
   try {
-    const u = new URL(offerUrl);
-    const signedParams = Object.fromEntries(
-      Object.entries(outboundParams).filter(
-        ([, value]) => clickToken && (value.includes(clickToken) || value.includes(underscoreCt3Token(clickToken))),
-      ),
-    );
-    const params = { ...outboundParams, ...networkParams, ...signedParams };
-    for (const [name, value] of Object.entries(params)) {
-      if (name && name !== param && name !== "token" && !protectedParams.has(name) && value !== "") {
-        u.searchParams.set(name, value);
-      }
-    }
-    if (!hasTokenPlaceholder) u.searchParams.set(param, clickToken);
+    const u = new URL(replaced.url);
+    mergeOutboundRedirectParams(u, clickToken, param, replaced.protectedParams, outboundParams, networkParams);
+    if (!replaced.hasPlaceholder) u.searchParams.set(param, clickToken);
     return u.toString();
   } catch {
-    return offerUrl;
+    return replaced.url;
   }
 }

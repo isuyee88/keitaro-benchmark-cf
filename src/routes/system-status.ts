@@ -103,19 +103,8 @@ async function loadStatusAggregation(env: Env): Promise<StatusAggregation> {
   });
 }
 
-systemStatus.get("/", async (c) => {
-  const env = c.env;
-  const nowISO = new Date().toISOString();
-
-  const [meta, agg] = await Promise.all([
-    scalar<{ value: string }>(env.DB, "SELECT value FROM app_meta WHERE key = 'schema_version'"),
-    loadStatusAggregation(env),
-  ]);
-  const { clicks, conv, rollup, entities, lastError } = agg;
-
-  // AE 是远程查询，失败只降级该组件，不影响整个 Status。
-  let aeClicks24h: number | null = null;
-  let aeOk = false;
+/** AE 是远程查询：失败只降级该组件，不影响整个 Status。 */
+async function checkAeClicks(env: Env): Promise<{ ok: boolean; clicks: number | null }> {
   try {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const res = await env.ANALYTICS_SQL.query<{ clicks: number }>({
@@ -125,13 +114,84 @@ systemStatus.get("/", async (c) => {
                  AND ${BLOCKED_INDEX_EXCLUSION}`,
       params: { since },
     });
-    aeClicks24h = Number(res?.data?.[0]?.clicks) || 0;
-    aeOk = true;
+    return { ok: true, clicks: Number(res?.data?.[0]?.clicks) || 0 };
   } catch {
-    aeOk = false;
+    return { ok: false, clicks: null };
   }
+}
 
-  const kvOk = await probeKv(env.DOMAIN_CONFIG_CACHE);
+function buildCounters(
+  agg: StatusAggregation,
+  aeClicks24h: number | null,
+  n: (v: unknown) => number,
+): Record<string, unknown> {
+  return {
+    clicksRolled: n(agg.clicks?.clicks),
+    uniquesRolled: n(agg.clicks?.uniques),
+    conversions: n(agg.conv?.total),
+    approved: n(agg.conv?.approved),
+    rejected: n(agg.conv?.rejected),
+    latestConversionAt: agg.conv?.latest ?? null,
+    rollupRuns: n(agg.rollup?.runs),
+    rollupOkRuns: n(agg.rollup?.ok_runs),
+    lastRollupHour: agg.rollup?.last_hour ?? null,
+    lastRollupUpdate: agg.rollup?.last_update ?? null,
+    lastRollupError: agg.lastError ?? null,
+    aeClicks24h,
+  };
+}
+
+function buildEntities(
+  entities: EntityCountsSnapshot | null | undefined,
+  nowISO: string,
+  n: (v: unknown) => number,
+): Record<string, unknown> {
+  return {
+    campaigns: n(entities?.campaigns),
+    offers: n(entities?.offers),
+    flows: n(entities?.flows),
+    landings: n(entities?.landings),
+    sources: n(entities?.sources),
+    networks: n(entities?.networks),
+    domains: n(entities?.domains),
+    asOf: entities?.asOf ?? nowISO,
+  };
+}
+
+function buildStatusComponents(
+  env: Env,
+  agg: StatusAggregation,
+  kvOk: boolean,
+  aeOk: boolean,
+  aeClicks24h: number | null,
+  n: (v: unknown) => number,
+): Array<{ name: string; detail: string; status: string }> {
+  return [
+    { name: "Worker runtime", detail: "Cloudflare Workers", status: "OK" },
+    { name: "D1", detail: "keitaro-benchmark-db", status: agg.clicks ? "OK" : "ERROR" },
+    { name: "KV", detail: "offer / landing / stats caches", status: kvOk ? "OK" : "ERROR" },
+    {
+      name: "Analytics Engine",
+      detail: clickAeDataset(env.ENVIRONMENT),
+      status: aeOk ? `OK · ${n(aeClicks24h)} clicks / 24h` : "UNREACHABLE",
+    },
+    { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },
+    { name: "Cron", detail: "7 * * * * (hourly rollup)", status: agg.rollup ? "OK" : "UNKNOWN" },
+  ];
+}
+
+systemStatus.get("/", async (c) => {
+  const env = c.env;
+  const nowISO = new Date().toISOString();
+
+  const [meta, agg, ae, kvOk] = await Promise.all([
+    scalar<{ value: string }>(env.DB, "SELECT value FROM app_meta WHERE key = 'schema_version'"),
+    loadStatusAggregation(env),
+    checkAeClicks(env),
+    probeKv(env.DOMAIN_CONFIG_CACHE),
+  ]);
+  const aeClicks24h = ae.clicks;
+  const aeOk = ae.ok;
 
   const n = (v: unknown) => Number(v) || 0;
   return c.json({
@@ -142,49 +202,12 @@ systemStatus.get("/", async (c) => {
       now: nowISO,
       schema: meta?.value ?? "unknown",
     },
-    counters: {
-      clicksRolled: n(clicks?.clicks),
-      uniquesRolled: n(clicks?.uniques),
-      conversions: n(conv?.total),
-      approved: n(conv?.approved),
-      rejected: n(conv?.rejected),
-      latestConversionAt: conv?.latest ?? null,
-      rollupRuns: n(rollup?.runs),
-      rollupOkRuns: n(rollup?.ok_runs),
-      lastRollupHour: rollup?.last_hour ?? null,
-      lastRollupUpdate: rollup?.last_update ?? null,
-      lastRollupError: lastError ?? null,
-      aeClicks24h,
-    },
-    entities: {
-      campaigns: n(entities?.campaigns),
-      offers: n(entities?.offers),
-      flows: n(entities?.flows),
-      landings: n(entities?.landings),
-      sources: n(entities?.sources),
-      networks: n(entities?.networks),
-      domains: n(entities?.domains),
-      asOf: entities?.asOf ?? nowISO,
-    },
-    components: [
-      { name: "Worker runtime", detail: "Cloudflare Workers", status: "OK" },
-      { name: "D1", detail: "keitaro-benchmark-db", status: environmentOK(clicks) ? "OK" : "ERROR" },
-      { name: "KV", detail: "offer / landing / stats caches", status: kvOk ? "OK" : "ERROR" },
-      {
-        name: "Analytics Engine",
-        detail: clickAeDataset(env.ENVIRONMENT),
-        status: aeOk ? `OK · ${n(aeClicks24h)} clicks / 24h` : "UNREACHABLE",
-      },
-      { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },
-      { name: "Cron", detail: "7 * * * * (hourly rollup)", status: rollup ? "OK" : "UNKNOWN" },
-    ],
+    counters: buildCounters(agg, aeClicks24h, n),
+    entities: buildEntities(agg.entities, nowISO, n),
+    components: buildStatusComponents(env, agg, kvOk, aeOk, aeClicks24h, n),
     cacheTelemetry: getCacheTelemetrySnapshot(),
   });
 });
-
-function environmentOK(row: unknown): boolean {
-  return row != null;
-}
 
 /** #1035 成本/性能驾驶舱端点：每 Campaign 点击状态档位（edge/tracked/exact）、缓存命中率快照与 Rollup 新鲜度。 */
 systemStatus.get("/cockpit", async (c) => {

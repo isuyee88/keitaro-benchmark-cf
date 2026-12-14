@@ -22,7 +22,7 @@ import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
 import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
-import { rowEntityLabels, loadEntityLabels } from "../lib/entity-labels";
+import { rowEntityLabels } from "../lib/entity-labels";
 import { parseLogSearch } from "../lib/log-search";
 import { safeQueryError } from "../lib/query-error";
 
@@ -43,41 +43,76 @@ const IMPORT_MAX_ROWS = 200;
 
 // Numeric row identity avoids placing partner transaction IDs in URL paths.
 // History is a live audit view; context_snapshot_iso only freezes visitor context.
-conversions.get("/:id/history", async (c) => {
-  const positive = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
-  const id = c.req.param("id");
-  const before = c.req.query("before_id");
-  const rawLimit = c.req.query("limit") ?? "50";
-  if (!positive(id) || (before !== undefined && !positive(before)) || !positive(rawLimit) || Number(rawLimit) > 100)
-    return c.json({ ok: false, error: "positive row/cursor ids and limit 1..100 required" }, 400);
+const positiveId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+
+function parseHistoryParams(
+  id: string,
+  before: string | undefined,
+  rawLimit: string,
+): { ok: true; limit: number } | { ok: false } {
+  if (
+    !positiveId(id) ||
+    (before !== undefined && !positiveId(before)) ||
+    !positiveId(rawLimit) ||
+    Number(rawLimit) > 100
+  )
+    return { ok: false };
+  return { ok: true, limit: Number(rawLimit) };
+}
+
+async function loadConversionHistory(
+  db: Env["DB"],
+  conversionRowId: number,
+  beforeId: number | undefined,
+  limit: number,
+): Promise<
+  | { kind: "ok"; conversionId: string; rows: Array<Record<string, unknown>>; nextBeforeId: number | null }
+  | { kind: "missing" }
+  | { kind: "error" }
+> {
   try {
-    const limit = Number(rawLimit);
     const queries = [
-      prepareStmt(c.env.DB, "SELECT conversion_id FROM conversions WHERE id = ?", [Number(id)]),
+      prepareStmt(db, "SELECT conversion_id FROM conversions WHERE id = ?", [conversionRowId]),
       prepareStmt(
-        c.env.DB,
+        db,
         `SELECT id,from_status AS fromStatus,from_conversion_type AS fromConversionType,
         from_status_raw AS fromStatusRaw,to_status AS toStatus,to_conversion_type AS toConversionType,
         to_status_raw AS toStatusRaw,source,observed_at AS observedAt
-        FROM conversion_status_history WHERE conversion_row_id = ?${before ? " AND id < ?" : ""}
+        FROM conversion_status_history WHERE conversion_row_id = ?${beforeId ? " AND id < ?" : ""}
         ORDER BY id DESC LIMIT ?`,
-        [Number(id), ...(before ? [Number(before)] : []), limit + 1],
+        [conversionRowId, ...(beforeId ? [beforeId] : []), limit + 1],
       ),
     ];
-    const result = await executeBatch(c.env.DB, queries);
+    const result = await executeBatch(db, queries);
     const conversion = result[0]?.results?.[0] as { conversion_id: string } | undefined;
-    if (!conversion) return c.json({ ok: false, error: "conversion not found" }, 404);
+    if (!conversion) return { kind: "missing" };
     const allRows = (result[1]?.results ?? []) as Array<Record<string, unknown>>;
     const rows = allRows.slice(0, limit);
-    return c.json({
-      ok: true,
+    return {
+      kind: "ok",
       conversionId: conversion.conversion_id,
       rows,
       nextBeforeId: allRows.length > limit ? Number(rows.at(-1)?.id) : null,
-    });
+    };
   } catch {
-    return c.json({ ok: false, error: "conversion history unavailable" }, 502);
+    return { kind: "error" };
   }
+}
+
+conversions.get("/:id/history", async (c) => {
+  const parsed = parseHistoryParams(c.req.param("id"), c.req.query("before_id"), c.req.query("limit") ?? "50");
+  if (!parsed.ok) return c.json({ ok: false, error: "positive row/cursor ids and limit 1..100 required" }, 400);
+  const id = Number(c.req.param("id"));
+  const before = c.req.query("before_id");
+  const history = await loadConversionHistory(c.env.DB, id, before ? Number(before) : undefined, parsed.limit);
+  if (history.kind === "missing") return c.json({ ok: false, error: "conversion not found" }, 404);
+  if (history.kind === "error") return c.json({ ok: false, error: "conversion history unavailable" }, 502);
+  return c.json({
+    ok: true,
+    conversionId: history.conversionId,
+    rows: history.rows,
+    nextBeforeId: history.nextBeforeId,
+  });
 });
 
 conversions.post("/import", async (c) => {
@@ -150,134 +185,202 @@ conversions.post("/import", async (c) => {
   }
 });
 
-conversions.get("/", async (c) => {
-  let idSearch: string | undefined;
-  try {
-    idSearch = parseLogSearch(c.req.queries("q"));
-  } catch (error) {
-    return c.json({ ok: false, status: 400, error: (error as Error).message }, 400);
-  }
-  const rawSince = c.req.query("since_iso");
-  if (!isValidSince(rawSince)) {
-    return c.json({ ok: false, status: 400, error: "bad ?since_iso=, ISO timestamp required" }, 400);
-  }
-  const since = sinceFromQuery(rawSince, 24 * 7);
-  const rawContextSnapshot = c.req.query("context_snapshot_iso");
+interface ParsedConversionListQuery {
+  idSearch?: string;
+  since: string;
+  contextSnapshotISO: string;
+  until?: string;
+  limit: number;
+  before?: string;
+  beforeId?: number;
+  campaignId?: string;
+  offerId?: string;
+  conversionId?: string;
+  status?: ConversionStatusFilter;
+  filters: FilterRule[];
+  sortCol?: ConversionSortKey;
+  sortDir?: "asc" | "desc";
+  offset?: number;
+}
+
+function parseContextSnapshotIso(raw: string | undefined): { ok: true; value: string } | { ok: false; error: string } {
   if (
-    rawContextSnapshot &&
-    (!/^\d{4}-\d{2}-\d{2}T/.test(rawContextSnapshot) ||
-      !Number.isFinite(Date.parse(rawContextSnapshot)) ||
-      Date.parse(rawContextSnapshot) > Date.now() + 300_000)
-  )
-    return c.json({ ok: false, status: 400, error: "bad context_snapshot_iso" }, 400);
-  const contextSnapshotISO = rawContextSnapshot ? new Date(rawContextSnapshot).toISOString() : new Date().toISOString();
-
-  // #53 可选窗口上界（左闭右开）：空=不设上界（旧行为）。
-  const rawUntil = c.req.query("until_iso");
-  if (!isValidSince(rawUntil)) {
-    return c.json({ ok: false, status: 400, error: "bad ?until_iso=, ISO timestamp required" }, 400);
+    raw &&
+    (!/^\d{4}-\d{2}-\d{2}T/.test(raw) || !Number.isFinite(Date.parse(raw)) || Date.parse(raw) > Date.now() + 300_000)
+  ) {
+    return { ok: false, error: "bad context_snapshot_iso" };
   }
-  const until = rawUntil || undefined;
-  if (until && Date.parse(until) <= Date.parse(since)) {
-    return c.json({ ok: false, status: 400, error: "until_iso must be after since_iso" }, 400);
-  }
+  return { ok: true, value: raw ? new Date(raw).toISOString() : new Date().toISOString() };
+}
 
-  const rawLimit = c.req.query("limit");
-  const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    return c.json({ ok: false, status: 400, error: `bad ?limit=, 1..${MAX_LIMIT}` }, 400);
-  }
+function parseConversionCursor(
+  query: (key: string) => string | undefined,
+): { ok: true; before?: string; beforeId?: number } | { ok: false; error: string } {
+  const before = query("before");
+  if (before && Number.isNaN(Date.parse(before))) return { ok: false, error: "bad ?before=, ISO timestamp required" };
+  const rawBeforeId = query("before_id");
+  if (!rawBeforeId) return { ok: true, before, beforeId: undefined };
+  const beforeId = Number(rawBeforeId);
+  if (!Number.isSafeInteger(beforeId) || beforeId < 1)
+    return { ok: false, error: "bad ?before_id=, positive integer required" };
+  return { ok: true, before, beforeId };
+}
 
-  const before = c.req.query("before");
-  if (before && Number.isNaN(Date.parse(before))) {
-    return c.json({ ok: false, status: 400, error: "bad ?before=, ISO timestamp required" }, 400);
-  }
-
-  const rawBeforeId = c.req.query("before_id");
-  let beforeId: number | undefined;
-  if (rawBeforeId) {
-    beforeId = Number(rawBeforeId);
-    if (!Number.isSafeInteger(beforeId) || beforeId < 1) {
-      return c.json({ ok: false, status: 400, error: "bad ?before_id=, positive integer required" }, 400);
+function parseConversionTimeAndCursor(query: (key: string) => string | undefined):
+  | {
+      ok: true;
+      since: string;
+      until?: string;
+      contextSnapshotISO: string;
+      before?: string;
+      beforeId?: number;
+      limit: number;
     }
-  }
+  | { ok: false; error: string } {
+  const rawSince = query("since_iso");
+  if (!isValidSince(rawSince)) return { ok: false, error: "bad ?since_iso=, ISO timestamp required" };
+  const since = sinceFromQuery(rawSince, 24 * 7);
+  const snapshot = parseContextSnapshotIso(query("context_snapshot_iso"));
+  if (!snapshot.ok) return snapshot;
+  const rawUntil = query("until_iso");
+  if (!isValidSince(rawUntil)) return { ok: false, error: "bad ?until_iso=, ISO timestamp required" };
+  const until = rawUntil || undefined;
+  if (until && Date.parse(until) <= Date.parse(since)) return { ok: false, error: "until_iso must be after since_iso" };
+  const rawLimit = query("limit");
+  const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT)
+    return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
+  const cursor = parseConversionCursor(query);
+  if (!cursor.ok) return cursor;
+  return { ...cursor, since, until, contextSnapshotISO: snapshot.value, limit, ok: true };
+}
 
-  const campaignId = c.req.query("campaign_id") || undefined;
-  const offerId = c.req.query("offer_id") || undefined;
-  const conversionId = c.req.query("conversion_id") || undefined;
+function parseConversionDimensionFilters(query: (key: string) => string | undefined):
+  | {
+      ok: true;
+      campaignId?: string;
+      offerId?: string;
+      conversionId?: string;
+      status?: ConversionStatusFilter;
+      filters: FilterRule[];
+    }
+  | { ok: false; error: string } {
+  const campaignId = query("campaign_id") || undefined;
+  const offerId = query("offer_id") || undefined;
+  const conversionId = query("conversion_id") || undefined;
   for (const [name, value] of [
     ["campaign_id", campaignId],
     ["offer_id", offerId],
     ["conversion_id", conversionId],
   ] as const) {
-    if (value && value.length > MAX_FILTER_LEN) {
-      return c.json({ ok: false, status: 400, error: `${name} too long` }, 400);
-    }
+    if (value && value.length > MAX_FILTER_LEN) return { ok: false, error: `${name} too long` };
   }
-
-  const rawStatus = c.req.query("status") || undefined;
+  const rawStatus = query("status") || undefined;
   let status: ConversionStatusFilter | undefined;
   if (rawStatus) {
     if (!isConversionStatus(rawStatus)) {
-      return c.json(
-        {
-          ok: false,
-          status: 400,
-          error: "bad ?status=, approved|rejected|sale|lead|registration|deposit|trash|custom",
-        },
-        400,
-      );
+      return { ok: false, error: "bad ?status=, approved|rejected|sale|lead|registration|deposit|trash|custom" };
     }
     status = rawStatus;
   }
-
-  let filters: FilterRule[];
   try {
-    filters = parseFilterRules(c.req.query("filters"), "conversions");
+    return {
+      ok: true,
+      campaignId,
+      offerId,
+      conversionId,
+      status,
+      filters: parseFilterRules(query("filters"), "conversions"),
+    };
   } catch (error) {
-    return c.json({ ok: false, status: 400, error: error instanceof Error ? error.message : "Invalid filters" }, 400);
+    return { ok: false, error: error instanceof Error ? error.message : "Invalid filters" };
   }
+}
 
-  // #141-B 服务端排序参数。sort 必须命中白名单键（未知列 400，杜绝 ORDER BY 注入）；
-  // order 只允许 asc/desc（缺省 asc）；offset 仅排序模式使用，0..100000 非负整数。
-  const sortParam = c.req.query("sort") || undefined;
+function parseConversionSorting(
+  query: (key: string) => string | undefined,
+): { ok: true; sortCol?: ConversionSortKey; sortDir?: "asc" | "desc"; offset?: number } | { ok: false; error: string } {
+  const sortParam = query("sort") || undefined;
   const sortCol =
     sortParam && Object.hasOwn(CONVERSION_SORT_COLUMNS, sortParam) ? (sortParam as ConversionSortKey) : undefined;
   if (sortParam && !sortCol) {
-    return c.json(
-      { ok: false, status: 400, error: `bad ?sort=, allowed: ${Object.keys(CONVERSION_SORT_COLUMNS).join(",")}` },
-      400,
-    );
+    return { ok: false, error: `bad ?sort=, allowed: ${Object.keys(CONVERSION_SORT_COLUMNS).join(",")}` };
   }
-  const orderRaw = c.req.query("order");
+  const orderRaw = query("order");
   const sortDir = orderRaw === "asc" || orderRaw === "desc" ? orderRaw : undefined;
-  if (orderRaw && !sortDir) return c.json({ ok: false, status: 400, error: "bad ?order=, asc|desc" }, 400);
-  const sortActive = Boolean(sortCol);
-  const rawOffset = c.req.query("offset");
+  if (orderRaw && !sortDir) return { ok: false, error: "bad ?order=, asc|desc" };
+  const rawOffset = query("offset");
   let offset: number | undefined;
   if (rawOffset !== undefined && rawOffset !== "") {
     offset = Number(rawOffset);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000) {
-      return c.json({ ok: false, status: 400, error: "bad ?offset=, integer 0..100000" }, 400);
+      return { ok: false, error: "bad ?offset=, integer 0..100000" };
     }
   }
+  return { ok: true, sortCol, sortDir, offset };
+}
+
+function parseConversionListQuery(
+  query: (key: string) => string | undefined,
+  queries: (key: string) => string[] | undefined,
+): { ok: true; data: ParsedConversionListQuery } | { ok: false; error: string } {
+  let idSearch: string | undefined;
+  try {
+    idSearch = parseLogSearch(queries("q"));
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+  const time = parseConversionTimeAndCursor(query);
+  if (!time.ok) return time;
+  const dims = parseConversionDimensionFilters(query);
+  if (!dims.ok) return dims;
+  const sort = parseConversionSorting(query);
+  if (!sort.ok) return sort;
+  return {
+    ok: true,
+    data: {
+      idSearch,
+      since: time.since,
+      contextSnapshotISO: time.contextSnapshotISO,
+      until: time.until,
+      limit: time.limit,
+      before: time.before,
+      beforeId: time.beforeId,
+      campaignId: dims.campaignId,
+      offerId: dims.offerId,
+      conversionId: dims.conversionId,
+      status: dims.status,
+      filters: dims.filters,
+      sortCol: sort.sortCol,
+      sortDir: sort.sortDir,
+      offset: sort.offset,
+    },
+  };
+}
+
+conversions.get("/", async (c) => {
+  const parsed = parseConversionListQuery(
+    (k) => c.req.query(k),
+    (k) => c.req.queries(k),
+  );
+  if (!parsed.ok) return c.json({ ok: false, status: 400, error: parsed.error }, 400);
+  const p = parsed.data;
+  const sortActive = Boolean(p.sortCol);
   try {
     const q = conversionLogQuery({
-      contextSnapshotISO,
-      sinceISO: since,
-      untilISO: until,
-      // #141-B：排序模式剔除复合游标——(created_at, id) 游标只对默认 created_at 排序有效，
-      // 混用会静默丢行；排序模式改走 OFFSET 分页（与 clicks 路由 #35 同一契约）。
-      beforeISO: sortActive ? undefined : before,
-      beforeId: sortActive ? undefined : beforeId,
-      campaignId,
-      offerId,
-      status,
-      conversionId,
-      idSearch,
-      filters,
-      limit,
-      ...(sortActive ? { sortCol, sortDir: sortDir ?? "asc", offset } : {}),
+      contextSnapshotISO: p.contextSnapshotISO,
+      sinceISO: p.since,
+      untilISO: p.until,
+      beforeISO: sortActive ? undefined : p.before,
+      beforeId: sortActive ? undefined : p.beforeId,
+      campaignId: p.campaignId,
+      offerId: p.offerId,
+      status: p.status,
+      conversionId: p.conversionId,
+      idSearch: p.idSearch,
+      filters: p.filters,
+      limit: p.limit,
+      ...(sortActive ? { sortCol: p.sortCol, sortDir: p.sortDir ?? "asc", offset: p.offset } : {}),
     });
     const rowsRaw = await queryAll<Record<string, unknown>>(c.env.DB, q.sql, q.params);
     // #281 隐私开关：collecting=false 表示当前采集通道关闭，读模型把非 captured 的缺失快照
@@ -285,8 +388,8 @@ conversions.get("/", async (c) => {
     const runtime = await loadRuntimeSettings(c.env);
     const collecting = runtime.privacy.allowCollectingData === true;
     const all = mapConversionRows(rowsRaw, { collecting });
-    const hasMore = all.length > limit;
-    const rows = hasMore ? all.slice(0, limit) : all;
+    const hasMore = all.length > p.limit;
+    const rows = hasMore ? all.slice(0, p.limit) : all;
     const tail = rows[rows.length - 1];
     const labels = await loadEntityLabelsCached(c.env, {
       campaigns: rows.map((row) => row.campaignId ?? ""),
@@ -297,11 +400,11 @@ conversions.get("/", async (c) => {
     });
     return c.json({
       ok: true,
-      since,
-      until: until ?? null,
-      limit,
+      since: p.since,
+      until: p.until ?? null,
+      limit: p.limit,
       rows: rows.map((row) => ({ ...row, labels: rowEntityLabels(labels, row) })),
-      context_snapshot_iso: contextSnapshotISO,
+      context_snapshot_iso: p.contextSnapshotISO,
       next_before: hasMore ? (tail?.createdAt ?? null) : null,
       next_before_id: hasMore ? (tail?.id ?? null) : null,
     });

@@ -1,6 +1,7 @@
 // dimensions.ts —— 点击事件的边缘维度提取（AE 槽位写入前的纯函数）。
 // 目的：M5 多维汇总需要 country/device/os/browser/sub_id；这些值不来自 token，必须由边缘请求补全。
 // 口径保持「粗粒度、稳定、可回填」：UA 解析故意只做少量正则（不引依赖），未知一律 other/空。
+import { stripControlChars } from "./control-chars";
 
 /** 粗粒度设备类型（与 AE blob7 对齐）。 */
 export type DeviceType = "desktop" | "mobile" | "tablet" | "bot" | "other";
@@ -64,10 +65,7 @@ export function parseSubId(url: URL): string {
   for (const name of ["sub_id", "subid", "s1", "sub_id_1"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
-    const clean = v
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, 128);
+    const clean = stripControlChars(v).trim().slice(0, 128);
     if (clean) return clean;
   }
   return "";
@@ -79,10 +77,7 @@ export function parseKeyword(url: URL, referrer = ""): string {
   for (const name of ["keyword", "utm_term", "utm_kwd"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
-    const clean = v
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, 128);
+    const clean = stripControlChars(v).trim().slice(0, 128);
     if (clean) return clean;
   }
   for (const searchReferrer of searchReferrers(url, referrer)) {
@@ -90,10 +85,7 @@ export function parseKeyword(url: URL, referrer = ""): string {
     for (const name of ["q", "query", "p", "text", "wd", "search_query"]) {
       const value = searchReferrer.searchParams.get(name);
       if (!value) continue;
-      const clean = value
-        .replace(/[\u0000-\u001f\u007f]/g, "")
-        .trim()
-        .slice(0, 128);
+      const clean = stripControlChars(value).trim().slice(0, 128);
       if (clean) return clean;
     }
   }
@@ -159,10 +151,7 @@ export function parseSearchEngine(url: URL, referrer: string): string {
   for (const name of ["se", "search_engine"]) {
     const explicit = url.searchParams.get(name);
     if (explicit) {
-      const clean = explicit
-        .replace(/[\u0000-\u001f\u007f]/g, "")
-        .trim()
-        .slice(0, 64);
+      const clean = stripControlChars(explicit).trim().slice(0, 64);
       if (clean) return clean;
     }
   }
@@ -177,10 +166,7 @@ export function parseSourceId(url: URL): string {
   for (const name of ["source_id", "source", "utm_source"]) {
     const v = url.searchParams.get(name);
     if (!v) continue;
-    const clean = v
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, 128);
+    const clean = stripControlChars(v).trim().slice(0, 128);
     if (clean) return clean;
   }
   return "";
@@ -197,6 +183,6 @@ export function extractDimensions(ua: string, country: unknown, url: URL, referr
     subId: parseSubId(url),
     keyword: parseKeyword(url, referrer),
     searchEngine: parseSearchEngine(url, referrer),
-    referrer: (referrer || "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512),
+    referrer: stripControlChars(referrer || "").slice(0, 512),
   };
 }

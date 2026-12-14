@@ -107,8 +107,10 @@ export interface ClickAttributionFallback {
 export type ClickAttributionFallbackLookup =
   { status: "found"; record: ClickAttributionFallback } | { status: "missing" } | { status: "unavailable" };
 
+import { hasControlChar } from "./control-chars";
+
 const fallbackField = (value: unknown, allowEmpty: boolean): string => {
-  if (typeof value !== "string" || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value)) return "";
+  if (typeof value !== "string" || value.length > 128 || hasControlChar(value)) return "";
   return allowEmpty || value.length > 0 ? value : "";
 };
 

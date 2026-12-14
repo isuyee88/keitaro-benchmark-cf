@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { deleteKvKey, listKvKeys, readKvText, readKvTextStrict, writeKvTextStrict } from "../infra/cache";
 import { prepareStmt, queryAll, queryOne } from "../infra/db";
 import { buildOfferConfig, readOfferPublicationRow, type OfferConfig } from "./offer-config";
 import { buildCampaignConfig, buildCampaignTombstone } from "./campaign-config";
@@ -44,7 +45,7 @@ export function runtimeSnapshotRepairStatusKey(env: Env): string {
 }
 
 async function readState(env: Env): Promise<RepairState> {
-  const raw = await env.DOMAIN_CONFIG_CACHE.get(runtimeSnapshotRepairStatusKey(env));
+  const raw = await readKvText(env.DOMAIN_CONFIG_CACHE, runtimeSnapshotRepairStatusKey(env));
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -148,30 +149,43 @@ function matchesSnapshot(current: string | null, expected: string | null, html =
 /** KV has no CAS. Re-read after publication and compensate observed management changes.
  * This is eventual repair, not a replacement for the Flow publication lease or atomic CRUD.
  * Failed compensation stays visible and is explicitly retried even if our old write now exists. */
+async function readKvStrict(env: Env, key: string): Promise<string | null> {
+  return readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key);
+}
+
+async function writeKvStrict(env: Env, key: string, value: string): Promise<void> {
+  await writeKvTextStrict(env.DOMAIN_CONFIG_CACHE, key, value);
+}
+
+async function deleteKvStrict(env: Env, key: string): Promise<void> {
+  const ok = await deleteKvKey(env.DOMAIN_CONFIG_CACHE, key);
+  if (!ok) throw new Error(`KV delete failed: ${key}`);
+}
+
 async function repairEntity(env: Env, kind: EntityKind, id: string): Promise<boolean> {
   const key = entityKey(kind, id);
   const pendingKey = `${PENDING_PREFIX}${key}`;
-  let pending = (await env.DOMAIN_CONFIG_CACHE.get(pendingKey)) !== null;
+  let pending = (await readKvStrict(env, pendingKey)) !== null;
   let row = await readEntity(env, kind, id);
   let repaired = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const current = await env.DOMAIN_CONFIG_CACHE.get(key);
+    const current = await readKvStrict(env, key);
     const expected = projectEntity(kind, id, row, current);
     if (matchesSnapshot(current, expected, kind === "landings")) {
-      if (pending) await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      if (pending) await deleteKvStrict(env, pendingKey);
       return repaired;
     }
     // Intent protects interrupted repair; the D1 sweep independently recovers failed CRUD writes.
     if (!pending) {
-      await env.DOMAIN_CONFIG_CACHE.put(pendingKey, "1");
+      await writeKvStrict(env, pendingKey, "1");
       pending = true;
     }
-    if (expected === null) await env.DOMAIN_CONFIG_CACHE.delete(key);
-    else await env.DOMAIN_CONFIG_CACHE.put(key, expected);
+    if (expected === null) await deleteKvStrict(env, key);
+    else await writeKvStrict(env, key, expected);
     repaired = true;
     const latest = await readEntity(env, kind, id);
     if (JSON.stringify(latest) === JSON.stringify(row)) {
-      await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      await deleteKvStrict(env, pendingKey);
       return true;
     }
     row = latest;
@@ -182,7 +196,7 @@ async function repairEntity(env: Env, kind: EntityKind, id: string): Promise<boo
 async function repairSettings(env: Env): Promise<boolean> {
   const key = runtimeSettingsKey(env);
   const pendingKey = `${PENDING_PREFIX}${key}`;
-  let pending = (await env.DOMAIN_CONFIG_CACHE.get(pendingKey)) !== null;
+  let pending = (await readKvStrict(env, pendingKey)) !== null;
   const load = async () =>
     buildRuntimeSettings(
       await queryAll<{ key: string; value: string }>(env.DB, "SELECT key, value FROM app_settings ORDER BY key"),
@@ -191,25 +205,171 @@ async function repairSettings(env: Env): Promise<boolean> {
   let repaired = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const expected = JSON.stringify(settings);
-    if (matchesSnapshot(await env.DOMAIN_CONFIG_CACHE.get(key), expected)) {
-      if (pending) await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+    if (matchesSnapshot(await readKvStrict(env, key), expected)) {
+      if (pending) await deleteKvStrict(env, pendingKey);
       return repaired;
     }
     if (!pending) {
-      await env.DOMAIN_CONFIG_CACHE.put(pendingKey, "1");
+      await writeKvStrict(env, pendingKey, "1");
       pending = true;
     }
     // Deliberately bypass the interactive writer's swallowed-error policy: repair must report failure.
-    await env.DOMAIN_CONFIG_CACHE.put(key, expected);
+    await writeKvStrict(env, key, expected);
     repaired = true;
     const latest = await load();
     if (JSON.stringify(settings) === JSON.stringify(latest)) {
-      await env.DOMAIN_CONFIG_CACHE.delete(pendingKey);
+      await deleteKvStrict(env, pendingKey);
       return true;
     }
     settings = latest;
   }
   throw new Error("Runtime settings changed throughout repair");
+}
+
+const PUBLISHED_KIND_MAP: Partial<Record<Kind, EntityKind>> = {
+  published_offers: "offers",
+  published_sources: "sources",
+  published_landings: "landings",
+};
+
+const PENDING_TARGET_MAP: Record<"offer" | "campaign" | "source" | "landing", EntityKind> = {
+  offer: "offers",
+  campaign: "campaigns",
+  source: "sources",
+  landing: "landings",
+};
+
+async function readRepairPageRows(
+  env: Env,
+  kind: Kind,
+  publishedKind: EntityKind | null,
+  cursor: string,
+  limit: number,
+) {
+  const scanPrefix = kind === "pending" ? PENDING_PREFIX : publishedKind ? entityKey(publishedKind, "") : null;
+  const keyPage = scanPrefix
+    ? await listKvKeys(env.DOMAIN_CONFIG_CACHE, { prefix: scanPrefix, limit, ...(cursor ? { cursor } : {}) })
+    : null;
+  if (keyPage) {
+    return { keyPage, rows: keyPage.keys.map(({ name }) => ({ id: name.slice(scanPrefix!.length) })) };
+  }
+  if (kind === "settings") return { keyPage: null, rows: [{ id: "settings" }] };
+  if (kind === "campaign_tombstones") {
+    const rows = await queryAll<{ id: string }>(
+      env.DB,
+      "SELECT campaign_id AS id FROM flow_campaign_publications WHERE suppressed = 1 AND campaign_id > ? ORDER BY campaign_id LIMIT ?",
+      [cursor, limit],
+    );
+    return { keyPage: null, rows };
+  }
+  if (kind === "offers") return { keyPage: null, rows: await readOfferCatalogPage(env, cursor, limit) };
+  const rows = await queryAll<{ id: string }>(
+    env.DB,
+    `SELECT id FROM ${kind === "flows" ? "campaigns" : kind} WHERE id > ? ORDER BY id LIMIT ?`,
+    [Number(cursor || 0), limit],
+  );
+  return { keyPage: null, rows };
+}
+
+async function collectOfferRepairIds(env: Env, rows: Array<{ id: string | number }>): Promise<Set<string>> {
+  const offerIds = rows.map(({ id }) => String(id)).filter((id) => /^\d{1,16}$/.test(id));
+  const offerKvs = new Map<string, string | null>();
+  const offerPending = new Set<string>();
+  const offerKvFailed = new Set<string>();
+  for (const oid of offerIds) {
+    const key = entityKey("offers", oid);
+    try {
+      const [current, pendingRaw] = await Promise.all([
+        readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key),
+        readKvTextStrict(env.DOMAIN_CONFIG_CACHE, `${PENDING_PREFIX}${key}`),
+      ]);
+      offerKvs.set(oid, current);
+      if (pendingRaw !== null) offerPending.add(oid);
+    } catch {
+      offerKvFailed.add(oid);
+    }
+  }
+  let offerBatch: Map<string, Row> | null = null;
+  let batchFailed = false;
+  try {
+    offerBatch = await readOfferRows(env, offerIds);
+  } catch {
+    batchFailed = true;
+  }
+  const needsRepair = new Set<string>();
+  for (const oid of offerIds) {
+    if (batchFailed || offerPending.has(oid) || offerKvFailed.has(oid)) {
+      needsRepair.add(oid);
+      continue;
+    }
+    const current = offerKvs.get(oid) ?? null;
+    const row = offerBatch?.get(oid);
+    if (row === undefined || !matchesSnapshot(current, projectEntity("offers", oid, row, current))) {
+      needsRepair.add(oid);
+    }
+  }
+  return needsRepair;
+}
+
+async function repairSingleItem(
+  env: Env,
+  kind: Kind,
+  publishedKind: EntityKind | null,
+  id: string,
+  offerNeedsRepair: Set<string>,
+): Promise<boolean> {
+  if (kind === "offers") {
+    return /^\d{1,16}$/.test(id) && offerNeedsRepair.has(id) ? repairEntity(env, "offers", id) : false;
+  }
+  if (publishedKind) return /^\d{1,16}$/.test(id) ? repairEntity(env, publishedKind, id) : false;
+  if (kind === "pending") {
+    if (id === runtimeSettingsKey(env)) return repairSettings(env);
+    const match = /^(offer|campaign|source|landing):(\d+)$/.exec(id);
+    return match ? repairEntity(env, PENDING_TARGET_MAP[match[1] as keyof typeof PENDING_TARGET_MAP], match[2]) : false;
+  }
+  if (kind === "settings") return repairSettings(env);
+  if (kind === "flows") {
+    return (await readKvText(env.DOMAIN_CONFIG_CACHE, `flows:${id}`)) === null
+      ? syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, id)
+      : false;
+  }
+  if (kind === "campaign_tombstones") {
+    const latest = await queryOne<{ suppressed: number }>(
+      env.DB,
+      "SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?",
+      [id],
+    );
+    return latest?.suppressed === 1 ? repairEntity(env, "campaigns", id) : false;
+  }
+  return repairEntity(env, kind as EntityKind, id);
+}
+
+function resolveRepairCursor(
+  kind: Kind,
+  publishedKind: EntityKind | null,
+  state: Awaited<ReturnType<typeof readState>>,
+  rawCursor?: string,
+): string {
+  const cursor = rawCursor ?? state.cursors?.[kind] ?? (state.kind === kind ? state.cursor : "");
+  if (
+    typeof cursor !== "string" ||
+    cursor.length > 2048 ||
+    (kind !== "pending" && !publishedKind && cursor !== "" && !/^\d{1,16}$/.test(cursor))
+  ) {
+    throw new Error("Invalid runtime repair cursor");
+  }
+  return cursor;
+}
+
+function nextPageCursor(
+  kind: Kind,
+  keyPage: Awaited<ReturnType<typeof listKvKeys>> | null,
+  rowsCount: number,
+  limit: number,
+  previous: string,
+): string {
+  if (keyPage) return !keyPage.list_complete ? (keyPage.cursor ?? "") : "";
+  return kind !== "settings" && rowsCount === limit ? previous : "";
 }
 
 /** One bounded page per invocation. Call from the existing Cron, never from click handling. */
@@ -224,151 +384,28 @@ export async function repairRuntimeSnapshots(
   const state = await readState(env);
   const kind = options.kind ?? state.kind;
   if (!KINDS.includes(kind)) throw new Error("Invalid runtime repair kind");
-  const publishedKind =
-    kind === "published_offers"
-      ? "offers"
-      : kind === "published_sources"
-        ? "sources"
-        : kind === "published_landings"
-          ? "landings"
-          : null;
-  const cursor = options.cursor ?? state.cursors?.[kind] ?? (state.kind === kind ? state.cursor : "");
-  if (
-    typeof cursor !== "string" ||
-    cursor.length > 2048 ||
-    (kind !== "pending" && !publishedKind && cursor !== "" && !/^\d{1,16}$/.test(cursor))
-  )
-    throw new Error("Invalid runtime repair cursor");
+  const publishedKind = PUBLISHED_KIND_MAP[kind] ?? null;
+  const cursor = resolveRepairCursor(kind, publishedKind, state, options.cursor);
   const limit = Number.isFinite(options.limit ?? 10) ? Math.min(10, Math.max(1, Math.trunc(options.limit ?? 10))) : 10;
-  const scanPrefix = kind === "pending" ? PENDING_PREFIX : publishedKind ? entityKey(publishedKind, "") : null;
-  const keyPage = scanPrefix
-    ? await env.DOMAIN_CONFIG_CACHE.list({ prefix: scanPrefix, limit, ...(cursor ? { cursor } : {}) })
-    : null;
-  const rows = keyPage
-    ? keyPage.keys.map(({ name }) => ({ id: name.slice(scanPrefix!.length) }))
-    : kind === "settings"
-      ? [{ id: "settings" }]
-      : kind === "campaign_tombstones"
-        ? await queryAll<{ id: string }>(
-            env.DB,
-            "SELECT campaign_id AS id FROM flow_campaign_publications WHERE suppressed = 1 AND campaign_id > ? ORDER BY campaign_id LIMIT ?",
-            [cursor, limit],
-          )
-        : kind === "offers"
-          ? await readOfferCatalogPage(env, cursor, limit)
-          : await queryAll<{ id: string }>(
-              env.DB,
-              `SELECT id FROM ${kind === "flows" ? "campaigns" : kind} WHERE id > ? ORDER BY id LIMIT ?`,
-              [Number(cursor || 0), limit],
-            );
+  const { keyPage, rows } = await readRepairPageRows(env, kind, publishedKind, cursor, limit);
   const result: RepairResult = { kind, inspected: rows.length, repaired: 0, failed: 0, cursor: "", errors: [] };
-  // #623 最小方案（reviewer 定稿）：仅 D1 正向 offers 专用快路径——
-  //  目录(1) → 先读每行 KV current + pending（无 D1；单 key 读失败捕获为需修复，不吞成 null/空，不进 repairEntity 失败计数）→ 唯一严格校验 IN 投影(2)
-  //  → 同步分类（在任何 repair await 前完成，无 await 窗口）：pending/预读失败/缺行/批失败/差异 → repairEntity
-  //    （fresh 单行读 + 写后补偿）；健康行只读、零业务写删。published_offers 保持主线逐项（#623 不扩大反扫）。
-  //  时间合同：最终批读前已提交变化本轮可见；批读后允许与基线同样的非原子漏修（本轮绝不 put 旧值），
-  //   由下一次真实 cursor 轮转的成功后续扫描收敛（不承诺 1 分钟）。仅批读合法管理 ID（旧 /^\d{1,16}$/ 守卫）。
-  const offerIds = rows.map(({ id }) => String(id)).filter((id) => /^\d{1,16}$/.test(id));
-  let offerBatch: Map<string, Row> | null = null;
-  let batchFailed = false;
-  const offerNeedsRepair = new Set<string>();
-  if (kind === "offers") {
-    // 1) 先读每行 KV current + pending（无 D1；逐 key 捕获失败 → 标记需修复，页面继续、checkpoint/轮转照常）
-    const offerKvs = new Map<string, string | null>();
-    const offerPending = new Set<string>();
-    const offerKvFailed = new Set<string>();
-    for (const oid of offerIds) {
-      const key = entityKey("offers", oid);
-      try {
-        const [current, pendingRaw] = await Promise.all([
-          env.DOMAIN_CONFIG_CACHE.get(key),
-          env.DOMAIN_CONFIG_CACHE.get(`${PENDING_PREFIX}${key}`),
-        ]);
-        offerKvs.set(oid, current);
-        if (pendingRaw !== null) offerPending.add(oid); // 中断修理意图：保留走 repairEntity 补偿
-      } catch {
-        offerKvFailed.add(oid); // 预读失败：不得当 null/空；进入 repairEntity（catch 计 failed 并继续）
-      }
-    }
-    // 2) 唯一严格校验 IN 投影（最后一道 D1 读；批读失败 → 整页降级逐行 fresh 读）
-    try {
-      offerBatch = await readOfferRows(env, offerIds);
-    } catch {
-      batchFailed = true;
-    }
-    // 3) 同步分类（无 await）：pending/预读失败/批失败/缺行/差异 → 需修复；健康行只读、零业务写删
-    for (const oid of offerIds) {
-      if (batchFailed || offerPending.has(oid) || offerKvFailed.has(oid)) {
-        offerNeedsRepair.add(oid);
-        continue;
-      }
-      const current = offerKvs.get(oid) ?? null;
-      const row = offerBatch?.get(oid);
-      if (row === undefined) {
-        offerNeedsRepair.add(oid); // 缺行（永久删除/归档）→ repairEntity 判定清键
-        continue;
-      }
-      if (!matchesSnapshot(current, projectEntity("offers", oid, row, current))) {
-        offerNeedsRepair.add(oid); // 差异 → 需修复
-        continue;
-      }
-      // healthy：不加入需修复集合
-    }
-  }
+  const offerNeedsRepair = kind === "offers" ? await collectOfferRepairIds(env, rows) : new Set<string>();
   let previous = cursor;
   for (const item of rows) {
     const id = String(item.id);
     try {
-      let repaired = false;
-      if (kind === "offers") {
-        // 仅处理合法管理 ID：非法/非管理前缀键保持原字节、不删除（旧 publishedKind 守卫）。
-        if (/^\d{1,16}$/.test(id) && offerNeedsRepair.has(id)) repaired = await repairEntity(env, "offers", id);
-      } else if (publishedKind) {
-        // A permanent D1 deletion cannot appear in the D1 sweep; inspect only managed numeric IDs.
-        if (/^\d{1,16}$/.test(id)) repaired = await repairEntity(env, publishedKind, id);
-      } else if (kind === "pending") {
-        if (id === runtimeSettingsKey(env)) repaired = await repairSettings(env);
-        else {
-          const match = /^(offer|campaign|source|landing):(\d+)$/.exec(id);
-          if (match) {
-            const target = (
-              { offer: "offers", campaign: "campaigns", source: "sources", landing: "landings" } as const
-            )[match[1] as "offer" | "campaign" | "source" | "landing"];
-            repaired = await repairEntity(env, target, match[2]);
-          }
-        }
-      } else if (kind === "settings") repaired = await repairSettings(env);
-      else if (kind === "flows") {
-        if ((await env.DOMAIN_CONFIG_CACHE.get(`flows:${id}`)) === null)
-          repaired = await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, id);
-      } else if (kind === "campaign_tombstones") {
-        // Re-check suppression after listing: a concurrent restore must not become an archive.
-        const latest = await queryOne<{ suppressed: number }>(
-          env.DB,
-          "SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?",
-          [id],
-        );
-        if (latest?.suppressed === 1) repaired = await repairEntity(env, "campaigns", id);
-      } else if (kind === "campaigns" || kind === "sources" || kind === "landings")
-        repaired = await repairEntity(env, kind, id);
-      if (repaired) result.repaired += 1;
+      if (await repairSingleItem(env, kind, publishedKind, id, offerNeedsRepair)) result.repaired += 1;
     } catch {
       result.failed += 1;
       result.errors.push({ id, code: "snapshot_repair_failed" });
     }
     previous = id;
   }
-  result.cursor = keyPage
-    ? !keyPage.list_complete
-      ? keyPage.cursor
-      : ""
-    : kind !== "settings" && rows.length === limit
-      ? previous
-      : "";
-  // Rotate every page, not only at table exhaustion: large tables must not starve privacy/settings repair.
+  result.cursor = nextPageCursor(kind, keyPage, rows.length, limit, previous);
   const nextKind = KINDS[(KINDS.indexOf(kind) + 1) % KINDS.length];
   const cursors = { ...state.cursors, [kind]: result.cursor };
-  await env.DOMAIN_CONFIG_CACHE.put(
+  await writeKvStrict(
+    env,
     runtimeSnapshotRepairStatusKey(env),
     JSON.stringify({
       version: 1,

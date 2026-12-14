@@ -13,6 +13,7 @@ import {
   type RollupSource,
   type RollupStatistics,
 } from "./progression-rollup-contract";
+import { aeNumeric as numeric } from "./progression-values";
 
 export const ROLLUP_QUERY_TIMEOUT_MS = 4000;
 type DecodeResult =
@@ -52,16 +53,6 @@ LIMIT 1001`,
   };
 }
 
-function numeric(value: unknown): number | null {
-  if (
-    typeof value !== "number" &&
-    (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))
-  )
-    return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
-}
-
 function close(left: number, right: number): boolean {
   return Math.abs(left - right) <= Math.max(Number.MIN_VALUE, Math.max(left, right) * Number.EPSILON * 8);
 }
@@ -82,7 +73,9 @@ const MAX_FINITE_INTEGER = (1n << 1024n) - (1n << 971n);
 type ExactTotals = { events: bigint; lpViews: bigint; lpClicks: bigint; offerVisits: bigint };
 const zeroTotals = (): ExactTotals => ({ events: 0n, lpViews: 0n, lpClicks: 0n, offerVisits: 0n });
 
-function decodeGroup(value: unknown): RollupGroup | null {
+type GroupDimensions = { dimensions: RollupDimensions; fromLanding: boolean; landingGroup: boolean } | null;
+
+function readGroupDimensions(value: unknown): GroupDimensions {
   if (
     !isRollupRecord(value) ||
     !isRollupId(value.flowId) ||
@@ -94,86 +87,135 @@ function decodeGroup(value: unknown): RollupGroup | null {
     (value.fromLanding !== 0 && value.fromLanding !== 1 && value.fromLanding !== "0" && value.fromLanding !== "1")
   )
     return null;
+  const fromLanding = value.fromLanding === 1 || value.fromLanding === "1";
+  return {
+    fromLanding,
+    landingGroup: value.actualOfferId === "",
+    dimensions: {
+      flowId: value.flowId,
+      landingId: value.landingId,
+      actualOfferId: value.actualOfferId,
+      sourceId: value.sourceId,
+      flowSchemaRevision: value.flowSchemaRevision,
+      selectionStage: value.selectionStage,
+      fromLanding,
+    },
+  };
+}
+
+type GroupCounts = { events: number; lpViews: number; lpClicks: number; offerVisits: number } | null;
+
+function readGroupCounts(value: unknown): GroupCounts {
+  if (!isRollupRecord(value)) return null;
   const events = numeric(value.events);
   const lpViews = numeric(value.lpViews);
   const lpClicks = numeric(value.lpClicks);
   const offerVisits = numeric(value.offerVisits);
   if (events === null || events === 0 || lpViews === null || lpClicks === null || offerVisits === null) return null;
-  const fromLanding = value.fromLanding === 1 || value.fromLanding === "1";
+  return { events, lpViews, lpClicks, offerVisits };
+}
+
+function validLandingGroupInvariants(counts: NonNullable<GroupCounts>, dimensions: RollupDimensions): boolean {
+  if (dimensions.landingId === "" || dimensions.fromLanding || counts.lpViews === 0) return false;
+  return close(counts.events, counts.lpViews) && counts.lpClicks === 0 && counts.offerVisits === 0;
+}
+
+function validOfferGroupInvariants(counts: NonNullable<GroupCounts>, dimensions: RollupDimensions): boolean {
+  if (dimensions.fromLanding !== (dimensions.landingId !== "") || counts.lpViews !== 0) return false;
+  if (counts.offerVisits === 0 || !close(counts.events, counts.offerVisits)) return false;
+  return close(counts.lpClicks, dimensions.fromLanding ? counts.offerVisits : 0);
+}
+
+function decodeGroup(value: unknown): RollupGroup | null {
+  const parsed = readGroupDimensions(value);
+  if (!parsed) return null;
+  const counts = readGroupCounts(value);
+  if (!counts) return null;
+  if (!close(counts.events, counts.lpViews + counts.offerVisits)) return null;
   // The complete grouping includes the target and fromLanding dimensions, so a
   // group cannot mix LP and Offer events or only partially count CTA observations.
-  const landingGroup = value.actualOfferId === "";
-  if (
-    !close(events, lpViews + offerVisits) ||
-    (landingGroup
-      ? value.landingId === "" ||
-        fromLanding ||
-        lpViews === 0 ||
-        !close(events, lpViews) ||
-        lpClicks !== 0 ||
-        offerVisits !== 0
-      : fromLanding !== (value.landingId !== "") ||
-        lpViews !== 0 ||
-        offerVisits === 0 ||
-        !close(events, offerVisits) ||
-        !close(lpClicks, fromLanding ? offerVisits : 0))
-  )
-    return null;
-  const dimensions: RollupDimensions = {
-    flowId: value.flowId,
-    landingId: value.landingId,
-    actualOfferId: value.actualOfferId,
-    sourceId: value.sourceId,
-    flowSchemaRevision: value.flowSchemaRevision,
-    selectionStage: value.selectionStage,
-    fromLanding,
+  const invariant = parsed.landingGroup
+    ? validLandingGroupInvariants(counts, parsed.dimensions)
+    : validOfferGroupInvariants(counts, parsed.dimensions);
+  if (!invariant) return null;
+  return {
+    ...parsed.dimensions,
+    groupKey: rollupGroupKey(parsed.dimensions),
+    events: counts.events,
+    lpViews: counts.lpViews,
+    lpClicks: counts.lpClicks,
+    offerVisits: counts.offerVisits,
   };
-  return { ...dimensions, groupKey: rollupGroupKey(dimensions), events, lpViews, lpClicks, offerVisits };
+}
+
+function accumulateTotals(
+  totals: ExactTotals,
+  flow: ExactTotals,
+  group: RollupGroup,
+): { next: ExactTotals; nextFlow: ExactTotals } {
+  const add = (before: ExactTotals): ExactTotals => ({
+    events: before.events + exactUnits(group.events),
+    lpViews: before.lpViews + exactUnits(group.lpViews),
+    lpClicks: before.lpClicks + exactUnits(group.lpClicks),
+    offerVisits: before.offerVisits + exactUnits(group.offerVisits),
+  });
+  return { next: add(totals), nextFlow: add(flow) };
+}
+
+function rollupEnvelopeValid(value: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(value.data) &&
+    Number.isInteger(value.rows) &&
+    value.rows === value.data.length &&
+    value.data.length <= MAX_ROLLUP_GROUPS + 1 &&
+    isRollupRecord(value.statistics)
+  );
+}
+
+function readRollupStatistics(
+  value: Record<string, unknown>,
+): { elapsed: number; rowsRead: number; bytesRead: number } | null {
+  if (!isRollupRecord(value.statistics)) return null;
+  const elapsed = numeric(value.statistics.elapsed_ms);
+  const rowsRead = numeric(value.statistics.rows_read);
+  const bytesRead = numeric(value.statistics.bytes_read);
+  return elapsed === null || rowsRead === null || bytesRead === null ? null : { elapsed, rowsRead, bytesRead };
+}
+
+function hasFiniteClickRatio(counts: ExactTotals): boolean {
+  return counts.lpViews === 0n || 100n * counts.lpClicks <= MAX_FINITE_INTEGER * counts.lpViews;
 }
 
 /** Decode the whole hour before exposing any rows to a writer. Errors are never zero. */
 export function decodeRollupGroups(value: unknown): DecodeResult {
   const invalid = (): DecodeResult => ({ ok: false, code: "source_invalid_response" });
-  if (
-    !isRollupRecord(value) ||
-    !Array.isArray(value.data) ||
-    !Number.isInteger(value.rows) ||
-    value.rows !== value.data.length ||
-    value.data.length > MAX_ROLLUP_GROUPS + 1 ||
-    !isRollupRecord(value.statistics)
-  )
-    return invalid();
-  const elapsed = numeric(value.statistics.elapsed_ms);
-  const rowsRead = numeric(value.statistics.rows_read);
-  const bytesRead = numeric(value.statistics.bytes_read);
-  if (elapsed === null || rowsRead === null || bytesRead === null) return invalid();
-  if (value.data.length > MAX_ROLLUP_GROUPS) return { ok: false, code: "group_overflow" };
+  if (!isRollupRecord(value) || !rollupEnvelopeValid(value)) return invalid();
+  const envelope = value as { data: unknown[]; rows: number; statistics: Record<string, unknown> };
+  const stats = readRollupStatistics(envelope);
+  if (!stats) return invalid();
+  if (envelope.data.length > MAX_ROLLUP_GROUPS) return { ok: false, code: "group_overflow" };
   const groups: RollupGroup[] = [];
   const keys = new Set<string>();
   let totals = zeroTotals();
   const flowTotals = new Map<string, typeof totals>();
-  for (const row of value.data) {
+  for (const row of envelope.data) {
     const group = decodeGroup(row);
     if (!group || keys.has(group.groupKey)) return invalid();
     const flow = flowTotals.get(group.flowId) ?? zeroTotals();
-    const add = (before: typeof totals) => ({
-      events: before.events + exactUnits(group.events),
-      lpViews: before.lpViews + exactUnits(group.lpViews),
-      lpClicks: before.lpClicks + exactUnits(group.lpClicks),
-      offerVisits: before.offerVisits + exactUnits(group.offerVisits),
-    });
-    const next = add(totals);
-    const nextFlow = add(flow);
+    const { next, nextFlow } = accumulateTotals(totals, flow, group);
     if ([...Object.values(next), ...Object.values(nextFlow)].some((units) => units > MAX_TOTAL_UNITS)) return invalid();
     keys.add(group.groupKey);
     groups.push(group);
     totals = next;
     flowTotals.set(group.flowId, nextFlow);
   }
-  const finiteRatio = (counts: typeof totals) =>
-    counts.lpViews === 0n || 100n * counts.lpClicks <= MAX_FINITE_INTEGER * counts.lpViews;
-  if (!finiteRatio(totals) || [...flowTotals.values()].some((counts) => !finiteRatio(counts))) return invalid();
-  return { ok: true, groups, statistics: { elapsed_ms: elapsed, rows_read: rowsRead, bytes_read: bytesRead } };
+  if (!hasFiniteClickRatio(totals) || [...flowTotals.values()].some((counts) => !hasFiniteClickRatio(counts)))
+    return invalid();
+  return {
+    ok: true,
+    groups,
+    statistics: { elapsed_ms: stats.elapsed, rows_read: stats.rowsRead, bytes_read: stats.bytesRead },
+  };
 }
 
 class RollupSourceTimeout extends Error {}

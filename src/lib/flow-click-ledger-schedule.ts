@@ -31,13 +31,21 @@ interface ScheduleResult {
 }
 type ScheduleEnv = Pick<Env, "DB" | "ANALYTICS_SQL" | "ENVIRONMENT">;
 
-/** Bounded, cursor-rotated work; missing historical hours never become coverage. */
-export async function runFlowClickLedger(
-  env: ScheduleEnv,
-  options: { nowMs: number; maxCampaigns?: number; maxHoursPerCampaign?: number; deadlineMs?: number },
-): Promise<ScheduleResult> {
-  const summary: ScheduleResult = { campaigns: 0, attempted: 0, published: 0, failed: 0 };
-  const { nowMs } = options;
+type Bounded = <T>(operation: () => Promise<T>) => Promise<T>;
+
+interface ScheduleOptions {
+  nowMs: number;
+  maxCampaigns?: number;
+  maxHoursPerCampaign?: number;
+  deadlineMs?: number;
+}
+
+function resolveScheduleOptions(
+  options: ScheduleOptions,
+):
+  | { ok: true; nowMs: number; maxCampaigns: number; maxHours: number; duration: number }
+  | { ok: false; summary: ScheduleResult } {
+  const nowMs = options.nowMs;
   const maxCampaigns = options.maxCampaigns ?? FLOW_LEDGER_CAMPAIGNS_PER_RUN;
   const maxHours = options.maxHoursPerCampaign ?? FLOW_LEDGER_HOURS_PER_CAMPAIGN;
   const duration = options.deadlineMs ?? RUN_DEADLINE_MS;
@@ -53,16 +61,120 @@ export async function runFlowClickLedger(
     duration < 1 ||
     duration > RUN_DEADLINE_MS
   )
-    return { ...summary, code: "invalid_options" };
+    return { ok: false, summary: { campaigns: 0, attempted: 0, published: 0, failed: 0, code: "invalid_options" } };
+  return { ok: true, nowMs, maxCampaigns, maxHours, duration };
+}
+
+function makeDeadlineBounded(deadlineMs: number): Bounded {
+  return async <T>(operation: () => Promise<T>): Promise<T> => {
+    const remaining = deadlineMs - Date.now();
+    if (remaining < 1) throw new Error("Scheduling deadline");
+    return flowClickDeadline(operation(), remaining);
+  };
+}
+
+async function loadCampaignPage(
+  env: ScheduleEnv,
+  bounded: Bounded,
+  after: string,
+  maxCampaigns: number,
+): Promise<CampaignBoundary[]> {
+  const result = await bounded(() =>
+    prepareStmt(
+      env.DB,
+      `SELECT CAST(c.id AS TEXT) AS campaignId,MIN(f.created_at) AS createdAt
+      FROM campaigns c
+      JOIN (${flowCampaignLinkSql()}) link ON link.campaign_id=CAST(c.id AS TEXT)
+      JOIN flows f ON f.id=link.flow_id
+      WHERE c.archived_at IS NULL AND f.archived_at IS NULL AND c.id>?
+      GROUP BY c.id ORDER BY c.id ASC LIMIT ?`,
+      [after, maxCampaigns],
+    ).all<CampaignBoundary>(),
+  );
+  if (result.success !== true || !Array.isArray(result.results) || result.results.length > maxCampaigns)
+    throw new Error("Invalid campaign page");
+  return result.results;
+}
+
+function recentHours(cutoff: number, since: number): string[] {
+  return [1, 2, 3]
+    .map((offset) => cutoff - offset * FLOW_CLICK_HOUR_MS)
+    .filter((hour) => hour >= since)
+    .map((hour) => new Date(hour).toISOString());
+}
+
+async function loadMissingHours(
+  env: ScheduleEnv,
+  bounded: Bounded,
+  role: string,
+  campaignId: string,
+  since: number,
+  cutoff: number,
+  maxHours: number,
+): Promise<string[]> {
+  const recent = recentHours(cutoff, since);
+  const missing = await bounded(() =>
+    prepareStmt(
+      env.DB,
+      `WITH RECURSIVE candidate(hour_ms) AS (
+        SELECT ? UNION ALL SELECT hour_ms+${FLOW_CLICK_HOUR_MS} FROM candidate WHERE hour_ms+${FLOW_CLICK_HOUR_MS}<?
+      ) SELECT strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch') AS hour
+      FROM candidate LEFT JOIN flow_click_ledger_hours h
+        ON h.resource_role=? AND h.campaign_id=? AND h.hour_start_utc=strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch')
+      LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
+      WHERE h.hour_key IS NULL OR NOT (${VALID_RECEIPT}) ORDER BY candidate.hour_ms LIMIT ?`,
+      [since, cutoff, role, campaignId, maxHours - recent.length],
+    ).all<{ hour: string }>(),
+  );
+  if (missing.success !== true || !Array.isArray(missing.results) || missing.results.length > maxHours - recent.length)
+    throw new Error("Invalid hour page");
+  return [...new Set([...missing.results.map((row) => row.hour), ...recent])];
+}
+
+async function rollCampaignHours(
+  env: ScheduleEnv,
+  bounded: Bounded,
+  deadline: number,
+  nowMs: number,
+  role: "preview" | "production",
+  campaign: CampaignBoundary,
+  cutoff: number,
+  sourceStart: number,
+  maxHours: number,
+): Promise<{ attempted: number; published: number; failed: number }> {
+  const outcome = { attempted: 0, published: 0, failed: 0 };
+  if (!ledgerTime(campaign.createdAt) || Date.parse(campaign.createdAt) > nowMs) return { ...outcome, failed: 1 };
+  const since = Math.max(
+    Math.floor(Date.parse(campaign.createdAt) / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS,
+    sourceStart,
+  );
+  if (since >= cutoff) return outcome;
+  const hours = await loadMissingHours(env, bounded, role, campaign.campaignId, since, cutoff, maxHours);
+  for (const hour of hours) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1) break;
+    outcome.attempted++;
+    const result = await rollupFlowClickHour(env, { resourceRole: role, campaignId: campaign.campaignId }, hour, {
+      nowMs,
+      timeoutMs: Math.min(4000, remaining),
+    });
+    if (result.ok) outcome.published++;
+    else outcome.failed++;
+  }
+  return outcome;
+}
+
+/** Bounded, cursor-rotated work; missing historical hours never become coverage. */
+export async function runFlowClickLedger(env: ScheduleEnv, options: ScheduleOptions): Promise<ScheduleResult> {
+  const summary: ScheduleResult = { campaigns: 0, attempted: 0, published: 0, failed: 0 };
+  const opts = resolveScheduleOptions(options);
+  if (!opts.ok) return opts.summary;
+  const { nowMs, maxCampaigns, maxHours, duration } = opts;
   if (typeof env.DB?.prepare !== "function") return { ...summary, code: "binding_missing" };
   const role = env.ENVIRONMENT === "preview" ? "preview" : "production";
   const cursorKey = `flow-click-ledger:cursor:${role}`;
   const deadline = Date.now() + duration;
-  async function bounded<T>(operation: () => Promise<T>): Promise<T> {
-    const remaining = deadline - Date.now();
-    if (remaining < 1) throw new Error("Scheduling deadline");
-    return flowClickDeadline(operation(), remaining);
-  }
+  const bounded = makeDeadlineBounded(deadline);
   // 游标是调度进度，不是发布覆盖证据（覆盖证据在 flow_click_ledger_hours/snapshots）。
   async function persistCursor(campaignId: string): Promise<void> {
     await bounded(() => executeSql(env.DB, CURSOR_WRITE_SQL, [cursorKey, campaignId]));
@@ -70,25 +182,8 @@ export async function runFlowClickLedger(
   try {
     const rawCursor = (await bounded(() => queryOne<{ value: unknown }>(env.DB, CURSOR_READ_SQL, [cursorKey])))?.value;
     const cursor = typeof rawCursor === "string" && /^[1-9][0-9]{0,19}$/.test(rawCursor) ? rawCursor : "0";
-    const load = async (after: string): Promise<CampaignBoundary[]> => {
-      const result = await bounded(() =>
-        prepareStmt(
-          env.DB,
-          `SELECT CAST(c.id AS TEXT) AS campaignId,MIN(f.created_at) AS createdAt
-        FROM campaigns c
-        JOIN (${flowCampaignLinkSql()}) link ON link.campaign_id=CAST(c.id AS TEXT)
-        JOIN flows f ON f.id=link.flow_id
-        WHERE c.archived_at IS NULL AND f.archived_at IS NULL AND c.id>?
-        GROUP BY c.id ORDER BY c.id ASC LIMIT ?`,
-          [after, maxCampaigns],
-        ).all<CampaignBoundary>(),
-      );
-      if (result.success !== true || !Array.isArray(result.results) || result.results.length > maxCampaigns)
-        throw new Error("Invalid campaign page");
-      return result.results;
-    };
-    let campaigns = await load(cursor);
-    if (!campaigns.length && cursor !== "0") campaigns = await load("0");
+    let campaigns = await loadCampaignPage(env, bounded, cursor, maxCampaigns);
+    if (!campaigns.length && cursor !== "0") campaigns = await loadCampaignPage(env, bounded, "0", maxCampaigns);
     const cutoff = Math.floor(nowMs / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS;
     const sourceStart = Math.ceil((nowMs - FLOW_CLICK_SOURCE_WINDOW_MS) / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS;
     for (const campaign of campaigns) {
@@ -98,50 +193,20 @@ export async function runFlowClickLedger(
       // This cursor is scheduling progress and never evidence of published coverage.
       await persistCursor(campaign.campaignId);
       summary.campaigns++;
-      if (!ledgerTime(campaign.createdAt) || Date.parse(campaign.createdAt) > nowMs) {
-        summary.failed++;
-        continue;
-      }
-      const since = Math.max(
-        Math.floor(Date.parse(campaign.createdAt) / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS,
+      const delta = await rollCampaignHours(
+        env,
+        bounded,
+        deadline,
+        nowMs,
+        role,
+        campaign,
+        cutoff,
         sourceStart,
+        maxHours,
       );
-      if (since >= cutoff) continue;
-      const recent = [1, 2, 3]
-        .map((offset) => cutoff - offset * FLOW_CLICK_HOUR_MS)
-        .filter((hour) => hour >= since)
-        .map((hour) => new Date(hour).toISOString());
-      const missing = await bounded(() =>
-        prepareStmt(
-          env.DB,
-          `WITH RECURSIVE candidate(hour_ms) AS (
-          SELECT ? UNION ALL SELECT hour_ms+${FLOW_CLICK_HOUR_MS} FROM candidate WHERE hour_ms+${FLOW_CLICK_HOUR_MS}<?
-        ) SELECT strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch') AS hour
-        FROM candidate LEFT JOIN flow_click_ledger_hours h
-          ON h.resource_role=? AND h.campaign_id=? AND h.hour_start_utc=strftime('%Y-%m-%dT%H:%M:%fZ',candidate.hour_ms/1000,'unixepoch')
-        LEFT JOIN flow_click_ledger_snapshots s ON s.id=h.published_snapshot_id
-        WHERE h.hour_key IS NULL OR NOT (${VALID_RECEIPT}) ORDER BY candidate.hour_ms LIMIT ?`,
-          [since, cutoff, role, campaign.campaignId, maxHours - recent.length],
-        ).all<{ hour: string }>(),
-      );
-      if (
-        missing.success !== true ||
-        !Array.isArray(missing.results) ||
-        missing.results.length > maxHours - recent.length
-      )
-        throw new Error("Invalid hour page");
-      const hours = [...new Set([...missing.results.map((row) => row.hour), ...recent])];
-      for (const hour of hours) {
-        const remaining = deadline - Date.now();
-        if (remaining < 1) break;
-        summary.attempted++;
-        const result = await rollupFlowClickHour(env, { resourceRole: role, campaignId: campaign.campaignId }, hour, {
-          nowMs,
-          timeoutMs: Math.min(4000, remaining),
-        });
-        if (result.ok) summary.published++;
-        else summary.failed++;
-      }
+      summary.attempted += delta.attempted;
+      summary.published += delta.published;
+      summary.failed += delta.failed;
     }
     return summary;
   } catch {

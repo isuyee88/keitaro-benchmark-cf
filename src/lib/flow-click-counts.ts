@@ -28,6 +28,35 @@ function warnCountUnavailable(campaignId: string, reason: string, now: number): 
   console.warn({ event: "flow_click_counts_unavailable", campaignId, reason });
 }
 
+type ParsedCountRow = { flowId: string; counts: FlowClickCounts & { tail: number } };
+
+function validCountInvariants(
+  per_hour: number | null,
+  rolling_24h: number | null,
+  tail: number | null,
+  all_time: number | null,
+  cached: boolean,
+  r: Record<string, unknown>,
+): boolean {
+  if (per_hour === null || rolling_24h === null || tail === null) return false;
+  if (per_hour > rolling_24h || tail > per_hour) return false;
+  if (all_time !== null && all_time < rolling_24h) return false;
+  if (cached && r.all_time !== null && all_time === null) return false;
+  return true;
+}
+
+function parseCountRow(row: unknown, cached: boolean, requireTail: boolean): ParsedCountRow | null {
+  if (!row || typeof row !== "object" || !flowClickId((row as Record<string, unknown>).flowId)) return null;
+  const r = row as Record<string, unknown>;
+  const per_hour = ledgerNumber(r.per_hour);
+  const rolling_24h = ledgerNumber(r.rolling_24h);
+  const tail = cached || !requireTail ? 0 : ledgerNumber(r.tail);
+  const all_time = cached && r.all_time !== null ? ledgerNumber(r.all_time) : null;
+  if (per_hour === null || rolling_24h === null || tail === null) return null;
+  if (!validCountInvariants(per_hour, rolling_24h, tail, all_time, cached, r)) return null;
+  return { flowId: r.flowId as string, counts: { per_hour, rolling_24h, all_time, tail } };
+}
+
 function parseRows(
   value: unknown,
   cached: boolean,
@@ -36,24 +65,139 @@ function parseRows(
   if (!Array.isArray(value) || value.length > MAX_ROWS) return null;
   const counts = new Map<string, FlowClickCounts & { tail: number }>();
   for (const row of value) {
-    if (!row || typeof row !== "object" || !flowClickId(row.flowId) || counts.has(row.flowId)) return null;
-    const per_hour = ledgerNumber(row.per_hour);
-    const rolling_24h = ledgerNumber(row.rolling_24h);
-    const tail = cached || !requireTail ? 0 : ledgerNumber(row.tail);
-    const all_time = cached && row.all_time !== null ? ledgerNumber(row.all_time) : null;
-    if (
-      per_hour === null ||
-      rolling_24h === null ||
-      tail === null ||
-      per_hour > rolling_24h ||
-      tail > per_hour ||
-      (all_time !== null && all_time < rolling_24h) ||
-      (cached && row.all_time !== null && all_time === null)
-    )
-      return null;
-    counts.set(row.flowId, { per_hour, rolling_24h, all_time, tail });
+    const parsed = parseCountRow(row, cached, requireTail);
+    if (!parsed || counts.has(parsed.flowId)) return null;
+    counts.set(parsed.flowId, parsed.counts);
   }
   return counts;
+}
+
+function countMapFromParsed(parsed: Map<string, FlowClickCounts & { tail: number }>): FlowClickCountMap {
+  return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
+}
+
+async function flowSignature(flows: readonly FlowClickLifetimeFlow[]): Promise<string> {
+  if (!flows.length) return "short";
+  return [
+    ...new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([...flows].sort((a, b) => a.flowId.localeCompare(b.flowId)))),
+      ),
+    ),
+  ]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+interface CacheCountRead {
+  fresh: FlowClickCountMap | null;
+  stale: FlowClickCountMap | null;
+}
+
+async function readStatsCacheCounts(
+  statsCache: Awaited<ReturnType<typeof edgeCache>> | undefined,
+  cacheKey: string,
+  env: Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">,
+  now: number,
+  flows: readonly FlowClickLifetimeFlow[],
+  allowStaleOnFailure: boolean,
+): Promise<CacheCountRead> {
+  const out: CacheCountRead = { fresh: null, stale: null };
+  if (!statsCache) return out;
+  try {
+    const raw = await statsCache.get(cacheKey);
+    if (!raw || raw.length > 1024 * 1024) return out;
+    const cached = JSON.parse(raw);
+    if (!Number.isFinite(cached.at) || cached.at > now) return out;
+    const age = now - cached.at;
+    const parsed = parseRows(cached.data, true, false);
+    if (!parsed || !flows.every((flow) => parsed.has(flow.flowId))) return out;
+    if (age < flowClickCountTtlMs(env)) {
+      out.fresh = countMapFromParsed(parsed);
+    } else if (allowStaleOnFailure && age <= STALE_FALLBACK_MAX_MS) {
+      out.stale = countMapFromParsed(parsed);
+    }
+  } catch {
+    /* A cache outage cannot establish a count. */
+  }
+  return out;
+}
+
+async function queryCountsAndLifetime(
+  env: Pick<Env, "ANALYTICS_SQL" | "ENVIRONMENT"> & Partial<Pick<Env, "DB">>,
+  campaignId: string,
+  now: number,
+  deadline: number,
+  flows: readonly FlowClickLifetimeFlow[],
+): Promise<{ result: { data?: unknown } | null; lifetime: ReadonlyMap<string, number | null> | null }> {
+  const tail = new Date(Math.floor(now / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS).toISOString();
+  // One request-level AE query supplies both short windows and the disjoint live tail.
+  // Analytics SQL applies sampling itself; never multiply _sample_interval.
+  const [result, lifetime] = await Promise.all([
+    env.ANALYTICS_SQL.query({
+      query: `SELECT blob3 AS flowId,
+        SUM(CASE WHEN timestamp >= $hour THEN 1 ELSE 0 END) AS per_hour,
+        SUM(CASE WHEN timestamp >= $day THEN 1 ELSE 0 END) AS rolling_24h,
+        SUM(CASE WHEN timestamp >= $tail THEN 1 ELSE 0 END) AS tail
+        FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
+        WHERE index1 = $campaign AND timestamp >= $day AND timestamp < $until AND blob3 != ''
+        GROUP BY blob3 LIMIT ${MAX_ROWS + 1}`,
+      params: {
+        campaign: campaignId,
+        hour: new Date(now - FLOW_CLICK_HOUR_MS).toISOString(),
+        day: new Date(now - 86_400_000).toISOString(),
+        tail,
+        until: new Date(now).toISOString(),
+      },
+    }),
+    flows.length
+      ? readFlowLifetimeCounts(
+          env.DB,
+          { resourceRole: env.ENVIRONMENT === "preview" ? "preview" : "production", campaignId },
+          flows,
+          { nowMs: now, timeoutMs: Math.max(1, deadline - Date.now()) },
+        )
+      : Promise.resolve(null),
+  ]);
+  return { result, lifetime };
+}
+
+function mergeLiveCounts(
+  parsed: Map<string, FlowClickCounts & { tail: number }>,
+  flows: readonly FlowClickLifetimeFlow[],
+  lifetime: ReadonlyMap<string, number | null> | null,
+): FlowClickCountMap {
+  for (const flow of flows) {
+    const live = parsed.get(flow.flowId) ?? { ...ZERO_FLOW_CLICKS, tail: 0 };
+    const historical = lifetime?.get(flow.flowId);
+    const total = typeof historical === "number" ? historical + live.tail : null;
+    parsed.set(flow.flowId, {
+      ...live,
+      all_time:
+        total !== null && Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER && total >= live.rolling_24h
+          ? total
+          : null,
+    });
+  }
+  return countMapFromParsed(parsed);
+}
+
+function persistCountsCache(
+  statsCache: Awaited<ReturnType<typeof edgeCache>> | undefined,
+  cacheKey: string,
+  counts: FlowClickCountMap,
+  now: number,
+  waitUntil: FlowClickCountOptions["waitUntil"],
+): Promise<void> | void {
+  if (!statsCache) return;
+  const data = [...counts].map(([flowId, count]) => ({ flowId, ...count }));
+  const write = statsCache.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(() => {});
+  if (waitUntil) {
+    waitUntil(write);
+    return;
+  }
+  return write;
 }
 
 export interface FlowClickCountOptions {
@@ -92,95 +236,29 @@ export async function fetchFlowClickCounts(
   let expired = false;
   let staleFallback: FlowClickCountMap | null = null;
   const operation = async (): Promise<FlowClickCountMap | null> => {
-    const identity = flows.length
-      ? [
-          ...new Uint8Array(
-            await crypto.subtle.digest(
-              "SHA-256",
-              new TextEncoder().encode(JSON.stringify([...flows].sort((a, b) => a.flowId.localeCompare(b.flowId)))),
-            ),
-          ),
-        ]
-          .map((byte) => byte.toString(16).padStart(2, "0"))
-          .join("")
-      : "short";
-    const cacheKey = `flow-click-counts:v3:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}:${identity}`;
+    const signature = await flowSignature(flows);
+    const cacheKey = `flow-click-counts:v3:${clickAeDataset(env.ENVIRONMENT)}:${encodeURIComponent(campaignId)}:${signature}`;
     if (expired) return null;
     const statsCache = options.bypassCache ? undefined : edgeCache();
     if (statsCache) {
-      try {
-        const raw = await statsCache.get(cacheKey);
-        if (raw && raw.length <= 1024 * 1024) {
-          const cached = JSON.parse(raw);
-          if (Number.isFinite(cached.at) && cached.at <= now) {
-            const age = now - cached.at;
-            if (age < flowClickCountTtlMs(env)) {
-              const parsed = parseRows(cached.data, true, false);
-              if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
-                return new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
-            } else if (options.allowStaleOnFailure && age <= STALE_FALLBACK_MAX_MS) {
-              const parsed = parseRows(cached.data, true, false);
-              if (parsed && flows.every((flow) => parsed.has(flow.flowId)))
-                staleFallback = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
-            }
-          }
-        }
-      } catch {
-        /* A cache outage cannot establish a count. */
-      }
+      const cacheRead = await readStatsCacheCounts(
+        statsCache,
+        cacheKey,
+        env,
+        now,
+        flows,
+        options.allowStaleOnFailure ?? false,
+      );
+      if (cacheRead.fresh) return cacheRead.fresh;
+      if (cacheRead.stale) staleFallback = cacheRead.stale;
     }
     if (expired) return null;
-    const tail = new Date(Math.floor(now / FLOW_CLICK_HOUR_MS) * FLOW_CLICK_HOUR_MS).toISOString();
-    // One request-level AE query supplies both short windows and the disjoint live tail.
-    // Analytics SQL applies sampling itself; never multiply _sample_interval.
-    const [result, lifetime] = await Promise.all([
-      env.ANALYTICS_SQL.query({
-        query: `SELECT blob3 AS flowId,
-          SUM(CASE WHEN timestamp >= $hour THEN 1 ELSE 0 END) AS per_hour,
-          SUM(CASE WHEN timestamp >= $day THEN 1 ELSE 0 END) AS rolling_24h,
-          SUM(CASE WHEN timestamp >= $tail THEN 1 ELSE 0 END) AS tail
-          FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-          WHERE index1 = $campaign AND timestamp >= $day AND timestamp < $until AND blob3 != ''
-          GROUP BY blob3 LIMIT ${MAX_ROWS + 1}`,
-        params: {
-          campaign: campaignId,
-          hour: new Date(now - FLOW_CLICK_HOUR_MS).toISOString(),
-          day: new Date(now - 86_400_000).toISOString(),
-          tail,
-          until: new Date(now).toISOString(),
-        },
-      }),
-      flows.length
-        ? readFlowLifetimeCounts(
-            env.DB,
-            { resourceRole: env.ENVIRONMENT === "preview" ? "preview" : "production", campaignId },
-            flows,
-            { nowMs: now, timeoutMs: Math.max(1, deadline - Date.now()) },
-          )
-        : Promise.resolve(null),
-    ]);
+    const { result, lifetime } = await queryCountsAndLifetime(env, campaignId, now, deadline, flows);
     if (expired) return staleFallback;
     const parsed = parseRows(result?.data, false, flows.length > 0);
     if (!parsed) return staleFallback;
-    for (const flow of flows) {
-      const live = parsed.get(flow.flowId) ?? { ...ZERO_FLOW_CLICKS, tail: 0 };
-      const historical = lifetime?.get(flow.flowId);
-      const total = typeof historical === "number" ? historical + live.tail : null;
-      parsed.set(flow.flowId, {
-        ...live,
-        all_time:
-          total !== null && Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER && total >= live.rolling_24h
-            ? total
-            : null,
-      });
-    }
-    const counts = new Map([...parsed].map(([id, { tail: _, ...count }]) => [id, count]));
-    if (statsCache) {
-      const data = [...counts].map(([flowId, count]) => ({ flowId, ...count }));
-      const write = statsCache.put(cacheKey, JSON.stringify({ at: now, data }), { expirationTtl: 60 }).catch(() => {});
-      if (options.waitUntil) options.waitUntil(write);
-      else await write;
-    }
+    const counts = mergeLiveCounts(parsed, flows, lifetime);
+    if (statsCache) await persistCountsCache(statsCache, cacheKey, counts, now, options.waitUntil);
     return counts;
   };
   try {

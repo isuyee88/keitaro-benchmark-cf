@@ -1,6 +1,7 @@
 // ip-reputation-build.ts —— 从 KV 原始文件重建 IP 信誉分桶索引（代际切换）。
 // 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
 import type { Env } from "../types";
+import { readKvJson, readKvText, writeKvText } from "../infra/cache";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
 import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
@@ -48,6 +49,41 @@ function generationToken(nowMs: number): string {
  * 重建索引。只编译 settings 中启用的源；原始文件缺失的源跳过。
  * 索引完全由派生数据构成，失败时保留旧代指针不变。
  */
+async function readRawSourcesStrict(
+  kv: Env["IP_DB_CACHE"],
+  enabledIds: readonly string[],
+): Promise<Map<string, string>> {
+  const raw = new Map<string, string>();
+  let readFailed = false;
+  await Promise.all(
+    enabledIds.map(async (id) => {
+      let readErr = false;
+      const body = await readKvText(
+        {
+          get: async (k: string) => {
+            try {
+              return await kv.get(k);
+            } catch {
+              readErr = true;
+              throw new Error("kv read failed");
+            }
+          },
+          put: kv.put?.bind(kv) ?? (async () => {}),
+          delete: kv.delete?.bind(kv) ?? (async () => {}),
+        },
+        `ipdb:raw:${id}`,
+      );
+      if (readErr) {
+        readFailed = true;
+        return;
+      }
+      if (typeof body === "string" && body) raw.set(id, body);
+    }),
+  );
+  if (readFailed) throw new IpIndexReadError();
+  return raw;
+}
+
 export async function rebuildIpReputationIndex(
   env: Pick<Env, "IP_DB_CACHE">,
   config: IpDbSettings,
@@ -57,19 +93,7 @@ export async function rebuildIpReputationIndex(
   const enabledIds = IP_DB_SOURCES.filter((source) => config.sources[source.id]?.enabled === true).map(
     (source) => source.id,
   );
-  const raw = new Map<string, string>();
-  let readFailed = false;
-  await Promise.all(
-    enabledIds.map(async (id) => {
-      try {
-        const body = await env.IP_DB_CACHE.get(`ipdb:raw:${id}`);
-        if (typeof body === "string" && body) raw.set(id, body);
-      } catch {
-        readFailed = true;
-      }
-    }),
-  );
-  if (readFailed) throw new IpIndexReadError();
+  const raw = await readRawSourcesStrict(env.IP_DB_CACHE, enabledIds);
 
   const index = buildIpIndex(raw, enabledIds);
   const indexedEnabled = enabledIds.filter((id) => IP_INDEX_SOURCE_IDS.includes(id));
@@ -111,11 +135,15 @@ export async function rebuildIpReputationIndex(
 
   for (const batch of chunk(records, WRITE_CONCURRENCY)) {
     await Promise.all(
-      batch.map((record) => env.IP_DB_CACHE.put(record.key, record.value, { expirationTtl: INDEX_TTL_SECONDS })),
+      batch.map(async (record) => {
+        const ok = await writeKvText(env.IP_DB_CACHE, record.key, record.value, INDEX_TTL_SECONDS);
+        if (!ok) throw new Error(`kv put failed: ${record.key}`);
+      }),
     );
   }
   // 指针最后写，并与数据同 TTL：过期后代际整体失效（读取方回落 unclassified），不会指向已过期数据。
-  await env.IP_DB_CACHE.put("ipdb:idx:gen", generation, { expirationTtl: INDEX_TTL_SECONDS });
+  const genOk = await writeKvText(env.IP_DB_CACHE, "ipdb:idx:gen", generation, INDEX_TTL_SECONDS);
+  if (!genOk) throw new Error("kv put failed: ipdb:idx:gen");
 
   return {
     generation,
@@ -135,24 +163,18 @@ export interface IpIndexStatus {
 
 /** 读取当前代际状态（管理 API/页面用；缺代际返回 null 字段）。 */
 export async function readIpIndexStatus(env: Pick<Env, "IP_DB_CACHE">): Promise<IpIndexStatus> {
-  try {
-    const generation = await env.IP_DB_CACHE.get("ipdb:idx:gen");
-    if (!generation) return { generation: null, builtAt: null, sources: null, buckets: null };
-    const raw = await env.IP_DB_CACHE.get(`ipdb:idx:${generation}:meta`);
-    if (!raw) return { generation, builtAt: null, sources: null, buckets: null };
-    const parsed = JSON.parse(raw) as {
-      builtAt?: unknown;
-      sources?: unknown;
-      buckets?: unknown;
-    };
-    return {
-      generation,
-      builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : null,
-      sources: parsed.sources && typeof parsed.sources === "object" ? (parsed.sources as Record<string, number>) : null,
-      buckets:
-        parsed.buckets && typeof parsed.buckets === "object" ? (parsed.buckets as { v4: number; v6: number }) : null,
-    };
-  } catch {
-    return { generation: null, builtAt: null, sources: null, buckets: null };
-  }
+  const generation = await readKvText(env.IP_DB_CACHE, "ipdb:idx:gen");
+  if (!generation) return { generation: null, builtAt: null, sources: null, buckets: null };
+  const parsed = await readKvJson<{ builtAt?: unknown; sources?: unknown; buckets?: unknown }>(
+    env.IP_DB_CACHE,
+    `ipdb:idx:${generation}:meta`,
+  );
+  if (!parsed) return { generation, builtAt: null, sources: null, buckets: null };
+  return {
+    generation,
+    builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : null,
+    sources: parsed.sources && typeof parsed.sources === "object" ? (parsed.sources as Record<string, number>) : null,
+    buckets:
+      parsed.buckets && typeof parsed.buckets === "object" ? (parsed.buckets as { v4: number; v6: number }) : null,
+  };
 }

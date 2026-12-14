@@ -45,9 +45,9 @@ describe("POST /api/rum", () => {
     const res = await post(env, { name: "LCP", value: 1200, id: "m1", delta: 1200, path: "/dashboard?token=secret" });
     expect(res.status).toBe(200);
     const pt = writeDataPoint.mock.calls[0][0];
-    expect(pt.indexes[0]).toBe("__rum");
-    expect(pt.indexes[1]).toBe("LCP");
-    expect(pt.indexes[2]).toBe("__anon");
+    expect(pt.indexes).toEqual(["__rum"]);
+    expect(pt.blobs[2]).toBe("LCP");
+    expect(pt.doubles[1]).toBe(1200);
     expect(pt.blobs[1]).toBe(""); // path 已丢弃
   });
 
@@ -57,8 +57,9 @@ describe("POST /api/rum", () => {
     const res = await post(env, { name: "INP", value: 90, id: "m2", delta: 90, path: "/campaigns?x=1" }, token);
     expect(res.status).toBe(200);
     const pt = writeDataPoint.mock.calls[0][0];
-    expect(pt.indexes[2]).toBe("/campaigns");
-    expect(pt.blobs[1]).toBe("/campaigns");
+    expect(pt.indexes).toEqual(["__rum"]);
+    expect(pt.blobs).toEqual(["90", "/campaigns", "INP"]);
+    expect(pt.doubles[1]).toBe(90);
   });
 
   it("坏 metric → 400 且不写 AE", async () => {

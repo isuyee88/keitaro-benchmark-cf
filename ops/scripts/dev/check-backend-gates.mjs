@@ -264,6 +264,33 @@ export function scanWriteWithoutZod(files) {
   return found;
 }
 
+/**
+ * G3：Phase 3 点击热路径纯核禁 D1 边界——`src/core/click-kernel/**`（非测试）禁止：
+ *   1) import `infra/db`、`live-click-config`、`live-config-cache`、`hot-path-session`、`d1`；
+ *   2) 访问 `env.DB` / `c.env.DB` 或直接出现 `D1Database` 运行时依赖。
+ * 确保新点击内核在物理与编译边界上严格 0 D1 耦合。
+ * @param {Map<string,string>} files
+ * @returns {Array<{file:string,line:number,code:string,level:"error"}>}
+ */
+export function scanClickKernelD1Imports(files) {
+  const found = [];
+  const importRe =
+    /(?:import|export)\s+(?!type\b)[\s\S]*?\bfrom\s+["']([^"']*(?:infra\/db|live-click-config|live-config-cache|hot-path-session)[^"']*)["']/;
+  const dbAccessRe = /\b(?:env|c\.env)\.DB\b/;
+  for (const [rel, content] of files) {
+    if (!rel.startsWith("src/core/click-kernel/") || isTest(rel)) continue;
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || isCommentLine(trimmed)) continue;
+      if (importRe.test(trimmed) || dbAccessRe.test(trimmed)) {
+        found.push({ file: rel, line: i + 1, code: trimmed.slice(0, 120), level: "error" });
+      }
+    }
+  }
+  return found;
+}
+
 /** 单 gate 运行器：独立 try/catch，失败只标记该 gate，不影响其它 gate。 */
 export function runGate(id, fn) {
   try {
@@ -283,6 +310,7 @@ export function auditBackend(files, { strict = false } = {}) {
   const g1 = runGate("G1", () => scanD1Bypass(files));
   const g2a = runGate("G2a", () => auditAdminGuard(files.get("src/app.ts") ?? ""));
   const g2b = runGate("G2b", () => scanAdminRoutesOutsideApp(files));
+  const g3 = runGate("G3", () => scanClickKernelD1Imports(files));
   const w1 = runGate("W1", () => scanKvBypass(files));
   const w2 = runGate("W2", () => scanWriteWithoutZod(files));
 
@@ -303,6 +331,13 @@ export function auditBackend(files, { strict = false } = {}) {
       error: g2b.error,
     },
     {
+      id: "G3",
+      name: "点击纯核禁 D1/infra/db 边界（src/core/click-kernel/**）",
+      status: g3.status,
+      count: g3.findings.length,
+      error: g3.error,
+    },
+    {
       id: "W1",
       name: "KV 单一入口（直接 binding 调用，仅报告）",
       status: w1.status,
@@ -321,6 +356,7 @@ export function auditBackend(files, { strict = false } = {}) {
   const errors = [];
   for (const f of g1.findings) errors.push({ kind: "G1", ...f });
   for (const f of g2b.findings) errors.push({ kind: "G2b", ...f });
+  for (const f of g3.findings) errors.push({ kind: "G3", ...f });
   for (const note of g2a.findings) {
     if (note.level === "error") {
       errors.push({ kind: "G2a", file: "src/app.ts", line: null, code: note.msg, level: "error" });

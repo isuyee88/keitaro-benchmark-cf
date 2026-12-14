@@ -8,7 +8,7 @@
 // cache.put 无论是否真的存储都返回 undefined，因此命中与否只能从读侧观测：observeEdgeCache +
 // serverTimingRecorder 在响应上追加 `Server-Timing: rc;desc=hit|miss|off`，供上线核验。
 
-import { TieredCache } from "./tiered-cache";
+import { CACHE_L0_MAX_ENTRIES, CACHE_L0_TTL_MS, TieredCache } from "./tiered-cache";
 import { recordCacheOutcome } from "./cache-telemetry";
 
 /** 单条缓存值的字节上限：超出不写缓存（报表大页直接回源，不挤占 colo 缓存）。 */
@@ -22,9 +22,8 @@ export const EDGE_CACHE_NAME = "edge-cache-v1";
  * - 同 isolate 内短窗口（15s）免 Cache API 往返；
  * - 并发相同查询只触发一次 Cache API 读与一次回源计算（Singleflight）。
  */
-const EDGE_L0_TTL_MS = 15_000;
-const EDGE_L0_MAX_ENTRIES = 256;
-const edgeL0 = new TieredCache<string, unknown>({ ttlMs: EDGE_L0_TTL_MS, maxEntries: EDGE_L0_MAX_ENTRIES });
+/** 同 isolate 内短窗口（15s）免 Cache API 往返；并发只触发一次回源（Singleflight）。 */
+const edgeL0 = new TieredCache<string, unknown>({ ttlMs: CACHE_L0_TTL_MS, maxEntries: CACHE_L0_MAX_ENTRIES });
 
 /** 测试隔离用：清空模块级 L0 缓存。 */
 export function resetEdgeCacheL0(): void {

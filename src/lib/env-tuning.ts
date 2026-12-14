@@ -6,6 +6,7 @@
  * 任何缺失/非数字/越界值均安全回退到经过压测验证的默认值。
  */
 import type { Env } from "../types";
+import { getRuntimeTunablesSync } from "./runtime-tunables";
 
 export function parseEnvInt(raw: string | number | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
@@ -62,6 +63,8 @@ export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_K
   // #1187（2026-12-10）：必须夹到平台上限。此前配置写 2592000（30 天）→ 超过 86400 上限被平台忽略，
   // 实际退回默认 60s，使「内容键 30 天边缘缓存」从未生效：低流量 colo 每 >60s 就回中心，
   // 实测 /c/64 冷击 worker=376ms 其中 ipdb=365ms，而随后连打仅 10–26ms。
+  const tuned = getRuntimeTunablesSync()?.contentKvCacheTtlSeconds;
+  if (tuned !== undefined) return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, tuned);
   return Math.min(KV_EDGE_CACHE_TTL_MAX_SEC, parseEnvInt(env?.CLICK_CONFIG_KV_CACHE_TTL_SEC, 3_600, 30, 2_592_000));
 }
 
@@ -73,12 +76,17 @@ export function contentKvCacheTtlSeconds(env?: Partial<Pick<Env, "CLICK_CONFIG_K
  * 允许 0 或 30..300；0=关闭即完全回滚到现状。
  */
 export function selectorEdgeCacheTtlSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_EDGE_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.selectorEdgeTtlSeconds;
+  if (tuned !== undefined) return tuned >= 30 ? tuned : 0;
   const raw = parseEnvInt(env?.CONFIG_SELECTOR_EDGE_TTL_SEC, 0, 0, 300);
   return raw >= 30 ? raw : 0;
 }
 
 /** 1. 配置版本/代次选择器 isolate memo 重读间隔（ms），默认 5000ms（5s），允许 500..60000ms。 */
 export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_MEMO_MS">>): number {
+  // 运行时调参（Flagship）优先：与 env 同名变量，改值即验证、无需重部署。
+  const tuned = getRuntimeTunablesSync()?.configSelectorMemoMs;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);
 }
 
@@ -89,6 +97,8 @@ export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_ME
  * 0ms 返回旧值并通过 `waitUntil` 后台刷新；超窗或无 `defer` 时同步 await KV。
  */
 export function configSelectorSwrSeconds(env?: Partial<Pick<Env, "CONFIG_SELECTOR_SWR_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.configSelectorSwrSeconds;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.CONFIG_SELECTOR_SWR_SEC, 30, 0, 300);
 }
 
@@ -206,6 +216,8 @@ export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS"
 
 /** 11. Offer 容量高水位（用量 ≥90%）动态收窄缓存 TTL（ms），默认 15000ms（15s），允许 3..300s。 */
 export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIGH_WATERMARK_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.capacityHighWatermarkTtlSeconds;
+  if (tuned !== undefined) return tuned * 1000;
   return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, 15, 3, 300) * 1000;
 }
 // #1187 D1 F3：容量「独立 cap 短 TTL」判定为**不新增** CAPACITY_SLOT_TTL_SEC（等价已有机制，避免重复造死开关）：
@@ -237,6 +249,8 @@ export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_M
 
 /** #D-C 首批：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
 export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">>): number {
+  const tuned = getRuntimeTunablesSync()?.flowClickCountTtlMs;
+  if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
   return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
 }
 /**
@@ -246,6 +260,8 @@ export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TT
 export function ipdbGenerationTtlSeconds(
   env?: Partial<Pick<Env, "IPDB_GENERATION_TTL_SEC" | "IPDB_GENERATION_TTL_MS">>,
 ): number {
+  const tuned = getRuntimeTunablesSync()?.ipdbGenerationTtlSeconds;
+  if (tuned !== undefined) return tuned;
   if (
     env?.IPDB_GENERATION_TTL_SEC !== undefined &&
     env.IPDB_GENERATION_TTL_SEC !== null &&
@@ -291,6 +307,8 @@ export function ipdbAsnMissingTtlSeconds(
 
 /** IP 声誉分桶 Cache API 边缘缓存 TTL（秒），默认 86400s（24 小时），允许 60..604800s。 */
 export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_CACHE_TTL_SEC">>): number {
+  const tuned = getRuntimeTunablesSync()?.ipdbBucketCacheTtlSeconds;
+  if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.IPDB_BUCKET_CACHE_TTL_SEC, 86_400, 60, 604_800);
 }
 /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */

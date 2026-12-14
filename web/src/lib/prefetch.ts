@@ -7,11 +7,12 @@ import { getToken } from "./auth";
 import { apiFetch } from "./api";
 import { fetchClicks } from "./clicks";
 import { fetchConversions } from "./conversions";
-import { getEntity, listAllEntities, listEntitiesPage, type EntityName } from "./entities";
+import { getEntity, listEntitiesPage, type EntityName } from "./entities";
+import { fetchDashboardBootstrap } from "./dashboard-bootstrap";
+import { DASHBOARD_PREFS_KEY, dashboardBootstrapQueryKey, parseDashboardPreferences } from "./dashboard-state";
 import { logRangeBounds } from "./log-query";
 import { queryClient } from "./query";
 import { fetchTimeSeriesReportPage } from "./report";
-import { fetchSummary } from "./stats";
 
 const preloadedChunks = new Set<string>();
 const PREFETCH_STALE_MS = 25_000;
@@ -106,14 +107,31 @@ export function s2sLogsDefaultQueryKey(): readonly unknown[] {
   return ["s2s-logs", "queue", { since: "", until: "", entity_type: "", entity_id: "", state: "" }, null];
 }
 
-/** Dashboard 首屏数据预取 key 集：默认 24h + 无 campaign 筛选（rangeBounds 桶化，同一 5 分钟窗内可命中）。 */
+function readDashboardDefaultPrefs() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(DASHBOARD_PREFS_KEY) : null;
+    return parseDashboardPreferences(raw);
+  } catch {
+    return parseDashboardPreferences(null);
+  }
+}
+
+/** Dashboard 首屏数据预取 key 集：与 Dashboard.tsx 共用同一 bootstrap queryKey（默认 24h + hour 桶）。 */
 export function dashboardDefaultQueryKeys(now = Date.now()): Array<readonly unknown[]> {
   const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, now);
-  const campaignId = "";
+  const prefs = readDashboardDefaultPrefs();
+  const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
   return [
-    ["dash", "campaigns"],
-    ["dash", "summary", since, until, campaignId],
-    ["dash", "recent", since, until, campaignId],
+    dashboardBootstrapQueryKey({
+      since,
+      until,
+      campaignId: "",
+      bucket: "hour",
+      panelDimsKey: panelDims.join(","),
+      needSummary: prefs.metrics.length > 0,
+      needRecent: prefs.recentColumns.length > 0,
+      compareSinceIso: null,
+    }),
   ];
 }
 
@@ -123,16 +141,34 @@ export function prefetchRouteData(to: string): void {
   const enqueue = (key: readonly unknown[], queryFn: () => unknown) =>
     void queryClient.prefetchQuery({ queryKey: key, queryFn, staleTime: PREFETCH_STALE_MS }).catch(() => {});
   if (pathname === "/") {
-    // Dashboard 首屏：campaigns 命中后让 bootstrap 跳过该子请求（includeCampaigns=false）；
-    // summary/recent 在 bootstrap fallback 路径下直接命中缓存（同一 5 分钟桶内窗口一致）。
+    // Phase 4：悬停预取直接复用单次 /api/dashboard/bootstrap，与 Dashboard.tsx 精确共享同一 queryKey。
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" });
-    const campaignId = "";
-    enqueue(["dash", "campaigns"], () => listAllEntities("campaigns"));
-    enqueue(["dash", "summary", since, until, campaignId], () =>
-      fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
-    );
-    enqueue(["dash", "recent", since, until, campaignId], () =>
-      fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
+    const prefs = readDashboardDefaultPrefs();
+    const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
+    const needSummary = prefs.metrics.length > 0;
+    const needRecent = prefs.recentColumns.length > 0;
+    const key = dashboardBootstrapQueryKey({
+      since,
+      until,
+      campaignId: "",
+      bucket: "hour",
+      panelDimsKey: panelDims.join(","),
+      needSummary,
+      needRecent,
+      compareSinceIso: null,
+    });
+    enqueue(key, () =>
+      fetchDashboardBootstrap({
+        sinceIso: since,
+        untilIso: until,
+        bucket: "hour",
+        dims: panelDims,
+        includeSummary: needSummary,
+        includeRecent: needRecent,
+        recentLimit: 10,
+        includeCampaigns: !queryClient.getQueryData?.(["dash", "campaigns"]),
+        compareSinceIso: null,
+      }),
     );
     return;
   }

@@ -1,0 +1,364 @@
+import { describe, expect, it, vi } from "vitest";
+import { normalizeClickInput } from "./click-input";
+import {
+  parseBlockedOfferIds,
+  resolveRuntimeClickKernelFlags,
+  trySelectFlowWithClickKernel,
+  trySelectFlowWithClickKernelFromKv,
+} from "./click-kernel-canary";
+import type { LiveConfig } from "./live-config-cache";
+import type { FlagshipBindingLike } from "../core/click-kernel";
+
+function makeLiveConfig(): LiveConfig {
+  return {
+    campaign: {
+      id: "59",
+      state: "active",
+      flow_rotation: "weighted",
+      default_offer_id: "offer-default",
+      default_source_id: "src-1",
+    },
+    campaignConfig: {
+      campaignId: "59",
+      state: "active",
+      defaultSourceId: "src-1",
+      listMode: "blacklist",
+      blacklist: [],
+      whitelist: [],
+      blockRedirect: "",
+      flowRotation: "weighted",
+    },
+    flows: [
+      {
+        flowId: "flow-us",
+        campaignId: "59",
+        offerId: "offer-us",
+        landingId: null,
+        isDefault: 0,
+        state: "active",
+        filters: JSON.stringify({ version: 2, mode: "AND", rows: [{ type: "country", mode: "IS", values: ["US"] }] }),
+        weight: 100,
+        position: 0,
+        collectClicks: true,
+      },
+      {
+        flowId: "flow-default",
+        campaignId: "59",
+        offerId: "offer-default",
+        landingId: null,
+        isDefault: 1,
+        state: "active",
+        filters: null,
+        weight: 100,
+        position: 1,
+        collectClicks: true,
+      },
+    ],
+    uncappedOffers: {
+      "offer-us": {
+        offerId: "offer-us",
+        url: "https://merchant.example/us?subid={subid}",
+        status: "active",
+        redirectType: "302",
+      },
+      "offer-default": {
+        offerId: "offer-default",
+        url: "https://merchant.example/default?subid={subid}",
+        status: "active",
+        redirectType: "302",
+      },
+    },
+  } as unknown as LiveConfig;
+}
+
+describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
+  it("returns null when campaign is not in canary mode or not listed in CLICK_KERNEL_CANARY_CAMPAIGNS", () => {
+    const input = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    expect(
+      trySelectFlowWithClickKernel({
+        env: { CLICK_KERNEL_MODE: "shadow", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+        campaignId: "59",
+        clickId: "clk-1",
+        liveConfig: makeLiveConfig(),
+        input,
+        flows: makeLiveConfig()!.flows,
+      }),
+    ).toBeNull();
+
+    expect(
+      trySelectFlowWithClickKernel({
+        env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "61" },
+        campaignId: "59",
+        clickId: "clk-1",
+        liveConfig: makeLiveConfig(),
+        input,
+        flows: makeLiveConfig()!.flows,
+      }),
+    ).toBeNull();
+  });
+
+  it("selects flow via 0-D1 click-kernel when canary matches and respects blockedOfferIds kill-switch", () => {
+    const live = makeLiveConfig()!;
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+
+    const served = trySelectFlowWithClickKernel({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      campaignId: "59",
+      clickId: "clk-us",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(served?.handled).toBe(true);
+    expect(served?.selectedFlow?.flowId).toBe("flow-us");
+    expect(served?.decision.offerId).toBe("offer-us");
+
+    // Emergency kill-switch blocks offer-us -> fail-closed (no selectedFlow)
+    const blocked = trySelectFlowWithClickKernel({
+      env: {
+        CLICK_KERNEL_MODE: "canary",
+        CLICK_KERNEL_CANARY_CAMPAIGNS: "59",
+        CLICK_KERNEL_BLOCKED_OFFERS: "offer-us",
+      },
+      campaignId: "59",
+      clickId: "clk-us-blocked",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(blocked?.handled).toBe(true);
+    expect(blocked?.selectedFlow).toBeUndefined();
+    expect(blocked?.decision.outcome).toBe("not_found");
+    expect(blocked?.decision.reason).toBe("offer_blocked");
+  });
+
+  it("parses CLICK_KERNEL_BLOCKED_OFFERS safely", () => {
+    expect(Array.from(parseBlockedOfferIds(undefined))).toEqual([]);
+    expect(Array.from(parseBlockedOfferIds(" 101, 202 , 101 "))).toEqual(["101", "202"]);
+  });
+
+  it("readCanaryBundleFromKv reads precompiled single-key bundle from KV with L0 memo reuse", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle, resetClickKernelBundleL0 } = await import("./click-kernel-store");
+    const { readCanaryBundleFromKv } = await import("./click-kernel-canary");
+
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v1:ep1",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+    resetClickKernelBundleL0();
+
+    const first = await readCanaryBundleFromKv(kv, "59", "v1:ep1");
+    expect(first.source).toBe("kv");
+    expect(first.bundle?.campaignId).toBe("59");
+
+    const second = await readCanaryBundleFromKv(kv, "59", "v1:ep1");
+    expect(second.source).toBe("memo");
+    expect(second.bundle?.epoch).toBe("v1:ep1");
+  });
+
+  it("compileBundleFromLiveConfig produces canonical bundle and reuses precompiled bundle in canary evaluation", async () => {
+    const live = makeLiveConfig()!;
+    const { compileBundleFromLiveConfig } = await import("./click-kernel-canary");
+    const bundle = compileBundleFromLiveConfig("59", "epoch-42", live);
+    expect(bundle.campaignId).toBe("59");
+    expect(bundle.epoch).toBe("epoch-42");
+    expect(bundle.flows).toHaveLength(2);
+    expect(bundle.offers["offer-us"]?.url).toBe("https://merchant.example/us?subid={subid}");
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const res = trySelectFlowWithClickKernel({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      campaignId: "59",
+      clickId: "clk-precompiled",
+      liveConfig: live,
+      bundle,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(res?.handled).toBe(true);
+    expect(res?.selectedFlow?.flowId).toBe("flow-us");
+  });
+
+  it("trySelectFlowWithClickKernelFromKv prefers precompiled KV bundle and falls back to liveConfig when miss", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle, resetClickKernelBundleL0 } = await import("./click-kernel-store");
+    const { trySelectFlowWithClickKernelFromKv } = await import("./click-kernel-canary");
+
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v2:ep2",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+
+    const hitRes = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "v2:ep2",
+      campaignId: "59",
+      clickId: "clk-kv-hit",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(hitRes?.handled).toBe(true);
+    expect(hitRes?.bundleSource).toBe("memo");
+    expect(hitRes?.selectedFlow?.flowId).toBe("flow-us");
+
+    const fallbackRes = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "missing-epoch",
+      campaignId: "59",
+      clickId: "clk-kv-miss",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(fallbackRes?.handled).toBe(true);
+    expect(fallbackRes?.bundleSource).toBe("compiled");
+    expect(fallbackRes?.selectedFlow?.flowId).toBe("flow-us");
+  });
+
+  it("resolveBundleEpochFromConfigReads derives bundle epoch from version and optional token", async () => {
+    const { resolveBundleEpochFromConfigReads } = await import("./click-kernel-canary");
+    expect(
+      resolveBundleEpochFromConfigReads({
+        version: { state: "l1", token: "v2" },
+        epoch: { state: "l1", token: "ep2" },
+      }),
+    ).toBe("v2:ep2");
+    expect(
+      resolveBundleEpochFromConfigReads({
+        version: { state: "memo", token: "v3" },
+        epoch: { state: "memo", token: null },
+      }),
+    ).toBe("v3");
+    expect(resolveBundleEpochFromConfigReads({ version: { state: "miss" } })).toBeNull();
+  });
+
+  it("resolves Flagship env.FLAGS binding with single getObjectValue call and safe env fallback", async () => {
+    const live = makeLiveConfig()!;
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const getObjectDetails = vi.fn(async (_flagKey: string, _defaultValue: unknown) => ({
+      flagKey: "click-kernel-routing",
+      value: {
+        mode: "canary",
+        canaryCampaignIds: ["59"],
+        blockedOfferIds: ["offer-us"],
+      },
+      reason: "static",
+    })) as unknown as FlagshipBindingLike["getObjectDetails"];
+
+    const resolved = await resolveRuntimeClickKernelFlags({
+      env: {
+        FLAGS: { getObjectDetails },
+        CLICK_KERNEL_MODE: "off",
+        CLICK_KERNEL_CANARY_CAMPAIGNS: "",
+        CLICK_KERNEL_BLOCKED_OFFERS: "",
+      },
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+    });
+    expect(resolved.source).toBe("flagship");
+    expect(resolved.flags).toEqual({
+      mode: "canary",
+      canaryCampaignIds: ["59"],
+      blockedOfferIds: ["offer-us"],
+    });
+    expect(getObjectDetails).toHaveBeenCalledTimes(1);
+
+    const selection = await trySelectFlowWithClickKernelFromKv({
+      env: {
+        FLAGS: { getObjectDetails },
+        CLICK_KERNEL_MODE: "off",
+      },
+      kv: null,
+      campaignId: "59",
+      clickId: "clk-flagship-1",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+      flagshipContext: { host: "p.isuyee.com", country: "US" },
+    });
+    expect(selection?.handled).toBe(true);
+    expect(selection?.decision.outcome).toBe("not_found");
+    expect(selection?.decision.reason).toBe("offer_blocked");
+  });
+});

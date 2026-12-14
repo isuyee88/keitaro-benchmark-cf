@@ -8,6 +8,7 @@
  */
 
 import type { Env } from "../../types";
+import { deleteKvKey, readKvJson, readKvText, writeKvJson, writeKvText } from "../../infra/cache";
 import { fromBase64, toBase64 } from "../branding";
 import type { UnpackedFile } from "./zip";
 
@@ -35,18 +36,12 @@ const fileKey = (id: string, path: string) => `landing-site:${id}:file:${path}`;
 
 /** 读站点索引；无索引/畸形返回 null。 */
 export async function readLandingSiteIndex(env: Env, id: string): Promise<SiteIndex | null> {
-  const raw = await env.LANDING_PAGE_CACHE.get(indexKey(id));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as SiteIndex;
-  } catch {
-    return null;
-  }
+  return readKvJson<SiteIndex>(env.LANDING_PAGE_CACHE, indexKey(id));
 }
 
 /** 读单个站点文件字节；缺失/畸形 base64 返回 null。 */
 export async function readSiteFile(env: Env, id: string, path: string): Promise<Uint8Array | null> {
-  const raw = await env.LANDING_PAGE_CACHE.get(fileKey(id, path));
+  const raw = await readKvText(env.LANDING_PAGE_CACHE, fileKey(id, path));
   if (!raw) return null;
   try {
     return fromBase64(raw);
@@ -64,7 +59,7 @@ export async function replaceLandingSite(env: Env, id: string, files: UnpackedFi
   const accepted = files.slice(0, MAX_SITE_FILES);
   const metas: SiteFileMeta[] = [];
   for (const file of accepted) {
-    await env.LANDING_PAGE_CACHE.put(fileKey(id, file.path), toBase64(file.bytes));
+    await writeKvText(env.LANDING_PAGE_CACHE, fileKey(id, file.path), toBase64(file.bytes));
     metas.push({
       path: file.path,
       type: file.type,
@@ -79,11 +74,11 @@ export async function replaceLandingSite(env: Env, id: string, files: UnpackedFi
     index: indexFile?.path ?? null,
     uploadedAt: new Date().toISOString(),
   };
-  await env.LANDING_PAGE_CACHE.put(indexKey(id), JSON.stringify(index));
+  await writeKvJson(env.LANDING_PAGE_CACHE, indexKey(id), index);
   if (previous) {
     const kept = new Set(accepted.map((file) => file.path));
     for (const meta of previous.files) {
-      if (!kept.has(meta.path)) await env.LANDING_PAGE_CACHE.delete(fileKey(id, meta.path));
+      if (!kept.has(meta.path)) await deleteKvKey(env.LANDING_PAGE_CACHE, fileKey(id, meta.path));
     }
   }
   return index;

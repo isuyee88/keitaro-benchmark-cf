@@ -12,7 +12,7 @@ import {
 } from "./rum-summary";
 
 describe("summarizeRumMetrics（AE 原始行 → 每 metric 摘要）", () => {
-  it("LCP：n/均值/p75/p90/p95 + <2500ms 达标率", () => {
+  it("LCP：n/均值/p75/p90/p95 + ≤2500ms 达标率", () => {
     const rows: RumRow[] = [
       { metric: "LCP", value: 1000 },
       { metric: "LCP", value: 1500 },
@@ -34,7 +34,7 @@ describe("summarizeRumMetrics（AE 原始行 → 每 metric 摘要）", () => {
     expect(lcp.goodRatio).toBe(0.6);
   });
 
-  it("CLS：无量纲阈值 <0.1", () => {
+  it("CLS：无量纲阈值 ≤0.1", () => {
     const rows: RumRow[] = [
       { metric: "CLS", value: 0.02 },
       { metric: "CLS", value: 0.05 },
@@ -47,7 +47,7 @@ describe("summarizeRumMetrics（AE 原始行 → 每 metric 摘要）", () => {
     expect(out[0].goodRatio).toBe(0.5);
   });
 
-  it("FCP/TTFB 无官方阈值 → good/goodRatio 为 null（不虚报达标）", () => {
+  it("FCP/TTFB 的 good/goodRatio 为 null（仅 CWV 计算达标率）", () => {
     const rows: RumRow[] = [
       { metric: "FCP", value: 500 },
       { metric: "TTFB", value: 100 },
@@ -59,6 +59,16 @@ describe("summarizeRumMetrics（AE 原始行 → 每 metric 摘要）", () => {
     expect(byId.get("TTFB")?.good).toBeNull();
     expect(byId.get("TTFB")?.goodRatio).toBeNull();
     expect(byId.get("FCP")?.n).toBe(1);
+  });
+
+  it.each([
+    ["LCP", 2499, 2500, 2501],
+    ["INP", 199, 200, 201],
+    ["CLS", 0.099, 0.1, 0.101],
+  ] as const)("%s 的指标和路径摘要都计入等于 CWV 阈值的样本", (metric, below, threshold, above) => {
+    const rows = [below, threshold, above].map((value) => ({ metric, value, path: "/campaigns" }));
+    expect(summarizeRumMetrics(rows)[0]).toMatchObject({ n: 3, good: 2, goodRatio: 0.6667 });
+    expect(summarizeRumPaths(rows, metric)[0]).toMatchObject({ n: 3, good: 2, goodRatio: 0.6667 });
   });
 
   it("按 RUM_METRIC_NAMES 固定顺序输出，缺数据的 metric 省略", () => {
@@ -146,6 +156,27 @@ describe("queryRumSummary（只读 AE 查询 + 降级）", () => {
       (query.mock.calls[0] as unknown as [{ query: string; params: Record<string, string> }] | undefined) ?? [];
     expect(q?.query).toContain("keitaro_rum_events");
     expect(q?.params.since).toBe("2026-12-09T00:00:00.000Z");
+  });
+
+  it("查询投影与写入字段一致，先按 AE 时间降序再截取最近样本", async () => {
+    const query = vi.fn().mockResolvedValue({ data: [{ metric: "LCP", value: 2500, path: "/campaigns" }] });
+    const env = { ENVIRONMENT: "production", ANALYTICS_SQL: { query } } as any;
+    const result = await queryRumSummary(env, { limit: 1 });
+
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: [
+          "SELECT blob3 AS metric, double2 AS value, blob2 AS path, timestamp",
+          'FROM events.analyticsEngine."keitaro_rum_events"',
+          "WHERE index1 = '__rum' AND blob3 IN ('LCP','INP','CLS','FCP','TTFB')",
+          "  AND timestamp >= $since AND timestamp < $until",
+          "  AND double2 >= 0",
+          "ORDER BY timestamp DESC",
+          "LIMIT 1",
+        ].join("\n"),
+      }),
+    );
+    expect(result).toMatchObject({ sampled: true, fetchedRows: 1 });
   });
 
   it("查询失败/超时 → null（调用方降级，不当作空数据）", async () => {
