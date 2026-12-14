@@ -340,6 +340,23 @@ export async function offerCapacityCounterStatements(
   return [totals, switchDay];
 }
 
+/** 原子提交转化批：执行 → 首行为 changes、末行 persisted 读取（含冲突抛错）、归因取末二行变化数。 */
+async function commitConversionStatements(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+): Promise<{
+  changes: number;
+  attributionChanges: number;
+  persisted: { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
+}> {
+  const batch = await executeBatch(db, statements);
+  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
+  const persisted = batch.at(-1)?.results?.[0] as
+    { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
+  if (persisted?.attribution_conflict) throw new AttributionConflictError();
+  return { changes, attributionChanges: Number(batch.at(-2)?.meta?.changes ?? 0), persisted };
+}
+
 /** Conversion, immutable attribution and outbox commit atomically. */
 export async function writeConversion(
   db: D1Database,
@@ -358,14 +375,11 @@ export async function writeConversion(
     attributionUpsertStatement(db, scoped),
     persistedStatement(db, scoped),
   );
-  const batch = await executeBatch(db, statements);
-  const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
-  if (persisted?.attribution_conflict) throw new AttributionConflictError();
-  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
+  const committed = await commitConversionStatements(db, statements);
   return {
-    inserted: changes === 1,
-    changes,
-    attribution: Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+    inserted: committed.changes === 1,
+    changes: committed.changes,
+    attribution: committed.attributionChanges ? "updated" : "skipped",
   };
 }
 
@@ -516,26 +530,22 @@ export async function writePostbackConversion(
   if (attribution) statements.push(attribution);
   statements.push(persistedStatement(db, scoped));
 
-  const batch = await executeBatch(db, statements);
-  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
-  const persisted = batch.at(-1)?.results?.[0] as
-    { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
-  if (persisted?.attribution_conflict) throw new AttributionConflictError();
-  const currentStatus = persisted?.conversion_type ?? null;
+  const committed = await commitConversionStatements(db, statements);
+  const currentStatus = committed.persisted?.conversion_type ?? null;
   const transitionRejected =
-    changes === 0 &&
+    committed.changes === 0 &&
     currentStatus !== (scoped.status ?? "") &&
     !isLegalTransition(conversionTypes, currentStatus, scoped.status ?? "");
-  const version = persisted?.outbound_version ?? null;
+  const version = committed.persisted?.outbound_version ?? null;
   const result: PostbackWriteResult = {
-    inserted: changes === 1 && version === 0,
-    changes,
+    inserted: committed.changes === 1 && version === 0,
+    changes: committed.changes,
     attribution: "skipped",
     transitionRejected,
     currentStatus,
   };
   return {
     ...result,
-    attribution: !transitionRejected && Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+    attribution: !transitionRejected && committed.attributionChanges ? "updated" : "skipped",
   };
 }
