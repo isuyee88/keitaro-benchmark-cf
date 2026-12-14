@@ -13,6 +13,7 @@ import {
 } from "../lib/progression-rollup-store";
 import { readRollupSource } from "../lib/progression-rollup-query";
 import type { RollupFailure, RollupGroup, RollupIdentity } from "../lib/progression-rollup-contract";
+import { noStore } from "../lib/cache";
 import type { Env } from "../types";
 
 const DIAGNOSTIC_NAMESPACE = "synthetic:progression-rollup-diagnostic";
@@ -35,10 +36,6 @@ const identity: RollupIdentity = Object.freeze({
 export const progressionRollupDiagnostic = new Hono<{ Bindings: Env }>();
 progressionRollupDiagnostic.use("*", requireAdmin);
 type DiagnosticContext = Context<{ Bindings: Env }>;
-
-function noStore(c: { header(name: string, value: string): void }): void {
-  c.header("Cache-Control", "no-store");
-}
 
 function workerVersion(env: Env): string | null {
   return env.CF_VERSION_METADATA?.id ?? null;
