@@ -357,6 +357,20 @@ async function commitConversionStatements(
   return { changes, attributionChanges: Number(batch.at(-2)?.meta?.changes ?? 0), persisted };
 }
 
+/** 共通后置推送语句：outbox → 物化容量计数 → 上下文任务（原子批内顺序固定）。 */
+async function pushShippedConversionStatements(
+  db: D1Database,
+  scoped: ConversionRecord,
+  statements: D1PreparedStatement[],
+  outboxRequests: ConversionOutboxRequest[],
+): Promise<void> {
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
+  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
+  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
+  if (capacityCounters) statements.push(...capacityCounters);
+  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+}
+
 /** Conversion, immutable attribution and outbox commit atomically. */
 export async function writeConversion(
   db: D1Database,
@@ -366,15 +380,8 @@ export async function writeConversion(
 ): Promise<WriteResult> {
   const scoped = scopedRecord(rec);
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
-  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
-  if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(
-    conversionContextJobStatement(db, scoped.conversionId),
-    attributionUpsertStatement(db, scoped),
-    persistedStatement(db, scoped),
-  );
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
+  statements.push(attributionUpsertStatement(db, scoped), persistedStatement(db, scoped));
   const committed = await commitConversionStatements(db, statements);
   return {
     inserted: committed.changes === 1,
@@ -518,11 +525,7 @@ export async function writePostbackConversion(
 ): Promise<PostbackWriteResult> {
   const scoped = scopedRecord(rec);
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, scoped, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
-  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
-  if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
   const acceptedStatus = conversionTypes.some((type) => type.id === scoped.status)
     ? scoped.status!
     : normalizeStatus(scoped.status).conversion_type;
