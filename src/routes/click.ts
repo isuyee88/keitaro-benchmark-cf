@@ -346,7 +346,8 @@ export async function executeClick(
   // Workers Caching loopback：ctx.exports.IpdbSnapshot（per-entrypoint cache，见 wrangler exports/cache）。
   const workerExports = (() => {
     try {
-      return (c.executionCtx as unknown as FlatSnapshotExports | undefined) ?? undefined;
+      // ExecutionContext.exports 才是 ctx.exports 命名入口对象；直接传 ExecutionContext 会拿不到 IpdbSnapshot。
+      return (c.executionCtx as unknown as { exports?: FlatSnapshotExports } | undefined)?.exports ?? undefined;
     } catch {
       return undefined;
     }
@@ -370,6 +371,7 @@ export async function executeClick(
   let ipdbSettledAt: number | undefined;
   let ipdbFlatSource: string | undefined;
   let ipdbFlatMs = 0;
+  let ipdbFlatStatus: string | undefined;
   let carrierWaitMs = 0;
   let carrierSettledAt: number | undefined;
   let ipdbWaitMode:
@@ -431,6 +433,7 @@ export async function executeClick(
       ipdb_wait_ms: ipdbWaitMs,
       ipdb_wait_mode: ipdbWaitMode,
       ...(ipdbFlatSource ? { ipdb_flat_src: ipdbFlatSource, ipdb_flat_ms: ipdbFlatMs } : {}),
+      ...(ipdbFlatStatus ? { ipdb_flat_status: ipdbFlatStatus } : {}),
       carrier_wait_ms: carrierWaitMs,
       route_ready_ms: routeReadyMs,
       isolate_first_click: isolateFirstClick,
@@ -584,8 +587,9 @@ export async function executeClick(
     return promise
       .then((loaded) => {
         ipdbFlatSource = loaded?.source ?? "miss";
+        ipdbFlatStatus = loaded?.cacheStatus;
         ipdbFlatMs = Math.max(0, Math.round(performance.now() - started));
-        collectClickSpan(c, `ipdb-flat:${ipdbFlatSource}`, ipdbFlatMs);
+        collectClickSpan(c, `ipdb-flat:${ipdbFlatSource}${ipdbFlatStatus ? `:${ipdbFlatStatus}` : ""}`, ipdbFlatMs);
         return loaded?.snapshot ?? null;
       })
       .catch(() => {

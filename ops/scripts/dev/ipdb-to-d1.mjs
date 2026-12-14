@@ -11,6 +11,8 @@
 //
 // 凭据：CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID（Windows User 级）。
 // 只处理 v4/v6 桶键（ASN/meta 不落 D1，读侧 ASN 走 Flagship/KV）。
+// 注意：生产大桶（如 v4:52 约 1,600 条）payload 超过 D1 单条 SQL 语句长度上限；实际回填改用
+// 参数化 INSERT（短 SQL + params 承载 payload），避免 `SQLITE_TOOBIG: statement too long`。
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -23,12 +25,15 @@ export function escapeSqlLiteral(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
 }
 
+export const BUCKET_INSERT_SQL =
+  "INSERT INTO ip_index_buckets (generation, family, bucket, payload) VALUES (?, ?, ?, ?) ON CONFLICT(generation, family, bucket) DO NOTHING";
+
 /**
- * 收集一个代际的所有 v4/v6 桶并生成幂等 INSERT 语句。
+ * 收集一个代际的所有 v4/v6 桶（参数化回填用；payload 作为绑定参数避免 SQL 语句超长）。
  * 纯函数（注入列表/取值器），便于测试复用。
  */
-export async function collectBucketSqls({ generation, listKeys, kvGet }) {
-  const out = [];
+export async function collectBucketRows({ generation, listKeys, kvGet }) {
+  const rows = [];
   let buckets = 0;
   for (const family of ["v4", "v6"]) {
     const prefix = `ipdb:idx:${generation}:${family}:`;
@@ -38,13 +43,21 @@ export async function collectBucketSqls({ generation, listKeys, kvGet }) {
       if (!bucket || bucket.includes(":")) continue;
       const value = await kvGet(key);
       if (value === null) continue;
-      out.push(
-        `INSERT INTO ip_index_buckets (generation, family, bucket, payload) VALUES (${escapeSqlLiteral(generation)}, ${escapeSqlLiteral(family)}, ${escapeSqlLiteral(bucket)}, ${escapeSqlLiteral(value)}) ON CONFLICT(generation, family, bucket) DO NOTHING;`,
-      );
+      rows.push({ generation, family, bucket, payload: value });
       buckets += 1;
     }
   }
-  return { sqls: out, buckets };
+  return { rows, buckets };
+}
+
+/** 兼容/诊断：把桶转成字面量 SQL（仅适合小桶；生产回填请用 collectBucketRows）。 */
+export async function collectBucketSqls(input) {
+  const { rows, buckets } = await collectBucketRows(input);
+  const sqls = rows.map(
+    ({ generation, family, bucket, payload }) =>
+      `INSERT INTO ip_index_buckets (generation, family, bucket, payload) VALUES (${escapeSqlLiteral(generation)}, ${escapeSqlLiteral(family)}, ${escapeSqlLiteral(bucket)}, ${escapeSqlLiteral(payload)}) ON CONFLICT(generation, family, bucket) DO NOTHING;`,
+  );
+  return { sqls, buckets };
 }
 
 async function kvList(ns, token, account, prefix, cursor) {
@@ -102,7 +115,7 @@ async function main() {
     process.exit(3);
   }
 
-  const { sqls, buckets } = await collectBucketSqls({
+  const { rows, buckets } = await collectBucketRows({
     generation,
     listKeys: (prefix) => listAllKeys(ns, token, account, prefix),
     kvGet: (key) => kvGet(ns, token, account, key),
@@ -124,21 +137,35 @@ async function main() {
   }
 
   let written = 0;
-  const CHUNK = 50;
-  for (let i = 0; i < sqls.length; i += CHUNK) {
-    const chunk = sqls.slice(i, i + CHUNK).join(" ");
+  let next = 0;
+  const CONCURRENCY = 8;
+  const writeRow = async (row) => {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${dbId}/query`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ sql: chunk }),
+      body: JSON.stringify({
+        sql: BUCKET_INSERT_SQL,
+        params: [row.generation, row.family, row.bucket, row.payload],
+      }),
     });
     const body = await res.json();
     if (!res.ok || body.success === false) {
-      throw new Error(`D1 execute failed: ${res.status} ${(body.errors ?? []).map((e) => e.message).join("; ")}`);
+      throw new Error(
+        `D1 execute failed (${row.generation}/${row.family}:${row.bucket}): ${res.status} ${(body.errors ?? []).map((e) => e.message).join("; ")}`,
+      );
     }
     const meta = (Array.isArray(body.result) ? body.result[0] : body.result) ?? {};
     written += Number(meta.meta?.rows_written ?? 0);
-  }
+  };
+  const worker = async () => {
+    for (;;) {
+      const i = next;
+      next += 1;
+      if (i >= rows.length) return;
+      await writeRow(rows[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, rows.length) }, () => worker()));
   console.log(`[ipdb-to-d1] generation=${generation} buckets=${buckets} written_rows=${written}`);
 }
 

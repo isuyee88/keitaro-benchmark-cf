@@ -117,7 +117,10 @@ async function fetchFlatSnapshot(
       const response = await entrypoint.fetch(new Request("https://ipdb.internal/__ipdb/flat", { method: "GET" }));
       if (response.ok) {
         const snapshot = decodeFlatSnapshot(await response.text());
-        if (snapshot) return { snapshot, source: "cache" };
+        if (snapshot) {
+          const cacheStatus = response.headers.get("cf-cache-status") ?? undefined;
+          return { snapshot, source: "cache", ...(cacheStatus ? { cacheStatus } : {}) };
+        }
       }
     } catch {
       /* Workers Caching/loopback 不可用 → 直读 KV 兜底。 */
@@ -155,6 +158,8 @@ async function refreshFlatSnapshot(
 export interface FlatSnapshotLoadResult {
   snapshot: FlatIpSnapshot;
   source: FlatSnapshotSource;
+  /** Workers Caching 的 `Cf-Cache-Status`（HIT/MISS/STALE/UPDATING…；仅 source=cache 时有）。 */
+  cacheStatus?: string;
 }
 
 /**

@@ -23,6 +23,7 @@ export interface ClickAnalyticsRow {
     /** #IPDB-Flat（方案 C）：扁平快照加载来源（memo/memo_swr/cache/kv/miss）与耗时（ms）。 */
     ipdb_flat_src?: string;
     ipdb_flat_ms?: number;
+    ipdb_flat_status?: string;
     carrier_wait_ms: number;
     route_ready_ms?: number;
     isolate_first_click: boolean;

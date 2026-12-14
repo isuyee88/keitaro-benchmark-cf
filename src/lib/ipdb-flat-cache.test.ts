@@ -67,13 +67,17 @@ describe("ipdb-flat-cache: L0 SWR + tiered entrypoint + KV fallback", () => {
         fetch: async () =>
           new Response(cachedRaw, {
             status: 200,
-            headers: { "cache-control": "public, max-age=86400, stale-while-revalidate=604800" },
+            headers: {
+              "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+              "cf-cache-status": "HIT",
+            },
           }),
       },
     };
     const hit = await loadFlatIpSnapshot(env, exports, undefined, 2_000_000);
     expect(hit?.snapshot.generation).toBe("cache-gen");
     expect(hit?.source).toBe("cache");
+    expect(hit?.cacheStatus).toBe("HIT");
     expect(kv.gets).toBe(0);
 
     resetFlatSnapshotMemo();
