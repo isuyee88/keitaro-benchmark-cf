@@ -18,6 +18,18 @@ interface Alternative {
   end: boolean;
 }
 
+type PatternStep = "sep" | "start" | "end" | "escape" | "reject" | "plain";
+
+/** 单字符分类（非回溯子集的一步）：分离 | / 起始 ^ / 结束 $ / 转义 \ / 不支持语法 / 普通字面量。 */
+function patternCharStep(char: string | undefined, i: number, pattern: string, atStart: boolean): PatternStep {
+  if (char === undefined || char === "|") return "sep";
+  if (char === "^" && atStart) return "start";
+  if (char === "$" && (i === pattern.length - 1 || pattern[i + 1] === "|")) return "end";
+  if (char === "\\") return "escape";
+  if (SYNTAX.includes(char) || char < " " || char > "~") return "reject";
+  return "plain";
+}
+
 /** Small non-backtracking subset of existing regex syntax; unsupported patterns fail closed. */
 function parsePattern(pattern: string): Alternative[] | null {
   if (!pattern.trim() || pattern.length > MAX_PATTERN_LENGTH) return null;
@@ -27,8 +39,8 @@ function parsePattern(pattern: string): Alternative[] | null {
   let end = false;
   let atStart = true;
   for (let i = 0; i <= pattern.length; i++) {
-    const char = pattern[i];
-    if (char === undefined || char === "|") {
+    const step = patternCharStep(pattern[i], i, pattern, atStart);
+    if (step === "sep") {
       if (!literal.trim() || alternatives.length >= MAX_ALTERNATIVES) return null;
       alternatives.push({ literal: literal.toLowerCase(), start, end });
       literal = "";
@@ -37,14 +49,14 @@ function parsePattern(pattern: string): Alternative[] | null {
       atStart = true;
       continue;
     }
-    if (char === "^" && atStart) start = true;
-    else if (char === "$" && (i === pattern.length - 1 || pattern[i + 1] === "|")) end = true;
-    else if (char === "\\") {
+    if (step === "start") start = true;
+    else if (step === "end") end = true;
+    else if (step === "escape") {
       const escaped = pattern[++i];
       if (!escaped || !SYNTAX.includes(escaped)) return null;
       literal += escaped;
-    } else if (SYNTAX.includes(char) || char < " " || char > "~") return null;
-    else literal += char;
+    } else if (step === "reject") return null;
+    else literal += pattern[i];
     atStart = false;
   }
   return alternatives;
