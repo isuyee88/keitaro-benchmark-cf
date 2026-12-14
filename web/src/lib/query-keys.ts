@@ -39,8 +39,8 @@ export interface ConversionLogKeyParams extends ClickLogKeyParams {
 }
 
 /**
- * 前端 TanStack Query 键工厂（FE-P0a 已收口范围：dashboard.bootstrap、entities.list/detail、
- * logs clicks/conversions/s2s/maintenance、session.me）。
+ * 前端 TanStack Query 键工厂（已收口范围：dashboard.bootstrap、entities.list/detail、
+ * logs clicks/conversions/s2s/maintenance、session.me、FE-P0b 的 integrations.capiStatus）。
  * 已收口的键不得在调用点再写字面量；其余页面键按 FE-P0b/P1 逐步迁入。
  */
 export const queryKeys = {
@@ -50,6 +50,9 @@ export const queryKeys = {
   dashboard: {
     bootstrap: dashboardBootstrapQueryKey,
     campaigns: () => ["dash", "campaigns"] as const,
+  },
+  integrations: {
+    capiStatus: () => ["integrations", "capi"] as const,
   },
   entities: {
     list: (name: EntityName, params: EntityListKeyParams) => ["entities", name, "mantine", params] as const,

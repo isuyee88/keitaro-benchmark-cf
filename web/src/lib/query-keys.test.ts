@@ -82,4 +82,8 @@ describe("queryKeys single source", () => {
     ]);
     expect(queryKeys.session.me("id-1")).toEqual(["session", "me", "id-1"]);
   });
+
+  it("builds the integrations CAPI status key", () => {
+    expect(queryKeys.integrations.capiStatus()).toEqual(["integrations", "capi"]);
+  });
 });
