@@ -10,6 +10,7 @@ import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import type { Context } from "hono";
 
 import { executeBatch, prepareStmt, queryOne, type DbLike } from "../infra/db";
+import { sha256HexText } from "./crypto-primitives";
 
 const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 const ACTOR_TRACE_RE = /^[\x21-\x7e]{1,192}$/;
@@ -163,8 +164,7 @@ export function canonicalJson(value: unknown): string {
 /** 计算 `${METHOD}:${path}:${canonicalJson(payload)}` 的 SHA-256 十六进制摘要。 */
 export async function hashRequestPayload(method: string, path: string, payload: unknown): Promise<string> {
   const input = `${method.toUpperCase()}:${path}:${canonicalJson(payload)}`;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-  return toHex(new Uint8Array(digest));
+  return sha256HexText(input);
 }
 
 function serializeNullableJson(value: unknown): string | null {

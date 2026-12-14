@@ -48,13 +48,49 @@ export function combineIndependentTargetGuards(guards: Guard[]): Guard {
   });
 }
 
-/** Validate every configured reachable Offer before enabling it; capture the exact checked D1 dependencies. */
-export async function prepareIndependentOfferTargets(
-  db: D1Database,
-  detail: Row,
+/** 审计受众源构造：请求域 + tracker 域 + Campaign 绑定域；URL 非法 → 错误。 */
+function independentAudienceOrigins(
   requestUrl: string,
-  context: IndependentTargetContext = {},
-): Promise<{ error: string } | Guard> {
+  trackerOrigin: string | undefined,
+  hostname: string | undefined,
+): string[] | { error: string } {
+  try {
+    const audiences = [new URL(requestUrl).origin];
+    if (trackerOrigin) audiences.push(new URL(trackerOrigin).origin);
+    if (hostname) audiences.push(new URL(`https://${hostname}`).origin);
+    return audiences;
+  } catch {
+    return { error: "independent Offer URL validation requires a valid tracker origin and Campaign domain" };
+  }
+}
+
+/** 单 Offer 守卫：active/未归档、外部无凭证 URL、零容量须备选；返回备选是否可耗尽。 */
+function independentOfferGuardError(
+  offerId: string,
+  next: Row,
+  audiences: readonly string[],
+): { error: string } | { canExhaust: boolean } {
+  if (next.status !== "active" || next.archived_at)
+    return { error: `independent Offer ${offerId} target is missing, inactive or archived` };
+  if (
+    typeof next.url !== "string" ||
+    audiences.some((audience) => !safeIndependentOfferUrl(next.url as string, audience))
+  )
+    return {
+      error: `independent Offer ${offerId} URL must be an external HTTP(S) URL without credentials, outside the tracker and Campaign domains`,
+    };
+  const canExhaust = Number(next.conversion_cap_enabled) === 1 && (next.daily_cap != null || next.total_cap != null);
+  if (canExhaust && (next.daily_cap === 0 || next.total_cap === 0) && !next.alternative_offer_id)
+    return { error: `independent Offer ${offerId} zero capacity requires an active external alternative Offer` };
+  return { canExhaust };
+}
+
+/** 校验用 Campaign + 绑定域的数据获取（不含受众/错误语义）。 */
+async function resolveCampaignAndDomain(
+  db: D1Database,
+  context: IndependentTargetContext,
+  detail: Row,
+): Promise<{ campaignId: string; domainId: string; campaign: Row | null; domain: Row | null }> {
   // The Campaign whose routing is being validated, not `flows.campaign_id`: that column is a derived
   // mirror naming one arbitrary association, so validating a shared Independent Flow against it
   // checked the wrong domain audience and bound the wrong Campaign's domain_id for durability.
@@ -67,22 +103,50 @@ export async function prepareIndependentOfferTargets(
   const domain = domainId
     ? await queryOne<Row>(db, `SELECT ${domainFields.join(",")} FROM domains WHERE id=?`, [domainId])
     : null;
-  if (domainId && !domain)
+  return { campaignId, domainId, campaign: campaign ?? null, domain: domain ?? null };
+}
+
+/** 受众域解析：校验用 Campaign + 绑定域名 + 请求/tracker 源（含错误包）。 */
+async function resolveIndependentAudiences(
+  db: D1Database,
+  context: IndependentTargetContext,
+  detail: Row,
+  requestUrl: string,
+): Promise<
+  | { error: string }
+  | { campaignId: string; domainId: string; audiences: string[]; campaign: Row | null; domain: Row | null }
+> {
+  const cd = await resolveCampaignAndDomain(db, context, detail);
+  if (cd.domainId && !cd.domain)
     return {
       error:
         "independent Offer URL validation requires the selected Campaign domain to exist; select an existing domain or clear the selection",
     };
-  const nextDomain = context.domain && String(context.domain.id) === domainId ? context.domain : domain;
-  const audiences: string[] = [];
-  try {
-    audiences.push(new URL(requestUrl).origin);
-    if (context.trackerOrigin) audiences.push(new URL(context.trackerOrigin).origin);
-    if (nextDomain?.hostname) audiences.push(new URL(`https://${nextDomain.hostname}`).origin);
-  } catch {
-    return { error: "independent Offer URL validation requires a valid tracker origin and Campaign domain" };
-  }
+  const nextDomain = context.domain && String(context.domain.id) === cd.domainId ? context.domain : cd.domain;
+  const origins = independentAudienceOrigins(
+    requestUrl,
+    context.trackerOrigin,
+    nextDomain ? String(nextDomain.hostname || "") : undefined,
+  );
+  if ("error" in origins) return origins;
+  return {
+    campaignId: cd.campaignId,
+    domainId: cd.domainId,
+    audiences: origins,
+    campaign: cd.campaign,
+    domain: cd.domain,
+  };
+}
+
+/** Offer 池逐项 + 容量备选链校验；返回被检查到的 Offer 快照。 */
+async function resolveIndependentOfferTargets(
+  db: D1Database,
+  offerPool: unknown,
+  audiences: readonly string[],
+  context: IndependentTargetContext,
+): Promise<{ error: string } | { checked: Map<string, Row> }> {
   const checked = new Map<string, Row>();
-  const pool = (detail.offer_pool as Row[] | undefined) ?? [];
+  const pool = (offerPool as Row[] | undefined) ?? [];
   for (const root of pool.filter((row) => Number(row.weight ?? 100) > 0)) {
     let offerId = String(root.offer_id || "");
     const visited = new Set<string>();
@@ -96,29 +160,39 @@ export async function prepareIndependentOfferTargets(
       if (!stored) return { error: `independent Offer ${offerId} target is missing, inactive or archived` };
       checked.set(offerId, stored);
       const next = context.offer && String(context.offer.id) === offerId ? context.offer : stored;
-      if (next.status !== "active" || next.archived_at)
-        return { error: `independent Offer ${offerId} target is missing, inactive or archived` };
-      if (
-        typeof next.url !== "string" ||
-        audiences.some((audience) => !safeIndependentOfferUrl(next.url as string, audience))
-      )
-        return {
-          error: `independent Offer ${offerId} URL must be an external HTTP(S) URL without credentials, outside the tracker and Campaign domains`,
-        };
-      const canExhaust =
-        Number(next.conversion_cap_enabled) === 1 && (next.daily_cap != null || next.total_cap != null);
-      if (canExhaust && (next.daily_cap === 0 || next.total_cap === 0) && !next.alternative_offer_id)
-        return { error: `independent Offer ${offerId} zero capacity requires an active external alternative Offer` };
-      offerId = canExhaust ? String(next.alternative_offer_id || "") : "";
+      const guard = independentOfferGuardError(offerId, next, audiences);
+      if ("error" in guard) return guard;
+      offerId = guard.canExhaust ? String(next.alternative_offer_id || "") : "";
     }
   }
+  return { checked };
+}
+
+/** Validate every configured reachable Offer before enabling it; capture the exact checked D1 dependencies. */
+export async function prepareIndependentOfferTargets(
+  db: D1Database,
+  detail: Row,
+  requestUrl: string,
+  context: IndependentTargetContext = {},
+): Promise<{ error: string } | Guard> {
+  const probe = await resolveIndependentAudiences(db, context, detail, requestUrl);
+  if ("error" in probe) return probe;
+  const targets = await resolveIndependentOfferTargets(db, detail.offer_pool, probe.audiences, context);
+  if ("error" in targets) return targets;
   // Preserve the exact Campaign/domain selection checked above until the write commits.
   return targetSnapshotGuard({
-    offers: [...checked.values()],
-    campaigns: campaignId
-      ? [{ id: campaignId, value: campaign ? JSON.stringify([campaign.id, campaign.domain_id]) : null }]
+    offers: [...targets.checked.values()],
+    campaigns: probe.campaignId
+      ? [
+          {
+            id: probe.campaignId,
+            value: probe.campaign ? JSON.stringify([probe.campaign.id, probe.campaign.domain_id]) : null,
+          },
+        ]
       : [],
-    domains: domain ? [{ id: domainId, value: JSON.stringify(domainFields.map((key) => domain[key])) }] : [],
+    domains: probe.domain
+      ? [{ id: probe.domainId, value: JSON.stringify(domainFields.map((key) => probe.domain![key])) }]
+      : [],
   });
 }
 

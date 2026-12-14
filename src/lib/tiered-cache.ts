@@ -50,6 +50,13 @@ export class TieredCache<K = string, V = unknown> {
   private readonly now: () => number;
   private readonly lru = new Map<K, L0Entry<V>>();
   private readonly pending = new Map<K, Promise<V>>();
+  /**
+   * L0 进程内写栅栏（2026-12-13 tracker-strangler 评审：SWR 旧刷新可能覆盖新值）。
+   * 任何 `set` / `invalidate` / `invalidateWhere` / `invalidateAll` 都会自增该纪元；
+   * 后台刷新（#load）开始时捕获纪元，完成时若纪元已变 → **丢弃结果，不回填**。
+   * 内部提交（#commit）不再自增，避免写穿自身被栅栏误伤。跨 isolate 仍由外层 revision 守卫。
+   */
+  private epoch = 0;
 
   constructor(opts: TieredCacheOptions) {
     this.ttlMs = opts.ttlMs;
@@ -86,8 +93,14 @@ export class TieredCache<K = string, V = unknown> {
     return this.#load(key, loader, opts);
   }
 
-  /** Push-on-Write 用：写 L0（更新时间戳并提升 LRU 次序）；可选覆盖条目 TTL。 */
+  /** Push-on-Write 用：写 L0（更新时间戳并提升 LRU 次序）；可选覆盖条目 TTL。写前使所有在途刷新失效。 */
   set(key: K, value: V, opts?: { ttlMs?: number }): void {
+    this.epoch++;
+    this.#commit(key, value, opts);
+  }
+
+  /** 内部写穿：仅由持有当前纪元的合法后台刷新调用（不自增纪元，避免自身被栅栏拦截）。 */
+  #commit(key: K, value: V, opts?: { ttlMs?: number }): void {
     this.lru.delete(key);
     if (this.lru.size >= this.maxEntries) {
       const oldest = this.lru.keys().next().value as K | undefined;
@@ -97,18 +110,25 @@ export class TieredCache<K = string, V = unknown> {
   }
 
   invalidate(key: K): void {
+    this.epoch++;
     this.lru.delete(key);
   }
 
   invalidateAll(): void {
+    this.epoch++;
     this.lru.clear();
   }
 
-  /** 定向失效：删除满足谓词的条目（编辑/定向失效时按 key 前缀精确清 L0）。 */
+  /** 定向失效：删除满足谓词的条目（编辑/定向失效时按 key 前缀精确清 L0）；失效同时栅住在途刷新。 */
   invalidateWhere(predicate: (key: K) => boolean): void {
+    let matched = false;
     for (const key of [...this.lru.keys()]) {
-      if (predicate(key)) this.lru.delete(key);
+      if (predicate(key)) {
+        matched = true;
+        this.lru.delete(key);
+      }
     }
+    if (matched) this.epoch++;
   }
 
   /** Singleflight：同 key 正在进行的 loader Promise 共享一次；完成后从 pending 移除，不缓存错误。 */
@@ -117,10 +137,12 @@ export class TieredCache<K = string, V = unknown> {
     if (existing !== undefined) return existing;
     // Isolate 单线程：本 promise 已在 pending 中，同 key 的新 #load 只会在这个 finally
     // （决定 p 之前）同批微任务里出现，因此在 finally 删除不会误删新任务。不缓存错误。
+    // L0 写栅栏：完成时纪元已变（期间有 set/失效）→ 丢弃结果不回填，防止旧 SWR 覆盖新值。
+    const flightEpoch = this.epoch;
     const run = (async () => {
       try {
         const value = await loader();
-        this.set(key, value, opts);
+        if (this.epoch === flightEpoch) this.#commit(key, value, opts);
         return value;
       } finally {
         this.pending.delete(key);

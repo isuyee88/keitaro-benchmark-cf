@@ -5,6 +5,7 @@
 // 向后兼容：没有活跃 administrator 时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
 import type { D1Database } from "@cloudflare/workers-types";
 import { queryOne } from "../infra/db";
+import { constantTimeEqualBytes } from "./crypto-primitives";
 
 export const ROLES = ["member", "administrator"] as const;
 export type Role = (typeof ROLES)[number];
@@ -66,10 +67,7 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  const n = Math.max(a.length, b.length);
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < n; i++) diff |= (a[i % a.length] ?? 0) ^ (b[i % b.length] ?? 0);
-  return diff === 0;
+  return constantTimeEqualBytes(a, b);
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {

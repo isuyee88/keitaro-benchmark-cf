@@ -43,12 +43,41 @@ export function campaignConfigKey(campaignId: string): string {
   return `campaign:${campaignId}`;
 }
 
+/** 从行值中取白名单枚举之一；不在集内/类型不符 → fallback。 */
+function pickOneOf<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof raw === "string" && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback;
+}
+
+/** 白名单枚举或 null（可空配置项）。 */
+function pickOneOfOrNull<T extends string>(raw: unknown, allowed: readonly T[]): T | null {
+  return typeof raw === "string" && (allowed as readonly string[]).includes(raw) ? (raw as T) : null;
+}
+
+/** 整数且落在 [min,max] → 数字；否则 null。 */
+function intInRange(raw: unknown, min: number, max: number): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/** 有限非负数，否则 0。 */
+function finiteNonNegative(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+/** 去控制字符（\u0000-\u001f、\u007f）、trim、截断到 max。 */
+function cleanControlChars(raw: string): string {
+  let out = "";
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code > 0x1f && code !== 0x7f) out += ch;
+  }
+  return out;
+}
+
 export function normalizeSourceId(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .slice(0, 128);
+  return cleanControlChars(raw).trim().slice(0, 128);
 }
 
 export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Record<string, unknown>): Promise<void> {
@@ -60,37 +89,26 @@ export async function syncCampaignConfig(kv: KVNamespace | undefined, row: Recor
 /** Shared projection prevents reconciliation from drifting from management writes. */
 export function buildCampaignConfig(row: Record<string, unknown>): CampaignConfig | null {
   if (typeof row.id !== "string") return null;
+  const blacklistRaw = typeof row.blacklist === "string" ? row.blacklist : null;
+  const whitelistRaw = typeof row.whitelist === "string" ? row.whitelist : null;
   return {
     campaignId: row.id,
     state: typeof row.state === "string" ? row.state : "active",
     defaultSourceId: normalizeSourceId(row.default_source_id),
     listMode: listModeOf(row.list_mode),
-    blacklist: parseListRules(typeof row.blacklist === "string" ? row.blacklist : null),
-    whitelist: parseListRules(typeof row.whitelist === "string" ? row.whitelist : null),
+    blacklist: parseListRules(blacklistRaw),
+    whitelist: parseListRules(whitelistRaw),
     blockRedirect: typeof row.block_redirect === "string" ? row.block_redirect.trim().slice(0, 2048) : "",
     // #103：zod 层已校验枚举（entities.ts flow_rotation），此处只做防御性收敛。
-    flowRotation: row.flow_rotation === "sequential" || row.flow_rotation === "random" ? row.flow_rotation : "weighted",
+    flowRotation: pickOneOf(row.flow_rotation, ["sequential", "random"] as const, "weighted"),
     // #135/#936：0029/0016 列防御性读取（同 flowRotation 判据；zod 已校验，双保险）。
-    costModel:
-      row.cost_model === "cpm" || row.cost_model === "cpv" || row.cost_model === "cpa" || row.cost_model === "fixed"
-        ? row.cost_model
-        : "cpc",
-    cost: Number.isFinite(Number(row.cost)) && Number(row.cost) >= 0 ? Number(row.cost) : 0,
+    costModel: pickOneOf(row.cost_model, ["cpm", "cpv", "cpa", "fixed"] as const, "cpc"),
+    cost: finiteNonNegative(row.cost),
     costAuto: row.cost_auto === 1 || row.cost_auto === true,
     // cookies_ttl 秒（1–31536000，对齐 entities.ts min/max）；界外/缺省 → null（跟踪默认）。
-    cookiesTtl:
-      Number.isInteger(Number(row.cookies_ttl)) && Number(row.cookies_ttl) >= 1 && Number(row.cookies_ttl) <= 31_536_000
-        ? Number(row.cookies_ttl)
-        : null,
-    bindVisitors:
-      row.bind_visitors === "s" || row.bind_visitors === "sl" || row.bind_visitors === "slo" ? row.bind_visitors : null,
-    statePolicy:
-      row.state_policy === "auto" ||
-      row.state_policy === "edge" ||
-      row.state_policy === "tracked" ||
-      row.state_policy === "exact"
-        ? row.state_policy
-        : null,
+    cookiesTtl: intInRange(row.cookies_ttl, 1, 31_536_000),
+    bindVisitors: pickOneOfOrNull(row.bind_visitors, ["s", "sl", "slo"] as const),
+    statePolicy: pickOneOfOrNull(row.state_policy, ["auto", "edge", "tracked", "exact"] as const),
     bindingGeneration:
       typeof row.binding_generation === "string" &&
       row.binding_generation.length > 0 &&
