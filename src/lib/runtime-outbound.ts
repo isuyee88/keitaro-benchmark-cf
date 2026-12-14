@@ -19,6 +19,78 @@ export function decimalClickCost(cost: number): string {
   return `${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
+/** 自动前向的入站参数键（cost/source/sub_id_1/keyword 已由显式槽位表达，不重复）。 */
+const AUTO_FORWARD_KEYS = INBOUND_PARAMETER_KEYS.filter(
+  (key) => key !== "cost" && key !== "source" && key !== "sub_id_1" && key !== "keyword",
+);
+
+/** 出站宏基值：显式槽位 + 自动前向入站参数（canonical 优先，缺省回退别名解析）。 */
+function baseOutboundValues(input: {
+  requestUrl: URL;
+  runtime: RuntimeSettings;
+  clickToken: string;
+  referrer: string;
+  sourceId: string;
+  subId: string;
+  keyword: string;
+  cost: number;
+  normalized?: NormalizedClickInput;
+}): Record<string, string> {
+  const values: Record<string, string> = {
+    subid: input.clickToken,
+    click_id: input.clickToken,
+    referrer: input.referrer,
+    source: input.sourceId,
+    sub_id_1: input.subId,
+    keyword: input.keyword,
+    title: input.keyword,
+    cost: String(input.cost),
+  };
+  for (const key of AUTO_FORWARD_KEYS) {
+    values[key] = input.normalized?.canonical[key] ?? resolveAliasParam(input.requestUrl, input.runtime, key);
+  }
+  return values;
+}
+
+/** 参数行展开（宏解析）；签名（signed）与明文（runtime）两版共用同一展开规则。 */
+function expandParameterRows(
+  campaign: CampaignConfig,
+  resolve: (key: string, token: string) => string,
+): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const row of campaign.parameters ?? []) {
+    const name = row.name.trim();
+    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
+    PARAMETER_TOKEN_RE.lastIndex = 0;
+    const value = row.value.replace(PARAMETER_TOKEN_RE, (token, key: string) => resolve(key.toLowerCase(), token));
+    params[name] = value.slice(0, 2048);
+  }
+  return params;
+}
+
+function appendSeReferrer(params: Record<string, string>, campaign: CampaignConfig, referrer: string): void {
+  if (campaign.sendSeReferrer && referrer) params.se_referrer = referrer;
+}
+
+function appendKeywordParam(params: Record<string, string>, campaign: CampaignConfig, keyword: string): void {
+  if (campaign.useTitleAsKeyword && keyword) params.keyword = keyword;
+}
+
+/** 查询参数转发：放弃保留名/超长/已占用，最多 50 个前向参数。 */
+function appendForwardedQueryParams(params: Record<string, string>, requestUrl: URL): void {
+  for (const [name, value] of requestUrl.searchParams) {
+    if (Object.keys(params).length >= 50) break;
+    if (
+      name.length > 100 ||
+      RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase()) ||
+      name.toLowerCase() === "q_params" ||
+      name in params
+    )
+      continue;
+    params[name] = value.slice(0, 2048);
+  }
+}
+
 export function campaignOutboundParams(
   campaign: CampaignConfig | null,
   requestUrl: URL,
@@ -32,44 +104,21 @@ export function campaignOutboundParams(
   input?: NormalizedClickInput,
 ): Record<string, string> {
   if (!campaign) return {};
-  const values: Record<string, string> = {
-    subid: clickToken,
-    click_id: clickToken,
+  const values = baseOutboundValues({
+    requestUrl,
+    runtime,
+    clickToken,
     referrer,
-    source: sourceId,
-    sub_id_1: subId,
+    sourceId,
+    subId,
     keyword,
-    title: keyword,
-    cost: String(cost),
-  };
-  for (const key of INBOUND_PARAMETER_KEYS) {
-    if (key !== "cost" && key !== "source" && key !== "sub_id_1" && key !== "keyword")
-      values[key] = input?.canonical[key] ?? resolveAliasParam(requestUrl, runtime, key);
-  }
-
-  const params: Record<string, string> = {};
-  for (const row of campaign.parameters ?? []) {
-    const name = row.name.trim();
-    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
-    PARAMETER_TOKEN_RE.lastIndex = 0;
-    const value = row.value.replace(PARAMETER_TOKEN_RE, (token, key: string) => values[key.toLowerCase()] ?? token);
-    params[name] = value.slice(0, 2048);
-  }
-  if (campaign.sendSeReferrer && referrer) params.se_referrer = referrer;
-  if (campaign.useTitleAsKeyword && keyword) params.keyword = keyword;
-  if (campaign.sendQueryParams) {
-    for (const [name, value] of requestUrl.searchParams) {
-      if (Object.keys(params).length >= 50) break;
-      if (
-        name.length > 100 ||
-        RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase()) ||
-        name.toLowerCase() === "q_params" ||
-        name in params
-      )
-        continue;
-      params[name] = value.slice(0, 2048);
-    }
-  }
+    cost,
+    normalized: input,
+  });
+  const params = expandParameterRows(campaign, (key, token) => values[key] ?? token);
+  appendSeReferrer(params, campaign, referrer);
+  appendKeywordParam(params, campaign, keyword);
+  if (campaign.sendQueryParams) appendForwardedQueryParams(params, requestUrl);
   return params;
 }
 
@@ -81,17 +130,9 @@ export function campaignSignedOutboundParams(
 ): Record<string, string> {
   if (!campaign) return {};
   const values = { ...macros, subid: clickToken, click_id: clickToken, title: macros.keyword };
-  const params: Record<string, string> = {};
-  for (const row of campaign.parameters ?? []) {
-    const name = row.name.trim();
-    if (!name || name.length > 100 || RESERVED_OUTBOUND_PARAMS.has(name.toLowerCase())) continue;
-    PARAMETER_TOKEN_RE.lastIndex = 0;
-    params[name] = row.value
-      .replace(PARAMETER_TOKEN_RE, (token, key: string) =>
-        Object.hasOwn(values, key.toLowerCase()) ? (values[key.toLowerCase() as keyof typeof values] ?? token) : token,
-      )
-      .slice(0, 2048);
-  }
+  const params = expandParameterRows(campaign, (key, token) =>
+    Object.hasOwn(values, key) ? (values[key as keyof typeof values] ?? token) : token,
+  );
   if (campaign.useTitleAsKeyword && macros.keyword) params.keyword = macros.keyword;
   return params;
 }
