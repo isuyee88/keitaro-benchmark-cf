@@ -1,5 +1,7 @@
 # Next-Gen v2 目标态演进实施计划与进展回写（2026-12-12）
 
+> **历史记录（2026-12-13 起不作为验收依据）**：下文勾选、数据和版本结论保留原样，均须与精确基线及实际环境重新交叉核对。参见[已发现差异](../../reviews/2026-12-13-tracker-strangler/SUMMARY.md)与[新实施主计划](2026-12-13-tracker-strangler-program.md)。
+
 > **日期**：2026-12-12（Asia/Shanghai）
 > **上位蓝图**：[`2026-12-12-next-gen-tracker-design.md`](../specs/2026-12-12-next-gen-tracker-design.md)（目标态演进方向）
 > **现阶段实施主线与红线**：[`2026-12-12-tracker-v2-strangler-architecture.md`](../specs/2026-12-12-tracker-v2-strangler-architecture.md) · [`2026-12-12-observability-identity-and-attribution-telemetry.md`](../specs/2026-12-12-observability-identity-and-attribution-telemetry.md)
