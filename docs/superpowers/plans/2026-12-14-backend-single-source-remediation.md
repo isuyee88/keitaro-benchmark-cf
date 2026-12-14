@@ -303,16 +303,16 @@ git diff --check
 - [x] B04：统一安全原语并保留规范化/错误 wrapper。→ `src/lib/crypto-primitives.ts`（PR #1455 MERGED）
 - [x] B05：统一 runtime version canonical、digest 和严格解析。→ `src/lib/runtime-version-codec.ts`（PR #1460 MERGED）
 - [x] B06：统一 progression record/numeric 解析。→ `src/lib/progression-values.ts`（PR #1484 MERGED；`progression-report.ts` 两处待 #1477 合后补，见下）
-- [ ] B07：统一 HTML/JS 输出转义。→ `src/lib/output-escaping.ts` 已建，PR #1461 OPEN（等待合流）
-- [ ] B01：统一常规 Flow 轮换。
-- [ ] B03：统一 Landing 宏契约，保留两个 walker。
-- [ ] B02：统一转化事务组装，保留导入/回传策略。
-- [ ] B08：提取 connector 边界原语。
-- [ ] B09：建立 RoutingConfigPort 和 adapter 证据。
+- [ ] B07：统一 HTML/JS 输出转义。→ `src/lib/output-escaping.ts` 已建，PR #1461 OPEN（等待合流；合并前以实时 checks 为准）
+- [x] B01：统一常规 Flow 轮换。→ `src/lib/click-flow-select.ts`（PR #1488 MERGED）
+- [ ] B03：统一 Landing 宏契约，保留两个 walker。→ 一阶段 `src/lib/landing-macro-contract.ts` PR #1486 OPEN；二阶段待合流
+- [ ] B02：统一转化事务组装，保留导入/回传策略。→ PR #1489 OPEN（合并前以实时 checks 为准）
+- [x] B08：提取 connector 边界原语。→ PR #1490 MERGED（GitHub API 回读；本地基线 `5d07d6a3` 尚未 fetch 到该提交）
+- [x] B09：建立 RoutingConfigPort 和 adapter 证据。→ PR #1492 + #1493 MERGED
 - [ ] B10：拆分点击候选决策与真实 effects。
 - [ ] B11：登记缓存消费者一致性策略。
-- [ ] B12：处理低风险精确重复，不建立万能 utils。
+- [ ] B12：处理低风险精确重复，不建立万能 utils。→ round2 PR #1491 MERGED；noStore PR #1487 OPEN；其余按 owner 推进
 
-> 回写（2026-12-14）：B04/B05/B06 已合入 main；B07 待 #1461 合流后半份即可闭环；
+> 回写（2026-12-14，R15）：本轮实施前端 FE-P0a，未改后端。核对本地 main `5d07d6a3`（`git fetch` 两次网络重置，未能拉取新提交）与 GitHub API 远端 main `33d9ce55`：B01/B04/B05/B06/B08/B09 与 B12 round2 已合并，B02/B03一阶段/B07/B12-noStore 仍为 OPEN PR；OPEN PR 的合并状态与 checks 需以实际读取为准，不能据本文档代替。B04/B05/B06 已合入 main；B07 待 #1461 合流后半份即可闭环；
 > B06 遗留 `progression-report.ts`regression 由排队中 #1477（decode 重构，同文件）完成后单独补——
 > 刻意不同批，避免合并冲突。其余 B 项按队列推进。
