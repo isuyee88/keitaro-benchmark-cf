@@ -42,7 +42,12 @@ import {
 } from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
-import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
+import {
+  createFlagshipProvider,
+  resolveBundleEpochFromConfigReads,
+  trySelectFlowWithClickKernelFromKv,
+} from "../lib/click-kernel-canary";
+import { resolveIpAsnLists } from "../lib/flagship-ip-lists";
 import { preloadRuntimeTunables, getRuntimeTunablesDebug } from "../lib/runtime-tunables";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
@@ -677,8 +682,10 @@ export async function executeClick(
       ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
       : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
-    ? timed(timingOn, c, "ipdb", () =>
-        classifyClickIp(env, {
+    ? timed(timingOn, c, "ipdb", async () => {
+        // ASN 先行名单（Flagship 本地求值，零网络往返；不可用/超时/非法回落 KV 名单语义）。
+        const asnLists = (await resolveIpAsnLists({ provider: createFlagshipProvider(env.FLAGS) })).lists;
+        return classifyClickIp(env, {
           ip,
           asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
           settings: ipReputationSettings,
@@ -686,8 +693,9 @@ export async function executeClick(
           cacheBase,
           prefetched: ipPrefetch,
           flat: flatSnapshotPromise,
-        }),
-      ).catch(() => null)
+          asnLists,
+        });
+      }).catch(() => null)
     : Promise.resolve(null);
   ipReputationSettled = !ipReputationSettings.enabled;
   pendingRawIpdbTask = rawIpdbTask;

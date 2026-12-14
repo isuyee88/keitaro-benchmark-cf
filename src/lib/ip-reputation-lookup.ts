@@ -9,6 +9,7 @@ import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
 import { classifyFlatIp, type FlatIpSnapshot } from "./ip-reputation-flat";
+import type { IpAsnLists } from "./flagship-ip-lists";
 import { bucketKeyV4, bucketKeyV6, decodeBucket, normalizeIp, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
@@ -331,8 +332,8 @@ export interface ClassifyClickIpOptions {
   prefetched?: IpReputationPrefetch | null;
   /** #IPDB-Flat（方案 C）：扁平快照（L0 SWR/分层缓存读取）；命中即跳过 gen/桶/ASN KV。 */
   flat?: Promise<FlatIpSnapshot | null> | null;
-  /** 可选 ASN 名单覆盖（Flagship 最新名单；generation 与快照/代际一致时生效）。 */
-  asnLists?: { generation: string; hosting: number[]; vpn: number[] } | null;
+  /** ASN 先行名单（Flagship/KV 解析后传入）；generation 与当前代际不符时忽略。 */
+  asnLists?: IpAsnLists | null;
 }
 
 export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIpOptions): Promise<IpReputation> {
@@ -377,6 +378,8 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
         asn: (kind) => (kind === "hosting" ? prefetched.asnHostingPromise : prefetched.asnVpnPromise),
       }
     : createReader(env, options.cacheBase, gen);
+  // ASN 先行名单只在代际与当前索引代际一致时生效，防止旧名单配新桶。
+  const asnLists = options.asnLists && options.asnLists.generation === gen ? options.asnLists : null;
   return classifyIp({
     ip: options.ip,
     asn: options.asn,
@@ -384,5 +387,6 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
     reader,
     trustedIp,
     trustedAsn,
+    asnLists,
   });
 }

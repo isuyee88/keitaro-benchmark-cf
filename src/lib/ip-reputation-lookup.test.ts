@@ -55,6 +55,56 @@ beforeEach(() => {
   resetBucketMemo();
 });
 
+describe("classifyClickIp ASN 先行名单（generation 守卫）", () => {
+  it("asnLists.generation 与当前代际一致时生效（命中名单 → 免 KV ASN 往返）", async () => {
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv };
+    const result = await classifyClickIp(env, {
+      ip: "203.0.113.77",
+      asn: 996,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      asnLists: { generation: GEN, hosting: [996], vpn: [] },
+    });
+    expect(result.ipClass).toBe("hosting");
+    // asnLists 命中后不再读 KV 的 asn 键（免 KV 往返）
+    expect(countAsnReads(kv)).toBe(0);
+  });
+
+  it("asnLists.generation 与当前代际不一致时忽略名单（走 KV asn 路径）", async () => {
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv };
+    const result = await classifyClickIp(env, {
+      ip: "203.0.113.77",
+      asn: 996,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      asnLists: { generation: "stale-gen", hosting: [996], vpn: [] },
+    });
+    // 名单被忽略：996 不在 KV hosting[16509]，也不在 vpn[9009] → 无 ASN 命中，桶空 → clean
+    expect(result.ipClass).toBe("clean");
+    expect(countAsnReads(kv)).toBeGreaterThan(0);
+  });
+
+  it("asnLists 覆盖 KV asn 名单：名单命中 vpn、KV 只列 hosting → vpn 胜出", async () => {
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv };
+    const result = await classifyClickIp(env, {
+      ip: "203.0.113.77",
+      asn: 9009,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      asnLists: { generation: GEN, hosting: [], vpn: [9009] },
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:asn"]);
+    expect(countAsnReads(kv)).toBe(0);
+  });
+});
+
 describe("ipdb ASN 读取的 KV 往返", () => {
   it("records request-local cache layers for cold and warm lookups", async () => {
     const env = { IP_DB_CACHE: kvWithIndex() };
