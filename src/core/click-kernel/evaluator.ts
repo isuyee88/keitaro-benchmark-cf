@@ -8,7 +8,7 @@
  */
 import { parseFlowFilters } from "../../../shared/flow-filters";
 import type { FlowActionType } from "../../../shared/flow-schema";
-import { hash32 } from "../../lib/click-flow-select";
+import { pickRandomItem, pickWeightedItem, sortByPosition } from "../../lib/click-flow-select";
 import type { NormalizedClickInput } from "../../lib/click-input";
 import { evaluateFlowFilters, type FlowFilterDependencies } from "../../lib/flow-filter-runtime";
 import type { ClickKernelBundle, ClickKernelFlow, ClickKernelFlowRow } from "./snapshot";
@@ -44,29 +44,6 @@ export interface ShadowDecisionDiff {
   mismatchedFields: Array<keyof ShadowComparableDecision>;
 }
 
-function sortByPosition<T extends { position: number }>(items: readonly T[], idOf: (item: T) => string): T[] {
-  return [...items].sort((a, b) => a.position - b.position || idOf(a).localeCompare(idOf(b)));
-}
-
-function pickWeightedItem<T extends { weight: number; position: number }>(
-  items: readonly T[],
-  idOf: (item: T) => string,
-  seed: string,
-): T | null {
-  const active = sortByPosition(
-    items.filter((item) => item.weight > 0),
-    idOf,
-  );
-  if (active.length === 0) return null;
-  const total = active.reduce((sum, item) => sum + item.weight, 0);
-  let r = hash32(seed) % total;
-  for (const item of active) {
-    if (r < item.weight) return item;
-    r -= item.weight;
-  }
-  return active[active.length - 1];
-}
-
 function flowMatches(flow: ClickKernelFlow, evalInput: ClickKernelEvalInput): boolean {
   if (flow.state !== "active") return false;
   if (!flow.filters) return true;
@@ -82,9 +59,9 @@ function selectRegularFlow(
 ): ClickKernelFlow | null {
   if (candidates.length === 0) return null;
   const ordered = sortByPosition(candidates, (f) => f.flowId);
-  if (rotation === "sequential") return ordered[0];
-  if (rotation === "random") return ordered[hash32(seed) % ordered.length];
-  return pickWeightedItem(ordered, (f) => f.flowId, seed);
+  if (rotation === "sequential") return ordered[0] ?? null;
+  if (rotation === "random") return pickRandomItem(candidates, (f) => f.flowId, seed);
+  return pickWeightedItem(candidates, (f) => f.flowId, seed);
 }
 
 function selectFlow(bundle: ClickKernelBundle, evalInput: ClickKernelEvalInput): ClickKernelFlow | null {
