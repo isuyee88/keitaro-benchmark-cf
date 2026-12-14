@@ -1,4 +1,5 @@
 import type { FilterRule } from "../../../shared/table-filters";
+import { EMPTY_S2S_LOG_FILTER, type S2SLogFilter } from "../../../shared/postback-log";
 import { dashboardBootstrapQueryKey } from "./dashboard-state";
 import type { EntityName } from "./entities";
 
@@ -38,10 +39,14 @@ export interface ConversionLogKeyParams extends ClickLogKeyParams {
 }
 
 /**
- * 前端 TanStack Query 键的唯一工厂。
- * 页面 useQuery、预取与写后失效只从这里取键；不得在调用点再手写字面量。
+ * 前端 TanStack Query 键工厂（FE-P0a 已收口范围：dashboard.bootstrap、entities.list/detail、
+ * logs clicks/conversions/s2s/maintenance、session.me）。
+ * 已收口的键不得在调用点再写字面量；其余页面键按 FE-P0b/P1 逐步迁入。
  */
 export const queryKeys = {
+  session: {
+    me: (identity: string) => ["session", "me", identity] as const,
+  },
   dashboard: {
     bootstrap: dashboardBootstrapQueryKey,
     campaigns: () => ["dash", "campaigns"] as const,
@@ -87,5 +92,8 @@ export const queryKeys = {
       traffic: (revision: string, page: number, cursor: unknown, query: string) =>
         ["maintenance-traffic", revision, page, cursor, query] as const,
     },
+    s2s: (view: string, filters: S2SLogFilter, cursor: number | null | undefined) =>
+      ["s2s-logs", view, filters, cursor] as const,
+    s2sDefault: () => ["s2s-logs", "queue", { ...EMPTY_S2S_LOG_FILTER }, null] as const,
   },
 } as const;

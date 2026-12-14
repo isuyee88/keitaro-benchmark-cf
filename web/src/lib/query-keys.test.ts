@@ -72,4 +72,14 @@ describe("queryKeys single source", () => {
       "q",
     ]);
   });
+
+  it("builds the s2s default key and the session me key from the same factory", () => {
+    expect(queryKeys.logs.s2sDefault()).toEqual([
+      "s2s-logs",
+      "queue",
+      { since: "", until: "", entity_type: "", entity_id: "", state: "" },
+      null,
+    ]);
+    expect(queryKeys.session.me("id-1")).toEqual(["session", "me", "id-1"]);
+  });
 });

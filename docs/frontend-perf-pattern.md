@@ -46,7 +46,7 @@
 >   `logRangeBounds`（**非桶化**，毫秒精度）。
 > - Dashboard 走 [`DateRange.tsx`](../web/src/components/DateRange.tsx) 的 `rangeBounds`
 >   （小时窗口**桶化到 5 分钟**）。
-> - 查询键统一从 [`query-keys.ts`](../web/src/lib/query-keys.ts) 工厂取得，页面、预取与测试共用，防止失配回归。
+> - FE-P0a 已收口键（entities.list/detail、logs、maintenance、dashboard.bootstrap、session.me）统一从 [`query-keys.ts`](../web/src/lib/query-keys.ts) 工厂取得；其余页面键在 FE-P0b/P1 继续迁入。
 
 ## 3. Dashboard / 日志为什么慢，和这次的清理
 
@@ -64,7 +64,7 @@
 
 ### 本次对齐（不改页面取数逻辑）
 
-- 查询键收敛到 `query-keys.ts` 工厂，页面与 `prefetchRouteData` 共用同一构造规则。
+- FE-P0a 已收口键收敛到 `query-keys.ts` 工厂，页面与 `prefetchRouteData` 共用同一构造规则。
 - Dashboard 预取复用 bootstrap queryKey，由 bootstrap 的 `includeCampaigns` 决定是否补 campaigns。
 - 日志类（clicks / conversions / maintenance）不再写无法命中的孤儿数据键，只预加载 chunk；s2s 保留确定性数据预取。
 - 实体列表从 `["prefetch-entity-list", entity]` 改为与页面默认首屏完全一致的键（见 §4）。

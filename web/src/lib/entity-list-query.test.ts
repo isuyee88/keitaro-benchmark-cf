@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { entityColumnVisible } from "./entity-columns";
 import { defaultEntityListQueryParams } from "./entity-list-query";
-import { queryKeys } from "./query-keys";
 
 const storage = (value: string | null) => ({
   getItem: () => value,
@@ -61,8 +60,7 @@ describe("entity list default query contract", () => {
     ).toBe(true);
   });
 
-  it("prefetch default params produce the exact factory key", () => {
-    const params = defaultEntityListQueryParams("campaigns", { identity: "id-1", flowsColumnVisible: false });
-    expect(queryKeys.entities.list("campaigns", params)).toEqual(["entities", "campaigns", "mantine", params]);
+  it("reflects a visible campaigns flows column in default params", () => {
+    expect(defaultEntityListQueryParams("campaigns", { flowsColumnVisible: true }).flowCounts).toBe(true);
   });
 });

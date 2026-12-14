@@ -4,7 +4,9 @@ import type { DataTableColumn } from "mantine-datatable";
 import { Button, NativeSelect, TextInput } from "@mantine/core";
 import {
   ATTEMPT_STATES,
+  EMPTY_S2S_LOG_FILTER,
   ENTITY_TYPES,
+  type S2SLogFilter,
   TASK_STATES,
   type S2SLogPage,
   type S2SLogRow,
@@ -13,6 +15,7 @@ import {
 import CursorPager from "../../components/CursorPager";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
+import { queryKeys } from "../../lib/query-keys";
 
 const LABELS: Record<string, string> = {
   waiting: "Waiting",
@@ -22,17 +25,15 @@ const LABELS: Record<string, string> = {
   failed: "Failed",
   succeeded: "Succeeded",
 };
-const EMPTY = { since: "", until: "", entity_type: "", entity_id: "", state: "" };
-
 export default function S2SLogs() {
   const [view, setView] = useState<S2SView>("queue");
-  const [draft, setDraft] = useState(EMPTY);
-  const [filters, setFilters] = useState(EMPTY);
+  const [draft, setDraft] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
+  const [filters, setFilters] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
   const [cursors, setCursors] = useState<(number | null)[]>([null]);
   const [validation, setValidation] = useState("");
   const cursor = cursors.at(-1);
   const query = useQuery({
-    queryKey: ["s2s-logs", view, filters, cursor],
+    queryKey: queryKeys.logs.s2s(view, filters, cursor),
     queryFn: () => {
       const params = new URLSearchParams({ limit: "50" });
       for (const [key, value] of Object.entries(filters)) {

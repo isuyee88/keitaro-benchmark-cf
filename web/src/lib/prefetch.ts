@@ -1,6 +1,6 @@
 // #899 Phase 4：桌面端（0ms JS 预载 + 80ms 悬停防抖 API 预取 + Tab 聚焦）与移动端（pointerdown 预载预取）引擎。
 // 快模式的命中前提 = 预取 queryKey 与页面 useQuery queryKey 逐字一致（TanStack Query 按 key 精确匹配）。
-// 各页面默认首屏 key 的构建统一收敛到本文的 `*DefaultQueryKey*` 纯函数，prefetchRouteData 与测试共用，
+// 已收口键的构造统一来自 queryKeys 工厂（FE-P0a），无法在悬停时复现的日志窗口只预加载 chunk，
 // 避免「页面换 key 而预取没跟上」的失配回归（docs/frontend-perf-pattern.md）。
 import { rangeBounds, rangeSinceIso } from "../components/DateRange";
 import { getToken } from "./auth";
@@ -13,7 +13,8 @@ import { DASHBOARD_PREFS_KEY, parseDashboardPreferences } from "./dashboard-stat
 import { queryKeys } from "./query-keys";
 import { queryClient } from "./query";
 import { fetchTimeSeriesReportPage } from "./report";
-import { sessionIdentity } from "./use-me";
+import type { Me } from "./session";
+import { canRead, sessionIdentity } from "./use-me";
 
 const preloadedChunks = new Set<string>();
 const PREFETCH_STALE_MS = 25_000;
@@ -27,6 +28,36 @@ export function shouldPrefetchData(): boolean {
   if (conn?.saveData) return false;
   if (conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g") return false;
   return Boolean(getToken());
+}
+
+function offersReadableFor(identity: string): boolean {
+  const me = queryClient.getQueryData<Me>(queryKeys.session.me(identity));
+  return Boolean(me && canRead(me, "offers"));
+}
+
+function enqueuePrefetch(key: readonly unknown[], queryFn: () => unknown) {
+  void queryClient.prefetchQuery({ queryKey: key, queryFn, staleTime: PREFETCH_STALE_MS }).catch(() => {});
+}
+
+function prefetchEntityListRoute(entity: EntityName) {
+  const sessionScoped = entity === "offers" || entity === "campaigns";
+  const identity = sessionScoped ? sessionIdentity() : undefined;
+  if (entity === "offers" && (!identity || !offersReadableFor(identity))) return;
+  const flowsColumnVisible = entity === "campaigns" ? entityColumnVisible("campaigns", "flows") : false;
+  const params = defaultEntityListQueryParams(entity, { identity, flowsColumnVisible });
+  enqueuePrefetch(queryKeys.entities.list(entity, params), () => {
+    if (sessionScoped && sessionIdentity() !== identity) throw new Error("session changed before entity prefetch");
+    if (entity === "offers" && (!identity || !offersReadableFor(identity)))
+      throw new Error("offers read permission required");
+    return listEntitiesPage(entity, {
+      limit: params.pageSize,
+      offset: 0,
+      sort: params.sort,
+      order: params.order,
+      includeCapacity: entity === "offers" ? true : undefined,
+      includeFlowCounts: entity === "campaigns" && flowsColumnVisible ? true : undefined,
+    });
+  });
 }
 
 const ROUTE_CHUNK_LOADERS: Array<{ match: (path: string) => boolean; key: string; load: () => Promise<unknown> }> = [
@@ -123,8 +154,6 @@ export function prefetchRouteData(to: string): void {
   const pathAndQuery = to.split("#")[0] ?? "/";
   const pathname = pathAndQuery.split("?")[0] ?? "/";
   const hasQuery = pathAndQuery.includes("?");
-  const enqueue = (key: readonly unknown[], queryFn: () => unknown) =>
-    void queryClient.prefetchQuery({ queryKey: key, queryFn, staleTime: PREFETCH_STALE_MS }).catch(() => {});
   if (pathname === "/") {
     // Phase 4：悬停预取直接复用单次 /api/dashboard/bootstrap，与 Dashboard.tsx 精确共享同一 queryKey。
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" });
@@ -142,7 +171,7 @@ export function prefetchRouteData(to: string): void {
       needRecent,
       compareSinceIso: null,
     });
-    enqueue(key, () =>
+    enqueuePrefetch(key, () =>
       fetchDashboardBootstrap({
         sinceIso: since,
         untilIso: until,
@@ -158,47 +187,34 @@ export function prefetchRouteData(to: string): void {
     return;
   }
   if (pathname === "/maintenance/s2s-logs") {
-    enqueue(["s2s-logs", "queue", { since: "", until: "", entity_type: "", entity_id: "", state: "" }, null], () =>
-      apiFetch<{ ok: true }>(`/api/admin/logs/s2s/queue?limit=50`),
-    );
+    enqueuePrefetch(queryKeys.logs.s2sDefault(), () => apiFetch<{ ok: true }>(`/api/admin/logs/s2s/queue?limit=50`));
     return;
   }
   if (pathname === "/trends" || pathname === "/reports/trends") {
     const sinceIso = rangeSinceIso({ kind: "preset", key: "30d" });
-    enqueue(["trends", "day", sinceIso, undefined, {}], () =>
+    enqueuePrefetch(["trends", "day", sinceIso, undefined, {}], () =>
       fetchTimeSeriesReportPage("day", sinceIso, { metrics: true }),
     );
     return;
   }
   const seg = pathname.slice(1);
-  if (ENTITY_PATHS.has(seg)) {
-    // 带筛选的深链无法在悬停时复现页面初始键；只预加载 chunk，避免写入错误筛选结果。
-    if (hasQuery) return;
-    const entity = seg as EntityName;
-    const identity = entity === "offers" || entity === "campaigns" ? sessionIdentity() : undefined;
-    const flowsColumnVisible = entity === "campaigns" ? entityColumnVisible("campaigns", "flows") : false;
-    const params = defaultEntityListQueryParams(entity, { identity, flowsColumnVisible });
-    enqueue(queryKeys.entities.list(entity, params), () =>
-      listEntitiesPage(entity, {
-        limit: params.pageSize,
-        offset: 0,
-        sort: params.sort,
-        order: params.order,
-        includeCapacity: entity === "offers" ? true : undefined,
-        includeFlowCounts: entity === "campaigns" && flowsColumnVisible ? true : undefined,
-      }),
-    );
-  }
+  // 带筛选的深链无法在悬停时复现页面初始键；只预加载 chunk，避免写入错误筛选结果。
+  if (ENTITY_PATHS.has(seg) && !hasQuery) prefetchEntityListRoute(seg as EntityName);
 }
 
 export function prefetchEntityDetail(entity: EntityName, id: string): void {
   preloadRouteChunk(`/${entity}/${id}`);
   if (!shouldPrefetchData() || !id) return;
   const identity = entity === "offers" ? sessionIdentity() : undefined;
+  if (entity === "offers" && (!identity || !offersReadableFor(identity))) return;
   void queryClient
     .prefetchQuery({
       queryKey: queryKeys.entities.detail(entity, id, identity),
-      queryFn: ({ signal }) => getEntity(entity, id, signal),
+      queryFn: ({ signal }) => {
+        if (entity === "offers" && (sessionIdentity() !== identity || !identity || !offersReadableFor(identity)))
+          throw new Error("offers read permission required");
+        return getEntity(entity, id, signal);
+      },
       staleTime: PREFETCH_STALE_MS,
     })
     .catch(() => {});
