@@ -1452,6 +1452,7 @@ export async function executeClick(
     selectedFlow: FlowConfig | undefined;
     capReservationId: string | null;
     historyAllowed: boolean;
+    kernelRoute: { flagSource: "flagship" | "fallback"; bundleSource: "memo" | "kv" | "compiled" } | null;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
@@ -1484,6 +1485,7 @@ export async function executeClick(
           selectedFlow: canary.selectedFlow,
           capReservationId: null,
           historyAllowed: canary.selectedFlow?.collectClicks !== false,
+          kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
         };
       }
     }
@@ -1667,7 +1669,17 @@ export async function executeClick(
     }
     const historyAllowed =
       selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow));
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId, historyAllowed };
+    return {
+      payload,
+      campaignCfg,
+      flows,
+      tokenOffer,
+      boundFlow,
+      selectedFlow,
+      capReservationId,
+      historyAllowed,
+      kernelRoute: null,
+    };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -1681,6 +1693,7 @@ export async function executeClick(
   };
   let routingStorageUnavailable = false;
   let terminal: Selection;
+  let entryKernelRoute: Selection["kernelRoute"];
   // 转走链上的每个父 flow 名额在「转走决定」落定后即对称退还：父 flow 只把点击转走、绝不落地，
   // 其预留不应占上限（无论终端成败）。同步 await 保证退还先于失败判定/响应，紧接的点击即见空余名额。
   const releaseTransferredReservations = async (): Promise<void> => {
@@ -1693,6 +1706,7 @@ export async function executeClick(
     const first = await timed(timingOn, c, "select-flow", () =>
       selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
     );
+    entryKernelRoute = first.kernelRoute;
     mark("pre-transfers");
     const traversal = await timed(timingOn, c, "transfers", () =>
       followCampaignTransfers(
@@ -1794,7 +1808,13 @@ export async function executeClick(
     });
     return c.json({ ok: false, status }, status);
   }
-  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow, kernelRoute } = terminal;
+  // A/B 可观测：把本次内核裁决的来源（flagship/fallback、memo/kv/compiled）写入 AE context，
+  // 否则 kernel 命中路径无法按变体/来源拆分指标。非 kernel 路径展开为空对象，不改变既有 AE 结构。
+  const kernelRouteContextOf = (route: Selection["kernelRoute"]): Record<string, string> =>
+    route ? { kernelFlagSource: route.flagSource, kernelBundleSource: route.bundleSource } : {};
+  // terminal 自身命中 kernel 用自身；否则回落到入口内核裁决（canary 选出的 send_to_campaign 转走链）。
+  const kernelRouteContext = kernelRouteContextOf(kernelRoute ?? entryKernelRoute);
   // #664 H4：终端 flow 名额退还收拢到单一 try/finally（默认未交付即退还，只有实际交付前才置 true）。
   const releaseTerminalReservation = () =>
     releaseFlowCap(payload.campaignId, selectedFlow?.flowId ?? "", terminal.capReservationId);
@@ -2045,6 +2065,7 @@ export async function executeClick(
         if (parent.selectedFlow?.collectClicks === false) continue;
         writeClick({
           ...collection,
+          context: { ...collection.context, ...kernelRouteContextOf(parent.kernelRoute) },
           campaignId: parent.payload.campaignId,
           clickId,
           offerId: "",
@@ -2201,6 +2222,7 @@ export async function executeClick(
             ...collection,
             context: {
               ...collection.context,
+              ...kernelRouteContext,
               outboundAction: result.landingId ? "landing" : "redirect",
               ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
             },
@@ -2386,6 +2408,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: "direct_redirect",
             offerUrl: schemaTarget.directUrl.slice(0, 512),
             destinationUrl: targetUrl.slice(0, 512),
@@ -2500,6 +2523,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: actionType,
           },
           campaignId: payload.campaignId,
@@ -2801,6 +2825,7 @@ export async function executeClick(
         // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
         context: {
           ...collection.context,
+          ...kernelRouteContext,
           outboundAction: landingHtml
             ? "landing"
             : !offer.redirectType || offer.redirectType === "302"
