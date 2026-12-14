@@ -19,6 +19,7 @@ import {
   type LiveConfigCacheSource,
   type ObserveConfigCache,
 } from "../lib/live-config-cache";
+import { createD1RoutingConfigAdapter } from "../lib/routing-config-port";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponseAsync } from "../lib/click-response";
@@ -552,21 +553,24 @@ export async function executeClick(
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
   try {
-    if (env.DB)
-      live = await timed(timingOn, c, "d1-live-config", () =>
-        readLiveClickConfigCached(
-          env,
-          entryPayload.campaignId,
-          hotPathReadMode(env.CLICK_READ_MODE),
-          undefined,
-          (s) => {
+    if (env.DB) {
+      // 经 RoutingConfigPort（B09）读取：入口不再直接选择数据源；cfgSrc 契约原样保留。
+      const cfgRead = await timed(timingOn, c, "d1-live-config", () =>
+        createD1RoutingConfigAdapter(env, {
+          readMode: hotPathReadMode(env.CLICK_READ_MODE),
+          onSource: (s) => {
             cfgSrc = s;
           },
           cacheBase,
           defer,
-          observeConfig(configReads),
-        ),
+          observe: observeConfig(configReads),
+        }).load(entryPayload.campaignId),
       );
+      if (cfgRead.source === "none" && cfgRead.reason !== "binding_missing") {
+        return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
+      }
+      if (cfgRead.source === "d1-live-config") live = cfgRead.live;
+    }
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
