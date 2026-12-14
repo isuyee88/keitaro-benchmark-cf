@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectBucketSqls, escapeSqlLiteral } from "./ipdb-to-d1.mjs";
+import { BUCKET_INSERT_SQL, collectBucketRows, collectBucketSqls, escapeSqlLiteral } from "./ipdb-to-d1.mjs";
 
 test("escapeSqlLiteral 转义单引号", () => {
   assert.equal(escapeSqlLiteral("a'b"), "'a''b'");
@@ -55,4 +55,21 @@ test("collectBucketSqls 对 KV 缺失的桶跳过（值为 null）", async () =>
   });
   assert.equal(buckets, 0);
   assert.equal(sqls.length, 0);
+});
+
+test("collectBucketRows 产出参数化回填行（大 payload 不拼进 SQL 文本）", async () => {
+  const big = JSON.stringify(Array.from({ length: 2000 }, (_, i) => [[i, i + 1, 0]]));
+  const { rows, buckets } = await collectBucketRows({
+    generation: "g-1",
+    listKeys: async (prefix) => (prefix.endsWith("v4:") ? ["ipdb:idx:g-1:v4:52"] : []),
+    kvGet: async () => big,
+  });
+  assert.equal(buckets, 1);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].payload, big);
+  assert.equal(rows[0].family, "v4");
+  assert.equal(rows[0].bucket, "52");
+  assert.match(BUCKET_INSERT_SQL, /VALUES \(\?, \?, \?, \?\)/);
+  assert.match(BUCKET_INSERT_SQL, /ON CONFLICT\(generation, family, bucket\) DO NOTHING/);
+  assert.ok(BUCKET_INSERT_SQL.length < 300);
 });

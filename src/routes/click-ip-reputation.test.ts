@@ -357,4 +357,46 @@ describe("IP reputation at the real click boundary", () => {
     const ctx = JSON.parse(point.blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true, ip_score: 80, ip_reason: ["vpn:mullvad"] });
   });
+
+  it("#IPDB-Flat：经 ctx.exports.IpdbSnapshot loopback 走缓存入口，不直读 KV 快照", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-loopback", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const fetchMock = vi.fn(
+      async (_request: Request) =>
+        new Response(raw, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+            "cf-cache-status": "HIT",
+          },
+        }),
+    );
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (task: Promise<unknown>) => deferred.push(task),
+      passThroughOnException: () => {},
+      exports: { IpdbSnapshot: { fetch: fetchMock } },
+    } as unknown as ExecutionContext;
+    const get = vi.fn(async () => null);
+    const result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat" },
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = fetchMock.mock.calls[0][0];
+    expect(new URL(request.url).pathname).toBe("/__ipdb/flat");
+    // 入口命中后不再直读 KV（包括 ipdb:flat:v3 / gen / 桶 / ASN / carrier）。
+    expect(get).not.toHaveBeenCalled();
+    expect(result.response.headers.get("server-timing") ?? "").toContain("ipdb-flat:cache:HIT");
+    await Promise.all(deferred);
+    const point = result.write.mock.calls[0][0];
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
+  });
 });
