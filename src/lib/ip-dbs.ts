@@ -4,6 +4,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
+import { sha256HexBytes } from "./crypto-primitives";
 import { writeKvTextStrict } from "../infra/cache";
 import {
   IP_DB_SOURCES,
@@ -208,9 +209,8 @@ function hostOf(url: string): string | null {
   }
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+function sha256Hex(bytes: Uint8Array): Promise<string> {
+  return sha256HexBytes(bytes);
 }
 
 /**

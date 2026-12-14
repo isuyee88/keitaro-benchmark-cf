@@ -1,4 +1,5 @@
 import { clickAeDataset } from "./ae-dataset";
+import { sha256HexText } from "./crypto-primitives";
 
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
@@ -17,8 +18,7 @@ export function bucketCacheTimestamp(value: unknown, bucketMs = 60_000): unknown
 }
 
 export async function stableJsonHash(value: unknown): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return sha256HexText(JSON.stringify(value));
 }
 
 /** Bounded ASCII keys include environment and dataset even when KV is shared. */
