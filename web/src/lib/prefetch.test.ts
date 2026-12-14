@@ -1,29 +1,53 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rangeBounds } from "../components/DateRange";
-import { logRangeBounds } from "./log-query";
 import {
-  clicksDefaultQueryKey,
-  conversionsDefaultQueryKey,
   createPrefetchHandlers,
   dashboardDefaultQueryKeys,
+  prefetchEntityDetail,
   prefetchRouteData,
   resetPrefetchChunksForTest,
-  s2sLogsDefaultQueryKey,
   shouldPrefetchData,
 } from "./prefetch";
 import { queryClient } from "./query";
+import { sessionIdentity } from "./use-me";
 
 vi.mock("./query", () => ({
   queryClient: { prefetchQuery: vi.fn(() => Promise.resolve(undefined)) },
 }));
+vi.mock("../pages/EntityEditor", () => ({ default: () => null }));
 
 const prefetchCalls = () =>
   (queryClient.prefetchQuery as unknown as { mock: { calls: Array<[{ queryKey: readonly unknown[] }]> } }).mock.calls;
+const prefetchKeys = () => prefetchCalls().map(([option]) => option.queryKey);
 
-/** 断言：页面 useQuery key 的确定性前缀 === 预取 key（日志类尾部 revision 为每挂载随机值，无法预取）。 */
-function expectPrefixMatch(pageKey: readonly unknown[], prefetchKey: readonly unknown[]) {
-  expect(prefetchKey.length).toBeLessThanOrEqual(pageKey.length);
-  expect(pageKey.slice(0, prefetchKey.length)).toEqual(prefetchKey);
+function stubSession(token = "tok") {
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => (key === "admin.token" ? token : null),
+    setItem: () => {},
+    removeItem: () => {},
+  });
+  vi.stubGlobal("navigator", { connection: { saveData: false, effectiveType: "4g" } });
+}
+
+/** 页面默认 EntityListKeyParams 的独立期望值；不借用生产默认构造函数，避免同义反复。 */
+function expectedEntityParams(overrides: Record<string, unknown> = {}) {
+  return {
+    search: undefined,
+    state: undefined,
+    group: undefined,
+    source: undefined,
+    network: undefined,
+    landing: undefined,
+    clicks: undefined,
+    favourite: undefined,
+    sort: "created_at",
+    order: "desc",
+    sinceIso: undefined,
+    untilIso: undefined,
+    page: 0,
+    pageSize: 25,
+    ...overrides,
+  };
 }
 
 afterEach(() => {
@@ -70,36 +94,63 @@ describe("prefetch engine (#899 Phase 4)", () => {
   });
 });
 
-describe("query-key clustering: prefetch key ↦ page useQuery key (#899)", () => {
+describe("prefetchRouteData alignment", () => {
   const NOW = Date.UTC(2026, 11, 11, 12, 0, 0);
 
-  it("clicks log: prefetch key is the deterministic prefix of the page default key", () => {
-    const { since, until } = logRangeBounds({ kind: "preset", key: "24h" }, NOW);
-    // ClickLog.tsx: ["clicks", since, until, filters, pageSize, cursor, page, sort, log.revision]
-    const pageKey: unknown[] = ["clicks", since, until, [], 25, undefined, 0, null, "per-mount-uuid"];
-    expectPrefixMatch(pageKey, clicksDefaultQueryKey(NOW));
+  it("does not prefetch per-mount log windows as orphan keys", () => {
+    stubSession();
+    for (const route of ["/reports/clicks", "/reports/conversions", "/maintenance/logs"]) {
+      prefetchRouteData(route);
+    }
+    expect(prefetchCalls()).toHaveLength(0);
   });
 
-  it("conversions log: prefetch key is the deterministic prefix of the page default key", () => {
-    const { since, until } = logRangeBounds({ kind: "preset", key: "7d" }, NOW);
-    const contextSnapshotIso = new Date(NOW).toISOString();
-    // ConversionLog.tsx: ["conversions", since, until, filters, pageSize, cursor, page, sort, contextSnapshotIso, log.revision]
-    const pageKey: unknown[] = [
-      "conversions",
-      since,
-      until,
-      [],
-      25,
-      undefined,
-      0,
+  it("prefetches entity lists with the exact Mantine default key and session identity", () => {
+    stubSession();
+    const identity = sessionIdentity();
+    prefetchRouteData("/campaigns");
+    prefetchRouteData("/offers");
+    prefetchRouteData("/flows");
+    expect(prefetchKeys()).toEqual(
+      expect.arrayContaining([
+        ["entities", "campaigns", "mantine", expectedEntityParams({ flowCounts: false, identity })],
+        ["entities", "offers", "mantine", expectedEntityParams({ pageSize: 250, identity })],
+        ["entities", "flows", "mantine", expectedEntityParams()],
+      ]),
+    );
+    expect(prefetchKeys().some((key) => key[0] === "prefetch-entity-list")).toBe(false);
+  });
+
+  it("keeps deterministic first-screen keys for dashboard, trends and s2s", () => {
+    stubSession();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    prefetchRouteData("/");
+    prefetchRouteData("/trends");
+    prefetchRouteData("/maintenance/s2s-logs");
+    const keys = prefetchKeys();
+    expect(keys).toContainEqual(dashboardDefaultQueryKeys(NOW)[0]);
+    expect(keys).toContainEqual([
+      "s2s-logs",
+      "queue",
+      { since: "", until: "", entity_type: "", entity_id: "", state: "" },
       null,
-      contextSnapshotIso,
-      "per-mount-uuid",
-    ];
-    expectPrefixMatch(pageKey, conversionsDefaultQueryKey(NOW));
+    ]);
+    expect(keys.some((key) => key[0] === "trends")).toBe(true);
   });
 
-  it("dashboard: prefetch key equals Dashboard bootstrap query key for a fixed default 24h window", () => {
+  it("entity detail prefetch uses the identity-qualified key for offers only", () => {
+    stubSession();
+    prefetchEntityDetail("offers", "o1");
+    prefetchEntityDetail("flows", "f1");
+    expect(prefetchKeys()).toEqual(
+      expect.arrayContaining([
+        ["entity", "offers", "o1", sessionIdentity()],
+        ["entity", "flows", "f1"],
+      ]),
+    );
+  });
+
+  it("dashboard prefetch key still matches the Dashboard bootstrap key for the default 24h window", () => {
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, NOW);
     const expectedBootstrap: unknown[] = [
       "dash",
@@ -114,40 +165,5 @@ describe("query-key clustering: prefetch key ↦ page useQuery key (#899)", () =
       null,
     ];
     expect(dashboardDefaultQueryKeys(NOW)).toEqual([expectedBootstrap]);
-  });
-
-  it("s2s logs: prefetch key equals S2SLogs default queue first-screen key", () => {
-    const emptyFilters = { since: "", until: "", entity_type: "", entity_id: "", state: "" };
-    const pageKey: unknown[] = ["s2s-logs", "queue", emptyFilters, null];
-    expect(s2sLogsDefaultQueryKey()).toEqual(pageKey);
-  });
-
-  it("prefetchRouteData dispatches the aligned keys for each route (mapping table)", () => {
-    vi.stubGlobal("localStorage", { getItem: () => "tok" });
-    vi.stubGlobal("navigator", { connection: { saveData: false, effectiveType: "4g" } });
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
-
-    const routes = [
-      "/reports/clicks",
-      "/reports/conversions",
-      "/",
-      "/maintenance/s2s-logs",
-      "/maintenance/logs",
-      "/trends",
-    ];
-    for (const route of routes) {
-      const before = prefetchCalls().length;
-      prefetchRouteData(route);
-      const added = prefetchCalls().slice(before);
-      expect(added.length, `${route} should dispatch at least one prefetch`).toBeGreaterThan(0);
-    }
-
-    // clicks / conversions / s2s / dashboard-bootstrap 逐字命中各自首屏默认 key。
-    const keys = prefetchCalls().map(([opt]) => opt.queryKey);
-    const [expectedDashboardBootstrap] = dashboardDefaultQueryKeys(NOW);
-    expect(keys).toContainEqual(clicksDefaultQueryKey(NOW));
-    expect(keys).toContainEqual(conversionsDefaultQueryKey(NOW));
-    expect(keys).toContainEqual(s2sLogsDefaultQueryKey());
-    expect(keys).toContainEqual(expectedDashboardBootstrap);
   });
 });

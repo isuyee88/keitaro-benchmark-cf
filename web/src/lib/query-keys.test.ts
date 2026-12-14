@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { queryKeys } from "./query-keys";
+
+describe("queryKeys single source", () => {
+  it("builds entity list keys with the Mantine param object", () => {
+    const params = { sort: "created_at", order: "desc" as const, page: 0, pageSize: 25 };
+    expect(queryKeys.entities.list("campaigns", params)).toEqual(["entities", "campaigns", "mantine", params]);
+  });
+
+  it("adds session identity to entity detail keys only when supplied", () => {
+    expect(queryKeys.entities.detail("offers", "o1")).toEqual(["entity", "offers", "o1"]);
+    expect(queryKeys.entities.detail("offers", "o1", "session-x")).toEqual(["entity", "offers", "o1", "session-x"]);
+  });
+
+  it("keeps per-observation revision in click and conversion log keys", () => {
+    const base = {
+      since: "s",
+      until: "u",
+      filters: [],
+      pageSize: 25,
+      cursor: undefined,
+      page: 0,
+      sort: null,
+      revision: "rev-1",
+    };
+    expect(queryKeys.logs.clicks(base)).toEqual(["clicks", "s", "u", [], 25, undefined, 0, null, "rev-1"]);
+    expect(queryKeys.logs.conversions({ ...base, contextSnapshotIso: "ctx" })).toEqual([
+      "conversions",
+      "s",
+      "u",
+      [],
+      25,
+      undefined,
+      0,
+      null,
+      "ctx",
+      "rev-1",
+    ]);
+  });
+
+  it("keeps the maintenance window revision in every maintenance key", () => {
+    expect(queryKeys.logs.maintenance.rollupStatus("rev", 0, undefined, "q", "error")).toEqual([
+      "rollup-status",
+      "maintenance",
+      "rev",
+      0,
+      undefined,
+      "q",
+      "error",
+    ]);
+    expect(queryKeys.logs.maintenance.systemAdminLogs("rev", 1, { before: "x" }, "", "")).toEqual([
+      "system-admin-logs",
+      "maintenance",
+      "rev",
+      1,
+      { before: "x" },
+      "",
+      "",
+    ]);
+    expect(queryKeys.logs.maintenance.receivedPostbacks("rev", 0, undefined, "q")).toEqual([
+      "maintenance-received",
+      "rev",
+      0,
+      undefined,
+      "q",
+    ]);
+    expect(queryKeys.logs.maintenance.traffic("rev", 0, undefined, "q")).toEqual([
+      "maintenance-traffic",
+      "rev",
+      0,
+      undefined,
+      "q",
+    ]);
+  });
+});
