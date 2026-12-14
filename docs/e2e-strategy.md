@@ -11,13 +11,13 @@
 - 一部分是**核心业务正确性**（归因、转化、缓存一致性、路由、契约）——将来该当**门禁**；
 - 一部分是**外围 UI / 视觉 / 交互 / 主题 / 存档**——价值真实但脆弱、易受环境与基线漂移影响，**不应拖累 CI 收敛**。
 
-因此把 e2e 拆成 Playwright 两个 project：**core**（CI 只跑它，未来可转阻塞门禁）+ **peripheral**（非阻塞、按需）。当前 CI 保持 `continue-on-error`、仍**非阻塞**——本拆分只改分类与执行范围，**不改变阻塞策略本身**。
+因此把 e2e 拆成 Playwright 两个 project：**core**（CI 只跑它，未来可转阻塞门禁）+ **peripheral**（非阻塞、按需）。当前 CI 保持 `continue-on-error`、仍**非阻塞**——本拆分只改分类与执行范围，**不改变阻塞策略本身**。**2026-12-15 起按用户要求暂停 Actions 中的 `e2e` job（`if: ${{ false }}`，不再运行/消耗资源）；本地 `npm run test:e2e` 仍可执行，恢复时删除该条件并还原 docs-only 判断。**
 
 ## 分类定义
 
 | 类别 | 内容 | 执行策略 | 说明 |
 |---|---|---|---|
-| **core** | 核心业务正确性（详见下节白名单） | CI 主流程 `npx playwright test --project=core --shard=X/4` | 未来若连续绿，可转阻塞门禁候选（须同步 `delivery-gates.mjs` REQUIRED_GATES 与 ci-summary 阻塞循环） |
+| **core** | 核心业务正确性（详见下节白名单） | CI 主流程 `npx playwright test --project=core --shard=X/4`（**Actions 中已暂停，见 §动机**） | 未来若连续绿，可转阻塞门禁候选（须同步 `delivery-gates.mjs` REQUIRED_GATES 与 ci-summary 阻塞循环） |
 | **peripheral** | 其余全部：a11y / theme / vision(parity) / shell / campaigns / flows / reports / trends / dashboard / entity / flow 交互、settings、i18n 等 | 不进 CI 主流程；本地 / nightly 按需 `npx playwright test --project=peripheral` | 价值真实，但属外围/视觉，按需跑 |
 | **存档** | `_capture-*.spec.ts`（m62/m63/m64 等截图/存档类）、`prod-review.spec.ts` 等 | 属 peripheral 之内，默认不阻塞 | 归入外围，不单独建 project |
 
@@ -71,7 +71,7 @@ npx playwright test --list --project=core
 npx playwright test --list --project=peripheral
 ```
 
-CI 配置单一真源在 `.github/workflows/ci.yml` 的 `e2e` job（4 shard、`--project=core`、`continue-on-error: true`）。
+CI 配置单一真源在 `.github/workflows/ci.yml` 的 `e2e` job（4 shard、`--project=core`、`continue-on-error: true`；**当前 `if: ${{ false }}` 暂停，不运行**）。
 
 ## 纪律边界
 

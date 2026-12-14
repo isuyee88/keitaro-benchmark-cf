@@ -18,7 +18,9 @@ export const REQUIRED_GATES = ["quality", "ops", "qa", "unit", "cloudflare"];
  *
  * `e2e` 自 2026-12-10 起**真实存在**于 `ci.yml`（此前该 gate 指向一个不存在的 job，
  * 使 106 个 spec / 992 条断言零执行 —— 见 #1185 / #1195 P1-v）。
- * 当前为灰度观察期：CI job 带 `continue-on-error: true`。
+ * 2026-12-15 起按用户要求暂停 Actions e2e job（`if: ${{ false }}`，见 ci.yml）；
+ * 暂停期间不会产生 e2e check，此处的映射保留以便恢复。恢复后为灰度观察期：
+ * CI job 带 `continue-on-error: true`。
  * 转阻塞的三个前置：
  *   1. 连续 3 次 main 绿；
  *   2. 删除 `ci.yml` e2e job 的 `continue-on-error`；
