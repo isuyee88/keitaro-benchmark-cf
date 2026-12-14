@@ -13,6 +13,7 @@ import {
   type RollupSource,
   type RollupStatistics,
 } from "./progression-rollup-contract";
+import { aeNumeric as numeric } from "./progression-values";
 
 export const ROLLUP_QUERY_TIMEOUT_MS = 4000;
 type DecodeResult =
@@ -50,16 +51,6 @@ LIMIT 1001`,
       probePrefix: "probe:%",
     },
   };
-}
-
-function numeric(value: unknown): number | null {
-  if (
-    typeof value !== "number" &&
-    (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))
-  )
-    return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
 }
 
 function close(left: number, right: number): boolean {
