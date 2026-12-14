@@ -105,16 +105,20 @@ export interface ClickDetailOptions {
   dataset?: ClickAeDataset;
 }
 
-export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
-  const where = ["timestamp >= $since"];
-  const params: Record<string, string | number> = { since: o.sinceISO };
+/** [since, until) 左闭右开时间窗（#118：与 D1 转化链 created_at < until 口径一致）。 */
+function windowClause(o: ClickDetailOptions, where: string[], params: Record<string, string | number>): void {
+  where.push("timestamp >= $since");
+  params.since = o.sinceISO;
   if (o.untilISO) {
     // #118：统一左闭右开（[since, until)）。此前 `<=` 闭区间在 #53 日界语义下会把恰落上界
     // 整点的 click 计入本窗口，而 D1 转化链 `created_at < until` 排除——同刻对账差 1 行。
-    // 报表链（src/lib/report.ts）同为 `< $until`，口径一致。
     where.push("timestamp < $until");
     params.until = o.untilISO;
   }
+}
+
+/** 游标（beforeISO/beforeId）子句；id 存在时给 (ts, id) 字典序，否则仅时间上界。 */
+function cursorClause(o: ClickDetailOptions, where: string[], params: Record<string, string | number>): void {
   if (o.beforeISO && o.beforeId) {
     where.push("(timestamp < $before OR (timestamp = $before AND blob1 < $beforeId))");
     params.before = o.beforeISO;
@@ -123,6 +127,10 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     where.push("timestamp < $before");
     params.before = o.beforeISO;
   }
+}
+
+/** 固定列等值子句（campaign/offer/country/subId）；无 campaign → 名单拦截点击排除。 */
+function fixedColumnClauses(o: ClickDetailOptions, where: string[], params: Record<string, string | number>): void {
   if (o.campaignId) {
     where.push("index1 = $campaign");
     params.campaign = o.campaignId;
@@ -142,6 +150,14 @@ export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
     where.push("blob13 = $subId");
     params.subId = o.subId;
   }
+}
+
+export function clickDetailQuery(o: ClickDetailOptions): ClickQuery {
+  const where: string[] = [];
+  const params: Record<string, string | number> = {};
+  windowClause(o, where, params);
+  cursorClause(o, where, params);
+  fixedColumnClauses(o, where, params);
   const compiled = clickFilterSql(o.filters ?? [], o.networkFilters);
   if (o.idSearch) {
     where.push("position(lower(blob1), lower($idSearch)) > 0");
@@ -188,6 +204,29 @@ LIMIT ${o.limit + 1}${offsetSql}`;
   return { sql, params };
 }
 
+/** 空 → 空串；否则 String（去字段级 ?? 的复杂度计数）。 */
+const s = (v: unknown): string => (v == null ? "" : String(v));
+/** 空 → null；否则 String（可空字段）。 */
+const opt = (v: unknown): string | null => (v == null ? null : String(v));
+
+function storedSubId(r: Record<string, unknown>, stored: unknown, index: number): string {
+  const direct = r[`subId${index + 1}`];
+  return s(direct) || (Array.isArray(stored) ? s(stored[index]) : "");
+}
+
+function resolveBotScore(r: Record<string, unknown>, requestContext: Record<string, unknown>): number | undefined {
+  const raw = r.botScore;
+  if (raw != null && Number.isFinite(Number(raw)) && Number(raw) > 0) return Number(raw);
+  return typeof requestContext.bot_score === "number" ? requestContext.bot_score : undefined;
+}
+
+function resolveOutboundAction(r: Record<string, unknown>, context: Record<string, unknown>): string | undefined {
+  return (
+    OUTBOUND_ACTION_BY_CODE[Number(r.outboundActionCode)] ??
+    (typeof context.outboundAction === "string" ? context.outboundAction : undefined)
+  );
+}
+
 export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailRow[] {
   return rows.map((r) => {
     const context = parseContext(r.context);
@@ -196,49 +235,41 @@ export function mapClickRows(rows: Array<Record<string, unknown>>): ClickDetailR
     const rawWorkerMs = r.workerMs != null ? Number(r.workerMs) : NaN;
     // #1091 缓解：double7 存在即展示（0 表示 <1ms 超快路径），不再空白；仅缺失(null/NaN)→undefined→“—”
     const workerMs = Number.isFinite(rawWorkerMs) ? Math.round(rawWorkerMs) : undefined;
-    const botScore =
-      r.botScore != null && Number.isFinite(Number(r.botScore)) && Number(r.botScore) > 0
-        ? Number(r.botScore)
-        : typeof requestContext.bot_score === "number"
-          ? requestContext.bot_score
-          : undefined;
-    const outboundAction =
-      OUTBOUND_ACTION_BY_CODE[Number(r.outboundActionCode)] ??
-      (typeof context.outboundAction === "string" ? context.outboundAction : undefined);
-    return {
+    const botScore = resolveBotScore(r, requestContext);
+    const outboundAction = resolveOutboundAction(r, context);
+    const storedSubIds = context.subIds;
+    const row: ClickDetailRow = {
       requestContext,
       context,
-      subIds: Array.from({ length: 10 }, (_, i) => {
-        const stored = context.subIds;
-        return String(r[`subId${i + 1}`] ?? (Array.isArray(stored) ? (stored[i] ?? "") : ""));
-      }),
-      subId1: String(r.subId1 ?? ""),
-      subId2: String(r.subId2 ?? ""),
-      subId3: String(r.subId3 ?? ""),
-      subId4: String(r.subId4 ?? ""),
-      subId5: String(r.subId5 ?? ""),
+      subIds: Array.from({ length: 10 }, (_, i) => storedSubId(r, storedSubIds, i)),
+      subId1: s(r.subId1),
+      subId2: s(r.subId2),
+      subId3: s(r.subId3),
+      subId4: s(r.subId4),
+      subId5: s(r.subId5),
       schemaVersion: Number(r.schemaVersion) || 1,
-      ts: String(r.ts ?? ""),
-      clickId: String(r.clickId ?? ""),
-      campaignId: String(r.campaignId ?? ""),
-      offerId: String(r.offerId ?? ""),
-      flowId: r.flowId == null ? null : String(r.flowId),
-      landingId: r.landingId == null ? null : String(r.landingId),
-      sourceId: r.sourceId == null ? null : String(r.sourceId),
-      subId: r.subId == null ? null : String(r.subId),
-      country: r.country == null ? null : String(r.country),
-      device: r.device == null ? null : String(r.device),
-      os: r.os == null ? null : String(r.os),
-      browser: r.browser == null ? null : String(r.browser),
-      referrer: r.referrer == null ? null : String(r.referrer),
+      ts: s(r.ts),
+      clickId: s(r.clickId),
+      campaignId: s(r.campaignId),
+      offerId: s(r.offerId),
+      flowId: opt(r.flowId),
+      landingId: opt(r.landingId),
+      sourceId: opt(r.sourceId),
+      subId: opt(r.subId),
+      country: opt(r.country),
+      device: opt(r.device),
+      os: opt(r.os),
+      browser: opt(r.browser),
+      referrer: opt(r.referrer),
       cost: Number(r.cost) || 0,
       isBot: Number(r.isBot) === 1,
       isUnique: Number(r.isUnique) === 1,
-      ...(httpStatus !== undefined ? { httpStatus } : {}),
-      ...(botScore !== undefined ? { botScore } : {}),
-      ...(workerMs !== undefined ? { workerMs } : {}),
-      ...(outboundAction !== undefined ? { outboundAction } : {}),
     };
+    if (httpStatus !== undefined) row.httpStatus = httpStatus;
+    if (botScore !== undefined) row.botScore = botScore;
+    if (workerMs !== undefined) row.workerMs = workerMs;
+    if (outboundAction !== undefined) row.outboundAction = outboundAction;
+    return row;
   });
 }
 

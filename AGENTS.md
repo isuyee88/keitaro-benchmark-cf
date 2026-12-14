@@ -199,17 +199,10 @@
 
 ## 10 · 已废弃机制（不要复活）
 
-这些机制曾经存在、现已废弃。若在 `docs/` 里看到它们，**按历史归档对待，不要据此重建**：
+以下机制已废弃，在 `docs/` 中遇到时按历史归档对待，不要据此重建：
 
-| 已废弃 | 为什么废弃 | 现行替代 |
-|---|---|---|
-| **三角色 A/B/C 分工制**（发现问题官 / 模块执行者 / 独立评审者）及其「派发—交接」流程 | 是针对当时分工混乱的**临时补救**，不是长期架构。角色制会导致代理互相等待、重复读同一份代码、把交接当验收 | 技能与工具路由 + §5 的**独立复核**要求（要求的是「非作者复核」这个结果，不是角色扮演）。三份 `docs/three-role-*.md` 已于 2026-12-10 删除；其**验收指标**迁入 [`docs/acceptance-contract.md`](docs/acceptance-contract.md) |
-| **mem0 记忆类目约定** | 属个人客户端配置，不是仓库契约，却占用代理上下文 | 移出本文件；记忆策略由用户自己的工具配置决定 |
-| **按日期追加的「YYYY-MM-DD 补充」段落** | 使契约变成流水账，读者无法判断哪条还有效 | 直接改规则本身；历史在 `git log` |
-| **#453 reader-floor 一次性权威契约**（四段硬规则） | 一次性事故处理，已完成固化 | [`ops/runbook/local-release.md`](ops/runbook/local-release.md) §6 |
-| **Landing QA 接收器细则** | 单用途隔离服务，与跟踪平台发布无关 | 同上 §7 |
-| **Codex CLI MCP 具体清单与自检命令** | 工具配置细节，随工具版本漂移 | `.codex/config.toml`；需要时直接读该文件 |
-| **`agent-inbox` 事件 schema v1 字段表** | 实现细节，代码即真源 | `ops/scripts/dev/agent-inbox.mjs` |
+- **三角色 A/B/C 分工制**（现以技能路由 + §5 独立复核替代，验收指标见 [`docs/acceptance-contract.md`](docs/acceptance-contract.md)）。
+- **mem0 记忆类目约定 / 按日期追加补充段 / #453 一次性权威契约 / Landing QA 细则 / MCP 手工清单 / `agent-inbox` 字段表**（均已迁入对应源码或 [`ops/runbook/local-release.md`](ops/runbook/local-release.md)）。
 
 ---
 
@@ -226,4 +219,4 @@
 | 最近一次全平台评审 | [`docs/reviews/audit-2026-12-10/SUMMARY.md`](docs/reviews/audit-2026-12-10/SUMMARY.md) |
 | 文档全量索引 | [`docs/README.md`](docs/README.md) |
 
-**遇到规则冲突时**：本文件 > 其他仓库文档；用户当次明确指令 > 本文件。冲突未解决时**停下来报告**，不要自行选一个执行。
+**优先级**：用户当次明确指令 > 本文件 > 仓库 `docs/` 与 `skills`。遇到真实目标或安全冲突时先报告再执行。
