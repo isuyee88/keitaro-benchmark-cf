@@ -326,6 +326,21 @@ export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_C
 export function slowRequestLogMs(env?: Partial<Pick<Env, "SLOW_REQUEST_LOG_MS">>): number {
   return parseEnvInt(env?.SLOW_REQUEST_LOG_MS, 1_000, 100, 10_000);
 }
+/**
+ * bot_enforce 冷 colo IPDB 同步等待预算（ms）：默认 0=strict（行为与现状一致，不降级判定）。
+ * Flagship `botIpdbSyncBudgetMs`（0..1000 的 number）优先；否则读 env `BOT_IPDB_SYNC_BUDGET_MS`，
+ * 有限数值夹到 0..1000，非数字回落默认 0。设为 >0 时仅 bot_enforce 且无 routing/execution 等待的点击
+ * 最多等该预算，超时用便宜证据继续 302，IPDB 结果由 waitUntil 异步补齐 AE/DO。
+ */
+export function botIpdbSyncBudgetMs(env?: Partial<Pick<Env, "BOT_IPDB_SYNC_BUDGET_MS">>): number {
+  const tuned = getRuntimeTunablesSync()?.botIpdbSyncBudgetMs;
+  if (typeof tuned === "number" && Number.isFinite(tuned) && tuned >= 0 && tuned <= 1_000) return Math.round(tuned);
+  const raw = env?.BOT_IPDB_SYNC_BUDGET_MS;
+  if (raw === undefined || raw === null || raw === "") return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1_000, Math.round(n)));
+}
 /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
 export function closedClicksCacheTtlSeconds(env?: Partial<Pick<Env, "CLOSED_CLICKS_CACHE_TTL">>): number {
   return parseEnvInt(env?.CLOSED_CLICKS_CACHE_TTL, 3_600, 60, 86_400);

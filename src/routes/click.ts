@@ -34,7 +34,12 @@ import {
 export { flowMatches, resolveClickCost, resolvePrivacyCollectionAllowed };
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
-import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
+import {
+  botIpdbSyncBudgetMs,
+  clickStateModeOverride,
+  flowCapExhaustedMemoMs,
+  shouldCaptureRawClickContext,
+} from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
 import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
@@ -362,7 +367,8 @@ export async function executeClick(
   let ipdbFlatMs = 0;
   let carrierWaitMs = 0;
   let carrierSettledAt: number | undefined;
-  let ipdbWaitMode: "disabled" | "background" | "routing" | "bot_enforce" | "routing_and_bot" | "execution" =
+  let ipdbWaitMode:
+    "disabled" | "background" | "routing" | "bot_enforce" | "bot_enforce_budget" | "routing_and_bot" | "execution" =
     "disabled";
   let cfgSrc: LiveConfigCacheSource = "d1";
   const transferConfigSources: LiveConfigCacheSource[] = [];
@@ -695,16 +701,43 @@ export async function executeClick(
   const waitsForRouting = !ipReputationSettings.observeOnly && entryHasIpClassConsumer;
   const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
   const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
-  const needsSyncIpReputation = waitsForExecution || waitsForRouting || waitsForBot;
+  // bot_enforce 冷 colo IPDB 预算降级：仅当存在 executionCtx（可异步补写 AE/DO）、无 routing/execution
+  // 等强同步消费者、且预算 >0 时启用。默认 0 = strict（完全保持现状：同步等 IPDB，行为与测试不变）。
+  const botBudgetMs = botIpdbSyncBudgetMs(env);
+  const botBudgeted = waitsForBot && botBudgetMs > 0 && !waitsForRouting && !waitsForExecution;
+  const needsSyncIpReputation = waitsForExecution || waitsForRouting || (waitsForBot && !botBudgeted);
   if (ipReputationSettings.enabled) {
     if (waitsForRouting && waitsForBot) ipdbWaitMode = "routing_and_bot";
     else if (waitsForRouting) ipdbWaitMode = "routing";
-    else if (waitsForBot) ipdbWaitMode = "bot_enforce";
+    else if (waitsForBot) ipdbWaitMode = botBudgeted ? "bot_enforce_budget" : "bot_enforce";
     else ipdbWaitMode = waitsForExecution ? "execution" : "background";
   }
   needsSyncIpReputationForClick = needsSyncIpReputation;
-  const ipdbTask: Promise<IpReputation | null> =
-    !ipReputationSettings.enabled || needsSyncIpReputation ? rawIpdbTask : Promise.resolve(settledIpReputation);
+  // 预算模式下 rawIpdbTask 继续飞行（.then 照旧写 settledIpReputation/ipdbSettledAt），这里只等最多
+  // botBudgetMs；超时返回 null → evaluateBotEvidence/enforceBotDecision 用便宜证据（无 ipReputationHosting）
+  // 判定并继续 302，完整 IPDB 由 writeClick/captureContext 在 waitUntil 里异步补齐 AE/DO。
+  const ipdbBudgetStartedAt = botBudgeted && ipReputationSettings.enabled ? performance.now() : undefined;
+  let ipdbBudgetTimedOut = false;
+  let ipdbBudgetWaitedAt: number | undefined;
+  let ipdbBudgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const ipdbTask: Promise<IpReputation | null> = !ipReputationSettings.enabled
+    ? Promise.resolve(null)
+    : botBudgeted
+      ? Promise.race([
+          rawIpdbTask.then((rep) => rep ?? null),
+          new Promise<null>((resolve) => {
+            ipdbBudgetTimer = setTimeout(() => {
+              ipdbBudgetTimedOut = true;
+              ipdbBudgetWaitedAt = performance.now();
+              resolve(null);
+            }, botBudgetMs);
+          }),
+        ]).finally(() => {
+          if (ipdbBudgetTimer !== undefined) clearTimeout(ipdbBudgetTimer);
+        })
+      : needsSyncIpReputation
+        ? rawIpdbTask
+        : Promise.resolve(settledIpReputation);
   // 只有 Flow 实际配置了 operator 过滤器（或测试无 executionCtx）才阻塞等移动运营商；否则后台随 waitUntil 富化日志。
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
@@ -916,9 +949,17 @@ export async function executeClick(
   }
 
   const ipdbWaitStart =
-    ipReputationSettings.enabled && needsSyncIpReputation && !ipReputationSettled ? performance.now() : undefined;
+    ipReputationSettings.enabled && (needsSyncIpReputation || botBudgeted) && !ipReputationSettled
+      ? performance.now()
+      : undefined;
   const [ipReputation, resolvedDeliveryControls] = await Promise.all([ipdbTask, entryDeliveryTask]);
-  if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
+  if (botBudgeted && ipdbBudgetTimedOut) {
+    // 预算超时：rawIpdbTask 仍在飞行；记录实际预算等待（race 启动→计时器触发）保证 AE 可观测。
+    ipdbWaitMs = Math.max(
+      0,
+      Math.round((ipdbBudgetWaitedAt ?? performance.now()) - (ipdbBudgetStartedAt ?? performance.now())),
+    );
+  } else if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
     ipdbWaitMs = Math.max(0, Math.round(ipdbSettledAt - ipdbWaitStart));
   }
   if (deliveryControlsError) {
