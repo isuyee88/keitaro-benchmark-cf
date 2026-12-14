@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson, runtimeVersionDigest } from "./runtime-version-codec";
 import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 
 const encoder = new TextEncoder();
@@ -41,23 +42,6 @@ export type LandingRuntimeVersion = z.infer<typeof landingSchema>;
 
 function invalid(): never {
   throw new Error("Invalid runtime version");
-}
-
-async function digest(value: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** Only strict runtime fields participate; input property order is irrelevant. */
@@ -319,7 +303,7 @@ export async function saveLandingRuntimeVersion(
   )
     invalid();
   if (!hasCta(input.html)) return null;
-  const contentHash = await digest(input.html);
+  const contentHash = await runtimeVersionDigest(input.html);
   const cta = { kind: "anchor_href" as const, placeholder: "{offer}" as const };
   const ctaJson = JSON.stringify(cta);
   const results = await executeBatch<LandingRow>(db, [
@@ -352,7 +336,7 @@ export async function loadLandingRuntimeVersion(
   );
   if (!row) return null;
   const result = parseLanding(row);
-  if ((await digest(result.html)) !== contentHash || !hasCta(result.html)) invalid();
+  if ((await runtimeVersionDigest(result.html)) !== contentHash || !hasCta(result.html)) invalid();
   return result;
 }
 
@@ -361,8 +345,8 @@ export async function saveFlowRuntimeVersion(
   input: FlowRuntimeVersionInput,
 ): Promise<FlowRuntimeVersion> {
   const payload = parseFlow(input);
-  const json = canonical(payload);
-  const flowVersionId = await digest(json);
+  const json = canonicalJson(payload);
+  const flowVersionId = await runtimeVersionDigest(json);
   const results = await executeBatch<FlowRow>(db, [
     prepareStmt(
       db,
@@ -395,6 +379,6 @@ export async function loadFlowRuntimeVersion(
   if (!row) return null;
   const result = parseFlowRow(row);
   const { flowVersionId: _, ...payload } = result;
-  if ((await digest(canonical(payload))) !== flowVersionId) invalid();
+  if ((await runtimeVersionDigest(canonicalJson(payload))) !== flowVersionId) invalid();
   return result;
 }

@@ -161,48 +161,58 @@ async function applied(env: RuntimeEnv, row: Receipt): Promise<FlowActionResult>
   return { state: "applied", publicationState: "pending", reason: "cache-publication-pending" };
 }
 
-/** Narrow mutation boundary: no full-object replacement and no external action retry after an unknown write. */
-export async function applyMonitoringFlowAction(
-  env: RuntimeEnv,
-  input: MonitoringFlowAction,
-): Promise<FlowActionResult> {
+/** 变更守卫校验：flowId/runtimeRevision 必须合法；task 守卫出现则三个任务字段都要合法。 */
+function monitoringMutationInputsValid(input: MonitoringFlowAction): boolean {
   const taskGuard =
     input.taskId !== undefined || input.expectedTaskRevision !== undefined || input.leaseToken !== undefined;
-  if (
-    !validId(input.flowId) ||
-    !validRevision(input.expectedRuntimeRevision) ||
-    (taskGuard &&
-      (!validId(input.taskId) || !validRevision(input.expectedTaskRevision) || !validRevision(input.leaseToken)))
-  )
-    return { state: "unavailable", reason: "invalid-mutation-guard" };
-  if (!input.action || !["disable_flow", "replace_direct_url"].includes(input.action.type))
-    return { state: "unavailable", reason: "invalid-action" };
-  if (
-    input.action.type === "replace_direct_url" &&
-    (typeof input.action.value !== "string" ||
-      !validFlowDirectUrl(input.action.value, input.requestUrl) ||
-      !validFlowDirectUrl(input.action.value, env.TRACKER_ORIGIN) ||
-      /[{}]/.test(input.action.value) ||
-      !isAllowedOutboundPostbackUrlTemplate(input.action.value))
-  )
-    return { state: "unavailable", reason: "invalid-replacement-url" };
-  const operationId = taskGuard ? `monitoring:${input.taskId}:${input.leaseToken}` : crypto.randomUUID();
-  try {
-    const existing = await receipt(env.DB, operationId);
-    if (existing)
-      return sameAction(existing, input)
-        ? applied(env, existing)
-        : { state: "conflict", reason: "lease-action-mismatch" };
-  } catch {
-    return { state: "unavailable", reason: "mutation-store-unavailable" };
-  }
+  if (!validId(input.flowId) || !validRevision(input.expectedRuntimeRevision)) return false;
+  return (
+    !taskGuard ||
+    (validId(input.taskId) && validRevision(input.expectedTaskRevision) && validRevision(input.leaseToken))
+  );
+}
 
-  const runtimeRevision = crypto.randomUUID();
-  const direct = input.action.type === "replace_direct_url";
+/** replace_direct_url 替换值非法：非 string / 双 URL 守卫 / 花括号 / 非 outbound 模板。 */
+function monitoringReplacementUrlInvalid(input: MonitoringFlowAction, trackerOrigin: string | undefined): boolean {
+  return (
+    input.action!.type === "replace_direct_url" &&
+    (typeof input.action!.value !== "string" ||
+      !validFlowDirectUrl(input.action!.value, input.requestUrl) ||
+      !validFlowDirectUrl(input.action!.value, trackerOrigin) ||
+      /[{}]/.test(input.action!.value) ||
+      !isAllowedOutboundPostbackUrlTemplate(input.action!.value))
+  );
+}
+
+/** 收条结果：存在且同动作 → applied；否则返回给定 fallback（不重发任何外部动作）。 */
+async function receiptOutcome(
+  env: RuntimeEnv,
+  operationId: string,
+  input: MonitoringFlowAction,
+  fallback: FlowActionResult,
+): Promise<FlowActionResult> {
+  try {
+    const committed = await receipt(env.DB, operationId);
+    return committed && sameAction(committed, input) ? applied(env, committed) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 构造 UPDATE flows + INSERT flow_runtime_mutations 两条语句（同一 atomoid operationId 去重）。 */
+function monitoringMutationStatements(
+  db: D1Database,
+  input: MonitoringFlowAction,
+  operationId: string,
+  runtimeRevision: string,
+): D1PreparedStatement[] {
+  const taskGuard =
+    input.taskId !== undefined || input.expectedTaskRevision !== undefined || input.leaseToken !== undefined;
+  const direct = input.action!.type === "replace_direct_url";
   const sets = direct
     ? "direct_url = ?, schema_revision = ?, runtime_revision = ?"
     : "state = 'inactive', runtime_revision = ?";
-  const setParams = direct ? [input.action.value!, crypto.randomUUID(), runtimeRevision] : [runtimeRevision];
+  const setParams = direct ? [input.action!.value!, crypto.randomUUID(), runtimeRevision] : [runtimeRevision];
   const now = new Date().toISOString();
   const taskSql = taskGuard
     ? ` AND EXISTS (SELECT 1 FROM monitoring_tasks AS task WHERE task.id = ? AND task.flow_id = flows.id
@@ -217,52 +227,69 @@ export async function applyMonitoringFlowAction(
     AND NOT EXISTS (SELECT 1 FROM flow_offer_pool WHERE flow_id = flows.id)
     AND NOT EXISTS (SELECT 1 FROM domains WHERE lower(rtrim(hostname, '.')) = ?)`
     : "";
-  const directParams = direct ? [new URL(input.action.value!).hostname.toLowerCase().replace(/\.+$/, "")] : [];
+  const directParams = direct ? [new URL(input.action!.value!).hostname.toLowerCase().replace(/\.+$/, "")] : [];
+  return [
+    prepareStmt(
+      db,
+      `UPDATE flows SET ${sets}, updated_at = ? WHERE id = ? AND runtime_revision = ?
+      AND archived_at IS NULL AND monitoring = 1 AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)${taskSql}${directGuard}`,
+      [...setParams, now, input.flowId, input.expectedRuntimeRevision, operationId, ...taskParams, ...directParams],
+    ),
+    prepareStmt(
+      db,
+      `INSERT INTO flow_runtime_mutations
+      (id,flow_id,campaign_id,expected_runtime_revision,runtime_revision,action_type,action_value,task_id,task_revision)
+      SELECT ?,id,campaign_id,?,runtime_revision,?,?,?,? FROM flows WHERE id = ? AND runtime_revision = ?
+        AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)`,
+      [
+        operationId,
+        input.expectedRuntimeRevision,
+        input.action!.type,
+        input.action!.value ?? null,
+        input.taskId ?? null,
+        input.expectedTaskRevision ?? null,
+        input.flowId,
+        runtimeRevision,
+        operationId,
+      ],
+    ),
+  ];
+}
+
+/** Narrow mutation boundary: no full-object replacement and no external action retry after an unknown write. */
+export async function applyMonitoringFlowAction(
+  env: RuntimeEnv,
+  input: MonitoringFlowAction,
+): Promise<FlowActionResult> {
+  const taskGuard =
+    input.taskId !== undefined || input.expectedTaskRevision !== undefined || input.leaseToken !== undefined;
+  if (!monitoringMutationInputsValid(input)) return { state: "unavailable", reason: "invalid-mutation-guard" };
+  if (!input.action || !["disable_flow", "replace_direct_url"].includes(input.action.type))
+    return { state: "unavailable", reason: "invalid-action" };
+  if (monitoringReplacementUrlInvalid(input, env.TRACKER_ORIGIN))
+    return { state: "unavailable", reason: "invalid-replacement-url" };
+  const operationId = taskGuard ? `monitoring:${input.taskId}:${input.leaseToken}` : crypto.randomUUID();
   try {
-    await executeBatch(env.DB, [
-      prepareStmt(
-        env.DB,
-        `UPDATE flows SET ${sets}, updated_at = ? WHERE id = ? AND runtime_revision = ?
-        AND archived_at IS NULL AND monitoring = 1 AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)${taskSql}${directGuard}`,
-        [...setParams, now, input.flowId, input.expectedRuntimeRevision, operationId, ...taskParams, ...directParams],
-      ),
-      prepareStmt(
-        env.DB,
-        `INSERT INTO flow_runtime_mutations
-        (id,flow_id,campaign_id,expected_runtime_revision,runtime_revision,action_type,action_value,task_id,task_revision)
-        SELECT ?,id,campaign_id,?,runtime_revision,?,?,?,? FROM flows WHERE id = ? AND runtime_revision = ?
-          AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations WHERE id = ?)`,
-        [
-          operationId,
-          input.expectedRuntimeRevision,
-          input.action.type,
-          input.action.value ?? null,
-          input.taskId ?? null,
-          input.expectedTaskRevision ?? null,
-          input.flowId,
-          runtimeRevision,
-          operationId,
-        ],
-      ),
-    ]);
+    const existing = await receipt(env.DB, operationId);
+    if (existing)
+      return sameAction(existing, input)
+        ? applied(env, existing)
+        : { state: "conflict", reason: "lease-action-mismatch" };
+  } catch {
+    return { state: "unavailable", reason: "mutation-store-unavailable" };
+  }
+
+  const runtimeRevision = crypto.randomUUID();
+  try {
+    await executeBatch(env.DB, monitoringMutationStatements(env.DB, input, operationId, runtimeRevision));
   } catch {
     // The transaction can have committed before a transport failure. Inspect once, never reissue it.
-    try {
-      const committed = await receipt(env.DB, operationId);
-      if (committed && sameAction(committed, input)) return applied(env, committed);
-    } catch {
-      /* Outcome remains unknown. */
-    }
-    return { state: "unavailable", reason: "mutation-result-unknown" };
+    return receiptOutcome(env, operationId, input, {
+      state: "unavailable",
+      reason: "mutation-result-unknown",
+    });
   }
-  try {
-    const committed = await receipt(env.DB, operationId);
-    return committed && sameAction(committed, input)
-      ? applied(env, committed)
-      : { state: "conflict", reason: "revision-or-lease-changed" };
-  } catch {
-    return { state: "unavailable", reason: "mutation-result-unknown" };
-  }
+  return receiptOutcome(env, operationId, input, { state: "conflict", reason: "revision-or-lease-changed" });
 }
 
 /** The existing minute Cron retries pending cache snapshots without replaying the business mutation. */
