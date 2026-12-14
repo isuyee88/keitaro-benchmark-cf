@@ -1,10 +1,11 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import {
   buildReportMarkdown,
   detectFalseSuccessSignals,
   evaluateStep,
   extractErrorExcerpt,
+  postPrComment,
   shouldFailWorkflow,
 } from "./pr-test-report.mjs";
 
@@ -57,7 +58,10 @@ test("failed step includes detailed error excerpt in PR report", () => {
 
   assert.equal(step.status, "FAIL");
   assert.equal(step.blockingFailure, true);
-  assert.match(step.excerpt, /AssertionError: expected 'approved' to be 'ignored'/);
+  assert.match(
+    step.excerpt,
+    /AssertionError: expected 'approved' to be 'ignored'/,
+  );
 
   const { markdown, hasBlockingFailure } = buildReportMarkdown({
     evaluatedSteps: [step],
@@ -117,7 +121,39 @@ test("clean passing steps produce PASS verdict without blocking failure", () => 
   assert.match(markdown, /全部测试通过/);
 });
 
-test("extractErrorExcerpt strips ANSI codes", () => {
-  const excerpt = extractErrorExcerpt("\u001b[31mError: boom\u001b[0m");
+test("extractErrorExcerpt strips ANSI codes without control-regex", () => {
+  const esc = String.fromCharCode(27);
+  const excerpt = extractErrorExcerpt(`${esc}[31mError: boom${esc}[0m`);
   assert.equal(excerpt, "Error: boom");
+});
+
+test("postPrComment posts report directly to GitHub PR comments API", async () => {
+  let capturedUrl = "";
+  let capturedBody = "";
+  const mockFetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedBody = String(init?.body ?? "");
+    return {
+      ok: true,
+      status: 201,
+      async json() {
+        return { html_url: "https://github.com/o/r/pull/1494#issuecomment-1" };
+      },
+    };
+  };
+
+  const result = await postPrComment({
+    repo: "isuyee88/keitaro-benchmark-cf",
+    prNumber: "1494",
+    body: "## Report",
+    token: "ghs_test_token",
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    capturedUrl,
+    "https://api.github.com/repos/isuyee88/keitaro-benchmark-cf/issues/1494/comments",
+  );
+  assert.match(capturedBody, /## Report/);
 });
