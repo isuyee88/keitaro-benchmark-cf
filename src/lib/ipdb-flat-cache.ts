@@ -14,7 +14,7 @@
 // 周更（IPDB 更新频率=周，可接受陈旧窗口=周）：重建闸门默认 168h；快照 max-age 24h + SWR 7d；
 // 即更新后最多约 1 天自然可见（或重建后主动 purge），origin 故障时最多再陈旧 7 天。
 import type { Env } from "../types";
-import { contentKvCacheTtlSeconds } from "./env-tuning";
+import { clickIpdbReadMode, contentKvCacheTtlSeconds } from "./env-tuning";
 import {
   IPDB_FLAT_KEY,
   IPDB_FLAT_META_KEY,
@@ -54,10 +54,7 @@ function intFrom(raw: unknown, fallback: number, min: number, max: number): numb
 
 /** 当前是否走扁平快照主路：默认 flat；`d1`/`kv` 走分桶路径（回退/对比）。 */
 export function ipdbFlatReadEnabled(env: Pick<FlatEnv, "CLICK_IPDB_READ_MODE">): boolean {
-  const mode = String(env.CLICK_IPDB_READ_MODE ?? "flat")
-    .trim()
-    .toLowerCase();
-  return mode !== "kv" && mode !== "d1";
+  return clickIpdbReadMode(env) === "flat";
 }
 
 export function ipdbFlatL0TtlMs(env: Partial<Pick<FlatEnv, "IPDB_FLAT_L0_TTL_SEC">> = {}): number {
