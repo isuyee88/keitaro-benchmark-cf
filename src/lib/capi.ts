@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
 import { batchInsertAdminLogs } from "./admin-logs";
+import { sha256HexText } from "./crypto-primitives";
 import { mainSettingsSchema } from "./settings";
 
 export const CAPI_SETTINGS_KEY = "capi";
@@ -192,9 +193,8 @@ export interface CapiConversionEventInput {
 }
 
 async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  // 规范化（trim/lowercase）是 CAPI wrapper 的策略；摘要规则委托 crypto-primitives（B04）。
+  return sha256HexText(value.trim().toLowerCase());
 }
 
 function formatFbc(fbclid: string, capturedAtIso?: string): string {

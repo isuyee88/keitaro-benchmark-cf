@@ -5,7 +5,7 @@
 // 向后兼容：没有活跃 administrator 时登录回退 ADMIN_USERNAME/ADMIN_PASSWORD 环境凭据（旧单管理员）。
 import type { D1Database } from "@cloudflare/workers-types";
 import { queryOne } from "../infra/db";
-import { constantTimeEqualBytes } from "./crypto-primitives";
+import { constantTimeEqualBytes, sha256HexText } from "./crypto-primitives";
 
 export const ROLES = ["member", "administrator"] as const;
 export type Role = (typeof ROLES)[number];
@@ -184,8 +184,7 @@ export function apiKeyPublic(row: ApiKeyRow): ApiKeyPublic {
 
 /** sha256 十六进制摘要：用于存储（验证时对同一串再次摘要，明文不入库）。 */
 export async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", enc.encode(value));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256HexText(value);
 }
 
 const KEY_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
