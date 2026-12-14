@@ -104,7 +104,7 @@ export interface Env {
   IPDB_ASN_MISSING_TTL_MS?: string;
   /** #1187：IP 声誉分桶 Cache API 边缘缓存 TTL（秒，默认 86400 = 24 小时，允许 60..604800）。 */
   IPDB_BUCKET_CACHE_TTL_SEC?: string;
-  /** #IPDB-Flat（方案 C）：IPDB 读取主路：flat（扁平快照，默认）| d1 | kv。 */
+  /** #IPDB-Flat / #IP-Rep-Opt：IPDB 读取主路：flat（扁平快照，默认；未命中回退 D1→KV）| d1 | kv。 */
   CLICK_IPDB_READ_MODE?: string;
   /** 周更重建闸门（小时，默认 168=7 天；meta 缺失或超窗才重建；手动重建不受限）。 */
   IPDB_REBUILD_INTERVAL_HOURS?: string;

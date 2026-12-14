@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeIpDbSettings } from "../../shared/ip-db-sources";
 import { readIpIndexStatus, rebuildIpReputationIndex } from "./ip-reputation-build";
 import { parseBucket } from "./ip-reputation-index";
 import { IPDB_FLAT_KEY, IPDB_FLAT_META_KEY, decodeFlatSnapshot } from "./ip-reputation-flat";
+import { readD1Bucket } from "./ip-index-d1";
+import { createTestD1 } from "./testing/sqlite-d1";
 
 class MemoryKV {
   readonly values = new Map<string, string>();
@@ -77,6 +79,7 @@ describe("rebuildIpReputationIndex", () => {
       generation: "gen-test",
       builtAt: "2026-11-25T08:00:00.000Z",
     });
+    expect(result.d1Written).toBe(0); // 未传 DB → 不双写
   });
 
   it("builds an empty generation when no IP sources are enabled", async () => {
@@ -118,6 +121,60 @@ describe("rebuildIpReputationIndex", () => {
       rebuildIpReputationIndex({ IP_DB_CACHE: kv as never }, config, { nowMs: 1, generation: "emptyish" }),
     ).rejects.toThrow("produced no entries");
     expect(kv.values.get("ipdb:idx:gen")).toBeUndefined();
+  });
+});
+
+describe("rebuildIpReputationIndex D1 dual-write", () => {
+  it("dual-writes v4/v6 buckets into D1 when DB is present (ASN/meta keys excluded)", async () => {
+    const kv = seededKv();
+    const db = await createTestD1();
+    try {
+      const result = await rebuildIpReputationIndex({ IP_DB_CACHE: kv as never, DB: db }, config, {
+        nowMs: Date.parse("2026-11-25T08:00:00.000Z"),
+        generation: "gen-test",
+      });
+      // 两个 v4 桶（171 tor / 45 mullvad）写进 D1；ASN 与 meta 键不落 D1。
+      expect(result.d1Written).toBe(2);
+      await expect(readD1Bucket(db, "gen-test", "v4", "171")).resolves.toContain("171.25.193.25");
+      await expect(readD1Bucket(db, "gen-test", "v4", "45")).resolves.toContain("45.142.26.2");
+      await expect(readD1Bucket(db, "gen-test", "v6", "45")).resolves.toBeNull();
+      const rows = (await db.prepare("SELECT family, bucket FROM ip_index_buckets ORDER BY family, bucket").all()) as {
+        results: Array<{ family: string; bucket: string }>;
+      };
+      expect(rows.results).toEqual([
+        { family: "v4", bucket: "171" },
+        { family: "v4", bucket: "45" },
+      ]);
+      // KV 指针仍照常切
+      expect(kv.values.get("ipdb:idx:gen")).toBe("gen-test");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not block index publish when D1 dual-write fails", async () => {
+    const kv = seededKv();
+    const failingDb = {
+      prepare: () => {
+        throw new Error("d1 down");
+      },
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const result = await rebuildIpReputationIndex({ IP_DB_CACHE: kv as never, DB: failingDb as never }, config, {
+        nowMs: 1,
+        generation: "gen-fail",
+      });
+      expect(result.d1Written).toBe(0);
+      expect(result.keysWritten).toBeGreaterThan(0);
+      expect(kv.values.get("ipdb:idx:gen")).toBe("gen-fail"); // KV 发布不受阻
+      expect(warn).toHaveBeenCalled();
+      expect(
+        warn.mock.calls.some(([entry]) => (entry as { event?: string })?.event === "ipdb_d1_dualwrite_failed"),
+      ).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

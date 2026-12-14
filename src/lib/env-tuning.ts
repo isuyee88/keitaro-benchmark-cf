@@ -322,6 +322,23 @@ export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_C
   if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.IPDB_BUCKET_CACHE_TTL_SEC, 86_400, 60, 604_800);
 }
+
+/**
+ * IPDB 桶读取模式（#IP-Rep-Opt）：
+ *  - `flat`（默认）：扁平 CIDR 快照主路；主路未命中回退 D1 就近副本 → KV；
+ *  - `d1`：D1 读复制就近副本 → KV；
+ *  - `kv`：仅走 KV（现状，一键回退）。
+ */
+export type IpdbReadMode = "flat" | "d1" | "kv";
+export function clickIpdbReadMode(env?: Partial<Pick<Env, "CLICK_IPDB_READ_MODE">>): IpdbReadMode {
+  const raw = String(env?.CLICK_IPDB_READ_MODE ?? "flat")
+    .trim()
+    .toLowerCase();
+  if (raw === "kv") return "kv";
+  if (raw === "d1") return "d1";
+  return "flat";
+}
+
 /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
 export function slowRequestLogMs(env?: Partial<Pick<Env, "SLOW_REQUEST_LOG_MS">>): number {
   return parseEnvInt(env?.SLOW_REQUEST_LOG_MS, 1_000, 100, 10_000);

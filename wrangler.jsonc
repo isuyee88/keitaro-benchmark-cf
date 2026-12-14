@@ -121,7 +121,8 @@
     "IPDB_ASN_MISSING_TTL_SEC": "15",
     // IPDB 分桶 Cache API 边缘缓存 TTL（秒）：默认 86400（24 小时），允许 60..604800；代际键不可变，长缓存不引入陈旧。
     "IPDB_BUCKET_CACHE_TTL_SEC": "86400",
-    // #IPDB-Flat（方案 C）：IPDB 读取主路（flat=扁平快照主路，回退 D1→KV；d1=分桶 D1 副本；kv=分桶 KV）。
+    // IPDB 桶读取模式（#IP-Rep-Opt / #IPDB-Flat）：flat=扁平 CIDR 快照主路，未命中回退 D1 就近副本→KV；
+    // d1=D1 读复制就近副本→KV；kv=仅 KV（现状，一键回退）。默认 flat；改此变量无需重发。
     "CLICK_IPDB_READ_MODE": "flat",
     // IPDB 周更：重建闸门 168h；可接受陈旧窗口=周（快照 max-age 24h + SWR 7d；L0 SWR 7d）。
     "IPDB_REBUILD_INTERVAL_HOURS": "168",
@@ -283,6 +284,7 @@
       "CLICK_ID_FORMAT": "unified",
       "CLICK_CONFIG_CACHE_TTL": "300",
       "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
+      "CLICK_IPDB_READ_MODE": "flat",
     },
     "flagship": [
       {

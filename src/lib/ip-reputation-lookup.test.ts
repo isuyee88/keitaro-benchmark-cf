@@ -1,6 +1,6 @@
 // ip-reputation-lookup.test.ts —— 点击热路径索引读取的 KV 往返次数与缓存行为。
 // 背景：p95 302 有硬指标（<=300ms），ipdb 每击打 3 次 KV（bucket + hosting ASN + vpn ASN）是尾延迟来源。
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
 import {
   resetIpReputationGenerationMemo,
@@ -13,6 +13,7 @@ import {
 import type { IpReputationSettings } from "../../shared/ip-reputation";
 import { buildIpIndex, serializeBucket } from "./ip-reputation-index";
 import { buildFlatSnapshot } from "./ip-reputation-flat";
+import { createTestD1 } from "./testing/sqlite-d1";
 
 const GEN = "g-test";
 
@@ -523,5 +524,156 @@ describe("#1187 IPDB KV 读的边缘缓存", () => {
       { cacheTtl?: number },
     ];
     expect(genCallCustom[1]).toEqual({ cacheTtl: 300 });
+  });
+});
+
+describe("classifyClickIp D1 就近副本读（CLICK_IPDB_READ_MODE=flat|d1|kv）", () => {
+  const MULLVAD_BUCKET = serializeBucket([
+    { n: "45.142.26.2", b: 32, c: "vpn", r: "vpn:mullvad", s: "iplogs-mullvad-relays" },
+  ]);
+  const openDbs: Array<Awaited<ReturnType<typeof createTestD1>>> = [];
+
+  afterEach(() => {
+    for (const db of openDbs.splice(0)) db.close();
+    vi.restoreAllMocks();
+  });
+
+  async function dbWithBucket(generation: string, family: string, bucket: string, payload: string) {
+    const db = await createTestD1();
+    openDbs.push(db);
+    await db
+      .prepare("INSERT INTO ip_index_buckets (generation, family, bucket, payload) VALUES (?, ?, ?, ?)")
+      .bind(generation, family, bucket, payload)
+      .run();
+    return db;
+  }
+
+  const countBucketKv = (kv: { get: ReturnType<typeof vi.fn> }) =>
+    kv.get.mock.calls.filter((c) => String(c[0]).includes(":v4:")).length;
+
+  it("默认（flat）且 D1 有桶：优先读 D1，不再回 KV 桶（KV 桶读计数=0）", async () => {
+    const kv = kvWithIndex();
+    const db = await dbWithBucket(GEN, "v4", "45", MULLVAD_BUCKET);
+    const env = { IP_DB_CACHE: kv, DB: db }; // 无 CLICK_IPDB_READ_MODE → flat
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:mullvad"]);
+    expect(countBucketKv(kv)).toBe(0);
+  });
+
+  it("d1 模式且 D1 有桶：优先读 D1，不再回 KV 桶（KV 桶读计数=0）", async () => {
+    const kv = kvWithIndex();
+    const db = await dbWithBucket(GEN, "v4", "45", MULLVAD_BUCKET);
+    const env = { IP_DB_CACHE: kv, DB: db, CLICK_IPDB_READ_MODE: "d1" };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:mullvad"]);
+    expect(countBucketKv(kv)).toBe(0);
+  });
+
+  it("flat 模式但 D1 缺行：回退 KV 桶读（覆盖不丢）", async () => {
+    const kv = kvWithIndex();
+    const db = await dbWithBucket(GEN, "v4", "999", "[]"); // 桶 45 缺行
+    const env = { IP_DB_CACHE: kv, DB: db };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    // D1 缺 v4:45 → 回退 KV 读到 mullvad → vpn
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:mullvad"]);
+    expect(countBucketKv(kv)).toBeGreaterThan(0);
+  });
+
+  it("d1 模式且 D1 行是坏 JSON：回退 KV（不把故障当 clean）", async () => {
+    const kv = kvWithIndex();
+    const db = await dbWithBucket(GEN, "v4", "45", '{"v":1,"e":[]}');
+    const env = { IP_DB_CACHE: kv, DB: db, CLICK_IPDB_READ_MODE: "d1" };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:mullvad"]);
+    expect(countBucketKv(kv)).toBeGreaterThan(0);
+  });
+
+  it("d1 模式且 D1 读抛错：回退 KV", async () => {
+    const kv = kvWithIndex();
+    const failingDb = {
+      prepare: () => {
+        throw new Error("d1 down");
+      },
+    };
+    const env = { IP_DB_CACHE: kv, DB: failingDb, CLICK_IPDB_READ_MODE: "d1" };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(result.reasons).toEqual(["vpn:mullvad"]);
+    expect(countBucketKv(kv)).toBeGreaterThan(0);
+  });
+
+  it("D1 坏 JSON 且 KV 桶读也失败：返回 unclassified，不把故障当 clean", async () => {
+    const baseKv = kvWithIndex();
+    const baseGet = baseKv.get as unknown as (key: string) => Promise<string | null>;
+    const failingKv = {
+      get: vi.fn(async (key: string) => {
+        if (key.includes(":v4:")) throw new Error("kv bucket down");
+        return baseGet(key);
+      }),
+      put: baseKv.put,
+    } as unknown as KVNamespace & { get: ReturnType<typeof vi.fn> };
+    const db = await dbWithBucket(GEN, "v4", "45", "not-json");
+    const env = { IP_DB_CACHE: failingKv, DB: db, CLICK_IPDB_READ_MODE: "flat" };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("unclassified");
+    expect(result.proxy).toBe(false);
+    expect(result.score).toBe(0);
+  });
+
+  it("kv 模式：完全走 KV，不触 D1", async () => {
+    const kv = kvWithIndex();
+    const db = await dbWithBucket(GEN, "v4", "45", MULLVAD_BUCKET);
+    const prepareSpy = vi.spyOn(db, "prepare");
+    const env = { IP_DB_CACHE: kv, DB: db, CLICK_IPDB_READ_MODE: "kv" };
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 1,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(countBucketKv(kv)).toBeGreaterThan(0);
+    expect(prepareSpy).not.toHaveBeenCalled();
   });
 });

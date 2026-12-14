@@ -2,9 +2,11 @@
 // 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
 import type { Env } from "../types";
 import { readKvJson, readKvText, writeKvText } from "../infra/cache";
+import { writeD1Buckets, type IpBucketRow } from "./ip-index-d1";
+import type { DbLike } from "../infra/db";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
-import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
+import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket, type BuiltIpIndex } from "./ip-reputation-index";
 import {
   IPDB_FLAT_KEY,
   IPDB_FLAT_META_KEY,
@@ -18,6 +20,9 @@ import {
 // 避免 7 天 TTL 与周更周期贴死导致重建稍延迟就整代失效。写序仍为「数据键 → 扁平快照 → 指针最后」。
 const INDEX_TTL_SECONDS = 30 * 86_400;
 const WRITE_CONCURRENCY = 25;
+
+/** 重建入参：KV 必选；DB 可选（存在时双写 D1 索引表）。 */
+type RebuildEnv = Pick<Env, "IP_DB_CACHE"> & { DB?: DbLike | null };
 
 /** 原始文件读取失败：整轮作废，绝不发布半套索引。 */
 export class IpIndexReadError extends Error {
@@ -45,6 +50,8 @@ export interface IpIndexBuildResult {
   flatKeysWritten: number;
   /** #IPDB-Flat：扁平快照字节数。 */
   flatBytes: number;
+  /** 双写 D1 成功行数；未启用 DB 或 D1 失败时为 0（KV 照常发布）。 */
+  d1Written: number;
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -98,8 +105,74 @@ async function readRawSourcesStrict(
   return raw;
 }
 
-export async function rebuildIpReputationIndex(
+/** 从重建 records 里筛出 v4/v6 桶（ASN/meta 键不落 D1）。 */
+function toD1RowsFromRecords(
+  generation: string,
+  records: ReadonlyArray<{ key: string; value: string }>,
+): IpBucketRow[] {
+  const prefix = `ipdb:idx:${generation}:`;
+  const rows: IpBucketRow[] = [];
+  for (const record of records) {
+    const rest = record.key.startsWith(prefix) ? record.key.slice(prefix.length) : "";
+    const family = rest.startsWith("v4:") ? ("v4" as const) : rest.startsWith("v6:") ? ("v6" as const) : null;
+    if (!family) continue;
+    const bucket = rest.slice(3);
+    if (!bucket || bucket.includes(":")) continue;
+    rows.push({ family, bucket, payload: record.value });
+  }
+  return rows;
+}
+
+/**
+ * 双写 D1（幂等）。失败仅告警、返回 0，不阻断 KV 发布——
+ * 读侧 D1 缺行/坏 JSON 会回退 KV，「缓存故障不把不可服务置成可服务」。
+ */
+async function dualWriteD1Buckets(
+  env: RebuildEnv,
+  generation: string,
+  records: ReadonlyArray<{ key: string; value: string }>,
+): Promise<number> {
+  if (!env.DB) return 0;
+  const rows = toD1RowsFromRecords(generation, records);
+  try {
+    const outcome = await writeD1Buckets(env.DB, generation, rows);
+    return outcome.written;
+  } catch (error) {
+    console.warn({
+      event: "ipdb_d1_dualwrite_failed",
+      generation,
+      buckets: rows.length,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return 0;
+  }
+}
+
+/** #IPDB-Flat（方案 C）：写扁平合并快照（固定当前键 + 版本化键 + 小 meta）；失败抛错 → 指针不切换。 */
+async function publishFlatSnapshot(
   env: Pick<Env, "IP_DB_CACHE">,
+  index: BuiltIpIndex,
+  generation: string,
+  builtAt: string,
+): Promise<{ keys: number; bytes: number }> {
+  const flatSnapshot = buildFlatSnapshot(index, { generation, builtAt });
+  const flatRaw = serializeFlatSnapshot(flatSnapshot);
+  const results = await Promise.all([
+    writeKvText(env.IP_DB_CACHE, IPDB_FLAT_KEY, flatRaw, INDEX_TTL_SECONDS),
+    writeKvText(env.IP_DB_CACHE, `${IPDB_FLAT_VERSION_PREFIX}${generation}`, flatRaw, INDEX_TTL_SECONDS),
+    writeKvText(
+      env.IP_DB_CACHE,
+      IPDB_FLAT_META_KEY,
+      JSON.stringify({ ...flatSnapshotMeta(flatSnapshot), bytes: flatRaw.length }),
+      INDEX_TTL_SECONDS,
+    ),
+  ]);
+  if (results.some((ok) => !ok)) throw new Error("kv put failed: flat ip snapshot");
+  return { keys: 3, bytes: flatRaw.length };
+}
+
+export async function rebuildIpReputationIndex(
+  env: RebuildEnv,
   config: IpDbSettings,
   opts: { nowMs?: number; generation?: string } = {},
 ): Promise<IpIndexBuildResult> {
@@ -155,21 +228,12 @@ export async function rebuildIpReputationIndex(
       }),
     );
   }
-  // #IPDB-Flat（方案 C）：编译扁平合并 CIDR 区间快照（isolate 内存二分匹配 + 分层缓存/SWR 的 origin）。
-  // 快照含 ASN 小名单（与 CIDR 分区承载，避免冷 colo 额外 KV 读）；固定当前键 + 版本化键 + 小 meta。
-  const flatSnapshot = buildFlatSnapshot(index, { generation, builtAt });
-  const flatRaw = serializeFlatSnapshot(flatSnapshot);
-  const flatWritten = await Promise.all([
-    writeKvText(env.IP_DB_CACHE, IPDB_FLAT_KEY, flatRaw, INDEX_TTL_SECONDS),
-    writeKvText(env.IP_DB_CACHE, `${IPDB_FLAT_VERSION_PREFIX}${generation}`, flatRaw, INDEX_TTL_SECONDS),
-    writeKvText(
-      env.IP_DB_CACHE,
-      IPDB_FLAT_META_KEY,
-      JSON.stringify({ ...flatSnapshotMeta(flatSnapshot), bytes: flatRaw.length }),
-      INDEX_TTL_SECONDS,
-    ),
-  ]);
-  if (flatWritten.some((ok) => !ok)) throw new Error("kv put failed: flat ip snapshot");
+  // #IPDB-Flat（方案 C）：编译并写扁平快照（isolate 内存二分匹配 + 分层缓存/SWR 的 origin）。
+  const flatPublished = await publishFlatSnapshot(env, index, generation, builtAt);
+
+  // 双写 D1：把 v4/v6 桶（ASN/meta 键不落 D1，读侧 ASN 走 Flagship/KV）写入 ip_index_buckets。
+  // D1 失败不阻断索引发布（KV 指针照常切）。
+  const d1Written = await dualWriteD1Buckets(env, generation, records);
   // 指针最后写，并与数据同 TTL：过期后代际整体失效（读取方回落 unclassified），不会指向已过期数据。
   const genOk = await writeKvText(env.IP_DB_CACHE, "ipdb:idx:gen", generation, INDEX_TTL_SECONDS);
   if (!genOk) throw new Error("kv put failed: ipdb:idx:gen");
@@ -180,8 +244,9 @@ export async function rebuildIpReputationIndex(
     keysWritten: records.length,
     sources: index.counts,
     buckets: { v4: index.v4.size, v6: index.v6.size },
-    flatKeysWritten: 3,
-    flatBytes: flatRaw.length,
+    flatKeysWritten: flatPublished.keys,
+    flatBytes: flatPublished.bytes,
+    d1Written,
   };
 }
 

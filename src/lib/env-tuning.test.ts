@@ -3,6 +3,7 @@ import {
   backfillConversionIntervalMinutes,
   botIpdbSyncBudgetMs,
   capacityHighWatermarkTtlMs,
+  clickIpdbReadMode,
   clickRawContextMode,
   closedClicksCacheTtlSeconds,
   configPrewarmActiveWindowHours,
@@ -151,6 +152,16 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "80.4" })).toBe(80); // 取整
     expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "bad" })).toBe(0);
     expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "" })).toBe(0);
+  });
+  it("clickIpdbReadMode defaults to flat and accepts flat|d1|kv (unknown values fall back to flat)", () => {
+    expect(clickIpdbReadMode()).toBe("flat");
+    expect(clickIpdbReadMode({})).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "flat" })).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "d1" })).toBe("d1");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: " KV " })).toBe("kv");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "D1" })).toBe("d1");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "unknown" })).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "" })).toBe("flat");
   });
   it("configSelectorSwrSeconds defaults 30, allows 0..300 (0 disables SWR)", () => {
     expect(configSelectorSwrSeconds()).toBe(30);
