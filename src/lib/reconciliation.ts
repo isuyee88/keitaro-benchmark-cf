@@ -23,6 +23,7 @@
 // 只读纪律：本模块全部 SELECT，绝不写业务数据；唯一写路径是 admin_logs 观测落痕（软指标表）。
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
+import { round2 as round2Money } from "./money";
 import type { AdminLogEntry } from "./admin-logs";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-dataset";
 import { conversionMetricConditions, type MetricConversionType } from "./report";
@@ -96,7 +97,7 @@ export interface I1Result {
   diffBuckets: LedgerDiffBucket[];
 }
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
+const round2 = round2Money;
 
 /** 差异按桶归因：报表引擎口径（types=undefined）为 status='approved' 计入 conversions/revenue，
  *  status='rejected' 计入 rejected；capacity_counted 不参与报表口径（仅 offer 容量计数），
