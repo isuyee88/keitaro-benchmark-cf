@@ -13,6 +13,8 @@ import { syncCampaignFlows } from "./flow-config";
 import { flowLiveForAnyCampaignSql, flowOwnerCampaignIdSql } from "./flow-visibility";
 
 type Row = Record<string, unknown>;
+/** flowSchema 解析后的具体载荷类型（字段具名，供校验助手直接使用）。 */
+type ParsedFlow = ReturnType<typeof flowSchema.parse>;
 type Failure = { ok: false; status: 400 | 404 | 409; error: string };
 type InsertResult = Failure | { ok: true; row: Row; monitoring_tasks_copied: number };
 const fail = (status: Failure["status"], error: string): Failure => ({ ok: false, status, error });
@@ -115,16 +117,11 @@ async function validReferences(db: D1Database, table: "offers" | "landings", ids
   return rows.length === ids.length;
 }
 
-/** One write batch creates a complete draft or leaves no parent, child, task or publication residue. */
-export async function insertFavouriteFlow(
-  db: D1Database,
-  kv: KVNamespace | undefined,
-  sourceId: string,
-  targetCampaignId: string,
-  requestUrl: string,
-): Promise<InsertResult> {
-  // Configuration and task versions must come from the same read transaction.
-  const read = await executeBatch<Row>(db, [
+type ReadBatch = Array<{ results: Row[] }>;
+
+/** 配置与任务版本必须在同一个读事务里取到（防父子代次错配）。 */
+async function readFavouriteBatch(db: D1Database, sourceId: string, targetCampaignId: string): Promise<ReadBatch> {
+  return (await executeBatch<Row>(db, [
     prepareStmt(
       db,
       `SELECT f.*,
@@ -144,31 +141,15 @@ export async function insertFavouriteFlow(
       WHERE task.flow_id=? AND budget.n<=${MAX_TASKS} AND budget.bytes<=${MAX_JSON_BYTES} ORDER BY task.id`,
       [sourceId, sourceId],
     ),
-  ]);
-  const source = read[0].results[0];
-  if (!source || !read[1].results[0]) return fail(404, "Favourite Flow or Campaign not found");
-  if (Number(source.insert_task_count) > MAX_TASKS || Number(source.insert_task_bytes) > MAX_JSON_BYTES)
-    return fail(
-      400,
-      "Favourite Flow exceeds the atomic insertion budget of 1000 Monitoring tasks or 1 MB of task configuration",
-    );
-  const original = flowSchema.safeParse(source);
-  if (!original.success) return fail(400, "Favourite Flow configuration is invalid; repair the source Flow");
-  const parsed = flowSchema.safeParse({
-    ...original.data,
-    name: copyName(original.data.name),
-    campaign_id: targetCampaignId,
-    state: "inactive",
-    is_default: 0,
-  });
-  if (!parsed.success) return fail(400, "Favourite Flow is not valid in the target Campaign");
-  const next = parsed.data;
-  const children: Row[][] = [];
-  for (let index = 0; index < collections.length; index++) {
-    const collection = collections[index];
-    const rows = read[index + 2].results.map((row) => project(row, collection.columns));
-    // SQLite pool references are INTEGER, while API contracts use string identifiers.
-    const normalized = rows.map((row) =>
+  ])) as ReadBatch;
+}
+
+/** 子表行投影 + SQLite 池引用(INTEGER) → 契约字符串标识（API 用 string）。 */
+function normalizedChildRows(read: ReadBatch, index: number): Row[] {
+  const { columns } = collections[index];
+  return read[index + 2].results
+    .map((row) => project(row, columns))
+    .map((row) =>
       Object.fromEntries(
         Object.entries(row).map(([key, value]) => [
           key,
@@ -176,13 +157,38 @@ export async function insertFavouriteFlow(
         ]),
       ),
     );
-    const child = collection.schema.safeParse(normalized);
-    if (!child.success) return fail(400, "Favourite Flow schema is invalid; repair the source Flow");
+}
+
+type FavouritePayload =
+  | { ok: true; source: Row; next: Row; children: Row[][]; tasks: Row[]; offerIds: string[]; landingIds: string[] }
+  | { ok: false; status: Failure["status"]; error: string };
+
+/** 任务预算超限错误文案；通过 → null。 */
+function favouriteBudgetError(source: Row): string | null {
+  if (Number(source.insert_task_count) > MAX_TASKS || Number(source.insert_task_bytes) > MAX_JSON_BYTES)
+    return "Favourite Flow exceeds the atomic insertion budget of 1000 Monitoring tasks or 1 MB of task configuration";
+  return null;
+}
+
+/** 三张子表现有行（含字符串化引用）经各自 schema 校验；任一张非法 → null。 */
+function validatedChildren(read: ReadBatch): Row[][] | null {
+  const children: Row[][] = [];
+  for (let index = 0; index < collections.length; index++) {
+    const child = collections[index].schema.safeParse(normalizedChildRows(read, index));
+    if (!child.success) return null;
     children.push(child.data);
   }
-  if (next.direct_url && !validFlowDirectUrl(next.direct_url, requestUrl))
-    return fail(400, "Favourite Flow Direct URL must be external HTTPS without credentials");
-  if (
+  return children;
+}
+
+/** 直接出站 URL 合法或非 direct（复制源可放行）。 */
+function directUrlCopiable(next: ParsedFlow, requestUrl: string): boolean {
+  return !next.direct_url || validFlowDirectUrl(next.direct_url, requestUrl);
+}
+
+/** 子表/父字段/独立模式的 schema 冲突检测。 */
+function favouriteSchemaConflicts(next: ParsedFlow, children: Row[][]): boolean {
+  return (
     inspectFlowSchema({
       directUrl: next.direct_url,
       actionType: next.action_type,
@@ -193,46 +199,102 @@ export async function insertFavouriteFlow(
       landingPool: children[1],
       offerPool: children[2],
     }).conflicts ||
-    (next.landing_offer_mode === "independent" && next.action_payload)
-  )
-    return fail(400, "Favourite Flow contains conflicting schema settings");
-  if (
-    next.action_type === "send_to_campaign" &&
-    !(await validateCampaignTransferTarget(db, next.action_payload, targetCampaignId)).ok
-  )
-    return fail(400, "Send to Campaign requires a different, active, unarchived Campaign");
+    (next.landing_offer_mode === "independent" && Boolean(next.action_payload))
+  );
+}
+
+/** send_to_campaign 转移目标校验（非该动作恒通过）。 */
+async function favouriteTransferOk(db: D1Database, next: ParsedFlow, targetCampaignId: string): Promise<boolean> {
+  return (
+    next.action_type !== "send_to_campaign" ||
+    (await validateCampaignTransferTarget(db, next.action_payload ?? "", targetCampaignId)).ok
+  );
+}
+
+/** 源/目标/子表/任务全部校验 + 解析，产出最终载荷（或明确的失败桥码）。 */
+async function favouritePayload(
+  db: D1Database,
+  read: ReadBatch,
+  sourceId: string,
+  targetCampaignId: string,
+  requestUrl: string,
+): Promise<FavouritePayload> {
+  const source = read[0].results[0];
+  if (!source || !read[1].results[0]) return { ok: false, status: 404, error: "Favourite Flow or Campaign not found" };
+  const budgetError = favouriteBudgetError(source);
+  if (budgetError) return { ok: false, status: 400, error: budgetError };
+  const original = flowSchema.safeParse(source);
+  if (!original.success)
+    return { ok: false, status: 400, error: "Favourite Flow configuration is invalid; repair the source Flow" };
+  const parsed = flowSchema.safeParse({
+    ...original.data,
+    name: copyName(original.data.name),
+    campaign_id: targetCampaignId,
+    state: "inactive",
+    is_default: 0,
+  });
+  if (!parsed.success) return { ok: false, status: 400, error: "Favourite Flow is not valid in the target Campaign" };
+  const next = parsed.data;
+  const children = validatedChildren(read);
+  if (children === null)
+    return { ok: false, status: 400, error: "Favourite Flow schema is invalid; repair the source Flow" };
+  if (!directUrlCopiable(next, requestUrl))
+    return { ok: false, status: 400, error: "Favourite Flow Direct URL must be external HTTPS without credentials" };
+  if (favouriteSchemaConflicts(next, children))
+    return { ok: false, status: 400, error: "Favourite Flow contains conflicting schema settings" };
+  if (!(await favouriteTransferOk(db, next, targetCampaignId)))
+    return { ok: false, status: 400, error: "Send to Campaign requires a different, active, unarchived Campaign" };
 
   const tasks: Row[] = [];
   const sourceTasks = read[5].results;
   for (const task of sourceTasks) {
     const parsedTask = monitoringTaskSchema.safeParse(task);
-    if (!parsedTask.success) return fail(400, "Favourite Flow Monitoring task is invalid; repair the source task");
+    if (!parsedTask.success)
+      return { ok: false, status: 400, error: "Favourite Flow Monitoring task is invalid; repair the source task" };
     tasks.push({ ...project(parsedTask.data, taskColumns), state: "paused" });
   }
-  const references = (key: "offer_id" | "landing_id") => [
+  const offerIds = favouriteReferenceIds(next, children, tasks, "offer_id");
+  const landingIds = favouriteReferenceIds(next, children, tasks, "landing_id");
+  if (!(await validReferences(db, "offers", offerIds)) || !(await validReferences(db, "landings", landingIds)))
+    return { ok: false, status: 400, error: "Favourite Flow targets must exist and not be archived" };
+  return { ok: true, source, next, children, tasks, offerIds, landingIds };
+}
+
+/** 收集父子行 + 监控任务的 offer/landing 引用（含 send 类任务的 offer 目标）。 */
+function favouriteReferenceIds(next: Row, children: Row[][], tasks: Row[], key: "offer_id" | "landing_id"): string[] {
+  const fromTasks =
+    key === "offer_id" ? tasks.filter((task) => task.target_type === "offer").map((task) => task.target_value) : [];
+  return [
     ...new Set(
-      [
-        next[key],
-        ...children.flatMap((rows) => rows.map((row) => row[key])),
-        ...(key === "offer_id"
-          ? tasks.filter((task) => task.target_type === "offer").map((task) => task.target_value)
-          : []),
-      ].filter((id): id is string => typeof id === "string" && id.length > 0),
+      [next[key], ...children.flatMap((rows) => rows.map((row) => row[key])), ...fromTasks].filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      ),
     ),
   ];
-  const offerIds = references("offer_id");
-  const landingIds = references("landing_id");
-  if (!(await validReferences(db, "offers", offerIds)) || !(await validReferences(db, "landings", landingIds)))
-    return fail(400, "Favourite Flow targets must exist and not be archived");
+}
 
-  const revision = crypto.randomUUID();
-  const runtimeRevision = crypto.randomUUID();
-  const row: Row = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
+/** 守卫 + 参数 + 父行/子表/任务批量 INSERT + 读回新行；仍是单次原子 executeBatch。 */
+function buildFavouriteStatements(
+  db: D1Database,
+  ctx: {
+    read: ReadBatch;
+    sourceId: string;
+    targetCampaignId: string;
+    next: Row;
+    row: Row;
+    source: Row;
+    children: Row[][];
+    tasks: Row[];
+    offerIds: string[];
+    landingIds: string[];
+    taskManifest: string;
+    taskPayload: string;
+    revision: string;
+    runtimeRevision: string;
+  },
+): D1PreparedStatement[] {
+  const { read, sourceId, targetCampaignId, next, row, source, children, offerIds, landingIds } = ctx;
   const fields = ENTITIES.flows.fields;
-  const taskManifest = manifest(sourceTasks, ["id", "task_revision", ...taskColumns]);
-  const taskPayload = JSON.stringify(tasks);
-  if ([taskManifest, taskPayload].some((value) => new TextEncoder().encode(value).length > MAX_JSON_BYTES))
-    return fail(400, "Favourite Flow Monitoring task configuration exceeds the 1 MB atomic insertion budget");
   const guards = [
     "source.id = ?",
     "source.is_favourite = 1",
@@ -257,10 +319,10 @@ export async function insertFavouriteFlow(
     targetCampaignId,
     ...fields.map((field) => source[field] ?? null),
     ...collections.map(({ columns }, index) => manifest(read[index + 2].results, ["id", ...columns])),
-    taskManifest,
+    ctx.taskManifest,
     JSON.stringify(offerIds),
     JSON.stringify(landingIds),
-    ...(next.action_type === "send_to_campaign" ? [next.action_payload!.trim(), targetCampaignId] : []),
+    ...(next.action_type === "send_to_campaign" ? [String(next.action_payload).trim(), targetCampaignId] : []),
   ];
   const statements = [
     prepareStmt(
@@ -271,7 +333,7 @@ export async function insertFavouriteFlow(
     ),
   ];
   const parent = "created.schema_revision = ? AND created.runtime_revision = ? AND created.campaign_id = ?";
-  const parentParameters = [revision, runtimeRevision, targetCampaignId];
+  const parentParameters = [ctx.revision, ctx.runtimeRevision, targetCampaignId];
   const appendChildren = (table: string, columns: readonly string[], payload: string, order: string) =>
     statements.push(
       prepareStmt(
@@ -292,8 +354,48 @@ export async function insertFavouriteFlow(
       "CAST(json_extract(child.value,'$.position') AS INTEGER),CAST(child.key AS INTEGER)",
     );
   }
-  appendChildren("monitoring_tasks", taskColumns, taskPayload, "CAST(child.key AS INTEGER)");
+  appendChildren("monitoring_tasks", taskColumns, ctx.taskPayload, "CAST(child.key AS INTEGER)");
   statements.push(prepareStmt(db, `SELECT created.* FROM flows AS created WHERE ${parent}`, parentParameters));
+  return statements;
+}
+
+/** One write batch creates a complete draft or leaves no parent, child, task or publication residue. */
+export async function insertFavouriteFlow(
+  db: D1Database,
+  kv: KVNamespace | undefined,
+  sourceId: string,
+  targetCampaignId: string,
+  requestUrl: string,
+): Promise<InsertResult> {
+  const read = await readFavouriteBatch(db, sourceId, targetCampaignId);
+  const payload = await favouritePayload(db, read, sourceId, targetCampaignId, requestUrl);
+  if (!payload.ok) return fail(payload.status, payload.error);
+  const { source, next, children, tasks, offerIds, landingIds } = payload;
+
+  const revision = crypto.randomUUID();
+  const runtimeRevision = crypto.randomUUID();
+  const row: Row = { ...next, schema_revision: revision, runtime_revision: runtimeRevision };
+  const taskManifest = manifest(read[5].results, ["id", "task_revision", ...taskColumns]);
+  const taskPayload = JSON.stringify(tasks);
+  if ([taskManifest, taskPayload].some((value) => new TextEncoder().encode(value).length > MAX_JSON_BYTES))
+    return fail(400, "Favourite Flow Monitoring task configuration exceeds the 1 MB atomic insertion budget");
+
+  const statements = buildFavouriteStatements(db, {
+    read,
+    sourceId,
+    targetCampaignId,
+    next,
+    row,
+    source,
+    children,
+    tasks,
+    offerIds,
+    landingIds,
+    taskManifest,
+    taskPayload,
+    revision,
+    runtimeRevision,
+  });
   // A thrown transport error may have committed remotely. The route labels it unknown, never retries.
   const result = await executeBatch<Row>(db, statements);
   const inserted = result.at(-1)!.results[0];
