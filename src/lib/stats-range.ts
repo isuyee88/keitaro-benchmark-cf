@@ -149,90 +149,103 @@ export interface AeRetentionDisclosure {
   retentionDays: number;
 }
 
-export async function dimensionRange(
-  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
-  dim: Dim,
-  fromISO: string,
-  toISO: string,
-  nowMs = Date.now(),
-  reportTimezone = "Asia/Shanghai",
-  opts?: RangeQueryOptions,
-): Promise<{
+type DimensionRangeResult = {
   rows: RangeTotals[];
   source: RangeSource;
   coverage: Coverage;
   hasMore: boolean;
   retention?: AeRetentionDisclosure;
-}> {
-  const from = Date.parse(fromISO);
-  const to = Date.parse(toISO);
-  if (!DIMS.includes(dim)) throw new Error(`unsupported dim: ${dim}`);
-  if (Number.isNaN(from) || Number.isNaN(to) || to <= from) throw new Error("invalid range");
-  const { limit, offset } = normalizePagination(opts);
+};
 
-  // Dimensions not materialized in click_stats_hourly (sub_id_1..10) have no D1 history: read the whole range from
-  // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage + the same AE
-  // retention truncation disclosure as /over & /group, never dropped silently.
-  if (!DIM_D1_COL[dim]) {
-    const retentionStartMs = nowMs - AE_RETENTION_DAYS * 86_400_000;
-    const truncatedRetention = from < retentionStartMs;
-    const aeFrom = truncatedRetention ? new Date(retentionStartMs).toISOString() : fromISO;
-    const rows =
-      Date.parse(aeFrom) < to
-        ? mapDimensionRows(
-            await queryReport<Record<string, unknown>>(
-              env.ANALYTICS_SQL,
-              dimensionRangeQuery(dim, aeFrom, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
-            ),
-            dim,
-          )
-        : [];
-    const mapped = mapAeTotals(rows, dim);
-    const hasMore = mapped.length > limit;
-    return {
-      rows: hasMore ? mapped.slice(0, limit) : mapped,
-      source: "ae",
-      coverage: { hours: 0, rolled: 0, complete: !truncatedRetention },
-      hasMore,
-      ...(truncatedRetention ? { retention: { truncated: true, retentionDays: AE_RETENTION_DAYS } } : {}),
-    };
-  }
+/** 无 D1 历史列维度：全程 AE 读，截断到 AE 保留期并披露 truncated。 */
+async function readAeRetentionRange(
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  nowMs: number,
+  limit: number,
+  offset: number,
+): Promise<DimensionRangeResult> {
+  const retentionStartMs = nowMs - AE_RETENTION_DAYS * 86_400_000;
+  const truncatedRetention = Date.parse(fromISO) < retentionStartMs;
+  const aeFrom = truncatedRetention ? new Date(retentionStartMs).toISOString() : fromISO;
+  const rows =
+    Date.parse(aeFrom) < Date.parse(toISO)
+      ? mapDimensionRows(
+          await queryReport<Record<string, unknown>>(
+            env.ANALYTICS_SQL,
+            dimensionRangeQuery(dim, aeFrom, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
+          ),
+          dim,
+        )
+      : [];
+  const mapped = mapAeTotals(rows, dim);
+  const hasMore = mapped.length > limit;
+  return {
+    rows: hasMore ? mapped.slice(0, limit) : mapped,
+    source: "ae",
+    coverage: { hours: 0, rolled: 0, complete: !truncatedRetention },
+    hasMore,
+    ...(truncatedRetention ? { retention: { truncated: true, retentionDays: AE_RETENTION_DAYS } } : {}),
+  };
+}
 
-  const dayStart = startOfReportDay(nowMs, reportTimezone);
-  const dayStartMs = Date.parse(dayStart);
+/** 完全在今天之前：D1 永久历史段。 */
+async function readD1OnlyRange(
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  limit: number,
+  offset: number,
+): Promise<DimensionRangeResult> {
+  const fetched = await queryD1Totals(env.DB, dim, fromISO, toISO, { limit, offset });
+  const hasMore = fetched.length > limit;
+  return {
+    rows: hasMore ? fetched.slice(0, limit) : fetched,
+    source: "d1",
+    coverage: await rangeCoverage(env.DB, fromISO, toISO),
+    hasMore,
+  };
+}
 
-  // 完全在今天之前：D1 only（永久历史）
-  if (to <= dayStartMs) {
-    const fetched = await queryD1Totals(env.DB, dim, fromISO, toISO, { limit, offset });
-    const hasMore = fetched.length > limit;
-    return {
-      rows: hasMore ? fetched.slice(0, limit) : fetched,
-      source: "d1",
-      coverage: await rangeCoverage(env.DB, fromISO, toISO),
-      hasMore,
-    };
-  }
+/** 完全在今天之内：AE 实时段（外层 KV 5 分钟缓存）。 */
+async function readAeTodayRange(
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  limit: number,
+  offset: number,
+): Promise<DimensionRangeResult> {
+  const rows = mapDimensionRows(
+    await queryReport<Record<string, unknown>>(
+      env.ANALYTICS_SQL,
+      dimensionRangeQuery(dim, fromISO, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
+    ),
+    dim,
+  );
+  const mapped = mapAeTotals(rows, dim);
+  const hasMore = mapped.length > limit;
+  return {
+    rows: hasMore ? mapped.slice(0, limit) : mapped,
+    source: "ae",
+    coverage: { hours: 0, rolled: 0, complete: true },
+    hasMore,
+  };
+}
 
-  // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
-  if (from >= dayStartMs) {
-    const rows = mapDimensionRows(
-      await queryReport<Record<string, unknown>>(
-        env.ANALYTICS_SQL,
-        dimensionRangeQuery(dim, fromISO, toISO, undefined, { limit, offset }, clickAeDataset(env.ENVIRONMENT)),
-      ),
-      dim,
-    );
-    const mapped = mapAeTotals(rows, dim);
-    const hasMore = mapped.length > limit;
-    return {
-      rows: hasMore ? mapped.slice(0, limit) : mapped,
-      source: "ae",
-      coverage: { hours: 0, rolled: 0, complete: true },
-      hasMore,
-    };
-  }
-
-  // 跨今天：D1 历史段 + AE 今天段；每段多取到 offset + limit + 1（上限 2000）以免尾部交错项被提前截断
+/** 跨今天：D1 历史段 + AE 今天段，2 段合并去重；每段多取 offset+limit+1（上限 2000）。 */
+async function readCrossDayRange(
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  dayStart: string,
+  limit: number,
+  offset: number,
+): Promise<DimensionRangeResult> {
   const fetchLimit = Math.min(2000, offset + limit + 1);
   const [d1, aeRows] = await Promise.all([
     queryD1Totals(env.DB, dim, fromISO, dayStart, { limit: fetchLimit, offset: 0 }),
@@ -252,4 +265,37 @@ export async function dimensionRange(
   const merged = mergeAllTotals(d1, mapAeTotals(mapDimensionRows(aeRows, dim), dim));
   const hasMore = merged.length > offset + limit;
   return { rows: merged.slice(offset, offset + limit), source: "d1+ae", coverage, hasMore };
+}
+
+export async function dimensionRange(
+  env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  nowMs = Date.now(),
+  reportTimezone = "Asia/Shanghai",
+  opts?: RangeQueryOptions,
+): Promise<DimensionRangeResult> {
+  const from = Date.parse(fromISO);
+  const to = Date.parse(toISO);
+  if (!DIMS.includes(dim)) throw new Error(`unsupported dim: ${dim}`);
+  if (Number.isNaN(from) || Number.isNaN(to) || to <= from) throw new Error("invalid range");
+  const { limit, offset } = normalizePagination(opts);
+
+  // Dimensions not materialized in click_stats_hourly (sub_id_1..10) have no D1 history: read the whole range from
+  // AE, clamped to AE retention. A start older than retention is reported as incomplete coverage + the same AE
+  // retention truncation disclosure as /over & /group, never dropped silently.
+  if (!DIM_D1_COL[dim]) return readAeRetentionRange(env, dim, fromISO, toISO, nowMs, limit, offset);
+
+  const dayStart = startOfReportDay(nowMs, reportTimezone);
+  const dayStartMs = Date.parse(dayStart);
+
+  // 完全在今天之前：D1 only（永久历史）
+  if (to <= dayStartMs) return readD1OnlyRange(env, dim, fromISO, toISO, limit, offset);
+
+  // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
+  if (from >= dayStartMs) return readAeTodayRange(env, dim, fromISO, toISO, limit, offset);
+
+  // 跨今天：D1 历史段 + AE 今天段
+  return readCrossDayRange(env, dim, fromISO, toISO, dayStart, limit, offset);
 }

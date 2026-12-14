@@ -88,26 +88,70 @@ interface RollupStatusQuery {
   q?: string;
 }
 
+type RollupParam<T> = T | { ok: false; error: string };
+
+function isParamError<T>(value: RollupParam<T>): value is { ok: false; error: string } {
+  return typeof value === "object" && value !== null && "error" in value;
+}
+
+/** limit 1..200 整数校验。 */
+function rollupLimit(query: (key: string) => string | undefined): RollupParam<number> {
+  const limit = Number(query("limit") ?? 48);
+  return Number.isInteger(limit) && limit >= 1 && limit <= 200
+    ? limit
+    : { ok: false, error: "bad limit, 1..200 required" };
+}
+
+/** canonical UTC ISO（可要求整点）参数；缺省 → undefined。 */
+function rollupIsoParam(
+  query: (key: string) => string | undefined,
+  key: string,
+  wholeHour: boolean,
+  label: string,
+): RollupParam<string | undefined> {
+  const value = query(key);
+  if (value === undefined) return undefined;
+  if (!isCanonicalUtcIso(value) || (wholeHour && !isHourISO(value)))
+    return {
+      ok: false,
+      error: wholeHour ? `bad ${label}, whole-hour UTC ISO required` : `bad ${label}, canonical UTC ISO required`,
+    };
+  return value;
+}
+
+/** until_iso：缺省 now；必须 canonical UTC ISO。 */
+function rollupUntil(query: (key: string) => string | undefined): RollupParam<string> {
+  const value = query("until_iso") ?? new Date().toISOString();
+  return isCanonicalUtcIso(value) ? value : { ok: false, error: "bad until_iso, canonical UTC ISO required" };
+}
+
+/** level：ok|error，缺省 undefined。 */
+function rollupLevel(query: (key: string) => string | undefined): RollupParam<"ok" | "error" | undefined> {
+  const raw = query("level");
+  if (raw === undefined) return undefined;
+  return raw === "ok" || raw === "error" ? raw : { ok: false, error: "bad level, ok|error required" };
+}
+
 function parseRollupStatusQuery(
   query: (key: string) => string | undefined,
   queries: (key: string) => string[] | undefined,
 ): { ok: true; value: RollupStatusQuery } | { ok: false; error: string } {
-  const limit = Number(query("limit") ?? 48);
-  const before = query("before");
-  const until = query("until_iso") ?? new Date().toISOString();
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) return { ok: false, error: "bad limit, 1..200 required" };
-  if (before !== undefined && (!isCanonicalUtcIso(before) || !isHourISO(before)))
-    return { ok: false, error: "bad before, whole-hour UTC ISO required" };
-  if (!isCanonicalUtcIso(until)) return { ok: false, error: "bad until_iso, canonical UTC ISO required" };
-  const since = query("since_iso");
-  if (since !== undefined && (!isCanonicalUtcIso(since) || !isHourISO(since)))
-    return { ok: false, error: "bad since_iso, whole-hour UTC ISO required" };
+  const limit = rollupLimit(query);
+  if (isParamError(limit)) return limit;
+  const before = rollupIsoParam(query, "before", true, "before");
+  if (isParamError(before)) return before;
+  const until = rollupUntil(query);
+  if (isParamError(until)) return until;
+  const since = rollupIsoParam(query, "since_iso", true, "since_iso");
+  if (isParamError(since)) return since;
   if (since !== undefined && since >= until) return { ok: false, error: "since_iso must be before until_iso" };
-  const rawLevel = query("level");
-  const level = rawLevel === "ok" || rawLevel === "error" ? rawLevel : undefined;
-  if (rawLevel !== undefined && !level) return { ok: false, error: "bad level, ok|error required" };
+  const level = rollupLevel(query);
+  if (isParamError(level)) return level;
   try {
-    return { ok: true, value: { limit, before, until, since, level, q: parseLogSearch(queries("q")) } };
+    return {
+      ok: true,
+      value: { limit, before, until, since, level, q: parseLogSearch(queries("q")) },
+    };
   } catch (error) {
     return { ok: false, error: (error as Error).message };
   }

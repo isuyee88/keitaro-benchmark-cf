@@ -56,87 +56,23 @@ export async function trackingReadiness(
   return null;
 }
 
-/** Accepts an unsaved next Flow plus schema_rows/landing_pool/offer_pool; does not write. */
-export async function validatePreparedFlowTargets(
+/** send_to_campaign 目标需是不同、active、未归档的 Campaign。 */
+async function campaignTransferDestinationOk(db: D1Database, targetId: string, campaignId: string): Promise<boolean> {
+  if (!targetId || targetId === campaignId) return false;
+  const found = await queryOne(db, "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL", [
+    targetId,
+  ]);
+  return found != null;
+}
+
+/** 每个引用 Landing 的交付检查：类型 local/redirect + 重定向外部域 + 独立/after_click 形状。 */
+async function validatePreparedLandings(
   db: D1Database,
-  detail: Record<string, unknown>,
-  fallbackOfferId: string,
-  requestUrl: string,
-  context: IndependentTargetContext = {},
+  flow: ReturnType<typeof toFlowConfig>,
+  refs: ReturnType<typeof gatherPreparedFlowTargetReferences>,
+  audiences: readonly string[],
+  issue: ReturnType<typeof readOnlyIssue>,
 ): Promise<TrackingReadinessIssue | null> {
-  const flowId = String(detail.id ?? "new");
-  // The Campaign the route is being validated for wins over `detail.campaign_id`, which is the
-  // derived mirror: for a shared Flow the mirror names one arbitrary Campaign, so the
-  // send_to_campaign self-reference check and the domain audience would both be wrong.
-  const campaignId = String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
-  const issue = (
-    targetType: TrackingReadinessIssue["targetType"],
-    targetId: string,
-    reason: string,
-  ): TrackingReadinessIssue => ({ flowId, targetType, targetId, reason });
-  const flow = toFlowConfig(detail);
-  const target = resolveFlowTarget(flow, requestUrl);
-  if (!["paired", "independent"].includes(flow.landingOfferMode ?? ""))
-    return issue("flow", flowId, "unsupported target mode; save a supported Flow configuration");
-  if (target.mode === "direct") return null;
-  if (target.mode === "action") {
-    if (target.actionType === "send_to_campaign") {
-      const targetId = campaignTransferTargetId(flow.actionPayload) ?? "";
-      const destination =
-        targetId && targetId !== campaignId
-          ? await queryOne(db, "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL", [
-              targetId,
-            ])
-          : null;
-      if (!destination)
-        return issue(
-          "campaign",
-          targetId,
-          "missing, inactive or self-referencing; choose an active destination Campaign",
-        );
-    }
-    return null;
-  }
-  if (flow.directUrl || detail.action_type)
-    return issue("flow", flowId, "invalid Direct URL or Action; correct the configured target");
-  const refs = gatherPreparedFlowTargetReferences(detail, fallbackOfferId, requestUrl);
-  if (flow.landingOfferMode === "independent") {
-    const offers = (detail.offer_pool as Array<Record<string, unknown>>).filter((r) => Number(r.weight) > 0);
-    if (!offers.length)
-      return issue("offer", "", "empty independent Offer pool; add an active Offer with positive weight");
-  }
-  for (const ref of refs) {
-    const object = !ref.id
-      ? null
-      : await queryOne(
-          db,
-          ref.type === "campaign"
-            ? "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL"
-            : ref.type === "offer"
-              ? "SELECT id FROM offers WHERE id=? AND status='active' AND archived_at IS NULL"
-              : "SELECT id FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
-          [ref.id],
-        );
-    if (!object)
-      return issue(
-        ref.type,
-        ref.id,
-        "missing, paused or archived; restore this object or select an active replacement",
-      );
-  }
-  const campaign =
-    context.campaign ??
-    (campaignId
-      ? await queryOne<Record<string, unknown>>(db, "SELECT domain_id FROM campaigns WHERE id=?", [campaignId])
-      : null);
-  const domain = campaign?.domain_id
-    ? await queryOne<{ hostname: string }>(db, "SELECT hostname FROM domains WHERE id=?", [campaign.domain_id])
-    : null;
-  const audiences = [
-    new URL(requestUrl).origin,
-    ...(context.trackerOrigin ? [new URL(context.trackerOrigin).origin] : []),
-    ...(domain?.hostname ? [new URL(`https://${domain.hostname}`).origin] : []),
-  ];
   for (const id of [...new Set(refs.filter((ref) => ref.type === "landing").map((ref) => ref.id))]) {
     const landing = await queryOne<Record<string, unknown>>(
       db,
@@ -157,6 +93,19 @@ export async function validatePreparedFlowTargets(
     )
       return issue("landing", id, "use local HTML with an explicit CTA or a valid Redirect URL");
   }
+  return null;
+}
+
+/** Offer 集合准备：independent → prepareIndependentOfferTargets + 激活错误；否则 paired → prepareOfferUrlTargets。 */
+async function resolvePreparedOfferSet(
+  db: D1Database,
+  flow: ReturnType<typeof toFlowConfig>,
+  detail: Record<string, unknown>,
+  refs: ReturnType<typeof gatherPreparedFlowTargetReferences>,
+  requestUrl: string,
+  context: IndependentTargetContext,
+  issue: ReturnType<typeof readOnlyIssue>,
+): Promise<TrackingReadinessIssue | null> {
   if (flow.landingOfferMode === "independent") {
     const offerTargets = await prepareIndependentOfferTargets(db, detail, requestUrl, context);
     if ("error" in offerTargets) return issue("offer", "", offerTargets.error);
@@ -166,14 +115,131 @@ export async function validatePreparedFlowTargets(
       detail.offer_pool as Array<Record<string, unknown>>,
     );
     if (independentIssue) return issue("landing", "", independentIssue);
-  } else {
-    const offers = await prepareOfferUrlTargets(
-      db,
-      refs.filter((ref) => ref.type === "offer").map((ref) => ref.id),
-    );
-    if ("error" in offers) return issue("offer", offers.offerId, offers.error);
+    return null;
+  }
+  const offers = await prepareOfferUrlTargets(
+    db,
+    refs.filter((ref) => ref.type === "offer").map((ref) => ref.id),
+  );
+  if ("error" in offers) return issue("offer", offers.offerId, offers.error);
+  return null;
+}
+
+/** 构造只读 issue（捕获当前 flowId）。 */
+function readOnlyIssue(
+  flowId: string,
+): (targetType: TrackingReadinessIssue["targetType"], targetId: string, reason: string) => TrackingReadinessIssue {
+  return (targetType, targetId, reason) => ({ flowId, targetType, targetId, reason });
+}
+
+/** 每个引用对象的激活校验：campaign/offer/landing 各自 active 且未归档。 */
+async function resolveActiveReferenceTargets(
+  db: D1Database,
+  refs: ReturnType<typeof gatherPreparedFlowTargetReferences>,
+  issue: ReturnType<typeof readOnlyIssue>,
+): Promise<TrackingReadinessIssue | null> {
+  for (const ref of refs) {
+    const object = !ref.id
+      ? null
+      : await queryOne(
+          db,
+          ref.type === "campaign"
+            ? "SELECT id FROM campaigns WHERE id=? AND state='active' AND archived_at IS NULL"
+            : ref.type === "offer"
+              ? "SELECT id FROM offers WHERE id=? AND status='active' AND archived_at IS NULL"
+              : "SELECT id FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+          [ref.id],
+        );
+    if (!object)
+      return issue(
+        ref.type,
+        ref.id,
+        "missing, paused or archived; restore this object or select an active replacement",
+      );
   }
   return null;
+}
+
+/** 重定向审计受众：请求域 + tracker 域 + Campaign 绑定域名（未配置则只取前者）。 */
+async function resolveAudienceOrigins(
+  db: D1Database,
+  requestUrl: string,
+  context: IndependentTargetContext,
+  campaignId: string,
+): Promise<string[]> {
+  const campaign =
+    context.campaign ??
+    (campaignId
+      ? await queryOne<Record<string, unknown>>(db, "SELECT domain_id FROM campaigns WHERE id=?", [campaignId])
+      : null);
+  const domain = campaign?.domain_id
+    ? await queryOne<{ hostname: string }>(db, "SELECT hostname FROM domains WHERE id=?", [campaign.domain_id])
+    : null;
+  return [
+    new URL(requestUrl).origin,
+    ...(context.trackerOrigin ? [new URL(context.trackerOrigin).origin] : []),
+    ...(domain?.hostname ? [new URL(`https://${domain.hostname}`).origin] : []),
+  ];
+}
+
+/** 校验所用 Campaign id：上下文优先（共享 Flow 的 mirror 不做依据）。 */
+function preparedCampaignId(context: IndependentTargetContext, detail: Record<string, unknown>): string {
+  return String(context.campaignId ?? context.campaign?.id ?? detail.campaign_id ?? "");
+}
+
+/** 目录模式必须为 paired/independent。 */
+function preparedFlowModeInvalid(flow: ReturnType<typeof toFlowConfig>): boolean {
+  return !["paired", "independent"].includes(flow.landingOfferMode ?? "");
+}
+
+/** independent Offer 池是否有正权项。 */
+function independentOfferPoolEmpty(detail: Record<string, unknown>): boolean {
+  const offers = (detail.offer_pool as Array<Record<string, unknown>>).filter((r) => Number(r.weight) > 0);
+  return offers.length === 0;
+}
+
+/** Accepts an unsaved next Flow plus schema_rows/landing_pool/offer_pool; does not write. */
+export async function validatePreparedFlowTargets(
+  db: D1Database,
+  detail: Record<string, unknown>,
+  fallbackOfferId: string,
+  requestUrl: string,
+  context: IndependentTargetContext = {},
+): Promise<TrackingReadinessIssue | null> {
+  const flowId = String(detail.id ?? "new");
+  // The Campaign the route is being validated for wins over `detail.campaign_id`, which is the
+  // derived mirror: for a shared Flow the mirror names one arbitrary Campaign, so the
+  // send_to_campaign self-reference check and the domain audience would both be wrong.
+  const campaignId = preparedCampaignId(context, detail);
+  const issue = readOnlyIssue(flowId);
+  const flow = toFlowConfig(detail);
+  const target = resolveFlowTarget(flow, requestUrl);
+  if (preparedFlowModeInvalid(flow))
+    return issue("flow", flowId, "unsupported target mode; save a supported Flow configuration");
+  if (target.mode === "direct") return null;
+  if (target.mode === "action") {
+    if (target.actionType === "send_to_campaign") {
+      const targetId = campaignTransferTargetId(flow.actionPayload) ?? "";
+      if (!(await campaignTransferDestinationOk(db, targetId, campaignId)))
+        return issue(
+          "campaign",
+          targetId,
+          "missing, inactive or self-referencing; choose an active destination Campaign",
+        );
+    }
+    return null;
+  }
+  if (flow.directUrl || detail.action_type)
+    return issue("flow", flowId, "invalid Direct URL or Action; correct the configured target");
+  const refs = gatherPreparedFlowTargetReferences(detail, fallbackOfferId, requestUrl);
+  if (flow.landingOfferMode === "independent" && independentOfferPoolEmpty(detail))
+    return issue("offer", "", "empty independent Offer pool; add an active Offer with positive weight");
+  const refIssue = await resolveActiveReferenceTargets(db, refs, issue);
+  if (refIssue) return refIssue;
+  const audiences = await resolveAudienceOrigins(db, requestUrl, context, campaignId);
+  const landingIssue = await validatePreparedLandings(db, flow, refs, audiences, issue);
+  if (landingIssue) return landingIssue;
+  return resolvePreparedOfferSet(db, flow, detail, refs, requestUrl, context, issue);
 }
 
 /** Effective dependencies shared by diagnostics and atomic management write guards. */
