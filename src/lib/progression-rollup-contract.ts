@@ -74,9 +74,9 @@ export function isRollupRevision(value: unknown): value is string {
   );
 }
 
-/** Complete internal identity; no resource, SQL, or caller-selected scope is inferred. */
-export function isRollupIdentity(value: unknown): value is RollupIdentity {
-  if (
+/** 身份字段形状校验：10 个字段逐一约束（不推断任何资源/SQL/调用方 scope）。 */
+function rollupIdentityShapeOk(value: unknown): value is Record<string, unknown> {
+  return !(
     !isRollupRecord(value) ||
     typeof value.namespace !== "string" ||
     value.namespace.length > 128 ||
@@ -89,14 +89,28 @@ export function isRollupIdentity(value: unknown): value is RollupIdentity {
     !/^[A-Za-z0-9:_-]{1,128}$/.test(value.captureGeneration) ||
     typeof value.hourStartUtc !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(value.hourStartUtc)
-  )
-    return false;
-  const hour = Date.parse(value.hourStartUtc);
-  if (!Number.isFinite(hour) || new Date(hour).toISOString() !== value.hourStartUtc) return false;
-  const synthetic = value.namespace.startsWith("synthetic:");
+  );
+}
+
+/** 整点必须可解析且往返一致（防非规范 ISO）。 */
+function hourStartCanonical(hourStartUtc: string): boolean {
+  const hour = Date.parse(hourStartUtc);
+  return Number.isFinite(hour) && new Date(hour).toISOString() === hourStartUtc;
+}
+
+/** 代次与命名空间一致：synthetic 仅探针 UUID，business 禁止 probe 前缀。 */
+function generationMatchesNamespace(synthetic: boolean, captureGeneration: string): boolean {
   return synthetic
-    ? /^probe:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.captureGeneration)
-    : !value.captureGeneration.startsWith("probe:");
+    ? /^probe:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(captureGeneration)
+    : !captureGeneration.startsWith("probe:");
+}
+
+/** Complete internal identity; no resource, SQL, or caller-selected scope is inferred. */
+export function isRollupIdentity(value: unknown): value is RollupIdentity {
+  if (!rollupIdentityShapeOk(value)) return false;
+  const hourStartUtc = String(value.hourStartUtc);
+  if (!hourStartCanonical(hourStartUtc)) return false;
+  return generationMatchesNamespace(String(value.namespace).startsWith("synthetic:"), String(value.captureGeneration));
 }
 
 /** A canonical JSON tuple avoids delimiter collisions and preserves decimal TEXT IDs. */

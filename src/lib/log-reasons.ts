@@ -49,38 +49,48 @@ const reason = (code: string): LogReason => ({ code, text: LOG_REASONS[code] ?? 
 const CLICK_ROUTE_PREFIX = "/c/";
 const isClickRoute = (route: string) => route === "/c" || route.startsWith(CLICK_ROUTE_PREFIX);
 
+/** 点击路由状态映射：200/302 已选路，404/422/503 分别命中文案，其余 unknown。 */
+function clickRouteReason(status: number): LogReason {
+  if (status < 400) return reason("click_routed"); // 200/302：已选路（含 do_nothing 空体）
+  if (status === 404) return reason("click_not_served");
+  if (status === 422) return reason("click_invalid_token");
+  if (status === 503) return reason("click_storage_unavailable");
+  return reason("unknown");
+}
+
+/** 回传路由状态映射：与 src/routes/postback.ts 的分支一一对应。 */
+function postbackRouteReason(status: number): LogReason {
+  if (status === 200) return reason("postback_accepted");
+  // #1188 P0-1：缺 status / 未训练 status → 202 忽略（Keitaro 语义），不冒充 accepted。
+  if (status === 202) return reason("postback_status_ignored");
+  if (status === 400) return reason("postback_invalid_request");
+  if (status === 401) return reason("postback_auth_failed");
+  if (status === 409) return reason("postback_attribution_conflict");
+  if (status === 422) return reason("postback_invalid_click");
+  if (status === 429) return reason("postback_rate_limited");
+  if (status === 502) return reason("postback_write_unavailable");
+  if (status === 503) return reason("postback_configuration_unavailable");
+  return reason("unknown");
+}
+
+/** 通用路由状态映射（非 click / 非 postback 的兜底）。 */
+function genericStatusReason(status: number): LogReason {
+  if (status === 401) return reason("auth_required");
+  if (status === 404) return reason("resource_not_found");
+  if (status >= 500) return reason("handler_error");
+  if (status < 400) return reason("request_succeeded");
+  return reason("unknown");
+}
+
 /**
  * 请求日志的分支映射：输入是响应完成后已知的事实（route 模板 + 状态码）。
  * 注意：这不是逐步选路 trace——404 等聚合分支的文案只描述该状态码下的真实分支族。
  */
 export function requestLogReason(route: string, status: number): LogReason {
   if (route === "unmatched") return status === 404 ? reason("unmatched_route") : reason("unknown");
-  if (isClickRoute(route)) {
-    if (status < 400) return reason("click_routed"); // 200/302：已选路（含 do_nothing 空体）
-    if (status === 404) return reason("click_not_served");
-    if (status === 422) return reason("click_invalid_token");
-    if (status === 503) return reason("click_storage_unavailable");
-    return reason("unknown");
-  }
-  if (route === "/api/postback") {
-    // 与 src/routes/postback.ts 的分支一一对应。
-    if (status === 200) return reason("postback_accepted");
-    // #1188 P0-1：缺 status / 未训练 status → 202 忽略（Keitaro 语义），不冒充 accepted。
-    if (status === 202) return reason("postback_status_ignored");
-    if (status === 400) return reason("postback_invalid_request");
-    if (status === 401) return reason("postback_auth_failed");
-    if (status === 409) return reason("postback_attribution_conflict");
-    if (status === 422) return reason("postback_invalid_click");
-    if (status === 429) return reason("postback_rate_limited");
-    if (status === 502) return reason("postback_write_unavailable");
-    if (status === 503) return reason("postback_configuration_unavailable");
-    return reason("unknown");
-  }
-  if (status === 401) return reason("auth_required");
-  if (status === 404) return reason("resource_not_found");
-  if (status >= 500) return reason("handler_error");
-  if (status < 400) return reason("request_succeeded");
-  return reason("unknown");
+  if (isClickRoute(route)) return clickRouteReason(status);
+  if (route === "/api/postback") return postbackRouteReason(status);
+  return genericStatusReason(status);
 }
 
 /** S2S 错误代码：既有分类 + outbox 真实写入的 last_error 代码（此前被折叠为 delivery_error）。 */

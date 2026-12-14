@@ -4,6 +4,7 @@ import { hasControlledLandingCta } from "./runtime-versions";
 import { FLOW_ACTION_TYPES } from "../../shared/flow-schema";
 
 const encoder = new TextEncoder();
+import { canonicalJson, runtimeVersionDigest } from "./runtime-version-codec";
 const id = z
   .string()
   .min(1)
@@ -128,23 +129,6 @@ function invalid(): never {
   throw new Error("Invalid runtime delivery version");
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-async function digest(value: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 function parseLanding(input: unknown): LandingDeliveryVersionInput {
   const parsed = landingSchema.safeParse(input);
   return parsed.success ? parsed.data : invalid();
@@ -179,7 +163,7 @@ function decoded(json: string): unknown {
 /** Management-only configuration history; this function does not establish target eligibility. */
 export async function saveLandingDeliveryVersion(db: D1Database, input: unknown): Promise<LandingDeliveryVersion> {
   const payload = parseLanding(input);
-  const landingVersionId = await digest(canonical(payload));
+  const landingVersionId = await runtimeVersionDigest(canonicalJson(payload));
   const html = payload.delivery.kind === "local" ? payload.delivery.html : null;
   const metadata =
     payload.delivery.kind === "local"
@@ -189,7 +173,7 @@ export async function saveLandingDeliveryVersion(db: D1Database, input: unknown)
           delivery: { kind: payload.delivery.kind, cta: payload.delivery.cta },
         }
       : payload;
-  const json = canonical(metadata);
+  const json = canonicalJson(metadata);
   const results = await executeBatch<LandingRow>(db, [
     prepareStmt(
       db,
@@ -239,8 +223,8 @@ export async function loadLandingDeliveryVersion(
     row.landing_id !== landingId ||
     payload.landingId !== landingId ||
     row.delivery_version_id !== landingVersionId ||
-    canonical(metadata) !== row.payload_json ||
-    (await digest(canonical(payload))) !== landingVersionId
+    canonicalJson(metadata) !== row.payload_json ||
+    (await runtimeVersionDigest(canonicalJson(payload))) !== landingVersionId
   )
     invalid();
   return { ...payload, landingVersionId };
@@ -249,8 +233,8 @@ export async function loadLandingDeliveryVersion(
 /** Paired snapshots retain complete original tuples; no cross-pool expansion is performed. */
 export async function saveFlowDeliveryVersion(db: D1Database, input: unknown): Promise<FlowDeliveryVersion> {
   const payload = parseFlow(input);
-  const json = canonical(payload);
-  const flowVersionId = await digest(json);
+  const json = canonicalJson(payload);
+  const flowVersionId = await runtimeVersionDigest(json);
   const results = await executeBatch<FlowRow>(db, [
     prepareStmt(
       db,
@@ -295,8 +279,8 @@ export async function loadFlowDeliveryVersion(
     payload.flowId !== flowId ||
     row.flow_version_id !== flowVersionId ||
     row.schema_revision !== payload.schemaRevision ||
-    canonical(payload) !== row.payload_json ||
-    (await digest(row.payload_json)) !== flowVersionId
+    canonicalJson(payload) !== row.payload_json ||
+    (await runtimeVersionDigest(row.payload_json)) !== flowVersionId
   )
     invalid();
   return { ...payload, flowVersionId };
