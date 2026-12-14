@@ -11,6 +11,7 @@ import type { Context, Hono } from "hono";
 
 import type { Env } from "../../../types";
 import { queryAll } from "../../../infra/db";
+import { readJsonBody, preserveLastSyncFields } from "../../connector-shared/io";
 import { writeConversion } from "../../../lib/conversions";
 import { loadRuntimeSettings } from "../../../lib/runtime-settings";
 import {
@@ -43,12 +44,7 @@ function str(v: unknown, max = 2048): string | undefined {
 }
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
-  try {
-    const body = await c.req.json();
-    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  return readJsonBody(c);
 }
 
 async function applyConversions(
@@ -222,11 +218,7 @@ function parseNetworkSyncPolicy(body: Record<string, unknown>) {
 }
 
 function preserveLastSync(prev?: ConnectorConfig | null) {
-  return {
-    ...(prev?.lastSyncedAt ? { lastSyncedAt: prev.lastSyncedAt } : {}),
-    ...(prev?.lastSyncStatus ? { lastSyncStatus: prev.lastSyncStatus } : {}),
-    ...(prev?.lastSyncSummary ? { lastSyncSummary: prev.lastSyncSummary } : {}),
-  };
+  return preserveLastSyncFields(prev);
 }
 
 async function putNetworkConnector(c: ConnectorCtx) {
