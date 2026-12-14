@@ -8,7 +8,12 @@
  */
 import type { Env } from "../types";
 import { hotPathReadMode, type HotPathReadMode } from "../infra/db";
-import { readLiveClickConfigCached, type LiveConfig } from "./live-config-cache";
+import {
+  readLiveClickConfigCached,
+  type LiveConfig,
+  type LiveConfigCacheSource,
+  type ObserveConfigCache,
+} from "./live-config-cache";
 import { loadCampaignConfig, loadCampaignFlows } from "./click-legacy-snapshots";
 import { loadRuntimeSettings, type RuntimeSettings } from "./runtime-settings";
 
@@ -32,13 +37,31 @@ export interface RoutingConfigPort {
   load(campaignId: string): Promise<RoutingConfigRead>;
 }
 
+/** D1 adapter 热路径选项：保持 cfg-src/选择器缓存/后台任务/读计数器契约（B09 二阶段）。 */
+export interface D1RoutingAdapterOptions {
+  readMode?: HotPathReadMode;
+  onSource?: (source: LiveConfigCacheSource) => void;
+  cacheBase?: string;
+  defer?: (task: Promise<unknown>) => void;
+  observe?: ObserveConfigCache;
+}
+
 /** D1 adapter：委托 readLiveClickConfigCached（读模式来自 env.CLICK_READ_MODE）。 */
-export function createD1RoutingConfigAdapter(env: Env, readMode?: HotPathReadMode): RoutingConfigPort {
+export function createD1RoutingConfigAdapter(env: Env, options: D1RoutingAdapterOptions = {}): RoutingConfigPort {
   return {
     async load(campaignId: string): Promise<RoutingConfigRead> {
       if (typeof env.DB?.prepare !== "function") return { source: "none", reason: "binding_missing" };
       try {
-        const live = await readLiveClickConfigCached(env, campaignId, readMode ?? hotPathReadMode(env.CLICK_READ_MODE));
+        const live = await readLiveClickConfigCached(
+          env,
+          campaignId,
+          options.readMode ?? hotPathReadMode(env.CLICK_READ_MODE),
+          undefined,
+          options.onSource,
+          options.cacheBase,
+          options.defer,
+          options.observe,
+        );
         return { source: "d1-live-config", live };
       } catch (error) {
         return { source: "none", reason: error instanceof Error ? error.message : "storage_unavailable" };
