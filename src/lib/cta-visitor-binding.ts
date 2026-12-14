@@ -72,6 +72,32 @@ async function existingVisitor(request: Request, env: Env): Promise<string | nul
   return browser.visitorKey;
 }
 
+/** 权威行校验：Campaign 匹配、绑定档位、代次、TTL 界与隐私/追踪开关全部放行才算有效。 */
+function validBindingAuthority(
+  row: BindingAuthority | null | undefined,
+  capability: CtaTokenPayload | CtaDeliveryTokenPayload,
+): boolean {
+  if (!row || String(row.id) !== capability.campaignId) return false;
+  if (row.bind_visitors !== "sl" && row.bind_visitors !== "slo") return false;
+  if (
+    typeof row.binding_generation !== "string" ||
+    !row.binding_generation.trim() ||
+    row.binding_generation.length > 128
+  )
+    return false;
+  if (
+    row.cookies_ttl !== null &&
+    (typeof row.cookies_ttl !== "number" ||
+      !Number.isInteger(row.cookies_ttl) ||
+      row.cookies_ttl < 1 ||
+      row.cookies_ttl > 31_536_000)
+  )
+    return false;
+  if (!settingAllowed(row.privacy_key, row.privacy_value, "allowCollectingData", defaultPrivacy)) return false;
+  if (!settingAllowed(row.main_key, row.main_value, "trackingCookies", defaultTrackingCookies)) return false;
+  return true;
+}
+
 /** The router must supply its already verified capability; URL/query parameters grant no scope. */
 export async function ctaVisitorBinding(
   request: Request,
@@ -95,30 +121,20 @@ export async function ctaVisitorBinding(
         [capability.campaignId],
       ),
     );
-    if (
-      !row ||
-      String(row.id) !== capability.campaignId ||
-      (row.bind_visitors !== "sl" && row.bind_visitors !== "slo") ||
-      typeof row.binding_generation !== "string" ||
-      !row.binding_generation.trim() ||
-      row.binding_generation.length > 128 ||
-      (row.cookies_ttl !== null &&
-        (typeof row.cookies_ttl !== "number" ||
-          !Number.isInteger(row.cookies_ttl) ||
-          row.cookies_ttl < 1 ||
-          row.cookies_ttl > 31_536_000)) ||
-      !settingAllowed(row.privacy_key, row.privacy_value, "allowCollectingData", defaultPrivacy) ||
-      !settingAllowed(row.main_key, row.main_value, "trackingCookies", defaultTrackingCookies)
-    )
-      return undefined;
+    if (!validBindingAuthority(row, capability)) return undefined;
+    // 校验通过后按权威快照构建独立目标绑定（同一数据库快照的 epoch/TTL/开关）。
+    const authority = row as BindingAuthority;
+    const generation = authority.binding_generation as string;
+    const bindPolicy = authority.bind_visitors as "sl" | "slo";
+    const ttlSeconds = authority.cookies_ttl as number | null;
     return independentVisitorBinding(
       env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capability.campaignId)) as unknown as VisitorBundleStub,
       {
         visitorKey,
-        generation: row.binding_generation,
+        generation,
         flowId: capability.flowId,
-        policy: row.bind_visitors,
-        ttlSeconds: row.cookies_ttl,
+        policy: bindPolicy,
+        ttlSeconds,
         privacy: true,
         trackingCookies: true,
       },
