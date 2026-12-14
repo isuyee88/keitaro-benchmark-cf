@@ -65,21 +65,38 @@ function normalizePlatformView(base: CapiPlatformView, value: CapiPlatformView |
   return value ? { ...base, ...value } : base;
 }
 
-export function normalizeCapiStatus(data: CapiStatusPayload): CapiStatusResponse {
+function resolveToken(value: boolean | undefined, previous: boolean | undefined): boolean {
+  return typeof value === "boolean" ? value : (previous ?? false);
+}
+
+/**
+ * 归一化状态；PUT 响应不含 google token 与 logs，也不代表其他平台的终态，
+ * 因此传入 previous + platform 时保留未返回字段与其他平台配置。
+ */
+export function normalizeCapiStatus(
+  data: CapiStatusPayload,
+  previous?: CapiStatusResponse,
+  platform?: CapiPlatform,
+): CapiStatusResponse {
   const defaults = emptyCapiDraft();
+  const baseConfig = previous?.config ?? defaults;
+  const resolveView = (target: CapiPlatform) => {
+    if (platform && target !== platform) return baseConfig[target];
+    return normalizePlatformView(baseConfig[target] ?? defaults[target], data.config?.[target]);
+  };
   return {
     ok: true,
     config: {
-      facebook: normalizePlatformView(defaults.facebook, data.config?.facebook),
-      tiktok: normalizePlatformView(defaults.tiktok, data.config?.tiktok),
-      google: normalizePlatformView(defaults.google, data.config?.google),
+      facebook: resolveView("facebook"),
+      tiktok: resolveView("tiktok"),
+      google: resolveView("google"),
     },
     tokens: {
-      facebook: Boolean(data.tokens?.facebook),
-      tiktok: Boolean(data.tokens?.tiktok),
-      google: Boolean(data.tokens?.google),
+      facebook: resolveToken(data.tokens?.facebook, previous?.tokens.facebook),
+      tiktok: resolveToken(data.tokens?.tiktok, previous?.tokens.tiktok),
+      google: resolveToken(data.tokens?.google, previous?.tokens.google),
     },
-    logs: data.logs ?? [],
+    logs: data.logs ?? previous?.logs ?? [],
   };
 }
 
@@ -88,8 +105,8 @@ export async function fetchCapiStatus(signal?: AbortSignal): Promise<CapiStatusR
   return normalizeCapiStatus(data);
 }
 
-export async function saveCapiPlatform(platform: CapiPlatform, draft: CapiPlatformView): Promise<CapiStatusResponse> {
-  const data = await apiFetch<CapiStatusPayload>("/api/admin/integrations/capi", {
+export function saveCapiPlatform(platform: CapiPlatform, draft: CapiPlatformView): Promise<CapiStatusPayload> {
+  return apiFetch<CapiStatusPayload>("/api/admin/integrations/capi", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -100,7 +117,6 @@ export async function saveCapiPlatform(platform: CapiPlatform, draft: CapiPlatfo
       testEventCode: draft.testEventCode,
     }),
   });
-  return normalizeCapiStatus(data);
 }
 
 export function testCapiPlatform(platform: CapiPlatform): Promise<CapiTestResponse> {

@@ -49,6 +49,35 @@ describe("integrations CAPI contract", () => {
     expect(result.logs).toEqual([]);
   });
 
+  it("preserves cached google token, logs and other platform config when a save response omits them", () => {
+    const previous = normalizeCapiStatus({
+      config: { facebook, tiktok },
+      tokens: { facebook: true, google: true },
+      logs: [
+        {
+          id: 1,
+          created_at: "2026-12-14T00:00:00.000Z",
+          status: 200,
+          error: null,
+          latency_ms: 12,
+          metadata: null,
+        },
+      ],
+    });
+    const merged = normalizeCapiStatus(
+      {
+        config: { facebook: { ...facebook, sourceId: "pixel-2" }, tiktok: { ...tiktok, enabled: true } },
+        tokens: { facebook: true, tiktok: false },
+      },
+      previous,
+      "facebook",
+    );
+    expect(merged.config.facebook.sourceId).toBe("pixel-2");
+    expect(merged.config.tiktok).toEqual(previous.config.tiktok);
+    expect(merged.tokens.google).toBe(true);
+    expect(merged.logs).toEqual(previous.logs);
+  });
+
   it("fetches and normalizes the status endpoint", async () => {
     const signal = new AbortController().signal;
     apiMock.mockResolvedValue({ config: { facebook, tiktok }, tokens: { facebook: true }, logs: [] });
@@ -60,7 +89,8 @@ describe("integrations CAPI contract", () => {
 
   it("saves only the whitelisted fields and never submits a token", async () => {
     apiMock.mockResolvedValue({ config: { facebook, tiktok }, tokens: { facebook: true }, logs: [] });
-    await saveCapiPlatform("facebook", { ...facebook, testEventCode: "code-1" });
+    const draftWithSecret = { ...facebook, testEventCode: "code-1", token: "secret-token" };
+    await saveCapiPlatform("facebook", draftWithSecret);
     const [path, options] = apiMock.mock.calls[0];
     expect(path).toBe("/api/admin/integrations/capi");
     expect(options?.method).toBe("PUT");
@@ -74,6 +104,7 @@ describe("integrations CAPI contract", () => {
       testEventCode: "code-1",
     });
     expect(body).not.toHaveProperty("token");
+    expect(JSON.stringify(body)).not.toContain("secret-token");
   });
 
   it("posts test and dispatch payloads to their dedicated endpoints", async () => {

@@ -13,10 +13,12 @@ import {
   dispatchCapiPlatform,
   emptyCapiDraft,
   fetchCapiStatus,
+  normalizeCapiStatus,
   saveCapiPlatform,
   testCapiPlatform,
   type CapiPlatform,
   type CapiPlatformView,
+  type CapiStatusResponse,
 } from "../lib/integrations-capi";
 
 interface StaticCard {
@@ -128,7 +130,9 @@ export default function Integrations() {
     mutationFn: ({ platform, view }: { platform: CapiPlatform; view: CapiPlatformView }) =>
       saveCapiPlatform(platform, view),
     onSuccess: (response, { platform }) => {
-      qc.setQueryData(queryKeys.integrations.capiStatus(), response);
+      qc.setQueryData<CapiStatusResponse>(queryKeys.integrations.capiStatus(), (previous) =>
+        normalizeCapiStatus(response, previous, platform),
+      );
       setDraft((prev) => {
         const next = { ...prev };
         delete next[platform];
