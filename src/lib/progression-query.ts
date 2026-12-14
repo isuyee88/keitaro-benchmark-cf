@@ -5,6 +5,7 @@ import {
   progressionProbeId,
 } from "../../shared/progression-contract";
 import type { Env } from "../types";
+import { aeNumeric as numeric, aeRecord as record } from "./progression-values";
 
 export const PROGRESSION_QUERY_TIMEOUT_MS = 4000;
 const WINDOW_MS = 5 * 60_000;
@@ -27,20 +28,6 @@ export interface ProgressionInspection {
   window: { since: string; until: string };
   reason: Failure | null;
   probe?: { id: string; state: "pending" | "visible"; landingViews: number; offerVisits: number };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function numeric(value: unknown): number | null {
-  if (
-    typeof value !== "number" &&
-    (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))
-  )
-    return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
 }
 
 /** AE 信封形状：对象、data 恰 1 行、rows===1、statistics 对象。 */
