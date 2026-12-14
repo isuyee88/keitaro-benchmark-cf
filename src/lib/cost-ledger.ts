@@ -86,30 +86,39 @@ function serializedNow(): string {
   return new Date().toISOString();
 }
 
+/** 空 → 空串；否则 String。 */
+const s = (v: unknown): string => (v == null ? "" : String(v));
+/** 空 → null；否则 String（可空字段）。 */
+const opt = (v: unknown): string | null => (v == null ? null : String(v));
+/** 数字或 0。 */
+const num = (v: unknown): number => Number(v) || 0;
+/** 数字 === 1（布尔列）。 */
+const flag = (v: unknown): boolean => Number(v) === 1;
+
 function rowFromRecord(r: Record<string, unknown>): CostLedgerRow {
   return {
-    basisFingerprint: String(r.basis_fingerprint ?? ""),
-    entityType: String(r.entity_type ?? "cost_scope"),
-    entityId: String(r.entity_id ?? ""),
-    periodFrom: String(r.period_from ?? ""),
-    periodUntil: r.period_until == null ? null : String(r.period_until),
-    operator: String(r.operator ?? ""),
+    basisFingerprint: s(r.basis_fingerprint),
+    entityType: s(r.entity_type) || "cost_scope",
+    entityId: s(r.entity_id),
+    periodFrom: s(r.period_from),
+    periodUntil: opt(r.period_until),
+    operator: s(r.operator),
     source: (r.source as CostLedgerRow["source"]) ?? "static",
-    basisModel: String(r.basis_model ?? "cpc"),
-    basisStaticCost: Number(r.basis_static_cost) || 0,
-    basisCostAuto: Number(r.basis_cost_auto) === 1,
-    skipBotCost: Number(r.skip_bot_cost) === 1,
-    filtersJson: r.filters_json == null ? null : String(r.filters_json),
-    clicksCount: Number(r.clicks_count) || 0,
-    totalOriginal: Number(r.total_original) || 0,
-    totalCorrected: Number(r.total_corrected) || 0,
-    excludedBotsCount: Number(r.excluded_bots_count) || 0,
-    explicitAppliedCount: Number(r.explicit_applied_count) || 0,
-    correctionsJson: String(r.corrections_json ?? "[]"),
-    aggregatedJson: String(r.aggregated_json ?? "[]"),
-    auditLogFingerprint: String(r.audit_log_fingerprint ?? ""),
-    createdAt: String(r.created_at ?? ""),
-    updatedAt: String(r.updated_at ?? ""),
+    basisModel: s(r.basis_model) || "cpc",
+    basisStaticCost: num(r.basis_static_cost),
+    basisCostAuto: flag(r.basis_cost_auto),
+    skipBotCost: flag(r.skip_bot_cost),
+    filtersJson: opt(r.filters_json),
+    clicksCount: num(r.clicks_count),
+    totalOriginal: num(r.total_original),
+    totalCorrected: num(r.total_corrected),
+    excludedBotsCount: num(r.excluded_bots_count),
+    explicitAppliedCount: num(r.explicit_applied_count),
+    correctionsJson: s(r.corrections_json) || "[]",
+    aggregatedJson: s(r.aggregated_json) || "[]",
+    auditLogFingerprint: s(r.audit_log_fingerprint),
+    createdAt: s(r.created_at),
+    updatedAt: s(r.updated_at),
   };
 }
 
