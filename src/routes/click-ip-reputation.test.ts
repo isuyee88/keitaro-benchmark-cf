@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
-import { serializeBucket } from "../lib/ip-reputation-index";
+import { resetFlatSnapshotMemo } from "../lib/ipdb-flat-cache";
+import { buildIpIndex, serializeBucket } from "../lib/ip-reputation-index";
+import { buildFlatSnapshot, serializeFlatSnapshot } from "../lib/ip-reputation-flat";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
 const SECRET = "ip-reputation-test";
@@ -40,6 +42,7 @@ async function hit(options: {
   ipDb?: { get: ReturnType<typeof vi.fn> } | null;
   cf?: Record<string, unknown>;
   executionCtx?: ExecutionContext;
+  env?: Record<string, unknown>;
 }) {
   const DB = await createTestD1();
   await DB.batch([
@@ -93,6 +96,7 @@ async function hit(options: {
       : options.ipDb === null
         ? {}
         : { IP_DB_CACHE: options.ipDb }),
+    ...(options.env ?? {}),
   };
   const token = await createCt3().sign(
     {
@@ -123,6 +127,7 @@ async function hit(options: {
 beforeEach(() => {
   vi.restoreAllMocks();
   resetIpReputationGenerationMemo();
+  resetFlatSnapshotMemo();
 });
 
 describe("IP reputation at the real click boundary", () => {
@@ -147,6 +152,26 @@ describe("IP reputation at the real click boundary", () => {
     const result = await hit({ ip: "3.5.140.1" });
     const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "hosting", ip_proxy: true, ip_score: 40, ip_reason: ["dc:aws"] });
+  });
+
+  it("#IPDB-Flat（方案 C）：flat 模式下点击走内存扁平快照，不读分桶 KV", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-click-flat", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const get = vi.fn(async (key: string) => (key === "ipdb:flat:v3" ? raw : null));
+    const result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat" },
+    });
+    expect(result.host).toBe("matched.example");
+    const point = result.write.mock.calls[0][0];
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
+    // 只允许读取固定扁平快照键；不得回退读 gen/meta/桶。
+    expect(get.mock.calls.map(([k]) => String(k)).filter((k) => k.startsWith("ipdb:idx:"))).toEqual([]);
+    expect(get.mock.calls.map(([k]) => String(k))).toContain("ipdb:flat:v3");
   });
 
   it("writes clean for an unknown IP", async () => {

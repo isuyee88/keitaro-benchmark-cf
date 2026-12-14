@@ -8,6 +8,7 @@ import { contentKvCacheTtlSeconds, ipdbAsnMissingTtlSeconds, ipdbBucketCacheTtlS
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
+import { classifyFlatIp, type FlatIpSnapshot } from "./ip-reputation-flat";
 import { bucketKeyV4, bucketKeyV6, decodeBucket, normalizeIp, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
@@ -328,9 +329,34 @@ export interface ClassifyClickIpOptions {
   cacheBase: string;
   now?: number;
   prefetched?: IpReputationPrefetch | null;
+  /** #IPDB-Flat（方案 C）：扁平快照（L0 SWR/分层缓存读取）；命中即跳过 gen/桶/ASN KV。 */
+  flat?: Promise<FlatIpSnapshot | null> | null;
+  /** 可选 ASN 名单覆盖（Flagship 最新名单；generation 与快照/代际一致时生效）。 */
+  asnLists?: { generation: string; hosting: number[]; vpn: number[] } | null;
 }
 
 export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIpOptions): Promise<IpReputation> {
+  // #IPDB-Flat（方案 C）：扁平快照主路——内存二分匹配 + ASN 小名单；不读 gen/桶/ASN KV。
+  const flat = options.flat ? await options.flat.catch(() => null) : null;
+  if (flat) {
+    const trustedIp =
+      options.settings.useTrustedLists &&
+      options.bots.enableTrustedBotList &&
+      ipMatchesList(options.ip, options.bots.trustedIpList);
+    const trustedAsn =
+      options.settings.useTrustedLists &&
+      options.bots.enableTrustedBotList &&
+      asnInList(options.asn ?? undefined, options.bots.trustedAsnList);
+    return classifyFlatIp({
+      snapshot: flat,
+      ip: options.ip,
+      asn: options.asn,
+      settings: options.settings,
+      trustedIp,
+      trustedAsn,
+      asnLists: options.asnLists ?? null,
+    });
+  }
   const prefetched = options.prefetched;
   const gen = prefetched ? await prefetched.genPromise : await readGeneration(env, options.now ?? Date.now());
   if (!gen) {

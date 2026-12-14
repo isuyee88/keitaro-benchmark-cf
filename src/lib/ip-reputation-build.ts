@@ -5,8 +5,18 @@ import { readKvJson, readKvText, writeKvText } from "../infra/cache";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
 import { IP_DB_SOURCES } from "../../shared/ip-db-sources";
 import { IP_INDEX_SOURCE_IDS, buildIpIndex, serializeBucket } from "./ip-reputation-index";
+import {
+  IPDB_FLAT_KEY,
+  IPDB_FLAT_META_KEY,
+  IPDB_FLAT_VERSION_PREFIX,
+  buildFlatSnapshot,
+  flatSnapshotMeta,
+  serializeFlatSnapshot,
+} from "./ip-reputation-flat";
 
-const INDEX_TTL_SECONDS = 7 * 86_400;
+// #IPDB-Flat（方案 C）：周更 + 可接受陈旧窗口=周；索引/快照/指针 TTL 放宽到 30 天（keep-last-good），
+// 避免 7 天 TTL 与周更周期贴死导致重建稍延迟就整代失效。写序仍为「数据键 → 扁平快照 → 指针最后」。
+const INDEX_TTL_SECONDS = 30 * 86_400;
 const WRITE_CONCURRENCY = 25;
 
 /** 原始文件读取失败：整轮作废，绝不发布半套索引。 */
@@ -31,6 +41,10 @@ export interface IpIndexBuildResult {
   keysWritten: number;
   sources: Record<string, number>;
   buckets: { v4: number; v6: number };
+  /** #IPDB-Flat：本次写入的扁平快照键数（fixed + versioned + meta）。 */
+  flatKeysWritten: number;
+  /** #IPDB-Flat：扁平快照字节数。 */
+  flatBytes: number;
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -141,6 +155,21 @@ export async function rebuildIpReputationIndex(
       }),
     );
   }
+  // #IPDB-Flat（方案 C）：编译扁平合并 CIDR 区间快照（isolate 内存二分匹配 + 分层缓存/SWR 的 origin）。
+  // 快照含 ASN 小名单（与 CIDR 分区承载，避免冷 colo 额外 KV 读）；固定当前键 + 版本化键 + 小 meta。
+  const flatSnapshot = buildFlatSnapshot(index, { generation, builtAt });
+  const flatRaw = serializeFlatSnapshot(flatSnapshot);
+  const flatWritten = await Promise.all([
+    writeKvText(env.IP_DB_CACHE, IPDB_FLAT_KEY, flatRaw, INDEX_TTL_SECONDS),
+    writeKvText(env.IP_DB_CACHE, `${IPDB_FLAT_VERSION_PREFIX}${generation}`, flatRaw, INDEX_TTL_SECONDS),
+    writeKvText(
+      env.IP_DB_CACHE,
+      IPDB_FLAT_META_KEY,
+      JSON.stringify({ ...flatSnapshotMeta(flatSnapshot), bytes: flatRaw.length }),
+      INDEX_TTL_SECONDS,
+    ),
+  ]);
+  if (flatWritten.some((ok) => !ok)) throw new Error("kv put failed: flat ip snapshot");
   // 指针最后写，并与数据同 TTL：过期后代际整体失效（读取方回落 unclassified），不会指向已过期数据。
   const genOk = await writeKvText(env.IP_DB_CACHE, "ipdb:idx:gen", generation, INDEX_TTL_SECONDS);
   if (!genOk) throw new Error("kv put failed: ipdb:idx:gen");
@@ -151,6 +180,8 @@ export async function rebuildIpReputationIndex(
     keysWritten: records.length,
     sources: index.counts,
     buckets: { v4: index.v4.size, v6: index.v6.size },
+    flatKeysWritten: 3,
+    flatBytes: flatRaw.length,
   };
 }
 

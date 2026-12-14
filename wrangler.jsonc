@@ -4,6 +4,14 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // #IPDB-Flat（方案 C）：Workers Caching 分层缓存（lower→upper tier 默认开启）。
+  // 只有 IpdbSnapshot entrypoint 开缓存；default 点击入口关闭（避免每次 302 多一次缓存查询）。
+  // cross_version_cache：部署不重置快照缓存（数据新鲜度由快照 TTL/SWR/重建控制，周更）。
+  "cache": { "enabled": true, "cross_version_cache": true },
+  "exports": {
+    "default": { "type": "worker", "cache": { "enabled": false } },
+    "IpdbSnapshot": { "type": "worker", "cache": { "enabled": true } },
+  },
   "upload_source_maps": true,
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "observability": {
@@ -113,6 +121,14 @@
     "IPDB_ASN_MISSING_TTL_SEC": "15",
     // IPDB 分桶 Cache API 边缘缓存 TTL（秒）：默认 86400（24 小时），允许 60..604800；代际键不可变，长缓存不引入陈旧。
     "IPDB_BUCKET_CACHE_TTL_SEC": "86400",
+    // #IPDB-Flat（方案 C）：IPDB 读取主路（flat=扁平快照主路，回退 D1→KV；d1=分桶 D1 副本；kv=分桶 KV）。
+    "CLICK_IPDB_READ_MODE": "flat",
+    // IPDB 周更：重建闸门 168h；可接受陈旧窗口=周（快照 max-age 24h + SWR 7d；L0 SWR 7d）。
+    "IPDB_REBUILD_INTERVAL_HOURS": "168",
+    "IPDB_FLAT_L0_TTL_SEC": "3600",
+    "IPDB_FLAT_L0_SWR_SEC": "604800",
+    "IPDB_FLAT_CACHE_MAX_AGE_SEC": "86400",
+    "IPDB_FLAT_CACHE_SWR_SEC": "604800",
     "SLOW_REQUEST_LOG_MS": "1000",
     "CLOSED_CLICKS_CACHE_TTL": "3600",
     // #1191 D5：高增长 D1 表保留审计天数（可在 Workers 控制台直接覆盖，默认 30/90/180/365 天）。

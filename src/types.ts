@@ -104,6 +104,18 @@ export interface Env {
   IPDB_ASN_MISSING_TTL_MS?: string;
   /** #1187：IP 声誉分桶 Cache API 边缘缓存 TTL（秒，默认 86400 = 24 小时，允许 60..604800）。 */
   IPDB_BUCKET_CACHE_TTL_SEC?: string;
+  /** #IPDB-Flat（方案 C）：IPDB 读取主路：flat（扁平快照，默认）| d1 | kv。 */
+  CLICK_IPDB_READ_MODE?: string;
+  /** 周更重建闸门（小时，默认 168=7 天；meta 缺失或超窗才重建；手动重建不受限）。 */
+  IPDB_REBUILD_INTERVAL_HOURS?: string;
+  /** 扁平快照 L0 isolate memo TTL（秒，默认 3600）。 */
+  IPDB_FLAT_L0_TTL_SEC?: string;
+  /** 扁平快照 L0 SWR 窗口（秒，默认 604800=7 天；过期先回旧值后台刷新）。 */
+  IPDB_FLAT_L0_SWR_SEC?: string;
+  /** 扁平快照 Workers Caching max-age（秒，默认 86400=24 小时）。 */
+  IPDB_FLAT_CACHE_MAX_AGE_SEC?: string;
+  /** 扁平快照 Workers Caching stale-while-revalidate 窗口（秒，默认 604800=7 天）。 */
+  IPDB_FLAT_CACHE_SWR_SEC?: string;
   /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
   SLOW_REQUEST_LOG_MS?: string;
   /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */

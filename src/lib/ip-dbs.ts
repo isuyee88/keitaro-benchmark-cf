@@ -19,6 +19,7 @@ import { parseSettingsValue } from "./settings";
 import { readIpDbStates, writeIpDbState, type IpDbState } from "./ip-db-state";
 import { batchInsertAdminLogs, type AdminLogEntry } from "./admin-logs";
 import { rebuildIpReputationIndex } from "./ip-reputation-build";
+import { isFlatReindexDue } from "./ipdb-flat-cache";
 
 const LOCK_KEY = "ipdb:lock";
 const LOCK_TTL_SECONDS = 900;
@@ -495,11 +496,22 @@ export async function updateIpDbSources(
     } catch {
       // 软指标表失败不阻断 run。
     }
-    // IP 信誉开启时，下载成功后重建分桶索引（派生数据；失败保留旧代，不影响抓取结果）。
+    // IP 信誉开启时，下载成功后重建索引（派生数据；失败保留旧代，不影响抓取结果）。
+    // #IPDB-Flat（方案 C）：重建按周闸门（默认 168h）；meta 缺失/超窗才重建，手动重建不受限。
     if (results.some((result) => result.status === "ok" && result.httpStatus === 200)) {
       try {
         if (await ipReputationEnabled(db)) {
-          await rebuildIpReputationIndex(env, await loadIpDbConfig(db));
+          if (await isFlatReindexDue(env, nowMs)) {
+            await rebuildIpReputationIndex(env, await loadIpDbConfig(db));
+          } else {
+            console.log(
+              JSON.stringify({
+                event: "ipdb-rebuild-skipped",
+                reason: "weekly-interval",
+                at: new Date(nowMs).toISOString(),
+              }),
+            );
+          }
         }
       } catch {
         // 索引重建失败可重试；抓取与状态写入已提交。

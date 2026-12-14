@@ -11,7 +11,8 @@ import {
   lookupMobileCarrier,
 } from "./ip-reputation-lookup";
 import type { IpReputationSettings } from "../../shared/ip-reputation";
-import { serializeBucket } from "./ip-reputation-index";
+import { buildIpIndex, serializeBucket } from "./ip-reputation-index";
+import { buildFlatSnapshot } from "./ip-reputation-flat";
 
 const GEN = "g-test";
 
@@ -307,6 +308,68 @@ describe("ipdb ASN 读取的 KV 往返", () => {
     expect(await lookupMobileCarrier(env, "AS9808")).toBe("China Mobile");
     expect(await lookupMobileCarrier(env, 12345)).toBeNull();
     expect(kv.get.mock.calls.filter(([k]) => k === `ipdb:idx:${GEN}:asn:mobile-carrier`)).toHaveLength(1);
+  });
+});
+
+describe("#IPDB-Flat（方案 C）：classifyClickIp 扁平快照主路", () => {
+  it("uses the in-memory flat snapshot and performs zero KV reads (CIDR + ASN override)", async () => {
+    const kv = makeKv({});
+    const env = { IP_DB_CACHE: kv } as unknown as Env;
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const snapshot = buildFlatSnapshot(index, { generation: "gen-flat-lookup", builtAt: "2026-12-15T00:00:00.000Z" });
+    const flat = await classifyClickIp(env, {
+      ip: "1.2.3.4",
+      asn: 64500,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      flat: Promise.resolve(snapshot),
+    });
+    expect(flat.ipClass).toBe("tor");
+    expect(flat.proxy).toBe(true);
+    expect(flat.reasons).toContain("tor:exit");
+    expect(kv.get).not.toHaveBeenCalled();
+
+    // ASN 覆盖名单（generation 匹配）无需任何 KV；不匹配则回落快照内 ASN（此处为空 → clean）。
+    const viaOverride = await classifyClickIp(env, {
+      ip: "8.8.8.8",
+      asn: 64501,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      flat: Promise.resolve(snapshot),
+      asnLists: { generation: "gen-flat-lookup", hosting: [], vpn: [64501] },
+    });
+    expect(viaOverride.ipClass).toBe("vpn");
+    const staleOverride = await classifyClickIp(env, {
+      ip: "8.8.8.8",
+      asn: 64501,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      flat: Promise.resolve(snapshot),
+      asnLists: { generation: "old-gen", hosting: [], vpn: [64501] },
+    });
+    expect(staleOverride.ipClass).toBe("clean");
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the bucket path when the flat snapshot is unavailable", async () => {
+    resetIpReputationGenerationMemo();
+    resetAsnMemo();
+    resetBucketMemo();
+    const kv = kvWithIndex();
+    const env = { IP_DB_CACHE: kv } as unknown as Env;
+    const result = await classifyClickIp(env, {
+      ip: "45.142.26.2",
+      asn: 9009,
+      settings: SETTINGS,
+      bots: BOTS,
+      cacheBase: "https://p.isuyee.com",
+      flat: Promise.resolve(null),
+    });
+    expect(result.ipClass).toBe("vpn");
+    expect(kv.get.mock.calls.length).toBeGreaterThan(0);
   });
 });
 

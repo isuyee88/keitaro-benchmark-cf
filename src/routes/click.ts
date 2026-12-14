@@ -134,6 +134,12 @@ import {
   type ObserveIpdbRead,
 } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
+import {
+  ipdbFlatReadEnabled,
+  loadFlatIpSnapshot,
+  type FlatSnapshotExports,
+  type FlatSnapshotLoadResult,
+} from "../lib/ipdb-flat-cache";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
@@ -327,6 +333,14 @@ export async function executeClick(
   } catch {
     hasExecutionCtx = false;
   }
+  // Workers Caching loopback：ctx.exports.IpdbSnapshot（per-entrypoint cache，见 wrangler exports/cache）。
+  const workerExports = (() => {
+    try {
+      return (c.executionCtx as unknown as FlatSnapshotExports | undefined) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   // Attribution persistence must never sit on the 302 path: a cold `click-attr:v1` shard can take
   // hundreds of ms. Keep the write alive after the response instead of awaiting it.
   const defer: DeferTask = (task) => {
@@ -344,6 +358,8 @@ export async function executeClick(
   const elapsedMs = () => Math.max(0, Math.round(performance.now() - t0));
   let ipdbWaitMs = 0;
   let ipdbSettledAt: number | undefined;
+  let ipdbFlatSource: string | undefined;
+  let ipdbFlatMs = 0;
   let carrierWaitMs = 0;
   let carrierSettledAt: number | undefined;
   let ipdbWaitMode: "disabled" | "background" | "routing" | "bot_enforce" | "routing_and_bot" | "execution" =
@@ -403,6 +419,7 @@ export async function executeClick(
       config_loaded_ms: configLoadedMs,
       ipdb_wait_ms: ipdbWaitMs,
       ipdb_wait_mode: ipdbWaitMode,
+      ...(ipdbFlatSource ? { ipdb_flat_src: ipdbFlatSource, ipdb_flat_ms: ipdbFlatMs } : {}),
       carrier_wait_ms: carrierWaitMs,
       route_ready_ms: routeReadyMs,
       isolate_first_click: isolateFirstClick,
@@ -542,11 +559,36 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 桶 + ASN 查找，与 live-config 完全并行，
+  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 信誉读取，与 live-config 完全并行，
   // 绝不串行等待；已知 ipReputation 关闭时跳过以保持 0 KV。
+  // #IPDB-Flat（方案 C）：flat 模式在 t0 预取扁平快照（L0 SWR → Workers Caching → KV）；分桶预取仅在 d1/kv 模式。
+  const flatModeCandidate = Boolean(env.IP_DB_CACHE) && ipdbFlatReadEnabled(env);
+  // 记录扁平快照加载来源/耗时（Server-Timing + AE performance.ipdb_flat_src/ms），便于线上区分
+  // Workers Caching(命中/上层) / KV 兜底 / L0 memo，验证分层缓存与 SWR 是否真正生效。
+  const trackFlatLoad = (
+    promise: Promise<FlatSnapshotLoadResult | null> | null,
+  ): Promise<FlatSnapshotLoadResult["snapshot"] | null> | null => {
+    if (!promise) return null;
+    const started = performance.now();
+    return promise
+      .then((loaded) => {
+        ipdbFlatSource = loaded?.source ?? "miss";
+        ipdbFlatMs = Math.max(0, Math.round(performance.now() - started));
+        collectClickSpan(c, `ipdb-flat:${ipdbFlatSource}`, ipdbFlatMs);
+        return loaded?.snapshot ?? null;
+      })
+      .catch(() => {
+        ipdbFlatSource = "miss";
+        return null;
+      });
+  };
   const t0IpPrefetch =
-    env.IP_DB_CACHE && lastKnownIpReputationEnabled !== false
+    env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb)
+      : null;
+  const t0FlatPrefetch =
+    flatModeCandidate && lastKnownIpReputationEnabled !== false
+      ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
@@ -620,9 +662,14 @@ export async function executeClick(
         flow.state === "active" &&
         Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
     );
-  const ipPrefetch = ipReputationSettings.enabled
-    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+  const flatMode = ipReputationSettings.enabled && flatModeCandidate;
+  const flatSnapshotPromise = flatMode
+    ? (t0FlatPrefetch ?? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer)))
     : null;
+  const ipPrefetch =
+    ipReputationSettings.enabled && !flatMode
+      ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+      : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
@@ -632,6 +679,7 @@ export async function executeClick(
           bots: runtime.bots,
           cacheBase,
           prefetched: ipPrefetch,
+          flat: flatSnapshotPromise,
         }),
       ).catch(() => null)
     : Promise.resolve(null);
@@ -661,17 +709,19 @@ export async function executeClick(
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
   );
-  const rawMobileCarrierTask: Promise<string | null> =
-    entryUsesOperatorFilter || ipReputationSettings.enabled
-      ? lookupMobileCarrier(
-          env,
-          (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
-          ipPrefetch,
-          observeIpdb,
-        ).catch(() => null)
-      : Promise.resolve(null);
+  // #IPDB-Flat（方案 C）：carrier/ASN 与 CIDR 分离；flat 主路下 carrier 仅在 operator 过滤需要时读取，
+  // 不把额外 gen+carrier KV 读带回点击热路径（仍可由异步/管理路径单独刷新）。
+  const wantsCarrier = entryUsesOperatorFilter || (!flatMode && ipReputationSettings.enabled);
+  const rawMobileCarrierTask: Promise<string | null> = wantsCarrier
+    ? lookupMobileCarrier(
+        env,
+        (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+        ipPrefetch,
+        observeIpdb,
+      ).catch(() => null)
+    : Promise.resolve(null);
   pendingRawMobileCarrierTask = rawMobileCarrierTask;
-  if (entryUsesOperatorFilter || ipReputationSettings.enabled) {
+  if (wantsCarrier) {
     void rawMobileCarrierTask.then((carrier) => {
       carrierSettledAt = performance.now();
       settledMobileCarrier = carrier;

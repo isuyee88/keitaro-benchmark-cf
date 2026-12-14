@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeIpDbSettings } from "../../shared/ip-db-sources";
 import { readIpIndexStatus, rebuildIpReputationIndex } from "./ip-reputation-build";
 import { parseBucket } from "./ip-reputation-index";
+import { IPDB_FLAT_KEY, IPDB_FLAT_META_KEY, decodeFlatSnapshot } from "./ip-reputation-flat";
 
 class MemoryKV {
   readonly values = new Map<string, string>();
@@ -60,7 +61,22 @@ describe("rebuildIpReputationIndex", () => {
     const vpn = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:45"));
     expect(vpn.map((entry) => entry.r)).toEqual(["vpn:mullvad"]);
     expect(JSON.parse(kv.values.get("ipdb:idx:gen-test:asn:hosting") ?? "[]")).toEqual([16509]);
-    expect(kv.ttls.get("ipdb:idx:gen-test:v4:171")).toBe(7 * 86_400);
+    // #IPDB-Flat（方案 C）：周更 + keep-last-good，索引/快照 TTL 放宽到 30 天。
+    expect(kv.ttls.get("ipdb:idx:gen-test:v4:171")).toBe(30 * 86_400);
+    // 扁平合并快照（固定键 + 版本化键 + 小 meta），供 L0 内存匹配与 Workers Caching/SWR 分层读取。
+    expect(result.flatKeysWritten).toBe(3);
+    expect(result.flatBytes).toBeGreaterThan(0);
+    const flat = decodeFlatSnapshot(kv.values.get(IPDB_FLAT_KEY));
+    expect(flat).not.toBeNull();
+    expect(flat?.generation).toBe("gen-test");
+    expect(flat?.asn).toEqual({ hosting: [16509], vpn: [] });
+    expect(flat?.v4.length).toBeGreaterThan(0);
+    expect(kv.ttls.get(IPDB_FLAT_KEY)).toBe(30 * 86_400);
+    expect(JSON.parse(kv.values.get(IPDB_FLAT_META_KEY) ?? "{}")).toMatchObject({
+      v: 3,
+      generation: "gen-test",
+      builtAt: "2026-11-25T08:00:00.000Z",
+    });
   });
 
   it("builds an empty generation when no IP sources are enabled", async () => {
@@ -73,6 +89,8 @@ describe("rebuildIpReputationIndex", () => {
       generation: "empty",
     });
     expect(result.keysWritten).toBe(1); // 仅 meta
+    // 空索引仍写入空扁平快照（3 键：fixed/versioned/meta），读侧回退分桶/视为 unclassified。
+    expect(result.flatKeysWritten).toBe(3);
     expect(result.buckets).toEqual({ v4: 0, v6: 0 });
     expect(kv.values.get("ipdb:idx:gen")).toBe("empty");
   });
