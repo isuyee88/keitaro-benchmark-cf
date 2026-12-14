@@ -29,6 +29,7 @@ import { resolve } from "node:path";
 import { appendEvent } from "./agent-inbox.mjs";
 import { REQUIRED_GATES, autoMergeStrategy, classifyChecks, requiredReady } from "./delivery-gates.mjs";
 import { buildGhEnv } from "./net-env.mjs";
+import { appendSessionRoute, currentSessionId } from "./session-routes.mjs";
 
 /** 跨平台同步等待：Windows 没有可靠的 `sleep`，用 Atomics.wait。 */
 function sleepSync(ms) {
@@ -257,6 +258,10 @@ function pr() {
     process.exit(1);
   }
   console.log(`[ok] PR ${url}`);
+  // 会话路由：记录 PR → 发起会话（bridge 按 pr/sha/branch 精确回传 CI/部署结果）。
+  const prNum = Number((/\/pull\/(\d+)/.exec(url) || [])[1]);
+  const headSha = run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim();
+  if (prNum) appendSessionRoute(dir, { kind: "pr", branch, pr: prNum, sha: headSha, title });
 }
 
 /** 5) CI 判定：只把 4 个阻塞门禁当门禁；e2e/perf/codex 为已知非阻塞。 */
@@ -307,6 +312,20 @@ function ci() {
 }
 
 /** 6) 合并（仅在无阻塞失败时；若分支落后 main 则先 update-branch 保证 head tree 与 main 一致）。 */
+function recordMergedRoute(prNum) {
+  const r = runGh(
+    ["pr", "view", String(prNum), "--repo", "isuyee88/keitaro-benchmark-cf", "--json", "mergeCommit"],
+    REPO,
+    { allowFail: true, quiet: true },
+  );
+  try {
+    const oid = JSON.parse(r.out)?.mergeCommit?.oid;
+    if (oid) appendSessionRoute(REPO, { kind: "merged", pr: Number(prNum), mergeSha: oid });
+  } catch {
+    /* routing record is best-effort */
+  }
+}
+
 function merge() {
   const prNum = arg("pr");
   if (!prNum) throw new Error("merge 需要 --pr");
@@ -333,6 +352,7 @@ function merge() {
   }
   runGh(["pr", "merge", prNum, "--repo", "isuyee88/keitaro-benchmark-cf", "--merge", "--delete-branch=false"], REPO);
   console.log(`[ok] PR #${prNum} merged`);
+  recordMergedRoute(prNum);
 }
 
 /**
@@ -422,13 +442,14 @@ function mergeWhenReady() {
  */
 function notifyLocalWebhook(payload) {
   // 先写耐久收件箱：receiver 不在时也不丢事件；HTTP 只是“唤醒”通道。
+  const routedPayload = { ...payload, sessionId: payload.sessionId ?? currentSessionId() };
   try {
     appendEvent(
       {
         source: "local",
         project: "track",
         kind: payload.stage ?? "local",
-        ...payload,
+        ...routedPayload,
         at: new Date().toISOString(),
       },
       REPO,
@@ -450,7 +471,7 @@ function notifyLocalWebhook(payload) {
     process.execPath,
     [
       "-e",
-      `fetch(${JSON.stringify(url)},{method:"POST",headers:{"content-type":"application/json","x-local-token":${JSON.stringify(secret)}},body:${JSON.stringify(JSON.stringify(payload))}}).catch(()=>{})`,
+      `fetch(${JSON.stringify(url)},{method:"POST",headers:{"content-type":"application/json","x-local-token":${JSON.stringify(secret)}},body:${JSON.stringify(JSON.stringify(routedPayload))}}).catch(()=>{})`,
     ],
     { cwd: REPO, encoding: "utf8", timeout: 4000, stdio: "ignore" },
   );
@@ -522,6 +543,7 @@ function autopilot() {
     dir,
     branch,
     title,
+    sessionId: currentSessionId(),
     sha: run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || null,
     steps: {},
     pr: null,
@@ -609,6 +631,7 @@ function autopilot() {
   // 事件里的 sha 必须是**已推送的 head**（提交发生在 autopilot 启动之后），否则回传的是旧 commit。
   receipt.sha = run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || receipt.sha;
   console.log(`[autopilot] PR #${receipt.pr}`);
+  appendSessionRoute(dir, { kind: "autopilot", branch, pr: receipt.pr, sha: receipt.sha, title });
 
   // 5) 零等待异步模式：能安全 arm auto-merge 就 arm，否则后台等 required 全绿再合并
   if (noWait) {
