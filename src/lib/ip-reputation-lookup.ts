@@ -4,10 +4,19 @@
 // 从 3 次（bucket + hosting + vpn）降到 1 次（bucket 命中 Cache API 后为 0 次）。
 // 任何读取失败都返回 null → 分类器回落 unclassified（fail-open，不阻断点击）。
 import type { Env } from "../types";
-import { contentKvCacheTtlSeconds, ipdbAsnMissingTtlSeconds, ipdbBucketCacheTtlSeconds } from "./env-tuning";
+import {
+  clickIpdbReadMode,
+  contentKvCacheTtlSeconds,
+  ipdbAsnMissingTtlSeconds,
+  ipdbBucketCacheTtlSeconds,
+} from "./env-tuning";
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
+import { classifyFlatIp, type FlatIpSnapshot } from "./ip-reputation-flat";
+import type { IpAsnLists } from "./flagship-ip-lists";
+import { readD1Bucket } from "./ip-index-d1";
+import type { DbLike } from "../infra/db";
 import { bucketKeyV4, bucketKeyV6, decodeBucket, normalizeIp, type IpIndexEntry } from "./ip-reputation-index";
 import { asnInList, ipMatchesList } from "./runtime-settings";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
@@ -34,7 +43,8 @@ type IpLookupEnv = Pick<
   | "IPDB_ASN_MISSING_TTL_SEC"
   | "IPDB_ASN_MISSING_TTL_MS"
   | "IPDB_BUCKET_CACHE_TTL_SEC"
->;
+  | "CLICK_IPDB_READ_MODE"
+> & { DB?: DbLike | null };
 const ASN_ERROR_RETRY_MS = 5_000;
 const ASN_MEMO_MAX_ENTRIES = 16;
 
@@ -195,6 +205,44 @@ async function readBucketFromEdgeCache(
   return null;
 }
 
+/**
+ * #IP-Rep-Opt：从 D1 就近副本读桶。
+ * 仅 `flat`（主路未命中）与 `d1` 模式触发；`kv` 模式不触 D1。
+ * 成功（可解码）写回 Cache API，返回 BucketRead；缺行 / 读失败 / 坏 JSON 返回 null → 回退 KV。
+ * 注意：坏 JSON 不当作空桶（clean），必须继续走 KV，避免把副本故障当成「干净」。
+ */
+async function tryReadBucketFromD1(
+  env: IpLookupEnv,
+  gen: string,
+  baseKey: string,
+  key: string,
+  cache: Promise<LiveConfigApiCache> | null,
+  url: string,
+  bucketCacheSeconds: number,
+  defer?: (task: Promise<unknown>) => void,
+  observe?: ObserveIpdbRead,
+): Promise<BucketRead | null> {
+  if (clickIpdbReadMode(env) === "kv" || !env.DB) return null;
+  const startedD1 = observe ? performance.now() : 0;
+  observe?.("bucket", "kv", "pending");
+  const family = key.includes(":v4:") ? "v4" : "v6";
+  const bucket = baseKey.split(":").pop() ?? "";
+  const d1Raw = await readD1Bucket(env.DB, gen, family, bucket).catch(() => null);
+  if (d1Raw === null) {
+    observe?.("bucket", "kv", "empty", performance.now() - startedD1);
+    return null;
+  }
+  const d1Result = decodeBucket(d1Raw);
+  if (d1Result.outcome === "error") {
+    observe?.("bucket", "kv", "empty", performance.now() - startedD1);
+    return null;
+  }
+  observe?.("bucket", "kv", d1Result.outcome, performance.now() - startedD1);
+  recordCacheOutcome("ipdb", "miss", "d1");
+  await writeBucketEdgeCache(cache, url, d1Raw, bucketCacheSeconds, defer);
+  return d1Result;
+}
+
 async function doReadBucket(
   env: IpLookupEnv,
   cacheBase: string,
@@ -209,6 +257,9 @@ async function doReadBucket(
   const url = `${cacheBase}/.ipdb-cache/${key}`;
   const edgeHit = await readBucketFromEdgeCache(cache, url, observe);
   if (edgeHit) return edgeHit;
+  // flat/d1 模式：Cache API 未命中 → 先读 D1 就近副本；缺行/故障回退 KV。
+  const d1Hit = await tryReadBucketFromD1(env, gen, baseKey, key, cache, url, bucketCacheSeconds, defer, observe);
+  if (d1Hit) return d1Hit;
   const started = observe ? performance.now() : 0;
   observe?.("bucket", "kv", "pending");
   const kvRes = await readKvTextStatus(env.IP_DB_CACHE, key, { cacheTtl: contentKvCacheTtlSeconds(env) });
@@ -274,11 +325,11 @@ async function readAsn(
   );
 }
 
-function createReader(env: IpLookupEnv, cacheBase: string, gen: string): IpIndexReader {
+function createReader(env: IpLookupEnv, cacheBase: string, gen: string, observe?: ObserveIpdbRead): IpIndexReader {
   return {
-    v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket)),
-    v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket)),
-    asn: (kind) => readAsn(env, gen, kind),
+    v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket), undefined, observe),
+    v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket), undefined, observe),
+    asn: (kind) => readAsn(env, gen, kind, observe),
   };
 }
 
@@ -328,11 +379,40 @@ export interface ClassifyClickIpOptions {
   cacheBase: string;
   now?: number;
   prefetched?: IpReputationPrefetch | null;
+  /** #IPDB-Flat（方案 C）：扁平快照（L0 SWR/分层缓存读取）；命中即跳过 gen/桶/ASN KV。 */
+  flat?: Promise<FlatIpSnapshot | null> | null;
+  /** ASN 先行名单（Flagship/KV 解析后传入）；generation 与当前代际不符时忽略。 */
+  asnLists?: IpAsnLists | null;
+  /** 观测回调：flat 主路不产生 KV 读；回退分桶/D1/KV 时用于补齐 ipdb 读归因（generation/bucket/asn）。 */
+  observe?: ObserveIpdbRead;
 }
 
 export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIpOptions): Promise<IpReputation> {
+  // #IPDB-Flat（方案 C）：扁平快照主路——内存二分匹配 + ASN 小名单；不读 gen/桶/ASN KV。
+  const flat = options.flat ? await options.flat.catch(() => null) : null;
+  if (flat) {
+    const trustedIp =
+      options.settings.useTrustedLists &&
+      options.bots.enableTrustedBotList &&
+      ipMatchesList(options.ip, options.bots.trustedIpList);
+    const trustedAsn =
+      options.settings.useTrustedLists &&
+      options.bots.enableTrustedBotList &&
+      asnInList(options.asn ?? undefined, options.bots.trustedAsnList);
+    return classifyFlatIp({
+      snapshot: flat,
+      ip: options.ip,
+      asn: options.asn,
+      settings: options.settings,
+      trustedIp,
+      trustedAsn,
+      asnLists: options.asnLists ?? null,
+    });
+  }
   const prefetched = options.prefetched;
-  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env, options.now ?? Date.now());
+  const gen = prefetched
+    ? await prefetched.genPromise
+    : await readGeneration(env, options.now ?? Date.now(), undefined, options.observe);
   if (!gen) {
     return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
   }
@@ -350,7 +430,9 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
         v6: () => prefetched.bucketPromise,
         asn: (kind) => (kind === "hosting" ? prefetched.asnHostingPromise : prefetched.asnVpnPromise),
       }
-    : createReader(env, options.cacheBase, gen);
+    : createReader(env, options.cacheBase, gen, options.observe);
+  // ASN 先行名单只在代际与当前索引代际一致时生效，防止旧名单配新桶。
+  const asnLists = options.asnLists && options.asnLists.generation === gen ? options.asnLists : null;
   return classifyIp({
     ip: options.ip,
     asn: options.asn,
@@ -358,5 +440,6 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
     reader,
     trustedIp,
     trustedAsn,
+    asnLists,
   });
 }

@@ -104,6 +104,7 @@ const MIGRATIONS = [
   "0081_fx_rates_and_tid_scope.sql",
   "0082_external_api_keys.sql",
   "0083_v2_three_plane_foundation.sql",
+  "0084_ip_index_d1.sql",
 ];
 
 interface SqliteStatement {
