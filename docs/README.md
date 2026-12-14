@@ -102,14 +102,19 @@
 - [evidence/2026-12-m1-release.md](evidence/2026-12-m1-release.md)
 - [parity-evidence/g1-2026-11-30/g1-evidence.md](parity-evidence/g1-2026-11-30/g1-evidence.md)
 
-## 架构决策与实施计划（`docs/superpowers/`，6 篇）
+## 架构决策与实施计划（`docs/superpowers/`，11 篇）
 
-> v2.1 自主盈利跟踪与三平面融合架构主线（现阶段权威决策书 + 目标态演进蓝图 + 演进实施计划与进展回写 + 全链路可观测性规范 + Phase 1 实施与跨仓接线契约）。
+> v2.1 自主盈利跟踪与三平面融合架构主线（现阶段权威决策书 + 目标态演进蓝图 + 独立复核与滚动总计划 + 历史计划 + 全链路可观测性规范 + Phase 1 实施与跨仓接线契约）。
 
 - [superpowers/specs/2026-12-12-tracker-v2-strangler-architecture.md](superpowers/specs/2026-12-12-tracker-v2-strangler-architecture.md) — **已审批权威决策书（现阶段实施主线）**：v2.1 Strangler Fig 三平面融合架构、用户 B1–B3 边界与五阶段硬门禁
 - [superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md](superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md) — **SSOT 规范（Obs-1/Obs-2）**：四大正交追踪 ID、全渠道 8 级分类器、AI Gateway Custom Metadata 与 W3C `traceparent` 传播
 - [superpowers/specs/2026-12-12-next-gen-tracker-design.md](superpowers/specs/2026-12-12-next-gen-tracker-design.md) — **目标态演进蓝图（后续演进方向）**：双平面物理边界、四层配置治理、12 个标准原子接口与长期瘦身目标（当前按 v2.1 Strangler Fig 渐进落地，不做一次性分库重建）
-- [superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md](superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md) — **Next-Gen v2 目标态演进实施计划与进展回写**：最小化指标验收回写、已落地 14+ PR 索引与 Wave A/B/C 分波 Todo 清单
+- [superpowers/plans/2026-12-13-tracker-strangler-program.md](superpowers/plans/2026-12-13-tracker-strangler-program.md) — **Tracker 全项目渐进重构计划**：当前核验边界、前后端模块分片、测试与灰度门禁、单一轮次 TODO 和本轮实施回写
+- [superpowers/plans/2026-12-14-backend-single-source-remediation.md](superpowers/plans/2026-12-14-backend-single-source-remediation.md) — **后端单一事实源与业务规则去重方案**：重复实现证据、目标接口、保留差异、实施批次、测试矩阵与回滚条件
+- [superpowers/plans/2026-12-14-frontend-and-business-flow-remediation.md](superpowers/plans/2026-12-14-frontend-and-business-flow-remediation.md) — **前端架构收敛与跨平面业务流程重构实施方案**：查询键收口、Mantine 意图收敛、巨型组件拆分、33 页迁移批次与 BF-1–BF-6 端到端步骤
+- [reviews/2026-12-14-fullstack-business-logic-audit/SUMMARY.md](reviews/2026-12-14-fullstack-business-logic-audit/SUMMARY.md) — **2026-12-14 全栈架构、前后端与核心业务流程深度评审报告**：量化扫描基线、六大后端流程与前端四大问题域定位、行业与 Cloudflare 对标矩阵
+- [reviews/2026-12-13-tracker-strangler/SUMMARY.md](reviews/2026-12-13-tracker-strangler/SUMMARY.md) — **交叉核验评审（尚未做非作者复审）**：旧记录的代码、文档、registry、协作仓 refs 和官方发布原文对照
+- [superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md](superpowers/plans/2026-12-12-next-gen-evolution-execution-plan.md) — **历史执行计划与待复核证据**：旧进展表仅供定位，不视为当前源码、线上状态或测试通过证明
 - [superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md](superpowers/plans/2026-12-12-phase1-profit-ledger-and-v1-contracts.md) — Phase 1 实施计划（唯一利润账本可信化与 `/api/v1/*` 三平面最小契约）
 - [superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md](superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md) — Phase 1 跨仓接线契约（Agent Hub / EmDash `/go`）与最小化性能/Workers 额度验证方案
 
