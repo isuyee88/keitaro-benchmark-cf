@@ -149,10 +149,36 @@ async function resolveTargetUrl(env: Env, task: MonitoringTaskRow): Promise<stri
   return offer?.url ?? null;
 }
 
+function isDownCondition(task: MonitoringTaskRow): boolean {
+  return task.condition_type === "not_respond" || task.condition_type === "url_is_down";
+}
+
+function downOutcome(response: { status: number }): Evaluation {
+  return {
+    outcome: response.status === 404 || response.status === 410 || response.status >= 500 ? "met" : "not_met",
+    cause: `http-${response.status}`,
+  };
+}
+
+function containsOutcome(response: { status: number; body: string }, task: MonitoringTaskRow): Evaluation {
+  const hit = response.body.includes(task.condition_value!);
+  return {
+    outcome: (task.condition_type === "contains" ? hit : !hit) ? "met" : "not_met",
+    cause: `http-${response.status}:${hit ? "contains" : "no-contains"}`,
+  };
+}
+
+function evaluationErrorOutcome(error: unknown, down: boolean): Evaluation {
+  const code = error instanceof MonitoringNetworkError ? error.code : "fetch-error";
+  if (code === "fetch-error")
+    return { outcome: down ? "met" : "error", cause: down ? code : "fetch-error:request-failed" };
+  return { outcome: "unavailable", cause: code };
+}
+
 async function evaluate(env: Env, task: MonitoringTaskRow): Promise<Evaluation> {
   if (task.condition_type === "av_detected") return { outcome: "unavailable", cause: "av-provider-unavailable" };
   if (task.condition_type === "always") return { outcome: "met", cause: "always" };
-  const down = task.condition_type === "not_respond" || task.condition_type === "url_is_down";
+  const down = isDownCondition(task);
   if (!down && task.condition_type !== "contains" && task.condition_type !== "not_contains")
     return { outcome: "unavailable", cause: "unsupported-condition" };
   if (!down && !task.condition_value) return { outcome: "unavailable", cause: "condition-value-required" };
@@ -160,21 +186,9 @@ async function evaluate(env: Env, task: MonitoringTaskRow): Promise<Evaluation> 
   if (!url) return { outcome: "error", cause: "target-unresolved" };
   try {
     const response = await monitoringRequest(url, { readBody: !down });
-    if (down)
-      return {
-        outcome: response.status === 404 || response.status === 410 || response.status >= 500 ? "met" : "not_met",
-        cause: `http-${response.status}`,
-      };
-    const hit = response.body.includes(task.condition_value!);
-    return {
-      outcome: (task.condition_type === "contains" ? hit : !hit) ? "met" : "not_met",
-      cause: `http-${response.status}:${hit ? "contains" : "no-contains"}`,
-    };
+    return down ? downOutcome(response) : containsOutcome(response, task);
   } catch (error) {
-    const code = error instanceof MonitoringNetworkError ? error.code : "fetch-error";
-    if (code === "fetch-error")
-      return { outcome: down ? "met" : "error", cause: down ? code : "fetch-error:request-failed" };
-    return { outcome: "unavailable", cause: code };
+    return evaluationErrorOutcome(error, down);
   }
 }
 
@@ -186,53 +200,65 @@ function replacementUrl(task: MonitoringTaskRow): string | null {
   return urls[0];
 }
 
+/** webhook 动作：目标非安全 URL / 非 2xx / 网络错误 → 相应 ActionResult。 */
+async function executeWebhook(env: Env, lease: Lease): Promise<ActionResult> {
+  const { task } = lease;
+  if (!task.action_value || !safeMonitoringUrl(task.action_value))
+    return { actionApplied: false, actionState: "unavailable", actionReason: "unsafe-webhook-url" };
+  try {
+    const response = await monitoringRequest(task.action_value, {
+      method: "POST",
+      eventId: lease.eventId,
+      body: JSON.stringify({
+        taskId: task.id,
+        flowId: task.flow_id,
+        eventId: lease.eventId,
+        condition: task.condition_type,
+      }),
+    });
+    return response.status >= 200 && response.status < 300
+      ? { actionApplied: true, actionState: "applied" }
+      : { actionApplied: false, actionState: "error", actionReason: `webhook-http-${response.status}` };
+  } catch (error) {
+    return {
+      actionApplied: false,
+      actionState: "error",
+      actionReason: error instanceof MonitoringNetworkError ? error.code : "webhook-failed",
+    };
+  }
+}
+
+/** grab_from_page 动作：抓取旋转页首个合法 URL；抓取失败/无结果 → null。 */
+async function grabRotatorValue(task: MonitoringTaskRow): Promise<string | null> {
+  if (!task.action_value) return null;
+  try {
+    const response = await monitoringRequest(task.action_value, { readBody: true });
+    if (response.status >= 200 && response.status < 300) return extractMonitoringUrl(response.body);
+  } catch {
+    /* Details from external pages never enter run receipts. */
+  }
+  return null;
+}
+
 async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
   const { task } = lease;
   if (!(await leaseIsCurrent(env, lease)))
     return { actionApplied: false, actionState: "conflict", actionReason: "configuration-changed" };
   if (task.action_type === "do_nothing")
     return { actionApplied: false, actionState: "not_applied", actionReason: "configured-do-nothing" };
-  if (task.action_type === "webhook") {
-    if (!task.action_value || !safeMonitoringUrl(task.action_value))
-      return { actionApplied: false, actionState: "unavailable", actionReason: "unsafe-webhook-url" };
-    try {
-      const response = await monitoringRequest(task.action_value, {
-        method: "POST",
-        eventId: lease.eventId,
-        body: JSON.stringify({
-          taskId: task.id,
-          flowId: task.flow_id,
-          eventId: lease.eventId,
-          condition: task.condition_type,
-        }),
-      });
-      return response.status >= 200 && response.status < 300
-        ? { actionApplied: true, actionState: "applied" }
-        : { actionApplied: false, actionState: "error", actionReason: `webhook-http-${response.status}` };
-    } catch (error) {
-      return {
-        actionApplied: false,
-        actionState: "error",
-        actionReason: error instanceof MonitoringNetworkError ? error.code : "webhook-failed",
-      };
-    }
-  }
+  if (task.action_type === "webhook") return executeWebhook(env, lease);
   let value: string | null = null;
+  let action: Parameters<typeof applyMonitoringFlowAction>[1]["action"] = { type: "replace_direct_url" };
   if (task.action_type === "grab_from_page") {
-    if (!task.action_value)
-      return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-required" };
-    try {
-      const response = await monitoringRequest(task.action_value, { readBody: true });
-      if (response.status >= 200 && response.status < 300) value = extractMonitoringUrl(response.body);
-    } catch {
-      /* Details from external pages never enter run receipts. */
-    }
+    value = await grabRotatorValue(task);
     if (!value) return { actionApplied: false, actionState: "unavailable", actionReason: "rotator-url-unavailable" };
   } else if (task.action_type === "replace_direct_url") {
     value = replacementUrl(task);
     if (!value)
       return { actionApplied: false, actionState: "unavailable", actionReason: "replacement-url-unavailable" };
-  } else if (task.action_type !== "disable_flow") {
+  } else if (task.action_type === "disable_flow") {
+    action = { type: "disable_flow" };
+  } else {
     return { actionApplied: false, actionState: "unavailable", actionReason: "unsupported-action" };
   }
   const result = await applyMonitoringFlowAction(env, {
@@ -242,10 +268,7 @@ async function executeAction(env: Env, lease: Lease): Promise<ActionResult> {
     expectedTaskRevision: task.task_revision!,
     leaseToken: lease.token,
     requestUrl: lease.requestUrl,
-    action: {
-      type: task.action_type === "disable_flow" ? "disable_flow" : "replace_direct_url",
-      ...(value ? { value } : {}),
-    },
+    action: value ? { ...action, value } : action,
   });
   return {
     actionApplied: result.state === "applied",
