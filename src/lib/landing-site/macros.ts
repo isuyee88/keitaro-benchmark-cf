@@ -12,25 +12,9 @@
  * 由调用方按可解析的 Offer 提供；解析不到的值原样保留宏。
  */
 
-const CONTEXT_MACRO_NAMES =
-  "click_id|campaign_id|flow_id|landing_id|offer_id|source|keyword|country|device|sub_id_(?:[1-9]|10)|random";
-const MACRO = new RegExp(`\\{(?:offer_name|offer_value:([^{}]{1,100})|(${CONTEXT_MACRO_NAMES}))\\}`, "gi");
-const RANDOM_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-// 阻断元素（script/style/textarea 等）内部不展开宏，避免纯文本路径产生 XSS 或破坏脚本文法。
-const BLOCKED_ELEMENTS = new Set([
-  "script",
-  "style",
-  "textarea",
-  "title",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "plaintext",
-  "noscript",
-]);
-// 与 landing-cta.ts 保持一致：HTML 标签内仅允许展开惰性文本属性，绝不展开 href/src/style/on* 等危险属性。
-const INERT_ATTRIBUTES = new Set(["title", "alt", "aria-label"]);
+import { BLOCKED_ELEMENTS, INERT_ATTRIBUTES, MACRO_SOURCE, generateRandomMacro } from "../landing-macro-contract";
+
+const MACRO = new RegExp(MACRO_SOURCE, "gi");
 
 export interface LandingMacroInput {
   offerName?: string;
@@ -67,16 +51,6 @@ export interface LandingMacroResult {
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-
-function generateRandomMacro(): string {
-  const bytes = new Uint8Array(8);
-  crypto.getRandomValues(bytes);
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += RANDOM_ALPHABET[bytes[i]! % RANDOM_ALPHABET.length];
-  }
-  return out;
-}
 
 const DIRECT_MACRO_FIELDS = {
   click_id: "clickId",
