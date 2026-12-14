@@ -1,11 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -69,8 +63,7 @@ export function detectFalseSuccessSignals(logText, { isTestCheck = true } = {}) 
   if (vitestSkipped && Number(vitestSkipped[1]) > 0) {
     warnings.push(`Vitest 存在 ${vitestSkipped[1]} 条 skipped 用例`);
   }
-  const zeroPass =
-    /\b0\s+passed\b/i.test(clean) && !/\b[1-9]\d*\s+passed\b/i.test(clean);
+  const zeroPass = /\b0\s+passed\b/i.test(clean) && !/\b[1-9]\d*\s+passed\b/i.test(clean);
   if (zeroPass) {
     warnings.push("测试输出显示 0 passed（疑似空跑）");
   }
@@ -124,13 +117,8 @@ export function extractErrorExcerpt(logText, maxLines = MAX_EXCERPT_LINES) {
 }
 
 function normalizeMeta(meta) {
-  const exitCode =
-    meta.exitCode === null || meta.exitCode === undefined
-      ? null
-      : Number(meta.exitCode);
-  const durationSec = Number.isFinite(Number(meta.durationSec))
-    ? Number(meta.durationSec)
-    : 0;
+  const exitCode = meta.exitCode === null || meta.exitCode === undefined ? null : Number(meta.exitCode);
+  const durationSec = Number.isFinite(Number(meta.durationSec)) ? Number(meta.durationSec) : 0;
   return {
     id: String(meta.id ?? "unknown"),
     name: String(meta.name ?? meta.id ?? "unknown"),
@@ -139,6 +127,8 @@ function normalizeMeta(meta) {
     exitCode,
     durationSec,
     isTestCheck: Boolean(meta.isTestCheck ?? true),
+    deployPath: Boolean(meta.deployPath ?? false),
+    reason: meta.reason ? String(meta.reason) : "",
   };
 }
 
@@ -147,13 +137,20 @@ export function evaluateStep(meta, logText = "") {
   const cleanLog = stripAnsi(logText);
 
   if (base.outcome === "skipped" || base.exitCode === null) {
+    const warnings = ["步骤被跳过或未产出退出码，禁止视为通过"];
+    if (base.deployPath) {
+      warnings.push("跳过型假成功：部署路径（E2E/部署）未执行，后续部署不会发生 → 判定失败");
+    }
+    if (base.reason) {
+      warnings.push(`跳过原因：${base.reason}`);
+    }
     return {
       ...base,
       status: "FALSE_SUCCESS_SKIPPED",
       badge: "⚠️ 跳过（假的成功）",
       blockingFailure: true,
-      warnings: ["步骤被跳过或未产出退出码，禁止视为通过"],
-      excerpt: extractErrorExcerpt(cleanLog || "步骤未执行（skipped）"),
+      warnings,
+      excerpt: extractErrorExcerpt(cleanLog || base.reason || "步骤未执行（skipped）"),
     };
   }
   if (base.outcome === "cancelled") {
@@ -226,19 +223,12 @@ function resolveHeadline({ failedCount, skippedCount, warningCount }) {
 function formatStepRow(step) {
   const codeStr = step.exitCode === null ? "`null`" : `\`${step.exitCode}\``;
   const note =
-    step.warnings.length > 0
-      ? step.warnings.join("；")
-      : step.status === "FAIL"
-        ? "存在错误，详见下方错误摘要"
-        : "—";
+    step.warnings.length > 0 ? step.warnings.join("；") : step.status === "FAIL" ? "存在错误，详见下方错误摘要" : "—";
   return `| **${step.name}** | ${step.badge} | ${codeStr} | ${step.durationSec} | \`${step.command}\` | ${note} |`;
 }
 
 function formatDetailLines(step) {
-  const reason =
-    step.warnings.length > 0
-      ? `- 告警：${step.warnings.join("；")}`
-      : "- 告警：命令返回非零退出码";
+  const reason = step.warnings.length > 0 ? `- 告警：${step.warnings.join("；")}` : "- 告警：命令返回非零退出码";
   return [
     "",
     "<details open>",
@@ -265,11 +255,17 @@ export function buildReportMarkdown({
   const skippedCount = evaluatedSteps.filter(
     (s) => s.status === "FALSE_SUCCESS_SKIPPED" || s.status === "CANCELLED",
   ).length;
-  const warningCount = evaluatedSteps.filter(
-    (s) => s.status === "PASS_WITH_SKIP_WARNING",
-  ).length;
+  const warningCount = evaluatedSteps.filter((s) => s.status === "PASS_WITH_SKIP_WARNING").length;
   const hasBlockingFailure = shouldFailWorkflow(evaluatedSteps);
   const headline = resolveHeadline({ failedCount, skippedCount, warningCount });
+  const deploySteps = evaluatedSteps.filter((s) => s.deployPath);
+  const deployBlocked = deploySteps.some((s) => s.blockingFailure);
+  const deployLine =
+    deploySteps.length === 0
+      ? null
+      : deployBlocked
+        ? "- **部署链路**: ❌ 部署路径（E2E）未执行或未通过 → 后续部署不会发生，整体判定失败（跳过型假成功）"
+        : "- **部署链路**: ✅ 部署路径（E2E）检查通过";
 
   const lines = [
     "<!-- pr-ci-test-report -->",
@@ -280,25 +276,21 @@ export function buildReportMarkdown({
     runUrl ? `- **Workflow Run**: [查看完整日志](${runUrl})` : null,
     `- **生成时间**: ${generatedAt}`,
     `- **统计**: 总计 ${evaluatedSteps.length} 项 ｜ ❌ 失败 ${failedCount} ｜ ⚠️ 跳过/取消（假成功拦截） ${skippedCount} ｜ ⚠️ 日志跳过告警 ${warningCount}`,
+    deployLine,
     "",
     "| 检查项 | 结论 | 退出码 | 耗时(s) | 命令 | 异常 / 假成功说明 |",
     "| :--- | :--- | :---: | :---: | :--- | :--- |",
     ...evaluatedSteps.map(formatStepRow),
   ].filter((item) => item !== null);
 
-  const detailSteps = evaluatedSteps.filter(
-    (s) => s.blockingFailure || s.warnings.length > 0,
-  );
+  const detailSteps = evaluatedSteps.filter((s) => s.blockingFailure || s.warnings.length > 0);
   if (detailSteps.length > 0) {
     lines.push("", "### 详细错误信息与假成功核查");
     for (const step of detailSteps) {
       lines.push(...formatDetailLines(step));
     }
   } else {
-    lines.push(
-      "",
-      "> 所有检查项均真实执行并返回退出码 `0`，未检测到 `skipped` 步骤或测试空跑。",
-    );
+    lines.push("", "> 所有检查项均真实执行并返回退出码 `0`，未检测到 `skipped` 步骤或测试空跑。");
   }
 
   let markdown = `${lines.join("\n")}\n`;
@@ -308,13 +300,7 @@ export function buildReportMarkdown({
   return { markdown, hasBlockingFailure };
 }
 
-export async function postPrComment({
-  repo,
-  prNumber,
-  body,
-  token,
-  fetchImpl = globalThis.fetch,
-}) {
+export async function postPrComment({ repo, prNumber, body, token, fetchImpl = globalThis.fetch }) {
   if (!repo || !prNumber || !token) {
     return {
       ok: false,
@@ -364,11 +350,7 @@ export function runCheckCommand(check, resultsDir) {
     isTestCheck: Boolean(check.isTestCheck),
   };
   writeFileSync(join(resultsDir, `${check.id}.log`), logText, "utf8");
-  writeFileSync(
-    join(resultsDir, `${check.id}.meta.json`),
-    JSON.stringify(meta, null, 2),
-    "utf8",
-  );
+  writeFileSync(join(resultsDir, `${check.id}.meta.json`), JSON.stringify(meta, null, 2), "utf8");
   return evaluateStep(meta, logText);
 }
 
@@ -425,9 +407,7 @@ function parseArgs(argv) {
 export async function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const resultsDir = resolve(String(args["results-dir"] ?? ".ci-report"));
-  const outputMd = resolve(
-    String(args["output-md"] ?? join(resultsDir, "report.md")),
-  );
+  const outputMd = resolve(String(args["output-md"] ?? join(resultsDir, "report.md")));
   const commitSha = String(args.commit ?? process.env.GITHUB_SHA ?? "unknown");
   const runUrl = String(args["run-url"] ?? "");
   const prNumber = String(args["pr-number"] ?? "");
@@ -460,22 +440,20 @@ export async function runCli(argv = process.argv.slice(2)) {
       token,
     });
     if (!commentResult.ok) {
-      console.error(
-        `[pr-test-report] 回写 PR 评论失败 (${commentResult.status}): ${commentResult.error}`,
-      );
+      console.error(`[pr-test-report] 回写 PR 评论失败 (${commentResult.status}): ${commentResult.error}`);
     }
   }
 
   return { outputMd, hasBlockingFailure, evaluatedSteps, commentResult };
 }
 
-const isMain =
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const { hasBlockingFailure } = await runCli();
+  const { hasBlockingFailure, commentResult } = await runCli();
   if (hasBlockingFailure && process.argv.includes("--fail-on-issue")) {
     process.exitCode = 1;
+  } else if (commentResult && !commentResult.ok) {
+    process.exitCode = 2;
   }
 }

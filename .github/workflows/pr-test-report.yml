@@ -1,0 +1,109 @@
+name: PR Test Report (Fast & Anti-False-Success)
+
+# 最小化验证 workflow：
+# - 跳过 E2E（显式记为 skipped → 报告判定为失败，因为后续部署链路没有执行）
+# - 运行报告脚本自测 + 一个故意报错的 demo 检查，捕获完整错误日志
+# - 无论成功失败，都把详细报告作为【新增】评论回写到对应 PR
+# - --fail-on-issue 让整体门禁在“跳过型假成功”或真实失败时变红（fail-closed）
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-test-report-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pr-fast-check-and-comment:
+    name: PR Fast Check & Auto Comment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+
+      - name: Run minimal checks (skip E2E, capture full errors)
+        shell: bash
+        run: |
+          set -u
+          REPORT_DIR=".ci-pr-report"
+          mkdir -p "$REPORT_DIR"
+
+          run_check() {
+            local id="$1" name="$2" is_test="$3" cmd="$4"
+            local log_file="${REPORT_DIR}/${id}.log"
+            local meta_file="${REPORT_DIR}/${id}.meta.json"
+            local start_ts end_ts duration rc outcome
+
+            start_ts=$(date +%s)
+            set +e
+            bash -o pipefail -c "$cmd" >"$log_file" 2>&1
+            rc=$?
+            set -e
+            end_ts=$(date +%s)
+            duration=$((end_ts - start_ts))
+            outcome=$([ "$rc" -eq 0 ] && echo "success" || echo "failure")
+
+            node -e '
+              const fs = require("node:fs");
+              const [f, id, name, command, outcome, code, sec, isTest] = process.argv.slice(1);
+              fs.writeFileSync(f, JSON.stringify({
+                id, name, command, outcome,
+                exitCode: Number(code),
+                durationSec: Number(sec),
+                isTestCheck: isTest === "true"
+              }, null, 2));
+            ' "$meta_file" "$id" "$name" "$cmd" "$outcome" "$rc" "$duration" "$is_test"
+          }
+
+          # 记录一个“被跳过”的检查（含理由）。报告脚本会把 skipped 判为阻塞失败：
+          # 跳过 E2E 等于没有执行后续部署，按“假成功”处理（fail-closed）。
+          record_skipped() {
+            local id="$1" name="$2" is_test="$3" deploy_path="$4" reason="$5"
+            node -e '
+              const fs = require("node:fs");
+              const [f, logf, id, name, isTest, deployPath, reason] = process.argv.slice(1);
+              fs.writeFileSync(f, JSON.stringify({
+                id, name,
+                command: "(skipped)",
+                outcome: "skipped",
+                exitCode: null,
+                durationSec: 0,
+                isTestCheck: isTest === "true",
+                deployPath: deployPath === "true",
+                reason
+              }, null, 2));
+              fs.writeFileSync(logf, reason + "\n");
+            ' "$REPORT_DIR/${id}.meta.json" "$REPORT_DIR/${id}.log" "$id" "$name" "$is_test" "$deploy_path" "$reason"
+          }
+
+          run_check "01-node-env" "Node Environment" "false" "node -v"
+          run_check "02-pr-report-self-test" "PR Report Self-Test" "true" "node --test ops/scripts/ci/pr-test-report.test.mjs"
+          run_check "03-demo-broken" "Demo Broken Script (intentional failure)" "true" "node ops/scripts/ci/demo-broken.mjs"
+          record_skipped "04-e2e" "E2E + Deploy Path" "true" "true" "E2E intentionally skipped in fast mode: deploy path not executed -> treated as FAILURE (anti-false-success)"
+
+      - name: Auto-post detailed report to PR comment & enforce fail-closed
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node ops/scripts/ci/pr-test-report.mjs \
+            --results-dir ".ci-pr-report" \
+            --output-md ".ci-pr-report/report.md" \
+            --post-comment \
+            --fail-on-issue \
+            --repo "${{ github.repository }}" \
+            --pr-number "${{ github.event.pull_request.number }}" \
+            --commit "${{ github.event.pull_request.head.sha }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

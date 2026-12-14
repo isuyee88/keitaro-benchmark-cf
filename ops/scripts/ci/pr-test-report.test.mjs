@@ -58,10 +58,7 @@ test("failed step includes detailed error excerpt in PR report", () => {
 
   assert.equal(step.status, "FAIL");
   assert.equal(step.blockingFailure, true);
-  assert.match(
-    step.excerpt,
-    /AssertionError: expected 'approved' to be 'ignored'/,
-  );
+  assert.match(step.excerpt, /AssertionError: expected 'approved' to be 'ignored'/);
 
   const { markdown, hasBlockingFailure } = buildReportMarkdown({
     evaluatedSteps: [step],
@@ -73,10 +70,7 @@ test("failed step includes detailed error excerpt in PR report", () => {
 });
 
 test("exit 0 log with skipped tests triggers false-success warning", () => {
-  const warnings = detectFalseSuccessSignals(
-    "# tests 10\n# pass 8\n# fail 0\n# skipped 2\n",
-    { isTestCheck: true },
-  );
+  const warnings = detectFalseSuccessSignals("# tests 10\n# pass 8\n# fail 0\n# skipped 2\n", { isTestCheck: true });
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /skipped/);
 
@@ -151,9 +145,62 @@ test("postPrComment posts report directly to GitHub PR comments API", async () =
   });
 
   assert.equal(result.ok, true);
-  assert.equal(
-    capturedUrl,
-    "https://api.github.com/repos/isuyee88/keitaro-benchmark-cf/issues/1494/comments",
-  );
+  assert.equal(capturedUrl, "https://api.github.com/repos/isuyee88/keitaro-benchmark-cf/issues/1494/comments");
   assert.match(capturedBody, /## Report/);
+});
+
+test("skipped E2E deploy-path step is reported as failure (no deploy executed)", () => {
+  const step = evaluateStep(
+    {
+      id: "04-e2e",
+      name: "E2E + Deploy Path",
+      command: "(skipped)",
+      outcome: "skipped",
+      exitCode: null,
+      durationSec: 0,
+      isTestCheck: true,
+      deployPath: true,
+      reason: "E2E intentionally skipped in fast mode",
+    },
+    "",
+  );
+
+  assert.equal(step.status, "FALSE_SUCCESS_SKIPPED");
+  assert.equal(step.blockingFailure, true);
+  assert.match(step.warnings.join("\n"), /部署/);
+  assert.match(step.warnings.join("\n"), /E2E/);
+
+  const { markdown, hasBlockingFailure } = buildReportMarkdown({
+    evaluatedSteps: [step],
+    commitSha: "abc1234",
+    prNumber: "1494",
+  });
+  assert.equal(hasBlockingFailure, true);
+  assert.match(markdown, /部署链路/);
+  assert.match(markdown, /部署不会发生/);
+  assert.match(markdown, /假成功/);
+});
+
+test("passing deploy-path step reports the deploy chain as passed", () => {
+  const step = evaluateStep(
+    {
+      id: "04-e2e",
+      name: "E2E + Deploy Path",
+      command: "npm run test:e2e",
+      outcome: "success",
+      exitCode: 0,
+      durationSec: 60,
+      isTestCheck: false,
+      deployPath: true,
+    },
+    "10 passed",
+  );
+
+  assert.equal(step.status, "PASS");
+  const { markdown, hasBlockingFailure } = buildReportMarkdown({
+    evaluatedSteps: [step],
+    commitSha: "abc1234",
+  });
+  assert.equal(hasBlockingFailure, false);
+  assert.match(markdown, /部署链路.*检查通过/);
 });
