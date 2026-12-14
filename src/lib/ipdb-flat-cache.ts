@@ -14,6 +14,7 @@
 // 周更（IPDB 更新频率=周，可接受陈旧窗口=周）：重建闸门默认 168h；快照 max-age 24h + SWR 7d；
 // 即更新后最多约 1 天自然可见（或重建后主动 purge），origin 故障时最多再陈旧 7 天。
 import type { Env } from "../types";
+import { readKvText, readKvTextStatus } from "../infra/cache";
 import { clickIpdbReadMode, contentKvCacheTtlSeconds } from "./env-tuning";
 import {
   IPDB_FLAT_KEY,
@@ -86,7 +87,8 @@ export async function readFlatSnapshotRaw(
   if (!env.IP_DB_CACHE || typeof env.IP_DB_CACHE.get !== "function") return null;
   try {
     const cacheTtl = Math.min(86_400, Math.max(60, contentKvCacheTtlSeconds(env as never)));
-    return await env.IP_DB_CACHE.get(IPDB_FLAT_KEY, { cacheTtl });
+    const res = await readKvTextStatus(env.IP_DB_CACHE, IPDB_FLAT_KEY, { cacheTtl });
+    return res.status === "hit" ? res.value : null;
   } catch {
     return null;
   }
@@ -212,7 +214,7 @@ export async function readFlatSnapshotMeta(
   if (!env.IP_DB_CACHE || typeof env.IP_DB_CACHE.get !== "function") return null;
   let meta: FlatSnapshotMeta | null = null;
   try {
-    const raw = await env.IP_DB_CACHE.get(IPDB_FLAT_META_KEY);
+    const raw = await readKvText(env.IP_DB_CACHE, IPDB_FLAT_META_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<FlatSnapshotMeta>;
       if (parsed && parsed.v === 3 && typeof parsed.generation === "string" && typeof parsed.builtAt === "string") {
