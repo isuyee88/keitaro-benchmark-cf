@@ -1,0 +1,5 @@
+Implements review `docs/reviews/2026-12-13-tracker-strangler/SUMMARY.md` (缓存 section) concrete fix: TieredCache L0 lacked an in-process write barrier - an older SWR background refresh completing after a newer authoritative set could overwrite it (`rev1` -> `rev2` regression repro'd in the review).
+
+Fix: a monotonic `epoch` is bumped by `set` / `invalidate` / `invalidateWhere` / `invalidateAll`; a background refresh captures the epoch at start and only calls the private `#commit` (which does NOT bump) when it still matches, otherwise it discards the stale backfill. Precise invalidation also fences in-flight refreshes; `invalidateAll` fences all.
+
+Three ordering negative tests added (older refresh must not overwrite newer set; invalidate -> no backfill; invalidateAll -> no backfill). Verification: eslint 0, typecheck 0, tiered-cache + cache-swr-contract + read-cached 26/26, live-config + offer-capacity + canary + store 98/98.

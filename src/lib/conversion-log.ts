@@ -108,16 +108,12 @@ export interface ConversionLogRow {
   attributed: boolean;
 }
 
-export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery {
-  const where = ["c.created_at >= ?"];
-  const params: Array<string | number> = [f.sinceISO];
-  // #1198 D12 F4：live 模式下默认按查询时刻过滤已过保留期的上下文快照。
-  const expiresAfterMs = f.contextSnapshotISO ? null : (f.expiresAfterMs ?? Date.now());
+/** 基础等值/搜索谓词：idSearch、campaign/offer、status（桶值 vs 具体类型）、conversionId、until。 */
+function basicConversionLogPredicates(f: ConversionLogFilters, where: string[], params: Array<string | number>): void {
   if (f.idSearch) {
     where.push("instr(lower(c.conversion_id), lower(?)) > 0");
     params.push(f.idSearch);
   }
-
   if (f.campaignId) {
     where.push("c.campaign_id = ?");
     params.push(f.campaignId);
@@ -128,11 +124,7 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
   }
   if (f.status) {
     // 桶值查 status；具体类型查 conversion_type（两者都参数化，不拼接输入）。
-    if (f.status === "approved" || f.status === "rejected") {
-      where.push("c.status = ?");
-    } else {
-      where.push("c.conversion_type = ?");
-    }
+    where.push(f.status === "approved" || f.status === "rejected" ? "c.status = ?" : "c.conversion_type = ?");
     params.push(f.status);
   }
   if (f.conversionId) {
@@ -144,27 +136,39 @@ export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery 
     where.push("c.created_at < ?");
     params.push(f.untilISO);
   }
-  if (f.beforeISO) {
-    if (f.beforeId != null) {
-      // 复合游标：先比较时间，再以 id 兜底同毫秒并列。
-      where.push("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
-      params.push(f.beforeISO, f.beforeISO, f.beforeId);
-    } else {
-      where.push("c.created_at < ?");
-      params.push(f.beforeISO);
-    }
+}
+
+/** 游标谓词：before 时间、或 (time, id) 复合兜底同毫秒并列。 */
+function cursorConversionLogPredicates(f: ConversionLogFilters, where: string[], params: Array<string | number>): void {
+  if (!f.beforeISO) return;
+  if (f.beforeId != null) {
+    where.push("(c.created_at < ? OR (c.created_at = ? AND c.id < ?))");
+    params.push(f.beforeISO, f.beforeISO, f.beforeId);
+  } else {
+    where.push("c.created_at < ?");
+    params.push(f.beforeISO);
   }
+}
+
+/** #141-B 排序子句：白名单列 + 同向 (created_at, id) 兜底构成全序；默认 created_at DESC, id DESC。 */
+function conversionLogOrderBy(f: ConversionLogFilters): string {
+  if (!f.sortCol) return "ORDER BY c.created_at DESC, c.id DESC";
+  const dir = f.sortDir === "desc" ? "DESC" : "ASC";
+  return `ORDER BY ${CONVERSION_SORT_COLUMNS[f.sortCol]} ${dir}, c.created_at ${dir}, c.id ${dir}`;
+}
+
+export function conversionLogQuery(f: ConversionLogFilters): ConversionLogQuery {
+  const where = ["c.created_at >= ?"];
+  const params: Array<string | number> = [f.sinceISO];
+  // #1198 D12 F4：live 模式下默认按查询时刻过滤已过保留期的上下文快照。
+  const expiresAfterMs = f.contextSnapshotISO ? null : (f.expiresAfterMs ?? Date.now());
+  basicConversionLogPredicates(f, where, params);
+  cursorConversionLogPredicates(f, where, params);
 
   const compiled = conversionFilterSql(f.filters ?? []);
   where.push(...compiled.where);
   params.push(...compiled.params);
-  // #141-B：排序模式用白名单列 + 同向 (created_at, id) 兜底构成全序（id 唯一），OFFSET 翻页
-  // 不重不漏；默认排序保持存量 created_at DESC, id DESC 不变（复合游标依赖该固定顺序）。
-  const orderBy = f.sortCol
-    ? `ORDER BY ${CONVERSION_SORT_COLUMNS[f.sortCol]} ${f.sortDir === "desc" ? "DESC" : "ASC"}, c.created_at ${
-        f.sortDir === "desc" ? "DESC" : "ASC"
-      }, c.id ${f.sortDir === "desc" ? "DESC" : "ASC"}`
-    : "ORDER BY c.created_at DESC, c.id DESC";
+  const orderBy = conversionLogOrderBy(f);
   const offsetSql = f.sortCol && f.offset ? "\nOFFSET ?" : "";
   const sql = `
 SELECT
@@ -208,6 +212,11 @@ LIMIT ?${offsetSql}`;
   return { sql, params };
 }
 
+/** 空 → 空串；否则 String（去字段级 ?? 的复杂度计数）。 */
+const s = (v: unknown): string => (v == null ? "" : String(v));
+/** 空 → null；否则 String（可空字段）。 */
+const opt = (v: unknown): string | null => (v == null ? null : String(v));
+
 export function mapConversionRows(
   rows: Array<Record<string, unknown>>,
   opts: { collecting?: boolean } = {},
@@ -224,29 +233,29 @@ export function mapConversionRows(
       contextState: view.state,
       contextAvailability: view.availability,
       contextStateReason: view.reason,
-      contextCapturedAt: r.contextCapturedAt == null ? null : String(r.contextCapturedAt),
-      clickDatetime: r.clickDatetime == null ? null : String(r.clickDatetime),
+      contextCapturedAt: opt(r.contextCapturedAt),
+      clickDatetime: opt(r.clickDatetime),
       requestContext: contextObject(r.requestContextJson),
       context: contextObject(r.contextJson),
       clickDimensions: contextObject(r.clickDimensionsJson),
       subIds: contextSubIds(r.subIdsJson),
       id: Number(r.id),
-      conversionId: String(r.conversionId ?? ""),
-      clickId: String(r.clickId ?? ""),
-      campaignId: r.campaignId == null ? null : String(r.campaignId),
-      offerId: r.offerId == null ? null : String(r.offerId),
-      flowId: r.flowId == null ? null : String(r.flowId),
-      landingId: r.landingId == null ? null : String(r.landingId),
-      sourceId: r.sourceId == null ? null : String(r.sourceId),
-      status: String(r.status ?? ""),
-      conversionType: String(r.conversionType ?? r.status ?? ""),
-      statusRaw: String(r.statusRaw ?? ""),
+      conversionId: s(r.conversionId),
+      clickId: s(r.clickId),
+      campaignId: opt(r.campaignId),
+      offerId: opt(r.offerId),
+      flowId: opt(r.flowId),
+      landingId: opt(r.landingId),
+      sourceId: opt(r.sourceId),
+      status: s(r.status),
+      conversionType: s(r.conversionType) || s(r.status),
+      statusRaw: s(r.statusRaw),
       revenue: Number(r.revenue) || 0,
       payout: Number(r.payout) || 0,
       cost: Number(r.cost) || 0,
-      currency: String(r.currency ?? "USD"),
+      currency: s(r.currency) || "USD",
       isUnique: Number(r.isUnique) === 1,
-      createdAt: String(r.createdAt ?? ""),
+      createdAt: s(r.createdAt),
       attributed: Number(r.attributed) === 1,
     };
   });

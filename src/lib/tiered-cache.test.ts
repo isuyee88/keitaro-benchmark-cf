@@ -144,4 +144,46 @@ describe("TieredCache L0 + SWR + Singleflight", () => {
     expect(await cache.get("a", loader)).toBe("v3"); // a 已被淘汰，重新回源
     expect(loader).toHaveBeenCalledTimes(4);
   });
+
+  describe("L0 进程内写栅栏（评审：旧 SWR 刷新不得覆盖新值）", () => {
+    it("旧后台刷新晚于权威 set 完成 → 不得覆盖新值（rev1 不回流）", async () => {
+      const { cache, advance } = makeCache<string>({ ttlMs: 100, swrMs: 100 });
+      await cache.get("k", async () => "rev1"); // 初值 rev1
+      advance(150); // 过期但 SWR 窗口内 → 触发后台刷新 A
+      const a = deferred<string>();
+      const read = cache.get("k", () => a.promise); // A 在途（捕获纪元）
+      cache.set("k", "rev2"); // 权威写入 → 纪元 +1
+      a.resolve("rev1-stale"); // 旧刷新完成（晚于 set）
+      await read;
+      await Promise.resolve(); // 让 #load 完成与 finally 落定
+      expect(await cache.get("k", async () => "unused")).toBe("rev2"); // 仍是新值
+    });
+
+    it("失效后在途刷新不得回填（越过失效的 backfill 丢弃）", async () => {
+      const { cache, advance } = makeCache<string>({ ttlMs: 100, swrMs: 100 });
+      await cache.get("k", async () => "old");
+      advance(150);
+      const a = deferred<string>();
+      const read = cache.get("k", () => a.promise); // A 在途
+      cache.invalidate("k"); // 失效 → 纪元 +1，且清条目
+      a.resolve("stale");
+      await read;
+      await Promise.resolve();
+      // 缓存必须为空：随后冷读走 loader 得到新值，而不是借取旧 flight 结果
+      expect(await cache.get("k", async () => "fresh")).toBe("fresh");
+    });
+
+    it("全量失效拦截所有在途刷新；旧任务结束后新读不受污染", async () => {
+      const { cache, advance } = makeCache<string>({ ttlMs: 100, swrMs: 100 });
+      await cache.get("k", async () => "old");
+      advance(150);
+      const a = deferred<string>();
+      const read = cache.get("k", () => a.promise);
+      cache.invalidateAll(); // 全局失效 → 纪元 +1
+      a.resolve("stale");
+      await read;
+      await Promise.resolve();
+      expect(await cache.get("k", async () => "fresh")).toBe("fresh");
+    });
+  });
 });

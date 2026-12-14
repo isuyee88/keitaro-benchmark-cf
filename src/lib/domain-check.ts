@@ -136,27 +136,67 @@ export const DOMAIN_HTTP_PROBE_NOTE = "HTTP/TLS probes are disabled for arbitrar
 const RESERVED_UNRESOLVABLE = /(^|\.)(invalid|localhost)\.?$/i;
 export const isReservedUnresolvableHostname = (hostname: string): boolean => RESERVED_UNRESOLVABLE.test(hostname);
 
+/** RFC 6761 保留名不可能解析的确定性失败结果。 */
+function reservedHostnameOutcome(nowMs: number): DomainProbeOutcome {
+  return {
+    check_status: "fail",
+    error_note: "Reserved top-level domain (RFC 6761). It never resolves on the public DNS. " + DOMAIN_HTTP_PROBE_NOTE,
+    is_ssl: null,
+    ssl_redirect: null,
+    cloudflare_proxy: null,
+    registrar: null,
+    dns_provider: null,
+    dns_nameservers: null,
+    error_status: "DNS",
+    error_solution: "Use a registered domain name.",
+    next_check_at: nextDomainCheckAt(nowMs),
+  };
+}
+
+/** DNS 探测说明拼接：解析成功 / 失败原因 / 无记录。 */
+function dnsStatusNote(hasDns: boolean, dns: PromiseSettledResult<string[]>): string {
+  if (hasDns) return "DNS resolved successfully.";
+  return dns.status === "rejected" ? errorMessage(dns.reason) : "no A/AAAA records";
+}
+
+/** Cloudflare 权威判定：全部 NS 为 *.ns.cloudflare.com → Cloudflare。 */
+function dnsProviderOf(nameservers: readonly string[]): string | null {
+  return nameservers.length > 0 && nameservers.every((name) => name.endsWith(".ns.cloudflare.com"))
+    ? "Cloudflare"
+    : null;
+}
+
+/** 组装探测结果（除保留名分支外的总装）。 */
+function buildProbeOutcome(input: {
+  hasDns: boolean;
+  dnsStatusNote: string;
+  nameservers: string[];
+  dnsProvider: string | null;
+  registrar: string | null;
+  nowMs: number;
+}): DomainProbeOutcome {
+  return {
+    check_status: input.hasDns ? "unverified" : "fail",
+    error_note: `${input.dnsStatusNote} ${DOMAIN_HTTP_PROBE_NOTE}`,
+    is_ssl: null,
+    ssl_redirect: null,
+    cloudflare_proxy: null,
+    registrar: input.registrar,
+    dns_provider: input.dnsProvider,
+    dns_nameservers: input.nameservers.length > 0 ? input.nameservers.join(", ") : null,
+    error_status: input.hasDns ? null : "DNS",
+    error_solution: input.hasDns ? null : DNS_SOLUTION,
+    next_check_at: nextDomainCheckAt(input.nowMs),
+  };
+}
+
 export async function probeDomain(
   hostname: string,
   deps: { resolveDns: ResolveDns; resolveNameservers?: ResolveNameservers; lookupRegistrar?: typeof lookupRegistrar },
   now?: number,
 ): Promise<DomainProbeOutcome> {
-  if (isReservedUnresolvableHostname(hostname)) {
-    return {
-      check_status: "fail",
-      error_note:
-        "Reserved top-level domain (RFC 6761). It never resolves on the public DNS. " + DOMAIN_HTTP_PROBE_NOTE,
-      is_ssl: null,
-      ssl_redirect: null,
-      cloudflare_proxy: null,
-      registrar: null,
-      dns_provider: null,
-      dns_nameservers: null,
-      error_status: "DNS",
-      error_solution: "Use a registered domain name.",
-      next_check_at: nextDomainCheckAt(now ?? Date.now()),
-    };
-  }
+  const nowMs = now ?? Date.now();
+  if (isReservedUnresolvableHostname(hostname)) return reservedHostnameOutcome(nowMs);
   const [dns, ns, reg] = await Promise.allSettled([
     deps.resolveDns(hostname),
     deps.resolveNameservers?.(hostname) ?? Promise.resolve([]),
@@ -164,29 +204,14 @@ export async function probeDomain(
   ]);
   const nameservers = ns.status === "fulfilled" ? ns.value : [];
   const hasDns = dns.status === "fulfilled" && dns.value.length > 0;
-  const dnsProvider =
-    nameservers.length > 0 && nameservers.every((name) => name.endsWith(".ns.cloudflare.com")) ? "Cloudflare" : null;
-
-  return {
-    check_status: hasDns ? "unverified" : "fail",
-    error_note:
-      (hasDns
-        ? "DNS resolved successfully."
-        : dns.status === "rejected"
-          ? errorMessage(dns.reason)
-          : "no A/AAAA records") +
-      " " +
-      DOMAIN_HTTP_PROBE_NOTE,
-    is_ssl: null,
-    ssl_redirect: null,
-    cloudflare_proxy: null,
+  return buildProbeOutcome({
+    hasDns,
+    dnsStatusNote: dnsStatusNote(hasDns, dns),
+    nameservers,
+    dnsProvider: dnsProviderOf(nameservers),
     registrar: reg.status === "fulfilled" ? reg.value : null,
-    dns_provider: dnsProvider,
-    dns_nameservers: nameservers.length > 0 ? nameservers.join(", ") : null,
-    error_status: hasDns ? null : "DNS",
-    error_solution: hasDns ? null : DNS_SOLUTION,
-    next_check_at: nextDomainCheckAt(now ?? Date.now()),
-  };
+    nowMs,
+  });
 }
 
 export async function checkDomain(

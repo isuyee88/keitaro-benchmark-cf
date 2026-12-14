@@ -44,42 +44,75 @@ export interface LogFilters {
   entityId?: string;
   state?: string;
 }
+/** ISO 毫秒 UTC 合法且可解析 → 规范化串；否则 ""（哨兵非法）。 */
+function normalizeIsoDate(raw: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(raw) || !Number.isFinite(Date.parse(raw))) return "";
+  const normalized = new Date(raw).toISOString();
+  return normalized === (raw.includes(".") ? raw : raw.replace(/Z$/, ".000Z")) ? normalized : "";
+}
+
+/** 正整数参数（1..max）；缺省 undefined；存在但不合法 → 抛错。 */
+function logIntParam(params: URLSearchParams, key: string, max: number): number | undefined {
+  if (!params.has(key)) return undefined;
+  const raw = params.get(key)!;
+  const value = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(value) || value > max) throw LOG_FILTERS_ERROR;
+  return value;
+}
+
+const LOG_FILTERS_ERROR = new Error("Invalid S2S log filters");
+
+/** 日期参数：缺省 undefined；存在但非法/非规范化 → 抛错。 */
+function logDateParam(params: URLSearchParams, key: string): string | undefined {
+  if (!params.has(key)) return undefined;
+  const normalized = normalizeIsoDate(params.get(key)!);
+  if (normalized === "") throw LOG_FILTERS_ERROR;
+  return normalized;
+}
+
+/** 是否含 C0/DEL 控制字符（等价旧正则 /[\u0000-\u001f\u007f]/）。 */
+function containsControlChar(value: string): boolean {
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** since 必须在 until 之前（同值视为非法，避免空窗口翻页环路）。 */
+function dateOrderOk(since: string | undefined, until: string | undefined): boolean {
+  return since === undefined || until === undefined || since < until;
+}
+
+/** entity_id 编辑约束：非空、≤128、无控制字符。 */
+function invalidLogEntityId(value: string): boolean {
+  return !value.trim() || value.length > 128 || containsControlChar(value);
+}
+
+/** state 白名单随视图：queue → 任务态；attempt → 尝试态。 */
+function statesFor(view: S2SView): readonly string[] {
+  return view === "queue" ? TASK_STATES : ATTEMPT_STATES;
+}
+
 export function parseLogFilters(params: URLSearchParams, view: S2SView): LogFilters {
   const invalid = () => {
-    throw new Error("Invalid S2S log filters");
+    throw LOG_FILTERS_ERROR;
   };
   params.forEach((_value, key) => {
     if (!KEYS.includes(key) || params.getAll(key).length !== 1) invalid();
   });
-  const integer = (key: string, max: number): number | undefined => {
-    if (!params.has(key)) return undefined;
-    const raw = params.get(key)!;
-    const value = Number(raw);
-    if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(value) || value > max) invalid();
-    return value;
-  };
-  const date = (key: string): string | undefined => {
-    if (!params.has(key)) return undefined;
-    const raw = params.get(key)!;
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(raw) || !Number.isFinite(Date.parse(raw))) invalid();
-    const normalized = new Date(raw).toISOString();
-    if (normalized !== (raw.includes(".") ? raw : raw.replace(/Z$/, ".000Z"))) invalid();
-    return normalized;
-  };
-  const since = date("since");
-  const until = date("until");
-  if (since && until && since >= until) invalid();
+  const since = logDateParam(params, "since");
+  const until = logDateParam(params, "until");
+  if (!dateOrderOk(since, until)) invalid();
   const entityType = params.get("entity_type") ?? undefined;
   const entityId = params.get("entity_id") ?? undefined;
   const state = params.get("state") ?? undefined;
   if (entityType !== undefined && !(ENTITY_TYPES as readonly string[]).includes(entityType)) invalid();
-  if (entityId !== undefined && (!entityId.trim() || entityId.length > 128 || /[\u0000-\u001f\u007f]/.test(entityId)))
-    invalid();
-  if (state !== undefined && !((view === "queue" ? TASK_STATES : ATTEMPT_STATES) as readonly string[]).includes(state))
-    invalid();
+  if (entityId !== undefined && invalidLogEntityId(entityId)) invalid();
+  if (state !== undefined && !statesFor(view).includes(state)) invalid();
   return {
-    limit: integer("limit", 100) ?? 50,
-    beforeId: integer("before_id", Number.MAX_SAFE_INTEGER),
+    limit: logIntParam(params, "limit", 100) ?? 50,
+    beforeId: logIntParam(params, "before_id", Number.MAX_SAFE_INTEGER),
     since,
     until,
     entityType,
@@ -139,15 +172,17 @@ function safeMetadata(raw: string | null | undefined): { attempts: number | null
   };
 }
 
-/** Task and attempt stores are independent: neither implies a reliable join key. */
-export async function readPostbackLogs(db: D1Database, view: S2SView, filters: LogFilters): Promise<S2SLogPage> {
-  const source =
-    view === "queue"
-      ? `(SELECT id, created_at, entity_type, entity_id, method, url, last_status AS status, last_error AS error, attempts, conversion_id, available_at, delivered_at, updated_at,
-         CASE WHEN state = 'pending' AND attempts = 0 THEN 'waiting' WHEN state = 'pending' THEN 'retry_pending' ELSE state END AS display_state FROM postback_outbox)`
-      : `(SELECT id, created_at, entity_type, entity_id, method, url, status, error, metadata, latency_ms,
-         CASE WHEN status >= 200 AND status < 300 AND (error IS NULL OR error = '') THEN 'succeeded' ELSE 'failed' END AS display_state
-         FROM admin_logs WHERE category = 'postback' AND action = 'outbound_fetch')`;
+/** Task/attempt 两套只读行源（SQL 子查询；含 display_state 投影）。 */
+function postbackSource(view: S2SView): string {
+  return view === "queue"
+    ? `(SELECT id, created_at, entity_type, entity_id, method, url, last_status AS status, last_error AS error, attempts, conversion_id, available_at, delivered_at, updated_at,
+       CASE WHEN state = 'pending' AND attempts = 0 THEN 'waiting' WHEN state = 'pending' THEN 'retry_pending' ELSE state END AS display_state FROM postback_outbox)`
+    : `(SELECT id, created_at, entity_type, entity_id, method, url, status, error, metadata, latency_ms,
+       CASE WHEN status >= 200 AND status < 300 AND (error IS NULL OR error = '') THEN 'succeeded' ELSE 'failed' END AS display_state
+       FROM admin_logs WHERE category = 'postback' AND action = 'outbound_fetch')`;
+}
+
+function logFilterWhere(filters: LogFilters): { where: string; args: string[] } {
   const conditions: [string, string | undefined][] = [
     ["created_at >= ?", filters.since],
     ["created_at < ?", filters.until],
@@ -156,95 +191,30 @@ export async function readPostbackLogs(db: D1Database, view: S2SView, filters: L
     ["display_state = ?", filters.state],
   ];
   const active = conditions.filter((entry): entry is [string, string] => entry[1] !== undefined);
-  const where = active.length ? active.map(([sql]) => sql).join(" AND ") : "1 = 1";
-  const args = active.map(([, value]) => value);
-  const cursor = filters.beforeId === undefined ? "" : " AND id < ?";
-  const pageArgs = filters.beforeId === undefined ? args : [...args, filters.beforeId];
-  const key = summaryCacheKey(view, filters);
-  if (filters.beforeId === undefined) {
-    // 无游标（首屏/显式刷新）：同批执行分页与 GROUP BY 汇总并刷新有界缓存。
-    summaryCache.invalidate(key);
-    const [page, counts] = await executeBatch<StoredRow | { display_state: string; count: number }>(db, [
-      prepareStmt(db, `SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`, [
-        ...pageArgs,
-        filters.limit + 1,
-      ]),
-      prepareStmt(
-        db,
-        `SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`,
-        args,
-      ),
-    ]);
-    const records = page.results as StoredRow[];
-    const emptySummary: Record<string, number> = Object.fromEntries(
-      ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((k) => [k, 0]),
-    );
-    const summary = (counts.results as { display_state: string; count: number }[]).reduce(
-      (result, row) => ({
-        ...result,
-        [row.display_state]: Number(row.count),
-        total: result.total + Number(row.count),
-      }),
-      emptySummary,
-    );
-    summaryCache.set(key, summary);
-    const rows = records.slice(0, filters.limit).map((row): S2SLogRow => {
-      const error = safeError(row.error, row.status);
-      const reason =
-        view === "queue" ? s2sQueueReason(row.error, row.display_state) : s2sAttemptReason(error, row.display_state);
-      return {
-        id: row.id,
-        createdAt: row.created_at,
-        entityType: row.entity_type,
-        entityId: row.entity_id,
-        method: row.method,
-        destination: redactOutboundPostbackUrl(row.url),
-        status: row.status,
-        error,
-        state: row.display_state,
-        reason: reason?.text ?? null,
-        ...(view === "queue"
-          ? {
-              attempts: row.attempts ?? 0,
-              queueState: null,
-              conversionId: row.conversion_id,
-              availableAt: row.available_at,
-              deliveredAt: row.delivered_at,
-              updatedAt: row.updated_at,
-            }
-          : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
-      };
-    });
-    return { ok: true, rows, summary, nextCursor: records.length > filters.limit ? rows.at(-1)!.id : null };
-  }
+  return {
+    where: active.length ? active.map(([sql]) => sql).join(" AND ") : "1 = 1",
+    args: active.map(([, value]) => value),
+  };
+}
 
-  // 有游标翻页：优先复用有界 summaryCache（命中时省去 GROUP BY），未命中/过期时独立回源。
-  const [records, summary] = await Promise.all([
-    queryAll<StoredRow>(db, `SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`, [
-      ...pageArgs,
-      filters.limit + 1,
-    ]),
-    summaryCache.get(key, async () => {
-      const rows = await queryAll<{ display_state: string; count: number }>(
-        db,
-        `SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`,
-        args,
-      );
-      const emptySummary: Record<string, number> = Object.fromEntries(
-        ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((k) => [k, 0]),
-      );
-      return rows.reduce(
-        (result, row) => ({
-          ...result,
-          [row.display_state]: Number(row.count),
-          total: result.total + Number(row.count),
-        }),
-        emptySummary,
-      );
+/** GROUP BY display_state 汇总（含 total），空汇总按视图状态集补齐。 */
+function summarizeCounts(rows: { display_state: string; count: number }[], view: S2SView): Record<string, number> {
+  const emptySummary: Record<string, number> = Object.fromEntries(
+    ["total", ...(view === "queue" ? TASK_STATES : ATTEMPT_STATES)].map((k) => [k, 0]),
+  );
+  return rows.reduce(
+    (result, row) => ({
+      ...result,
+      [row.display_state]: Number(row.count),
+      total: result.total + Number(row.count),
     }),
-  ]);
-  const rows = records.slice(0, filters.limit).map((row): S2SLogRow => {
-    // #298：reason 由本行真实字段（display_state + 分类后错误代码）映射，不臆造。
+    emptySummary,
+  );
+}
+
+/** StoredRow → S2SLogRow 投影（queue/attempt 两视图各一支，两处调用共用同一映射）。 */
+function rowProjector(view: S2SView): (row: StoredRow) => S2SLogRow {
+  return (row) => {
     const error = safeError(row.error, row.status);
     const reason =
       view === "queue" ? s2sQueueReason(row.error, row.display_state) : s2sAttemptReason(error, row.display_state);
@@ -270,6 +240,39 @@ export async function readPostbackLogs(db: D1Database, view: S2SView, filters: L
           }
         : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
     };
-  });
+  };
+}
+
+/** Task and attempt stores are independent: neither implies a reliable join key. */
+export async function readPostbackLogs(db: D1Database, view: S2SView, filters: LogFilters): Promise<S2SLogPage> {
+  const source = postbackSource(view);
+  const { where, args } = logFilterWhere(filters);
+  const cursor = filters.beforeId === undefined ? "" : " AND id < ?";
+  const pageArgs = filters.beforeId === undefined ? args : [...args, filters.beforeId];
+  const key = summaryCacheKey(view, filters);
+  const project = rowProjector(view);
+  const pageSql = `SELECT * FROM ${source} WHERE ${where}${cursor} ORDER BY id DESC LIMIT ?`;
+  const countsSql = `SELECT display_state, COUNT(*) AS count FROM ${source} WHERE ${where} GROUP BY display_state`;
+  if (filters.beforeId !== undefined) {
+    // 有游标翻页：优先复用有界 summaryCache（命中时省去 GROUP BY），未命中/过期时独立回源。
+    const [records, summary] = await Promise.all([
+      queryAll<StoredRow>(db, pageSql, [...pageArgs, filters.limit + 1]),
+      summaryCache.get(key, async () =>
+        summarizeCounts(await queryAll<{ display_state: string; count: number }>(db, countsSql, args), view),
+      ),
+    ]);
+    const rows = records.slice(0, filters.limit).map(project);
+    return { ok: true, rows, summary, nextCursor: records.length > filters.limit ? rows.at(-1)!.id : null };
+  }
+  // 无游标（首屏/显式刷新）：同批执行分页与 GROUP BY 汇总并刷新有界缓存。
+  summaryCache.invalidate(key);
+  const [page, counts] = await executeBatch<StoredRow | { display_state: string; count: number }>(db, [
+    prepareStmt(db, pageSql, [...pageArgs, filters.limit + 1]),
+    prepareStmt(db, countsSql, args),
+  ]);
+  const summary = summarizeCounts(counts.results as { display_state: string; count: number }[], view);
+  summaryCache.set(key, summary);
+  const records = page.results as StoredRow[];
+  const rows = records.slice(0, filters.limit).map(project);
   return { ok: true, rows, summary, nextCursor: records.length > filters.limit ? rows.at(-1)!.id : null };
 }
