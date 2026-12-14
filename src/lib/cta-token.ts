@@ -168,6 +168,71 @@ async function signPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
   return token;
 }
 
+/** 通用前置护栏：类型/长度、now 合法、源域名合法；通过返回秒级 now，否则 null。 */
+function tokenPrelude(token: unknown, audience: string, nowOpt?: number): number | null {
+  if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
+  const now = nowOpt ?? Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(audience)) return null;
+  return now;
+}
+
+/** 双密钥 HMAC 轮换校验：任一密钥验签通过即真（不回退对比明文字节）。 */
+async function hmacMatchesAny(
+  current: string,
+  previous: string,
+  message: BufferSource,
+  signature: BufferSource,
+): Promise<boolean> {
+  for (const secret of [current, previous]) {
+    if (!validSecret(secret)) continue;
+    // WebCrypto performs the MAC comparison; raw signature bytes are never compared in JS.
+    if (await crypto.subtle.verify("HMAC", await key(secret, "verify"), signature, message)) return true;
+  }
+  return false;
+}
+
+/** 受众与时间窗校验：aud 精确匹配、未过期、issuedAt 不超时钟偏移。 */
+function claimsValidInTime<T extends { aud: string; expiresAt: number; issuedAt: number }>(
+  p: T,
+  audience: string,
+  now: number,
+): boolean {
+  return p.aud === audience && p.expiresAt > now && p.issuedAt <= now + CLOCK_SKEW_SECONDS;
+}
+
+/** 签名体 canonical 校验；唯一容忍差异是 10 槽上限前签发所携带的 sub_id_11..30 宏（TTL<=24h）。 */
+function macroTolerantCanonical(payload: unknown, raw: unknown, json: string): boolean {
+  return canonical(raw) === json && canonical(payload) === canonical(withoutRemovedSubIdMacros(raw));
+}
+
+/** 双密钥 AES-GCM 轮换解密；前一把密钥签发的在途能力也接受。 */
+async function decryptAnySecret(
+  current: string,
+  previous: string,
+  iv: BufferSource,
+  ciphertext: BufferSource,
+  audience: string,
+): Promise<ArrayBuffer | undefined> {
+  for (const secret of [current, previous]) {
+    if (!validSecret(secret)) continue;
+    try {
+      return await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv,
+          tagLength: 128,
+          additionalData: encoder.encode(externalAudienceDomain + audience),
+        },
+        await externalKey(secret, "decrypt"),
+        ciphertext,
+      );
+    } catch {
+      // A valid in-flight capability may have been issued with the previous key.
+    }
+  }
+  return undefined;
+}
+
 async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
   token: string,
   current: string,
@@ -176,45 +241,25 @@ async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload
   schema: z.ZodType<T>,
   version: 1 | 2,
 ): Promise<T | null> {
-  if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
-  const now = options.now ?? Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(options.audience)) return null;
-  const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== `cta${version}`) return null;
+  const now = tokenPrelude(token, options.audience, options.now);
+  if (now === null) return null;
   try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || parts[0] !== `cta${version}`) return null;
     const body = fromBase64(parts[1]);
     const signature = fromBase64(parts[2]);
     if (signature.length !== 32) return null;
-    let authenticated = false;
-    for (const secret of [current, previous]) {
-      if (!validSecret(secret)) continue;
-      // WebCrypto performs the MAC comparison; raw signature bytes are never compared in JS.
-      if (
-        await crypto.subtle.verify(
-          "HMAC",
-          await key(secret, "verify"),
-          signature,
-          encoder.encode(DOMAINS[version] + parts[1]),
-        )
-      ) {
-        authenticated = true;
-        break;
-      }
-    }
-    if (!authenticated) return null;
+    if (!(await hmacMatchesAny(current, previous, encoder.encode(DOMAINS[version] + parts[1]), signature))) return null;
     const json = decoder.decode(body);
     const raw: unknown = JSON.parse(json);
     const parsed = schema.safeParse(raw);
     if (!parsed.success) return null;
     const payload = parsed.data;
     if (
-      canonical(raw) !== json ||
       // Schema output must equal the signed body; the only tolerated difference is the removal
       // of sub_id_11..30 macros carried by tokens issued before the 10-slot cap (TTL <= 24h).
-      canonical(payload) !== canonical(withoutRemovedSubIdMacros(raw)) ||
-      payload.aud !== options.audience ||
-      payload.expiresAt <= now ||
-      payload.issuedAt > now + CLOCK_SKEW_SECONDS
+      !macroTolerantCanonical(payload, raw, json) ||
+      !claimsValidInTime(payload, options.audience, now)
     )
       return null;
     return payload;
@@ -299,46 +344,22 @@ export async function decryptExternalCtaToken(
   previous: string,
   options: { audience: string; now?: number },
 ): Promise<CtaDeliveryTokenPayload | null> {
-  if (typeof token !== "string" || token.length > CTA_TOKEN_MAX_LENGTH) return null;
-  const now = options.now ?? Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(now) || now < 0 || !validOrigin(options.audience)) return null;
+  const now = tokenPrelude(token, options.audience, options.now);
+  if (now === null) return null;
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== "cte2") return null;
   try {
     const iv = fromBase64(parts[1]);
     const ciphertext = fromBase64(parts[2]);
     if (iv.length !== 12 || ciphertext.length <= 16) return null;
-    let plaintext: ArrayBuffer | undefined;
-    for (const secret of [current, previous]) {
-      if (!validSecret(secret)) continue;
-      try {
-        plaintext = await crypto.subtle.decrypt(
-          {
-            name: "AES-GCM",
-            iv,
-            tagLength: 128,
-            additionalData: encoder.encode(externalAudienceDomain + options.audience),
-          },
-          await externalKey(secret, "decrypt"),
-          ciphertext,
-        );
-        break;
-      } catch {
-        // A valid in-flight capability may have been issued with the previous key.
-      }
-    }
+    const plaintext = await decryptAnySecret(current, previous, iv, ciphertext, options.audience);
     if (!plaintext) return null;
     const json = externalDecoder.decode(plaintext);
     const parsed = deliveryPayloadSchema.safeParse(JSON.parse(json));
     if (!parsed.success) return null;
     const payload = parsed.data;
-    if (
-      canonical(payload) !== json ||
-      payload.aud !== options.audience ||
-      payload.expiresAt <= now ||
-      payload.issuedAt > now + CLOCK_SKEW_SECONDS
-    )
-      return null;
+    // 密文必须按规范 canonical 序列化（防 JSON 顺序/空白/重复键绕过）。
+    if (canonical(payload) !== json || !claimsValidInTime(payload, options.audience, now)) return null;
     return payload;
   } catch {
     return null;

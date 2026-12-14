@@ -1,4 +1,5 @@
 import { PROGRESSION_DATASETS, PROGRESSION_SCHEMA } from "../../shared/progression-contract";
+import { aeNumeric as numeric, aeRecord as record } from "./progression-values";
 
 // progression-landing-metrics.ts —— 落地页维度（blob6）的 LP 指标只读聚合。
 // 数据源：PROGRESSION AE（keitaro_progression_events），非 CLICK AE。
@@ -76,20 +77,6 @@ ORDER BY lpViews DESC, blob6
 LIMIT ${PROGRESSION_LANDING_MAX_GROUPS}`,
     params,
   };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function numeric(value: unknown): number | null {
-  if (
-    typeof value !== "number" &&
-    (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))
-  )
-    return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
 }
 
 /** 校验 AGENT 响应结构并派生 lpCtr；缺失/畸形响应按行丢弃，成功行必然完整。 */

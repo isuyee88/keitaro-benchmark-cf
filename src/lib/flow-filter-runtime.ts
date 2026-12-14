@@ -208,6 +208,126 @@ function inputValue(row: FlowFilterRow, input: NormalizedClickInput): ClickInput
   };
 }
 
+/** 分派结果：命中数组，或带原因的不可用（原因严格限定为行结果合法桥码）。 */
+type UnavailableReason = Exclude<FlowFilterRowResult["reason"], null>;
+type BranchHint = { hits: boolean[] } | { unavailable: UnavailableReason };
+
+function limitHits(row: FlowFilterRow, dependencies: FlowFilterDependencies): BranchHint {
+  const limit = Number(row.values[0]);
+  const count = dependencies.clickCounts?.[row.window ?? "rolling_24h"];
+  if (typeof count !== "number" || !Number.isFinite(count) || count < 0 || count > Number.MAX_SAFE_INTEGER)
+    return { unavailable: "count_unavailable" };
+  return { hits: [count < limit] };
+}
+
+function uniquenessHits(row: FlowFilterRow, dependencies: FlowFilterDependencies): BranchHint {
+  if (typeof dependencies.unique !== "boolean") return { unavailable: "input_unavailable" };
+  return { hits: row.values.map((value) => String(dependencies.unique) === value) };
+}
+
+function visitorHits(
+  row: FlowFilterRow,
+  input: NormalizedClickInput,
+  dependencies: FlowFilterDependencies,
+): BranchHint {
+  const recent = dependencies.recentVisits;
+  if (!recent) return { unavailable: "input_unavailable" };
+  const nowSec = Math.floor(input.now / 1000);
+  return {
+    hits: row.values.map((spec) => {
+      const parsed = parseVisitorRevisitedSpec(spec);
+      if (!parsed) return false; // 校验层应已拦截格式错误
+      const lastSec = parsed.entity === "offer" ? recent.offers?.[parsed.id] : recent.campaigns?.[parsed.id];
+      if (typeof lastSec !== "number" || !Number.isFinite(lastSec)) return false;
+      const ageSec = nowSec - lastSec;
+      return ageSec >= 0 && ageSec <= parsed.withinSec;
+    }),
+  };
+}
+
+function dateHits(row: FlowFilterRow, input: NormalizedClickInput, dependencies: FlowFilterDependencies): BranchHint {
+  const parts = dateParts(input.now, row.timezone ?? dependencies.timezone ?? "UTC");
+  if (!parts) return { unavailable: "input_unavailable" };
+  return {
+    hits: row.values.map((value) => {
+      if (row.type === "day_of_week") return parts.day === value;
+      if (row.type === "time_of_day") return timeMatch(parts.minute, value);
+      const [from, until] = value.split("..");
+      return until ? parts.date >= from && parts.date <= until : parts.date === from;
+    }),
+  };
+}
+
+function numberHits(row: FlowFilterRow, value: string): BranchHint {
+  const actual = Number(value);
+  if (!Number.isFinite(actual)) return { unavailable: "input_unavailable" };
+  return {
+    hits: row.values.map((wanted) => {
+      const target = Number(wanted);
+      if (!Number.isFinite(target)) return false;
+      switch (row.match) {
+        case "gt":
+          return actual > target;
+        case "gte":
+          return actual >= target;
+        case "lt":
+          return actual < target;
+        case "lte":
+          return actual <= target;
+        case "neq":
+          return actual !== target;
+        default:
+          return actual === target;
+      }
+    }),
+  };
+}
+
+function ipHits(row: FlowFilterRow, value: string): BranchHint {
+  try {
+    return { hits: row.values.map((wanted) => ipMatch(value, wanted)) };
+  } catch {
+    return { unavailable: "input_unavailable" };
+  }
+}
+
+function regexHits(row: FlowFilterRow, value: string, dependencies: FlowFilterDependencies): BranchHint {
+  if (!flowRegexEnabled(dependencies.env)) return { unavailable: "unsupported_pattern" };
+  if (value.length > FLOW_REGEX_MAX_INPUT_LENGTH) return { unavailable: "input_unavailable" };
+  const compiledList: Array<RegExp | null> = [];
+  for (const wanted of row.values) {
+    if (wanted === "@empty") {
+      compiledList.push(null);
+      continue;
+    }
+    const compiled = getCompiledFilterRegex(wanted);
+    if (!compiled) return { unavailable: "invalid_configuration" };
+    compiledList.push(compiled);
+  }
+  return {
+    hits: row.values.map((wanted, idx) =>
+      wanted === "@empty" ? value === "" : Boolean(compiledList[idx]?.test(value)),
+    ),
+  };
+}
+
+/** 通用参数列：number / ip / regex / 文本 子分派。 */
+function inputHits(
+  row: FlowFilterRow,
+  definition: ReturnType<typeof flowFilterDefinition>,
+  input: NormalizedClickInput,
+  dependencies: FlowFilterDependencies,
+): BranchHint {
+  // evaluateRow 已前置守卫；此处仅满足类型收窄（防御未来直接调用）。
+  if (!definition) return { unavailable: "unknown_filter" };
+  const value = inputValue(row, input);
+  if (!value || value.state === "unavailable") return { unavailable: "input_unavailable" };
+  if (definition.control === "number") return numberHits(row, value.value);
+  if (row.type === "ip") return ipHits(row, value.value);
+  if (row.match === "regex") return regexHits(row, value.value, dependencies);
+  return { hits: row.values.map((wanted) => textMatch(value.value, wanted, row)) };
+}
+
 function evaluateRow(
   row: FlowFilterRow,
   input: NormalizedClickInput,
@@ -218,90 +338,14 @@ function evaluateRow(
   if (!row.values.length) return result(row.type, "ignored", "empty_values");
   if (row.values.some(unsupportedFilterPattern)) return result(row.type, "unavailable", "unsupported_pattern");
   if (flowFilterRowError(row)) return result(row.type, "unavailable", "invalid_configuration");
-  let hits: boolean[];
-  if (row.type === "limit_clicks") {
-    const limit = Number(row.values[0]);
-    const count = dependencies.clickCounts?.[row.window ?? "rolling_24h"];
-    if (typeof count !== "number" || !Number.isFinite(count) || count < 0 || count > Number.MAX_SAFE_INTEGER)
-      return result(row.type, "unavailable", "count_unavailable");
-    hits = [count < limit];
-  } else if (row.type === "uniqueness") {
-    if (typeof dependencies.unique !== "boolean") return result(row.type, "unavailable", "input_unavailable");
-    hits = row.values.map((value) => String(dependencies.unique) === value);
-  } else if (row.type === "visitor_revisited") {
-    const recent = dependencies.recentVisits;
-    if (!recent) return result(row.type, "unavailable", "input_unavailable");
-    const nowSec = Math.floor(input.now / 1000);
-    hits = row.values.map((spec) => {
-      const parsed = parseVisitorRevisitedSpec(spec);
-      if (!parsed) return false; // 校验层应已拦截格式错误
-      const lastSec = parsed.entity === "offer" ? recent.offers?.[parsed.id] : recent.campaigns?.[parsed.id];
-      if (typeof lastSec !== "number" || !Number.isFinite(lastSec)) return false;
-      const ageSec = nowSec - lastSec;
-      return ageSec >= 0 && ageSec <= parsed.withinSec;
-    });
-  } else if (["date", "day_of_week", "time_of_day"].includes(row.type)) {
-    const parts = dateParts(input.now, row.timezone ?? dependencies.timezone ?? "UTC");
-    if (!parts) return result(row.type, "unavailable", "input_unavailable");
-    hits = row.values.map((value) => {
-      if (row.type === "day_of_week") return parts.day === value;
-      if (row.type === "time_of_day") return timeMatch(parts.minute, value);
-      const [from, until] = value.split("..");
-      return until ? parts.date >= from && parts.date <= until : parts.date === from;
-    });
-  } else {
-    const value = inputValue(row, input);
-    if (!value || value.state === "unavailable") return result(row.type, "unavailable", "input_unavailable");
-    if (definition.control === "number") {
-      const actual = Number(value.value);
-      if (!Number.isFinite(actual)) return result(row.type, "unavailable", "input_unavailable");
-      hits = row.values.map((wanted) => {
-        const target = Number(wanted);
-        if (!Number.isFinite(target)) return false;
-        switch (row.match) {
-          case "gt":
-            return actual > target;
-          case "gte":
-            return actual >= target;
-          case "lt":
-            return actual < target;
-          case "lte":
-            return actual <= target;
-          case "neq":
-            return actual !== target;
-          default:
-            return actual === target;
-        }
-      });
-    } else if (row.type === "ip") {
-      try {
-        hits = row.values.map((wanted) => ipMatch(value.value, wanted));
-      } catch {
-        return result(row.type, "unavailable", "input_unavailable");
-      }
-    } else if (row.match === "regex") {
-      if (!flowRegexEnabled(dependencies.env)) {
-        return result(row.type, "unavailable", "unsupported_pattern");
-      }
-      if (value.value.length > FLOW_REGEX_MAX_INPUT_LENGTH) {
-        return result(row.type, "unavailable", "input_unavailable");
-      }
-      const compiledList: Array<RegExp | null> = [];
-      for (const wanted of row.values) {
-        if (wanted === "@empty") {
-          compiledList.push(null);
-          continue;
-        }
-        const compiled = getCompiledFilterRegex(wanted);
-        if (!compiled) return result(row.type, "unavailable", "invalid_configuration");
-        compiledList.push(compiled);
-      }
-      hits = row.values.map((wanted, idx) =>
-        wanted === "@empty" ? value.value === "" : Boolean(compiledList[idx]?.test(value.value)),
-      );
-    } else hits = row.values.map((wanted) => textMatch(value.value, wanted, row));
-  }
-  const hit = row.valueMode === "AND" ? hits.every(Boolean) : hits.some(Boolean);
+  let hint: BranchHint;
+  if (row.type === "limit_clicks") hint = limitHits(row, dependencies);
+  else if (row.type === "uniqueness") hint = uniquenessHits(row, dependencies);
+  else if (row.type === "visitor_revisited") hint = visitorHits(row, input, dependencies);
+  else if (["date", "day_of_week", "time_of_day"].includes(row.type)) hint = dateHits(row, input, dependencies);
+  else hint = inputHits(row, definition, input, dependencies);
+  if ("unavailable" in hint) return result(row.type, "unavailable", hint.unavailable);
+  const hit = row.valueMode === "AND" ? hint.hits.every(Boolean) : hint.hits.some(Boolean);
   return result(row.type, (row.mode === "IS_NOT" ? !hit : hit) ? "match" : "no_match");
 }
 
