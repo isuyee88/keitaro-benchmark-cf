@@ -1,3 +1,4 @@
+import { escapeHtmlAttribute } from "./output-escaping";
 import { normalizeOfferLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 
 const CONTEXT_MACRO_NAMES =
@@ -21,8 +22,8 @@ const BLOCKED_ELEMENTS = new Set([
 const INERT_ATTRIBUTES = ["title", "alt", "aria-label"];
 const MAX_MACRO_LENGTH = 114;
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const escapeText = (value: string) =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+// escapeText 与 escapeHtmlAttribute 为同一五字符集（B07），直接委托单一实现。
+const escapeText = escapeHtmlAttribute;
 
 function generateRandomMacro(): string {
   const bytes = new Uint8Array(8);
