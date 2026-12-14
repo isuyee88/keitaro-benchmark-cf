@@ -108,6 +108,9 @@ function summarize(event, delivery, payload) {
     runId: run?.id ?? null,
     runNumber: run?.run_number ?? null,
     headBranch: run?.head_branch ?? pr?.head?.ref ?? null,
+    merged: pr?.merged ?? null,
+    mergeSha: pr?.merge_commit_sha ?? null,
+    baseBranch: pr?.base?.ref ?? null,
     attempt: run?.run_attempt ?? null,
     ...(isDeployCompleted
       ? {
@@ -190,6 +193,7 @@ const server = createServer((req, res) => {
           branch: payload?.branch ?? null,
           pr: payload?.pr ?? null,
           sha: payload?.sha ?? null,
+          sessionId: payload?.sessionId ?? null,
           ok: Boolean(payload?.ok),
           summary: payload?.summary ?? null,
           durationMs: payload?.durationMs ?? null,
