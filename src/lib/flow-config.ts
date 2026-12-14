@@ -62,17 +62,37 @@ export function campaignFlowsKey(campaignId: string): string {
   return `flows:${campaignId}`;
 }
 
+/** Flow 默认档位（#101 三态）：1=Default、2=Forced，界外收敛 0=Regular。 */
+function flowDefaultKind(raw: unknown): 0 | 1 | 2 {
+  const n = Number(raw ?? 0);
+  return n === 1 ? 1 : n === 2 ? 2 : 0;
+}
+
+/** #138 landing_offer_mode：undefined→paired、null→null、其它→字符串。 */
+function pickLandingOfferMode(raw: unknown): "paired" | null | string {
+  if (raw === undefined) return "paired";
+  return raw === null ? null : String(raw);
+}
+
+/** #104-S3 action_type：界外值收敛 null（防御脏数据）。 */
+function flowActionTypeOf(raw: unknown): FlowConfig["actionType"] | null {
+  return FLOW_ACTION_TYPES.includes(raw as FlowActionType) ? (raw as FlowConfig["actionType"]) : null;
+}
+
+/** 可空字符串直传（D1 NULL → null）。 */
+function optString(raw: unknown): string | null {
+  return raw == null ? null : String(raw);
+}
+
 export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
-  const t = Number(row.is_default ?? 0);
   return {
     flowId: String(row.id ?? ""),
-    campaignId: (row.campaign_id as string | null) ?? null,
-    offerId: (row.offer_id as string | null) ?? null,
-    landingId: (row.landing_id as string | null) ?? null,
-    // #101：三态；界外值（脏数据）收敛为 0 Regular，不参与 Forced/Default 特殊语义。
-    isDefault: t === 1 ? 1 : t === 2 ? 2 : 0,
+    campaignId: optString(row.campaign_id),
+    offerId: optString(row.offer_id),
+    landingId: optString(row.landing_id),
+    isDefault: flowDefaultKind(row.is_default),
     state: String(row.state ?? "active"),
-    filters: (row.filters as string | null) ?? null,
+    filters: optString(row.filters),
     weight: Number(row.weight ?? 100),
     position: Number(row.position ?? 0),
     // #107：D1 列 0016 collect_clicks INTEGER DEFAULT 1；界外/缺失按 1（采集）收敛。
@@ -80,18 +100,11 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     // #104-S2：D1 列 0026 direct_url；空串/缺失归一 null（点击侧按无 direct 处理）。
     directUrl: (row.direct_url as string | null) || null,
     // #104-S3：D1 列 0027；action_payload 透传，界外 action_type 收敛 null（防御脏数据）。
-    actionType: FLOW_ACTION_TYPES.includes(row.action_type as FlowActionType)
-      ? (row.action_type as FlowConfig["actionType"])
-      : null,
-    actionPayload: (row.action_payload as string | null) ?? null,
+    actionType: flowActionTypeOf(row.action_type),
+    actionPayload: optString(row.action_payload),
     // #138：0030 列；界外值收敛 before_click（防御脏数据，与 zod 口径一致）。
     offerSelection: row.offer_selection === "after_click" ? "after_click" : "before_click",
-    landingOfferMode:
-      row.landing_offer_mode === undefined
-        ? "paired"
-        : row.landing_offer_mode === null
-          ? null
-          : String(row.landing_offer_mode),
+    landingOfferMode: pickLandingOfferMode(row.landing_offer_mode),
     schemaRevision: String(row.schema_revision ?? "legacy"),
     runtimeRevision: String(row.runtime_revision ?? "legacy"),
     ...(typeof row.custom_bot_ua_patterns === "string" && row.custom_bot_ua_patterns !== ""
@@ -136,28 +149,11 @@ export async function loadFlowDetail(db: D1Database, flowId: string): Promise<Re
   };
 }
 
-/** Only the shared publication lease may call this complete-snapshot writer. */
-async function writeCampaignFlowSnapshot(
-  kv: KVNamespace,
-  db: D1Database,
-  campaignId: string,
-  environment: LandingPublicationEnvironment = {},
-): Promise<void> {
-  const key = campaignFlowsKey(campaignId);
-  const suppressed = await queryOne<{ suppressed: unknown }>(
-    db,
-    "SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?",
-    [campaignId],
-  );
-  if (Number(suppressed?.suppressed ?? 0) === 1) {
-    await kv.delete(key);
-    return;
-  }
-  // Shared flows come from campaign_flows; the legacy mirror column still resolves only while the
-  // Flow has no association at all (see flow-visibility.ts for the full rule).
-  const visibleFlows = visibleFlowIdsSql;
-  // One D1 read transaction prevents old parent revisions from being paired with new children.
-  const results = await executeBatch<Record<string, unknown>>(db, [
+type SnapshotBatchResults = Array<{ results?: Record<string, unknown>[] }>;
+
+/** 快照完整读取批次：父行 + 三类子表 + Landing 内容 + Campaign 默认 Offer（同一读事务）。 */
+function flowSnapshotStatements(db: D1Database, campaignId: string, visibleFlows: string): D1PreparedStatement[] {
+  return [
     prepareStmt(
       db,
       // Same duplicate-column argument as live-click-config.ts: every column explicit, routing
@@ -196,9 +192,13 @@ async function writeCampaignFlowSnapshot(
       [campaignId, campaignId, campaignId, campaignId, campaignId, campaignId],
     ),
     prepareStmt(db, "SELECT default_offer_id FROM campaigns WHERE id=?", [campaignId]),
-  ]);
+  ];
+}
+
+/** 把批次结果投影为带子行/池的 Flow 快照行。 */
+function projectFlowSnapshot(results: SnapshotBatchResults, campaignId: string) {
   const children = (i: number, id: string) => (results[i].results ?? []).filter((r) => String(r.flow_id) === id);
-  const flows = (results[0].results ?? []).map((r) => {
+  return (results[0].results ?? []).map((r) => {
     const id = String(r.id);
     const rows = children(1, id).map((row) => ({
       landingId: (row.landing_id as string | null) ?? null,
@@ -222,6 +222,33 @@ async function writeCampaignFlowSnapshot(
       })),
     };
   });
+}
+
+/** Only the shared publication lease may call this complete-snapshot writer. */
+async function writeCampaignFlowSnapshot(
+  kv: KVNamespace,
+  db: D1Database,
+  campaignId: string,
+  environment: LandingPublicationEnvironment = {},
+): Promise<void> {
+  const key = campaignFlowsKey(campaignId);
+  const suppressed = await queryOne<{ suppressed: unknown }>(
+    db,
+    "SELECT suppressed FROM flow_campaign_publications WHERE campaign_id = ?",
+    [campaignId],
+  );
+  if (Number(suppressed?.suppressed ?? 0) === 1) {
+    await kv.delete(key);
+    return;
+  }
+  // Shared flows come from campaign_flows; the legacy mirror column still resolves only while the
+  // Flow has no association at all (see flow-visibility.ts for the full rule).
+  // One D1 read transaction prevents old parent revisions from being paired with new children.
+  const results = await executeBatch<Record<string, unknown>>(
+    db,
+    flowSnapshotStatements(db, campaignId, visibleFlowIdsSql),
+  );
+  const flows = projectFlowSnapshot(results as SnapshotBatchResults, campaignId);
   if (flows.length === 0) {
     await kv.delete(key);
     return;
