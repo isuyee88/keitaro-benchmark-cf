@@ -383,6 +383,11 @@ export interface ClassifyClickIpOptions {
   flat?: Promise<FlatIpSnapshot | null> | null;
   /** ASN 先行名单（Flagship/KV 解析后传入）；generation 与当前代际不符时忽略。 */
   asnLists?: IpAsnLists | null;
+  /**
+   * 惰性 ASN 名单解析：仅分桶/D1 回退路径调用；flat 主路用快照内 ASN 小名单，
+   * 避免每次点击 await Flagship 求值（冷 isolate 缺失/慢 flag 可省 ~50ms）。
+   */
+  resolveAsnLists?: () => Promise<IpAsnLists | null>;
   /** 观测回调：flat 主路不产生 KV 读；回退分桶/D1/KV 时用于补齐 ipdb 读归因（generation/bucket/asn）。 */
   observe?: ObserveIpdbRead;
 }
@@ -432,7 +437,9 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
       }
     : createReader(env, options.cacheBase, gen, options.observe);
   // ASN 先行名单只在代际与当前索引代际一致时生效，防止旧名单配新桶。
-  const asnLists = options.asnLists && options.asnLists.generation === gen ? options.asnLists : null;
+  const resolvedAsnLists =
+    options.asnLists ?? (options.resolveAsnLists ? await options.resolveAsnLists().catch(() => null) : null);
+  const asnLists = resolvedAsnLists && resolvedAsnLists.generation === gen ? resolvedAsnLists : null;
   return classifyIp({
     ip: options.ip,
     asn: options.asn,

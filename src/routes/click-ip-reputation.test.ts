@@ -381,10 +381,16 @@ describe("IP reputation at the real click boundary", () => {
       exports: { IpdbSnapshot: { fetch: fetchMock } },
     } as unknown as ExecutionContext;
     const get = vi.fn(async () => null);
+    const getObjectDetails = vi.fn(async (_key: string, _defaultValue?: unknown, _context?: unknown) => ({
+      flagKey: "ipdb-asn-lists",
+      value: { generation: "gen-loopback", hosting: [64500], vpn: [] },
+      reason: "static",
+    }));
     const result = await hit({
       ip: "1.2.3.4",
       ipDb: { get },
       env: { CLICK_IPDB_READ_MODE: "flat" },
+      flags: { getObjectDetails } as unknown as FlagshipBindingLike,
       executionCtx,
     });
     expect(result.response.status).toBe(302);
@@ -393,6 +399,8 @@ describe("IP reputation at the real click boundary", () => {
     expect(new URL(request.url).pathname).toBe("/__ipdb/flat");
     // 入口命中后不再直读 KV（包括 ipdb:flat:v3 / gen / 桶 / ASN / carrier）。
     expect(get).not.toHaveBeenCalled();
+    // flat 主路用快照内 ASN，不再等待 Flagship ASN flag（冷 colo 省 ~50ms）。
+    expect(getObjectDetails.mock.calls.filter(([key]) => key === "ipdb-asn-lists")).toEqual([]);
     expect(result.response.headers.get("server-timing") ?? "").toContain("ipdb-flat:cache:HIT");
     await Promise.all(deferred);
     const point = result.write.mock.calls[0][0];
