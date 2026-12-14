@@ -3,6 +3,7 @@
 > **日期**：2026-12-12（Asia/Shanghai）
 > **上位蓝图**：[`2026-12-12-next-gen-tracker-design.md`](../specs/2026-12-12-next-gen-tracker-design.md)（目标态演进方向）
 > **现阶段实施主线与红线**：[`2026-12-12-tracker-v2-strangler-architecture.md`](../specs/2026-12-12-tracker-v2-strangler-architecture.md) · [`2026-12-12-observability-identity-and-attribution-telemetry.md`](../specs/2026-12-12-observability-identity-and-attribution-telemetry.md)
+> **分模块重构程序（SSOT）**：[`2026-12-13-tracker-strangler-program.md`](2026-12-13-tracker-strangler-program.md)（联盟/流量源/Offer/Flow/Campaign/Settings/契约穿透 各批次 + 全仓门禁清零清单；评审基线 `docs/reviews/2026-12-13-tracker-strangler/SUMMARY.md`）
 > **实测证据基线**：[`docs/evidence/2026-12-12-phase3-perf-quota-baseline.md`](../../evidence/2026-12-12-phase3-perf-quota-baseline.md)（生产 `gh-22b6e657` / `gh-08bd08bd`，DB `1.69.0`）
 
 ---
