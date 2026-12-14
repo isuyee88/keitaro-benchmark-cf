@@ -5,6 +5,7 @@
  * 把它做成纯函数，就能用单测穷举而不依赖 D1 桩。
  */
 import type { ConnectorConversion, ConnectorOffer, SyncPlan } from "./types";
+import { round2 as round2Money } from "../../../lib/money";
 
 export interface ExistingOffer {
   name: string;
@@ -119,7 +120,7 @@ export interface ReconcileResult {
   revenueDelta: number;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+const round2 = round2Money;
 
 function indexRevenues<T extends { conversionId?: string; revenue?: number | null }>(rows: T[]): Map<string, number> {
   const map = new Map<string, number>();
