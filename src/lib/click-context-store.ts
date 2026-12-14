@@ -13,6 +13,7 @@ import {
   type ContextValue,
 } from "../../shared/click-context";
 import type { Env } from "../types";
+import { sha256HexText } from "./crypto-primitives";
 
 const encoder = new TextEncoder();
 export function stableContextJson(value: unknown): string {
@@ -30,8 +31,7 @@ export function stableContextJson(value: unknown): string {
   return JSON.stringify(value);
 }
 export async function contextHash(value: unknown): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", encoder.encode(stableContextJson(value)));
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256HexText(stableContextJson(value));
 }
 // #304 影子证据 whitelist：仅允许 bot_reason 被保存为字符串数组（有界，防放大攻击）。
 // 显式列举 key，绝不退化为「允许任意数组」；未知 key 传数组仍被拒绝。
