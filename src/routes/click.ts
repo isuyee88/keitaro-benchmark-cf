@@ -694,6 +694,7 @@ export async function executeClick(
           prefetched: ipPrefetch,
           flat: flatSnapshotPromise,
           asnLists,
+          observe: observeIpdb,
         });
       }).catch(() => null)
     : Promise.resolve(null);

@@ -325,11 +325,11 @@ async function readAsn(
   );
 }
 
-function createReader(env: IpLookupEnv, cacheBase: string, gen: string): IpIndexReader {
+function createReader(env: IpLookupEnv, cacheBase: string, gen: string, observe?: ObserveIpdbRead): IpIndexReader {
   return {
-    v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket)),
-    v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket)),
-    asn: (kind) => readAsn(env, gen, kind),
+    v4: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV4(bucket), undefined, observe),
+    v6: (bucket) => readBucket(env, cacheBase, gen, bucketKeyV6(bucket), undefined, observe),
+    asn: (kind) => readAsn(env, gen, kind, observe),
   };
 }
 
@@ -383,6 +383,8 @@ export interface ClassifyClickIpOptions {
   flat?: Promise<FlatIpSnapshot | null> | null;
   /** ASN 先行名单（Flagship/KV 解析后传入）；generation 与当前代际不符时忽略。 */
   asnLists?: IpAsnLists | null;
+  /** 观测回调：flat 主路不产生 KV 读；回退分桶/D1/KV 时用于补齐 ipdb 读归因（generation/bucket/asn）。 */
+  observe?: ObserveIpdbRead;
 }
 
 export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIpOptions): Promise<IpReputation> {
@@ -408,7 +410,9 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
     });
   }
   const prefetched = options.prefetched;
-  const gen = prefetched ? await prefetched.genPromise : await readGeneration(env, options.now ?? Date.now());
+  const gen = prefetched
+    ? await prefetched.genPromise
+    : await readGeneration(env, options.now ?? Date.now(), undefined, options.observe);
   if (!gen) {
     return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
   }
@@ -426,7 +430,7 @@ export async function classifyClickIp(env: IpLookupEnv, options: ClassifyClickIp
         v6: () => prefetched.bucketPromise,
         asn: (kind) => (kind === "hosting" ? prefetched.asnHostingPromise : prefetched.asnVpnPromise),
       }
-    : createReader(env, options.cacheBase, gen);
+    : createReader(env, options.cacheBase, gen, options.observe);
   // ASN 先行名单只在代际与当前索引代际一致时生效，防止旧名单配新桶。
   const asnLists = options.asnLists && options.asnLists.generation === gen ? options.asnLists : null;
   return classifyIp({
