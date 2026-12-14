@@ -40,31 +40,44 @@ const postExportBodySchema = z
   })
   .strict();
 
+/** limit/offset 分页校验：limit [1,MAX]、offset 非负且和不超过安全整数。 */
+function readExportPagination(
+  query: (key: string) => string | undefined,
+): { ok: true; limit: number; offset: number } | { ok: false; error: string } {
+  const rawLimit = query("limit");
+  const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT)
+    return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
+  const offset = Number(query("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + limit))
+    return { ok: false, error: "offset must be a non-negative safe integer" };
+  return { ok: true, limit, offset };
+}
+
+/** snapshot_id：缺省 undefined；须为非负安全整数。 */
+function readExportSnapshot(
+  query: (key: string) => string | undefined,
+): number | undefined | { ok: false; error: string } {
+  const raw = query("snapshot_id");
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 0)
+    return { ok: false, error: "snapshot_id must be a non-negative safe integer" };
+  return parsed;
+}
+
 function parseExportListQuery(
   query: (key: string) => string | undefined,
 ):
   | { ok: true; limit: number; offset: number; requestedSnapshot?: number; search: string }
   | { ok: false; error: string } {
-  const rawLimit = query("limit");
-  const limit = rawLimit ? Number(rawLimit) : DEFAULT_LIMIT;
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
-    return { ok: false, error: `bad ?limit=, 1..${MAX_LIMIT}` };
-  }
-  const offset = Number(query("offset") ?? 0);
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + limit)) {
-    return { ok: false, error: "offset must be a non-negative safe integer" };
-  }
-  const rawSnapshot = query("snapshot_id");
-  const requestedSnapshot = rawSnapshot === undefined ? undefined : Number(rawSnapshot);
-  if (
-    requestedSnapshot !== undefined &&
-    (!rawSnapshot || !Number.isSafeInteger(requestedSnapshot) || requestedSnapshot < 0)
-  ) {
-    return { ok: false, error: "snapshot_id must be a non-negative safe integer" };
-  }
+  const pagination = readExportPagination(query);
+  if (!pagination.ok) return pagination;
+  const requestedSnapshot = readExportSnapshot(query);
+  if (typeof requestedSnapshot === "object") return requestedSnapshot;
   const rawSearch = query("q") ?? "";
   if (rawSearch.length > 200) return { ok: false, error: "q must be at most 200 characters" };
-  return { ok: true, limit, offset, requestedSnapshot, search: rawSearch.trim() };
+  return { ...pagination, requestedSnapshot, search: rawSearch.trim() };
 }
 
 exports.get("/", async (c) => {
