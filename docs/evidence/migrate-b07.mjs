@@ -26,9 +26,8 @@ const files = [
 ];
 
 const jsFn =
-  "function scriptString(value: string): string {\n  return JSON.stringify(value)\n    .replaceAll(\"<\", \"\\\\u003c\")\n    .replaceAll(\">\", \"\\\\u003e\")\n    .replaceAll(\"&\", \"\\\\u0026\")\n    .replaceAll(\"\\u2028\", \"\\\\u2028\")\n    .replaceAll(\"\\u2029\", \"\\\\u2029\");\n}";
-const jsWrapper =
-  "function scriptString(value: string): string {\n  return escapeJavaScriptString(value);\n}";
+  'function scriptString(value: string): string {\n  return JSON.stringify(value)\n    .replaceAll("<", "\\\\u003c")\n    .replaceAll(">", "\\\\u003e")\n    .replaceAll("&", "\\\\u0026")\n    .replaceAll("\\u2028", "\\\\u2028")\n    .replaceAll("\\u2029", "\\\\u2029");\n}';
+const jsWrapper = "function scriptString(value: string): string {\n  return escapeJavaScriptString(value);\n}";
 const jsFn2 = jsFn.replace("function scriptString", "function escapeScriptString");
 const jsWrapper2 = jsWrapper.replace("function scriptString", "function escapeScriptString");
 
@@ -44,7 +43,10 @@ for (const f of files) {
     continue;
   }
   if (!src.includes('"./output-escaping";')) {
-    src = src.replace(/^import /m, 'import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";\nimport ');
+    src = src.replace(
+      /^import /m,
+      'import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";\nimport ',
+    );
   }
   writeFileSync(f.file, src, "utf8");
   console.log("rewrote", f.file);
@@ -59,7 +61,7 @@ if (existsSync(cta)) {
   if (src.includes(oldEscape)) {
     src = src.replace(
       oldEscape,
-      '// escapeText 与 escapeHtmlAttribute 为同一五字符集（B07），直接委托单一实现。\nconst escapeText = escapeHtmlAttribute;',
+      "// escapeText 与 escapeHtmlAttribute 为同一五字符集（B07），直接委托单一实现。\nconst escapeText = escapeHtmlAttribute;",
     );
     if (!src.includes('"./output-escaping";')) {
       src = src.replace(/^import /m, 'import { escapeHtmlAttribute } from "./output-escaping";\nimport ');
