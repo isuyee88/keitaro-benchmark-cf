@@ -54,8 +54,11 @@
     "CLICK_ID_FORMAT": "unified",
     // #719 配置单一化（2026-12-03 用户决策）：点击热路径边缘缓存的唯一 TTL 开关（秒）。
     // 路由配置/Landing HTML（live-config-cache.ts）与 Offer 容量判定（offer-capacity-cache.ts）
-    // 共用这一个值——不再各自维护独立变量/单位。3600s=60 分钟。
-    "CLICK_CONFIG_CACHE_TTL": "3600",
+    // 共用这一个值——不再各自维护独立变量/单位。300s=5 分钟（与生产 Flagship runtime-tunables
+    // configCacheTtlSeconds=300 对齐；Flagship 优先，env 仅作兜底，避免 Flagship 失效时陈旧上界突增 12 倍）。
+    // 版本化内容键的写入过期由 contentWriteTtlSeconds（≥ 读取 cacheTtl）决定，不受此值缩短；此处主要约束
+    // Cache API 内容写 TTL 与容量缓存（无主动失效）等基础 TTL。
+    "CLICK_CONFIG_CACHE_TTL": "300",
     // 可调运行时缓存与 Cron 阈值（均可在 Cloudflare Workers 控制台「设置 → 变量和机密」直接覆盖）：
     "CONFIG_SELECTOR_MEMO_MS": "5000",
     // 选择器 SWR 宽限期（秒）：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。
@@ -262,7 +265,8 @@
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
       "OUTBOUND_SUBID_MODE": "short",
       "CLICK_ID_FORMAT": "unified",
-      "CLICK_CONFIG_CACHE_TTL": "3600",
+      "CLICK_CONFIG_CACHE_TTL": "300",
+      "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
     },
     "flagship": [
       {

@@ -13,6 +13,7 @@ import {
   contentKvCacheTtlSeconds,
   flowClickCountTtlMs,
   ipdbBucketCacheTtlSeconds,
+  l0MemoTtlMs,
   selectorEdgeCacheTtlSeconds,
 } from "./env-tuning";
 import { type FlagshipBindingLike } from "../core/click-kernel/flags";
@@ -52,6 +53,7 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
         contentKvCacheTtlSeconds: 120,
         selectorEdgeTtlSeconds: 60,
         flowClickCountTtlMs: 9_000,
+        l0TtlMs: 12_000,
       },
       reason: "static",
     }));
@@ -68,11 +70,13 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
     expect(contentKvCacheTtlSeconds({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "2592000" } as never)).toBe(120);
     expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "0" } as never)).toBe(60);
     expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "5000" } as never)).toBe(9_000);
+    expect(l0MemoTtlMs()).toBe(12_000);
 
     // memo 过期 → env 兜底（行为与今天完全一致）。
     vi.setSystemTime(1_000 + 5_001);
     expect(getRuntimeTunablesSync()).toBeNull();
     expect(liveConfigCacheTtlSeconds({ CLICK_CONFIG_CACHE_TTL: "300" } as never)).toBe(300);
+    expect(l0MemoTtlMs()).toBe(15_000);
     resetRuntimeTunables();
   });
 

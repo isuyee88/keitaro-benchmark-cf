@@ -23,12 +23,14 @@ import {
   parseCanaryCampaignIds,
   readClickKernelBundleCached,
   shouldUseClickKernelCanary,
+  type BundleReadOptions,
   type ClickKernelCanaryEnv,
 } from "./click-kernel-store";
 import type { FlowConfig } from "./flow-config";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
 import type { KvLike } from "../infra/cache";
+import { contentKvCacheTtlSeconds, l0MemoTtlMs } from "./env-tuning";
 
 export function resolveBundleEpochFromConfigReads(
   reads: Partial<Record<string, { state?: string; token?: string | null }>> | undefined,
@@ -43,16 +45,19 @@ export async function readCanaryBundleFromKv(
   kv: KvLike | null | undefined,
   campaignId: string,
   epoch?: string | null,
+  options?: BundleReadOptions,
 ): Promise<{ source: "memo" | "kv" | "miss"; bundle: ClickKernelBundle | null }> {
   const targetEpoch = epoch?.trim();
   if (!targetEpoch) return { source: "miss", bundle: null };
-  return readClickKernelBundleCached(kv, targetEpoch, campaignId);
+  return readClickKernelBundleCached(kv, targetEpoch, campaignId, options);
 }
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
   /** 覆盖聚合 flag 键名（默认 `click-kernel-routing`），无需改代码即可指向真实 flag。 */
   CLICK_KERNEL_FLAG_KEY?: string;
+  /** 内容键 KV 读 cacheTtl（秒）；作为 kernel 快照 KV 读的边缘缓存 TTL。 */
+  CLICK_CONFIG_KV_CACHE_TTL_SEC?: string;
   FLAGS?: FlagshipBindingLike;
 }
 
@@ -87,12 +92,58 @@ export function createFlagshipProvider(binding: FlagshipBindingLike | undefined)
   };
 }
 
-export async function resolveRuntimeClickKernelFlags(opts: {
+/** kernel 路由 flag 求值的 isolate memo 窗口（与 runtime-tunables 的 5s memo 一致）。 */
+const KERNEL_FLAGS_MEMO_MS = 5_000;
+/** 有界 memo/单飞容量：不同 campaign/host/country 组合偶发并发时不无限增长。 */
+const KERNEL_FLAGS_MEMO_MAX_ENTRIES = 64;
+
+interface ResolvedClickKernelFlagsResult {
+  source: "flagship" | "fallback";
+  flags: ClickKernelRuntimeFlags;
+}
+
+let kernelFlagsGeneration = 0;
+const kernelFlagsMemo = new Map<string, { at: number; value: ResolvedClickKernelFlagsResult }>();
+const kernelFlagsInFlight = new Map<string, Promise<ResolvedClickKernelFlagsResult>>();
+const flagsBindingIds = new WeakMap<object, number>();
+let nextFlagsBindingId = 0;
+
+/** 测试隔离用：清空 memo 与单飞；代次 +1 使在途求值结果不再回填。 */
+export function resetClickKernelFlagsMemo(): void {
+  kernelFlagsGeneration += 1;
+  kernelFlagsMemo.clear();
+  kernelFlagsInFlight.clear();
+}
+
+interface ClickKernelFlagsInput {
   env: ClickKernelCanaryExecEnv | undefined;
   campaignId: string;
   host?: string;
   country?: string;
-}): Promise<{ source: "flagship" | "fallback"; flags: ClickKernelRuntimeFlags }> {
+}
+
+function flagsBindingId(binding: FlagshipBindingLike | undefined): number {
+  if (!binding || typeof binding !== "object") return 0;
+  let id = flagsBindingIds.get(binding);
+  if (id === undefined) {
+    nextFlagsBindingId += 1;
+    id = nextFlagsBindingId;
+    flagsBindingIds.set(binding, id);
+  }
+  return id;
+}
+
+function kernelFlagsMemoKey(opts: ClickKernelFlagsInput): string {
+  return [
+    flagsBindingId(opts.env?.FLAGS),
+    (opts.env?.CLICK_KERNEL_FLAG_KEY ?? "").trim() || "click-kernel-routing",
+    opts.campaignId,
+    opts.host ?? "",
+    opts.country ?? "",
+  ].join("|");
+}
+
+function resolveUncachedKernelFlags(opts: ClickKernelFlagsInput): Promise<ResolvedClickKernelFlagsResult> {
   return resolveClickKernelFlags({
     provider: createFlagshipProvider(opts.env?.FLAGS),
     envFallback: {
@@ -107,6 +158,37 @@ export async function resolveRuntimeClickKernelFlags(opts: {
       ...(opts.country ? { country: opts.country } : {}),
     },
   });
+}
+
+export async function resolveRuntimeClickKernelFlags(
+  opts: ClickKernelFlagsInput,
+): Promise<ResolvedClickKernelFlagsResult> {
+  const key = kernelFlagsMemoKey(opts);
+  const now = Date.now();
+  const memo = kernelFlagsMemo.get(key);
+  if (memo && now - memo.at <= KERNEL_FLAGS_MEMO_MS) return memo.value;
+  const inFlight = kernelFlagsInFlight.get(key);
+  if (inFlight) return inFlight;
+  const generation = kernelFlagsGeneration;
+  const task = resolveUncachedKernelFlags(opts)
+    .then((resolved) => {
+      // 只缓存真实 Flagship 命中（昂贵路径）；fallback 由 env 兜底，廉价且应随 env 变化立即生效。
+      // reset 后才落定的在途结果不回填（代次守卫），避免测试隔离被迟到回填污染。
+      if (generation === kernelFlagsGeneration && resolved.source === "flagship") {
+        kernelFlagsMemo.set(key, { at: now, value: resolved });
+        while (kernelFlagsMemo.size > KERNEL_FLAGS_MEMO_MAX_ENTRIES) {
+          const oldest = kernelFlagsMemo.keys().next().value;
+          if (oldest === undefined) break;
+          kernelFlagsMemo.delete(oldest);
+        }
+      }
+      return resolved;
+    })
+    .finally(() => {
+      if (kernelFlagsInFlight.get(key) === task) kernelFlagsInFlight.delete(key);
+    });
+  kernelFlagsInFlight.set(key, task);
+  return task;
 }
 
 export interface TrySelectCanaryInput {
@@ -234,7 +316,10 @@ export async function trySelectFlowWithClickKernelFromKv(
     flags.mode === "canary" &&
     (flags.canaryCampaignIds.includes("*") || flags.canaryCampaignIds.includes(opts.campaignId));
   if (!enabled) return null;
-  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch).catch(() => ({
+  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch, {
+    cacheTtlSeconds: contentKvCacheTtlSeconds(opts.env),
+    l0TtlMs: l0MemoTtlMs(),
+  }).catch(() => ({
     source: "miss" as const,
     bundle: null,
   }));

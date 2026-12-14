@@ -85,6 +85,53 @@ describe("click-kernel-store (single-key compiled bundle KV + L0 memo + canary g
     expect(res.bundle).toBeNull();
   });
 
+  it("forwards content KV cacheTtl to the single-key read", async () => {
+    const kv = makeMemoryKv();
+    const bundle = makeBundle("camp-ttl", "ep-ttl");
+    kv.store.set(clickKernelBundleKey("ep-ttl", "camp-ttl"), JSON.stringify(bundle));
+    const res = await readClickKernelBundleCached(kv, "ep-ttl", "camp-ttl", {
+      cacheTtlSeconds: 86_400,
+    });
+    expect(res.source).toBe("kv");
+    expect(kv.get).toHaveBeenCalledWith(clickKernelBundleKey("ep-ttl", "camp-ttl"), { cacheTtl: 86_400 });
+  });
+
+  it("l0TtlMs option extends the isolate memo window for epoch-scoped bundles", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const kv = makeMemoryKv();
+      const bundle = makeBundle("camp-l0", "ep-l0");
+      await publishClickKernelBundle(kv, bundle, 3600);
+      const first = await readClickKernelBundleCached(kv, "ep-l0", "camp-l0", { l0TtlMs: 60_000 });
+      expect(first.source).toBe("memo");
+      vi.setSystemTime(1_000 + 20_000);
+      const second = await readClickKernelBundleCached(kv, "ep-l0", "camp-l0", { l0TtlMs: 60_000 });
+      expect(second.source).toBe("memo");
+      expect(kv.get).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies l0TtlMs to KV-loaded bundles", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const kv = makeMemoryKv();
+      const bundle = makeBundle("camp-l0kv", "ep-l0kv");
+      kv.store.set(clickKernelBundleKey("ep-l0kv", "camp-l0kv"), JSON.stringify(bundle));
+      const first = await readClickKernelBundleCached(kv, "ep-l0kv", "camp-l0kv", { l0TtlMs: 60_000 });
+      expect(first.source).toBe("kv");
+      vi.setSystemTime(1_000 + 20_000);
+      const second = await readClickKernelBundleCached(kv, "ep-l0kv", "camp-l0kv", { l0TtlMs: 60_000 });
+      expect(second.source).toBe("memo");
+      expect(kv.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("parses CLICK_KERNEL_CANARY_CAMPAIGNS and gates canary routing per campaign", () => {
     expect(parseCanaryCampaignIds(undefined)).toEqual([]);
     expect(parseCanaryCampaignIds(" camp-1 , camp-2, ,camp-1 ")).toEqual(["camp-1", "camp-2"]);

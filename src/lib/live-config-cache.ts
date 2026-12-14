@@ -285,6 +285,19 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
 }
 
 /**
+ * 版本化内容键（key 含 version/epoch）的写入过期 TTL（秒）。
+ * 读侧始终用 contentKvCacheTtlSeconds(env)（未显式配置时默认 3600s）作为 cacheTtl，
+ * 写侧过期必须不短于它——否则「读侧按 24h 缓存、写侧 5 分钟就过期」，低流量 colo 仍会回中心 KV。
+ * 只用于版本化键（换版本/代次即换 key，延长旧键过期不增加可见陈旧）；**不得用于无版本键**
+ * （`livecfg:v2:latest:<campaignId>` 必须保持基础 config TTL）。同时夹住 KV expirationTtl 平台下限 60s。
+ */
+export function contentWriteTtlSeconds(
+  env: Pick<Env, "CLICK_CONFIG_CACHE_TTL"> & Partial<Pick<Env, "CLICK_CONFIG_KV_CACHE_TTL_SEC">>,
+): number {
+  return Math.max(60, liveConfigCacheTtlSeconds(env), contentKvCacheTtlSeconds(env));
+}
+
+/**
  * 全局配置版本：isolate memo → KV。
  * #976 SWR（Stale-While-Revalidate）：当热 isolate 已有旧值且调用方提供 `defer`（302 热路径）时，
  * 超过 selector TTL 也立刻 0ms 返回旧值，同时把 KV 刷新放进 `waitUntil` 后台执行，彻底消灭 302 主路径每 5s 的 KV 尖峰。
@@ -573,11 +586,12 @@ function fillConfigCache(a: FillConfigArgs) {
   const cache = kv(a.env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(a.env);
+  const kvTtlSeconds = contentWriteTtlSeconds(a.env);
   // #719 P1：写回缓存必须绑 waitUntil，否则响应返回后 fire-and-forget 写可能被取消 → 缓存落不下（命中率掉）。
   const tasks: Promise<unknown>[] = [writeApiJson(a.apiUrl, a.config, ttlSeconds).catch(() => {})];
   if (cache && typeof cache.put === "function") {
     tasks.push(
-      cache.put(a.kvKey, JSON.stringify(a.config), { expirationTtl: ttlSeconds }).catch(() => {
+      cache.put(a.kvKey, JSON.stringify(a.config), { expirationTtl: kvTtlSeconds }).catch(() => {
         /* 缓存写失败不影响本次请求；下次回源 D1 重填。 */
       }),
     );
@@ -589,6 +603,7 @@ function fillConfigCache(a: FillConfigArgs) {
     );
     if (cache && typeof cache.put === "function") {
       tasks.push(
+        // latest 快照 key 不含 version/epoch：保持基础 config TTL（不可套用 contentWriteTtlSeconds）。
         cache
           .put(liveConfigLatestKey(a.campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds })
           .catch(() => {}),
@@ -612,10 +627,11 @@ function fillLandingCache(
   const cache = kv(env);
 
   const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  const kvTtlSeconds = contentWriteTtlSeconds(env);
   const tasks: Promise<unknown>[] = [writeApiJson(apiUrl, value, ttlSeconds).catch(() => {})];
   if (cache && typeof cache.put === "function") {
     tasks.push(
-      cache.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds }).catch(() => {
+      cache.put(key, JSON.stringify(value), { expirationTtl: kvTtlSeconds }).catch(() => {
         /* 写失败忽略（HTML 可能较大，KV 25MB 上限内；失败下次回源重填）。 */
       }),
     );
@@ -1137,7 +1153,8 @@ async function prewarmCampaignConfig(
     const { memoKey, kvKey } = epochScopedNames(version, token, campaignId);
     memoSet(memoKey, config);
     const ttlSeconds = liveConfigCacheTtlSeconds(env);
-    await cache.put(kvKey, JSON.stringify(config), { expirationTtl: ttlSeconds });
+    const kvTtlSeconds = contentWriteTtlSeconds(env);
+    await cache.put(kvKey, JSON.stringify(config), { expirationTtl: kvTtlSeconds });
     const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
     const apiUrl = epochScopedApiUrl(version, token, campaignId, cacheBase);
     await writeApiJson(apiUrl, config, ttlSeconds);
@@ -1145,13 +1162,14 @@ async function prewarmCampaignConfig(
     if (configL1SnapshotEnabled(env)) {
       const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
       await writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env));
+      // latest 快照 key 不含 version/epoch：保持基础 config TTL（不可套用 contentWriteTtlSeconds）。
       await cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds });
     }
     const bundleEpoch = token ? `${version}:${token}` : version;
     await publishClickKernelBundle(
       cache,
       compileBundleFromLiveConfig(campaignId, bundleEpoch, config),
-      ttlSeconds,
+      kvTtlSeconds,
     ).catch(() => false);
     return "written";
   } catch {
