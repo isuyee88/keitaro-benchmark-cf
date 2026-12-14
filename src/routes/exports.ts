@@ -61,7 +61,7 @@ function readExportSnapshot(
   const raw = query("snapshot_id");
   if (raw === undefined) return undefined;
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < 0)
+  if (raw === "" || !Number.isSafeInteger(parsed) || parsed < 0)
     return { ok: false, error: "snapshot_id must be a non-negative safe integer" };
   return parsed;
 }
