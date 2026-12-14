@@ -9,6 +9,7 @@
  */
 import type { Context, Hono } from "hono";
 import type { Env } from "../../../types";
+import { readJsonBody, preserveLastSyncFields } from "../../connector-shared/io";
 import {
   deleteConnectorCredential,
   readConnectorCredentialMeta,
@@ -73,12 +74,7 @@ function makeFetchContext(env: Env, stored?: StoredCredentialPayload | null): So
 }
 
 async function readJson(c: SourceConnectorCtx): Promise<Record<string, unknown>> {
-  try {
-    const body = await c.req.json();
-    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  return readJsonBody(c);
 }
 
 function safeRef(v: unknown): string | undefined {
@@ -141,11 +137,7 @@ function parseSyncPolicy(body: Record<string, unknown>) {
 }
 
 function preserveLastSync(prev?: TrafficSourceConnectorConfig | null) {
-  return {
-    ...(prev?.lastSyncedAt ? { lastSyncedAt: prev.lastSyncedAt } : {}),
-    ...(prev?.lastSyncStatus ? { lastSyncStatus: prev.lastSyncStatus } : {}),
-    ...(prev?.lastSyncSummary ? { lastSyncSummary: prev.lastSyncSummary } : {}),
-  };
+  return preserveLastSyncFields(prev);
 }
 
 function parseConnectorPayload(
