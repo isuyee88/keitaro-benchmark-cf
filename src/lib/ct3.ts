@@ -2,6 +2,7 @@
 // token 只是「引用」（携 offerId/clickId 等），绝不携带目标 URL → 防开放重定向。
 // 纯函数、无绑定依赖、可单测。
 import type { Ct3TokenPayload } from "../types";
+import { base64UrlDecode, base64UrlEncode, constantTimeEqualBytes } from "./crypto-primitives";
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天
 const SIGNATURE_LENGTH = 22; // 128-bit truncated HMAC encoded as unpadded base64url.
@@ -14,33 +15,17 @@ export function underscoreCt3Token(token: string): string {
 }
 
 function b64urlFromBytes(bytes: Uint8Array): string {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return base64UrlEncode(bytes);
 }
 
 function bytesFromB64url(s: string): Uint8Array {
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return base64UrlDecode(s);
 }
 
-// 恒定时间比较：先使得两串等长再逐字节比较，全算完才给结果（防时序侧信道）。
-// 禁止对签名字节用 `===`。
+// 恒定时间比较：先使等长再逐字节累异或，全算完才给结果（防时序侧信道）。
+// 禁止对签名字节用 `===`。规则实现单一真源在 crypto-primitives（B04）。
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) {
-    // 不等长也仍要消耗与最长者相当的访问，避免提前返回泄露长度差志（签名场景长度已知，此处防御性处理）
-    let acc = 0;
-    const longer = a.length > b.length ? a : b;
-    for (let i = 0; i < longer.length; i++) acc |= (a[i % a.length] ?? 0) ^ (b[i % b.length] ?? 0);
-    return acc === 0;
-  }
-  let acc = 0;
-  for (let i = 0; i < a.length; i++) acc |= a[i] ^ b[i];
-  return acc === 0;
+  return constantTimeEqualBytes(a, b);
 }
 
 const enc = new TextEncoder();
