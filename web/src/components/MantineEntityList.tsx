@@ -2059,64 +2059,260 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   return (
     <Stack gap="sm" className="tc-mantine-page" data-testid={`object-list-${name}`}>
-      <Group justify="space-between" align="flex-end">
-        <div>
-          <Title order={2}>{L(config.title)}</Title>
-        </div>
+      <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+        <Group gap="xs" align="center" wrap="wrap">
+          <Title order={2} mr={4}>
+            {L(config.title)}
+          </Title>
+          {writable && (
+            <span data-testid="object-create">
+              <Button
+                component={Link}
+                to={`${config.path}/new`}
+                size="xs"
+                className="tc-btn tc-btn-primary"
+                style={{
+                  background: "var(--tc-primary)",
+                  color: "var(--tc-on-success)",
+                  borderColor: "var(--tc-primary)",
+                }}
+                data-testid={`${name}-create`}
+              >
+                {L(ui.createLabel)}
+              </Button>
+            </span>
+          )}
+          {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
+          {name === "offers" && writable && (
+            <>
+              <input
+                hidden
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                data-testid={`${name}-csv-input`}
+                onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
+              />
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-import-csv`}
+                loading={importBusy}
+                onClick={() => csvInputRef.current?.click()}
+              >
+                {L("Import CSV")}
+              </Button>
+            </>
+          )}
+          {ui.groups && (
+            <span data-testid="groups-link">
+              <Button component={Link} to="/groups" size="xs" variant="default" data-testid={`${name}-groups`}>
+                {L("Groups")}
+              </Button>
+            </span>
+          )}
+          <Button
+            size="xs"
+            variant="subtle"
+            data-testid={`${name}-help`}
+            onClick={() => help.open(entityHelpTopic(name))}
+          >
+            {L("Help")}
+          </Button>
+        </Group>
+
+        <Group gap="xs" align="center" wrap="nowrap" ml="auto">
+          {ui.range && (
+            <div className="relative">
+              <Button
+                size="xs"
+                variant="default"
+                data-testid={`${name}-date-range`}
+                aria-expanded={dateOpen}
+                onClick={() => setDateOpen((value) => !value)}
+              >
+                {rangeLabel}
+              </Button>
+              {dateOpen && (
+                <DateRange
+                  ariaLabel="时间范围"
+                  value={dateValue}
+                  onChange={(value) => {
+                    setDateValue(value);
+                    setDateOpen(false);
+                    clearSelection();
+                    resetPage();
+                  }}
+                  onClose={() => setDateOpen(false)}
+                />
+              )}
+            </div>
+          )}
+          <Tooltip label={L("Refresh")}>
+            <ActionIcon
+              variant="default"
+              size={30}
+              aria-label={L("Refresh")}
+              data-testid={`${name}-refresh`}
+              loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
+              // #539：与 Legacy 刷新同语义——失效本实体全部页缓存（含未挂载页），
+              // 使数据回升后跳回曾缓存空页/旧 total 的页码时真正重查，而不是命中 60s 内仍新鲜的旧缓存。
+              onClick={() =>
+                void Promise.all([
+                  qc.invalidateQueries({ queryKey: ["entities", name] }),
+                  ...(scopedTotals ? [statsQ.refetch()] : []),
+                ])
+              }
+            >
+              <Icon name="refresh" width={15} height={15} />
+            </ActionIcon>
+          </Tooltip>
+          <div className="relative">
+            <span
+              data-testid="column-picker"
+              onClick={() => {
+                const next = !columnsOpen;
+                setColumnsOpen(next);
+                if (next) placeColumnsPanel();
+              }}
+            >
+              <Tooltip label={L("Columns")}>
+                <ActionIcon
+                  ref={columnsButtonRef}
+                  variant="default"
+                  size={30}
+                  aria-label={L("Columns")}
+                  data-testid={`${name}-columns`}
+                  aria-expanded={columnsOpen}
+                  aria-haspopup="dialog"
+                >
+                  <Icon name="columns" width={15} height={15} />
+                </ActionIcon>
+              </Tooltip>
+            </span>
+            {columnsOpen && (
+              <div data-testid="column-picker-panel">
+                <Paper
+                  ref={columnsPanelRef}
+                  shadow="md"
+                  p="sm"
+                  withBorder
+                  style={{
+                    position: "fixed",
+                    top: columnsPosition.top,
+                    left: columnsPosition.left,
+                    width: 240,
+                    maxHeight: columnsPosition.maxHeight || "70vh",
+                    overflowY: "auto",
+                    zIndex: 1000,
+                  }}
+                  data-testid={`${name}-columns-panel`}
+                  role="dialog"
+                  aria-label={L("Columns")}
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setColumnsOpen(false);
+                      columnsButtonRef.current?.focus();
+                    }
+                  }}
+                >
+                  <Stack
+                    gap={4}
+                    data-testid="column-order-list"
+                    data-column-order-group
+                    onClickCapture={pickerReorder.onClickCapture}
+                  >
+                    {orderedPickerColumns.map((column) => {
+                      const position = visibleKeys.indexOf(column.key);
+                      return (
+                        <Group
+                          key={column.key}
+                          gap={4}
+                          wrap="nowrap"
+                          {...pickerReorder.headerProps(column.key)}
+                          data-column-key={column.key}
+                        >
+                          <Checkbox
+                            label={
+                              <span>
+                                {L(column.label)}
+                                {column.hint && (
+                                  <span className="block text-xs" style={{ color: "var(--tc-text-muted)" }}>
+                                    {L(column.hint)}
+                                  </span>
+                                )}
+                              </span>
+                            }
+                            checked={position >= 0}
+                            data-testid={`${name}-column-option-${column.key}`}
+                            onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                          />
+                          {position >= 0 && (
+                            <>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                aria-label={i18n.t("ui.column.reorder", {
+                                  label: L(column.label),
+                                  defaultValue: `调整列序 ${L(column.label)}`,
+                                })}
+                                title="Drag to reorder; Alt+↑ / Alt+↓"
+                                data-testid={`${name}-column-grip-${column.key}`}
+                                {...pickerReorder.handleProps(column.key)}
+                              >
+                                <DragHandle />
+                              </ActionIcon>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                aria-label={`${L("Move left")} ${L(column.label)}`}
+                                data-testid={`${name}-column-left-${column.key}`}
+                                disabled={position === 0}
+                                onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
+                              >
+                                <Icon name="chevron" width={12} height={12} className="rotate-90" />
+                              </ActionIcon>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                aria-label={`${L("Move right")} ${L(column.label)}`}
+                                data-testid={`${name}-column-right-${column.key}`}
+                                disabled={position === visibleKeys.length - 1}
+                                onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
+                              >
+                                <Icon name="chevron" width={12} height={12} className="-rotate-90" />
+                              </ActionIcon>
+                            </>
+                          )}
+                        </Group>
+                      );
+                    })}
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      aria-label="Reset"
+                      data-testid={`${name}-columns-reset`}
+                      onClick={resetColumns}
+                    >
+                      {L("Reset")}
+                    </Button>
+                  </Stack>
+                </Paper>
+              </div>
+            )}
+          </div>
+        </Group>
       </Group>
 
-      <Group gap="xs" align="flex-end" wrap="wrap">
-        {writable && (
-          <span data-testid="object-create">
-            <Button
-              component={Link}
-              to={`${config.path}/new`}
-              className="tc-btn tc-btn-primary"
-              style={{
-                background: "var(--tc-primary)",
-                color: "var(--tc-on-success)",
-                borderColor: "var(--tc-primary)",
-              }}
-              data-testid={`${name}-create`}
-            >
-              {L(ui.createLabel)}
-            </Button>
-          </span>
-        )}
-        {/* #544 (K4)：Offer CSV 批量导入（dry-run 预览 → 确认）。 */}
-        {name === "offers" && writable && (
-          <>
-            <input
-              hidden
-              ref={csvInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              data-testid={`${name}-csv-input`}
-              onChange={(event) => void handleOfferCsvFile(event.target.files?.[0])}
-            />
-            <Button
-              variant="default"
-              data-testid={`${name}-import-csv`}
-              loading={importBusy}
-              onClick={() => csvInputRef.current?.click()}
-            >
-              {L("Import CSV")}
-            </Button>
-          </>
-        )}
-        {ui.groups && (
-          <span data-testid="groups-link">
-            <Button component={Link} to="/groups" variant="default" data-testid={`${name}-groups`}>
-              {L("Groups")}
-            </Button>
-          </span>
-        )}
-        <Button variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
-          {L("Help")}
-        </Button>
+      <Group gap="xs" align="center" wrap="wrap">
         <div data-testid={`${name}-search`}>
           <TextInput
-            label={L("Search")}
+            size="xs"
+            aria-label={L("Search")}
             placeholder={L("Search")}
             value={search}
             onChange={(event) => {
@@ -2129,7 +2325,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         </div>
         {/* #1148 C：Flows「Favourite flows」过滤——与 ★ 列同源（服务端 ?favourite=1），URL 可复现/可刷新。 */}
         {name === "flows" && (
-          <div className="pt-7" data-testid={`${name}-filter-favourite`}>
+          <div data-testid={`${name}-filter-favourite`}>
             <FlowFavouriteFilter
               value={favouriteOnly}
               onChange={(next) => {
@@ -2182,7 +2378,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             return (
               <div key={filter.key} data-testid={`${name}-filter-${filter.key}`}>
                 <Select
-                  label={L(filter.label)}
+                  size="xs"
+                  aria-label={L(filter.label)}
                   placeholder={L(filter.label)}
                   clearable
                   searchable={filter.key !== "state"}
@@ -2196,8 +2393,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           })}
         {/* #540：With clicks（Sources）——独立于生命周期状态的统计条件，可与状态取交集。 */}
         {name === "sources" && (
-          <div className="pt-7" data-testid={`${name}-filter-clicks`}>
+          <div data-testid={`${name}-filter-clicks`}>
             <Checkbox
+              size="xs"
               label={L("With clicks")}
               checked={withClicks}
               onChange={(event) => {
@@ -2208,203 +2406,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             />
           </div>
         )}
-        <div data-testid={`${name}-page-size`}>
-          <Select
-            label={L("Rows")}
-            data={PAGE_SIZE_OPTIONS.map(String)}
-            value={String(pageSize)}
-            onChange={(value) => {
-              if (!value) return;
-              setPageSize(Number(value));
-              clearSelection();
-              resetPage();
-            }}
-            w={90}
-          />
-        </div>
-        {ui.range && (
-          <div className="relative">
-            <Button
-              variant="default"
-              data-testid={`${name}-date-range`}
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen((value) => !value)}
-            >
-              {rangeLabel}
-            </Button>
-            {dateOpen && (
-              <DateRange
-                ariaLabel="时间范围"
-                value={dateValue}
-                onChange={(value) => {
-                  setDateValue(value);
-                  setDateOpen(false);
-                  clearSelection();
-                  resetPage();
-                }}
-                onClose={() => setDateOpen(false)}
-              />
-            )}
-          </div>
-        )}
-        <Button
-          variant="default"
-          data-testid={`${name}-refresh`}
-          loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
-          // #539：与 Legacy 刷新同语义——失效本实体全部页缓存（含未挂载页），
-          // 使数据回升后跳回曾缓存空页/旧 total 的页码时真正重查，而不是命中 60s 内仍新鲜的旧缓存。
-          onClick={() =>
-            void Promise.all([
-              qc.invalidateQueries({ queryKey: ["entities", name] }),
-              ...(scopedTotals ? [statsQ.refetch()] : []),
-            ])
-          }
-        >
-          {L("Refresh")}
-        </Button>
-        <div className="relative">
-          <span
-            data-testid="column-picker"
-            onClick={() => {
-              const next = !columnsOpen;
-              setColumnsOpen(next);
-              if (next) placeColumnsPanel();
-            }}
-          >
-            <Button
-              ref={columnsButtonRef}
-              variant="default"
-              data-testid={`${name}-columns`}
-              aria-expanded={columnsOpen}
-              aria-haspopup="dialog"
-            >
-              {L("Columns")}
-            </Button>
-          </span>
-          {columnsOpen && (
-            <div data-testid="column-picker-panel">
-              <Paper
-                ref={columnsPanelRef}
-                shadow="md"
-                p="sm"
-                withBorder
-                style={{
-                  position: "fixed",
-                  top: columnsPosition.top,
-                  left: columnsPosition.left,
-                  width: 240,
-                  maxHeight: columnsPosition.maxHeight || "70vh",
-                  overflowY: "auto",
-                  zIndex: 1000,
-                }}
-                data-testid={`${name}-columns-panel`}
-                role="dialog"
-                aria-label={L("Columns")}
-                tabIndex={-1}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setColumnsOpen(false);
-                    columnsButtonRef.current?.focus();
-                  }
-                }}
-              >
-                <Stack
-                  gap={4}
-                  data-testid="column-order-list"
-                  data-column-order-group
-                  onClickCapture={pickerReorder.onClickCapture}
-                >
-                  {orderedPickerColumns.map((column) => {
-                    const position = visibleKeys.indexOf(column.key);
-                    return (
-                      <Group
-                        key={column.key}
-                        gap={4}
-                        wrap="nowrap"
-                        {...pickerReorder.headerProps(column.key)}
-                        data-column-key={column.key}
-                      >
-                        <Checkbox
-                          label={
-                            <span>
-                              {L(column.label)}
-                              {column.hint && (
-                                <span className="block text-xs" style={{ color: "var(--tc-text-muted)" }}>
-                                  {L(column.hint)}
-                                </span>
-                              )}
-                            </span>
-                          }
-                          checked={position >= 0}
-                          data-testid={`${name}-column-option-${column.key}`}
-                          onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
-                        />
-                        {position >= 0 && (
-                          <>
-                            <ActionIcon
-                              size="xs"
-                              variant="subtle"
-                              color="gray"
-                              aria-label={i18n.t("ui.column.reorder", {
-                                label: L(column.label),
-                                defaultValue: `调整列序 ${L(column.label)}`,
-                              })}
-                              title="Drag to reorder; Alt+↑ / Alt+↓"
-                              data-testid={`${name}-column-grip-${column.key}`}
-                              {...pickerReorder.handleProps(column.key)}
-                            >
-                              <DragHandle />
-                            </ActionIcon>
-                            <ActionIcon
-                              size="xs"
-                              variant="subtle"
-                              color="gray"
-                              aria-label={`${L("Move left")} ${L(column.label)}`}
-                              data-testid={`${name}-column-left-${column.key}`}
-                              disabled={position === 0}
-                              onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
-                            >
-                              <Icon name="chevron" width={12} height={12} className="rotate-90" />
-                            </ActionIcon>
-                            <ActionIcon
-                              size="xs"
-                              variant="subtle"
-                              color="gray"
-                              aria-label={`${L("Move right")} ${L(column.label)}`}
-                              data-testid={`${name}-column-right-${column.key}`}
-                              disabled={position === visibleKeys.length - 1}
-                              onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
-                            >
-                              <Icon name="chevron" width={12} height={12} className="-rotate-90" />
-                            </ActionIcon>
-                          </>
-                        )}
-                      </Group>
-                    );
-                  })}
-                  <Button
-                    size="xs"
-                    variant="subtle"
-                    aria-label="Reset"
-                    data-testid={`${name}-columns-reset`}
-                    onClick={resetColumns}
-                  >
-                    {L("Reset")}
-                  </Button>
-                </Stack>
-              </Paper>
-            </div>
-          )}
-        </div>
-        <Button
-          variant="default"
-          data-testid={`${name}-export`}
-          loading={exportBusy}
-          disabled={!offersReadable}
-          onClick={() => void exportCsv()}
-        >
-          {L("Export")}
-        </Button>
       </Group>
 
       {listQ.isLoading && (
@@ -2820,11 +2821,28 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       </div>
 
       <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid={`${name}-pagination`}>
-        <Text size="xs" data-testid="page-range">
-          {total === 0
-            ? ""
-            : `${Math.min(total, page * pageSize + 1)} - ${Math.min(total, (page + 1) * pageSize)} ${L("of")} ${total}`}
-        </Text>
+        <Group gap="xs" align="center" wrap="wrap">
+          <div data-testid={`${name}-page-size`}>
+            <Select
+              size="xs"
+              aria-label={L("Rows")}
+              data={PAGE_SIZE_OPTIONS.map(String)}
+              value={String(pageSize)}
+              onChange={(value) => {
+                if (!value) return;
+                setPageSize(Number(value));
+                clearSelection();
+                resetPage();
+              }}
+              w={82}
+            />
+          </div>
+          <Text size="xs" data-testid="page-range">
+            {total === 0
+              ? ""
+              : `${Math.min(total, page * pageSize + 1)} - ${Math.min(total, (page + 1) * pageSize)} ${L("of")} ${total}`}
+          </Text>
+        </Group>
         <Pagination
           total={Math.max(1, pages)}
           value={Math.min(page + 1, Math.max(1, pages))}
@@ -2880,6 +2898,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             </Button>
           </Group>
         )}
+        <Button
+          size="xs"
+          variant="default"
+          ml="auto"
+          data-testid={`${name}-export`}
+          loading={exportBusy}
+          disabled={!offersReadable}
+          onClick={() => void exportCsv()}
+        >
+          {L("Export")}
+        </Button>
       </Group>
 
       <Group gap="md" wrap="wrap" data-testid={`${name}-totals`} aria-busy={statsQ.isLoading}>

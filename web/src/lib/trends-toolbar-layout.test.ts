@@ -12,7 +12,9 @@ const zhLocale = JSON.parse(readFileSync(fileURLToPath(new URL("../locales/zh-CN
 
 describe("Trends toolbar layout (#609/B02)", () => {
   it("工具栏容器按可用内容宽断行（flex-wrap），1280 宽仍可单行", () => {
-    expect(source).toContain('className="flex flex-wrap items-center gap-x-2 gap-y-2"');
+    // #1533：工具栏与页面标题合并到同一 header 行；gap-2 等价于原 gap-x-2 gap-y-2，断行能力不变。
+    expect(source).toContain('<header className="mb-3 flex flex-wrap items-center gap-2">');
+    expect(source).toContain('<h1 className="page-title !mb-0 mr-2 shrink-0">Trends</h1>');
   });
 
   it("粒度组窄屏 w-full 并在组内 flex-wrap（2×2/换行），保留 .tc-seg 单行外观", () => {

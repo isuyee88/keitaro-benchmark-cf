@@ -105,19 +105,29 @@ function ClickLogView({
   const [widths, setWidths] = useState<Record<string, number>>(() =>
     readStorageJson<Record<string, number>>("log.widths.clicks.v1", {}),
   );
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   useEffect(() => {
     writeStorageJson("log.widths.clicks.v1", widths);
   }, [widths]);
 
   const query = useQuery({
     // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
-    queryKey: queryKeys.logs.clicks({ since, until, filters, pageSize, cursor, page, sort, revision: log.revision }),
+    queryKey: [
+      ...queryKeys.logs.clicks({ since, until, filters, pageSize, cursor, page, sort, revision: log.revision }),
+      debouncedSearch,
+    ],
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
         untilIso: until,
         ...(sort ? { sort: sort.key, order: sort.dir, offset: page * pageSize } : { cursor }),
         filters,
+        idSearch: debouncedSearch || undefined,
         limit: pageSize,
       }),
     retry: false,
@@ -284,16 +294,27 @@ function ClickLogView({
 
   return (
     <section>
-      <h1 className="page-title">{t("pageTitle.clicksLog", "Clicks log")}</h1>
-      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
-        Times follow the Settings → Main timezone. Open a record to view details.
-      </p>
-
-      <div className="mt-[24px] flex flex-wrap items-center gap-2">
-        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
+        <button
+          type="button"
+          className="tc-btn h-[30px] shrink-0 px-2.5 text-xs"
+          onClick={() => setFiltersOpen(true)}
+          data-testid="filters"
+        >
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} />
+        <input
+          type="search"
+          aria-label="Search clicks by ID"
+          data-testid="clicks-search"
+          placeholder="Search ID…"
+          className="tc-input h-[30px] w-full text-xs sm:w-44"
+          value={searchInput}
+          maxLength={128}
+          onChange={(e) => setSearchInput(e.target.value)}
+        />
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -323,7 +344,7 @@ function ClickLogView({
             }}
           />
         </div>
-      </div>
+      </header>
 
       {!log.error && (
         <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />
@@ -375,27 +396,29 @@ function ClickLogView({
         onExport={exportCsv}
         exportLabel={exporting ? "Exporting…" : "Export matching rows"}
         exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
+        exportExtra={
+          <Group gap={4}>
+            <Button
+              variant="subtle"
+              size="xs"
+              data-testid="export-server-csv"
+              disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
+              onClick={() => void exportServerStream("csv")}
+            >
+              Server CSV (100k)
+            </Button>
+            <Button
+              variant="subtle"
+              size="xs"
+              data-testid="export-server-html"
+              disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
+              onClick={() => void exportServerStream("html")}
+            >
+              Server HTML
+            </Button>
+          </Group>
+        }
       />
-      <Group gap="xs" mt="xs">
-        <Button
-          variant="subtle"
-          size="xs"
-          data-testid="export-server-csv"
-          disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
-          onClick={() => void exportServerStream("csv")}
-        >
-          Server CSV (100k)
-        </Button>
-        <Button
-          variant="subtle"
-          size="xs"
-          data-testid="export-server-html"
-          disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
-          onClick={() => void exportServerStream("html")}
-        >
-          Server HTML
-        </Button>
-      </Group>
 
       {exportNote && (
         <p role="status" data-testid="export-note" className="mt-2 text-xs text-[var(--tc-text-muted)]">
