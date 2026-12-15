@@ -101,6 +101,8 @@ export function useResolvedTheme(): ResolvedTheme {
 // 取值表 ACCENT_VALUES 是 styles.css [data-accent] 块的同步源（对比度断言见 conditional-format.test.ts）：
 // light 档 link/accent 较基线调深（link ≥4.5:1 文本门、accent ≥3:1 图形门，#59 全检达标化）；
 // dark/hc 档维持既有提亮值（blue=#58 现状，不退化）。
+// #1543：focusRing 与 styles.css 的 --tc-focus-ring 逐字一致（light/soft 取 --base-blue-focus /
+// 绿深档，dark/dark-hc 取 #64b5f6/#66d19e/#b39dfa），等值由 theme-single-source.test.ts 解析真实 CSS 断言。
 export type AccentKey = "blue" | "green" | "violet";
 
 export const ACCENT_CHANGE_EVENT = "tc-accent-change";
@@ -120,7 +122,7 @@ export const ACCENT_VALUES: Record<AccentKey, Record<ResolvedTheme, AccentTokenS
     dark: { accent: "#3eabdb", link: "#6cb6ff", focusRing: "#64b5f6" },
   },
   green: {
-    light: { accent: "#2f9e63", link: "#15803d", focusRing: "#2f9e63" },
+    light: { accent: "#2f9e63", link: "#15803d", focusRing: "#15803d" },
     dark: { accent: "#45c07d", link: "#6ee7a0", focusRing: "#66d19e" },
   },
   violet: {

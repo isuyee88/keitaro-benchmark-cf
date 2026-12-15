@@ -755,7 +755,7 @@ export default function Logs() {
                       [
                         "text-xs [overflow-wrap:anywhere] whitespace-normal",
                         r.retryTone === "ok"
-                          ? "text-[var(--tc-success)]"
+                          ? "text-[var(--tc-success-strong)]"
                           : r.retryTone === "error"
                             ? "text-[var(--tc-neg)]"
                             : r.retryTone === "warn"
@@ -827,7 +827,7 @@ export default function Logs() {
                   <dd
                     className={
                       selectedDetailView?.retryTone === "ok"
-                        ? "text-[var(--tc-success)]"
+                        ? "text-[var(--tc-success-strong)]"
                         : selectedDetailView?.retryTone === "error"
                           ? "text-[var(--tc-neg)]"
                           : selectedDetailView?.retryTone === "warn"

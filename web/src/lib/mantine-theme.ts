@@ -20,6 +20,41 @@ import {
   createTheme,
 } from "@mantine/core";
 
+/**
+ * #1543：Mantine Button 的语义色覆盖（Button.extend 的 vars 优先于内置 variantColorResolver）。
+ * - 默认 filled（无 color prop）：项目主色绿 + 深前景（--tc-primary + --tc-on-success，8.95:1），
+ *   替代 accent 底白字（light 蓝 #1d94c4 仅 3.45:1）；hover/移动端 active 同步前景，避免退回白字。
+ * - `color="red"` 的 filled（危险确认）：--tc-danger-filled + --tc-on-danger（6.47:1）。
+ * - 非 filled / 显式色系（如 color="blue"）保持 Mantine 语义，不改变无关设计。
+ * token 值来自 styles.css（单一真源），对应用例见 token-contrast.test.ts。
+ */
+export function tcButtonVars(props: { color?: string; variant?: string }): { root: Record<string, string> } {
+  const filled = !props.variant || props.variant === "filled";
+  if (filled && props.color === "red") {
+    return {
+      root: {
+        "--button-bg": "var(--tc-danger-filled)",
+        "--button-hover": "color-mix(in srgb, var(--tc-danger-filled) 90%, black)",
+        "--button-color": "var(--tc-on-danger)",
+        "--button-hover-color": "var(--tc-on-danger)",
+        "--button-bd": "1px solid var(--tc-danger-filled)",
+      },
+    };
+  }
+  if (!props.color && (props.variant === "action-primary" || filled)) {
+    return {
+      root: {
+        "--button-bg": "var(--tc-primary)",
+        "--button-hover": "color-mix(in srgb, var(--tc-primary) 96%, black)",
+        "--button-color": "var(--tc-on-success)",
+        "--button-hover-color": "var(--tc-on-success)",
+        "--button-bd": "1px solid var(--tc-primary)",
+      },
+    };
+  }
+  return { root: {} };
+}
+
 export const MANTINE_THEME = createTheme({
   fontFamily: "inherit",
   primaryColor: "blue",
@@ -32,19 +67,8 @@ export const MANTINE_THEME = createTheme({
     Badge: Badge.extend({ defaultProps: { radius: "sm" } }),
     Button: Button.extend({
       defaultProps: { size: "sm", radius: "sm" },
-      // Entity actions retain semantic colors; existing filled buttons still follow the user's accent.
-      vars: (_theme, props) =>
-        !props.color && props.variant === "action-primary"
-          ? {
-              root: {
-                "--button-bg": "var(--tc-primary)",
-                "--button-hover": "color-mix(in srgb, var(--tc-primary) 96%, black)",
-                "--button-color": "var(--tc-on-success)",
-                "--button-hover-color": "var(--tc-on-success)",
-                "--button-bd": "1px solid var(--tc-primary)",
-              },
-            }
-          : { root: {} },
+      // #1543：默认 filled / danger filled 走项目 AA 语义色；其余 variant 保持 Mantine 行为。
+      vars: (_theme, props) => tcButtonVars(props),
     }),
     Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
     TextInput: TextInput.extend({ defaultProps: { size: "sm", radius: "sm" } }),
