@@ -8,9 +8,40 @@ import {
 } from "react";
 import { moveColumn } from "./column-order";
 
+/** 显式拖拽握柄：表头（.tc-drag-handle）与实体列面板（[data-drag-handle]）。 */
+const DRAG_HANDLE_SELECTOR = ".tc-drag-handle, [data-drag-handle]";
+/** 这些控件/分隔条永远不触发列重排拖拽（点击/拖拽有自己的语义）。 */
+const DRAG_BLOCK_SELECTOR = 'input,select,textarea,[role="separator"]';
+
+function prefersCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+/**
+ * #1541：判断一次 pointerdown 是否应启动列重排拖拽。
+ * 桌面指针沿用「整行/整表头可拖」；粗指针或触摸/笔输入只允许从显式握柄开始，
+ * 这样在列选择面板与表头上滑动仍走浏览器原生滚动，不再被 touch-action:none 抢占。
+ */
+export function canStartColumnDrag(
+  target: Element | null,
+  { coarse = false, pointerType = "mouse" }: { coarse?: boolean; pointerType?: string } = {},
+): boolean {
+  if (!target || typeof target.closest !== "function") return false;
+  if (target.closest(DRAG_BLOCK_SELECTOR)) return false;
+  if (coarse || pointerType === "touch" || pointerType === "pen") {
+    return Boolean(target.closest(DRAG_HANDLE_SELECTOR));
+  }
+  return true;
+}
+
 /** Pointer behavior shared by full table headers and selector rows. Each group is isolated. */
 export function useColumnReorder<K extends string>(keys: readonly K[], onChange: (keys: K[]) => void) {
   const [over, setOver] = useState<K | null>(null);
+  const [coarse, setCoarse] = useState(prefersCoarsePointer);
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   const suppressTimer = useRef<number | null>(null);
@@ -31,13 +62,22 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     },
     [],
   );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(pointer: coarse)");
+    const sync = () => setCoarse(media.matches);
+    sync();
+    media.addEventListener?.("change", sync);
+    return () => media.removeEventListener?.("change", sync);
+  }, []);
 
   const onPointerDown = (key: K, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     // A new press is intentional, including a checkbox after a drag released outside the group.
     resetSuppressClick();
     if (!keys.includes(key)) return;
-    if ((event.target as Element).closest('input,select,textarea,[role="separator"]')) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!canStartColumnDrag(target, { coarse, pointerType: event.pointerType })) return;
     const group = event.currentTarget.closest("[data-column-order-group]");
     if (!group) return;
     cleanup.current?.();
@@ -162,7 +202,9 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       "data-column-key": key,
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => onPointerDown(key, event),
       onClickCapture,
-      style: { touchAction: "none", userSelect: "none" } as const,
+      // #1541：不再把 touch-action:none 铺满整行/整表头（会阻断滚动）；
+      // 触摸滚动由浏览器接管，握柄自身用 CSS `.tc-drag-handle { touch-action: none }` 锁定手势。
+      style: { userSelect: "none" } as const,
     }),
     handleProps: (key: K) => ({ onKeyDown: (event: KeyboardEvent<HTMLElement>) => onKeyDown(key, event) }),
   };

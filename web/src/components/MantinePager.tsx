@@ -83,7 +83,14 @@ export default function MantinePager({
   const sizeLabel = pageSizeLabel ?? t("common.itemsPerPage", { defaultValue: "Items per page" });
 
   return (
-    <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
+    <Group
+      gap="xs"
+      wrap="wrap"
+      mt="sm"
+      className="tc-pager"
+      data-testid={testId}
+      data-mantine-pager={cursor ? "cursor" : "offset"}
+    >
       {cursor ? (
         <>
           <ActionIcon
@@ -109,6 +116,7 @@ export default function MantinePager({
         </>
       ) : (
         <Pagination
+          className="tc-pagination"
           total={pages}
           value={page}
           onChange={onPage}

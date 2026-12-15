@@ -3,7 +3,7 @@ import { ActionIcon, Button, Popover } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./icons";
 import DragHandle from "./DragHandle";
-import { orderedColumns } from "../lib/column-order";
+import { moveColumn, orderedColumns } from "../lib/column-order";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { useColumnReorder } from "../lib/use-column-reorder";
 
@@ -72,6 +72,7 @@ export default function ColumnPicker<K extends string>({
   const ordered = [...selected, ...columns.filter((column) => !visible.includes(column.key))];
   const filtered = ordered.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
+  const applyReorder = onReorder ?? onChange;
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   return (
     <Popover
@@ -130,9 +131,10 @@ export default function ColumnPicker<K extends string>({
           onChange={(event) => setSearch(event.target.value)}
         />
         {onChange && (
-          <label className="mb-2 flex items-center gap-2 border-b border-[var(--tc-border)] pb-2 text-sm">
+          <label className="tc-column-picker-select-all mb-2 flex items-center gap-2 border-b border-[var(--tc-border)] pb-2 text-sm">
             <input
               type="checkbox"
+              className="tc-check-hit"
               checked={allSelected}
               disabled={filtered.length === 0}
               onChange={() => {
@@ -157,11 +159,12 @@ export default function ColumnPicker<K extends string>({
             <div
               key={c.key}
               {...reorder.headerProps(c.key)}
-              className={`flex items-center gap-2 text-sm ${reorder.over === c.key ? "bg-[var(--tc-active)]" : ""}`}
+              className={`tc-column-picker-row flex items-center gap-2 text-sm ${reorder.over === c.key ? "bg-[var(--tc-active)]" : ""}`}
             >
               <label className="flex min-w-0 flex-1 items-center gap-2">
                 <input
                   type="checkbox"
+                  className="tc-check-hit"
                   aria-label={c.label}
                   /* #474：稳定 testid，令 e2e 与列标签语言解耦。 */
                   data-testid={`col-toggle-${c.key}`}
@@ -179,15 +182,51 @@ export default function ColumnPicker<K extends string>({
                 )}
               </label>
               {visible.includes(c.key) && (onReorder || onChange) && (
-                <button
-                  type="button"
-                  className="tc-drag-handle"
-                  aria-label={t("ui.column.reorder", { label: c.label, defaultValue: "Reorder {{label}}" })}
-                  title={t("columnPicker.reorderHint", { defaultValue: "Drag to reorder; Alt+↑ / Alt+↓" })}
-                  {...reorder.handleProps(c.key)}
-                >
-                  <DragHandle />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="tc-drag-handle"
+                    data-drag-handle="true"
+                    aria-label={t("ui.column.reorder", { label: c.label, defaultValue: "Reorder {{label}}" })}
+                    title={t("columnPicker.reorderHint", { defaultValue: "Drag to reorder; Alt+↑ / Alt+↓" })}
+                    {...reorder.handleProps(c.key)}
+                  >
+                    <DragHandle />
+                  </button>
+                  {/* #1541：触摸端/窄屏隐藏拖拽握柄，改用左右移按钮作为可访问的列重排替代路径。 */}
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="md"
+                    className="tc-column-picker-move"
+                    aria-label={`${t("ui.Move left", { defaultValue: "Move left" })} ${c.label}`}
+                    data-testid={`col-move-left-${c.key}`}
+                    disabled={visible.indexOf(c.key) === 0}
+                    onClick={() => {
+                      const position = visible.indexOf(c.key);
+                      const target = visible[position - 1];
+                      if (target) applyReorder?.(moveColumn(visible, c.key, target));
+                    }}
+                  >
+                    <Icon name="chevron" width={12} height={12} className="rotate-90" />
+                  </ActionIcon>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="md"
+                    className="tc-column-picker-move"
+                    aria-label={`${t("ui.Move right", { defaultValue: "Move right" })} ${c.label}`}
+                    data-testid={`col-move-right-${c.key}`}
+                    disabled={visible.indexOf(c.key) === visible.length - 1}
+                    onClick={() => {
+                      const position = visible.indexOf(c.key);
+                      const target = visible[position + 1];
+                      if (target) applyReorder?.(moveColumn(visible, c.key, target));
+                    }}
+                  >
+                    <Icon name="chevron" width={12} height={12} className="-rotate-90" />
+                  </ActionIcon>
+                </>
               )}
             </div>
           ))}

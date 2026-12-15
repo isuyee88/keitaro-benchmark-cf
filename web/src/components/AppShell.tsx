@@ -267,7 +267,7 @@ function ThemeToggle() {
       aria-label={t("shell.theme.change", { resolved: modeLabel(resolved), mode: modeLabel(mode) })}
       title={t("shell.theme.next", { mode: modeLabel(mode), next: modeLabel(nextMode) })}
       onClick={() => setThemeMode(nextMode)}
-      className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
+      className="grid h-11 w-11 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
     >
       <Icon name={mode === "auto" ? "monitor" : resolved === "light" ? "sun" : "moon"} width={20} height={20} />
     </button>
@@ -452,7 +452,7 @@ export default function AppShell() {
       >
         {t("shell.skip.title", { defaultValue: "Skip to main content" })}
       </a>
-      <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
+      <header className="tc-topbar fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
           ref={sidebarToggleRef}
           type="button"
@@ -563,7 +563,7 @@ export default function AppShell() {
                     )}
                     className={({ isActive }) =>
                       [
-                        "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
+                        "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10",
                         isActive
                           ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                           : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -582,7 +582,7 @@ export default function AppShell() {
                     aria-expanded={Boolean(expanded[node.label])}
                     onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
                     className={[
-                      "flex h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm",
+                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10",
                       isGroupActive(node, pathname)
                         ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                         : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -611,7 +611,7 @@ export default function AppShell() {
                               )}
                               className={({ isActive }) =>
                                 [
-                                  "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",
+                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10",
                                   isActive
                                     ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                                     : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -628,7 +628,7 @@ export default function AppShell() {
                                 aria-describedby={`app-nav-disabled-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
                                 title={t(child.descriptionKey)}
                                 data-testid={`app-nav-item-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
-                                className="flex h-10 w-full cursor-not-allowed items-center rounded-md pl-10 pr-2 text-sm text-[var(--tc-text-faint)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]"
+                                className="flex h-11 w-full cursor-not-allowed items-center rounded-md pl-10 pr-2 text-sm text-[var(--tc-text-faint)] md:h-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]"
                               >
                                 {labels(child.label)}
                               </span>

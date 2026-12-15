@@ -545,11 +545,18 @@ test.describe("campaigns page locale and responsiveness", () => {
       innerWidth: window.innerWidth,
       docWidth: document.documentElement.scrollWidth,
       pinned: document.querySelectorAll("td[data-pinned=left]").length,
+      pinnedRight: document.querySelectorAll("td[data-pinned=right]").length,
       tableWidth: Math.round(document.querySelector("table")?.getBoundingClientRect().width ?? 0),
     }));
     expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
     expect(layout.pinned).toBe(0);
     expect(layout.tableWidth).toBeGreaterThan(layout.innerWidth);
+    // #1541：移动端操作列固定右侧（data-pinned=right），行导出无需横滑即可触达。
+    expect(layout.pinnedRight).toBeGreaterThan(0);
+    const exportAction = await page.getByTestId("row-export-1").boundingBox();
+    expect(exportAction).not.toBeNull();
+    expect(exportAction!.x).toBeGreaterThanOrEqual(0);
+    expect(exportAction!.x + exportAction!.width).toBeLessThanOrEqual(layout.innerWidth + 1);
   });
 
   test("dark theme follows the stored theme", async ({ page }) => {

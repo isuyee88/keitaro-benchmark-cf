@@ -514,7 +514,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
   const columnsPanelRef = useRef<HTMLDivElement>(null);
-  const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0 });
+  const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0, width: 280 });
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectAllBusy, setSelectAllBusy] = useState(false);
@@ -912,10 +912,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     const spaceAbove = rect.top - 8;
     const openBelow = spaceBelow >= Math.min(360, viewport * 0.5) || spaceBelow >= spaceAbove;
     const maxHeight = Math.max(160, Math.min(viewport * 0.7, 600, openBelow ? spaceBelow : spaceAbove));
+    // #1541：列面板在窄屏/44px 触控行下需要更宽；两侧至少留 16px，避免 320/200% 缩放溢出。
+    const width = Math.min(window.innerWidth <= 640 ? 360 : 280, window.innerWidth - 32);
     setColumnsPosition({
       top: openBelow ? rect.bottom + 4 : Math.max(8, rect.top - 4 - maxHeight),
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - 248)),
+      left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)),
       maxHeight,
+      width,
     });
   };
 
@@ -1718,7 +1721,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const baseWidthByKey: Record<string, number> = {
     id: 72,
-    name: narrow ? 200 : 320,
+    name: narrow ? 260 : 320,
     source: 150,
     flows: 84,
     clicks: 92,
@@ -2217,17 +2220,20 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           },
         ]
       : [];
+  // #1541：移动端行操作为 44px 命中盒，操作列需按图标数量留宽（桌面仍用紧凑宽）。
+  const actionIconCount = 1 + (name === "domains" && writable ? 2 : 0) + (name === "groups" && writable ? 1 : 0);
   const actionsWidth = name === "domains" && writable ? 96 : name === "groups" && writable ? 68 : 44;
+  const narrowActionsWidth = Math.max(actionsWidth, actionIconCount * 44 + (actionIconCount - 1) * 4 + 16);
   const columnsWithActions: DataTableColumn<EntityRow>[] = [
     ...columns,
     ...groupsCountColumn,
     {
       accessor: "__actions",
       title: "",
-      width: narrow ? Math.max(actionsWidth, 64) : actionsWidth,
+      width: narrow ? narrowActionsWidth : actionsWidth,
       resizable: false,
       render: (row) => (
-        <Group gap={2} wrap="nowrap">
+        <Group gap={narrow ? 4 : 2} wrap="nowrap">
           {name === "domains" && writable && (
             <ActionIcon
               size={narrow ? "md" : "sm"}
@@ -2379,17 +2385,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           </Button>
         </Group>
 
-        <Group gap="xs" align="center" wrap="nowrap" ml="auto">
+        <Group gap="xs" align="center" wrap="wrap" justify="flex-end" ml="auto" className="tc-entity-tools">
           {ui.range && (
             <div className="relative">
               <Button
                 size="xs"
                 variant="default"
+                className="tc-entity-date-btn"
                 data-testid={`${name}-date-range`}
+                title={rangeLabel}
                 aria-expanded={dateOpen}
                 onClick={() => setDateOpen((value) => !value)}
               >
-                {rangeLabel}
+                <span className="tc-entity-date-label">{rangeLabel}</span>
               </Button>
               {dateOpen && (
                 <DateRange
@@ -2463,7 +2471,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                     position: "fixed",
                     top: columnsPosition.top,
                     left: columnsPosition.left,
-                    width: 240,
+                    width: columnsPosition.width,
                     maxHeight: columnsPosition.maxHeight || "70vh",
                     overflowY: "auto",
                     zIndex: 1000,
@@ -2492,6 +2500,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                           key={column.key}
                           gap={4}
                           wrap="nowrap"
+                          className="tc-entity-column-row"
                           {...pickerReorder.headerProps(column.key)}
                           data-column-key={column.key}
                         >
@@ -2516,12 +2525,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                                 size="xs"
                                 variant="subtle"
                                 color="gray"
+                                className="tc-entity-column-grip"
                                 aria-label={i18n.t("ui.column.reorder", {
                                   label: L(column.label),
                                   defaultValue: `调整列序 ${L(column.label)}`,
                                 })}
                                 title={L("Drag to reorder; Alt+↑ / Alt+↓")}
                                 data-testid={`${name}-column-grip-${column.key}`}
+                                data-drag-handle="true"
                                 {...pickerReorder.handleProps(column.key)}
                               >
                                 <DragHandle />
@@ -2571,9 +2582,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       </Group>
 
       <Group gap="xs" align="center" wrap="wrap">
-        <div data-testid={`${name}-search`}>
+        <div data-testid={`${name}-search`} className="tc-entity-search">
           <TextInput
             size="xs"
+            className="tc-entity-search-input"
             aria-label={L("Search")}
             placeholder={L("Search")}
             value={search}
@@ -2584,7 +2596,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               writeListState({ q: next.slice(0, 100), page: 0 }, { replace: true });
               clearSelection();
             }}
-            w={200}
           />
         </div>
         {/* #1148 C：Flows「Favourite flows」过滤——与 ★ 列同源（服务端 ?favourite=1），URL 可复现/可刷新。 */}
@@ -2643,12 +2654,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                           label: String(row.name ?? row.id),
                         }))
                       : [];
-            const width =
-              filter.key === "group" || filter.key === "source" ? 190 : filter.key === "network" ? 220 : 130;
+            const widthClass =
+              filter.key === "network"
+                ? "tc-entity-filter-input--wide"
+                : filter.key === "group" || filter.key === "source"
+                  ? "tc-entity-filter-input--mid"
+                  : "";
             return (
-              <div key={filter.key} data-testid={`${name}-filter-${filter.key}`}>
+              <div key={filter.key} data-testid={`${name}-filter-${filter.key}`} className="tc-entity-filter">
                 <Select
                   size="xs"
+                  className={`tc-entity-filter-input ${widthClass}`.trim()}
                   aria-label={L(filter.label)}
                   placeholder={L(filter.label)}
                   clearable
@@ -2656,7 +2672,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   value={value}
                   onChange={setValue}
                   data={options}
-                  w={width}
                 />
               </div>
             );
@@ -2857,7 +2872,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             <>
               <input
                 aria-label={L("Replace with domain")}
-                className="tc-input w-[200px]"
+                className="tc-input w-full sm:w-[200px]"
                 placeholder={L("new-domain.com")}
                 data-testid={`${name}-bulk-replace-domain-input`}
                 value={replaceDomain}
@@ -3164,6 +3179,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           highlightOnHover
           withTableBorder
           pinFirstColumn={!narrow}
+          pinLastColumn={narrow}
+          selectionTrigger="cell"
           sortStatus={sortStatus}
           onSortStatusChange={(status) => {
             writeListState({ sort: String(status.columnAccessor), order: status.direction, page: 0 });
@@ -3214,6 +3231,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           </Text>
         </Group>
         <Pagination
+          className="tc-pagination"
           total={Math.max(1, pages)}
           value={Math.min(page + 1, Math.max(1, pages))}
           onChange={(value) => goToPage(fromRowPage(value))}
