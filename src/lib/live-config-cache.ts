@@ -808,6 +808,9 @@ export async function readLiveClickConfigCached(
   // 1)/2) 冷 colo / 冷 Campaign 快路径：不依赖全局 version memo 是否已被其他 Campaign 播种。
   //       L1（1 次 Cache API 读，命中 0 KV）→ 单键 latest KV（1 次 KV 读）→ 权威路径。
   //       L1 命中即后台重验（serveL1Snapshot → scheduleL1Revalidation）；latest 命中会补写本 colo L1。
+  //       注意：若本 isolate 刚做过权威 version 读取且拿到 null（KV 不可用/缺失，versionMemo.value===null），
+  //       L1 读仍会记录 stale 观测但不使用，且不再白读单键 latest KV（后续仍走权威/D1 路径）。
+  const versionUnavailableFresh = memoVersionValid && versionMemo!.value === null;
   if (!skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const started = observe ? performance.now() : 0;
     const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
@@ -821,7 +824,7 @@ export async function readLiveClickConfigCached(
     // Phase 3 单键冷读：L1 Cache API miss 时先用 1 次 KV 读稳定单键 livecfg:v2:latest:<campaignId>，
     // 跳过「2 次选择器 KV + 1 次内容 KV」的两轮串行跨洋往返；命中即后台重验并补写本 colo L1。
     const cache = kv(env);
-    if (cache && typeof cache.get === "function") {
+    if (!versionUnavailableFresh && cache && typeof cache.get === "function") {
       const kvStarted = observe ? performance.now() : 0;
       try {
         const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
