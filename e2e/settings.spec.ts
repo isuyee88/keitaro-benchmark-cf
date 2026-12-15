@@ -70,6 +70,58 @@ test("#499 Main：保存 → 刷新/重开与 API 读回一致（round-trip）",
   expect(state.saves).toHaveLength(1);
 });
 
+test("#1546 设置表单未保存离开保护：切换子页确认、取消保留草稿、保存后静默", async ({ page }) => {
+  const state = await open(page, "/settings/main");
+  const sidebar = page.getByTestId("app-sidebar");
+  // 当前所在分组会自动展开；仅在收起时点击展开，避免把已展开的设置组误收起。
+  const ensureSettingsNavOpen = async () => {
+    const toggle = sidebar.getByTestId("app-nav-settings");
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  };
+  await ensureSettingsNavOpen();
+  const mainLink = sidebar.getByRole("link", { name: "Main", exact: true });
+  const botsLink = sidebar.getByRole("link", { name: "Bot lists", exact: true });
+  const leaveDialog = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
+  // 真实 beforeunload 监听：dirty 时阻止刷新/关标签（dispatch 一个可取消事件验证 defaultPrevented）。
+  const beforeUnloadPrevented = () =>
+    page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+
+  await page.getByLabel("Currency").selectOption("EUR");
+  await expect(page.getByTestId("settings-save")).toBeEnabled();
+  expect(await beforeUnloadPrevented()).toBe(true);
+
+  // 切换设置子页被拦截：取消 → 留在本页、草稿保留、零 PUT。
+  await botsLink.click();
+  await expect(leaveDialog).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/main$/);
+  await leaveDialog.getByTestId("confirm-cancel").click();
+  await expect(leaveDialog).toBeHidden();
+  await expect(page).toHaveURL(/\/settings\/main$/);
+  await expect(page.getByLabel("Currency")).toHaveValue("EUR");
+  expect(state.saves).toHaveLength(0);
+
+  // 再次切换 → 放弃并离开。
+  await botsLink.click();
+  await expect(leaveDialog).toBeVisible();
+  await leaveDialog.getByTestId("confirm-accept").click();
+  await expect(page).toHaveURL(/\/settings\/bots$/);
+  await expect(page.getByRole("heading", { name: "Bot lists", exact: true })).toBeVisible();
+
+  // 保存成功（dirty → false）后不再提示，beforeunload 也静默。
+  await mainLink.click();
+  await expect(page).toHaveURL(/\/settings\/main$/);
+  await page.getByLabel("Currency").selectOption("GBP");
+  await save(page);
+  expect(await beforeUnloadPrevented()).toBe(false);
+  await botsLink.click();
+  await expect(page).toHaveURL(/\/settings\/bots$/);
+  await expect(leaveDialog).toHaveCount(0);
+});
+
 test("Main：Global aliases 展开 17 槽并可保存", async ({ page }) => {
   const state = await open(page, "/settings/main");
   await page.getByRole("button", { name: /Global aliases for parameters/ }).click();

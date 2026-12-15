@@ -2,7 +2,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import {
-  StoredCredentialBadge,
+  ConnectorActionToolbar,
+  ConnectorCredentialClearDialog,
+  ConnectorFeedback,
+  ConnectorLoadState,
+  SourceCredentialFields,
   SyncPolicySelectors,
   type ConnectorCredentialMeta as CredentialMeta,
 } from "./ConnectorSyncPolicyFields";
@@ -122,61 +126,6 @@ function buildPayload(form: FormState, clearCredential = false): Record<string, 
   return out;
 }
 
-function CredentialFields({
-  form,
-  cred,
-  onChange,
-  onClear,
-  busy,
-}: {
-  form: FormState;
-  cred?: CredentialMeta;
-  onChange: (patch: Partial<FormState>) => void;
-  onClear: () => void;
-  busy: boolean;
-}) {
-  const isPassword = form.kind === "activerevenue";
-  return (
-    <div className="space-y-2 sm:col-span-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-medium text-[var(--tc-text)]">API Credentials (AES-256-GCM Encrypted in D1)</span>
-        <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
-      </div>
-      {isPassword ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <input
-            type="text"
-            className="tc-input w-full text-xs"
-            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored username" : "API Username"}
-            value={form.username}
-            onChange={(e) => onChange({ username: e.target.value })}
-          />
-          <input
-            type="password"
-            className="tc-input w-full text-xs"
-            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored password" : "API Password"}
-            value={form.password}
-            onChange={(e) => onChange({ password: e.target.value })}
-          />
-        </div>
-      ) : (
-        <input
-          type="password"
-          className="tc-input w-full font-mono text-xs"
-          placeholder={
-            cred?.hasStoredCredential
-              ? `Leave blank to keep stored token (${cred.hint})`
-              : "Paste API Token (encrypted at rest in D1; falls back to Worker Secret if empty)"
-          }
-          value={form.apiToken}
-          onChange={(e) => onChange({ apiToken: e.target.value })}
-          data-testid="source-connector-api-token"
-        />
-      )}
-    </div>
-  );
-}
-
 const SOURCE_POLICY_OPTIONS = [
   { value: "upsert" as const, label: "Upsert (Auto-apply to ledger)" },
   { value: "preview_only" as const, label: "Preview only (No ledger write)" },
@@ -248,7 +197,18 @@ function ConnectorInputs({
           onChange={(e) => onChange({ baseUrl: e.target.value })}
         />
       </label>
-      <CredentialFields form={form} cred={cred} onChange={onChange} onClear={onClear} busy={busy} />
+      <SourceCredentialFields
+        kind={form.kind}
+        apiToken={form.apiToken}
+        username={form.username}
+        password={form.password}
+        cred={cred}
+        busy={busy}
+        onTokenChange={(value) => onChange({ apiToken: value })}
+        onUsernameChange={(value) => onChange({ username: value })}
+        onPasswordChange={(value) => onChange({ password: value })}
+        onClear={onClear}
+      />
       <SyncPolicyFields form={form} onChange={onChange} />
     </div>
   );
@@ -304,40 +264,61 @@ function useSourceConnectorMutations(
   return { save, sync, balance, busy: save.isPending || sync.isPending || balance.isPending };
 }
 
-function SourceConnectorStatus({
+function SourceConnectorContent({
+  form,
+  credential,
   connector,
+  busy,
+  saving,
   notice,
   error,
   syncResult,
+  onPatch,
+  onClearCredential,
+  onSave,
+  onPreview,
+  onApply,
+  onBalance,
 }: {
-  connector?: SourceConnectorConfig | null;
+  form: FormState;
+  credential?: CredentialMeta;
+  connector: SourceConnectorConfig | null | undefined;
+  busy: boolean;
+  saving: boolean;
   notice: string | null;
   error: string | null;
   syncResult: CostSyncResult | null;
+  onPatch: (patch: Partial<FormState>) => void;
+  onClearCredential: () => void;
+  onSave: () => void;
+  onPreview: () => void;
+  onApply: () => void;
+  onBalance: () => void;
 }) {
   return (
     <>
-      {connector?.lastSyncedAt && (
-        <p className="text-xs text-[var(--tc-text-muted)]">
-          Last sync: {connector.lastSyncedAt} · {connector.lastSyncSummary ?? "ok"}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="text-xs text-[var(--tc-pos)]">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-[var(--tc-neg)]">
-          {error}
-        </p>
-      )}
-      {syncResult && (
-        <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text-muted)]">
-          Range {syncResult.range.from} → {syncResult.range.to} · {syncResult.summary.campaigns} campaigns ·{" "}
-          {syncResult.summary.zones} zones
-        </div>
-      )}
+      <ConnectorInputs form={form} cred={credential} onChange={onPatch} onClear={onClearCredential} busy={busy} />
+      <ConnectorActionToolbar
+        busy={busy}
+        saving={saving}
+        save={{ label: "Save Connector", onClick: onSave, testId: "source-connector-save" }}
+        preview={{ label: "Preview Costs", onClick: onPreview }}
+        apply={{ label: "Sync & Apply Costs", onClick: onApply, testId: "source-connector-apply-costs" }}
+        balance={form.kind !== "activerevenue" ? { label: "Check Balance", onClick: onBalance } : undefined}
+      />
+      <ConnectorFeedback notice={notice} error={error} testIdPrefix="source-cost-connector">
+        {connector?.lastSyncedAt && (
+          <p className="text-xs text-[var(--tc-text-muted)]">
+            Last sync: {connector.lastSyncedAt} · {connector.lastSyncSummary ?? "ok"}
+          </p>
+        )}
+        {syncResult && (
+          <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text-muted)]">
+            Range {syncResult.range.from} → {syncResult.range.to} · {syncResult.summary.campaigns} campaigns ·{" "}
+            {syncResult.summary.zones} zones
+          </div>
+        )}
+      </ConnectorFeedback>
     </>
   );
 }
@@ -348,6 +329,8 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
   const [error, setError] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<CostSyncResult | null>(null);
   const [balanceResult, setBalanceResult] = useState<BalanceResult | null>(null);
+  // #1546：Clear 会立即删除加密凭据（不可逆）——先确认影响；取消不发 PUT。
+  const [pendingClear, setPendingClear] = useState(false);
 
   const cfgQuery = useQuery({
     queryKey: ["source-cost-connector", sourceId],
@@ -370,6 +353,11 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
     setBalanceResult,
     () => setDraft(null),
   );
+  const loadError = cfgQuery.isError ? (cfgQuery.error as Error).message : null;
+  const confirmClear = () => {
+    setPendingClear(false);
+    save.mutate(true);
+  };
 
   return (
     <section
@@ -384,34 +372,37 @@ export default function SourceCostConnectorPanel({ sourceId }: { sourceId: strin
           </span>
         )}
       </div>
-      <ConnectorInputs
-        form={form}
-        cred={cfgQuery.data?.credential}
-        onChange={(patch) => setDraft({ ...form, ...patch })}
-        onClear={() => save.mutate(true)}
-        busy={busy}
-      />
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="button" className="tc-btn tc-btn-primary" disabled={busy} onClick={() => save.mutate(false)}>
-          {save.isPending ? "Saving…" : "Save Connector"}
-        </button>
-        <button type="button" className="tc-btn" disabled={busy} onClick={() => sync.mutate(false)}>
-          Preview Costs
-        </button>
-        <button type="button" className="tc-btn" disabled={busy} onClick={() => sync.mutate(true)}>
-          Sync &amp; Apply Costs
-        </button>
-        {form.kind !== "activerevenue" && (
-          <button type="button" className="tc-btn" disabled={busy} onClick={() => balance.mutate()}>
-            Check Balance
-          </button>
-        )}
-      </div>
-      <SourceConnectorStatus
-        connector={cfgQuery.data?.connector}
-        notice={notice}
-        error={error}
-        syncResult={syncResult}
+      {cfgQuery.isPending || loadError ? (
+        <ConnectorLoadState
+          pending={cfgQuery.isPending}
+          error={loadError}
+          onRetry={() => void cfgQuery.refetch()}
+          testIdPrefix="source-cost-connector"
+        />
+      ) : (
+        <SourceConnectorContent
+          form={form}
+          credential={cfgQuery.data?.credential}
+          connector={cfgQuery.data?.connector}
+          busy={busy}
+          saving={save.isPending}
+          notice={notice}
+          error={error}
+          syncResult={syncResult}
+          onPatch={(patch) => setDraft({ ...form, ...patch })}
+          onClearCredential={() => setPendingClear(true)}
+          onSave={() => save.mutate(false)}
+          onPreview={() => sync.mutate(false)}
+          onApply={() => sync.mutate(true)}
+          onBalance={() => balance.mutate()}
+        />
+      )}
+      <ConnectorCredentialClearDialog
+        open={pendingClear}
+        busy={save.isPending}
+        message="Clear the stored API credential for this traffic source? Cost auto-sync will fail until a new credential is saved. Platform adapter, Base URL and sync policy are kept."
+        onCancel={() => setPendingClear(false)}
+        onConfirm={confirmClear}
       />
     </section>
   );

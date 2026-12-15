@@ -1,10 +1,11 @@
 // CampaignMabDialog.tsx —— Campaign 多 Offer 智能调权（MAB）预览与应用抽屉：
 // 读取近 7d 每 Offer 点击/转化收入 → 贝叶斯平滑 EPC 推荐权重 → 一键应用到各 Flow offer 池。
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Modal } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { apiFetch } from "../lib/api";
+import ConfirmDialog from "./ConfirmDialog";
 
 export interface MabOfferRow {
   offerId: string;
@@ -59,9 +60,54 @@ function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
   );
 }
 
+function MabDialogBody({
+  preview,
+  applying,
+  onClose,
+  onApply,
+}: {
+  preview: UseQueryResult<MabResponse, Error>;
+  applying: boolean;
+  onClose: () => void;
+  onApply: () => void;
+}) {
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-xs text-[var(--tc-text-muted)]">
+        按近 7 天各 Offer 的贝叶斯平滑 EPC（点击收入/点击数）自动分配流量权重，高产出 Offer 自动吃到大头， 同时保留 10%
+        探索下限探测其他 Offer 是否恢复。
+      </p>
+      {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">加载点击/转化统计…</p>}
+      {preview.isError && <p className="text-xs text-[var(--tc-neg)]">{preview.error.message}</p>}
+      {preview.data && preview.data.byFlow.length === 0 && (
+        <p className="text-xs text-[var(--tc-muted)]">该 Campaign 暂无关联的 active Flow offer 池。</p>
+      )}
+      {preview.data?.byFlow.map((flow) => (
+        <MabFlowCard key={flow.flowId} flow={flow} />
+      ))}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="tc-btn" onClick={onClose}>
+          取消
+        </button>
+        <button
+          type="button"
+          className="tc-btn tc-btn-primary"
+          disabled={applying || !preview.data?.byFlow.length}
+          onClick={onApply}
+          data-testid="campaign-mab-apply"
+        >
+          {applying ? "Applying…" : "一键应用推荐权重"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function CampaignMabDialog({ campaignId }: { campaignId: string | undefined }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  // #1546：一键应用会立即改写 Flow offer 池权重（影响线上流量分配）——先确认并展示影响面。
+  const [pendingApply, setPendingApply] = useState(false);
 
   const preview = useQuery<MabResponse, Error>({
     queryKey: ["campaign", campaignId, "mab-weights"],
@@ -108,35 +154,30 @@ export default function CampaignMabDialog({ campaignId }: { campaignId: string |
         size={720}
         transitionProps={{ transition: "pop", duration: 180 }}
       >
-        <div className="space-y-3 text-sm">
-          <p className="text-xs text-[var(--tc-text-muted)]">
-            按近 7 天各 Offer 的贝叶斯平滑 EPC（点击收入/点击数）自动分配流量权重，高产出 Offer 自动吃到大头， 同时保留
-            10% 探索下限探测其他 Offer 是否恢复。
-          </p>
-          {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">加载点击/转化统计…</p>}
-          {preview.isError && <p className="text-xs text-[var(--tc-neg)]">{preview.error.message}</p>}
-          {preview.data && preview.data.byFlow.length === 0 && (
-            <p className="text-xs text-[var(--tc-muted)]">该 Campaign 暂无关联的 active Flow offer 池。</p>
-          )}
-          {preview.data?.byFlow.map((flow) => (
-            <MabFlowCard key={flow.flowId} flow={flow} />
-          ))}
-          <div className="flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={() => setOpen(false)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              disabled={apply.isPending || !preview.data?.byFlow.length}
-              onClick={() => apply.mutate()}
-              data-testid="campaign-mab-apply"
-            >
-              {apply.isPending ? "Applying…" : "一键应用推荐权重"}
-            </button>
-          </div>
-        </div>
+        <MabDialogBody
+          preview={preview}
+          applying={apply.isPending}
+          onClose={() => setOpen(false)}
+          onApply={() => setPendingApply(true)}
+        />
       </Modal>
+      <ConfirmDialog
+        open={pendingApply}
+        title="一键应用 MAB 推荐权重"
+        message={
+          preview.data
+            ? `把推荐权重应用到 ${preview.data.flows} 个 Flow 的 ${preview.data.offers} 个 Offer？此操作会立即改写线上流量分配。`
+            : "把推荐权重应用到该 Campaign 关联的 Flow offer 池？此操作会立即改写线上流量分配。"
+        }
+        confirmLabel="应用权重"
+        tone="danger"
+        busy={apply.isPending}
+        onCancel={() => setPendingApply(false)}
+        onConfirm={() => {
+          setPendingApply(false);
+          apply.mutate();
+        }}
+      />
     </>
   );
 }

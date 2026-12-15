@@ -342,12 +342,44 @@ test("#172 Monitoring distinguishes matched conditions from unapplied actions an
   await page.goto("/flows/1");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByTestId("monitoring-run-1").click();
+  // #1546：disable_flow 有副作用 → 先确认目标与动作。
+  const runConfirm = page.getByRole("dialog", { name: "Run monitoring task now", exact: true });
+  await expect(runConfirm).toContainText("Target: https://probe.example/");
+  await expect(runConfirm).toContainText("Action: Disable flow");
+  await runConfirm.getByTestId("confirm-accept").click();
   await expect(page.getByTestId("monitoring-run-feedback")).toContainText("unavailable");
   await expect(page.getByTestId("monitoring-run-feedback")).toContainText("av-provider-unavailable");
   const history = page.getByTestId("monitoring-history");
   await expect(history).toContainText("manual");
   await expect(history).toContainText("met");
   await expect(history).toContainText("unavailable");
+});
+
+test("#1546 Run now 有副作用动作先确认并展示目标/动作；取消零请求、确认后只执行一次", async ({ page }) => {
+  const { control, fixture } = await monitoringApi(page);
+  control.tasks = [{ ...fixture, action_type: "replace_direct_url", action_value: "https://replacement.example/" }];
+  await page.goto("/flows/1");
+  await page.getByRole("button", { name: "Monitoring", exact: true }).click();
+  const runConfirm = page.getByRole("dialog", { name: "Run monitoring task now", exact: true });
+
+  await page.getByTestId("monitoring-run-1").click();
+  await expect(runConfirm).toBeVisible();
+  await expect(runConfirm).toContainText("Target: https://probe.example/");
+  await expect(runConfirm).toContainText("Action: Replace to");
+  await expect(runConfirm).toContainText("change live traffic");
+
+  // 取消：零写请求，不出现运行反馈。
+  await runConfirm.getByTestId("confirm-cancel").click();
+  await expect(runConfirm).toBeHidden();
+  await expect.poll(() => control.ran).toBe(false);
+  await expect(page.getByTestId("monitoring-run-feedback")).toHaveCount(0);
+
+  // 确认：恰好一次运行请求并展示结果。
+  await page.getByTestId("monitoring-run-1").click();
+  await expect(runConfirm).toBeVisible();
+  await runConfirm.getByTestId("confirm-accept").click();
+  await expect.poll(() => control.ran).toBe(true);
+  await expect(page.getByTestId("monitoring-run-feedback")).toBeVisible();
 });
 
 test("#172 Do nothing clears a previous action URL and records its check without changing the Flow", async ({
@@ -411,7 +443,9 @@ test("#172 Do nothing clears a previous action URL and records its check without
   await page.getByTestId("monitoring-edit-1").click();
   await expect(page.getByLabel("Action", { exact: true })).toHaveValue("do_nothing");
   await expect(page.getByLabel("Action value", { exact: true })).toHaveCount(0);
+  // #1546：do_nothing 是纯只读检查 → Run now 直接执行，不弹确认。
   await page.getByTestId("monitoring-run-1").click();
+  await expect(page.getByRole("dialog", { name: "Run monitoring task now", exact: true })).toHaveCount(0);
   const feedback = page.getByTestId("monitoring-run-feedback");
   await expect(feedback).toContainText("Condition: met");
   await expect(feedback).toContainText("Action: not_applied");
@@ -554,6 +588,10 @@ test("#172 Monitoring reports pending actions and incomplete history recording",
   await page.goto("/flows/1");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByTestId("monitoring-run-1").click();
+  await page
+    .getByRole("dialog", { name: "Run monitoring task now", exact: true })
+    .getByTestId("confirm-accept")
+    .click();
   const feedback = page.getByTestId("monitoring-run-feedback");
   await expect(feedback).toContainText("Condition: met");
   await expect(feedback).toContainText("Action: applied");
@@ -600,6 +638,10 @@ test("#172 Monitoring actions keep unsaved Flow drafts until an explicit reload"
   await page.getByLabel("Flow name", { exact: true }).fill("My unsaved Flow draft");
   await page.getByRole("button", { name: "Monitoring", exact: true }).click();
   await page.getByTestId("monitoring-run-1").click();
+  await page
+    .getByRole("dialog", { name: "Run monitoring task now", exact: true })
+    .getByTestId("confirm-accept")
+    .click();
   await expect(page.getByTestId("monitoring-flow-changed")).toContainText("draft");
   await expect.poll(() => reads).toBeGreaterThan(1);
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
