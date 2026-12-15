@@ -29,7 +29,7 @@ export default function ConversionTypes({
   error,
 }: {
   initial: ConversionType[];
-  persist: (items: ConversionType[]) => void;
+  persist: (items: ConversionType[]) => Promise<boolean> | void;
   saving: boolean;
   error?: string | null;
 }) {
@@ -62,7 +62,7 @@ export default function ConversionTypes({
     setValuesText(item.values.join(", "));
     setEditing(item);
   };
-  const commit = () => {
+  const commit = async () => {
     const values = valuesText
       .split(",")
       .map((v) => v.trim())
@@ -72,9 +72,11 @@ export default function ConversionTypes({
     const next = items.some((i) => i.id === nextItem.id)
       ? items.map((i) => (i.id === nextItem.id ? nextItem : i))
       : [...items, nextItem];
-    setItems(next);
-    persist(next);
-    setEditing(null);
+    const ok = await persist(next);
+    if (ok !== false) {
+      setItems(next);
+      setEditing(null);
+    }
   };
   const remove = (item: ConversionType) => {
     setPendingDelete(item);
@@ -319,11 +321,11 @@ export default function ConversionTypes({
         tone="danger"
         busy={saving}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!pendingDelete) return;
           const next = items.filter((i) => i.id !== pendingDelete.id);
-          setItems(next);
-          persist(next);
+          const ok = await persist(next);
+          if (ok !== false) setItems(next);
           setPendingDelete(null);
         }}
       />
