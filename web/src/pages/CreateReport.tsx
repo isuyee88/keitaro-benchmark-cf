@@ -444,6 +444,8 @@ export default function CreateReport() {
   }
   /** 有效 applied：URL/预填优先，否则首屏自动运行的本地快照。 */
   const activeApplied = applied ?? autoApplied;
+  // #1537：一旦 URL/预填进入已应用态，自动恢复快照只属于首屏；后退回空白 URL 时不能继续显示旧报表。
+  if (applied && autoApplied) setAutoApplied(null);
 
   // #14/#230：自定义指标来自管理员投影；可选列失败回退空列表。
   const customMetrics = useQuery({
@@ -596,6 +598,21 @@ export default function CreateReport() {
   };
 
   const [selectedRows, setSelectedRows] = useState<Record<string, BulkBlockItem>>({});
+  const selectionKey = activeApplied
+    ? JSON.stringify([
+        activeApplied.dims,
+        Object.keys(activeApplied.filters)
+          .sort()
+          .map((key) => [key, activeApplied.filters[key as Dim]]),
+        activeApplied.dateRange,
+        activeApplied.timeBasis ?? "conversion",
+      ])
+    : "";
+  const [selectionKeyState, setSelectionKeyState] = useState(selectionKey);
+  if (selectionKeyState !== selectionKey) {
+    setSelectionKeyState(selectionKey);
+    setSelectedRows({});
+  }
   const activeBlockTarget = useMemo(() => {
     const dimsList = activeApplied?.dims ?? [];
     const blockIdx = dimsList.findIndex((d) => blockRuleTypeForDim(d) !== null);
@@ -647,7 +664,7 @@ export default function CreateReport() {
               columns: visible,
             }}
             onApply={(preset) => {
-              const nextDims = preset.dims.filter((d): d is GroupingDim => DIMS.includes(d as Dim));
+              const nextDims = preset.dims.filter((d): d is GroupingDim => GROUPING_DIMS.includes(d as GroupingDim));
               if (nextDims.length === 0) return;
               const nextFilters = Object.fromEntries(
                 Object.entries(preset.filters).filter(([k]) => DIMS.includes(k as Dim)),
@@ -812,7 +829,10 @@ export default function CreateReport() {
         {(() => {
           const dateText =
             dateRange.kind === "custom"
-              ? `${dateRange.range.sinceIso.slice(0, 10)} → ${dateRange.range.untilIso.slice(0, 10)}`
+              ? (() => {
+                  const values = customRangeToQueryValues(dateRange.range);
+                  return `${values.since} → ${values.until}`;
+                })()
               : (RANGES.find((r) => r.key === dateRange.key)?.label ?? "Today");
           return (
             <div className="relative">
@@ -996,7 +1016,10 @@ export default function CreateReport() {
           onBlocked={() => setSelectedRows({})}
         />
         <ReportGrid
-          rows={pageRows}
+          rows={rows}
+          page={safePage}
+          pageSize={pageSize}
+          onSortChange={() => changePage(0)}
           getKey={(r) => r.values.join("|")}
           emptyText={
             activeApplied

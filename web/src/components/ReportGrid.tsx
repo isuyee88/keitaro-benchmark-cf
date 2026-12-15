@@ -22,7 +22,8 @@ export interface GridColumn<T> {
   render: (row: T) => ReactNode;
   /**
    * #1148 排序：可选行值提取器。提供后该列表头渲染排序按钮（升/降/无 循环），
-   * 客户端对当前页按行值排序（数值数值比较、字符串 localeCompare、空值沉底）。
+   * 客户端按传入行集合排序（数值数值比较、字符串 localeCompare、空值沉底）；
+   * 传入全量 rows + page/pageSize 时排序作用于完整结果集，再截取当前页。
    * 不提供则列不可排序。排序不改变 columnheader 的可访问名（th 由 aria-label 显式决定）。
    */
   sortValue?: (row: T) => string | number | null | undefined;
@@ -43,13 +44,26 @@ export function cellValueCompare(a: string | number | null | undefined, b: strin
   return String(a).localeCompare(String(b));
 }
 
-/** 按列行值排序当前页（无 sort 或该列无 sortValue 时原序返回）。 */
+/** 按列行值排序传入行集合（无 sort 或该列无 sortValue 时原序返回）。 */
 export function sortedRowsBy<T>(rows: T[], sort: ReportSort | null, columns: GridColumn<T>[]): T[] {
   if (!sort) return rows;
   const column = columns.find((c) => c.key === sort.key);
   if (!column?.sortValue) return rows;
   const factor = sort.dir === "asc" ? 1 : -1;
   return [...rows].sort((x, y) => cellValueCompare(column.sortValue!(x), column.sortValue!(y)) * factor);
+}
+
+/** 先对完整行集合排序，再截取当前页；无分页参数时返回完整排序结果。 */
+export function sortedPageRows<T>(
+  rows: T[],
+  sort: ReportSort | null,
+  columns: GridColumn<T>[],
+  page?: number,
+  pageSize?: number,
+): T[] {
+  const sorted = sortedRowsBy(rows, sort, columns);
+  if (page == null || pageSize == null || pageSize <= 0) return sorted;
+  return sorted.slice(page * pageSize, (page + 1) * pageSize);
 }
 
 /** #46：Σ 聚合尾行——cells 与列同序，随结果集联动。 */
@@ -74,6 +88,9 @@ export default function ReportGrid<T>({
   selectedOrder,
   onColumnOrderChange,
   columnOrder,
+  page,
+  pageSize,
+  onSortChange,
 }: {
   columns: Array<GridColumn<T>>;
   rows: T[];
@@ -89,6 +106,11 @@ export default function ReportGrid<T>({
   selectedOrder?: readonly string[];
   onColumnOrderChange?: (keys: string[]) => void;
   columnOrder?: readonly string[];
+  /** 传入全量 rows 时由组件排序后按页切片；不传则直接渲染排序后的 rows。 */
+  page?: number;
+  pageSize?: number;
+  /** 通知父组件排序变化（通常用于把页码重置到第一页）。 */
+  onSortChange?: (sort: ReportSort | null) => void;
 }) {
   const { t } = useTranslation();
   const [order, setOrder] = useState<string[]>(() => loadGridOrder(testId));
@@ -112,15 +134,18 @@ export default function ReportGrid<T>({
   const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
   const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? DEFAULT_COL_WIDTH;
 
-  // #1148 排序：客户端对当前页排序，不影响 colgroup/宽度/尾行。
+  // #1148/#1537 排序：有 page/pageSize 时对完整 rows 排序后再切片，避免只排当前页。
   const [sort, setSort] = useState<ReportSort | null>(null);
-  const sortedRows = useMemo(() => sortedRowsBy(rows, sort, columns), [rows, sort, columns]);
-  const cycleSort = (key: string) =>
-    setSort((prev) => {
-      if (prev?.key !== key) return { key, dir: "asc" };
-      if (prev.dir === "asc") return { key, dir: "desc" };
-      return null;
-    });
+  const visibleRows = useMemo(
+    () => sortedPageRows(rows, sort, columns, page, pageSize),
+    [rows, sort, columns, page, pageSize],
+  );
+  const cycleSort = (key: string) => {
+    const next: ReportSort | null =
+      sort?.key !== key ? { key, dir: "asc" } : sort.dir === "asc" ? { key, dir: "desc" } : null;
+    setSort(next);
+    onSortChange?.(next);
+  };
   const sortDirOf = (key: string): ReportSortDir | null => (sort?.key === key ? sort.dir : null);
 
   const applyWidths = (next: Record<string, number>) => {
@@ -272,7 +297,7 @@ export default function ReportGrid<T>({
           </tr>
         </thead>
         <tbody>
-          {sortedRows.map((row) => (
+          {visibleRows.map((row) => (
             <tr key={getKey(row)}>
               {shownColumns.map((c) => (
                 <td key={c.key} className={c.align === "right" ? "text-right tabular-nums" : ""}>

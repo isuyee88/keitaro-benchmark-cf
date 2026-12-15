@@ -41,6 +41,10 @@ describe("Trends toolbar layout (#609/B02)", () => {
   it("查询形状与分页收敛仍在（稳定签名派生 safePage）", () => {
     expect(source).toContain('queryKey: ["trends", conf.bucket, since, until, filters]');
     expect(source).toContain("const safePage = Math.min(page, maxPageIndex);");
-    expect(source).toContain("const pageRows = data.slice(safePage * pageSize, (safePage + 1) * pageSize);");
+    // #1537：分页切片下沉到 ReportGrid（先全量排序再切页），Trends 只传完整 rows 与页码。
+    expect(source).toContain("rows={data}");
+    expect(source).toContain("page={safePage}");
+    expect(source).toContain("pageSize={pageSize}");
+    expect(source).toContain("onSortChange={() => changePage(0)}");
   });
 });

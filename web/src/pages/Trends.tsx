@@ -89,6 +89,13 @@ const METRICS = [
 ] as const;
 
 type MetricKey = (typeof METRICS)[number]["key"];
+// 导出必须输出纯文本：ToneValue 等 React 渲染器只能用于屏幕，不能直接 String() 成 [object Object]。
+const METRIC_EXPORT_TEXT: Partial<Record<MetricKey, (row: TrendMetricRow) => string>> = {
+  cost: (row) => String(row.cost ?? ""),
+  revenue: (row) => String(row.revenue ?? ""),
+  profit: (row) => fmtMetricMoney(row.profit, "profit"),
+  roi: (row) => fmtPct(row.roi),
+};
 const DEFAULT_METRICS: MetricKey[] = [
   "clicks",
   "uniques",
@@ -162,7 +169,8 @@ export default function Trends() {
   // URL 里存小写键；映射回 UI 的 Segment（大小写不同），未知值回落 Days。
   const segment = SEGMENTS.find((s) => s.key.toLowerCase() === segmentKey)?.key ?? "Days";
   const conf = SEGMENTS.find((s) => s.key === segment)!;
-  const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const { since, until } = useMemo(() => rangeBounds(dateValue, nowMs), [dateValue, nowMs]);
 
   // #141/C01：页码从稳定查询签名派生（内容序列化，不随 filters 对象引用/URL 规范化变化）。
   // #141/E12/E13：筛选键序不影响查询语义——按名排序后再序列化；等价键序 URL（back/forward/规范化）
@@ -225,7 +233,7 @@ export default function Trends() {
     data: report,
     error,
     isLoading,
-    refetch,
+    refetch: refetchReport,
     isFetching,
   } = useQuery<TrendsReport>({
     // 语义键保持既有字面量（trends-toolbar-layout 静态哨兵），#498 维度分组把 groupDim 并入有效键，
@@ -258,6 +266,14 @@ export default function Trends() {
           },
     retry: false,
   });
+  // #1537：相对时间窗（今天/最近 N 天等）刷新时推进到当前时刻；自定义区间边界固定，直接重取。
+  const refetch = () => {
+    const now = Date.now();
+    const next = rangeBounds(dateValue, now);
+    if (next.since === since && next.until === until) return refetchReport();
+    setNowMs(now);
+    return Promise.resolve();
+  };
 
   const trendRows = groupDim && report?.kind === "dim" ? report.rows : null;
   const plainRows = !groupDim && report?.kind === "plain" ? report.rows : null;
@@ -267,7 +283,6 @@ export default function Trends() {
   // #141/C01：页码按真实行数收敛（safePage），非零结果 from/to 恒满足 1 ≤ from ≤ to ≤ total，0 行为 0–0。
   const maxPageIndex = Math.max(0, Math.ceil(data.length / pageSize) - 1);
   const safePage = Math.min(page, maxPageIndex);
-  const pageRows = data.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
     hasConversionMetrics(groupDim ? [groupDim] : [], filters) && report?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(METRICS, visibleKeys).map((metric) => ({
@@ -334,8 +349,10 @@ export default function Trends() {
       // 导出必须保持原始精度：金额列直接输出原始数值，不套任何显示位数。
       ...shown.map((m) => ({
         ...m,
-        render: (row: TrendMetricRow) =>
-          m.key === "cost" ? String(row.cost ?? "") : m.key === "revenue" ? String(row.revenue ?? "") : m.render(row),
+        render: (row: TrendMetricRow) => {
+          const exportText = METRIC_EXPORT_TEXT[m.key];
+          return exportText ? exportText(row) : String(m.render(row));
+        },
       })),
     ];
     const tableOrder = groupDim ? ["dimValue", ...gridOrder] : gridOrder;
@@ -436,7 +453,10 @@ export default function Trends() {
                 {dateOpen && (
                   <DateRange
                     value={dateValue}
-                    onChange={(value) => updateQuery({ dateValue: value })}
+                    onChange={(value) => {
+                      setNowMs(Date.now());
+                      updateQuery({ dateValue: value });
+                    }}
                     onClose={() => setDateOpen(false)}
                   />
                 )}
@@ -601,7 +621,10 @@ export default function Trends() {
           <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
         ) : (
           <ReportGrid
-            rows={pageRows}
+            rows={data}
+            page={safePage}
+            pageSize={pageSize}
+            onSortChange={() => changePage(0)}
             // #498 分组模式：行键 = 维度值 + 桶（同值多桶独立成行）。
             getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
             testId="trends-table"
