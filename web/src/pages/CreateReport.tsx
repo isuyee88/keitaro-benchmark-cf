@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Popover } from "@mantine/core";
 import type { TFunction } from "i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 
@@ -646,74 +647,90 @@ export default function CreateReport() {
               {t(chip.i18nKey)}
             </button>
           ) : (
-            <div key={chip.dim} className="relative">
-              <button
-                type="button"
-                className="tc-btn"
-                aria-expanded={openChip === chip.dim}
-                onClick={() => toggleChip(chip.dim!)}
-                style={
-                  filters[chip.dim]
-                    ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" }
-                    : undefined
-                }
+            <Popover
+              key={chip.dim}
+              opened={openChip === chip.dim}
+              onChange={(opened) => {
+                if (!opened && openChip === chip.dim) setOpenChip(null);
+              }}
+              position="bottom-start"
+              width={272}
+              withinPortal={typeof document !== "undefined"}
+              zIndex={350}
+              middlewares={{ flip: true, shift: { padding: 12 } }}
+              shadow="lg"
+            >
+              <Popover.Target>
+                <button
+                  type="button"
+                  className="tc-btn"
+                  aria-expanded={openChip === chip.dim}
+                  onClick={() => toggleChip(chip.dim!)}
+                  style={
+                    filters[chip.dim]
+                      ? { background: "var(--tc-active)", borderColor: "var(--tc-border-strong)" }
+                      : undefined
+                  }
+                >
+                  {t(chip.i18nKey)}
+                  <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
+                    ▾
+                  </span>
+                </button>
+              </Popover.Target>
+              <Popover.Dropdown
+                p="sm"
+                className="border border-[var(--tc-border)] bg-[var(--tc-surface)]"
+                style={{ maxWidth: "calc(100vw - 24px)" }}
               >
-                {t(chip.i18nKey)}
-                <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
-                  ▾
-                </span>
-              </button>
-              {openChip === chip.dim && (
-                <div className="fixed inset-x-3 top-24 z-30 w-auto rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg sm:absolute sm:inset-x-auto sm:left-0 sm:top-10 sm:w-64">
-                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
-                    {t("report.chip.operator", { label: t(chip.i18nKey) })}
-                  </label>
-                  <select
-                    id={`chip-op-${chip.dim}`}
-                    className="tc-input mt-1 w-full"
-                    value={chipOperator}
-                    onChange={(e) => setChipOperator(e.target.value as ReportFilterOperator)}
+                <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-op-${chip.dim}`}>
+                  {t("report.chip.operator", { label: t(chip.i18nKey) })}
+                </label>
+                <select
+                  id={`chip-op-${chip.dim}`}
+                  className="tc-select mt-1 w-full"
+                  value={chipOperator}
+                  onChange={(e) => setChipOperator(e.target.value as ReportFilterOperator)}
+                >
+                  {REPORT_FILTER_OPERATORS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {t(option.i18nKey)}
+                    </option>
+                  ))}
+                </select>
+                <label className="mt-2 block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
+                  {t("report.chip.value", { label: t(chip.i18nKey) })}
+                </label>
+                <input
+                  id={`chip-${chip.dim}`}
+                  className="tc-input mt-1 w-full"
+                  value={chipDraft}
+                  autoFocus
+                  onChange={(e) => setChipDraft(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && commitChip()}
+                />
+                <div className="mt-2 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="tc-btn"
+                    onClick={() => {
+                      setChipDraft("");
+                      setFilters((cur) => {
+                        const next = { ...cur };
+                        delete next[chip.dim!];
+                        return next;
+                      });
+                      setOpenChip(null);
+                    }}
                   >
-                    {REPORT_FILTER_OPERATORS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {t(option.i18nKey)}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="block text-xs text-[var(--tc-muted)]" htmlFor={`chip-${chip.dim}`}>
-                    {t("report.chip.value", { label: t(chip.i18nKey) })}
-                  </label>
-                  <input
-                    id={`chip-${chip.dim}`}
-                    className="tc-input mt-1 w-full"
-                    value={chipDraft}
-                    autoFocus
-                    onChange={(e) => setChipDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && commitChip()}
-                  />
-                  <div className="mt-2 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      className="tc-btn"
-                      onClick={() => {
-                        setChipDraft("");
-                        setFilters((cur) => {
-                          const next = { ...cur };
-                          delete next[chip.dim!];
-                          return next;
-                        });
-                        setOpenChip(null);
-                      }}
-                    >
-                      {t("report.chip.clear")}
-                    </button>
-                    <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
-                      {t("report.chip.apply")}
-                    </button>
-                  </div>
+                    {t("report.chip.clear")}
+                  </button>
+                  <button type="button" className="tc-btn tc-btn-primary" onClick={commitChip}>
+                    {t("report.chip.apply")}
+                  </button>
                 </div>
-              )}
-            </div>
+              </Popover.Dropdown>
+            </Popover>
           ),
         )}
         {/* #53：统一 DateRange 组件（8 预设 + 手选起止）；aria-label 保持 e2e 锚点。 */}

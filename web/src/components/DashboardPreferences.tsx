@@ -25,7 +25,7 @@ function PreferenceSection<Key extends string>({
       <legend className="mb-3 text-sm font-medium">{title}</legend>
       <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
         {options.map((option) => (
-          <label key={option.key} className="flex min-w-0 items-start gap-2 text-sm">
+          <label key={option.key} className="flex min-w-0 items-start gap-2 py-1 text-sm">
             <input
               type="checkbox"
               className="mt-1 shrink-0"
@@ -59,7 +59,30 @@ export default function DashboardPreferences({
 }) {
   const [draft, setDraft] = useState(value);
   return (
-    <Modal title="Dashboard settings" width={800} onClose={onClose}>
+    <Modal
+      title="Dashboard settings"
+      width={800}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className="tc-btn mr-auto" onClick={() => setDraft(defaultDashboardPreferences())}>
+            Restore to default
+          </button>
+          <button type="button" className="tc-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary"
+            onClick={() => {
+              if (onApply(draft)) onClose();
+            }}
+          >
+            Apply
+          </button>
+        </div>
+      }
+    >
       <div className="space-y-5">
         <PreferenceSection
           title="Metrics"
@@ -93,23 +116,6 @@ export default function DashboardPreferences({
             {error}
           </p>
         )}
-        <footer className="flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className="tc-btn mr-auto" onClick={() => setDraft(defaultDashboardPreferences())}>
-            Restore to default
-          </button>
-          <button type="button" className="tc-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            onClick={() => {
-              if (onApply(draft)) onClose();
-            }}
-          >
-            Apply
-          </button>
-        </footer>
       </div>
     </Modal>
   );
