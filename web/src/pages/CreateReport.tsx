@@ -621,17 +621,92 @@ export default function CreateReport() {
 
   return (
     <section>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="page-title !m-0 min-w-0">{t("report.create.heading")}</h1>
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary shrink-0"
-          onClick={create}
-          disabled={dims.length === 0}
-          title={titleForCreate}
-        >
-          {t("report.create.create")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary shrink-0"
+            onClick={create}
+            disabled={dims.length === 0}
+            title={titleForCreate}
+          >
+            {t("report.create.create")}
+          </button>
+          <SavedReportsPopover
+            canSave={dims.length > 0}
+            currentConfig={{
+              dims,
+              filters: Object.fromEntries(
+                Object.entries(filters).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+              ),
+              range: dateRange.kind === "preset" ? dateRange.key : null,
+              since: dateRange.kind === "custom" ? dateRange.range.sinceIso : null,
+              until: dateRange.kind === "custom" ? dateRange.range.untilIso : null,
+              timeBasis,
+              columns: visible,
+            }}
+            onApply={(preset) => {
+              const nextDims = preset.dims.filter((d): d is GroupingDim => DIMS.includes(d as Dim));
+              if (nextDims.length === 0) return;
+              const nextFilters = Object.fromEntries(
+                Object.entries(preset.filters).filter(([k]) => DIMS.includes(k as Dim)),
+              ) as ReportFilters;
+              const nextBasis = preset.timeBasis === "click" ? "click" : "conversion";
+              const custom = customRangeFromQueryValues(preset.since, preset.until);
+              const nextRange: DateRangeValue = custom
+                ? { kind: "custom", range: custom }
+                : { kind: "preset", key: presetRange(preset.range) ?? "24h" };
+              setGroups([...nextDims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
+              setFilters(nextFilters);
+              setTimeBasis(nextBasis);
+              setDateRange(nextRange);
+              if (preset.columns?.length) changeColumns(preset.columns);
+              changePage(0);
+              const next = createReportQueryParams(new URLSearchParams(window.location.search), {
+                dims: nextDims,
+                filters: nextFilters,
+                timeBasis: nextBasis,
+              });
+              next.delete("range");
+              next.delete("since");
+              next.delete("until");
+              if (nextRange.kind === "custom") {
+                const values = customRangeToQueryValues(nextRange.range);
+                next.set("since", values.since);
+                next.set("until", values.until);
+              } else if (nextRange.key !== "24h") {
+                next.set("range", nextRange.key);
+              }
+              setParams(next);
+            }}
+          />
+          <button
+            type="button"
+            aria-label={t("report.create.refresh")}
+            className="tc-btn tc-icon-btn"
+            onClick={() => {
+              changePage(0);
+              void query.refetch();
+            }}
+            disabled={!activeApplied || query.isFetching}
+          >
+            <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+          </button>
+          <ColumnPicker
+            columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
+            visible={visibleKeys}
+            onChange={changeColumns}
+            onReorder={columns.reorder}
+            onToggle={(key) =>
+              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+            }
+            onReset={() => {
+              changeColumns(DEFAULT_VISIBLE);
+              columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
+            }}
+          />
+        </div>
       </header>
 
       <div ref={chipContainerRef} className="flex flex-wrap items-center gap-2">
@@ -866,84 +941,7 @@ export default function CreateReport() {
         </p>
       )}
 
-      <div className="mt-[12px] flex items-center gap-1">
-        <ColumnPicker
-          align="start"
-          columns={metrics.map((m) => ({ key: m.key, label: m.label }))}
-          visible={visibleKeys}
-          onChange={changeColumns}
-          onReorder={columns.reorder}
-          onToggle={(key) =>
-            changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
-          }
-          onReset={() => {
-            changeColumns(DEFAULT_VISIBLE);
-            columns.reset([...dimensionKeys, ...DEFAULT_VISIBLE]);
-          }}
-        />
-        <SavedReportsPopover
-          canSave={dims.length > 0}
-          currentConfig={{
-            dims,
-            filters: Object.fromEntries(
-              Object.entries(filters).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-            ),
-            range: dateRange.kind === "preset" ? dateRange.key : null,
-            since: dateRange.kind === "custom" ? dateRange.range.sinceIso : null,
-            until: dateRange.kind === "custom" ? dateRange.range.untilIso : null,
-            timeBasis,
-            columns: visible,
-          }}
-          onApply={(preset) => {
-            const nextDims = preset.dims.filter((d): d is GroupingDim => DIMS.includes(d as Dim));
-            if (nextDims.length === 0) return;
-            const nextFilters = Object.fromEntries(
-              Object.entries(preset.filters).filter(([k]) => DIMS.includes(k as Dim)),
-            ) as ReportFilters;
-            const nextBasis = preset.timeBasis === "click" ? "click" : "conversion";
-            const custom = customRangeFromQueryValues(preset.since, preset.until);
-            const nextRange: DateRangeValue = custom
-              ? { kind: "custom", range: custom }
-              : { kind: "preset", key: presetRange(preset.range) ?? "24h" };
-            setGroups([...nextDims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
-            setFilters(nextFilters);
-            setTimeBasis(nextBasis);
-            setDateRange(nextRange);
-            if (preset.columns?.length) changeColumns(preset.columns);
-            changePage(0);
-            const next = createReportQueryParams(new URLSearchParams(window.location.search), {
-              dims: nextDims,
-              filters: nextFilters,
-              timeBasis: nextBasis,
-            });
-            next.delete("range");
-            next.delete("since");
-            next.delete("until");
-            if (nextRange.kind === "custom") {
-              const values = customRangeToQueryValues(nextRange.range);
-              next.set("since", values.since);
-              next.set("until", values.until);
-            } else if (nextRange.key !== "24h") {
-              next.set("range", nextRange.key);
-            }
-            setParams(next);
-          }}
-        />
-        <button
-          type="button"
-          aria-label={t("report.create.refresh")}
-          className="tc-btn tc-icon-btn"
-          onClick={() => {
-            changePage(0);
-            void query.refetch();
-          }}
-          disabled={!activeApplied || query.isFetching}
-        >
-          <Icon name="refresh" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-        </button>
-      </div>
-
-      <div className="mt-[16px]">
+      <div className="mt-[12px]">
         {exportNote && (
           <p role="status" data-testid="export-note" className="mb-3 text-sm">
             {exportNote}

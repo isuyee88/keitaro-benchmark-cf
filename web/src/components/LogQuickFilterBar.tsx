@@ -125,7 +125,7 @@ export default function LogQuickFilterBar({
           data-testid="log-quick-date"
           aria-label={`Date range: ${triggerText}`}
           aria-expanded={dateOpen}
-          className="tc-select flex h-[34px] max-w-[200px] items-center justify-between gap-2 px-2.5 text-left text-xs sm:text-sm"
+          className="tc-select flex h-[30px] max-w-[200px] items-center justify-between gap-2 px-2.5 text-left text-xs"
           onClick={() => setDateOpen((v) => !v)}
         >
           <span className="truncate">{triggerText}</span>

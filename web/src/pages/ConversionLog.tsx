@@ -108,6 +108,12 @@ function ConversionLogView({
   const [widths, setWidths] = useState<Record<string, number>>(() =>
     readStorageJson<Record<string, number>>("log.widths.conversions.v1", {}),
   );
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   useEffect(() => {
     writeStorageJson("log.widths.conversions.v1", widths);
   }, [widths]);
@@ -115,17 +121,20 @@ function ConversionLogView({
 
   const query = useQuery({
     // #141-B：sort 属请求契约——变化换缓存键并重置分页（游标只对默认 created_at 排序有效）。
-    queryKey: queryKeys.logs.conversions({
-      since,
-      until,
-      filters,
-      pageSize,
-      cursor,
-      page,
-      sort,
-      contextSnapshotIso,
-      revision: log.revision,
-    }),
+    queryKey: [
+      ...queryKeys.logs.conversions({
+        since,
+        until,
+        filters,
+        pageSize,
+        cursor,
+        page,
+        sort,
+        contextSnapshotIso,
+        revision: log.revision,
+      }),
+      debouncedSearch,
+    ],
     queryFn: () =>
       fetchConversions({
         sinceIso: since,
@@ -134,6 +143,7 @@ function ConversionLogView({
           ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir, offset: page * pageSize }
           : { cursor }),
         filters,
+        idSearch: debouncedSearch || undefined,
         limit: pageSize,
         contextSnapshotIso,
       }),
@@ -278,16 +288,27 @@ function ConversionLogView({
 
   return (
     <section>
-      <h1 className="page-title">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
-      <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
-        Times follow the Settings → Main timezone. Open a record to view details.
-      </p>
-
-      <div className="mt-[24px] flex flex-wrap items-center gap-2">
-        <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)} data-testid="filters">
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
+        <button
+          type="button"
+          className="tc-btn h-[30px] shrink-0 px-2.5 text-xs"
+          onClick={() => setFiltersOpen(true)}
+          data-testid="filters"
+        >
           Filters{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
         <LogQuickFilterBar scope="conversions" filters={filters} dateRange={dateRange} onApply={log.apply} />
+        <input
+          type="search"
+          aria-label="Search conversions by ID"
+          data-testid="conversions-search"
+          placeholder="Search ID…"
+          className="tc-input h-[30px] w-full text-xs sm:w-44"
+          value={searchInput}
+          maxLength={128}
+          onChange={(e) => setSearchInput(e.target.value)}
+        />
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -317,7 +338,7 @@ function ConversionLogView({
             }}
           />
         </div>
-      </div>
+      </header>
 
       {!log.error && (
         <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />

@@ -395,10 +395,10 @@ export default function Trends() {
 
   return (
     <section>
-      <h1 className="page-title mb-3">Trends</h1>
-      {/* #609/B02：工具栏按可用内容宽断行；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
+      {/* #609/B02：工具栏与标题同排；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
             内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h1 className="page-title !mb-0 mr-2 shrink-0">Trends</h1>
         <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}>
           {SEGMENTS.map((s) => (
             <button
@@ -468,7 +468,7 @@ export default function Trends() {
             }}
           />
         </div>
-      </div>
+      </header>
 
       {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
       <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">

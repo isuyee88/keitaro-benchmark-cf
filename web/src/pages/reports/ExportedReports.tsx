@@ -158,47 +158,56 @@ export default function ExportedReports() {
 
   return (
     <section data-testid="exported-reports">
-      <header className="mb-6">
-        <h1 className="page-title">{t("report.exported.heading")}</h1>
-        <p className="text-sm text-[var(--tc-muted)]">{t("report.exported.description")}</p>
-      </header>
-
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
-          change({ q: draftSearch.trim() || null, page: "1" });
-        }}
-      >
-        <input
-          key={search}
-          name="q"
-          type="search"
-          aria-label={t("report.exported.searchLabel")}
-          maxLength={200}
-          placeholder={t("report.exported.searchPlaceholder")}
-          className="tc-input w-72"
-          defaultValue={search}
-        />
-        <button type="submit" className="tc-btn" disabled={q.isFetching}>
-          {t("report.exported.search")}
-        </button>
-        <button
-          type="button"
-          className="tc-btn ml-auto"
-          disabled={q.isFetching}
-          onClick={() => {
-            if (snapshotId === undefined && page === 1) void q.refetch();
-            else {
-              qc.removeQueries({ queryKey: ["exports", "history", undefined] });
-              change({ snapshot: null, page: "1" });
-            }
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("report.exported.heading")}</h1>
+        <form
+          className="flex flex-1 flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
+            change({ q: draftSearch.trim() || null, page: "1" });
           }}
         >
-          {t("report.exported.refresh")}
-        </button>
-      </form>
+          <input
+            key={search}
+            name="q"
+            type="search"
+            aria-label={t("report.exported.searchLabel")}
+            maxLength={200}
+            placeholder={t("report.exported.searchPlaceholder")}
+            className="tc-input h-[30px] w-full text-xs sm:w-56"
+            defaultValue={search}
+          />
+          <button type="submit" className="tc-btn h-[30px]" disabled={q.isFetching}>
+            {t("report.exported.search")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("report.exported.refresh")}
+            title={t("report.exported.refresh")}
+            className="tc-btn tc-icon-btn ml-auto"
+            disabled={q.isFetching}
+            onClick={() => {
+              if (snapshotId === undefined && page === 1) void q.refetch();
+              else {
+                qc.removeQueries({ queryKey: ["exports", "history", undefined] });
+                change({ snapshot: null, page: "1" });
+              }
+            }}
+          >
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={
+                q.isFetching
+                  ? "mx-auto animate-spin text-[var(--tc-text-muted)]"
+                  : "mx-auto text-[var(--tc-text-muted)]"
+              }
+            />
+          </button>
+        </form>
+      </header>
 
       <QueryErrorNotice scope="report" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
 

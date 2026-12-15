@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ActionIcon, Button, Group, Pagination, Select, Text } from "@mantine/core";
 
 import { Icon } from "./icons";
@@ -34,6 +35,7 @@ export default function MantinePager({
   pageSizeLabel,
   rangeSeparator,
   showExport = true,
+  exportExtra,
   zeroRange,
 }: {
   pageSize: number;
@@ -61,6 +63,7 @@ export default function MantinePager({
   pageSizeLabel?: string;
   rangeSeparator?: "en" | "spaced";
   showExport?: boolean;
+  exportExtra?: ReactNode;
   zeroRange?: string;
 }) {
   useTranslation();
@@ -141,9 +144,12 @@ export default function MantinePager({
         {rangeText}
       </Text>
       {showExport && (
-        <Button variant="default" size="xs" ml="auto" data-testid="export" disabled={exportDisabled} onClick={onExport}>
-          {L(exportLabel)}
-        </Button>
+        <Group gap="xs" ml="auto" wrap="wrap">
+          {exportExtra}
+          <Button variant="default" size="xs" data-testid="export" disabled={exportDisabled} onClick={onExport}>
+            {L(exportLabel)}
+          </Button>
+        </Group>
       )}
     </Group>
   );
