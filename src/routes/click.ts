@@ -687,8 +687,6 @@ export async function executeClick(
       : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
     ? timed(timingOn, c, "ipdb", async () => {
-        // ASN 先行名单（Flagship 本地求值，零网络往返；不可用/超时/非法回落 KV 名单语义）。
-        const asnLists = (await resolveIpAsnLists({ provider: createFlagshipProvider(env.FLAGS) })).lists;
         return classifyClickIp(env, {
           ip,
           asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
@@ -697,7 +695,9 @@ export async function executeClick(
           cacheBase,
           prefetched: ipPrefetch,
           flat: flatSnapshotPromise,
-          asnLists,
+          // ASN 名单惰性求值：flat 主路用快照内 ASN（不再 await Flagship，省冷 colo ~50ms）；
+          // 仅 flat 未命中回退分桶/D1/KV 时才求值 Flagship `ipdb-asn-lists`（不可用/超时回落 KV）。
+          resolveAsnLists: async () => (await resolveIpAsnLists({ provider: createFlagshipProvider(env.FLAGS) })).lists,
           observe: observeIpdb,
         });
       }).catch(() => null)
