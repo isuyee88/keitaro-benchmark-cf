@@ -27,6 +27,7 @@ const DOMAINS = [
 
 async function mockApi(page: Page) {
   const attachRequests: string[] = [];
+  const listRequests: string[] = [];
   await page.route("**/api/**", (route) =>
     route.fulfill({ json: { ok: true, rows: [], total: 0, settings: {}, assets: { logo: null, favicon: null } } }),
   );
@@ -58,6 +59,7 @@ async function mockApi(page: Page) {
   });
   await page.route(/\/api\/admin\/domains(\?|$)/, (route) => {
     if (route.request().method() !== "GET") return route.fallback();
+    listRequests.push(route.request().url());
     return route.fulfill({ json: { ok: true, total: DOMAINS.length, rows: DOMAINS } });
   });
   await page.route("**/api/admin/exports", (route) => {
@@ -66,7 +68,7 @@ async function mockApi(page: Page) {
     }
     return route.fulfill({ json: { ok: true, rows: [], total: 0 } });
   });
-  return { attachRequests };
+  return { attachRequests, listRequests };
 }
 
 test.describe("mantine domains page", () => {
@@ -94,6 +96,49 @@ test.describe("mantine domains page", () => {
     await page.getByTestId("row-cf-1").click();
     await expect.poll(() => attachRequests.length).toBe(1);
     expect(attachRequests[0]).toContain("/api/admin/domains/1/attach");
+  });
+
+  test("Cloudflare detach asks for confirmation, cancels with zero POST and refreshes after confirm", async ({
+    page,
+  }) => {
+    const { attachRequests, listRequests } = await mockApi(page);
+    const detach = page.getByTestId("row-cf-2");
+    await expect(detach).toHaveAccessibleName(/Detach demo-two\.example\.com from Cloudflare/);
+
+    await detach.click();
+    const dialog = page.getByRole("dialog", { name: "Detach from Cloudflare", exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("demo-two.example.com");
+    // danger tone：ConfirmDialog 的确认按钮走 filled red（红通道显著高于绿/蓝通道）。
+    const confirmBg = await page.getByTestId("confirm-accept").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const channels = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(confirmBg);
+    expect(channels, `confirm background ${confirmBg}`).not.toBeNull();
+    const [red, green, blue] = channels!.slice(1).map(Number);
+    expect(red).toBeGreaterThan(green);
+    expect(red).toBeGreaterThan(blue);
+    await page.getByTestId("confirm-cancel").click();
+    await expect(dialog).toBeHidden();
+    // 取消零 POST，且不触发列表刷新。
+    expect(attachRequests).toEqual([]);
+
+    const before = listRequests.length;
+    await detach.click();
+    await expect(dialog).toBeVisible();
+    await page.getByTestId("confirm-accept").click();
+    await expect.poll(() => attachRequests.length).toBe(1);
+    expect(attachRequests[0]).toContain("/api/admin/domains/2/detach");
+    // 确认后刷新实体缓存（重新 GET 列表）。
+    await expect.poll(() => listRequests.length).toBeGreaterThan(before);
+  });
+
+  test("Cloudflare detach failure surfaces an error alert", async ({ page }) => {
+    await mockApi(page);
+    await page.route(/\/api\/admin\/domains\/2\/detach$/, (route) =>
+      route.fulfill({ status: 500, json: { ok: false, error: "detach failed" } }),
+    );
+    await page.getByTestId("row-cf-2").click();
+    await page.getByTestId("confirm-accept").click();
+    await expect(page.getByTestId("domains-cf-error")).toContainText("detach failed");
   });
 
   test("row export contains the hostname", async ({ page }) => {

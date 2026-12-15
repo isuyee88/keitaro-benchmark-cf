@@ -743,3 +743,35 @@ test("#1539 row export waits for pending metrics and writes real metric values",
   expect(clicksIndex).toBeGreaterThanOrEqual(0);
   expect(lines[1].split(",")[clicksIndex]).toBe("10");
 });
+
+// #1542 / F-ENTITY-10 / F-CROSS-10：真实 DOM 的表头语义、方向可访问名与本地化行选标签。
+test("#1542 entity table headers expose scope/aria-sort, directional sort names and localized selection labels", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "zh-CN"));
+  await mockEntity(page, "sources");
+  await page.goto("/sources");
+  const table = page.getByTestId("sources-table");
+  await expect(table.locator("tbody tr").first()).toBeVisible();
+
+  const headers = table.locator("thead th");
+  const scopes = await headers.evaluateAll((ths) => ths.map((th) => th.getAttribute("scope")));
+  expect(scopes.length).toBeGreaterThan(0);
+  expect(scopes.every((scope) => scope === "col")).toBe(true);
+  const selectionHeader = headers.first();
+  await expect(selectionHeader).not.toHaveAttribute("aria-sort", /.*/);
+
+  const clicksHeader = table.locator('thead th[data-accessor="clicks"]');
+  await expect(clicksHeader).toHaveAttribute("aria-sort", "none");
+  const sortButton = clicksHeader.getByRole("button");
+  await expect(sortButton).toHaveAccessibleName("按 点击 排序");
+  await expect(table.locator("thead input[type=checkbox]")).toHaveAccessibleName("全选本页所有行");
+  await expect(table.locator("tbody input[type=checkbox]").first()).toHaveAccessibleName("选择第 1 行");
+
+  await sortButton.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("clicks");
+  await expect(clicksHeader).toHaveAttribute("aria-sort", "descending");
+  await expect(sortButton).toHaveAccessibleName("按 点击 降序排序");
+  // th 保持 columnheader 语义，排序按钮的可访问名包含当前方向。
+  await expect(table.getByRole("columnheader", { name: "按 点击 降序排序" })).toBeVisible();
+});

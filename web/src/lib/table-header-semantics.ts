@@ -17,6 +17,16 @@ export interface HeaderAttributeTarget {
   removeAttribute(name: string): void;
 }
 
+/** A rendered `<th>` (or test double) that can be mapped back to its column definition. */
+export interface HeaderLookupTarget extends HeaderAttributeTarget {
+  getAttribute(name: string): string | null;
+  querySelector?(selector: string): { getAttribute(name: string): string | null } | null;
+}
+
+export interface HeaderTableTarget {
+  querySelectorAll(selector: string): Iterable<HeaderLookupTarget>;
+}
+
 /** 可排序列：当前排序列返回 ascending/descending，其余可排序列返回 none；不可排序列返回 null（不写属性）。 */
 export function ariaSortFor(column: SortableColumn, sort: ColumnSort): AriaSortValue | null {
   if (!column.sortable) return null;
@@ -30,4 +40,40 @@ export function applyHeaderSemantics(th: HeaderAttributeTarget, column: Sortable
   const ariaSort = ariaSortFor(column, sort);
   if (ariaSort) th.setAttribute("aria-sort", ariaSort);
   else th.removeAttribute("aria-sort");
+}
+
+/**
+ * Resolve a rendered header's column key. MantineEntityList tags its title with `data-col-key`
+ * (needed for drag/reorder), while TcDataTable/mantine-datatable puts `data-accessor` on `<th>`.
+ */
+export function headerColumnKey(th: HeaderLookupTarget): string | null {
+  const tagged = th.querySelector?.("[data-col-key]")?.getAttribute("data-col-key");
+  return tagged || th.getAttribute("data-accessor") || null;
+}
+
+/**
+ * Apply table-level semantics to every `<th>` in a rendered table:
+ * - every header gets `scope="col"`;
+ * - mapped sortable columns get `aria-sort` (ascending/descending/none), others lose stale `aria-sort`.
+ *
+ * This runs against real DOM nodes via the supported `tableRef` API because mantine-datatable does
+ * not consume `customAttributes` on columns.
+ */
+export function applyTableHeaderSemantics(
+  table: HeaderTableTarget | null | undefined,
+  columns: readonly SortableColumn[],
+  sort: ColumnSort,
+): void {
+  if (!table) return;
+  const columnsByKey = new Map(columns.map((column) => [column.key, column]));
+  for (const th of table.querySelectorAll("thead th")) {
+    const column = headerColumnKey(th);
+    const definition = column ? columnsByKey.get(column) : undefined;
+    if (definition) {
+      applyHeaderSemantics(th, definition, sort);
+    } else {
+      th.setAttribute("scope", "col");
+      th.removeAttribute("aria-sort");
+    }
+  }
 }
