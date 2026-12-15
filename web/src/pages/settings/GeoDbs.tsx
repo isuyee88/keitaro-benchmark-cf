@@ -186,6 +186,16 @@ export default function GeoDbs({
   const [tab, setTab] = useState<Tab>("databases");
   const [draft, setDraft] = useState<IpDbSettings>(baseline);
   const [rep, setRep] = useState<IpReputationSettings>(reputation);
+  const [prevInitial, setPrevInitial] = useState(initial);
+  const [prevReputation, setPrevReputation] = useState(reputation);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setDraft(baseline);
+  }
+  if (prevReputation !== reputation) {
+    setPrevReputation(reputation);
+    setRep(reputation);
+  }
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   const dirty =
@@ -448,25 +458,34 @@ export default function GeoDbs({
             <div>
               <div className="mb-1 text-xs text-[var(--tc-text-muted)]">Classes counted as proxy</div>
               <div className="flex flex-wrap gap-4 text-sm text-[var(--tc-text)]">
-                {(["tor", "vpn", "hosting", "abuse"] as const).map((value) => (
-                  <label key={value} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={rep.proxyClasses.includes(value)}
-                      onChange={(e) =>
-                        setRep((current) => {
-                          const next = e.target.checked
-                            ? [...current.proxyClasses, value]
-                            : current.proxyClasses.filter((item) => item !== value);
-                          // 至少保留一类；清空会让后端校验失败。
-                          return { ...current, proxyClasses: next.length ? next : current.proxyClasses };
-                        })
-                      }
-                    />
-                    {PROXY_CLASS_LABEL[value]}
-                  </label>
-                ))}
+                {(["tor", "vpn", "hosting", "abuse"] as const).map((value) => {
+                  const checked = rep.proxyClasses.includes(value);
+                  const isLastChecked = checked && rep.proxyClasses.length === 1;
+                  return (
+                    <label
+                      key={value}
+                      className={`flex items-center gap-2 ${isLastChecked ? "opacity-75" : ""}`}
+                      title={isLastChecked ? "At least one proxy class must remain selected" : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isLastChecked}
+                        onChange={(e) =>
+                          setRep((current) => {
+                            const next = e.target.checked
+                              ? [...current.proxyClasses, value]
+                              : current.proxyClasses.filter((item) => item !== value);
+                            return { ...current, proxyClasses: next.length ? next : current.proxyClasses };
+                          })
+                        }
+                      />
+                      {PROXY_CLASS_LABEL[value]}
+                    </label>
+                  );
+                })}
               </div>
+              <p className="mt-1 text-xs text-[var(--tc-text-muted)]">At least one proxy class must remain selected.</p>
             </div>
             <CheckCard>
               <CheckLine

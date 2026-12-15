@@ -1,10 +1,12 @@
 // SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
 // 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { useBlocker } from "react-router";
 import { Checkbox, NumberInput, Radio } from "@mantine/core";
 
 import { Icon } from "../../components/icons";
 import { useHelp } from "../../components/HelpPanel";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import type { HelpTopic } from "../../lib/help";
 
 export function SettingsShell({
@@ -37,8 +39,32 @@ export function SettingsShell({
   wide?: boolean;
 }) {
   const helpApi = useHelp();
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        title="Unsaved changes"
+        message="You have unsaved settings changes. Leave this page and discard them?"
+        confirmLabel="Discard changes"
+        cancelLabel="Stay"
+        tone="danger"
+        onCancel={() => blocker.reset?.()}
+        onConfirm={() => blocker.proceed?.()}
+      />
       <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 lg:flex-nowrap">
         <h1 className="page-title mb-0">{title}</h1>
         {help && (

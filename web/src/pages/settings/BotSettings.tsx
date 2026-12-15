@@ -48,7 +48,7 @@ function EntryEditor({
     <>
       <textarea
         aria-label={label}
-        className="mb-2 min-h-[77px] w-full rounded-md border border-[var(--tc-border)] p-3 text-sm"
+        className="mb-2 min-h-[77px] w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 text-sm text-[var(--tc-text)]"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -189,7 +189,7 @@ export default function BotSettings({
 
         <Grid.Col span={{ base: 12, lg: 5 }}>
           {/* #446/#500：多信号证据档位 + enforce 前的回放报告入口（只读 CLI，样本量限制见文案）。 */}
-          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+          <div className="rounded-md border border-[var(--tc-border)] p-3">
             <div className="mb-1 text-sm font-medium">{t("settings.bots.multiSignalTitle")}</div>
             <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.multiSignalDesc")}</p>
             <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
@@ -225,7 +225,7 @@ export default function BotSettings({
             </div>
           </div>
 
-          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+          <div className="rounded-md border border-[var(--tc-border)] p-3">
             <div className="mb-1 text-sm font-medium">{t("settings.bots.datacenterTitle")}</div>
             <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.datacenterDesc")}</p>
             <CheckLine checked={draft.enableDatacenterAsnList} onChange={(v) => set("enableDatacenterAsnList", v)}>
@@ -244,7 +244,7 @@ export default function BotSettings({
             <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.bots.asnHint")}</p>
           </div>
 
-          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+          <div className="rounded-md border border-[var(--tc-border)] p-3">
             <div className="mb-1 text-sm font-medium">{t("settings.bots.trustedTitle")}</div>
             <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.trustedDesc")}</p>
             <CheckLine checked={draft.enableTrustedBotList} onChange={(v) => set("enableTrustedBotList", v)}>

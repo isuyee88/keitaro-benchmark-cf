@@ -255,7 +255,7 @@ export default function ConversionTypes({
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
               <select
-                className="tc-input w-full"
+                className="tc-select w-full"
                 aria-label={t("settings.conversionTypes.fieldOfferCapacity")}
                 value={draft.offerCapacity ?? "ignore"}
                 onChange={(event) =>
@@ -304,8 +304,15 @@ export default function ConversionTypes({
               <button
                 type="button"
                 className="tc-btn tc-btn-primary"
-                onClick={commit}
-                disabled={saving || !draft.name.trim() || valuesText.trim() === ""}
+                onClick={() => void commit()}
+                disabled={
+                  saving ||
+                  !draft.name.trim() ||
+                  valuesText
+                    .split(",")
+                    .map((v) => v.trim())
+                    .filter(Boolean).length === 0
+                }
               >
                 {saving ? t("settings.conversionTypes.saving") : t("settings.conversionTypes.save")}
               </button>

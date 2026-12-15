@@ -69,13 +69,13 @@ export default function MainSettings({
       onSave={() => onSave(draft)}
     >
       <SettingsRow label="URL path for landings" htmlFor="settings-landing-path">
-        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)]">
+        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] focus-within:border-[var(--tc-focus-ring)] focus-within:ring-2 focus-within:ring-[var(--tc-focus-ring)]">
           <span className="grid w-[43px] place-items-center border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
             /
           </span>
           <input
             id="settings-landing-path"
-            className="w-full border-0 px-3 text-sm outline-none"
+            className="w-full border-0 bg-transparent px-3 text-sm text-[var(--tc-text)] outline-none"
             value={draft.landingPath}
             onChange={(e) => set("landingPath", e.target.value)}
           />
