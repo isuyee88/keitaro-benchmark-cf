@@ -560,6 +560,19 @@ describe("#445 targeted invalidation", () => {
     expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
   });
 
+  it("targeted `campaigns` entity clears only that campaign without a global version bump", async () => {
+    const { kv, env } = makeEnv({ DB: dbWithCampaigns([]) });
+    await seedVersion(kv, "v1");
+    await kv.cache.put(liveConfigCacheKey("v1", "A"), "{}");
+    await kv.cache.put(liveConfigCacheKey("v1", "B"), "{}");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "campaigns", "A");
+    expect(kv.store.has(liveConfigCacheKey("v1", "A"))).toBe(false);
+    expect(kv.store.has(liveConfigCacheKey("v1", "B"))).toBe(true);
+    // 关键：bundle 发布等单 campaign 失效不得走保守全局 bump（否则全站缓存键集体换代）。
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+  });
+
   it("falls back to a global bump when the affected set cannot be determined", async () => {
     const { kv, env } = makeEnv({ DB: {} });
     await seedVersion(kv, "v1");
