@@ -9,6 +9,7 @@ import "@mantine/notifications/styles.layer.css";
 import "@mantine/spotlight/styles.layer.css";
 import "mantine-datatable/styles.layer.css";
 import { MANTINE_THEME } from "../lib/mantine-theme";
+import { Z_INDEX } from "../lib/dialog-layer";
 
 type TcThemeState = {
   scheme: "light" | "dark";
@@ -93,7 +94,7 @@ export default function TcMantineProvider({ children }: { children: ReactNode })
       theme={{ ...MANTINE_THEME, primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent] }}
     >
       <ModalsProvider>
-        <Notifications position="top-right" zIndex={400} />
+        <Notifications position="top-right" zIndex={Z_INDEX.toast} />
         {children}
       </ModalsProvider>
     </MantineProvider>

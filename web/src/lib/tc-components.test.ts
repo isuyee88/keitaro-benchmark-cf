@@ -6,7 +6,7 @@ import { MantineProvider } from "@mantine/core";
 
 import MetricCell from "../components/MetricCell";
 import StatusBadge from "../components/StatusBadge";
-import TcDataTable, { nextSortStatus, sortRows } from "../components/TcDataTable";
+import TcDataTable, { columnToggleOptions, nextSortStatus, sortRows } from "../components/TcDataTable";
 import { MANTINE_THEME } from "./mantine-theme";
 
 // This repo's unit suite is Node-only (no jsdom); renderToStaticMarkup still executes TcDataTable's
@@ -187,5 +187,16 @@ describe("TcDataTable (#676 primitive)", () => {
     const rows = [{ id: "1", name: "Alpha" }] as never;
     const html = renderTable(rows, { columnToggleKey: "users.columns-visible.v1" });
     expect(html).toContain('data-testid="tc-demo-columns-toggle"');
+  });
+});
+
+describe("TcDataTable 列菜单（#1545 F-COMP-01）", () => {
+  it("未显式设置 toggleable 的列默认出现在勾选菜单；只有 toggleable:false 排除", () => {
+    const toggles = [
+      { accessor: "id", toggled: true },
+      { accessor: "name", toggled: true, toggleable: undefined },
+      { accessor: "hiddenInternal", toggled: true, toggleable: false },
+    ] as never;
+    expect(columnToggleOptions(toggles).map((toggle: { accessor: string }) => toggle.accessor)).toEqual(["id", "name"]);
   });
 });

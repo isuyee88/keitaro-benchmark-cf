@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, MultiSelect, NativeSelect, SegmentedControl, TextInput } from "@mantine/core";
 import {
@@ -15,6 +15,7 @@ import { filterRowEditorError } from "../lib/flow-filter-form";
 import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
 import { countryProfileInsertion } from "../../../shared/countries";
 import type { FlowFilterDraftCount } from "../lib/flow-display";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 type DraftRow = FlowFilterRow & { text: string };
 const draftRow = (row: FlowFilterRow): DraftRow => ({ ...row, text: row.values.join(", ") });
@@ -32,6 +33,48 @@ const newRow = (type = "country"): DraftRow => {
   });
 };
 const groups = [...new Set(FLOW_FILTER_CATALOG.map((definition) => definition.group))];
+
+/**
+ * #1545：Mantine MultiSelect 的 dropdown 默认不进入 dialog-layer 栈，整页编辑器的 capture 级 Esc 会抢先
+ * 关掉编辑器。这里用受控 dropdownOpened 把展开态注册为更高层：Esc 只收起下拉，再按 Esc 才轮到下层。
+ */
+function FilterValuesMultiSelect({
+  number,
+  label,
+  data,
+  value,
+  disabled,
+  onChange,
+}: {
+  number: number;
+  label: string;
+  data: { value: string; label: string }[];
+  value: string[];
+  disabled?: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const depth = useContext(DialogDepth);
+  useEscapeLayer(() => setOpen(false), open);
+  return (
+    <MultiSelect
+      size="xs"
+      searchable
+      clearable
+      disabled={disabled}
+      aria-label={`Filter values select ${number}`}
+      placeholder={`Select ${label}…`}
+      data={data}
+      value={value}
+      dropdownOpened={open}
+      onDropdownOpen={() => setOpen(true)}
+      onDropdownClose={() => setOpen(false)}
+      onChange={onChange}
+      comboboxProps={{ zIndex: popupZIndex(depth) }}
+    />
+  );
+}
+
 function readDraft(value: string) {
   const parsed = parseFlowFilters(value);
   return {
@@ -264,15 +307,12 @@ export default function FlowFiltersEditor({
                       if (!closedOpts) return null;
                       return (
                         <div className="mb-1">
-                          <MultiSelect
-                            size="xs"
-                            searchable
-                            clearable
-                            disabled={unavailable}
-                            aria-label={`Filter values select ${number}`}
-                            placeholder={`Select ${definition?.label ?? row.type}…`}
+                          <FilterValuesMultiSelect
+                            number={number}
+                            label={definition?.label ?? row.type}
                             data={closedOpts}
                             value={row.values}
+                            disabled={unavailable}
                             onChange={(next) =>
                               update(index, {
                                 values: next,
