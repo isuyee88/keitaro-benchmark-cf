@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib/users";
+import { formatDateTime } from "../../lib/display-format";
 
 /** 未复制 key 时的离开意图：关闭整个弹层 or 丢弃明文块（都需确认）。 */
 type LeaveIntent = "close" | "dismiss" | null;
@@ -328,8 +329,8 @@ function KeyRow({
     <li className="flex items-center justify-between gap-3 py-2 text-sm">
       <div className="min-w-0">
         <div className="font-medium">{apiKey.name}</div>
-        <div className="text-xs text-[var(--tc-muted)]">
-          {apiKey.keyPrefix} · {new Date(apiKey.createdAt).toLocaleString()}
+        <div className="text-xs text-[var(--tc-muted)]" title={apiKey.createdAt}>
+          {apiKey.keyPrefix} · {formatDateTime(apiKey.createdAt)}
         </div>
       </div>
       <div className="flex items-center gap-2">
@@ -414,10 +415,7 @@ function KeyList({
         title={t("users.apiKeys.revokeTitle", "Revoke API key")}
         message={
           pendingRevoke
-            ? t(
-                "users.apiKeys.revokeConfirm",
-                `Revoke API key "${pendingRevoke.name}" (${pendingRevoke.keyPrefix})? Integrations using this key will immediately stop working.`,
-              )
+            ? t("users.apiKeys.revokeConfirm", { name: pendingRevoke.name, prefix: pendingRevoke.keyPrefix })
             : ""
         }
         confirmLabel={t("users.apiKeys.revoke", "Revoke")}

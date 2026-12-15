@@ -69,7 +69,7 @@ for (const target of [
       await expect(page.getByTestId("users-page")).toBeVisible();
       const table = page.getByTestId("users-table");
       await expect(table.getByRole("cell", { name: "admin", exact: true })).toBeVisible();
-      await expect(table.getByRole("cell", { name: "Administrator", exact: true })).toBeVisible();
+      await expect(table.getByRole("cell", { name: "管理员", exact: true })).toBeVisible();
     } else if (target.chunk === "Trends") {
       await expect(page.getByRole("heading", { name: "趋势", exact: true })).toBeVisible();
       await expect(page.getByTestId("trends-table")).toBeVisible();

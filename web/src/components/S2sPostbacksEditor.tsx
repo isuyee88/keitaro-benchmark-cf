@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Button, NativeSelect, Textarea, TextInput } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
 import { parseS2sEntries, type S2sEntry } from "../lib/entity-editor-json";
 import S2sCallbackUrl from "./S2sCallbackUrl";
@@ -36,6 +37,7 @@ export default function S2sPostbacksEditor({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const { t } = useTranslation();
   const parsed = parseS2sEntries(value);
   const repairErrorId = useId();
   const [rows, setRows] = useState<S2sEntry[]>(() => (parsed.ok ? parsed.rows : []));
@@ -57,10 +59,10 @@ export default function S2sPostbacksEditor({
         <S2sCallbackUrl />
         <div className="space-y-2" data-testid="rows-s2s-postback-repair">
           <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
-            S2S postbacks could not be read as JSON. Repair the original text below; it has not been cleared.
+            {t("s2sEditor.repair")}
           </p>
           <Textarea
-            aria-label={`${label} JSON (repair)`}
+            aria-label={t("s2sEditor.repairAria", { label })}
             aria-invalid
             aria-describedby={repairErrorId}
             autosize
@@ -95,21 +97,21 @@ export default function S2sPostbacksEditor({
           <div key={idx} className="rounded border border-[var(--tc-border)] p-3 space-y-2">
             <div className="flex items-center gap-2">
               <TextInput
-                aria-label={`${label} name ${idx + 1}`}
+                aria-label={t("s2sEditor.nameAria", { label, n: idx + 1 })}
                 w="30%"
-                placeholder="name"
+                placeholder={t("s2sEditor.placeholderName")}
                 value={row.name}
                 onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.currentTarget.value } : r)))}
               />
               <TextInput
-                aria-label={`${label} URL ${idx + 1}`}
+                aria-label={t("s2sEditor.urlAria", { label, n: idx + 1 })}
                 style={{ flex: 1 }}
-                placeholder="https://…"
+                placeholder={t("s2sEditor.placeholderUrl")}
                 value={row.value}
                 onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.currentTarget.value } : r)))}
               />
               <NativeSelect
-                aria-label={`${label} Method ${idx + 1}`}
+                aria-label={t("s2sEditor.methodAria", { label, n: idx + 1 })}
                 w={80}
                 value={row.method}
                 onChange={(e) =>
@@ -130,10 +132,10 @@ export default function S2sPostbacksEditor({
                 size="xs"
                 variant="default"
                 type="button"
-                aria-label={`Remove ${label} ${idx + 1}`}
+                aria-label={t("s2sEditor.removeAria", { label, n: idx + 1 })}
                 onClick={() => commit(rows.filter((_, i) => i !== idx))}
               >
-                Remove
+                {t("common.remove")}
               </Button>
             </div>
             <div className="space-y-1">
@@ -142,13 +144,13 @@ export default function S2sPostbacksEditor({
                 variant={isOpen ? "filled" : "default"}
                 type="button"
                 aria-pressed={isOpen}
-                aria-label={`Toggle ${label} ${idx + 1} params`}
+                aria-label={t("s2sEditor.toggleParamsAria", { label, n: idx + 1 })}
                 onClick={() => setExpanded((s) => (isOpen ? s.filter((i) => i !== idx) : [...s, idx]))}
               >
-                {isOpen ? "Hide params" : "Show params"}
+                {isOpen ? t("s2sEditor.hideParams") : t("s2sEditor.showParams")}
               </Button>
               {isOpen && (
-                <div className="space-y-2" aria-label={`${label} params ${idx + 1}`}>
+                <div className="space-y-2" aria-label={t("s2sEditor.paramsAria", { label, n: idx + 1 })}>
                   <div className="flex flex-wrap gap-1">
                     {S2S_PARAM_PRESETS.map((preset) => {
                       const active = row.params.some((p) => p.name === preset);
@@ -169,9 +171,9 @@ export default function S2sPostbacksEditor({
                   {row.params.map((p, pIdx) => (
                     <div key={pIdx} className="flex items-center gap-2">
                       <TextInput
-                        aria-label={`${label} param name ${idx + 1}.${pIdx + 1}`}
+                        aria-label={t("s2sEditor.paramNameAria", { label, n: idx + 1, m: pIdx + 1 })}
                         w="40%"
-                        placeholder="parameter"
+                        placeholder={t("s2sEditor.placeholderParam")}
                         value={p.name}
                         onChange={(e) =>
                           commit(
@@ -189,9 +191,9 @@ export default function S2sPostbacksEditor({
                         }
                       />
                       <TextInput
-                        aria-label={`${label} param value ${idx + 1}.${pIdx + 1}`}
+                        aria-label={t("s2sEditor.paramValueAria", { label, n: idx + 1, m: pIdx + 1 })}
                         style={{ flex: 1 }}
-                        placeholder="placeholder or value"
+                        placeholder={t("s2sEditor.placeholderValue")}
                         value={p.value}
                         onChange={(e) =>
                           commit(
@@ -212,7 +214,7 @@ export default function S2sPostbacksEditor({
                         size="xs"
                         variant="default"
                         type="button"
-                        aria-label={`Remove ${label} param ${idx + 1}.${pIdx + 1}`}
+                        aria-label={t("s2sEditor.removeParamAria", { label, n: idx + 1, m: pIdx + 1 })}
                         onClick={() =>
                           commit(
                             rows.map((r, i) =>
@@ -221,15 +223,15 @@ export default function S2sPostbacksEditor({
                           )
                         }
                       >
-                        Remove
+                        {t("common.remove")}
                       </Button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-            <div className="space-y-1" aria-label={`${label} ${idx + 1} statuses`}>
-              <span className="block text-sm text-[var(--tc-text)]">Statuses</span>
+            <div className="space-y-1" aria-label={t("s2sEditor.statusesAria", { label, n: idx + 1 })}>
+              <span className="block text-sm text-[var(--tc-text)]">{t("s2sEditor.statuses")}</span>
               <div className="flex flex-wrap gap-1">
                 {S2S_STATUSES.map((s) => {
                   const active = row.statuses.includes(s);
@@ -268,13 +270,13 @@ export default function S2sPostbacksEditor({
         size="xs"
         variant="default"
         type="button"
-        aria-label={`Add ${label}`}
+        aria-label={t("s2sEditor.addAria", { label })}
         onClick={() => {
           setRows([...rows, { name: "", value: "", method: "GET", statuses: [], params: [] }]);
           setExpanded((s) => [...s, rows.length]);
         }}
       >
-        Add row
+        {t("s2sEditor.addRow")}
       </Button>
     </div>
   );

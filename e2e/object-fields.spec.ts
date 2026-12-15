@@ -712,10 +712,10 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   await page.getByTestId("app-nav-maintenance").click();
   await page.getByTestId("app-sidebar").locator('a[href="/maintenance/geo-profiles"]').click();
   await page.getByTestId("geo-profile-create").click();
-  const dialog = page.getByRole("dialog", { name: "Geo profile" });
-  await dialog.getByLabel("Name", { exact: true }).fill("Fresh DACH");
-  await dialog.getByLabel("Countries", { exact: true }).selectOption(["DE", "AT", "CH"]);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "地理配置" });
+  await dialog.getByLabel("名称", { exact: true }).fill("Fresh DACH");
+  await dialog.getByLabel("国家/地区", { exact: true }).selectOption(["DE", "AT", "CH"]);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const beforeReturn = control.settingsReads.length;
   await page.goBack();
@@ -1380,8 +1380,8 @@ test("#schema-alignment 0029 编辑器新字段 UI：四对象控件 + POST body
   // country 在 Settings tab（note-only 备注）。
   await offerDialog.getByRole("button", { name: "Settings", exact: true }).click();
   for (const code of ["US", "DE"]) {
-    await offerDialog.getByRole("searchbox", { name: "Search Countries", exact: true }).fill(code);
-    await offerDialog.getByRole("listbox", { name: "Countries", exact: true }).selectOption(code);
+    await offerDialog.getByRole("searchbox", { name: "搜索国家/地区", exact: true }).fill(code);
+    await offerDialog.getByRole("listbox", { name: "国家/地区", exact: true }).selectOption(code);
   }
   await offerDialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => posts.length).toBe(1);

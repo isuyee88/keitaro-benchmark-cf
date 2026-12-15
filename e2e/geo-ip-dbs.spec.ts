@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { mockSettingsApi, type SettingsMockState } from "./helpers";
 
+// #1549 follow-up：Geo DBs 页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 // Task 7：Geo & IP DBs 页面。目录/状态来自 GET /api/admin/ip-dbs，更新走 POST /api/admin/ip-dbs/update，
 // 设置（自动更新时间/每源 cadence）复用 settings bundle 的 ip_dbs PUT。
 // #1547：加载骨架/失败重试、Tab URL+ARIA、prevInitial 同步、最后代理分类锁定、两键保存部分失败保留草稿。

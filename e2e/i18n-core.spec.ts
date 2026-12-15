@@ -274,3 +274,98 @@ test("zh-CN settings/maintenance keep their own language (Main, System, Audit, A
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
   await expect(page.locator("#settings-report-timezone")).toHaveAccessibleName("Report timezone");
 });
+
+// #1549 follow-up：第二批 Settings / Maintenance / Users 页面双语化后的单语断言。
+for (const lang of ["zh-CN", "en-US"] as const) {
+  const copy =
+    lang === "zh-CN"
+      ? {
+          customMetricsTitle: "自定义指标",
+          addNew: "新增",
+          customMetricDialog: "自定义指标",
+          name: "名称",
+          formula: "公式",
+          cancel: "取消",
+          geoDbsTitle: "地理与 IP 数据库",
+          geoDbsViews: "地理数据库视图",
+          databases: "数据库",
+          geoProfilesTitle: "地理配置",
+          geoProfileDialog: "地理配置",
+          countries: "国家/地区",
+          logsTitle: "日志",
+          logTypes: "日志类型",
+          logSearch: "日志搜索",
+          cleanLog: "清理日志",
+          usersTitle: "用户",
+          create: "新建",
+        }
+      : {
+          customMetricsTitle: "Custom metrics",
+          addNew: "Add new",
+          customMetricDialog: "Custom metric",
+          name: "Name",
+          formula: "Formula",
+          cancel: "Cancel",
+          geoDbsTitle: "Geo & IP DBs",
+          geoDbsViews: "Geo DB views",
+          databases: "Databases",
+          geoProfilesTitle: "Geo profiles",
+          geoProfileDialog: "Geo profile",
+          countries: "Countries",
+          logsTitle: "Logs",
+          logTypes: "Log types",
+          logSearch: "Log search",
+          cleanLog: "Clean log",
+          usersTitle: "Users",
+          create: "Create",
+        };
+
+  test(`${lang}: follow-up settings, maintenance and users pages stay single-language`, async ({ page }) => {
+    await mockDashboardApi(page);
+    await mockBrandingApi(page);
+    await mockSettingsApi(page);
+    await page.route("**/api/admin/users", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          users: [],
+          environmentAdmin: { username: "admin", role: "administrator" },
+        },
+      }),
+    );
+    await seedLocale(page, lang);
+
+    await page.goto("/settings/custom-metrics");
+    await expect(page.getByRole("heading", { name: copy.customMetricsTitle, exact: true })).toBeVisible();
+    await expect(page.getByTestId("custom-metric-add")).toHaveText(copy.addNew);
+    await page.getByTestId("custom-metric-add").click();
+    const metricDialog = page.getByRole("dialog", { name: copy.customMetricDialog, exact: true });
+    await expect(metricDialog.getByLabel(copy.name, { exact: true })).toBeVisible();
+    await expect(metricDialog.getByLabel(copy.formula, { exact: true })).toBeVisible();
+    await expect(metricDialog.getByRole("button", { name: copy.cancel, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.goto("/settings/geo-dbs");
+    await expect(page.getByRole("heading", { name: copy.geoDbsTitle, exact: true })).toBeVisible();
+    await expect(page.getByRole("tablist", { name: copy.geoDbsViews, exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: copy.databases, exact: true })).toBeVisible();
+
+    await page.goto("/maintenance/geo-profiles");
+    await expect(page.getByRole("heading", { name: copy.geoProfilesTitle, exact: true })).toBeVisible();
+    await page.getByTestId("geo-profile-create").click();
+    const geoDialog = page.getByRole("dialog", { name: copy.geoProfileDialog, exact: true });
+    await expect(geoDialog.getByLabel(copy.name, { exact: true })).toBeVisible();
+    await expect(geoDialog.getByLabel(copy.countries, { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.goto("/maintenance/logs");
+    await expect(page.getByRole("heading", { name: copy.logsTitle, exact: true })).toBeVisible();
+    await expect(page.getByRole("tablist", { name: copy.logTypes, exact: true })).toBeVisible();
+    await expect(page.getByLabel(copy.logSearch, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: copy.cleanLog, exact: true })).toBeVisible();
+
+    await page.goto("/users");
+    await expect(page.getByRole("heading", { name: copy.usersTitle, exact: true })).toBeVisible();
+    await expect(page.getByTestId("user-create")).toHaveText(copy.create);
+  });
+}

@@ -143,7 +143,7 @@ async function beginTask(editor: Locator) {
   await expect(enabled).not.toBeChecked();
   await enabled.check();
   await expect(tab).toHaveText("Monitoring (0)");
-  await editor.getByRole("button", { name: "Add task", exact: true }).click();
+  await editor.getByRole("button", { name: "添加任务", exact: true }).click();
   // Gallery 037 shows an immediately editable card, counted before its fields are complete.
   await expect(tab).toHaveText("Monitoring (1)");
   await expect(tab).toHaveAccessibleDescription("1 monitoring task");
@@ -269,7 +269,7 @@ for (const entry of ["standalone", "inline"] as const) {
     const tab = await beginTask(editor);
     const first = editor.getByTestId("monitoring-draft-0");
     await fillTask(first);
-    await editor.getByRole("button", { name: "Add task", exact: true }).click();
+    await editor.getByRole("button", { name: "添加任务", exact: true }).click();
     await expect(tab).toHaveText("Monitoring (2)");
     const second = editor.getByTestId("monitoring-draft-1");
     await fillTask(second, "https://example.org/removed-monitoring-probe");
@@ -355,7 +355,7 @@ for (const entry of ["standalone", "inline"] as const) {
     await expect(first).toHaveCount(0);
     await expect(tab).toHaveText("Monitoring (0)");
     await expect(editor.getByText("No monitoring tasks added yet.", { exact: true })).toBeVisible();
-    await editor.getByRole("button", { name: "Add task", exact: true }).click();
+    await editor.getByRole("button", { name: "添加任务", exact: true }).click();
     await fillTask(first);
     await expect(tab).toHaveText("Monitoring (1)");
     await first.getByLabel("Target", { exact: true }).fill("https://example.org/unsaved-edit");
@@ -390,7 +390,7 @@ for (const entry of ["standalone", "inline"] as const) {
     const tab = await beginTask(editor);
     const valid = editor.getByTestId("monitoring-draft-0");
     await fillTask(valid);
-    await editor.getByRole("button", { name: "Add task", exact: true }).click();
+    await editor.getByRole("button", { name: "添加任务", exact: true }).click();
     const invalid = editor.getByTestId("monitoring-draft-1");
     await fillTask(invalid, "not-a-url");
     await expect(tab).toHaveText("Monitoring (2)");

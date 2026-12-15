@@ -2,6 +2,11 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 import { COUNTRY_CODES } from "../shared/countries";
 
+// #1549 follow-up：Geo profiles / CountrySelect 已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 type Row = Record<string, unknown>;
 
 async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
