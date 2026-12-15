@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { login, LoginError, type LoginFailure, type LoginResponse } from "../lib/auth";
+import { isAuthenticated, login, LoginError, type LoginFailure, type LoginResponse } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { loginReturnTarget } from "../lib/login-return";
@@ -17,11 +17,15 @@ export default function Login() {
   const branding = useBranding();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<LoginFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  // 凭据/请求错误与具体字段关联；网络/服务不可用是表单级错误，不把输入标成 invalid。
+  const fieldError = error === "credentials" || error === "invalidRequest";
+  const authenticated = isAuthenticated();
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -55,33 +59,71 @@ export default function Login() {
       <p className="text-sm text-[var(--tc-muted)]">{t("login.description")}</p>
       <form
         onSubmit={onSubmit}
+        aria-busy={busy}
         className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
       >
-        <label className="block space-y-1 text-sm">
-          <span className="font-medium text-[var(--tc-text)]">{t("_8")}</span>
+        <div className="space-y-1 text-sm">
+          <label htmlFor="login-username" className="block font-medium text-[var(--tc-text)]">
+            {t("_8")}
+          </label>
           <input
+            id="login-username"
+            name="username"
             aria-label={t("_8")}
+            aria-invalid={fieldError || undefined}
+            aria-describedby={error ? "login-error" : undefined}
             autoComplete="username"
             className="tc-input w-full"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={(e) => {
+              setUsername(e.target.value);
+              if (error) setError(null);
+            }}
+            disabled={busy}
             required
           />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span className="font-medium text-[var(--tc-text)]">{t("_9")}</span>
-          <input
-            aria-label={t("_9")}
-            type="password"
-            autoComplete="current-password"
-            className="tc-input w-full"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </label>
+        </div>
+        <div className="space-y-1 text-sm">
+          <label htmlFor="login-password" className="block font-medium text-[var(--tc-text)]">
+            {t("_9")}
+          </label>
+          <div className="relative">
+            <input
+              id="login-password"
+              name="password"
+              aria-label={t("_9")}
+              aria-invalid={fieldError || undefined}
+              aria-describedby={error ? "login-error" : undefined}
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              className="tc-input w-full pr-28"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+              disabled={busy}
+              required
+            />
+            <button
+              type="button"
+              aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
+              aria-pressed={showPassword}
+              aria-controls="login-password"
+              onClick={() => setShowPassword((visible) => !visible)}
+              disabled={busy}
+              className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-[var(--tc-link)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {showPassword ? t("login.hidePassword") : t("login.showPassword")}
+            </button>
+          </div>
+        </div>
         {error && (
-          <p role="alert" className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]">
+          <p
+            id="login-error"
+            role="alert"
+            className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]"
+          >
             {t(`login.error.${error}`)}
           </p>
         )}
@@ -89,9 +131,12 @@ export default function Login() {
           {busy ? t("_11") : t("_12")}
         </button>
       </form>
-      <Link className="tc-link text-sm font-medium" to="/">
-        {t("login.backToDashboard")}
-      </Link>
+      {/* 未登录时 `/` 会被路由守卫送回登录页，属于死链；仅已有会话时展示返回入口。 */}
+      {authenticated && (
+        <Link className="tc-link text-sm font-medium" to="/">
+          {t("login.backToDashboard")}
+        </Link>
+      )}
     </main>
   );
 }

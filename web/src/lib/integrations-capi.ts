@@ -65,6 +65,16 @@ function normalizePlatformView(base: CapiPlatformView, value: CapiPlatformView |
   return value ? { ...base, ...value } : base;
 }
 
+/** 草稿与已保存配置是否等价：只有白名单字段参与比较（cursor 等服务端游标不影响「未保存」判定）。 */
+export function sameCapiPlatformView(a: CapiPlatformView, b: CapiPlatformView): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.sourceId === b.sourceId &&
+    a.eventName === b.eventName &&
+    a.testEventCode === b.testEventCode
+  );
+}
+
 function resolveToken(value: boolean | undefined, previous: boolean | undefined): boolean {
   return typeof value === "boolean" ? value : (previous ?? false);
 }

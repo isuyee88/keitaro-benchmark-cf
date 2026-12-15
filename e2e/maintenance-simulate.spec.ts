@@ -95,13 +95,14 @@ test("#530：非法参数行本地拒绝，不发请求", async ({ page }) => {
   expect(forbidden()).toBe(0);
 });
 
-test("#530：Delete statistics 保持禁用（仅提示，无 delete-stats 请求）", async ({ page }) => {
+test("#530：Delete statistics 为禁用入口（保留说明，无 delete-stats 请求）", async ({ page }) => {
   const { forbidden } = await openShell(page);
   await page.getByTestId("app-nav-maintenance").click();
-  await page.getByTestId("app-nav-action-delete").click();
-
-  const dialog = page.getByRole("dialog", { name: "删除统计数据" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(/已有意禁用/);
+  const item = page.getByTestId("app-nav-item-delete-statistics");
+  await expect(item).toHaveAttribute("aria-disabled", "true");
+  await expect(item).toHaveAttribute("aria-describedby", "app-nav-disabled-delete-statistics");
+  await expect(page.locator("#app-nav-disabled-delete-statistics")).toHaveText(/已有意禁用/);
+  await item.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(forbidden()).toBe(0);
 });

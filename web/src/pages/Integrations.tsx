@@ -14,6 +14,7 @@ import {
   emptyCapiDraft,
   fetchCapiStatus,
   normalizeCapiStatus,
+  sameCapiPlatformView,
   saveCapiPlatform,
   testCapiPlatform,
   type CapiPlatform,
@@ -117,7 +118,11 @@ export default function Integrations() {
     tiktok: draft.tiktok ?? serverConfig.tiktok,
     google: draft.google ?? serverConfig.google,
   };
-  const loading = status === undefined || statusQuery.isFetching;
+  // F-INT-03：失败时 status 保持 undefined，但此时已不再「加载中」，否则整个配置区永久禁用。
+  // 首次加载 / 手动重试（无缓存数据）仍显示 loading；已有缓存时只做后台刷新。
+  const loading = status === undefined && (!statusQuery.isError || statusQuery.isFetching);
+  const unavailable = status === undefined && statusQuery.isError;
+  const formDisabled = loading || unavailable;
   const loadError = statusQuery.isError ? t("integrations.capi.loadError") : null;
   const [busy, setBusy] = useState<Partial<Record<CapiPlatform, "saving" | "testing" | "syncing">>>({});
   const [notice, setNotice] = useState<Record<CapiPlatform, { text: string; error?: boolean } | null>>({
@@ -152,6 +157,14 @@ export default function Integrations() {
       ...prev,
       [platform]: { ...(prev[platform] ?? serverConfig[platform]), ...patch },
     }));
+
+  // F-INT-02：徽标/Test/Dispatch 只读已保存状态；草稿只在表单内生效，dirty 时明确提示未保存。
+  const isDirty = (platform: CapiPlatform) => {
+    const pending = draft[platform];
+    return pending ? !sameCapiPlatformView(pending, serverConfig[platform]) : false;
+  };
+  const isSavedReady = (platform: CapiPlatform) =>
+    serverConfig[platform].enabled && (status?.tokens[platform] ?? false);
 
   const runWithBusy = async (
     platform: CapiPlatform,
@@ -197,7 +210,7 @@ export default function Integrations() {
       };
     });
 
-  const enabledCount = [config.facebook, config.tiktok].filter((c) => c.enabled).length;
+  const enabledCount = [serverConfig.facebook, serverConfig.tiktok].filter((c) => c.enabled).length;
 
   return (
     <section data-testid="integrations-page">
@@ -212,9 +225,18 @@ export default function Integrations() {
       </header>
 
       {loadError && (
-        <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
-          {loadError}
-        </p>
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-[var(--tc-neg)]">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            className="tc-link font-medium disabled:opacity-50"
+            onClick={() => void statusQuery.refetch()}
+            disabled={statusQuery.isFetching}
+            data-testid="integrations-retry"
+          >
+            {t("integrations.capi.retry")}
+          </button>
+        </div>
       )}
 
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
@@ -236,7 +258,10 @@ export default function Integrations() {
               key={card.slug}
               card={card}
               config={config[card.platform]}
-              loading={loading}
+              serverConfig={serverConfig[card.platform]}
+              disabled={formDisabled}
+              dirty={isDirty(card.platform)}
+              savedReady={isSavedReady(card.platform)}
               tokenConfigured={status?.tokens[card.platform] ?? false}
               busy={busy[card.platform]}
               notice={notice[card.platform]}
@@ -252,8 +277,8 @@ export default function Integrations() {
       <p className="mt-6 text-xs text-[var(--tc-text-muted)]">
         {t("shell.integrations.note")}{" "}
         {enabledCount > 0
-          ? `Facebook Conversions API / TikTok Events API 已启用 ${enabledCount} 项；Google Ads 成本拉取与 Facebook 成本拉取仍未实现。`
-          : "Facebook Conversions API 与 TikTok Events API 现可配置真实转化回传；Google Ads / Facebook 成本拉取仍未实现。"}
+          ? t("shell.integrations.summary.enabled", { count: enabledCount })
+          : t("shell.integrations.summary.none")}
       </p>
     </section>
   );
@@ -275,7 +300,10 @@ function CardIdentity({ card }: { card: StaticCard }) {
 function CapiCardShell({
   card,
   config,
-  loading,
+  serverConfig,
+  disabled,
+  dirty,
+  savedReady,
   tokenConfigured,
   busy,
   notice,
@@ -286,7 +314,10 @@ function CapiCardShell({
 }: {
   card: CapiCard;
   config: CapiPlatformView;
-  loading: boolean;
+  serverConfig: CapiPlatformView;
+  disabled: boolean;
+  dirty: boolean;
+  savedReady: boolean;
   tokenConfigured: boolean;
   busy: "saving" | "testing" | "syncing" | undefined;
   notice: { text: string; error?: boolean } | null;
@@ -296,7 +327,6 @@ function CapiCardShell({
   onSync: () => void;
 }) {
   const { t } = useTranslation();
-  const ready = config.enabled && tokenConfigured;
   return (
     <div
       className="flex min-h-[224px] flex-col gap-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-5 transition hover:border-[var(--tc-border-strong)]"
@@ -309,26 +339,43 @@ function CapiCardShell({
           {card.tiles[0]}
         </span>
         <span className={`text-2xl font-semibold ${card.tone}`}>{card.name}</span>
-        <span
-          className={`ml-auto rounded px-2 py-0.5 text-xs font-medium ${
-            config.enabled
-              ? "bg-[var(--tc-prof-bg)] text-[var(--tc-success-strong)]"
-              : "bg-[var(--tc-active)] text-[var(--tc-text-muted)]"
-          }`}
-          data-testid={`capi-status-${card.platform}`}
-        >
-          {config.enabled ? t("integrations.capi.enabledBadge") : t("integrations.capi.disabledBadge")}
+        <span className="ml-auto flex items-center gap-1.5">
+          {dirty && (
+            <span
+              className="rounded bg-[var(--tc-warning-bg)] px-2 py-0.5 text-xs font-medium text-[var(--tc-warning-text)]"
+              data-testid={`capi-dirty-${card.platform}`}
+            >
+              {t("integrations.capi.dirtyBadge")}
+            </span>
+          )}
+          <span
+            className={`rounded px-2 py-0.5 text-xs font-medium ${
+              serverConfig.enabled
+                ? "bg-[var(--tc-prof-bg)] text-[var(--tc-success-strong)]"
+                : "bg-[var(--tc-active)] text-[var(--tc-text-muted)]"
+            }`}
+            data-testid={`capi-status-${card.platform}`}
+          >
+            {serverConfig.enabled ? t("integrations.capi.enabledBadge") : t("integrations.capi.disabledBadge")}
+          </span>
         </span>
       </div>
       <p className="text-sm leading-5 text-[var(--tc-text)]">
         {t(`shell.integrations.card.${card.slug}`, { defaultValue: card.description })}
       </p>
+      <Link
+        to={`/integrations/${card.slug}`}
+        className="tc-link self-start text-xs"
+        data-testid={`integration-${card.slug}-details`}
+      >
+        {t("integrations.capi.details")}
+      </Link>
 
       <label className="flex items-center gap-2 text-sm text-[var(--tc-text)]">
         <input
           type="checkbox"
           checked={config.enabled}
-          disabled={loading}
+          disabled={disabled || busy !== undefined}
           onChange={(e) => onPatch({ enabled: e.target.checked })}
         />
         {t("integrations.capi.enabled")}
@@ -339,7 +386,7 @@ function CapiCardShell({
         <input
           className="tc-input mt-1 w-full"
           value={config.sourceId}
-          disabled={loading}
+          disabled={disabled || busy !== undefined}
           onChange={(e) => onPatch({ sourceId: e.target.value })}
           data-testid={`capi-${card.platform}-source`}
         />
@@ -350,7 +397,7 @@ function CapiCardShell({
         <input
           className="tc-input mt-1 w-full"
           value={config.eventName}
-          disabled={loading}
+          disabled={disabled || busy !== undefined}
           onChange={(e) => onPatch({ eventName: e.target.value })}
           data-testid={`capi-${card.platform}-event`}
         />
@@ -362,7 +409,7 @@ function CapiCardShell({
           <input
             className="tc-input mt-1 w-full"
             value={config.testEventCode}
-            disabled={loading}
+            disabled={disabled || busy !== undefined}
             onChange={(e) => onPatch({ testEventCode: e.target.value })}
             data-testid={`capi-${card.platform}-testcode`}
           />
@@ -375,13 +422,18 @@ function CapiCardShell({
       >
         {tokenConfigured ? t("integrations.capi.tokenConfigured") : t("integrations.capi.tokenMissing")}
       </p>
+      {dirty && (
+        <p className="text-xs text-[var(--tc-warning-text)]" data-testid={`capi-unsaved-${card.platform}`}>
+          {t("integrations.capi.unsaved")}
+        </p>
+      )}
 
       <div className="mt-auto flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="tc-btn tc-btn-primary"
           onClick={onSave}
-          disabled={loading || busy !== undefined || (config.enabled && !config.sourceId.trim())}
+          disabled={disabled || busy !== undefined || !dirty || (config.enabled && !config.sourceId.trim())}
           data-testid={`capi-${card.platform}-save`}
         >
           {t("integrations.capi.save")}
@@ -390,7 +442,7 @@ function CapiCardShell({
           type="button"
           className="tc-btn"
           onClick={onTest}
-          disabled={loading || !ready || busy !== undefined}
+          disabled={disabled || !savedReady || dirty || busy !== undefined}
           data-testid={`capi-${card.platform}-test`}
         >
           {t("integrations.capi.test")}
@@ -399,7 +451,7 @@ function CapiCardShell({
           type="button"
           className="tc-btn"
           onClick={onSync}
-          disabled={loading || !ready || busy !== undefined}
+          disabled={disabled || !savedReady || dirty || busy !== undefined}
           data-testid={`capi-${card.platform}-dispatch`}
         >
           {t("integrations.capi.dispatch")}
