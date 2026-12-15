@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -177,10 +178,22 @@ function ChartTooltip({
   containerWidth: number;
   announce: boolean;
 }) {
-  const alignRight = activeX > svgWidth * 0.55;
-  const posStyle = alignRight ? { right: Math.max(4, svgWidth - activeX + 12) } : { left: Math.max(4, activeX + 12) };
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const [tooltipWidth, setTooltipWidth] = useState(0);
+  const maxWidth = Math.max(80, Math.min(280, containerWidth - 8));
+  // F-DASH-15：测量实际 tooltip 宽度，并按容器边界夹取水平位置（不再只按 55% 阈值左右切换）。
+  // 窄屏中段桶位时 left = activePx + 12 可能越出容器；这里保证 [4, containerWidth - width - 4]。
+  useLayoutEffect(() => {
+    const width = tooltipRef.current?.getBoundingClientRect().width ?? 0;
+    if (width > 0 && Math.abs(width - tooltipWidth) > 0.5) setTooltipWidth(width);
+  }, [row, series, containerWidth, tooltipWidth]);
+  const clampWidth = Math.min(tooltipWidth > 0 ? tooltipWidth : maxWidth, Math.max(0, containerWidth - 8));
+  // SVG 以 viewBox 宽度 svgWidth 铺满容器；activeX 是 viewBox 坐标，需换算到容器像素。
+  const activePx = svgWidth > 0 ? (activeX / svgWidth) * containerWidth : activeX;
+  const left = Math.max(4, Math.min(activePx + 12, containerWidth - clampWidth - 4));
   return (
     <div
+      ref={tooltipRef}
       data-testid="chart-tooltip"
       role={announce ? "status" : undefined}
       aria-live={announce ? "polite" : undefined}
@@ -190,8 +203,8 @@ function ChartTooltip({
         background: "var(--tc-surface)",
         borderColor: "var(--tc-border)",
         color: "var(--tc-text)",
-        maxWidth: Math.min(280, Math.max(180, containerWidth - 16)),
-        ...posStyle,
+        maxWidth,
+        left,
       }}
     >
       <div className="mb-1 font-medium" style={{ color: "var(--tc-text)" }}>

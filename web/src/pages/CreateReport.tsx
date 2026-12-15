@@ -354,6 +354,9 @@ export default function CreateReport() {
   const [dateOpen, setDateOpen] = useState(false);
   const [openChip, setOpenChip] = useState<Dim | null>(null);
   const chipContainerRef = useRef<HTMLDivElement>(null);
+  // #1537 follow-up / F-DASH-21：Popover.Dropdown 走 Portal，不在 chipContainerRef 内；
+  // 外点关闭必须把下拉本体视为内部点击，否则点击输入框/Apply 的 mousedown 会先关掉浮层。
+  const chipPopoverRef = useRef<HTMLDivElement>(null);
   const [chipDraft, setChipDraft] = useState("");
   // #170：过滤操作符（服务端认 eq/neq/in/not_in；编码为 `<op>:<value>`，无前缀=eq）。
   const [chipOperator, setChipOperator] = useState<ReportFilterOperator>("eq");
@@ -425,22 +428,26 @@ export default function CreateReport() {
   // 「调整 state 于渲染期」模式（同 Trends 的签名收敛）：autoRunHandled 保证只检查一次。
   const [autoApplied, setAutoApplied] = useState<Applied | null>(null);
   const [autoRunHandled, setAutoRunHandled] = useState(false);
-  if (!applied && !prefill && !autoRunHandled) {
-    const last = readLastConfig();
+  if (!autoRunHandled) {
     setAutoRunHandled(true);
-    if (last) {
-      const snapshot: Applied = {
-        dims: last.dims,
-        dateRange: last.dateRange,
-        filters: last.filters,
-        timeBasis: last.timeBasis,
-      };
-      setAutoApplied(snapshot);
-      setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
-      setFilters(last.filters);
-      setDateRange(last.dateRange);
-      setTimeBasis(last.timeBasis ?? "conversion");
-      setAutoRan(true);
+    // #1537 F-DASH-10：首屏若已由 URL/预填进入 applied，则后续后退回空白 URL 不再延迟触发
+    // 本地快照自动运行；只有首屏本身是空白报表时才恢复上次配置。
+    if (!applied && !prefill) {
+      const last = readLastConfig();
+      if (last) {
+        const snapshot: Applied = {
+          dims: last.dims,
+          dateRange: last.dateRange,
+          filters: last.filters,
+          timeBasis: last.timeBasis,
+        };
+        setAutoApplied(snapshot);
+        setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
+        setFilters(last.filters);
+        setDateRange(last.dateRange);
+        setTimeBasis(last.timeBasis ?? "conversion");
+        setAutoRan(true);
+      }
     }
   }
   /** 有效 applied：URL/预填优先，否则首屏自动运行的本地快照。 */
@@ -567,9 +574,10 @@ export default function CreateReport() {
   useEffect(() => {
     if (!openChip) return;
     const onDown = (event: MouseEvent) => {
-      if (chipContainerRef.current && !chipContainerRef.current.contains(event.target as Node)) {
-        setOpenChip(null);
-      }
+      const target = event.target as Node;
+      if (chipContainerRef.current?.contains(target)) return;
+      if (chipPopoverRef.current?.contains(target)) return;
+      setOpenChip(null);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -585,16 +593,38 @@ export default function CreateReport() {
     };
   }, [openChip]);
 
+  /**
+   * #1537 follow-up / F-DASH-21：筛选只有一个提交口径——
+   * 已有生效报表（URL / 预填 / 首屏自动快照）时立即更新 URL/查询；空白报表时先作为草稿，
+   * 与分组/日期一样由 Create 一并提交。Chip Apply/Clear 与 FilterDialog Apply 共用本函数。
+   */
+  const applyFilters = (nextFilters: ReportFilters) => {
+    setFilters(nextFilters);
+    changePage(0);
+    if (applied) {
+      // #141/C04：已执行报表的筛选 Apply 只更新生效筛选，保留 URL 中 applied 分组与日期键；
+      // 草稿分组/日期留待 Create 一起提交（dims 变化时上方分组同步才触发，此处不覆盖草稿）。
+      setParams(
+        createReportQueryParams(new URLSearchParams(window.location.search), {
+          dims: applied.dims,
+          filters: nextFilters,
+          timeBasis: applied.timeBasis,
+        }),
+      );
+    } else if (autoApplied) {
+      // #492：首屏自动运行的本地快照不写 URL；筛选即时作用于该快照查询，保持与已应用报表一致。
+      setAutoApplied({ ...autoApplied, filters: nextFilters });
+    }
+  };
+
   const commitChip = () => {
     if (!openChip) return;
     const dim = openChip;
-    setFilters((cur) => {
-      const next = { ...cur };
-      const trimmed = chipDraft.trim();
-      if (trimmed) next[dim] = encodeReportFilter(chipOperator, trimmed);
-      else delete next[dim];
-      return next;
-    });
+    const next = { ...filters };
+    const trimmed = chipDraft.trim();
+    if (trimmed) next[dim] = encodeReportFilter(chipOperator, trimmed);
+    else delete next[dim];
+    applyFilters(next);
     setOpenChip(null);
   };
 
@@ -647,10 +677,16 @@ export default function CreateReport() {
             className="tc-btn tc-btn-primary shrink-0"
             onClick={create}
             disabled={dims.length === 0}
+            aria-describedby={dims.length === 0 ? "create-report-create-hint" : undefined}
             title={titleForCreate}
           >
             {t("report.create.create")}
           </button>
+          {dims.length === 0 && (
+            <span id="create-report-create-hint" className="sr-only">
+              {t("report.create.createDisabledTitle")}
+            </span>
+          )}
           <SavedReportsPopover
             canSave={dims.length > 0}
             currentConfig={{
@@ -734,7 +770,10 @@ export default function CreateReport() {
               key={chip.i18nKey}
               type="button"
               className="tc-btn"
-              disabled
+              aria-disabled="true"
+              aria-label={`${t(chip.i18nKey)} — ${t("report.chip.notCaptured", { label: t(chip.i18nKey) })}`}
+              style={{ color: "var(--tc-border-strong)", background: "var(--tc-active)", cursor: "not-allowed" }}
+              onClick={(event) => event.preventDefault()}
               title={t("report.chip.notCaptured", { label: t(chip.i18nKey) })}
             >
               {t(chip.i18nKey)}
@@ -772,6 +811,7 @@ export default function CreateReport() {
                 </button>
               </Popover.Target>
               <Popover.Dropdown
+                ref={chipPopoverRef}
                 p="sm"
                 className="border border-[var(--tc-border)] bg-[var(--tc-surface)]"
                 style={{ maxWidth: "calc(100vw - 24px)" }}
@@ -808,11 +848,9 @@ export default function CreateReport() {
                     className="tc-btn"
                     onClick={() => {
                       setChipDraft("");
-                      setFilters((cur) => {
-                        const next = { ...cur };
-                        delete next[chip.dim!];
-                        return next;
-                      });
+                      const next = { ...filters };
+                      delete next[chip.dim!];
+                      applyFilters(next);
                       setOpenChip(null);
                     }}
                   >
@@ -873,7 +911,11 @@ export default function CreateReport() {
           <Icon name="external" width={14} height={14} /> {t("report.create.conversionsLog")}
         </Link>
         {Object.keys(filters).length > 0 && (
-          <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
+          <span
+            className="min-w-0 break-all text-xs text-[var(--tc-muted)]"
+            data-testid="create-report-filters-summary"
+            data-filter-state={activeApplied ? "applied" : "draft"}
+          >
             {t("report.create.filtersPrefix")}{" "}
             {Object.entries(filters)
               .map(([k, v]) => `${dimLabel(k as GroupingDim, t)}=${v}`)
@@ -932,20 +974,7 @@ export default function CreateReport() {
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {
-            const nextFilters = reportRulesToFilters(rules);
-            setFilters(nextFilters);
-            changePage(0);
-            if (applied) {
-              // #141/C04：已执行报表的 Apply 只更新生效筛选，保留 URL 中 applied 分组与日期键；
-              // 草稿分组/日期留待 Create 一起提交（dims 变化时上方分组同步才触发，此处不覆盖草稿）。
-              setParams(
-                createReportQueryParams(new URLSearchParams(window.location.search), {
-                  dims: applied.dims,
-                  filters: nextFilters,
-                  timeBasis: applied.timeBasis,
-                }),
-              );
-            }
+            applyFilters(reportRulesToFilters(rules));
             setFiltersOpen(false);
           }}
         />

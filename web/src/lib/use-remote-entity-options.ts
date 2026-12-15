@@ -46,6 +46,14 @@ export function useRemoteEntityOptions(name: EntityName, value: string | null | 
   if (selected && !options.some((option) => option.value === String(selected.id))) {
     options = [{ value: String(selected.id), label: String(selected.name ?? selected.id) }, ...options];
   }
+  // F-DASH-19：列表或已选值解析失败时保留当前选择（回退显示 ID），并把错误/重试暴露给调用方，
+  // 避免把远端故障误呈现为空目录。
+  const selectedFailedFallback =
+    Boolean(value) && selectedQuery.isError && !selected && !options.some((option) => option.value === String(value));
+  if (selectedFailedFallback) {
+    options = [{ value: String(value), label: String(value) }, ...options];
+  }
+  const error = listQuery.error ?? selectedQuery.error ?? null;
 
   return {
     options,
@@ -53,5 +61,13 @@ export function useRemoteEntityOptions(name: EntityName, value: string | null | 
     setSearch,
     isFetching: listQuery.isFetching,
     isLoading: listQuery.isLoading,
+    error,
+    isError: Boolean(error),
+    refetch: async () => {
+      await Promise.all([
+        listQuery.isError ? listQuery.refetch() : Promise.resolve(),
+        selectedQuery.isError ? selectedQuery.refetch() : Promise.resolve(),
+      ]);
+    },
   };
 }

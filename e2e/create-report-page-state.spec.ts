@@ -182,3 +182,75 @@ test("#492：首屏自动运行上次配置（重登/新会话后创建页直接
   await expect(page.getByText("Restored your last report configuration.")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("dims")).toBeNull();
 });
+
+test("F-DASH-21：chip Apply 与 FilterDialog Apply 同语义——已应用报表立即更新 URL/查询，可 Clear，刷新恢复", async ({
+  page,
+}) => {
+  const { groupRequests } = await mockCreateReport(page);
+  await page.goto("/reports/create?dims=sourceId&range=7d");
+  await expect(page.getByTestId("report-table")).toContainText("Source 1");
+
+  await page.getByRole("button", { name: /^GEO/ }).click();
+  await page.getByLabel("GEO — value", { exact: true }).fill("US");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+
+  // 已应用报表上的 chip Apply 立即生效：URL、实际请求与筛选摘要同步更新。
+  await expect.poll(() => new URL(page.url()).searchParams.get("filter_country")).toBe("US");
+  await expect.poll(() => groupRequests.at(-1)?.searchParams.get("filter_country")).toBe("US");
+  expect(groupRequests.at(-1)!.searchParams.get("dims")).toBe("sourceId");
+  const summary = page.getByTestId("create-report-filters-summary");
+  await expect(summary).toContainText("GEO=US");
+  await expect(summary).toHaveAttribute("data-filter-state", "applied");
+
+  // 刷新/分享后仍恢复已生效筛选（不再"摘要显示新条件但结果未变/刷新丢失"）。
+  await page.reload();
+  await expect(page.getByTestId("report-table")).toContainText("Source 1");
+  await expect(page.getByTestId("create-report-filters-summary")).toContainText("GEO=US");
+  await expect.poll(() => groupRequests.at(-1)?.searchParams.get("filter_country")).toBe("US");
+
+  // Clear 同样立即从 URL/查询移除筛选。
+  await page.getByRole("button", { name: /^GEO/ }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("filter_country")).toBeNull();
+  await expect.poll(() => groupRequests.at(-1)?.searchParams.has("filter_country")).toBe(false);
+  await expect(page.getByTestId("create-report-filters-summary")).toHaveCount(0);
+});
+
+test("F-DASH-21：空白报表上 chip Apply 仅改草稿，Create 才提交筛选（与分组/日期一致）", async ({ page }) => {
+  const { groupRequests } = await mockCreateReport(page);
+  await page.goto("/reports/create");
+
+  await page.getByRole("button", { name: /^GEO/ }).click();
+  await page.getByLabel("GEO — value", { exact: true }).fill("US");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+
+  // 无生效报表：不发请求、不写 URL，摘要明确处于草稿态。
+  await expect(page.getByTestId("create-report-filters-summary")).toContainText("GEO=US");
+  await expect(page.getByTestId("create-report-filters-summary")).toHaveAttribute("data-filter-state", "draft");
+  expect(groupRequests).toHaveLength(0);
+  expect(new URL(page.url()).searchParams.get("filter_country")).toBeNull();
+
+  // Create 一次提交分组 + 草稿筛选，真实请求携带 filter_country。
+  await page.getByLabel("Grouping 1").selectOption("sourceId");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("filter_country")).toBe("US");
+  await expect.poll(() => groupRequests.at(-1)?.searchParams.get("filter_country")).toBe("US");
+  await expect(page.getByTestId("create-report-filters-summary")).toHaveAttribute("data-filter-state", "applied");
+});
+
+test("F-DASH-27：禁用 chip 与 Create 的原因可聚焦/可读出", async ({ page }) => {
+  await mockCreateReport(page);
+  await page.goto("/reports/create");
+  // 禁用 chip 不再用原生 disabled 移出 Tab 顺序：可聚焦，且可访问名包含未采集原因。
+  const connection = page.getByRole("button", { name: /Connection.*not captured/ });
+  await expect(connection).toHaveAttribute("aria-disabled", "true");
+  await connection.focus();
+  await expect(connection).toBeFocused();
+  await expect(connection).toHaveAttribute("title", "Connection not captured");
+
+  // Create 禁用原因通过 aria-describedby 关联到可见/可读提示（空白报表也显示选择分组提示）。
+  const create = page.getByRole("button", { name: "Create", exact: true });
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAttribute("aria-describedby", "create-report-create-hint");
+  await expect(page.locator("#create-report-create-hint")).toHaveText("Select at least one grouping");
+});

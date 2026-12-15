@@ -66,6 +66,54 @@ async function mockChartApi(page: Page, conversionsAvailable = true): Promise<vo
   });
 }
 
+async function mockWideChartApi(page: Page): Promise<void> {
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    bucket: `2026-11-${String(8 + index).padStart(2, "0")}`,
+    clicks: 10 + index,
+    uniques: 5 + index,
+    conversions: 1,
+    cr: 0.1,
+    cost: 1 + index,
+    revenue: 20 + index,
+    profit: 10 + index,
+    roi: 0.5,
+  }));
+  await page.route("**/api/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/admin/notifications")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
+      });
+    if (url.pathname === "/api/dashboard/bootstrap") return route.fulfill({ status: 404, json: { ok: false } });
+    if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) {
+      return route.fulfill({
+        json: { ok: true, conversion_metrics_available: true, rows },
+      });
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        rows: [],
+        items: [],
+        total: 0,
+        has_more: false,
+        currency: "USD",
+        clicks: 0,
+        uniques: 0,
+        conversions: 0,
+        cost: 0,
+        revenue: 0,
+        payout: 0,
+        profit: 0,
+        roi: 0,
+        conversionRate: 0,
+      },
+    });
+  });
+}
+
 async function hoverFirstBucket(page: Page): Promise<Locator> {
   const chart = page.getByTestId("dashboard-chart");
   const curve = chart.locator(".tc-chart-line").first();
@@ -237,5 +285,76 @@ test.describe("Dashboard chart touch (390)", () => {
     // 不阻断触屏滚动：不设 touch-action:none。
     const touchAction = await chart.locator("svg").evaluate((element) => getComputedStyle(element).touchAction);
     expect(touchAction).not.toBe("none");
+  });
+});
+
+// F-DASH-15：窄屏中段桶位 tooltip 不再按 55% 阈值左右切换而溢出；按实际宽度夹在图表容器内。
+test.describe("Chart tooltip bounds (390)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("keyboard and touch tooltip stays within the chart container and viewport for every bucket", async ({
+    page,
+  }) => {
+    await mockWideChartApi(page);
+    await page.goto("/?since=2026-11-08&until=2026-11-15&compare=prev");
+    const chart = page.getByTestId("dashboard-chart");
+    const tooltip = chart.locator(".tc-chart-tooltip");
+    const rectOf = (locator: Locator) =>
+      locator.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+    const expectInside = async (label: string) => {
+      await expect
+        .poll(
+          async () => {
+            const [box, container] = await Promise.all([rectOf(tooltip), rectOf(chart)]);
+            return box.left >= container.left - 0.5 && box.right <= container.right + 0.5;
+          },
+          { message: `${label}: tooltip should stay inside the chart container` },
+        )
+        .toBe(true);
+      const [box, container] = await Promise.all([rectOf(tooltip), rectOf(chart)]);
+      expect(box.left, `${label}: left within viewport`).toBeGreaterThanOrEqual(0);
+      expect(box.right, `${label}: right within viewport`).toBeLessThanOrEqual(391);
+      expect(container.left).toBeGreaterThanOrEqual(0);
+      expect(container.right).toBeLessThanOrEqual(391);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+    };
+
+    await chart.scrollIntoViewIfNeeded();
+    await chart.focus();
+    // 7 buckets + compare=prev → 14 legend/tooltip series, tooltip reaches its max width.
+    for (const key of [
+      "ArrowRight",
+      "ArrowRight",
+      "ArrowRight",
+      "ArrowRight",
+      "ArrowRight",
+      "ArrowRight",
+      "ArrowRight",
+      "End",
+      "Home",
+    ]) {
+      await page.keyboard.press(key);
+      await expect(tooltip).toBeVisible();
+      await expectInside(`keyboard ${key}`);
+    }
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+
+    // Touch tap at the middle bucket also clamps the tooltip.
+    const curve = chart.locator(".tc-chart-line").first();
+    const middle = await curve.evaluate((element) => {
+      const path = element as SVGPathElement;
+      const mid = path.getPointAtLength(path.getTotalLength() / 2);
+      const matrix = path.getScreenCTM();
+      if (!matrix) throw new Error("Chart curve has no screen coordinates");
+      const screen = new DOMPoint(mid.x, mid.y).matrixTransform(matrix);
+      return { x: screen.x, y: screen.y };
+    });
+    await page.touchscreen.tap(middle.x, middle.y);
+    await expect(tooltip).toBeVisible();
+    await expectInside("touch middle");
   });
 });
