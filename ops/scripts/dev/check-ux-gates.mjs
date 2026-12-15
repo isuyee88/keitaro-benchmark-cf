@@ -43,9 +43,18 @@ const HEIGHT_CHECKS = [
 ];
 const WIDTH_CHECKS = [
   /(?:^|[^-\w])(?:min-?width|width)\s*:\s*['"]?(\d+(?:\.\d+)?)px/i,
-  /w-\[(\d+(?:\.\d+)?)px\]/,
-  /min-w-\[(\d+(?:\.\d+)?)px\]/,
+  // Match complete utilities, including responsive variants; max-w is a shrinkable cap.
+  /(?<![\w-])w-\[(\d+(?:\.\d+)?)px\]/,
+  /(?<![\w-])min-w-\[(\d+(?:\.\d+)?)px\]/,
 ];
+// A small maximum can still cap an interactive element's hit target.
+const TOUCH_WIDTH_CHECKS = [...WIDTH_CHECKS, /(?<![\w-])max-w-\[(\d+(?:\.\d+)?)px\]/];
+
+function pixelValues(content, checks) {
+  return checks.flatMap((re) =>
+    Array.from(content.matchAll(new RegExp(re.source, re.flags + "g")), (match) => Number(match[1])),
+  );
+}
 
 // 内联 style（overflowX，值带引号）或 Tailwind（overflow-x-hidden）。
 const OVERFLOW_X_RE = /(?:^|[^-\w])overflow-?x\s*:\s*['"]?(hidden|auto|scroll)|overflow-x-(hidden|auto|scroll)/i;
@@ -67,13 +76,7 @@ export function checkLine(content, { isAdded = false } = {}) {
   // 触控目标过小：仅交互元素，且显式像素 height/width 任一小 < TOUCH_MIN_PX。
   // 同一行可能同时匹配内联与 Tailwind（如 min-w-[...] 也含 w-[...]），只取最小尺寸发一条。
   if (INTERACTIVE_RE.test(content)) {
-    const pxValues = [];
-    for (const checks of [HEIGHT_CHECKS, WIDTH_CHECKS]) {
-      for (const re of checks) {
-        const m = re.exec(content);
-        if (m) pxValues.push(Number(m[1]));
-      }
-    }
+    const pxValues = pixelValues(content, [...HEIGHT_CHECKS, ...TOUCH_WIDTH_CHECKS]);
     const min = pxValues.length > 0 ? Math.min(...pxValues) : null;
     if (min != null && min < TOUCH_MIN_PX) {
       findings.push({
@@ -95,11 +98,7 @@ export function checkLine(content, { isAdded = false } = {}) {
       msg: "显式 overflow-x 可能截断/隐藏横向内容或导致溢出（#881）",
     });
   }
-  const widths = [];
-  for (const re of WIDTH_CHECKS) {
-    const m = re.exec(content);
-    if (m) widths.push(Number(m[1]));
-  }
+  const widths = pixelValues(content, WIDTH_CHECKS);
   const maxWidth = widths.length > 0 ? Math.max(...widths) : null;
   if (maxWidth != null && maxWidth > VIEWPORT_PX) {
     findings.push({

@@ -1,16 +1,12 @@
 // D1：Campaign 右栏的 Edit 在 Campaign 页内打开共享 Flow 编辑器（?flow=<id>），
-// 关闭/保存后回到当前 Campaign，而不是 /flows 列表；被多个 Campaign 复用的 Flow 保存前先确认影响面。
+// 保存后保留编辑器，返回时回到当前 Campaign；跨 Campaign 编辑前确认影响面。
 import { test, expect, type Page } from "@playwright/test";
 import { mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 
 type Row = Record<string, unknown>;
 
-async function campaignFlowApi(
-  page: Page,
-  options: { campaignIds?: string[]; omitMembership?: boolean; dismissImpact?: boolean } = {},
-) {
+async function campaignFlowApi(page: Page, options: { campaignIds?: string[]; omitMembership?: boolean } = {}) {
   const writes: Row[] = [];
-  const dialogMessages: string[] = [];
   const flow: Row = {
     id: "10",
     name: "Alpha Shared",
@@ -38,10 +34,6 @@ async function campaignFlowApi(
 
   await mockSettingsApi(page);
   await mockCampaignClickApiMetadata(page);
-  page.on("dialog", (dialog) => {
-    dialogMessages.push(dialog.message());
-    void (options.dismissImpact ? dialog.dismiss() : dialog.accept());
-  });
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
@@ -79,7 +71,19 @@ async function campaignFlowApi(
     }
     return json({ ok: true, rows: [], total: 0, limit: 100, offset: 0, settings: {}, logo: null, favicon: null });
   });
-  return { writes, dialogMessages };
+  return { writes };
+}
+
+function flowEditor(page: Page) {
+  return page
+    .getByTestId("fullpage-entity-editor")
+    .filter({ has: page.getByRole("heading", { name: "Flow #10", exact: true }) });
+}
+
+function impactConfirmation(page: Page) {
+  return page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("heading", { name: "Update shared Flow", exact: true }) });
 }
 
 test("D1 Edit opens the Flow editor in place and closing returns to the Campaign", async ({ page }) => {
@@ -90,38 +94,54 @@ test("D1 Edit opens the Flow editor in place and closing returns to the Campaign
   await page.getByTestId("campaign-flow-edit-10").click();
   // 覆盖层是 Campaign 路由上的 ?flow=，不是跳转到 /flows/:id。
   await expect(page).toHaveURL(/\/campaigns\/1\?flow=10$/);
-  await expect(page.getByRole("dialog", { name: "Flow #10" })).toBeVisible();
+  const editor = flowEditor(page);
+  await expect(editor).toBeVisible();
 
   // 关闭后回到 Campaign 本身（查询参数被丢掉）。
-  await page.getByRole("button", { name: /Close|关闭/ }).click();
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
   await expect(page).toHaveURL(/\/campaigns\/1$/);
   await expect(page.getByTestId("campaign-editor")).toBeVisible();
 });
 
 test("D1 saving a Flow shared by several Campaigns confirms the impact first", async ({ page }) => {
-  const { writes, dialogMessages } = await campaignFlowApi(page, { campaignIds: ["1", "2", "3"] });
+  const { writes } = await campaignFlowApi(page, { campaignIds: ["1", "2", "3"] });
   await page.goto("/campaigns/1?flow=10");
-  const dialog = page.getByRole("dialog", { name: "Flow #10" });
-  await expect(dialog).toBeVisible();
+  const editor = flowEditor(page);
+  await expect(editor).toBeVisible();
 
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
 
-  await expect.poll(() => dialogMessages.length).toBe(1);
-  expect(dialogMessages[0]).toContain("used by 3 Campaigns");
-  expect(dialogMessages[0]).toContain("apply to all of them");
+  const confirmation = impactConfirmation(page);
+  await expect(confirmation).toContainText("used by 3 Campaigns");
+  await expect(confirmation).toContainText("apply to all of them");
+  expect(writes).toHaveLength(0);
+  await confirmation.getByRole("button", { name: "Save", exact: true }).click();
   // 确认后才真正写入，并落到同一个共享对象（PUT /flows/10）。
-  await expect.poll(() => writes.length).toBe(1);
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
   expect(writes[0]).not.toHaveProperty("campaign_id");
+  await expect(page).toHaveURL(/\/campaigns\/1\?flow=10$/);
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
   await expect(page).toHaveURL(/\/campaigns\/1$/);
 });
 
 test("D1 saving with unavailable membership requires confirmation and can be cancelled", async ({ page }) => {
-  const { writes, dialogMessages } = await campaignFlowApi(page, { omitMembership: true, dismissImpact: true });
+  const { writes } = await campaignFlowApi(page, { omitMembership: true });
   await page.goto("/campaigns/1?flow=10");
-  const dialog = page.getByRole("dialog", { name: "Flow #10" });
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => dialogMessages.length).toBe(1);
-  expect(dialogMessages[0]).toContain("Could not verify");
-  await expect(dialog).toBeVisible();
+  const editor = flowEditor(page);
+  const confirmation = impactConfirmation(page);
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(confirmation).toContainText("Could not verify how many Campaigns use this Flow");
   expect(writes).toHaveLength(0);
+  await confirmation.getByTestId("confirm-cancel").click();
+  await expect(confirmation).toBeHidden();
+  await expect(editor).toBeVisible();
+  expect(writes).toHaveLength(0);
+
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(confirmation).toContainText("Changes apply to all linked Campaigns");
+  await confirmation.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).not.toHaveProperty("campaign_id");
 });
