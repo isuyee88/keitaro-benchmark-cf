@@ -8,12 +8,17 @@
 import { useMemo, useRef, useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 
-import { parseCsv } from "../../lib/csv";
+import {
+  IMPORT_CSV_TEMPLATE,
+  IMPORT_SAMPLE_TEXT,
+  importTextNeedsHeaderError,
+  parseImportText,
+  type ParsedImportText,
+} from "../../lib/import-paste";
 import {
   IMPORT_FIELDS,
   ImportAbortedError,
   advanceRun,
-  autoMap,
   createImportRun,
   errorsToCsv,
   importAll,
@@ -57,6 +62,7 @@ export default function ImportConversions() {
   const [error, setError] = useState("");
   // 读取新文件期间为 true（渲染用）；与 readingRef 同步，阻止读文件时导入旧文件。
   const [reading, setReading] = useState(false);
+  const [pasteText, setPasteText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   // runRef/genRef/fingerprintRef 是同步事实源（React state 为渲染快照）。
   const runRef = useRef<ImportRunState | null>(null);
@@ -97,6 +103,26 @@ export default function ImportConversions() {
     const next = genRef.current + 1;
     genRef.current = next;
     setGeneration(next);
+  };
+
+  /** 应用解析后的文件/粘贴输入：中止旧请求、使旧 run 失效并写入新文件+映射。 */
+  const applyTextInput = (name: string, parsed: ParsedImportText) => {
+    selectSeqRef.current += 1;
+    readingRef.current = false;
+    setReading(false);
+    cancelRef.current?.abort();
+    bumpGeneration();
+    runRef.current = null;
+    setRun(null);
+    setView(null);
+    setDry(null);
+    setProgress("");
+    setError("");
+    const nextFile = { name, headers: parsed.headers, data: parsed.data };
+    const nextMapping = parsed.mapping;
+    setFile(nextFile);
+    setMapping(nextMapping);
+    fingerprintRef.current = importFingerprint(nextFile, nextMapping);
   };
 
   /** 输入变化（文件/映射）时：取消在途请求、递增代数，并同步结束旧 run 快照。 */
@@ -141,18 +167,17 @@ export default function ImportConversions() {
       }
       const text = await f.text();
       if (seq !== selectSeqRef.current) return; // 只接受最近一次选择
-      const parsed = parseCsv(text);
-      if (parsed.length < 2) {
+      const parsed = parseImportText(text);
+      if (parsed.data.length === 0) {
         reject("CSV needs a header row and at least one data row.");
         return;
       }
-      const [headers, ...data] = parsed;
-      if (data.length > MAX_DATA_ROWS) {
-        reject(`Too many rows (${data.length}); max ${MAX_DATA_ROWS.toLocaleString()} per file.`);
+      if (parsed.data.length > MAX_DATA_ROWS) {
+        reject(`Too many rows (${parsed.data.length}); max ${MAX_DATA_ROWS.toLocaleString()} per file.`);
         return;
       }
-      const nextFile = { name: f.name, headers, data };
-      const nextMapping = autoMap(headers);
+      const nextFile = { name: f.name, headers: parsed.headers, data: parsed.data };
+      const nextMapping = parsed.mapping;
       setFile(nextFile);
       setMapping(nextMapping);
       fingerprintRef.current = importFingerprint(nextFile, nextMapping);
@@ -270,6 +295,34 @@ export default function ImportConversions() {
     URL.revokeObjectURL(url);
   };
 
+  const applyPaste = () => {
+    try {
+      const parsed = parseImportText(pasteText);
+      const problem = importTextNeedsHeaderError(parsed);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      if (parsed.data.length > MAX_DATA_ROWS) {
+        setError(`Too many rows (${parsed.data.length}); max ${MAX_DATA_ROWS.toLocaleString()} per paste.`);
+        return;
+      }
+      applyTextInput(parsed.headerless ? "Pasted rows (no header)" : "Pasted rows", parsed);
+    } catch (e: any) {
+      setError(`Cannot parse pasted rows: ${e?.message || "unknown error"}`);
+    }
+  };
+
+  const downloadTemplate = () => {
+    const blob = new Blob([IMPORT_CSV_TEMPLATE], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "conversions-sample.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // 错误表：预检最新时展示当前预检错误；否则展示导入已确认失败行（原源行号）；再回退本地预校验。
   const shownErrors = showingValidate ? dry!.errors : showingRun ? run!.confirmedErrors : (dry?.errors ?? localIssues);
   const showingRunErrors = !showingValidate && showingRun;
@@ -299,21 +352,100 @@ export default function ImportConversions() {
       </header>
 
       <p className="mb-4 max-w-3xl text-sm text-[var(--tc-muted)]">
-        Upload a CSV, map its columns, then validate before importing. Import is idempotent by Conversion ID, so
-        re-running the same file only skips existing rows. Files larger than 200 rows are sent in chunks.
+        Paste rows from Excel/Google Sheets or upload a CSV/TSV file, map its columns, then validate before importing.
+        Import is idempotent by Conversion ID, so re-running the same data only skips existing rows. Files larger than
+        200 rows are sent in chunks.
       </p>
+
+      <div
+        className="mb-6 max-w-4xl rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4"
+        data-testid="import-paste-panel"
+      >
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+          <h2 className="text-base font-medium">Paste conversion rows</h2>
+          <button
+            type="button"
+            className="tc-link"
+            data-testid="import-sample"
+            onClick={() => {
+              setPasteText(IMPORT_SAMPLE_TEXT);
+              setError("");
+            }}
+          >
+            Load sample
+          </button>
+          <button type="button" className="tc-link" data-testid="import-template-download" onClick={downloadTemplate}>
+            Download CSV sample
+          </button>
+        </div>
+        <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-[var(--tc-muted)]">
+          <li>
+            Paste <strong>10–50 rows</strong> directly from Excel/Google Sheets (Tab-separated) or CSV text separated by{" "}
+            <code>comma</code> or <code>semicolon</code>.
+          </li>
+          <li>
+            Required columns: <strong>Conversion ID</strong> and <strong>Click ID / Sub ID</strong> (headers like{" "}
+            <code>conversion_id</code>, <code>click_id</code>, <code>subid</code> are auto-mapped).
+          </li>
+          <li>
+            Optional columns: <code>status</code>, <code>revenue</code> (amount), <code>payout</code> (commission),{" "}
+            <code>cost</code>, <code>currency</code> (default USD), <code>campaign_id</code>, <code>offer_id</code>,{" "}
+            <code>flow_id</code>, <code>landing_id</code>, <code>source_id</code>, <code>unique</code>.
+          </li>
+          <li>
+            Amounts are plain numbers; negative values are allowed for rejected clawbacks. Without a header row the
+            column order is: <code>conversion_id, click_id, status, revenue, payout, currency</code>.
+          </li>
+          <li>
+            Excel file? Copy the cells and paste here, or export/save as <strong>CSV UTF-8</strong> and upload below.
+          </li>
+        </ul>
+        <pre
+          className="mb-3 overflow-x-auto rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] p-2 text-xs"
+          data-testid="import-sample-format"
+        >
+          {IMPORT_SAMPLE_TEXT}
+        </pre>
+        <label htmlFor="import-paste" className="mb-1 block text-sm font-medium">
+          Paste conversions
+        </label>
+        <textarea
+          id="import-paste"
+          data-testid="import-paste"
+          className="tc-input mb-3 min-h-[120px] w-full font-mono text-xs"
+          value={pasteText}
+          onChange={(e) => setPasteText(e.target.value)}
+          placeholder={IMPORT_SAMPLE_TEXT}
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="tc-btn"
+            data-testid="import-paste-apply"
+            disabled={reading || busyLocked}
+            onClick={applyPaste}
+          >
+            Use pasted rows
+          </button>
+          {pasteText && (
+            <button type="button" className="tc-link" onClick={() => setPasteText("")}>
+              Clear pasted text
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,text/csv"
+          accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
           className="sr-only"
           data-testid="import-file"
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
         <button type="button" className="tc-btn" onClick={() => fileRef.current?.click()}>
-          Choose CSV
+          Choose CSV / TSV
         </button>
         {file && (
           <span className="text-sm text-[var(--tc-muted)]" data-testid="import-file-name">
@@ -335,6 +467,7 @@ export default function ImportConversions() {
               setView(null);
               setDry(null);
               resetDryOnly();
+              setPasteText("");
             }}
           >
             Clear
@@ -387,7 +520,7 @@ export default function ImportConversions() {
 
           {!mappedRequired && (
             <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">
-              Map both Conversion ID and Click ID to continue.
+              Map both Conversion ID and Click ID (Sub ID) to continue.
             </p>
           )}
 

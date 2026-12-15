@@ -173,15 +173,18 @@ beforeEach(() => {
 
 describe("locked runtime attribution", () => {
   it.each(["offerId", "campaignId", "flowId", "landingId", "sourceId"] as const)(
-    "rejects a conflicting %s before writing conversions or capacity",
+    "ignores a conflicting body %s and stores the signed attribution",
     async (field) => {
       const payload = { ...makePayload(), sourceId: "source-original", attributionLocked: true };
       const env = envOver();
       const token = await ct3.sign(payload, SECRET);
       const res = await postBody({ clickId: token, conversionId: "locked", status: "sale", [field]: "different" }, env);
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ error: "signed attribution cannot be overridden" });
-      expect((env.DB as unknown as { __calls: unknown[] }).__calls).toEqual([]);
+      expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+      const calls = (env.DB as unknown as { __calls: string[][] }).__calls;
+      const insert = calls.find((call) => call[0].includes("INSERT INTO conversions"));
+      expect(insert).toBeTruthy();
+      expect(insert).toContain(field === "sourceId" ? "source-original" : payload[field]);
     },
   );
 
@@ -419,14 +422,16 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(attributionBindings).toContain(payload.clickId);
   });
 
-  it("rejects non-string status values without writing a conversion", async () => {
+  it("treats non-string status values as missing status and still writes the conversion", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
     const env = envOver();
     const res = await postBody({ clickId: clickToken, conversionId: "conv-invalid-status", status: 7 }, env);
 
     expect(res.status).toBe(200);
-    expect((env as any).DB.__calls).toHaveLength(0);
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls.some((call) => call[0].includes("INSERT INTO conversions"))).toBe(true);
   });
 
   it("GET query aliases authenticate and persist the configured conversion date", async () => {
@@ -511,7 +516,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(calls[0][9]).toBe("Paid-External");
   });
 
-  it("rejects a status trained into multiple conversion types", async () => {
+  it("treats ambiguous status training as unrecognized and still writes the conversion", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
     const env = envOver();
@@ -527,7 +532,10 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
 
     expect(res.status).toBe(200);
-    expect((env as any).DB.__calls).toHaveLength(0);
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    expect(((env as any).DB.__calls as string[][]).some((call) => call[0].includes("INSERT INTO conversions"))).toBe(
+      true,
+    );
   });
 
   it("reads training parameters from urlencoded POST data", async () => {
@@ -557,7 +565,7 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(calls[0][9]).toBe("network-approved");
   });
 
-  it("uses configured postback aliases and rejects malformed event dates", async () => {
+  it("uses configured postback aliases and falls back to receipt time on malformed event dates", async () => {
     const payload = makePayload();
     const clickToken = await ct3.sign(payload, SECRET);
     const runtime = await import("../lib/runtime-settings");
@@ -591,7 +599,9 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     const res = await app.request(`/api/postback?${query}`, { method: "GET" }, env);
 
     expect(res.status).toBe(200);
-    expect((env as any).DB.__calls).toHaveLength(0);
+    const calls = (env as any).DB.__calls as string[][];
+    expect(calls.some((call) => call[0].includes("INSERT INTO conversions"))).toBe(true);
+    expect(calls[0][16]).toBe("null");
   });
 
   it("stores the configured payout alias as payout without inventing revenue", async () => {
@@ -720,10 +730,10 @@ describe("POST /api/postback 回传（M4 真写）", () => {
     expect(conversionType).toBe("sale");
   });
 
-  it("非法 currency/cost/isUnique → 400，不落库", async () => {
+  it("非法 cost 仍 400；坏 currency/isUnique 宽松归一后落库", async () => {
     const clickToken = await ct3.sign(makePayload(), SECRET);
-    // #346：负值金额已放开（rejected 扣回对冲，Keitaro 口径）；非数字/坏币种/坏布尔仍 400。
-    for (const bad of [{ currency: "EURO" }, { currency: "E1R" }, { cost: "abc" }, { isUnique: "yes" }]) {
+    // 金额是入账核心事实：非法金额仍提示不落库。
+    for (const bad of [{ cost: "abc" }]) {
       const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
       const res = await postBody({ clickId: clickToken, conversionId: "conv-bad", ...bad }, env);
       expect(res.status, JSON.stringify(bad)).toBe(200);
@@ -731,6 +741,12 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       expect(
         ((env as any).DB.__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs")).length,
       ).toBe(0);
+    }
+    for (const lenient of [{ currency: "EURO" }, { currency: "E1R" }, { isUnique: "yes" }]) {
+      const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
+      const res = await postBody({ clickId: clickToken, conversionId: "conv-lenient", ...lenient }, env);
+      expect(res.status, JSON.stringify(lenient)).toBe(200);
+      expect(await res.json(), JSON.stringify(lenient)).toMatchObject({ ok: true, meta: { inserted: true } });
     }
     const ok = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
     const okRes = await postBody(
@@ -872,19 +888,20 @@ describe("#666 A2 每 Network 回传密钥", () => {
     expect(wrote(env)).toBe(true);
   });
 
-  it("Network 密钥回传其他 Network 的点击 → 403 且不写 conversions", async () => {
+  it("Network 密钥 + 已存在的点击即入账（不再因 offer 归属其他 Network 拒绝）", async () => {
     const env = await envNet({ ownerNetworkId: "8" });
     const res = await post(NET_KEY, env);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ error: "postback key not authorized for this click" });
-    expect(wrote(env)).toBe(false);
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    expect(wrote(env)).toBe(true);
   });
 
-  it("Network 密钥回传未归属任何 Network 的 offer → 403", async () => {
+  it("Network 密钥 + 未归属任何 Network 的 offer 同样入账", async () => {
     const env = await envNet({ ownerNetworkId: null });
     const res = await post(NET_KEY, env);
     expect(res.status).toBe(200);
-    expect(wrote(env)).toBe(false);
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    expect(wrote(env)).toBe(true);
   });
 
   it("已吊销/未知的 npk_ 密钥 → 401（不回落到全局密钥放行）", async () => {
@@ -1068,14 +1085,19 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
   });
 });
 
-it.each([{}, [], 1, true, "x".repeat(129)])("rejects malformed attribution field before storage: %j", async (value) => {
-  const payload = makePayload();
-  const token = await ct3.sign(payload, SECRET);
-  const env = envOver();
-  const response = await postBody({ clickId: token, conversionId: "bad-type", offerId: value }, env);
-  expect(response.status).toBe(200);
-  expect(((env.DB as any).__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs"))).toEqual([]);
-});
+it.each([{}, [], 1, true, "x".repeat(129)])(
+  "ignores malformed attribution field and still stores: %j",
+  async (value) => {
+    const payload = makePayload();
+    const token = await ct3.sign(payload, SECRET);
+    const env = envOver();
+    const response = await postBody({ clickId: token, conversionId: "bad-type", offerId: value }, env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    const insert = ((env.DB as any).__calls as string[][]).find((call) => call[0].includes("INSERT INTO conversions"));
+    expect(insert?.[4]).toBe("offer-1");
+  },
+);
 it("protects signed attribution in legacy tokens too", async () => {
   const token = await ct3.sign(makePayload(), SECRET);
   const response = await postBody(
@@ -1215,7 +1237,7 @@ describe("short click reference resolution", () => {
     );
   });
 
-  it("rejects a stored record captured outside the attribution window", async () => {
+  it("accepts a stored record captured outside the old attribution window", async () => {
     const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
     const stale = new Date(Date.now() - 8 * 86_400_000).toISOString();
     const env = envOver({
@@ -1229,10 +1251,7 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
-    expect(((env.DB as any).__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs"))).toEqual(
-      [],
-    );
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
   });
 
   it("#545 rejects an expired attribution record as an explicit missing context without writing", async () => {
@@ -1279,28 +1298,33 @@ describe("short click reference resolution", () => {
     expect((env.DB as any).__calls.some((call: string[]) => call[0].includes("INSERT INTO conversions"))).toBe(true);
   });
 
-  it("#545 rejects a D1-fallback click whose first conversion predates the configured window", async () => {
+  it("#545 accepts a D1-fallback click whose first conversion predates the configured window", async () => {
     const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
     const env = envOver({
       CLICK_CONTEXT_DO: attributionDo({ status: "expired" }),
-      DB: makeDb([], null, null, {
-        campaignId: "d1-camp",
-        offerId: "d1-offer",
-        flowId: "",
-        landingId: "",
-        sourceId: "",
-        clickAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), // 8 天前：窗口外
-      }),
+      DB: makeDb(
+        [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }],
+        null,
+        null,
+        {
+          campaignId: "d1-camp",
+          offerId: "d1-offer",
+          flowId: "",
+          landingId: "",
+          sourceId: "",
+          clickAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), // 8 天前：窗口外
+        },
+      ),
     });
     const res = await postBody(
       { clickId: encodeUuidToOutboundSubId(clickId), conversionId: "c-window", status: "sale" },
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ error: "attribution_window_exceeded" });
-    expect(((env.DB as any).__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs"))).toEqual(
-      [],
-    );
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      meta: { clickId, conversionId: "c-window", campaignId: "d1-camp" },
+    });
   });
 
   it("#545 returns 503 when the D1 fallback read itself fails", async () => {
@@ -1398,7 +1422,7 @@ describe("short click reference resolution", () => {
     }
   });
 
-  it("rejects body attribution that conflicts with the stored record", async () => {
+  it("ignores body attribution that conflicts with the stored record", async () => {
     const clickId = "019a3f2c-7d1e-7abc-8def-0123456789ab";
     const env = envOver({
       CLICK_CONTEXT_DO: attributionDo({ status: "captured", record: attributionRecord(clickId, { campaignId: "12" }) }),
@@ -1408,10 +1432,7 @@ describe("short click reference resolution", () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ error: "signed attribution cannot be overridden" });
-    expect(((env.DB as any).__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs"))).toEqual(
-      [],
-    );
+    expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true, campaignId: "12" } });
   });
 
   it("still accepts legacy ct3 tokens unchanged", async () => {
@@ -1781,6 +1802,74 @@ describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
         ok: false,
         status: 409,
         error: "conversion attribution conflict",
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("URL verification compatibility and lenient postback params", () => {
+  it("returns HTTP 200 for HEAD/OPTIONS/trailing-slash URL checks even without a key", async () => {
+    const env = envOver();
+    for (const [method, path] of [
+      ["GET", "/api/postback/?key=wrong"],
+      ["HEAD", "/api/postback"],
+      ["OPTIONS", "/api/postback"],
+    ] as const) {
+      const res = await app.request(path, { method }, env);
+      expect(res.status, `${method} ${path}`).toBe(200);
+    }
+  });
+
+  it("still stores a valid conversion when POST body format/Content-Type is unsupported", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const payload = makePayload();
+      const token = await ct3.sign(payload, SECRET);
+      const query = new URLSearchParams({
+        key: POSTBACK_KEY,
+        subid: token,
+        tid: "conv-plain-post",
+        status: "sale",
+        revenue: "7.5",
+      });
+      const res = await app.request(
+        `/api/postback?${query}`,
+        {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: "not json or form data",
+        },
+        envOver({ DB: db }),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+      expect(db.raw.prepare("SELECT conversion_id, click_id, revenue FROM conversions").get()).toEqual({
+        conversion_id: "conv-plain-post",
+        click_id: payload.clickId,
+        revenue: 7.5,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("derives a stable conversion id when tid is omitted without extra env switches", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const payload = makePayload();
+      const token = await ct3.sign(payload, SECRET);
+      const res = await postBody({ clickId: token, status: "sale", revenue: 3 }, envOver({ DB: db }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        ok: true,
+        meta: { conversionId: `auto:${payload.clickId}:sale`, inserted: true },
+      });
+      expect(db.raw.prepare("SELECT conversion_id FROM conversions").get()).toEqual({
+        conversion_id: `auto:${payload.clickId}:sale`,
       });
     } finally {
       db.close();

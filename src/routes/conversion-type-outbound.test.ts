@@ -155,16 +155,14 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     expect(queued()).toEqual([expect.objectContaining({ conversion_id: "campaign", entity_type: "campaign_id" })]);
   });
 
-  // #1188 P0-1：缺 status 不再被记成 approved sale —— Keitaro 语义是「忽略并记日志」。
-  it("ignores a postback without status by default and records the audit trail", async () => {
+  // 默认允许缺 status（按 sale 入账），不再因 status 字段缺失丢转化；显式 ignore 仍可回滚。
+  it("stores a postback without status by default as sale (no conversion lost)", async () => {
     await types({ sale: { sendPostback: false } });
     const response = await postback("missing-status");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "missing_status" });
-    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 0 });
-    expect(db.raw.prepare("SELECT category, action FROM admin_logs WHERE action='ignored'").all()).toEqual([
-      { category: "postback", action: "ignored" },
-    ]);
+    expect(await response.json()).toMatchObject({ ok: true, status: 200 });
+    expect(db.raw.prepare("SELECT conversion_type FROM conversions").get()).toEqual({ conversion_type: "sale" });
+    expect(db.raw.prepare("SELECT category, action FROM admin_logs WHERE action='ignored'").all()).toEqual([]);
     expect(queued()).toEqual([]);
   });
 
@@ -186,7 +184,7 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     expect(queued()).toEqual([]);
   });
 
-  it("ignores unconfigured partner statuses by default while an aliased custom type still applies its switch", async () => {
+  it("stores unconfigured partner statuses as custom by default while an aliased custom type applies its switch", async () => {
     await types({}, [
       {
         id: "confirmed",
@@ -201,12 +199,15 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     expect((await postback("custom-disabled", "PARTNER-OK")).status).toBe(200);
     const unmapped = await postback("unmapped-event", "unmapped-event");
     expect(unmapped.status).toBe(200);
-    expect(await unmapped.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
+    expect(await unmapped.json()).toMatchObject({ ok: true, status: 200 });
     expect(
       db.raw.prepare("SELECT conversion_type FROM conversions WHERE conversion_id='custom-disabled'").get(),
     ).toEqual({ conversion_type: "confirmed" });
-    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 1 });
-    expect(queued()).toEqual([]);
+    expect(
+      db.raw.prepare("SELECT conversion_type FROM conversions WHERE conversion_id='unmapped-event'").get(),
+    ).toEqual({ conversion_type: "custom" });
+    expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 2 });
+    expect(queued()).toEqual([expect.objectContaining({ conversion_id: "unmapped-event", entity_type: "source_id" })]);
   });
 
   it("applies the same switch to real imported rows and never creates Source requests for disabled rows", async () => {
