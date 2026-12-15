@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -35,6 +35,7 @@ export default function NotificationMenu() {
   const rawItems = query.isSuccess ? query.data : [];
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => readMutedIds());
   const items = rawItems.filter((item) => !mutedIds.has(item.id));
+  const listRef = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<string | null>(() => readSeenAt());
   const unread = unreadCount(items, seenAt);
   // 打开面板即视为已读：写入当前时刻标记，角标随后归零；列表仍展示全部条目。
@@ -65,6 +66,7 @@ export default function NotificationMenu() {
       label={label}
       icon="bell"
       menu={hasItems}
+      menuClassName="w-[min(300px,calc(100vw-48px))]"
       onOpen={markSeen}
       badge={
         unread > 0 ? (
@@ -78,7 +80,7 @@ export default function NotificationMenu() {
         ) : undefined
       }
     >
-      {(close) => {
+      {(close, trigger) => {
         if (query.isPending) {
           return (
             <div role="status" className="px-3 py-2 text-[var(--tc-muted)]">
@@ -94,8 +96,8 @@ export default function NotificationMenu() {
           );
         }
         return (
-          <div role="none" className="max-h-80 overflow-y-auto py-1">
-            {items.map((item) => (
+          <div ref={listRef} role="none" data-testid="notifications-list" className="max-h-80 overflow-y-auto py-1">
+            {items.map((item, index) => (
               <div key={item.id} className="flex items-start gap-1 px-2 py-1 hover:bg-[var(--tc-active)]">
                 <button
                   type="button"
@@ -105,7 +107,7 @@ export default function NotificationMenu() {
                     close();
                     navigate(NOTIFICATION_ROUTES[item.kind]);
                   }}
-                  className="flex min-w-60 flex-1 items-start gap-2 px-1 py-1 text-left"
+                  className="flex min-w-0 flex-1 items-start gap-2 px-1 py-1 text-left"
                 >
                   <span
                     aria-hidden="true"
@@ -125,12 +127,22 @@ export default function NotificationMenu() {
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
+                  aria-label={t("shell.notifications.mute", {
+                    id: item.id,
+                    defaultValue: `Mute ${item.id}`,
+                  })}
                   title="Mute"
-                  aria-label={`Mute ${item.id}`}
                   data-testid={`notification-mute-${item.id}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     muteItem(item.id);
+                    // 静音后该菜单项会卸载：把焦点交给相邻条目；全部静音后回到触发器，避免焦点丢失。
+                    requestAnimationFrame(() => {
+                      const nodes = listRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+                      if (nodes.length > 0) nodes[Math.min(index * 2, nodes.length - 1)]?.focus();
+                      else trigger.current?.focus();
+                    });
                   }}
                   className="mt-1 shrink-0 rounded px-1.5 py-0.5 text-xs text-[var(--tc-muted)] hover:bg-[var(--tc-surface-muted)] hover:text-[var(--tc-text)]"
                 >

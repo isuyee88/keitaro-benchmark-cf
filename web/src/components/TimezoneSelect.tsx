@@ -15,12 +15,18 @@ export default function TimezoneSelect({
   onChange,
   zones,
   testId,
+  id,
+  ariaLabel,
   placeholder = "Search timezone or UTC offset (e.g. +8, Tokyo)…",
 }: {
   value: string;
   onChange: (zone: string) => void;
   zones: readonly string[];
   testId?: string;
+  /** 透传到 input；传入时可由外部 <label htmlFor> 建立可访问名称关联（F-SETTINGS-04）。 */
+  id?: string;
+  /** 未提供外部 label 时的可访问名称；有 id 时缺省交给 label 元素。 */
+  ariaLabel?: string;
   placeholder?: string;
 }) {
   const [query, setQuery] = useState("");
@@ -46,11 +52,12 @@ export default function TimezoneSelect({
     <Combobox store={combobox} withinPortal onOptionSubmit={(v) => choose(v)}>
       <Combobox.Target withExpandedAttribute>
         <input
+          id={id}
           className="tc-input w-[280px]"
           autoComplete="off"
           role="combobox"
           aria-autocomplete="list"
-          aria-label="Timezone"
+          aria-label={ariaLabel ?? (id ? undefined : "Timezone")}
           data-testid={testId}
           placeholder={placeholder}
           value={open ? query : formatTimezoneOption(value)}

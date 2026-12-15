@@ -36,7 +36,7 @@ function AliasTags({ label, values, onChange }: { label: string; values: string[
           ))}
           <input
             aria-label={`添加 ${label} 别名`}
-            className="h-7 min-w-[140px] flex-1 border-0 px-1 text-sm outline-none"
+            className="h-7 min-w-[140px] flex-1 border-0 px-1 text-sm"
             value={text}
             placeholder="Add alias…"
             onChange={(e) => setText(e.target.value)}

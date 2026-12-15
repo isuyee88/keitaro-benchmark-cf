@@ -1,4 +1,13 @@
-import { useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -8,6 +17,7 @@ import "./MantineLogTable.css";
 
 import DragHandle from "./DragHandle";
 import { useColumnReorder } from "../lib/use-column-reorder";
+import { applyHeaderSemantics } from "../lib/table-header-semantics";
 
 const DEFAULT_WIDTH = 140;
 
@@ -18,6 +28,8 @@ export interface MantineLogColumn<T> {
   align?: "left" | "right";
   sortable?: boolean;
   missing?: boolean;
+  /** 单元格自身已渲染交互内容（如实体链接）时，首列不再包一层详情按钮，避免 button>a 嵌套。 */
+  interactive?: boolean;
   render: (row: T) => ReactNode;
 }
 
@@ -65,6 +77,10 @@ export default function MantineLogTable<T>({
   const reorder = useColumnReorder(order, onOrderChange);
   // DataTable caches measured column widths after mount; remount once a drag ends.
   const [widthVersion, setWidthVersion] = useState(0);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const setTableRef = useCallback((node: HTMLTableElement | null) => {
+    tableRef.current = node;
+  }, []);
 
   const startResize = (key: string, event: ReactPointerEvent<HTMLElement>) => {
     event.preventDefault();
@@ -103,13 +119,8 @@ export default function MantineLogTable<T>({
     : rows;
   const firstKey = columns[0]?.key;
   const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => {
-    const isSorted = column.sortable && sort?.key === column.key;
-    const sortDir = isSorted ? sort.dir : undefined;
     return {
       accessor: column.key,
-      customAttributes: column.sortable
-        ? { "aria-sort": sortDir === "asc" ? "ascending" : sortDir === "desc" ? "descending" : "none" }
-        : undefined,
       title: (
         <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
           {column.sortable ? (
@@ -188,6 +199,9 @@ export default function MantineLogTable<T>({
         }
         const content = column.render(row);
         if (column.key !== firstKey || !firstColumnDetail) return content;
+        // 首列是实体链接等自带交互内容的列：保留单一交互入口（链接/按钮本身）；
+        // 行详情改由行级 Enter/Space 触发（见下方 customRowAttributes），DOM 不再出现 button>a。
+        if (column.interactive) return content;
         return (
           <button
             type="button"
@@ -203,6 +217,23 @@ export default function MantineLogTable<T>({
       },
     };
   });
+
+  // F-LOG-05 / F-CROSS-10：mantine-datatable 不消费列上的 customAttributes，也不会给 th 输出
+  // scope/aria-sort；通过受支持的 tableRef 在真实表头节点写入语义属性（排序方向实时跟随 sort）。
+  useLayoutEffect(() => {
+    const table = tableRef.current;
+    if (!table) return;
+    const columnsByKey = new Map(columns.map((column) => [column.key, column]));
+    table.querySelectorAll<HTMLTableCellElement>("thead th").forEach((th) => {
+      const key = th.querySelector<HTMLElement>("[data-col-key]")?.dataset.colKey;
+      const column = key ? columnsByKey.get(key) : undefined;
+      if (column) applyHeaderSemantics(th, column, sort);
+    });
+  }, [columns, sort, widthVersion]);
+
+  const interactiveFirst =
+    Boolean(firstColumnDetail) && Boolean(firstKey) && columns[0]?.key === firstKey && Boolean(columns[0]?.interactive);
+  const detail = firstColumnDetail;
 
   return (
     <div
@@ -226,6 +257,20 @@ export default function MantineLogTable<T>({
         customLoader={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
+        tableRef={setTableRef}
+        customRowAttributes={
+          interactiveFirst && detail && !skeletonActive
+            ? (record) => ({
+                tabIndex: detail.disabled ? undefined : 0,
+                onKeyDown: (event: ReactKeyboardEvent<HTMLTableRowElement>) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  if (!detail.disabled) detail.open(record);
+                },
+              })
+            : undefined
+        }
         onRowClick={
           !skeletonActive && onRowClick
             ? ({ event, record }) => onRowClick(event as MouseEvent<HTMLTableRowElement>, record)

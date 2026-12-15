@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
+import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
 
 // F06 可访问性门禁：关键页 axe 扫描，阻断 critical + serious（moderate 记录不阻断）。
 // 报表接口用空 fixture，避免网络与数据波动影响 a11y 判定。
@@ -97,3 +97,65 @@ for (const p of PAGES) {
     ).toEqual([]);
   });
 }
+
+// #1542 / F-SETTINGS-03/04：Report timezone 标签与控件关联；Main URL 输入与 PostbackModal 输入焦点可见。
+test.describe("#1542 settings form focus and labels", () => {
+  test("Report timezone label focuses the combobox and URL path focus ring is not clipped", async ({ page }) => {
+    await mockDashboardApi(page);
+    await mockSettingsApi(page);
+    await mockEntityApi(page);
+    await mockBrandingApi(page);
+    await page.goto("/settings/main");
+    await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+
+    const timezone = page.locator("#settings-report-timezone");
+    await expect(timezone).toBeVisible();
+    await expect(timezone).toHaveAttribute("role", "combobox");
+    await expect(timezone).toHaveAccessibleName("Report timezone");
+    await page.locator('label[for="settings-report-timezone"]').click();
+    await expect(timezone).toBeFocused();
+    // 可搜索下拉仍可键盘选择。
+    await timezone.fill("UTC");
+    await expect(page.locator('[role="listbox"] [role="option"]').first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const path = page.locator("#settings-landing-path");
+    await path.focus();
+    const ring = await path.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const parent = element.parentElement;
+      return {
+        outlineStyle: style.outlineStyle,
+        outlineWidth: Number.parseFloat(style.outlineWidth),
+        parentOverflow: parent ? getComputedStyle(parent).overflow : "",
+      };
+    });
+    expect(ring.outlineStyle).not.toBe("none");
+    expect(ring.outlineWidth).toBeGreaterThanOrEqual(2);
+    // F-SETTINGS-03：父容器不得再把焦点环裁成 2px 竖条。
+    expect(ring.parentOverflow).not.toBe("hidden");
+  });
+
+  test("PostbackModal alias input keeps a visible focus outline", async ({ page }) => {
+    await mockDashboardApi(page);
+    await mockSettingsApi(page);
+    await mockEntityApi(page);
+    await mockBrandingApi(page);
+    await page.goto("/settings/main");
+    const sidebar = page.getByTestId("app-sidebar");
+    const settingsGroup = sidebar.getByTestId("app-nav-settings");
+    if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
+    await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
+    await sidebar.getByTestId("app-nav-action-postback").click();
+    const dialog = page.getByRole("dialog", { name: "Postback URL" });
+    await expect(dialog).toBeVisible();
+    const input = dialog.getByLabel("添加 subid 别名");
+    await input.focus();
+    const outline = await input.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { outlineStyle: style.outlineStyle, outlineWidth: Number.parseFloat(style.outlineWidth) };
+    });
+    expect(outline.outlineStyle).not.toBe("none");
+    expect(outline.outlineWidth).toBeGreaterThanOrEqual(2);
+  });
+});
