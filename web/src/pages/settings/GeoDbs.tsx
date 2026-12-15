@@ -46,14 +46,14 @@ const STATUS_CLASS: Record<StatusKind, string> = {
   error: "text-[var(--tc-neg)]",
   never: "text-[var(--tc-muted)]",
   stale: "text-[var(--tc-warning-text)]",
-  ok: "text-[var(--tc-success)]",
+  ok: "text-[var(--tc-pos)]",
 };
 
 const CLOUDFLARE_ROWS = [
   {
     name: "Cloudflare request.cf",
     status: "OK",
-    statusClass: "text-[var(--tc-success)]",
+    statusClass: "text-[var(--tc-pos)]",
     type: "Country · Region · City · ASN",
     updated: "realtime",
   },
