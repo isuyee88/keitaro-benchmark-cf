@@ -6,7 +6,8 @@ import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import TcDataTable from "../../components/TcDataTable";
 import { newId, type CustomMetric } from "../../lib/settings";
-import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH, formulaError } from "../../../../shared/custom-metrics";
+import { CUSTOM_METRIC_FIELDS, CUSTOM_METRIC_MAX_LENGTH } from "../../../../shared/custom-metrics";
+import { validateCustomMetricDraft } from "../../lib/custom-metric-form";
 import { SettingsShell } from "./SettingsShell";
 
 const EMPTY: CustomMetric = { id: "", name: "", formula: "", format: "number", decimals: 2, highlighting: [] };
@@ -26,6 +27,7 @@ export default function CustomMetrics({
   const [editing, setEditing] = useState<CustomMetric | null>(null);
   const [pendingDelete, setPendingDelete] = useState<CustomMetric | null>(null);
   const [draft, setDraft] = useState<CustomMetric>(EMPTY);
+  const [touched, setTouched] = useState({ name: false, formula: false, decimals: false });
 
   // #84：props 变化重置列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [prevInitial, setPrevInitial] = useState(initial);
@@ -34,23 +36,33 @@ export default function CustomMetrics({
     setItems(initial);
   }
 
-  // #14：与服务端 PUT 校验同源（shared/custom-metrics.ts），本地先拦，避免白跑一次 400。
-  const draftError = draft.formula.trim() ? formulaError(draft.formula) : null;
-  const canSave = Boolean(draft.name.trim()) && Boolean(draft.formula.trim()) && !draftError;
+  // #14/#1547：与服务端 PUT 校验同源（shared/custom-metrics.ts + 字段边界）；提示与 Save 禁用一致。
+  const validation = validateCustomMetricDraft({
+    name: draft.name,
+    formula: draft.formula,
+    decimals: draft.decimals,
+    highlighting: draft.highlighting,
+  });
+  const showNameError = (touched.name || touched.formula || touched.decimals) && validation.nameError;
+  const showFormulaError = Boolean(validation.formulaError) && (touched.formula || draft.formula.trim().length > 0);
+  const showDecimalsError = touched.decimals && validation.decimalsError;
 
   const openNew = () => {
     setDraft({ ...EMPTY, id: newId("metric") });
+    setTouched({ name: false, formula: false, decimals: false });
     setEditing({ ...EMPTY });
   };
   const openEdit = (item: CustomMetric) => {
     setDraft({ ...item, highlighting: item.highlighting.map((r) => ({ ...r })) });
+    setTouched({ name: false, formula: false, decimals: false });
     setEditing(item);
   };
   const commit = async () => {
-    if (!canSave) return;
+    if (!validation.canSave) return;
+    const nextItem = { ...draft, name: draft.name.trim(), formula: draft.formula.trim() };
     const next = items.some((i) => i.id === draft.id)
-      ? items.map((i) => (i.id === draft.id ? draft : i))
-      : [...items, draft];
+      ? items.map((i) => (i.id === draft.id ? nextItem : i))
+      : [...items, nextItem];
     const ok = await persist(next);
     if (ok !== false) {
       setItems(next);
@@ -139,9 +151,22 @@ export default function CustomMetrics({
               <input
                 className="tc-input w-full"
                 aria-label="Name"
+                aria-invalid={Boolean(showNameError)}
                 value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                onChange={(e) => {
+                  setTouched((t) => ({ ...t, name: true }));
+                  setDraft({ ...draft, name: e.target.value });
+                }}
               />
+              {showNameError && (
+                <span
+                  role="alert"
+                  data-testid="custom-metric-name-error"
+                  className="mt-1 block text-xs text-[var(--tc-neg)]"
+                >
+                  {showNameError}
+                </span>
+              )}
             </label>
             <label className="block text-sm">
               <span className="mb-1 block">Formula</span>
@@ -151,12 +176,19 @@ export default function CustomMetrics({
                 placeholder="revenue / clicks"
                 value={draft.formula}
                 maxLength={CUSTOM_METRIC_MAX_LENGTH}
-                aria-invalid={Boolean(draftError)}
-                onChange={(e) => setDraft({ ...draft, formula: e.target.value })}
+                aria-invalid={Boolean(showFormulaError)}
+                onChange={(e) => {
+                  setTouched((t) => ({ ...t, formula: true }));
+                  setDraft({ ...draft, formula: e.target.value });
+                }}
               />
-              {draftError ? (
-                <span className="mt-1 block text-xs text-[var(--tc-neg)]" role="alert">
-                  {draftError}
+              {showFormulaError ? (
+                <span
+                  className="mt-1 block text-xs text-[var(--tc-neg)]"
+                  role="alert"
+                  data-testid="custom-metric-formula-error"
+                >
+                  {validation.formulaError}
                 </span>
               ) : (
                 <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
@@ -186,9 +218,22 @@ export default function CustomMetrics({
                   max={6}
                   className="tc-input w-full"
                   aria-label="Decimals"
+                  aria-invalid={Boolean(showDecimalsError)}
                   value={draft.decimals}
-                  onChange={(e) => setDraft({ ...draft, decimals: Number(e.target.value) })}
+                  onChange={(e) => {
+                    setTouched((t) => ({ ...t, decimals: true }));
+                    setDraft({ ...draft, decimals: Number(e.target.value) });
+                  }}
                 />
+                {showDecimalsError && (
+                  <span
+                    role="alert"
+                    data-testid="custom-metric-decimals-error"
+                    className="mt-1 block text-xs text-[var(--tc-neg)]"
+                  >
+                    {showDecimalsError}
+                  </span>
+                )}
               </label>
             </div>
             {/* #48 Highlighting：≤2 条规则（操作符+阈值+色调），叠加 ▲▼ 符号不以色为唯一通道。 */}
@@ -271,10 +316,28 @@ export default function CustomMetrics({
                   Add rule
                 </button>
               )}
+              {validation.highlightingError && (
+                <span
+                  role="alert"
+                  data-testid="custom-metric-highlighting-error"
+                  className="block text-xs text-[var(--tc-neg)]"
+                >
+                  {validation.highlightingError}
+                </span>
+              )}
             </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
               Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.
             </p>
+            {error && (
+              <p
+                role="alert"
+                data-testid="custom-metric-save-error"
+                className="rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]"
+              >
+                {error}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
                 Cancel
@@ -283,7 +346,7 @@ export default function CustomMetrics({
                 type="button"
                 className="tc-btn tc-btn-primary"
                 onClick={() => void commit()}
-                disabled={saving || !canSave}
+                disabled={saving || !validation.canSave}
               >
                 {saving ? "Saving…" : "Save"}
               </button>
