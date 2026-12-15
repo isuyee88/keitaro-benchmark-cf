@@ -6,12 +6,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Env } from "../types";
 import {
   readLiveClickConfigCached,
+  readLiveConfigVersion,
+  readCampaignEpoch,
   resetLiveConfigCacheMemos,
   liveConfigCacheKey,
+  liveConfigLatestKey,
   liveConfigVersionKey,
   liveConfigEpochKey,
   type LiveConfig,
   type LiveConfigCacheSource,
+  type ObserveConfigCache,
 } from "./live-config-cache";
 import { l1RevalidationDue, l1SnapshotUrl, parseL1Snapshot, type LiveConfigL1Snapshot } from "./live-config-l1";
 
@@ -69,6 +73,21 @@ const tracked = () => {
   const sources: LiveConfigCacheSource[] = [];
   return { sources, onSource: (s: LiveConfigCacheSource) => sources.push(s) };
 };
+
+/** 收集 config_reads 观测；latest(part) 取该 part 最后一次观测（与 click.ts 的覆盖语义一致）。 */
+function observeCollector() {
+  const reads: Array<{
+    part: Parameters<ObserveConfigCache>[0];
+    state: Parameters<ObserveConfigCache>[1];
+    token?: string | null;
+    ms?: number;
+  }> = [];
+  const latest = (part: Parameters<ObserveConfigCache>[0]) => [...reads].reverse().find((r) => r.part === part);
+  const observe: ObserveConfigCache = (part, state, token, ms) => {
+    reads.push({ part, state, ...(token === undefined ? {} : { token }), ...(ms === undefined ? {} : { ms }) });
+  };
+  return { reads, latest, observe };
+}
 
 /** 收集 defer 任务，便于断言后台重验行为。 */
 function deferCollector() {
@@ -479,5 +498,417 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     expect(kv.getMock.mock.calls[0]?.[1]).toEqual({ cacheTtl: 3600 });
     expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigCacheKey("v-single", "59"))).toBe(false);
     await Promise.allSettled(deferred);
+  });
+});
+
+// #1511：冷 colo LiveConfig cfgSrc=kv 130–216ms 的根因回归。
+// 生产证据（AE report4 400 击）：17 击 `version=memo` 后仍串行读 epoch KV（118–328ms）+ 内容 KV（2–305ms），
+// 其中 TPE/PHX c61 首次点击 215ms/130ms 即为此路径；2 击 cfg=memo 仍付 epoch KV 74/208ms。
+// 原因：同一 isolate 里任意点击（常是另一 Campaign 的 L1 命中）都会播种全局 versionMemo，
+// 旧逻辑用 `!memoVersionValid` 把本 Campaign 的 L1/单键 latest 快路径一并跳过。
+describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 的 version memo 旁路", () => {
+  it("其他 Campaign 的 L1 命中播种 version memo 后，本 Campaign 仍命中 L1（cfg-src=l1，不读 epoch KV）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("59"), "t59");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    await seedSnapshot(caches, "59", {
+      version: "vA",
+      token: "t59",
+      config: cfg({ campaign: { id: 59 } as never }),
+    });
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "t61",
+      config: cfg({ campaign: { id: 61 } as never }),
+    });
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+
+    // 第一击（c59）L1 命中 → 播种全局 versionMemo 与 epochMemo[59]。
+    const first = tracked();
+    const head = await readLiveClickConfigCached(env, "59", "replica", loader, first.onSource, undefined, d.defer);
+    expect(head?.campaign).toMatchObject({ id: 59 });
+    expect(first.sources).toEqual(["l1"]);
+    await d.settle();
+
+    // 第二击（c61）同 isolate：旧实现因 version memo 有效跳过 L1 → epoch KV → 内容 KV/D1；
+    // 现在应直接命中 c61 的 colo-local L1 快照。
+    kv.getMock.mockClear();
+    const second = tracked();
+    const obs = observeCollector();
+    const out = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      loader,
+      second.onSource,
+      undefined,
+      d.defer,
+      obs.observe,
+    );
+
+    expect(out?.campaign).toMatchObject({ id: 61 });
+    expect(second.sources).toEqual(["l1"]);
+    expect(loader).not.toHaveBeenCalled();
+    expect(obs.latest("l1")?.state).toBe("hit");
+    expect(obs.latest("version")?.state).toBe("l1");
+    expect(obs.latest("epoch")?.state).toBe("l1");
+    // 热路径返回前不读 epoch / latest / 内容 KV（后台重验经 defer 稍后执行）。
+    expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigEpochKey("61") || k === liveConfigLatestKey("61"))).toBe(
+      false,
+    );
+    await d.settle();
+  });
+
+  it("version memo 已播种、本 Campaign 无 L1 → 走单键 latest（1 次 KV，cfg-src=kv）并回填 L1", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "3600" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("59"), "t59");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    await seedSnapshot(caches, "59", {
+      version: "vA",
+      token: "t59",
+      config: cfg({ campaign: { id: 59 } as never }),
+    });
+    await kv.cache.put(
+      liveConfigLatestKey("61"),
+      JSON.stringify({ version: "vA", token: "t61", config: cfg({ campaign: { id: 61 } as never }) }),
+    );
+    // 权威 epoch 分片内容键另放一份不同配置：证明热路径走 latest，而不是 epoch+内容两轮串行 KV。
+    await kv.cache.put("livecfg:v2:vA:t61:61", JSON.stringify(cfg({ campaign: { id: 999 } as never })));
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+
+    // c59 的 L1 命中播种全局 versionMemo（同 isolate 后续 c61 点击的触发条件）。
+    await readLiveClickConfigCached(env, "59", "replica", loader, undefined, undefined, d.defer);
+    await d.settle();
+    kv.getMock.mockClear();
+
+    const t = tracked();
+    const obs = observeCollector();
+    const out = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      loader,
+      t.onSource,
+      undefined,
+      d.defer,
+      obs.observe,
+    );
+
+    expect(out?.campaign).toMatchObject({ id: 61 });
+    expect(t.sources).toEqual(["kv"]);
+    expect(loader).not.toHaveBeenCalled();
+    // 热路径第一次 KV 读必须是稳定单键 latest（不是 epoch 选择器读）。
+    expect(kv.getMock.mock.calls[0]?.[0]).toBe(liveConfigLatestKey("61"));
+    expect(kv.getMock.mock.calls[0]?.[1]).toEqual({ cacheTtl: 3600 });
+    expect(obs.latest("l1")?.state).toBe("miss");
+    expect(obs.latest("kv")?.state).toBe("hit");
+    expect(obs.latest("version")?.state).toBe("kv");
+    expect(obs.latest("epoch")?.state).toBe("kv");
+    await d.settle();
+
+    // latest 命中后回填本 colo L1；>5s 后再点命中 L1，不再读 latest/内容 KV。
+    expect(caches.store.has(l1SnapshotUrl("61"))).toBe(true);
+    const base = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(base + 6_000);
+    try {
+      kv.getMock.mockClear();
+      const later = tracked();
+      const again = await readLiveClickConfigCached(env, "61", "replica", loader, later.onSource, undefined, d.defer);
+      expect(again?.campaign).toMatchObject({ id: 61 });
+      expect(later.sources).toEqual(["l1"]);
+      expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigLatestKey("61") || k === "livecfg:v2:vA:t61:61")).toBe(
+        false,
+      );
+      await d.settle();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("内容 memo 有效但 epoch memo 超出 SWR：不 await epoch KV，改走 L1 快路径", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("59"), "t59");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    await seedSnapshot(caches, "59", {
+      version: "vA",
+      token: "t59",
+      config: cfg({ campaign: { id: 59 } as never }),
+    });
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "t61",
+      config: cfg({ campaign: { id: 61 } as never }),
+    });
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+
+    const t0 = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      // T0：c61 L1 命中播种 versionMemo/epochMemo[61] 与内容 memo（内容 memo TTL=300s）。
+      await readLiveClickConfigCached(env, "61", "replica", loader, undefined, undefined, d.defer);
+      await d.settle();
+      // T0+41s：epochMemo[61] 超出 SWR（5s+30s），但内容 memo 仍有效；
+      // 此时 c59 的 L1 命中把 versionMemo 刷新为新鲜。
+      nowSpy.mockReturnValue(t0 + 41_000);
+      await readLiveClickConfigCached(env, "59", "replica", loader, undefined, undefined, d.defer);
+      await d.settle();
+      kv.getMock.mockClear();
+      const t = tracked();
+      const obs = observeCollector();
+      const out = await readLiveClickConfigCached(
+        env,
+        "61",
+        "replica",
+        loader,
+        t.onSource,
+        undefined,
+        d.defer,
+        obs.observe,
+      );
+
+      expect(out?.campaign).toMatchObject({ id: 61 });
+      expect(t.sources).toEqual(["l1"]);
+      expect(loader).not.toHaveBeenCalled();
+      // 旧实现：version memo 有效 → 跳过 L1 → await epoch KV（74–208ms）→ 才命中 memo。
+      expect(obs.latest("version")?.state).toBe("l1");
+      expect(obs.latest("epoch")?.state).toBe("l1");
+      await d.settle();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("version+epoch memo 都新鲜且内容 memo 有效 → 仍 0 KV 命中 memo", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "t61",
+      config: cfg({ campaign: { id: 61 } as never }),
+    });
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+    await readLiveClickConfigCached(env, "61", "replica", loader, undefined, undefined, d.defer);
+    await d.settle();
+
+    kv.getMock.mockClear();
+    const t = tracked();
+    const out = await readLiveClickConfigCached(env, "61", "replica", loader, t.onSource, undefined, d.defer);
+    expect(out?.campaign).toMatchObject({ id: 61 });
+    expect(t.sources).toEqual(["memo"]);
+    expect(kv.getMock).not.toHaveBeenCalled();
+    expect(loader).not.toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("快照与新鲜 version 冲突（旧 vOLD vs 权威 vNEW）→ 拒绝旧快照并回权威路径", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vNEW");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    await seedSnapshot(caches, "61", {
+      version: "vOLD",
+      token: "t61",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    const newCfg = cfg({ campaign: { id: 222 } as never });
+    await caches.api.put("https://livecfg.internal/__livecfg/v2/vNEW/t61/61", new Response(JSON.stringify(newCfg)));
+    // 模拟同 isolate 已读到权威新版本（versionMemo 新鲜）。
+    expect(await readLiveConfigVersion(env)).toBe("vNEW");
+    const d = deferCollector();
+    const t = tracked();
+    const obs = observeCollector();
+    const out = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      vi.fn(async () => cfg()),
+      t.onSource,
+      undefined,
+      d.defer,
+      obs.observe,
+    );
+    expect(out?.campaign).toMatchObject({ id: 222 });
+    expect(t.sources).toEqual(["cache"]);
+    expect(obs.latest("l1")?.state).toBe("stale");
+    await d.settle();
+  });
+
+  it("快照与新鲜 epoch 冲突（旧 tOLD vs 权威 tNEW）→ 拒绝旧快照并回权威路径", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    await caches.api.put(
+      "https://livecfg.internal/__livecfg/v2/vA/tNEW/61",
+      new Response(JSON.stringify(cfg({ campaign: { id: 222 } as never }))),
+    );
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "tOLD",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    // 本 isolate 刚读到权威代次 tNEW（epochMemo 新鲜），但 L1 快照仍指向 tOLD。
+    expect(await readCampaignEpoch(env, "61")).toEqual({ status: "known", token: "tNEW" });
+    const d = deferCollector();
+    const t = tracked();
+    const obs = observeCollector();
+    const out = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      vi.fn(async () => cfg()),
+      t.onSource,
+      undefined,
+      d.defer,
+      obs.observe,
+    );
+    expect(out?.campaign).toMatchObject({ id: 222 });
+    expect(t.sources).toEqual(["cache"]);
+    expect(obs.latest("l1")?.state).toBe("stale");
+    await d.settle();
+  });
+
+  it("单键 latest 命中后仍按 5s 语义后台重验：代次变化即删 latest 并纠正下一击", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tOLD");
+    await kv.cache.put(
+      liveConfigLatestKey("61"),
+      JSON.stringify({ version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) }),
+    );
+    // 编辑后权威代次与内容已更新（latest 尚未被 prewarm 覆盖）。
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    await caches.api.put(
+      "https://livecfg.internal/__livecfg/v2/vA/tNEW/61",
+      new Response(JSON.stringify(cfg({ campaign: { id: 222 } as never }))),
+    );
+    const d = deferCollector();
+
+    const first = tracked();
+    const stale = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      vi.fn(async () => cfg({ campaign: { id: 222 } as never })),
+      first.onSource,
+      undefined,
+      d.defer,
+    );
+    // 最坏陈旧窗口 = 本 colo 的第一击（与既有 L1 语义一致），随后后台重验删除 latest。
+    expect(stale?.campaign).toMatchObject({ id: 111 });
+    expect(first.sources).toEqual(["kv"]);
+    await d.settle();
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false);
+
+    // 下一击：即使旧的 L1 回填与删除存在竞态，新鲜 epochMemo 也会拒绝旧快照 → 权威路径拿到新配置。
+    const second = tracked();
+    const fresh = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      vi.fn(async () => cfg({ campaign: { id: 222 } as never })),
+      second.onSource,
+      undefined,
+      d.defer,
+    );
+    expect(fresh?.campaign).toMatchObject({ id: 222 });
+    expect(second.sources).toEqual(["cache"]);
+    await d.settle();
+  });
+
+  it("最近一次版本读取失败（versionMemo=null）→ 不吃旧 L1 快照，回 D1 权威兜底", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "t61",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    expect(await readLiveConfigVersion(env)).toBeNull();
+    const fresh = cfg({ campaign: { id: 222 } as never });
+    const loader = vi.fn(async () => fresh);
+    const d = deferCollector();
+    const t = tracked();
+    const obs = observeCollector();
+    const out = await readLiveClickConfigCached(
+      env,
+      "61",
+      "replica",
+      loader,
+      t.onSource,
+      undefined,
+      d.defer,
+      obs.observe,
+    );
+    expect(out?.campaign).toMatchObject({ id: 222 });
+    expect(t.sources).toEqual(["d1"]);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(obs.latest("l1")?.state).toBe("stale");
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false);
+    await d.settle();
+  });
+
+  it("内容 memo 在 SWR 宽限期内且 L1 缺失 → 仍返回旧值并后台刷新，不被 latest 快路径改写", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_CACHE_TTL: "300", CONFIG_SELECTOR_SWR_SEC: "30" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "t61");
+    const oldCfg = cfg({ campaign: { id: 111 } as never });
+    const newCfg = cfg({ campaign: { id: 222 } as never });
+    await seedSnapshot(caches, "61", { version: "vA", token: "t61", config: oldCfg });
+    await kv.cache.put("livecfg:v2:vA:t61:61", JSON.stringify(newCfg));
+    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vA", token: "t61", config: newCfg }));
+    const loader = vi.fn(async () => newCfg);
+    const d = deferCollector();
+
+    const t0 = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      // T0：L1 命中播种内容 memo（TTL 300s）。
+      const first = await readLiveClickConfigCached(env, "61", "replica", loader, undefined, undefined, d.defer);
+      expect(first?.campaign).toMatchObject({ id: 111 });
+      await d.settle();
+      // T0+310s：内容 memo 进入 SWR 宽限期（300–330s）；选择器 memo 仍指向 vA/t61，并模拟 L1 条目被逐出。
+      nowSpy.mockReturnValue(t0 + 310_000);
+      expect(await readLiveConfigVersion(env)).toBe("vA");
+      expect(await readCampaignEpoch(env, "61")).toEqual({ status: "known", token: "t61" });
+      caches.store.delete(l1SnapshotUrl("61"));
+      const t = tracked();
+      const out = await readLiveClickConfigCached(env, "61", "replica", loader, t.onSource, undefined, d.defer);
+      expect(out?.campaign).toMatchObject({ id: 111 });
+      expect(t.sources).toEqual(["memo"]);
+      await d.settle();
+
+      // 后台 SWR 刷新已用新内容回填 memo：下一击拿到新值（仍 0 KV）。
+      const later = tracked();
+      nowSpy.mockReturnValue(t0 + 311_000);
+      const refreshed = await readLiveClickConfigCached(
+        env,
+        "61",
+        "replica",
+        loader,
+        later.onSource,
+        undefined,
+        d.defer,
+      );
+      expect(refreshed?.campaign).toMatchObject({ id: 222 });
+      expect(later.sources).toEqual(["memo"]);
+      await d.settle();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
