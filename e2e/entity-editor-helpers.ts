@@ -37,6 +37,9 @@ export async function mockEditorApi(page: Page, seed: Partial<Record<string, Row
   );
   await mockSettingsApi(page);
   await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
+  // Campaign 整页编辑器的 Flows 面板会查 /api/report/group（flowStatsQ）；未桩时打到真实
+  // Worker 返回 401 → api.ts 清 token 并把整个测试踢回 /login（campaign 编辑器用例假失败）。
+  await page.route("**/api/report/group**", (route) => json(route, 200, { ok: true, dims: [], rows: [] }));
   await page.route("**/api/admin/tracking-links", (route) =>
     json(route, 200, {
       ok: true,

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Button, NativeSelect, TextInput } from "@mantine/core";
+import { Button, NativeSelect, Textarea, TextInput } from "@mantine/core";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
+import { parseS2sEntries, type S2sEntry } from "../lib/entity-editor-json";
 import S2sCallbackUrl from "./S2sCallbackUrl";
 
 /** #72：Keitaro Statuses 枚举（#348 起八项含 rebill）——与 Settings → Conversion types 的
@@ -10,39 +11,6 @@ const S2S_STATUSES = POSTBACK_STATUSES;
 const S2S_PARAM_PRESETS = ["Keyword", "Cost", "Currency", "External ID", "Creative ID", "Ad Campaign ID", "Site"];
 
 /** Keitaro Add a postback 行：URL + Method(GET/POST) + Statuses 多选 + 可展开参数矩阵。 */
-interface S2sEntry {
-  name: string;
-  value: string;
-  method: "GET" | "POST";
-  statuses: string[];
-  params: Array<{ name: string; value: string }>;
-}
-
-function parseS2sRows(raw: string): S2sEntry[] {
-  if (!raw.trim()) return [];
-  try {
-    const o = JSON.parse(raw);
-    if (!Array.isArray(o)) return [];
-    return o
-      .filter((r) => r && typeof r === "object")
-      .map((r) => ({
-        name: String(r.name ?? ""),
-        value: String(r.value ?? ""),
-        method: r.method === "POST" ? "POST" : "GET",
-        statuses: Array.isArray(r.statuses) ? r.statuses.map(String) : [],
-        params: Array.isArray(r.params)
-          ? r.params
-              .filter((p: unknown) => p && typeof p === "object")
-              .map((p: { name?: unknown; value?: unknown }) => ({
-                name: String(p.name ?? ""),
-                value: String(p.value ?? ""),
-              }))
-          : [],
-      }));
-  } catch {
-    return [];
-  }
-}
 
 function s2sRowsToJson(rows: S2sEntry[]): string {
   const clean = rows.filter((r) => r.name.trim() !== "");
@@ -68,18 +36,39 @@ export default function S2sPostbacksEditor({
   value: string;
   onChange: (next: string) => void;
 }) {
-  const [rows, setRows] = useState<S2sEntry[]>(() => parseS2sRows(value));
+  const parsed = parseS2sEntries(value);
+  const [rows, setRows] = useState<S2sEntry[]>(() => (parsed.ok ? parsed.rows : []));
   const [expanded, setExpanded] = useState<number[]>([]);
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
     setPrevValue(value);
-    setRows(parseS2sRows(value));
+    setRows(parsed.ok ? parsed.rows : []);
   }
   const commit = (next: S2sEntry[]) => {
     setRows(next);
     onChange(s2sRowsToJson(next));
   };
+  // #1540/F-FORM-03：非法存量不静默回退为空列表；保留原文并让用户显式修复。
+  if (!parsed.ok)
+    return (
+      <div className="space-y-3" data-testid="rows-s2s-postback">
+        <S2sCallbackUrl />
+        <div className="space-y-2" data-testid="rows-s2s-postback-repair">
+          <p role="alert" className="text-sm text-[var(--tc-danger)]">
+            S2S postbacks could not be read as JSON. Repair the original text below; it has not been cleared.
+          </p>
+          <Textarea
+            aria-label={`${label} JSON (repair)`}
+            autosize
+            minRows={4}
+            styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
+            value={value}
+            onChange={(e) => onChange(e.currentTarget.value)}
+          />
+        </div>
+      </div>
+    );
   const toggleParam = (idx: number, preset: string) => {
     commit(
       rows.map((r, i) =>

@@ -2,16 +2,17 @@
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
 import { useState } from "react";
+import { Textarea } from "@mantine/core";
 import FlowFiltersEditor from "./FlowFiltersEditor";
 import {
   LANDING_REDIRECT_TYPES,
   LANDING_VARIANT_TYPES,
-  parseLandingRoutingRules,
   type LandingRoutingRule,
   type LandingVariant,
 } from "../../../shared/landing-routing";
 import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
 import { schemaActionLabel } from "../../../shared/flow-display-labels";
+import { parseLandingRoutingResult } from "../lib/entity-editor-json";
 
 function emptyVariant(index: number): LandingVariant {
   return {
@@ -232,6 +233,25 @@ function RuleItem({
   );
 }
 
+/** #1540/F-FORM-03：非法存量 routing_rules 不静默回退为「无规则」，保留原文并显式修复。 */
+function LandingRoutingRepair({ value, onChange }: { value: string; onChange: (nextJson: string | null) => void }) {
+  return (
+    <div className="space-y-2" data-testid="landing-routing-repair">
+      <p role="alert" className="text-sm text-[var(--tc-danger)]">
+        Saved routing JSON could not be read. Repair the original text below; it has not been cleared.
+      </p>
+      <Textarea
+        aria-label="Landing routing JSON (repair)"
+        autosize
+        minRows={5}
+        styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
+        value={value}
+        onChange={(e) => onChange(e.currentTarget.value === "" ? null : e.currentTarget.value)}
+      />
+    </div>
+  );
+}
+
 export default function LandingRoutingPanel({
   value,
   onChange,
@@ -239,8 +259,18 @@ export default function LandingRoutingPanel({
   value: string;
   onChange: (nextJson: string | null) => void;
 }) {
-  const [rules, setRules] = useState<LandingRoutingRule[]>(() => parseLandingRoutingRules(value));
-  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() => rules[0]?.id ?? null);
+  const parsed = parseLandingRoutingResult(value);
+  const [rules, setRules] = useState<LandingRoutingRule[]>(() => (parsed.ok ? parsed.rules : []));
+  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() =>
+    parsed.ok ? (parsed.rules[0]?.id ?? null) : null,
+  );
+  // 渲染期重置（React 官方推荐，替代 effect 内 setState）：修复/回滚外部 value 时同步本地规则。
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    const next = parseLandingRoutingResult(value);
+    setRules(next.ok ? next.rules : []);
+  }
 
   const commit = (next: LandingRoutingRule[]) => {
     setRules(next);
@@ -263,6 +293,7 @@ export default function LandingRoutingPanel({
           type="button"
           className="tc-btn tc-btn-primary text-xs"
           data-testid="landing-add-routing-rule"
+          hidden={!parsed.ok}
           onClick={() => {
             const added = emptyRule(rules.length);
             commit([...rules, added]);
@@ -273,7 +304,9 @@ export default function LandingRoutingPanel({
         </button>
       </div>
 
-      {rules.length === 0 ? (
+      {!parsed.ok ? (
+        <LandingRoutingRepair value={value} onChange={onChange} />
+      ) : rules.length === 0 ? (
         <p className="rounded border border-dashed border-[var(--tc-border)] px-4 py-6 text-center text-xs text-[var(--tc-muted)]">
           暂无分流规则，所有流量将直接使用左侧默认着陆页配置。点击右上角「+ 添加分流规则」即可开启条件分流与 A/B Test。
         </p>

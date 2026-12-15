@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
 import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
+import { editorSubmitBlocked } from "../lib/entity-editor-submit";
 import { Link, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { apiFetch } from "../lib/api";
 
@@ -52,7 +53,7 @@ import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import { progressionRequestRange } from "../lib/progression";
 import { trackingOutboundPreview } from "../lib/tracking-link-preview";
 import { buildAutoCampaignName } from "../lib/campaign-auto-name";
-import { campaignListsInvalid } from "../lib/lists";
+import { campaignListsInvalid, parseRulesResult } from "../lib/lists";
 import { Icon } from "../components/icons";
 import {
   createEntity,
@@ -958,9 +959,13 @@ function entityClicksLogUrl(name: EntityName, id: string | undefined): string | 
 const PAGE_EDITOR_ENTITIES: ReadonlySet<string> = new Set(["networks", "sources", "groups", "domains"]);
 
 export default function EntityEditor(props: EntityEditorProps) {
-  // 路由变化时重新取当前身份；换账号后整棵 Offer 表单重建，丢弃上一身份的草稿与加载基线。
-  useLocation();
-  return <EntityEditorBody key={props.name === "offers" ? sessionIdentity() : "entity"} {...props} />;
+  // #1540/F-EDITOR-03：对象身份（实体名 + 记录 id + Offer 会话身份）作 key——同一路由实例内
+  // `/offers/1 → /offers/2` 改变 id 时整棵编辑体重建，重置 seenQData/表单/dirty 基线/子编辑器状态，
+  // 避免旧对象数据被保存到新对象；#614-C21 的 Offer 身份隔离继续叠加。
+  const { id: routeId } = useParams();
+  const offersIdentity = props.name === "offers" ? sessionIdentity() : "";
+  const identityKey = `${props.name}:${props.recordId ?? routeId ?? "new"}:${offersIdentity}`;
+  return <EntityEditorBody key={identityKey} {...props} />;
 }
 
 function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorProps) {
@@ -1027,7 +1032,23 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   useEffect(() => {
     formRef.current = form;
   }, [form]);
-  const [requestedTab, setTab] = useState(ui.tabs?.[0] ?? "");
+  // #1540/F-EDITOR-04：当前 Tab 进入 URL（?tab=），刷新/深链/浏览器后退可恢复；首 Tab 不写参数保持 URL 干净。
+  const editorTabs = ui.tabs;
+  const tabFromUrl = (raw: string | null) => (raw && editorTabs?.includes(raw) ? raw : (editorTabs?.[0] ?? ""));
+  const [requestedTab, setTab] = useState(() => tabFromUrl(searchParams.get("tab")));
+  const [seenTabParam, setSeenTabParam] = useState<string | null>(searchParams.get("tab"));
+  const tabParam = searchParams.get("tab");
+  if (seenTabParam !== tabParam) {
+    setSeenTabParam(tabParam);
+    setTab(tabFromUrl(tabParam));
+  }
+  const changeTab = (next: string) => {
+    setTab(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === (editorTabs?.[0] ?? "")) params.delete("tab");
+    else params.set("tab", next);
+    setSearchParams(params);
+  };
   const flowType = flowTypeForm(form.is_default, requestedTab);
   const tab = name === "flows" ? flowType.effectiveTab : requestedTab;
   const [copied, setCopied] = useState(false);
@@ -1338,7 +1359,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     setValidateMonitoring(true);
     if (monitoringDrafts.some((draft) => monitoringTaskFormError(draft.form))) {
       if (name === "campaigns") setFlowTab("Monitoring");
-      else setTab("Monitoring");
+      else changeTab("Monitoring");
       return false;
     }
     return true;
@@ -1376,8 +1397,17 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   // 行为一致（e2e entity-dirty-leave 编码的预期）：Esc → leaveTo → 脏时弹确认。
   const entityModalLayer = useDialogLayer(entityModalDialogRef, close, entityModalCloseRef, ui.editor !== "campaign");
 
+  // #1540/F-FORM-03：Campaign Lists 损坏的历史 JSON 在这里显式修复（保留原文，不渲染会静默丢弃规则的表格）。
+  // CampaignLists 组件由 #1539 并行修改（F-ENTITY-13 排序错行），本 issue 不触碰该文件以避免合并冲突。
+  const blacklistSource = String(form.blacklist ?? "");
+  const whitelistSource = String(form.whitelist ?? "");
+  const blackListRepair = name === "campaigns" ? parseRulesResult(blacklistSource) : null;
+  const whiteListRepair = name === "campaigns" ? parseRulesResult(whitelistSource) : null;
+  const listsMalformed =
+    blackListRepair !== null && whiteListRepair !== null && (!blackListRepair.ok || !whiteListRepair.ok);
   const listsInvalid =
-    name === "campaigns" && campaignListsInvalid(form.blacklist ?? "", form.whitelist ?? "", form.block_redirect ?? "");
+    name === "campaigns" &&
+    (listsMalformed || campaignListsInvalid(blacklistSource, whitelistSource, form.block_redirect ?? ""));
 
   const poolDraft = {
     landingPool,
@@ -1439,6 +1469,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     return name === "landings" ? landingVariantPayload(form, out) : out;
   };
 
+  // #1540/F-FORM-01：同步防重门——pending state 更新前同一 tick 的第二次 Enter/Click 也只会发出一次写请求；
+  // onSettled 释放。Submit 入口统一走 requestSave()（见下方 saveDisabled 守卫）。
+  const saveGate = useRef(false);
   const save = useMutation({
     mutationFn: () => {
       if (offersBlocked || (name === "offers" && offersIdentity !== sessionIdentity()))
@@ -1468,6 +1501,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     },
     onError: (err) => {
       feedback.fail(err, `Failed to save ${config.singular}`);
+    },
+    onSettled: () => {
+      saveGate.current = false;
     },
   });
 
@@ -1558,6 +1594,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       if (!primary && validRows.length === 0) return; // 全部为空：拒绝提交（主域名与追加行均无有效值）
       if (primary && validRows.length === 0) {
         // 主域名有效且无追加行：恢复普通单条保存路径（提交快照/离开保护/成功导航均按 save 语义）。
+        saveGate.current = true;
         save.mutate();
         return;
       }
@@ -1701,6 +1738,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const fieldIssues = err instanceof ApiError ? err.fieldIssues : [];
   const fieldIssueFor = (key: string) => fieldIssues.find((issue) => issue.path === key)?.message;
   const detailBlocked = !isNew && (!q.isSuccess || seenQData === null);
+  // #1540/F-MODAL-04：page 对象（sources/networks/domains/groups）在普通页面流中渲染；
+  // form 改为普通流式布局（不再 overflow-hidden），粘底 footer 才能相对视口固定（modal 回退分支保留原 flex 填充）。
+  const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   const detailError = (
     <div className="px-6 py-5" role="alert">
       <p className="mb-3 text-sm text-[var(--tc-neg)]">{(q.error as Error | null)?.message}</p>
@@ -2318,7 +2358,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   }
 
   const footer = (label: string) => (
-    <div className="flex items-center gap-2 border-t border-[var(--tc-border)] px-6 py-4">
+    // #1540/F-MODAL-04：操作栏粘底（page 对象编辑器在普通页面流里也可始终触达；modal 回退分支内为固定底栏）。
+    <div className="sticky bottom-0 z-10 flex items-center gap-2 border-t border-[var(--tc-border)] bg-[var(--tc-surface)] px-6 py-4">
       {!isNew && (
         <Button
           type="button"
@@ -2343,21 +2384,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       <Button type="button" variant="default" onClick={close}>
         Cancel
       </Button>
-      <Button
-        variant="action-primary"
-        type="submit"
-        form={formId}
-        disabled={
-          save.isPending ||
-          batchBusy ||
-          domainsBatchEmpty ||
-          (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
-          Boolean(editorValidationError) ||
-          detailBlocked ||
-          selectorCatalogBlocked ||
-          offersBlocked
-        }
-      >
+      <Button variant="action-primary" type="submit" form={formId} disabled={saveDisabled}>
         {save.isPending ? "Saving…" : label}
       </Button>
     </div>
@@ -2428,7 +2455,28 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
   // Flow is shared: every layout must confirm saves affecting multiple or unknown Campaigns.
   const flowImpactCount = q.data?.campaign_count;
+  // #1540/F-FORM-01：Save 按钮 disabled 与表单 onSubmit（Enter）/提交入口共用同一纯函数门，
+  // 之前 onSubmit 只查 selectorCatalogBlocked，pending/校验/详情未加载/名单无效等都被绕过。
+  const saveDisabled = editorSubmitBlocked({
+    savePending: save.isPending,
+    batchBusy,
+    domainsBatchEmpty,
+    creationPending: name === "flows" && isNew && creation.isPending,
+    creationLocked: name === "flows" && isNew && creation.locked,
+    validationError: editorValidationError,
+    detailBlocked,
+    selectorCatalogBlocked,
+    offersBlocked,
+    listsInvalid,
+    missingRequiredName: (name === "campaigns" || name === "landings") && !String(form.name ?? "").trim(),
+  });
+  const requestSave = () => {
+    if (saveDisabled || saveGate.current) return;
+    saveGate.current = true;
+    save.mutate();
+  };
   const submit = () => {
+    if (saveDisabled) return;
     if (name === "flows" && isNew) {
       if (!creation.locked && validateTaskDrafts()) {
         markSubmitted(formRef.current);
@@ -2446,15 +2494,15 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           : flowImpactCount > 1
             ? `This Flow is used by ${flowImpactCount} Campaigns; changes apply to all of them.`
             : null;
-      if (prompt === null) save.mutate();
+      if (prompt === null) requestSave();
       else
         setEditorConfirm({
           title: "Update shared Flow",
           message: prompt,
           confirmLabel: "Save",
-          onConfirm: () => save.mutate(),
+          onConfirm: () => requestSave(),
         });
-    } else save.mutate();
+    } else requestSave();
   };
   const defaultFlowRepairHint =
     name === "flows" && flowType.isDefault && flowRulesError
@@ -2466,8 +2514,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       <>
         {!embedded && <SingleLeaveBlocker />}
         <section data-testid="fullpage-entity-editor" className="tc-page-enter space-y-4">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
               <Button type="button" variant="default" onClick={close}>
                 ← Back
               </Button>
@@ -2475,7 +2523,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
               </h1>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!isNew && entityClicksLogUrl(name, id) && (
                 <Button
                   type="button"
@@ -2522,20 +2570,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <Button type="button" variant="default" onClick={close}>
                 Cancel
               </Button>
-              <Button
-                variant="action-primary"
-                type="submit"
-                form={formId}
-                disabled={
-                  save.isPending ||
-                  batchBusy ||
-                  (name === "flows" && isNew && (creation.isPending || creation.locked)) ||
-                  Boolean(editorValidationError) ||
-                  detailBlocked ||
-                  selectorCatalogBlocked ||
-                  offersBlocked
-                }
-              >
+              <Button variant="action-primary" type="submit" form={formId} disabled={saveDisabled}>
                 {save.isPending ? "Saving…" : isNew ? ui.submitLabel : "Save"}
               </Button>
             </div>
@@ -2559,7 +2594,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                             : undefined
                         : undefined
                     }
-                    onClick={() => setTab(t)}
+                    onClick={() => changeTab(t)}
                   />
                 ))}
             </div>
@@ -2580,7 +2615,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               noValidate={name === "flows" && isNew}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!selectorCatalogBlocked) submit();
+                if (saveDisabled) return;
+                submit();
               }}
             >
               {err && (
@@ -2628,13 +2664,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
   // —— Landing Page：整页双栏编辑器（左：基础与默认内容；右：Flow 过滤规则 + A/B Test 变体池） ——
   if (ui.editor === "landing") {
-    const landingSaveDisabled = save.isPending || Boolean(editorValidationError) || !String(form.name ?? "").trim();
     return (
       <>
         {!embedded && <SingleLeaveBlocker />}
         <section data-testid="landing-page-editor" className="space-y-4">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-3">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
               <Button type="button" variant="default" onClick={close}>
                 ← Back
               </Button>
@@ -2642,7 +2677,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
               </h1>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!isNew && id && <LandingSimulatorDrawer landingId={id} />}
               {!isNew && entityClicksLogUrl(name, id) && (
                 <Button
@@ -2670,14 +2705,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <Button type="button" variant="default" onClick={close}>
                 Cancel
               </Button>
-              <Button
-                variant="action-primary"
-                type="button"
-                disabled={landingSaveDisabled}
-                onClick={() => {
-                  if (!landingSaveDisabled) save.mutate();
-                }}
-              >
+              <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={() => requestSave()}>
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
               </Button>
             </div>
@@ -2696,6 +2724,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
           {!isNew && !q.isError && seenQData === null ? (
             <p className="py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
+          ) : q.isError ? (
+            // #1540/F-EDITOR-01：详情查询失败不渲染可提交的空表单——显示错误 + Retry；重试成功后由
+            // seenQData===null 的渲染期 hydrate 回填原对象数据。
+            detailError
           ) : (
             <div className="grid gap-5 lg:grid-cols-[minmax(360px,460px)_1fr]">
               <div className="space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
@@ -2740,16 +2772,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
 
   // —— Campaign：整页分栏编辑器 ——
   if (ui.editor === "campaign") {
-    const campaignSaveDisabled =
-      save.isPending ||
-      batchBusy ||
-      domainsBatchEmpty ||
-      detailBlocked ||
-      listsInvalid ||
-      selectorCatalogBlocked ||
-      Boolean(inboundError) ||
-      !String(form.name ?? "").trim() ||
-      offersBlocked;
     return (
       <>
         {!embedded && <SingleLeaveBlocker />}
@@ -2760,7 +2782,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               {(err as Error).message}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] pb-3">
+          <div className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center gap-2 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
             <TextInput
               aria-label="Campaign name"
               style={{ width: 320, maxWidth: "100%" }}
@@ -2804,16 +2826,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               domainId={String(form.domain_id ?? "")}
               inboundParameters={form.inbound_parameters}
             />
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} />
-              <Button
-                variant="action-primary"
-                type="button"
-                disabled={campaignSaveDisabled}
-                onClick={() => {
-                  if (!campaignSaveDisabled) save.mutate();
-                }}
-              >
+              <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={() => requestSave()}>
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
               </Button>
               <ActionIcon variant="default" disabled title="Short link is not available yet" aria-label="Short link">
@@ -2847,7 +2862,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   data-testid="entity-form"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!selectorCatalogBlocked) save.mutate();
+                    if (saveDisabled) return;
+                    submit();
                   }}
                 >
                   <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)]">
@@ -2861,7 +2877,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                             ? "border-[var(--tc-text)] text-[var(--tc-text)]"
                             : "border-transparent text-[var(--tc-muted)]"
                         }`}
-                        onClick={() => setTab(t)}
+                        onClick={() => changeTab(t)}
                       >
                         {t}
                       </button>
@@ -2881,20 +2897,50 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                     {listsInvalid && tab !== "Lists" && (
                       <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
                         Fix the invalid entries in the{" "}
-                        <button type="button" className="tc-link" onClick={() => setTab("Lists")}>
+                        <button type="button" className="tc-link" onClick={() => changeTab("Lists")}>
                           Lists
                         </button>{" "}
                         tab before saving.
                       </p>
                     )}
                     {tab === "Lists" ? (
-                      <CampaignLists
-                        blacklist={String(form.blacklist ?? "")}
-                        whitelist={String(form.whitelist ?? "")}
-                        listMode={String(form.list_mode ?? "blacklist")}
-                        blockRedirect={String(form.block_redirect ?? "")}
-                        onChange={(key, value) => setForm((s) => ({ ...s, [key]: value }))}
-                      />
+                      listsMalformed ? (
+                        // #1540/F-FORM-03：损坏的名单 JSON 保留原文并显式修复；不在表格里静默丢弃规则。
+                        <div data-testid="campaign-lists-repair" className="space-y-4">
+                          <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                            Saved list JSON could not be read. Repair the original text below; it has not been cleared.
+                            Structured editing returns once both lists parse.
+                          </p>
+                          {blackListRepair && !blackListRepair.ok && (
+                            <Textarea
+                              aria-label="Blacklist JSON (repair)"
+                              autosize
+                              minRows={4}
+                              styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
+                              value={blacklistSource}
+                              onChange={(e) => setForm((s) => ({ ...s, blacklist: e.currentTarget.value }))}
+                            />
+                          )}
+                          {whiteListRepair && !whiteListRepair.ok && (
+                            <Textarea
+                              aria-label="Whitelist JSON (repair)"
+                              autosize
+                              minRows={4}
+                              styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
+                              value={whitelistSource}
+                              onChange={(e) => setForm((s) => ({ ...s, whitelist: e.currentTarget.value }))}
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <CampaignLists
+                          blacklist={blacklistSource}
+                          whitelist={whitelistSource}
+                          listMode={String(form.list_mode ?? "blacklist")}
+                          blockRedirect={String(form.block_redirect ?? "")}
+                          onChange={(key, value) => setForm((s) => ({ ...s, [key]: value }))}
+                        />
+                      )
                     ) : (
                       formBody(tabKeys)
                     )}
@@ -3012,7 +3058,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       variant="action-primary"
                       type="submit"
                       data-testid="entity-form-submit"
-                      disabled={campaignSaveDisabled}
+                      disabled={saveDisabled}
                     >
                       {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
                     </Button>
@@ -3534,7 +3580,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                         : undefined
                     : undefined
                 }
-                onClick={() => setTab(t)}
+                onClick={() => changeTab(t)}
               />
             ))}
         </div>
@@ -3551,11 +3597,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         <form
           id={formId}
           data-testid="entity-form"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          className={pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"}
           noValidate={name === "flows" && isNew}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!selectorCatalogBlocked) void submit();
+            if (saveDisabled) return;
+            void submit();
           }}
         >
           <div className="min-h-0 overflow-y-auto px-6 py-5">
