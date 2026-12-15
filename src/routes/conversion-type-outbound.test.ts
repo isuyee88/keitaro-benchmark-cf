@@ -213,8 +213,22 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
   it("applies the same switch to real imported rows and never creates Source requests for disabled rows", async () => {
     await types({ sale: { sendPostback: false }, lead: { sendPostback: true } });
     const rows = [
-      { conversionId: "import-disabled", clickId: "import-one", sourceId: "7", campaignId: "31", status: "approved" },
-      { conversionId: "import-enabled", clickId: "import-two", sourceId: "7", campaignId: "31", status: "lead" },
+      {
+        conversionId: "import-disabled",
+        clickId: "import-one",
+        sourceId: "7",
+        campaignId: "31",
+        status: "approved",
+        revenue: 0,
+      },
+      {
+        conversionId: "import-enabled",
+        clickId: "import-two",
+        sourceId: "7",
+        campaignId: "31",
+        status: "lead",
+        revenue: 0,
+      },
     ];
     const imported = await api("/api/admin/conversions/import", "POST", { rows });
     expect(imported.status).toBe(200);

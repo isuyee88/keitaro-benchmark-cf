@@ -30,17 +30,23 @@ describe("shared conversion input contract", () => {
   it("rejects malformed rows and validates payout and relationship types", () => {
     for (const input of [null, undefined, [], "row", 1])
       expect(validateImportRow(input, 7)).toMatchObject({ error: { row: 7, message: "row must be an object" } });
-    expect(validateImportRow({ conversionId: 123, clickId: 456 }, 1)).toMatchObject({
-      rec: { conversionId: "123", clickId: "456" },
+    expect(validateImportRow({ conversionId: 123, clickId: 456, revenue: 10 }, 1)).toMatchObject({
+      rec: { conversionId: "123", clickId: "456", revenue: 10 },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", payout: "bad" }, 2)).toMatchObject({
+    expect(validateImportRow({ clickId: "k", revenue: 10 }, 1)).toMatchObject({
+      rec: { conversionId: "auto:k:sale", clickId: "k", revenue: 10 },
+    });
+    expect(validateImportRow({ clickId: "k" }, 1)).toMatchObject({
+      error: { field: "revenue", message: "revenue is required" },
+    });
+    expect(validateImportRow({ conversionId: "c", clickId: "k", payout: "bad", revenue: 0 }, 2)).toMatchObject({
       error: { row: 2, field: "payout" },
     });
     // #346：负 payout 合法（rejected 扣回对冲），不再报错。
-    expect(validateImportRow({ conversionId: "c2", clickId: "k2", payout: -1 }, 2)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c2", clickId: "k2", payout: -1, revenue: 0 }, 2)).toMatchObject({
       rec: { conversionId: "c2", clickId: "k2", payout: -1 },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", status: {} }, 3)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c", clickId: "k", status: {}, revenue: 0 }, 3)).toMatchObject({
       error: { row: 3, field: "status" },
     });
   });
