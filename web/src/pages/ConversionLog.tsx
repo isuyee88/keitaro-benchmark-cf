@@ -281,6 +281,7 @@ function ConversionLogView({
     width: logWidths[column.key] ?? 140,
     sortable: CONVERSION_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
+    interactive: !column.missing && Boolean(logEntityForColumn(column.key)),
     render: (row) => {
       const entity = logEntityForColumn(column.key);
       if (!column.missing && entity) {

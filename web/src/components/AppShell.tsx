@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
@@ -269,10 +278,15 @@ export default function AppShell() {
   const branding = useBranding();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const [isDesktop, setIsDesktop] = useState(() => (typeof window === "undefined" ? true : window.innerWidth >= 768));
   // 报表金额币种来自 Settings → Main；由报表/列表页的 useDisplayCurrency() 懒加载，entry 不引入。
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 768,
   );
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  // 桌面侧栏是常驻导航，不吃移动端焦点陷阱/滚动锁；只有窄屏打开时才进入模态闭环。
+  const mobileOpen = !isDesktop && sidebarOpen;
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const node of NAV) {
@@ -291,6 +305,14 @@ export default function AppShell() {
   }
   const [action, setAction] = useState<ActionName | null>(null);
 
+  // 浏览器前进/后退（popstate）时关闭移动侧栏；其余导航由链接/顶栏点击与路由变化联动关闭。
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onPopState = () => setSidebarOpen(false);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [mobileOpen]);
+
   useEffect(() => {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
   }, [pathname, labels]);
@@ -301,10 +323,99 @@ export default function AppShell() {
     }
   };
 
+  // 移动侧栏模态闭环（F-SHELL-01 / F-CROSS-12）：焦点入栏、Tab 循环、Esc 关闭还焦、body 滚动锁。
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const aside = sidebarRef.current;
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    const previousPaddingRight = body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    // 锁住底层页面滚动；保留滚动条宽度避免布局跳动。
+    body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+
+    const focusables = () => {
+      const root = sidebarRef.current;
+      if (!root) return [] as HTMLElement[];
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+        ),
+      ).filter((el) => el.tabIndex >= 0);
+    };
+    const focusFirst = () => {
+      const first = focusables()[0];
+      if (first) first.focus();
+      else aside?.focus();
+    };
+    // 打开后焦点移入侧栏首个可交互项（含禁用但仍可聚焦的说明项）。
+    focusFirst();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+        sidebarToggleRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const root = sidebarRef.current;
+      if (!root) return;
+      const items = focusables();
+      if (items.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (!(active instanceof Node) || !root.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      body.style.overflow = previousOverflow;
+      body.style.paddingRight = previousPaddingRight;
+    };
+  }, [mobileOpen]);
+
+  const closeMobileOverlay = () => {
+    setSidebarOpen(false);
+    sidebarToggleRef.current?.focus();
+  };
+
+  // 点击侧栏以外的顶栏导航/通知/账户等控件时先收侧栏（避免导航后侧栏仍遮住新页面）；
+  // 侧栏内点击、切换按钮与遮罩各自处理，不在此重复关闭。
+  const handleShellClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!mobileOpen) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest("#app-sidebar")) return;
+    if (target.closest('button[aria-controls="app-sidebar"]')) return;
+    if (target.closest('[data-testid="sidebar-overlay"]')) return;
+    setSidebarOpen(false);
+  };
+
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (e: MediaQueryListEvent) => setSidebarOpen(e.matches);
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsDesktop(e.matches);
+      setSidebarOpen(e.matches);
+    };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -332,7 +443,7 @@ export default function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]">
+    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]" onClickCapture={handleShellClickCapture}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
@@ -341,9 +452,11 @@ export default function AppShell() {
       </a>
       <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
         <button
+          ref={sidebarToggleRef}
           type="button"
           aria-label={t("shell.sidebar.toggle")}
           aria-expanded={sidebarOpen}
+          aria-controls="app-sidebar"
           onClick={() => setSidebarOpen((v) => !v)}
           className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
         >
@@ -410,16 +523,21 @@ export default function AppShell() {
         </div>
       </header>
 
-      {sidebarOpen && (
-        <button
-          type="button"
-          aria-label={t("shell.sidebar.close")}
-          onClick={() => setSidebarOpen(false)}
+      {mobileOpen && (
+        <div
+          aria-hidden="true"
+          data-testid="sidebar-overlay"
+          onClick={closeMobileOverlay}
           className="fixed inset-0 top-[44px] z-20 bg-black/30 md:hidden"
         />
       )}
 
       <aside
+        id="app-sidebar"
+        ref={sidebarRef}
+        tabIndex={-1}
+        role={mobileOpen ? "dialog" : undefined}
+        aria-modal={mobileOpen ? true : undefined}
         aria-label={t("shell.sidebar.label")}
         data-testid="app-sidebar"
         inert={!sidebarOpen}
@@ -548,6 +666,7 @@ export default function AppShell() {
       <main
         id="main-content"
         tabIndex={-1}
+        inert={mobileOpen}
         className={[
           "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",

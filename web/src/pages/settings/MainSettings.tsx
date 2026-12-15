@@ -69,13 +69,13 @@ export default function MainSettings({
       onSave={() => onSave(draft)}
     >
       <SettingsRow label="URL path for landings" htmlFor="settings-landing-path">
-        <div className="flex h-[36.8px] overflow-hidden rounded-md border border-[var(--tc-border)]">
-          <span className="grid w-[43px] place-items-center border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
+        <div className="flex h-[36.8px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)]">
+          <span className="grid w-[43px] place-items-center rounded-l-md border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
             /
           </span>
           <input
             id="settings-landing-path"
-            className="w-full border-0 px-3 text-sm outline-none"
+            className="w-full border-0 px-3 text-sm"
             value={draft.landingPath}
             onChange={(e) => set("landingPath", e.target.value)}
           />
@@ -140,6 +140,7 @@ export default function MainSettings({
       <SettingsRow label="Report timezone" htmlFor="settings-report-timezone">
         <div className="flex flex-col gap-2">
           <TimezoneSelect
+            id="settings-report-timezone"
             value={draft.reportTimezone}
             onChange={(v) => set("reportTimezone", v)}
             zones={IANA_LIST}

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -18,6 +19,7 @@ export function HeaderMenu({
   menu = true,
   badge,
   onOpen,
+  menuClassName,
 }: {
   label: string;
   icon: IconName;
@@ -27,6 +29,8 @@ export function HeaderMenu({
   badge?: ReactNode;
   /** 菜单打开时回调（通知面板用于写入已读标记）。 */
   onOpen?: () => void;
+  /** 追加到下拉容器的布局类（如通知面板在窄屏下的宽度约束）。 */
+  menuClassName?: string;
   /** 第二参数为触发器 ref：帮助详情关闭后需还焦到仍挂载的顶栏按钮（菜单项会卸载）。 */
   children: (close: () => void, trigger: RefObject<HTMLButtonElement | null>) => ReactNode;
 }) {
@@ -34,6 +38,9 @@ export function HeaderMenu({
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const baseId = useId();
+  const triggerId = `${baseId}-trigger`;
+  const menuId = `${baseId}-menu`;
   // #611 C03：ArrowUp 打开时聚焦菜单末项（W3C APG menu-button）。
   const focusLastRef = useRef(false);
 
@@ -64,8 +71,22 @@ export function HeaderMenu({
   useEffect(() => {
     if (!open) return;
     const focusEdge = () => {
-      const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+      const container = menuRef.current;
+      if (!container) return false;
+      const items = container.querySelectorAll<HTMLElement>('[role="menuitem"]');
       if (items.length === 0) return false;
+      // 异步内容到达时只在焦点仍在触发器/菜单内（或浏览器未把焦点放到按钮时的 body）才自动聚焦；
+      // 用户已主动把焦点移到搜索框等外部目标时不抢焦点（F-SHELL-02）。
+      const active = document.activeElement;
+      const activeIsInside =
+        active === triggerRef.current ||
+        active === document.body ||
+        active === document.documentElement ||
+        (active instanceof Node && container.contains(active));
+      if (!activeIsInside) {
+        focusLastRef.current = false;
+        return true;
+      }
       items[focusLastRef.current ? items.length - 1 : 0].focus();
       focusLastRef.current = false;
       return true;
@@ -127,10 +148,12 @@ export function HeaderMenu({
     <div ref={ref} className="relative">
       <button
         ref={triggerRef}
+        id={triggerId}
         type="button"
         aria-label={label}
         aria-expanded={open}
         aria-haspopup={menu ? "menu" : undefined}
+        aria-controls={open ? menuId : undefined}
         onClick={toggle}
         onKeyDown={onTriggerKeyDown}
         className="relative grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
@@ -140,10 +163,15 @@ export function HeaderMenu({
       </button>
       {open && (
         <div
+          id={menuId}
           ref={menuRef}
           role={menu ? "menu" : undefined}
+          aria-labelledby={menu ? triggerId : undefined}
           onKeyDown={onMenuKeyDown}
-          className="absolute right-0 top-11 z-50 min-w-56 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg"
+          className={[
+            "absolute right-0 top-11 z-50 max-h-[calc(100dvh-56px)] min-w-56 overflow-y-auto overscroll-contain rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg",
+            menuClassName ?? "",
+          ].join(" ")}
         >
           {children(close, triggerRef)}
         </div>

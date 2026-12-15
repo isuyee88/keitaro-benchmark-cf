@@ -277,6 +277,7 @@ function ClickLogView({
       : "left",
     sortable: CLICK_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
+    interactive: !column.missing && Boolean(logEntityForColumn(column.key)),
     render: (row) => {
       const text = String(column.value(row));
       const entity = logEntityForColumn(column.key);

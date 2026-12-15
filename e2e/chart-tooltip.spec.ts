@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 
 const CURRENT_SINCE = "2026-11-10T16:00:00.000Z";
 const WINDOW = "since=2026-11-11&until=2026-11-14";
@@ -154,3 +155,81 @@ for (const available of [true, false]) {
     await page.screenshot({ path: testInfo.outputPath(`trends-tooltip-${available}.png`), fullPage: true });
   });
 }
+
+// #1542 / F-DASH-14：图表可聚焦，方向键/Home/End/Escape 遍历桶并更新 tooltip；SVG 有 role=img + 摘要，
+// 另有 visually-hidden 数据替代。鼠标 hover 不启用 live 播报（避免打扰），键盘操作才 announce。
+test("Dashboard chart keyboard navigation, ARIA summary and data fallback", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await mockChartApi(page);
+  await page.goto(`/?${WINDOW}`);
+  const chart = page.getByTestId("dashboard-chart");
+  await expect(chart).toHaveAttribute("role", "group");
+  const svg = chart.locator("svg");
+  await expect(svg).toHaveAttribute("role", "img");
+  await expect(svg).toHaveAttribute("aria-label", /Chart from/);
+  const summary = chart.getByTestId("chart-data-summary");
+  await expect(summary.locator("li").first()).toBeVisible();
+  const bucketCount = await summary.locator("li").count();
+  expect(bucketCount).toBeGreaterThanOrEqual(2);
+  await expect(summary.locator("li").first()).toContainText("Clicks 2");
+  await expect(summary.locator("li").first()).toContainText("Cost $0.0035");
+  const firstBucket = (await summary.locator("li").first().locator("span").first().textContent()) ?? "";
+  const lastBucket = (await summary.locator("li").last().locator("span").first().textContent()) ?? "";
+
+  await chart.focus();
+  const tooltip = chart.locator(".tc-chart-tooltip");
+  await page.keyboard.press("ArrowRight");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveAttribute("role", "status");
+  await expect(tooltip).toHaveAttribute("aria-live", "polite");
+  await expect(tooltip).toContainText(firstBucket);
+  await expect(value(page, tooltip, "Clicks")).toHaveText("2");
+  await page.keyboard.press("ArrowRight");
+  await expect(value(page, tooltip, "Clicks")).toHaveText("3");
+  await page.keyboard.press("ArrowLeft");
+  await expect(value(page, tooltip, "Clicks")).toHaveText("2");
+  await page.keyboard.press("End");
+  await expect(tooltip).toContainText(lastBucket);
+  await page.keyboard.press("Home");
+  await expect(tooltip).toContainText(firstBucket);
+  await expect(value(page, tooltip, "Clicks")).toHaveText("2");
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+
+  // 纯鼠标 hover 不切到 live 播报。
+  await chart.scrollIntoViewIfNeeded();
+  await hoverFirstBucket(page);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).not.toHaveAttribute("role", "status");
+
+  const violations = (await new AxeBuilder({ page }).include('[data-testid="dashboard-chart"]').analyze()).violations;
+  expect(violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""))).toEqual([]);
+});
+
+test.describe("Dashboard chart touch (390)", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("tap shows the tooltip and touch scrolling is not blocked", async ({ page }) => {
+    await mockChartApi(page);
+    await page.goto(`/?${WINDOW}`);
+    const chart = page.getByTestId("dashboard-chart");
+    const curve = chart.locator(".tc-chart-line").first();
+    await expect(curve).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const position = await curve.evaluate((element) => {
+      const path = element as SVGPathElement;
+      const first = path.getPointAtLength(0);
+      const matrix = path.getScreenCTM();
+      if (!matrix) throw new Error("Chart curve has no screen coordinates");
+      const screen = new DOMPoint(first.x, first.y).matrixTransform(matrix);
+      return { x: screen.x, y: screen.y };
+    });
+    await page.touchscreen.tap(position.x, position.y);
+    const tooltip = chart.locator(".tc-chart-tooltip");
+    await expect(tooltip).toBeVisible();
+    await expect(value(page, tooltip, "Clicks")).toHaveText("2");
+    // 不阻断触屏滚动：不设 touch-action:none。
+    const touchAction = await chart.locator("svg").evaluate((element) => getComputedStyle(element).touchAction);
+    expect(touchAction).not.toBe("none");
+  });
+});

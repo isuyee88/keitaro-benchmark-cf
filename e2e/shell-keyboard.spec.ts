@@ -188,6 +188,115 @@ test.describe("#611 C03 顶栏菜单键盘（窄屏）", () => {
   });
 });
 
+test.describe("#1542 移动侧栏焦点/键盘闭环（窄屏）", () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+
+  const insideSidebar = (page: Page) => page.evaluate(() => document.activeElement?.closest("#app-sidebar") !== null);
+
+  test("打开后焦点入栏、Tab 循环不穿透、Esc 关闭还焦并恢复滚动锁", async ({ page }) => {
+    await openShell(page);
+    const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+    const sidebar = page.getByTestId("app-sidebar");
+    await expect(toggle).toHaveAttribute("aria-controls", "app-sidebar");
+    await expect(sidebar).toHaveAttribute("id", "app-sidebar");
+    await toggle.focus();
+    await toggle.press("Enter");
+
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(sidebar).not.toHaveAttribute("inert", "");
+    await expect(sidebar).toHaveAttribute("role", "dialog");
+    await expect(page.locator("#main-content")).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveAttribute("aria-hidden", "true");
+    await expect.poll(() => insideSidebar(page)).toBe(true);
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+
+    // Tab / Shift+Tab 在侧栏内循环，不会进入被遮罩的主内容或顶栏。
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      expect(await insideSidebar(page), `Tab #${i + 1} escaped the sidebar`).toBe(true);
+    }
+    await page.keyboard.press("Shift+Tab");
+    expect(await insideSidebar(page)).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(toggle).toBeFocused();
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+    await expect(page.locator("#main-content")).not.toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+
+    // 遮罩点击同样关闭并归还焦点。
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("sidebar-overlay").click({ position: { x: 320, y: 120 } });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveAttribute("inert", "");
+  });
+
+  test("路由变化（含浏览器后退）自动关闭移动侧栏", async ({ page }) => {
+    await openShell(page);
+    const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+    const sidebar = page.getByTestId("app-sidebar");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await sidebar.locator('a[href="/offers"]').click();
+    await expect(page).toHaveURL(/\/offers$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+
+    // 后退（pathname 变化）时自动关闭，不依赖点击链接分支。
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => insideSidebar(page)).toBe(true);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  });
+});
+
+test.describe("#1542 帮助菜单短视口滚动（F-SHELL-06）", () => {
+  test.use({ viewport: { width: 375, height: 400 } });
+
+  test("帮助菜单限制在视口内可滚动，并关联触发器（aria-controls/labelledby）", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem").first()).toBeVisible();
+    const triggerId = await trigger.getAttribute("id");
+    expect(triggerId).toBeTruthy();
+    await expect(trigger).toHaveAttribute("aria-controls", (await menu.getAttribute("id")) as string);
+    await expect(menu).toHaveAttribute("aria-labelledby", triggerId!);
+    const metrics = await menu.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        bottom: box.bottom,
+        viewportHeight: window.innerHeight,
+        overflowY: style.overflowY,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    });
+    expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewportHeight);
+    expect(["auto", "scroll"]).toContain(metrics.overflowY);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+    // 末项可滚动到达。
+    const last = menu.getByRole("menuitem").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+});
+
 test.describe("#541 D09 账户部署身份三态与单次请求", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
