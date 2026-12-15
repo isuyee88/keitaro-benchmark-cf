@@ -67,23 +67,57 @@ export function* iterAddedLines(diffText) {
 /**
  * 扫描 `git diff -U0` 输出的新增行，返回违规列表。
  * 纯函数（无 git / 子进程），便于 node --test 直接构造假 diff 验证。
- * 对每个新增行内容做模式匹配，命中即记一条。
+ *
+ * 只拦**净新增**：同一文件在 diff 中删除的同 token 行可抵扣新增行，用于区分
+ * 「改了既有手写控件（如给现有行加响应式高度）」与「新建手写控件」。
+ * 预算按文件累计、按 token 精确匹配；抵扣只对同一文件的删除行生效，跨文件不共享。
  *
  * @param {string} diffText `git diff -U0 <base>...HEAD -- web/src` 的输出
  * @returns {Array<{file: string, line: number|null, token: string, kind: string, msg: string}>}
  */
 export function scanAddedLines(diffText) {
   const violations = [];
+  const budget = collectRemovedTokens(diffText);
   for (const { file, line, content } of iterAddedLines(diffText)) {
     for (const { re, kind, msg } of PATTERNS) {
       re.lastIndex = 0;
       const hit = re.exec(content);
       if (hit) {
+        const key = `${file}\u0000${hit[0]}`;
+        const remaining = budget.get(key) ?? 0;
+        if (remaining > 0) {
+          budget.set(key, remaining - 1);
+          continue;
+        }
         violations.push({ file, line, token: hit[0], kind, msg });
       }
     }
   }
   return violations;
+}
+
+/** 统计每个文件在 diff 删除行中出现的门禁 token（供新增行抵扣）。 */
+function collectRemovedTokens(diffText) {
+  const counts = new Map();
+  let file = null;
+  for (const line of diffText.split("\n")) {
+    if (line.startsWith("+++")) {
+      file = line.replace(/^\+\+\+\s+(?:b\/)?/, "").trim();
+      continue;
+    }
+    if (line.startsWith("---") || line.startsWith("@@") || !file) continue;
+    if (!line.startsWith("-")) continue;
+    const content = line.slice(1);
+    for (const { re } of PATTERNS) {
+      re.lastIndex = 0;
+      const hit = re.exec(content);
+      if (hit) {
+        const key = `${file}\u0000${hit[0]}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  return counts;
 }
 
 /** 判断某个 git ref 是否存在（本地仓库内可解析）。 */
@@ -124,6 +158,13 @@ export function resolveBase(args, { refExists: existsRef = refExists } = {}) {
 function main() {
   const base = resolveBase(process.argv.slice(2));
   if (!base) {
+    // CI 不能静默跳过：浅克隆/缺 base 时门禁必须明确失败，避免违规改动被放行。
+    if (process.env.CI === "true" || process.env.CI === "1") {
+      console.error(
+        "[design-gates] CI 环境无法解析 base 引用 —— 拒绝 fail-open。请 checkout 完整历史或传入 --base / DESIGN_GATE_BASE。",
+      );
+      return 2;
+    }
     console.warn("[design-gates] 无法解析 base 引用（浅克隆或无 origin/main）——跳过新增检查，不误伤 lint。");
     return 0;
   }

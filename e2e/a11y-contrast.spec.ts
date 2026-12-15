@@ -20,24 +20,14 @@ function contrastOf(rgbA: string, rgbB: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-// #549 A01 五页对比度验收：light/dark 各 5 页 color-contrast=0 + 代表元素 computed 对比 +
-// Appearance 5 主题档冒烟。axe 规则限定 color-contrast（原票 serious 口径）。
-// 退修：全部页面使用代表性**非空**合成行（实体行/点击行/dashboard recent），
+// #549 A01 五页对比度验收：light/soft/dark/dark-hc 各 5 页 color-contrast=0 + 代表元素 computed 对比 +
+// Appearance 主题档冒烟。axe 规则限定 color-contrast（serious/critical 口径）。
+// 全部页面使用代表性**非空**合成行（实体行/点击行/dashboard recent），
 // 等待实际 row 渲染后再 axe/computed——不用空页绿数代替整票。KPI（A02 已独立验收）不在此重复。
 //
-// ⚠️ 本文件仍有 5 条**真实无障碍缺陷**导致的红（2026-12-10 实测，勿改断言放行；缺陷修好后
-// 这些红应自然转绿，并删除本条注记）：
-// 1) Dashboard light/soft color-contrast、Recent Clicks 的 soft axe 复核：
-//    web/src/components/DashboardChart.tsx:219 图例文字用系列线色当**文本色**（13px normal 需 4.5:1）。
-//    light #f5f5f5 底实测：clicks 3.71 / uniques 4.31 / conversions 3.51 / cost 1.64 /
-//    revenue 3.31 / profit 2.47 / roi 2.62；soft #ececef 底 3.43/3.98/3.25/1.52/3.06/2.28/2.43。
-//    修法：图例文字改 `var(--tc-text)`，保留色块（aria-hidden 方块）继续标识系列色。
-// 2) soft /settings/main color-contrast：--tc-muted #6d7174 在 soft --tc-bg #ececef 上仅 4.17:1
-//    （web/src/styles.css:12 与 106-121：soft 档未覆盖 --tc-muted）；修法：soft 块补
-//    `--tc-muted: #5c6063`（#ececef/#f7f7f9/#e4e4e9 均 ≥4.5）。
-// 3) Settings Save 主按钮 computed：web/src/pages/settings/SettingsShell.tsx:61 已改为 Mantine
-//    <Button>（默认 filled 主色）→ 前景 #fff on #1d94c4 = 3.45:1，丢失 --tc-on-success 深前景
-//    （#65c367 上 8.95:1）。修法：恢复 `className="tc-btn tc-btn-primary min-w-[61px]"`。
+// 2026-12-15 复核：旧注释列出的 Trends 图例/soft muted/Settings Save 等缺陷已在当前代码修复，
+// 对应 axe 用例通过；另一批已确认仍存在的对比度缺口（Mantine 主按钮、Logs success/danger 等）
+// 跟踪在 #1543，不在本文件重复写过期说明。
 
 // 页面标题锚点 = 默认 locale（zh-CN，playwright.config.ts 固定）：Click log 标题已 i18n 化，
 // 渲染值为「点击日志」（原英文 "Clicks log" 锚点是页面双语化前的存量值）。
@@ -285,7 +275,17 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
     await expect(input).toBeVisible();
     const cs = await input.evaluate((el) => {
       const s = getComputedStyle(el);
-      return { placeholder: getComputedStyle(el, "::placeholder").color, background: s.backgroundColor };
+      // Spotlight 的 input 自身背景可能是透明；取最近一个非透明祖先的有效底色。
+      let background = s.backgroundColor;
+      let node: HTMLElement | null = el as HTMLElement;
+      while (
+        (!background || background === "transparent" || background === "rgba(0, 0, 0, 0)") &&
+        node?.parentElement
+      ) {
+        node = node.parentElement;
+        background = getComputedStyle(node).backgroundColor;
+      }
+      return { placeholder: getComputedStyle(el, "::placeholder").color, background };
     });
     // 普通文字口径：placeholder 对比输入底 ≥4.5（不硬编码主题色，Mantine 主题随 accent 变）。
     expect(contrastOf(cs.placeholder, cs.background)).toBeGreaterThanOrEqual(4.5);

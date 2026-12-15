@@ -322,16 +322,18 @@ test("Users shows administrator access and limits member actions", async ({ page
   await expect(table.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
 });
 
-test("Integrations：6 张卡片可进详情，账户连接如实禁用", async ({ page }) => {
+test("Integrations：6 张卡片、静态详情页可进，账户连接如实禁用", async ({ page }) => {
   await open(page, "/integrations");
   const cards = page.locator('[data-testid^="integration-"]');
   await expect(cards).toHaveCount(6);
   await expect(page.getByTestId("integration-google-ads")).toContainText("Google Ads");
   await expect(page.getByTestId("integration-facebook-cost")).toContainText("Facebook");
 
-  await page.getByTestId("integration-google-ads").click();
-  await expect(page).toHaveURL(/\/integrations\/google-ads$/);
-  await expect(page.getByRole("heading", { name: "How to integrate with Google Ads?", exact: true })).toBeVisible();
+  // 当前只有静态卡片是详情入口；CAPI 卡片详情入口的 IA 决策跟踪 #1548。
+  await expect(page.locator('a[data-testid^="integration-"]')).toHaveCount(3);
+  await page.getByTestId("integration-facebook-cost").click();
+  await expect(page).toHaveURL(/\/integrations\/facebook-cost$/);
+  await expect(page.getByRole("heading", { name: "How to integrate with Facebook?", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add account" })).toBeDisabled();
   await expect(page.getByLabel("Search account")).toBeDisabled();
   await expect(page.getByText("No accounts connected.")).toBeVisible();

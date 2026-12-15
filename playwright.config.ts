@@ -43,6 +43,29 @@ const CORE_SPECS = [
   "**/flow-filters-v2.spec.ts",
 ];
 
+// #1550：跨页面 UI 审计资产。非阻塞 e2e-report 的 audit job 只跑这一组，
+// 不改变 core/peripheral 的业务分类与用户 2026-12-15「e2e 非阻塞」决策。
+const AUDIT_SPECS = [
+  "**/a11y.spec.ts",
+  "**/a11y-contrast.spec.ts",
+  "**/theme.spec.ts",
+  "**/mobile.spec.ts",
+  "**/keyboard.spec.ts",
+  "**/search-keyboard.spec.ts",
+  "**/shell-keyboard.spec.ts",
+  "**/design-system-audit.spec.ts",
+  "**/i18n.spec.ts",
+  "**/i18n-zh-smoke.spec.ts",
+  "**/shell-i18n.spec.ts",
+  "**/overlay-contract.spec.ts",
+  "**/settings-responsive.spec.ts",
+  "**/column-picker-responsive.spec.ts",
+  "**/trends-toolbar.spec.ts",
+  "**/entity-modal-short-height.spec.ts",
+  "**/chart-tooltip.spec.ts",
+  "**/audit-frontend.spec.ts",
+];
+
 export default defineConfig({
   testDir: "./e2e",
   ...(FLOW_FIXTURE ? { testMatch: "**/flow-shared-stage-fixture.spec.ts" } : {}),
@@ -125,6 +148,11 @@ export default defineConfig({
         {
           name: "peripheral",
           testIgnore: CORE_SPECS,
+          use: { ...devices["Desktop Chrome"] },
+        },
+        {
+          name: "audit",
+          testMatch: AUDIT_SPECS,
           use: { ...devices["Desktop Chrome"] },
         },
       ],
