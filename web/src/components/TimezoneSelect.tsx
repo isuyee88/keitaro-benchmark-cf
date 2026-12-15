@@ -1,9 +1,10 @@
 // TimezoneSelect.tsx —— #947/#942：报表时区可搜索下拉（Combobox 原生，镜像 RelationSelect 模式）。
 // 用 Combobox 而非原生 <select>，是因为 IANA 时区 400+ 项、原生 select 无法输入过滤。
 // 每个选项同时展示标准 UTC 偏移（如 "(UTC+8) Asia/Shanghai"），并支持直接按 "+8" / "UTC-5" / 城市名搜索。
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
 import { utcOffsetLabel } from "../lib/display-timezone";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 export function formatTimezoneOption(zone: string): string {
   const offset = utcOffsetLabel(zone);
@@ -31,13 +32,17 @@ export default function TimezoneSelect({
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const depth = useContext(DialogDepth);
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
   const combobox = useCombobox({
     opened: open,
-    onDropdownClose: () => {
-      setOpen(false);
-      setQuery("");
-    },
+    onDropdownClose: close,
   });
+  // #1545：展开时注册到 dialog-layer 栈顶；Escape 只收起下拉，不关闭所在整页编辑器/Modal。
+  useEscapeLayer(close, open);
   const labeled = useMemo(() => zones.map((z) => ({ zone: z, label: formatTimezoneOption(z) })), [zones]);
   const q = query.trim().toLowerCase();
   const matches = useMemo(
@@ -49,7 +54,7 @@ export default function TimezoneSelect({
     combobox.closeDropdown();
   };
   return (
-    <Combobox store={combobox} withinPortal onOptionSubmit={(v) => choose(v)}>
+    <Combobox store={combobox} withinPortal zIndex={popupZIndex(depth)} onOptionSubmit={(v) => choose(v)}>
       <Combobox.Target withExpandedAttribute>
         <input
           id={id}

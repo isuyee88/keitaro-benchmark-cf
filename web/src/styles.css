@@ -63,6 +63,17 @@
      Mantine theme `scale: 1` + body font-size 16px 现状），不改默认字号数字、不动 html 字号基准，
      因此不引入任何 rem/布局变化；字号语义 token 见 Semantic 层 --tc-font-*。 */
   --mantine-scale: 1;
+
+  /* ── #1545 层级语义 token（低 → 高；与 lib/dialog-layer.ts 的 Z_INDEX 单一真源等值，单测断言）──
+     dropdown：页面级菜单/下拉；popover：页面级浮层（ColumnPicker/HelpTip/Combobox）；
+     modal：Modal 基准（实际按栈深 + depth*10，沿用 310/320…）；
+     modal-popover：Modal 内的 Popover/MultiSelect/DateRange（再叠加所在 Modal 深度）；
+     toast：全局通知（Notifications，最高）。 */
+  --z-dropdown: 200;
+  --z-popover: 250;
+  --z-modal: 300;
+  --z-modal-popover: 350;
+  --z-toast: 400;
 }
 
 :root {

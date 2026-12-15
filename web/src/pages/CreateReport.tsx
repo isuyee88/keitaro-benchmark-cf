@@ -7,6 +7,7 @@ import type { TFunction } from "i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 
 import ColumnPicker from "../components/ColumnPicker";
+import { Z_INDEX } from "../lib/dialog-layer";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
 import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
@@ -748,7 +749,7 @@ export default function CreateReport() {
               position="bottom-start"
               width={272}
               withinPortal={typeof document !== "undefined"}
-              zIndex={350}
+              zIndex={Z_INDEX.popover}
               middlewares={{ flip: true, shift: { padding: 12 } }}
               shadow="lg"
             >
