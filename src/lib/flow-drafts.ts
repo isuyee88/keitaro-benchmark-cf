@@ -646,6 +646,6 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
         /* Preserve the previous complete snapshot. */
       }
   // #379 P1：Flow 写库成功后 bump 全局配置版本（best-effort，失败 TTL 兜底）。
-  await invalidateConfigForEntity(c.env, "flows", String(flowId));
+  await invalidateConfigForEntity(c.env, "flows", String(flowId), "flow_drafts");
   return c.json(created ?? { ok: true, row }, id ? 200 : 201);
 }

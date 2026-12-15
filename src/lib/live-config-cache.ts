@@ -188,6 +188,7 @@ export function resetLiveConfigCacheMemos(): void {
   offerEpochMemo.clear();
   l1RevalidatedAt.clear();
   l1RefreshedAt.clear();
+  l1RevalidationInFlight.clear();
   versionRefreshInFlight = null;
   epochRefreshInFlight.clear();
   memoSwrRefreshInFlight.clear();
@@ -369,11 +370,82 @@ export async function readLiveConfigVersion(
   return value;
 }
 
-/** 管理写路径成功后的全局版本 bump：覆写新随机 token（best-effort，失败 TTL 兜底）。 */
-export async function bumpLiveConfigVersion(env: Env): Promise<void> {
+/** 全局版本 bump 的稳定调用方枚举（结构化日志用；禁止原始错误/token/参数）。 */
+export type LiveConfigBumpCaller =
+  | "admin"
+  | "archive"
+  | "dev_fixture"
+  | "flow_drafts"
+  | "flow_favourites"
+  | "invalidation"
+  | "offer_sync"
+  | "settings"
+  | "v1"
+  | "unknown";
+
+/** bumpLiveConfigVersion 可选日志上下文：caller 为调用方稳定枚举，reason 为稳定阶段/原因枚举。 */
+export interface BumpLiveConfigVersionOptions {
+  caller?: string;
+  reason?: string;
+}
+
+const BUMP_CALLERS: ReadonlySet<string> = new Set<LiveConfigBumpCaller>([
+  "admin",
+  "archive",
+  "dev_fixture",
+  "flow_drafts",
+  "flow_favourites",
+  "invalidation",
+  "offer_sync",
+  "settings",
+  "v1",
+  "unknown",
+]);
+
+const BUMP_REASONS: ReadonlySet<string> = new Set([
+  "clear",
+  "db-unavailable",
+  "default-offer-refs-failed",
+  "default-source-refs-failed",
+  "delete",
+  "entity-epoch-bump-failed",
+  "entity-unsupported",
+  "epoch-bump-failed",
+  "fixture_reset",
+  "flow-campaign-refs-failed",
+  "global_switch",
+  "landing-refs-union-failed",
+  "network-offers-read-failed",
+  "network-offers-truncated",
+  "offer-in-refs-failed",
+  "offer-refs-union-failed",
+  "restore",
+  "retention_purge",
+  "settings_bots",
+  "targeted-overflow",
+  "unexpected-classification",
+  "unknown",
+]);
+
+/** 日志字段只允许白名单稳定枚举；任何未登记/调用方误传的原始值一律记 unknown（不泄露 error/token/参数）。 */
+function stableBumpLogField(value: string | undefined, allowed: ReadonlySet<string>): string {
+  return value !== undefined && allowed.has(value) ? value : "unknown";
+}
+
+/**
+ * 管理写路径成功后的全局版本 bump：覆写新随机 token（best-effort，失败 TTL 兜底）。
+ * 结构化日志带 caller/reason（仅白名单稳定枚举）：用于核实生产是否存在 Cron/offer-sync 等
+ * 隐性全局 bump；不记录 token、原始错误或请求参数。
+ */
+export async function bumpLiveConfigVersion(env: Env, options: BumpLiveConfigVersionOptions = {}): Promise<void> {
+  const caller = stableBumpLogField(options.caller, BUMP_CALLERS);
+  const reason = stableBumpLogField(options.reason, BUMP_REASONS);
+  // 全局换代也推进本 isolate 修订：在途重验/回填不得用旧代次覆盖换代后的 memo/L1。
+  epochRevision += 1;
   const cache = kv(env);
   const token = crypto.randomUUID();
   if (!cache || typeof cache.put !== "function") {
+    console.warn({ event: "livecfg_cache_version_bump_failed", caller, reason });
     versionMemo = { at: Date.now(), value: null };
     liveConfigMemo.clear();
     landingTier.invalidateAll();
@@ -386,6 +458,7 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
   try {
     await cache.put(liveConfigVersionKey, token);
     bumped = true;
+    console.log({ event: "livecfg_cache_version_bump", caller, reason });
     versionMemo = { at: Date.now(), value: token };
     liveConfigMemo.clear();
     landingTier.invalidateAll();
@@ -393,7 +466,7 @@ export async function bumpLiveConfigVersion(env: Env): Promise<void> {
     landingEpochMemo.clear();
     offerEpochMemo.clear();
   } catch {
-    console.warn({ event: "livecfg_cache_version_bump_failed" });
+    console.warn({ event: "livecfg_cache_version_bump_failed", caller, reason });
     versionMemo = { at: Date.now(), value: null };
     liveConfigMemo.clear();
     landingTier.invalidateAll();
@@ -422,10 +495,17 @@ async function writeApiJson(url: string, value: unknown, ttlSeconds: number): Pr
 
 /** 本 isolate 的 L1 快照后台重验节流表：campaignId → 上次重验时刻（ms）。 */
 const l1RevalidatedAt = new Map<string, number>();
+/** 本 isolate 正在进行的 L1 后台重验（同 campaign 并发点击共享同一任务，避免旧快照回写竞态）。 */
+const l1RevalidationInFlight = new Map<string, Promise<L1RevalidationOutcome>>();
+
+/** 后台重验结果：unchanged/unavailable 才允许调用方续期/补写旧快照；changed 由重验自己完成替换或保留删除。 */
+type L1RevalidationOutcome = "unchanged" | "unavailable" | "changed";
 
 /**
  * 快照命中后的后台选择器重验（waitUntil）：读权威 version+epoch，与快照对比；
- * 变化则删除本 colo 快照，使下一击走权威路径并回填；未变化则什么都不做。
+ * 未变化/选择器不可用 → 什么都不做（调用方可续期旧快照）；
+ * 变化 → 立即切换 memos、删除旧 L1/latest，并拉取新配置原地写回 L1 + liveConfigMemo；
+ * 回填失败则保留删除，让下一击走权威路径。
  * 按 CONFIG_SELECTOR_MEMO_MS 节流，避免每击都付一次 KV 读。
  */
 function scheduleL1Revalidation(
@@ -434,12 +514,73 @@ function scheduleL1Revalidation(
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   defer: DeferTask | undefined,
-): void {
-  if (!defer) return;
+): Promise<L1RevalidationOutcome> | null {
+  if (!defer) return null;
+  const existing = l1RevalidationInFlight.get(campaignId);
+  if (existing) return existing;
   const now = Date.now();
-  if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, configSelectorMemoMs(env))) return;
+  if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, configSelectorMemoMs(env))) return null;
   l1RevalidatedAt.set(campaignId, now);
-  defer(revalidateL1Selector(env, campaignId, cacheBase, snapshot).catch(() => null));
+  const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot)
+    .catch((): L1RevalidationOutcome => "changed")
+    .finally(() => {
+      if (l1RevalidationInFlight.get(campaignId) === task) l1RevalidationInFlight.delete(campaignId);
+    });
+  l1RevalidationInFlight.set(campaignId, task);
+  defer(task);
+  return task;
+}
+
+/**
+ * 重验换代后拉取新配置：latest（仅匹配新选择器才复用）→ 本 colo Cache API 内容键 → KV 内容键
+ * → D1 primary 权威回源。内容键含 version+epoch（不可变），任一层命中即可安全回填。
+ */
+async function fetchConfigForRevalidation(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  version: string,
+  token: string | null,
+): Promise<{ config: LiveConfig; latestFresh: boolean } | null> {
+  const cache = kv(env);
+  // 1) 单键 latest：保存/预热可能已写入新选择器快照；匹配则复用并保留（避免误删 fresh latest）。
+  //    此处是权威重验而非热路径：裸读（不带 cacheTtl），避免长边缘缓存返回旧 latest 而误删新 latest。
+  if (cache && typeof cache.get === "function") {
+    try {
+      const raw = await cache.get(liveConfigLatestKey(campaignId));
+      const latest = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
+      if (latest && latest.version === version && latest.token === token) {
+        return { config: latest.config, latestFresh: true };
+      }
+    } catch {
+      /* 读失败按未命中继续 */
+    }
+  }
+  // 2) 本 colo Cache API 新选择器内容键 → 3) KV 内容键 → 4) D1 primary 权威回源。
+  try {
+    const api = await readApiJson(epochScopedApiUrl(version, token, campaignId, cacheBase), isLiveConfig);
+    if (api) return { config: api, latestFresh: false };
+  } catch {
+    /* 继续下一层 */
+  }
+  if (cache && typeof cache.get === "function") {
+    try {
+      const { kvKey } = epochScopedNames(version, token, campaignId);
+      const hit = parseConfig(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
+      if (hit) return { config: hit, latestFresh: false };
+    } catch {
+      /* 继续下一层 */
+    }
+  }
+  if (env.DB) {
+    try {
+      const loaded = await loadLiveClickConfig(env.DB, campaignId, "primary");
+      if (loaded) return { config: loaded, latestFresh: false };
+    } catch {
+      /* 回填失败 → 保留删除 */
+    }
+  }
+  return null;
 }
 
 async function revalidateL1Selector(
@@ -447,22 +588,48 @@ async function revalidateL1Selector(
   campaignId: string,
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
-): Promise<void> {
+): Promise<L1RevalidationOutcome> {
+  const revisionAtStart = epochRevision;
   // 必须绕过 isolate memo 直读权威 KV——serveL1Snapshot 刚把快照里的（可能陈旧的）选择器播种进 memo，
   // 若走 readLiveConfigVersion/readCampaignEpoch 会在 5s 窗口内自证「未变化」，重验形同虚设。
   const version = await readVersionForInvalidation(env);
-  if (version === null) return; // KV 不可用 → 无法核实，保留快照（TTL 兜底）
+  if (version === null) return "unavailable"; // KV 不可用 → 无法核实，保留快照（TTL 兜底）
   const token = await readCampaignEpochAuthoritative(env, campaignId);
-  if (token === undefined) return; // KV 读失败 → 同上
-  if (version === snapshot.version && token === snapshot.token) return;
-  // 选择器已变：把本 isolate 的 memo 换成权威值，并删本 colo 快照与单键 KV 快照 → 下一击走权威路径并回填。
-  versionMemo = { at: Date.now(), value: version };
-  epochMemo.set(campaignId, { token, at: Date.now() });
+  if (token === undefined) return "unavailable"; // KV 读失败 → 同上
+  if (version === snapshot.version && token === snapshot.token) return "unchanged";
+  // 同一 isolate 在重验期间又完成保存：memo 已由保存路径更新，放弃回写避免旧代次覆盖新代次。
+  if (epochRevision !== revisionAtStart) return "changed";
+
+  // 选择器已变：先把本 isolate 的 memo 切到权威值（后续点击不再服务旧快照/旧 memo），并删旧 L1；
+  // 随后拉取新配置原地写回 L1 + liveConfigMemo（原子替换）；回填失败则保留删除让下一击走权威路径。
+  const changedAt = Date.now();
+  versionMemo = { at: changedAt, value: version };
+  epochMemo.set(campaignId, { token, at: changedAt });
   await deleteL1Snapshot(campaignId, cacheBase);
-  const cache = kv(env);
-  if (cache && typeof cache.delete === "function") {
-    await cache.delete(liveConfigLatestKey(campaignId)).catch(() => {});
+
+  const fetched = await fetchConfigForRevalidation(env, campaignId, cacheBase, version, token);
+  // 旧 latest 不再可服务：未复用新 latest 时删除单键（回填成功/失败都执行），避免冷 colo 首击吃旧快照。
+  if (!fetched?.latestFresh) {
+    const cache = kv(env);
+    if (cache && typeof cache.delete === "function") {
+      await cache.delete(liveConfigLatestKey(campaignId)).catch(() => {});
+    }
   }
+  if (!fetched) return "changed";
+  // 重验期间本 isolate 又保存过：不覆盖更新的 memo/L1。
+  if (epochRevision !== revisionAtStart) return "changed";
+
+  const doneAt = Date.now();
+  versionMemo = { at: doneAt, value: version };
+  epochMemo.set(campaignId, { token, at: doneAt });
+  memoSet(epochScopedNames(version, token, campaignId).memoKey, fetched.config);
+  await writeL1Snapshot<LiveConfig>(
+    campaignId,
+    cacheBase,
+    { version, token, config: fetched.config },
+    configL1SnapshotTtlSeconds(env),
+  );
+  return "changed";
 }
 
 /**
@@ -652,8 +819,9 @@ function fillLandingCache(
 }
 
 /**
- * L1 快照命中：把快照的选择器与内容同时播种进本 isolate 的 memo（后续点击 0 I/O），
- * 并按节流触发后台权威重验；重验发现变化即删本 colo 快照，下一击走权威路径。
+ * L1 快照命中：把快照选择器与内容同时播种进本 isolate 的 memo（后续点击 0 I/O），并按节流触发后台权威重验。
+ * 重验未变/选择器不可用 → 续期或补写旧快照；重验发现变化 → 由 revalidateL1Selector 原地替换 L1/memo
+ * （回填失败保留删除），此处不再回写旧快照，避免回填与续期竞态覆盖新配置。
  * 仅在有 defer（302 热路径）时启用——无 executionCtx 的调用方仍走权威路径，避免无界陈旧。
  */
 function serveL1Snapshot(
@@ -669,11 +837,24 @@ function serveL1Snapshot(
   versionMemo = { at: now, value: snapshot.version };
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
-  scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
-  if (source === "kv") {
-    seedL1Snapshot(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config, defer);
+  const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
+  const commitSnapshot = (): Promise<void> | null =>
+    source === "kv"
+      ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config)
+      : refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot);
+  if (revalidation) {
+    // 等重验有结论再续期/补写旧快照：若重验已换代，新版 L1 由重验写回，旧快照不得再覆盖它。
+    defer(
+      revalidation
+        .then(async (outcome) => {
+          if (outcome === "changed") return;
+          await commitSnapshot();
+        })
+        .catch(() => {}),
+    );
   } else {
-    refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot, defer);
+    const task = commitSnapshot();
+    if (task) defer(task);
   }
   onSource?.(source);
   recordCacheOutcome("live-config", "hit", source);
@@ -684,7 +865,7 @@ function serveL1Snapshot(
 const l1RefreshedAt = new Map<string, number>();
 
 /**
- * L1 命中后按「半个 TTL」节流续期（fire-and-forget）。
+ * L1 命中后按「半个 TTL」节流续期（返回待写任务，由调用方决定何时绑 waitUntil）。
  *
  * 为什么需要：L1 条目 TTL 默认 3600s，命中时不会重写。若不续期，活跃 colo 也会每小时过期一次，
  * 每次过期都要重新付「2 次 KV 选择器 + 1 次 KV 内容」的冷读成本（实测 392ms）。
@@ -695,14 +876,31 @@ function refreshL1SnapshotTtl(
   campaignId: string,
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
-  defer: DeferTask,
-): void {
+): Promise<void> | null {
   const intervalMs = (configL1SnapshotTtlSeconds(env) * 1000) / 2;
   const now = Date.now();
   const last = l1RefreshedAt.get(campaignId);
-  if (last !== undefined && now - last < intervalMs) return;
+  if (last !== undefined && now - last < intervalMs) return null;
   l1RefreshedAt.set(campaignId, now);
-  defer(writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snapshot, configL1SnapshotTtlSeconds(env)).catch(() => {}));
+  return writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snapshot, configL1SnapshotTtlSeconds(env)).catch(() => {});
+}
+
+/** 构造 L1 快照写入任务（开关关闭 → null）；调用方负责绑 waitUntil。 */
+function l1SeedTask(
+  env: Env,
+  campaignId: string,
+  cacheBase: string | undefined,
+  version: string,
+  token: string | null,
+  config: LiveConfig,
+): Promise<void> | null {
+  if (!configL1SnapshotEnabled(env)) return null;
+  return writeL1Snapshot<LiveConfig>(
+    campaignId,
+    cacheBase,
+    { version, token, config },
+    configL1SnapshotTtlSeconds(env),
+  ).catch(() => {});
 }
 
 /**
@@ -722,15 +920,9 @@ function seedL1Snapshot(
   config: LiveConfig,
   defer: DeferTask | undefined,
 ): void {
-  if (!defer || !configL1SnapshotEnabled(env)) return;
-  defer(
-    writeL1Snapshot<LiveConfig>(
-      campaignId,
-      cacheBase,
-      { version, token, config },
-      configL1SnapshotTtlSeconds(env),
-    ).catch(() => {}),
-  );
+  if (!defer) return;
+  const task = l1SeedTask(env, campaignId, cacheBase, version, token, config);
+  if (task) defer(task);
 }
 
 /**
@@ -1259,7 +1451,7 @@ export async function prewarmCampaignLiveConfig(env: Env, campaignId: string): P
 }
 
 /** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键；若数量可控则主动推新配置到 KV。 */
-async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<void> {
+async function invalidateCampaigns(env: Env, campaignIds: string[], caller: string = "invalidation"): Promise<void> {
   const version = await readVersionForInvalidation(env);
   versionMemo = { at: Date.now(), value: version };
   const cache = kv(env);
@@ -1268,7 +1460,7 @@ async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<voi
     const token = await bumpCampaignEpochWithToken(env, campaignId);
     if (!token) {
       console.warn({ event: "livecfg_invalidation_epoch_bump_failed" });
-      await conservativeInvalidationFallback(env, "epoch-bump-failed");
+      await conservativeInvalidationFallback(env, "epoch-bump-failed", caller);
       return;
     }
     // 本 isolate 的 memo 定向删除（vid+tid 分片键：旧代自此不可达；迭代删除同 campaign 所有分片条目）。
@@ -1306,9 +1498,13 @@ async function invalidateCampaigns(env: Env, campaignIds: string[]): Promise<voi
  * 代次写失败 → 保守全局 bump（服务降级为全量失效，绝不静默保留旧值）。
  * 保留本函数供精确清理与旧调用兼容；批量入口见 invalidateConfigForEntity。
  */
-export async function invalidateLiveClickConfig(env: Env, campaignId?: string): Promise<void> {
+export async function invalidateLiveClickConfig(
+  env: Env,
+  campaignId?: string,
+  caller: string = "invalidation",
+): Promise<void> {
   if (!campaignId) return;
-  await invalidateCampaigns(env, [campaignId]);
+  await invalidateCampaigns(env, [campaignId], caller);
 }
 
 /** #445：受影响 Campaign 集合。取所有引用路径，宁可多清也不能漏清（漏清=陈旧路由）。
@@ -1505,45 +1701,59 @@ async function affectedCampaignIds(env: Env, entity: string, id: string): Promis
  * 定向失效在 `offers` 编辑/停用时会同步 bump `offerEpoch`，并在 `offerEpoch`/`landingEpoch`
  * 写失败时回退 `conservativeInvalidationFallback`（全局 version bump），绝不静默放行陈旧条目。
  */
-export async function invalidateConfigForEntity(env: Env, entity: string, id: string): Promise<void> {
-  return invalidateConfigForEntities(env, entity, [id]);
+export async function invalidateConfigForEntity(
+  env: Env,
+  entity: string,
+  id: string,
+  caller: string = "invalidation",
+): Promise<void> {
+  return invalidateConfigForEntities(env, entity, [id], caller);
 }
 
 /**
  * #665 P3：批量定向失效——把批量编辑/改状态涉及的多条实体合并为一次去重 Campaign 失效（最多 1 次全局 bump），
  * 避免循环逐条触发全局 `livecfg:v1:version` 写冲击 KV 单键 1/s 限制。
+ * caller 仅用于保守全局回退的结构化日志（稳定枚举，缺省 invalidation）。
  */
-export async function invalidateConfigForEntities(env: Env, entity: string, rawIds: readonly string[]): Promise<void> {
+export async function invalidateConfigForEntities(
+  env: Env,
+  entity: string,
+  rawIds: readonly string[],
+  caller: string = "invalidation",
+): Promise<void> {
   const ids = [...new Set(rawIds.filter(Boolean))];
   if (ids.length === 0) return;
-  if (env.CLICK_CACHE_INVALIDATION === "global") return bumpLiveConfigVersion(env);
+  if (env.CLICK_CACHE_INVALIDATION === "global") {
+    return bumpLiveConfigVersion(env, { caller, reason: "global_switch" });
+  }
   const mergedCampaigns = new Set<string>();
   for (const id of ids) {
     let affected: AffectedSet;
     try {
       affected = await affectedCampaignIds(env, entity, id);
     } catch {
-      return conservativeInvalidationFallback(env, "unexpected-classification");
+      return conservativeInvalidationFallback(env, "unexpected-classification", caller);
     }
-    if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage);
+    if (affected.status !== "complete") return conservativeInvalidationFallback(env, affected.stage, caller);
     for (const cid of affected.ids) {
       mergedCampaigns.add(cid);
-      if (mergedCampaigns.size > MAX_TARGETED) return conservativeInvalidationFallback(env, "targeted-overflow");
+      if (mergedCampaigns.size > MAX_TARGETED)
+        return conservativeInvalidationFallback(env, "targeted-overflow", caller);
     }
   }
   if (mergedCampaigns.size === 0) return;
   if (entity === "offers") {
     const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
-    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed");
+    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed", caller);
   } else if (entity === "landings") {
     const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
-    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed");
+    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed", caller);
   }
-  await invalidateCampaigns(env, [...mergedCampaigns]);
+  await invalidateCampaigns(env, [...mergedCampaigns], caller);
 }
 
 /** 保守回退：部分失败不得把已知子集计为成功；事件只含稳定枚举 stage，不带原始错误/参数/token/ID。 */
-function conservativeInvalidationFallback(env: Env, stage: string): Promise<void> {
+function conservativeInvalidationFallback(env: Env, stage: string, caller: string = "invalidation"): Promise<void> {
   console.warn({ event: "livecfg_invalidation_incomplete", stage });
-  return bumpLiveConfigVersion(env);
+  return bumpLiveConfigVersion(env, { caller, reason: stage });
 }

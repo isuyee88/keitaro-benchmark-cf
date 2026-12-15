@@ -151,7 +151,7 @@ export async function handleBundlePublish(c: Context<{ Bindings: Env }>, adapter
       if (c.env.DOMAIN_CONFIG_CACHE) {
         const ttl = contentWriteTtlSeconds(c.env);
         await publishClickKernelBundle(c.env.DOMAIN_CONFIG_CACHE, res.bundle, ttl).catch(() => false);
-        await invalidateConfigForEntity(c.env, "campaign", campaignId).catch(() => {});
+        await invalidateConfigForEntity(c.env, "campaign", campaignId, "v1").catch(() => {});
       }
     },
   });

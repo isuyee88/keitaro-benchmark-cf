@@ -288,7 +288,7 @@ async function persistSettingWithGuards(
   await refreshRuntimeSettings(env);
   // Global Bot settings are embedded in each routing snapshot. A new generation
   // retires those snapshots without purging unrelated cached assets.
-  if (key === "bots") await bumpLiveConfigVersion(env);
+  if (key === "bots") await bumpLiveConfigVersion(env, { caller: "settings", reason: "settings_bots" });
   return { ok: true };
 }
 
