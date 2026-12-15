@@ -147,3 +147,35 @@ export function toRowPage(page: number): number {
 export function fromRowPage(rowPage: number): number {
   return Math.max(0, Math.trunc(rowPage) - 1);
 }
+
+/** #1539：是否有用户可见的筛选条件（排序/分页/页大小/时间范围不算筛选）。 */
+export function hasActiveCampaignListFilters(state: CampaignListState): boolean {
+  return Boolean(
+    state.q ||
+    state.state ||
+    state.group ||
+    state.source ||
+    state.network ||
+    state.dns ||
+    state.clicks ||
+    state.landing ||
+    state.favourite,
+  );
+}
+
+/** #1539：清空全部筛选（保留排序、页大小与时间范围），并回到第一页，供空态「Clear filters」使用。 */
+export function clearCampaignListFilters(state: CampaignListState): CampaignListState {
+  return {
+    ...state,
+    q: "",
+    state: "",
+    group: "",
+    source: "",
+    network: "",
+    dns: "",
+    clicks: undefined,
+    landing: undefined,
+    favourite: undefined,
+    page: 0,
+  };
+}

@@ -102,12 +102,13 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                 title: "Type",
                 width: 180,
                 render: (rule, i) => (
+                  // #1539：TcDataTable 会按表头客户端重排；编辑/删除必须用稳定原始索引 __i，而非显示索引 i。
                   <select
                     data-testid={`${key}-row-${i}`}
                     aria-label={`${label} rule ${i + 1} type`}
                     className="tc-select w-full"
                     value={rule.type}
-                    onChange={(e) => updateRule(key, rows, i, { type: e.target.value as ListRule["type"] })}
+                    onChange={(e) => updateRule(key, rows, rule.__i, { type: e.target.value as ListRule["type"] })}
                   >
                     {LIST_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>
@@ -129,7 +130,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                           aria-label={`${label} rule ${i + 1} value`}
                           className="tc-select w-full"
                           value={rule.value}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.target.value })}
                         >
                           <option value="">Choose a class…</option>
                           {LIST_IP_CLASS_VALUES.map((value) => (
@@ -143,7 +144,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                           aria-label={`${label} rule ${i + 1} value`}
                           className="tc-select w-full"
                           value={rule.value.toUpperCase()}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.target.value })}
                         >
                           <option value="">Choose a country…</option>
                           {rule.value && !COUNTRIES.some((c) => c.code === rule.value.toUpperCase()) && (
@@ -161,7 +162,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                           className="tc-input w-full"
                           placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
                           value={rule.value}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.target.value })}
                         />
                       )}
                       {error && (
@@ -186,7 +187,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                       onClick={() =>
                         commit(
                           key,
-                          rows.filter((_, j) => j !== i),
+                          rows.filter((_, j) => j !== rule.__i),
                         )
                       }
                     >
