@@ -3,7 +3,8 @@
 // 幂等：conversions.conversion_id 唯一键；全等重放 changes=0，合法状态/金额变化原子更新。
 //       归因冲突拒绝写入；有变化的出站任务随同一事务版本化，避免全等重放重复外发。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { CLICK_ATTRIBUTION_MAX_WINDOW_MS } from "../../shared/click-attribution";
 import { hasControlChar } from "../lib/control-chars";
 import { drainConversionContexts } from "../lib/conversion-context";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
@@ -12,7 +13,7 @@ import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { resolveClickIdLookupKey } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
-import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
+import { normalizeCurrency, normalizeUnique, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import {
   AttributionConflictError,
@@ -180,11 +181,13 @@ function redactInboundPostbackUrl(url: URL): string {
 }
 
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
-postback.on(["GET", "POST"], "/", async (c) => {
+async function handlePostback(c: Context<{ Bindings: Env }>) {
   const env = c.env;
+  const method = c.req.method;
+  // 联盟 URL 校验常用 GET/HEAD/OPTIONS；不写转化但保持 200，避免被平台判定不可用。
+  if (method === "HEAD" || method === "OPTIONS") return c.body(null, 200);
   const requestUrl = new URL(c.req.url);
   const redactedUrl = redactInboundPostbackUrl(requestUrl);
-  const method = c.req.method;
   const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
   const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
   const auth = headerKey || queryKey;
@@ -325,118 +328,86 @@ postback.on(["GET", "POST"], "/", async (c) => {
 
   const authEntity = authNetworkId ? { entityType: "network_id", entityId: authNetworkId } : undefined;
 
-  // 2) body 校验（结构非法 → HTTP 200 + 提示文案，不写转化）
+  // 2) body 读取：尽量解析；格式/Content-Type 异常不阻断参数读取（query/form/JSON 均可）。
   const runtime = await loadRuntimeSettings(env);
   const aliasConfig = runtime.postbackAliases as unknown as Record<string, string[]>;
   let rawBody: unknown;
   const queryParams = new URLSearchParams(requestUrl.search);
   let params = queryParams;
-  try {
-    const contentType = (c.req.header("content-type") ?? "").toLowerCase();
-    if (method === "GET") {
-      rawBody = undefined;
-    } else if (contentType.includes("application/json")) {
-      rawBody = await c.req.json();
-    } else if (contentType.includes("application/x-www-form-urlencoded")) {
-      params = new URLSearchParams(await c.req.text());
-      for (const [key, value] of queryParams) params.append(key, value);
-      rawBody = undefined;
-    } else {
-      // 兼容联盟平台发无 Content-Type 或空 body 的 POST（参数在 query string 中）。
+  if (method !== "GET") {
+    try {
+      const contentType = (c.req.header("content-type") ?? "").toLowerCase();
       const text = (await c.req.text()).trim();
-      if (text.length === 0) {
-        rawBody = undefined;
-      } else {
-        return rejectWith200(
-          400,
-          "unsupported content-type",
-          "Unsupported Content-Type for non-empty POST body (expected application/json or application/x-www-form-urlencoded).",
-          { content_type: contentType || null },
-          authEntity,
-        );
+      if (text.length > 0) {
+        if (contentType.includes("application/json")) {
+          try {
+            rawBody = JSON.parse(text);
+          } catch {
+            rawBody = undefined;
+          }
+        } else if (contentType.includes("application/x-www-form-urlencoded")) {
+          params = new URLSearchParams(text);
+          for (const [key, value] of queryParams) params.append(key, value);
+        } else {
+          // 兼容无 Content-Type 或 text/plain 的联盟回调：先尝试 JSON，再按表单/query 处理。
+          try {
+            rawBody = JSON.parse(text);
+          } catch {
+            params = new URLSearchParams(text);
+            for (const [key, value] of queryParams) params.append(key, value);
+          }
+        }
       }
+    } catch {
+      /* 读取失败时继续使用 query 参数，不阻断联盟 URL 校验。 */
     }
-  } catch {
-    return rejectWith200(400, "invalid postback body", "Failed to parse postback request body.", undefined, authEntity);
   }
   if (rawBody !== undefined && (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))) {
-    return rejectWith200(400, "invalid postback body", "Postback JSON body must be an object.", undefined, authEntity);
+    rawBody = undefined;
   }
   const body = normalizedBody(rawBody, params, aliasConfig);
   const attributionFields = ["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const;
-  if (
-    attributionFields.some(
-      (key) =>
-        body[key] !== undefined &&
-        (typeof body[key] !== "string" || body[key]!.length > 128 || hasControlChar(body[key]!)),
-    )
-  ) {
-    return rejectWith200(
-      400,
-      "invalid attribution field",
-      "One or more attribution fields (campaignId/offerId/flowId/landingId/sourceId) are invalid.",
-      { click_id: typeof body.clickId === "string" ? body.clickId.slice(0, 256) : null },
-      authEntity,
-    );
+  for (const key of attributionFields) {
+    const raw = (body as unknown as Record<string, unknown>)[key];
+    if (raw === undefined) continue;
+    const value =
+      typeof raw === "string" ? raw.trim() : typeof raw === "number" && Number.isFinite(raw) ? String(raw) : "";
+    if (!value || value.length > 128 || hasControlChar(value)) {
+      delete (body as unknown as Record<string, unknown>)[key];
+    } else {
+      (body as unknown as Record<string, unknown>)[key] = value;
+    }
   }
-  const normalizedStatus = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
-  if (!normalizedStatus.ok) {
-    return rejectWith200(
-      400,
-      normalizedStatus.error,
-      `Invalid status training parameter (${normalizedStatus.error}).`,
-      {
-        status_raw: body.status ?? null,
-        click_id: typeof body.clickId === "string" ? body.clickId.slice(0, 256) : null,
-      },
-      authEntity,
-    );
-  }
-  const optionalTidEnabled = /^(true|1|on)$/i.test((env.POSTBACK_OPTIONAL_TID ?? "").trim());
-  const allowMissingTid = optionalTidEnabled || body.hasExplicitEmptyTid === true;
+  const statusResult = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
+  const rawStatus = typeof body.status === "string" ? body.status.trim() : undefined;
+  const normalizedStatus = statusResult.ok
+    ? statusResult
+    : {
+        ok: true as const,
+        status: rawStatus || undefined,
+        statusRaw: rawStatus || undefined,
+        recognized: false,
+      };
   if (typeof body.clickId !== "string" || body.clickId.length === 0 || body.clickId.length > 2048) {
     return rejectWith200(
       400,
       "missing clickId",
-      "Missing or invalid subid / clickId parameter; postback endpoint is reachable, conversion not recorded.",
+      "Missing or invalid Sub ID / clickId parameter; postback endpoint is reachable, conversion not recorded.",
       { conversion_id: body.conversionId ?? null, status_raw: normalizedStatus.statusRaw ?? null },
       authEntity,
     );
   }
   if (typeof body.conversionId === "string" && body.conversionId.trim().length > 0) {
-    if (body.conversionId.length > 128) {
-      return rejectWith200(
-        400,
-        "invalid conversionId",
-        "conversionId (tid) exceeds maximum length of 128 characters.",
-        { click_id: body.clickId.slice(0, 256) },
-        authEntity,
-      );
-    }
     body.conversionId = body.conversionId.trim();
-  } else if (allowMissingTid && body.conversionId === undefined) {
+    if (body.conversionId.length > 512) {
+      body.conversionId = `tid:${(await sha256Hex(body.conversionId)).slice(0, 64)}`;
+    }
+  } else {
     // 缺省 tid 或显式 tid= 时暂占位，待 clickId/status 解析完成后按 subid+status 派生稳定键。
     body.conversionId = "";
-  } else {
-    return rejectWith200(
-      400,
-      "missing conversionId",
-      "Missing required conversionId (tid) parameter; conversion not recorded.",
-      { click_id: body.clickId.slice(0, 256), status_raw: normalizedStatus.statusRaw ?? null },
-      authEntity,
-    );
   }
-  const createdAt = normalizeConversionDate(body.createdAt);
-  if (createdAt === null) {
-    return rejectWith200(
-      400,
-      "date must be ISO-8601 or YYYYMMDD",
-      "Invalid date parameter; expected ISO-8601 or YYYYMMDD.",
-      { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
-      authEntity,
-    );
-  }
-  // F5：金额/币种/唯一标记严格校验；非法值明确提示，不静默落 0。
+  const createdAt = normalizeConversionDate(body.createdAt) ?? undefined;
+  // 金额是核心入账事实：非法金额仍提示并不落库；其余字段尽量宽松。
   const revenue = parseMoney(body.revenue);
   const payout = parseMoney(body.payout);
   const cost = parseMoney(body.cost);
@@ -449,28 +420,11 @@ postback.on(["GET", "POST"], "/", async (c) => {
       authEntity,
     );
   }
-  const currency = normalizeCurrency(body.currency);
-  if (currency === null) {
-    return rejectWith200(
-      400,
-      "currency must be ISO-4217 (3 letters)",
-      "currency must be an ISO-4217 3-letter code.",
-      { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
-      authEntity,
-    );
-  }
-  if (body.isUnique !== undefined && typeof body.isUnique !== "boolean") {
-    return rejectWith200(
-      400,
-      "isUnique must be boolean",
-      "isUnique must be a boolean.",
-      { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
-      authEntity,
-    );
-  }
+  const currency = normalizeCurrency(body.currency) ?? normalizeCurrency(runtime.main.currency) ?? "USD";
+  const isUnique = normalizeUnique(body.isUnique) === true;
 
-  // 3) clickId 有效性归因键阶梯（#UnifiedClickId，回传全格式在线）
-  const windowMs = runtime.main.attributionWindowMinutes * 60_000;
+  // 3) Sub ID / clickId 归因键阶梯（#UnifiedClickId，回传全格式在线）。
+  // 只要 clickId 确实能解析到已记录的点击即可入账；不再用归因窗口/额外归属校验丢弃延迟转化。
   const clickKey = resolveClickIdLookupKey(body.clickId) ?? decodeOutboundSubIdToUuid(body.clickId);
   let clickPayload: Ct3TokenPayload | null;
   if (clickKey) {
@@ -492,16 +446,6 @@ postback.on(["GET", "POST"], "/", async (c) => {
           422,
           "attribution_context_expired",
           "Click attribution context has expired; conversion not recorded.",
-          { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
-          authEntity,
-        );
-      }
-      const clickAt = Date.parse(fallback.record.clickAt);
-      if (!Number.isFinite(clickAt) || Date.now() - clickAt > windowMs) {
-        return rejectWith200(
-          422,
-          "attribution_window_exceeded",
-          "Click is outside the configured attribution window; conversion not recorded.",
           { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
           authEntity,
         );
@@ -534,15 +478,6 @@ postback.on(["GET", "POST"], "/", async (c) => {
         );
       }
       const record = lookup.record;
-      if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
-        return rejectWith200(
-          422,
-          "attribution_window_exceeded",
-          "Click is outside the configured attribution window; conversion not recorded.",
-          { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
-          authEntity,
-        );
-      }
       clickPayload = {
         clickId: clickKey,
         campaignId: record.campaignId,
@@ -556,7 +491,12 @@ postback.on(["GET", "POST"], "/", async (c) => {
       };
     }
   } else {
-    clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, windowMs);
+    clickPayload = await ct3.verify(
+      body.clickId,
+      env.CLICK_TOKEN_SECRET,
+      env.CLICK_TOKEN_SECRET_PREVIOUS,
+      CLICK_ATTRIBUTION_MAX_WINDOW_MS,
+    );
     if (!clickPayload) {
       return rejectWith200(
         422,
@@ -570,52 +510,6 @@ postback.on(["GET", "POST"], "/", async (c) => {
   const campaignEntity = clickPayload.campaignId
     ? { entityType: "campaign_id", entityId: clickPayload.campaignId }
     : authEntity;
-
-  if (
-    attributionFields.some(
-      (field) =>
-        body[field] !== undefined &&
-        (clickPayload.attributionLocked === true || Boolean(clickPayload[field])) &&
-        body[field] !== (clickPayload[field] ?? ""),
-    )
-  ) {
-    return rejectWith200(
-      400,
-      "signed attribution cannot be overridden",
-      "Signed click attribution cannot be overridden by postback parameters.",
-      { click_id: clickPayload.clickId, conversion_id: body.conversionId },
-      campaignEntity,
-    );
-  }
-
-  // #666 A2：Network 密钥只能回传归属本 Network 的点击（点击 → offer → network_id），防跨联盟伪造。
-  if (authNetworkId !== null) {
-    const ownerOfferId = body.offerId ?? clickPayload.offerId;
-    let owner: { network_id: string | number | null } | null;
-    try {
-      owner = ownerOfferId
-        ? await queryOne<{ network_id: string | number | null }>(env.DB, "SELECT network_id FROM offers WHERE id = ?", [
-            ownerOfferId,
-          ])
-        : null;
-    } catch {
-      return failServer(
-        503,
-        "postback auth unavailable",
-        { click_id: clickPayload.clickId, conversion_id: body.conversionId },
-        campaignEntity,
-      );
-    }
-    if (!owner || owner.network_id == null || String(owner.network_id) !== authNetworkId) {
-      return rejectWith200(
-        403,
-        "postback key not authorized for this click",
-        "This network postback key is not authorized for the click's offer.",
-        { click_id: clickPayload.clickId, conversion_id: body.conversionId, network_id: authNetworkId },
-        campaignEntity,
-      );
-    }
-  }
 
   // #1188 P0-1：status 缺失或未命中配置/训练类型时，按 POSTBACK_STATUS_MODE 决定忽略（默认）或允许。
   // 无论何种结果均返回 HTTP 200 并写入完整入站日志（含 payout/revenue/url 等，便于追溯）。
@@ -684,17 +578,17 @@ postback.on(["GET", "POST"], "/", async (c) => {
     conversionId: persistedConversionId,
     rawTid: body.conversionId,
     clickId: clickPayload.clickId,
-    campaignId: body.campaignId ?? clickPayload.campaignId,
-    offerId: body.offerId ?? clickPayload.offerId,
-    flowId: body.flowId ?? clickPayload.flowId,
-    landingId: body.landingId ?? clickPayload.landingId,
-    sourceId: body.sourceId ?? clickPayload.sourceId,
+    campaignId: clickPayload.campaignId || body.campaignId,
+    offerId: clickPayload.offerId || body.offerId,
+    flowId: clickPayload.flowId || body.flowId,
+    landingId: clickPayload.landingId || body.landingId,
+    sourceId: clickPayload.sourceId || body.sourceId,
     revenue,
     payout,
     cost,
     currency,
     networkScope,
-    isUnique: body.isUnique === true,
+    isUnique,
     status: normalizedStatus.status,
     statusRaw: normalizedStatus.statusRaw,
     createdAt,
@@ -897,4 +791,9 @@ postback.on(["GET", "POST"], "/", async (c) => {
       campaignEntity,
     );
   }
-});
+}
+
+// 联盟侧 URL 校验可能带尾斜杠或探测 HEAD/OPTIONS；两种路径都返回 200。
+postback.on(["GET", "POST", "HEAD"], "/", handlePostback);
+postback.on(["GET", "POST", "HEAD"], "/*", handlePostback);
+postback.options("*", (c) => c.body(null, 200));

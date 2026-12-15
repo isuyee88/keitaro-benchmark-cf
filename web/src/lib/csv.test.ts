@@ -1,7 +1,7 @@
 // csv.test.ts —— CSV 解析边界（引号、换行、CRLF、BOM、空行）。
 import { describe, it, expect } from "vitest";
 
-import { parseCsv } from "./csv";
+import { detectCsvDelimiter, parseCsv } from "./csv";
 
 describe("parseCsv", () => {
   it("基础行/列拆分与 BOM 剥离", () => {
@@ -30,6 +30,20 @@ describe("parseCsv", () => {
     expect(parseCsv("a,b,\r\n1,2,\r\n\r\n")).toEqual([
       ["a", "b", ""],
       ["1", "2", ""],
+    ]);
+  });
+
+  it("detects and parses Tab (Excel paste), semicolon and comma delimiters", () => {
+    expect(detectCsvDelimiter("a\tb\tc\r\n1\t2\t3")).toBe("\t");
+    expect(detectCsvDelimiter("a;b;c\n1;2;3")).toBe(";");
+    expect(detectCsvDelimiter("a,b,c\n1,2,3")).toBe(",");
+    expect(parseCsv("conversion_id;click_id;revenue\nc1;k1;12,5", ";")).toEqual([
+      ["conversion_id", "click_id", "revenue"],
+      ["c1", "k1", "12,5"],
+    ]);
+    expect(parseCsv("a\tb\r\n1\t2", "\t")).toEqual([
+      ["a", "b"],
+      ["1", "2"],
     ]);
   });
 });
