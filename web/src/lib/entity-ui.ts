@@ -368,3 +368,30 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
 export function defaultVisibleColumns(name: EntityName): string[] {
   return ENTITY_UI[name].columns.filter((c) => c.defaultVisible !== false).map((c) => c.key);
 }
+
+/** 仅存在于 landing progression 查询的 LP 指标列（其余指标由 dimension/network stats 提供）。 */
+export const LP_METRIC_KEYS: ReadonlySet<MetricKey> = new Set<MetricKey>(["lpViews", "lpClicks", "lpCtr"]);
+
+export interface EntityMetricSourceState {
+  /** 查询是否已成功返回（成功前导出不保证指标真实）。 */
+  isSuccess: boolean;
+}
+
+/**
+ * #1539 导出可信度：返回仍阻塞 CSV 导出的指标源（null = 可立即导出）。
+ * 任何可见指标列都要求 stats 查询已成功；而 LP 列还要求 landing progression 查询已成功，
+ * 否则 CSV 会静默写出 “—”。组件据此 await 对应查询，失败则中止导出且不下载文件。
+ */
+export function entityExportMetricGap(input: {
+  /** 当前可见列里是否存在任意 metric 列。 */
+  metricColumnsVisible: boolean;
+  /** 当前可见列里是否存在 LP-only 指标列（/landings）。 */
+  lpMetricColumnsVisible?: boolean;
+  stats: EntityMetricSourceState;
+  landingProgression?: EntityMetricSourceState;
+}): "stats" | "landing-progression" | null {
+  if (input.metricColumnsVisible && !input.stats.isSuccess) return "stats";
+  if (input.lpMetricColumnsVisible && input.landingProgression && !input.landingProgression.isSuccess)
+    return "landing-progression";
+  return null;
+}

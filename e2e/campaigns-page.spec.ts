@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
+import { mockEditorApi } from "./entity-editor-helpers";
 
 interface Row {
   id: string;
@@ -1286,5 +1287,171 @@ test.describe("campaigns page #538 bulk actions and #539 pager", () => {
     await expect(page.getByTestId("campaigns-mantine-empty")).toBeVisible();
     await expect(totals).toContainText("Clicks: 0");
     await expect(totals).toContainText("Revenue (confirmed): $0.00");
+  });
+});
+
+test.describe("campaigns page #1539 URL state and bulk reconciliation", () => {
+  test("same-route group filter link, browser back/forward and external params stay in sync", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    const { listRequests } = await mockApi(page);
+    await page.goto("/campaigns");
+    const rows = page.getByTestId("campaigns-table").locator("tbody tr");
+    await expect(rows).toHaveCount(25);
+
+    // 点击组列链接（同路由 <Link>）：URL 改变后列表必须按该组过滤，而不是被旧本地 state 覆盖。
+    await rows.first().getByRole("link", { name: "Group A" }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBe("Group A");
+    await expect(page.getByTestId("campaigns-filter-group").getByRole("combobox")).toHaveValue("Group A");
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("group") === "Group A")).toBe(true);
+    await expect(rows).toHaveCount(15);
+
+    // 浏览器后退恢复未筛选列表，前进恢复 Group A。
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBeNull();
+    await expect(rows).toHaveCount(25);
+    await expect(page.getByTestId("campaigns-filter-group").getByRole("combobox")).toHaveValue("");
+    await page.goForward();
+    await expect.poll(() => new URL(page.url()).searchParams.get("group")).toBe("Group A");
+    await expect(rows).toHaveCount(15);
+  });
+
+  test("explicit filters push history while search replaces; back/forward restores the list", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    const { listRequests } = await mockApi(page);
+    await page.goto("/campaigns-mantine");
+    const rows = page.getByTestId("campaigns-table").locator("tbody tr");
+    await expect(rows.first()).toBeVisible();
+
+    await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
+    await page.getByRole("option", { name: "active", exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBe("active");
+    await expect(page.getByTestId("campaigns-filter-state").getByRole("combobox")).toHaveValue("active");
+
+    // 连续输入搜索使用 replace：不额外堆历史，返回时回到筛选前。
+    await page.getByTestId("campaigns-search").getByRole("textbox").fill("Campaign 11");
+    await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("Campaign 11");
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("q") === "Campaign 11")).toBe(true);
+    await expect(rows).toHaveCount(1);
+
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBeNull();
+    await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBeNull();
+    await expect(page.getByTestId("campaigns-search").getByRole("textbox")).toHaveValue("");
+    await expect(rows).toHaveCount(25);
+
+    await page.goForward();
+    await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBe("active");
+    await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("Campaign 11");
+    await expect(page.getByTestId("campaigns-search").getByRole("textbox")).toHaveValue("Campaign 11");
+    await expect(rows).toHaveCount(1);
+  });
+
+  test("empty state offers clear filters and a create entry", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    await page.goto("/campaigns-mantine?q=__no_match__");
+    await expect(page.getByTestId("campaigns-mantine-empty")).toBeVisible();
+    await expect(page.getByTestId("campaigns-empty-create")).toHaveAttribute("href", "/campaigns/new");
+    const clear = page.getByTestId("campaigns-empty-clear-filters");
+    await expect(clear).toBeVisible();
+    await clear.click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBeNull();
+    await expect(page.getByTestId("campaigns-table").locator("tbody tr").first()).toBeVisible();
+    await expect(clear).toHaveCount(0);
+  });
+
+  test("interrupted clone stays unresolved after dismissing the result and blocks re-dispatch until reconciled", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockApi(page);
+    const ids = Array.from({ length: 300 }, (_, index) => String(index + 1));
+    const row = (id: string) => ({ id, name: `Campaign ${id}`, state: "active", created_at: "" });
+    await page.route("**/api/admin/campaigns?**", (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get("limit") ?? 25);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (url.searchParams.get("include_flow_counts") === "1" || url.searchParams.get("q")) {
+        return route.fulfill({ json: { ok: true, total: ids.length, rows: [], limit, offset } });
+      }
+      return route.fulfill({
+        json: { ok: true, total: ids.length, rows: ids.slice(offset, offset + limit).map(row), limit, offset },
+      });
+    });
+    const cloneBodies: string[][] = [];
+    await page.route("**/api/admin/campaigns/bulk-clone", (route) => {
+      const body = (route.request().postDataJSON() ?? {}) as { ids?: string[] };
+      cloneBodies.push(body.ids ?? []);
+      if (cloneBodies.length === 2)
+        return route.fulfill({ status: 502, json: { ok: false, error: "connection reset" } });
+      return route.fulfill({ json: { ok: true, updated: (body.ids ?? []).length, failed: [] } });
+    });
+    await page.goto("/campaigns-mantine");
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("campaigns-bulk-select-all").click();
+    await expect(page.getByTestId("campaigns-bulk-count")).toHaveText("300 selected");
+    await page.getByTestId("campaigns-bulk-clone").click();
+    await expect(page.getByTestId("campaigns-bulk-unknown")).toContainText("100 results unknown");
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toBeVisible();
+    await expect.poll(() => cloneBodies.length).toBe(2);
+
+    // 关闭结果 Alert 后，未对账的 unknown 证据与阻断仍在。
+    await page.getByTestId("campaigns-bulk-result").locator("button").first().click();
+    await expect(page.getByTestId("campaigns-bulk-result")).toHaveCount(0);
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toBeVisible();
+    await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("campaigns-bulk-clone")).toBeDisabled();
+    await expect.poll(() => cloneBodies.length).toBe(2);
+
+    // 克隆结果无法只读映射（新 ID 不可推导）：刷新列表后由用户显式对账确认，之后才恢复提交。
+    await page.getByTestId("campaigns-bulk-reconcile").click();
+    await expect(page.getByTestId("campaigns-bulk-unknown-pending")).toHaveCount(0);
+    await expect(page.getByTestId("campaigns-bulk-result")).toContainText("cannot be verified automatically");
+    await expect(page.getByTestId("campaigns-bulk-clone")).toBeEnabled();
+  });
+});
+
+test.describe("#1539 campaign lists row identity", () => {
+  test("sorted rules edit and delete the intended row and save the correct payload", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    const { saveRequests } = await mockEditorApi(page, {
+      campaigns: [
+        {
+          id: "1",
+          name: "Campaign One",
+          state: "active",
+          blacklist: JSON.stringify([
+            { type: "ip", value: "9.9.9.9" },
+            { type: "ip", value: "1.1.1.1" },
+          ]),
+        },
+      ],
+    });
+    // Campaign 编辑器会拉 Flow 分组报表；未桩时真实 401 会触发登录跳转（mockEditorApi 不覆盖报表接口）。
+    await page.route("**/api/report/group**", (route) =>
+      route.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+    );
+    await page.goto("/campaigns/1");
+    await page.getByRole("button", { name: "Lists", exact: true }).first().click();
+    await expect(page.getByTestId("blacklist-section")).toBeVisible();
+
+    // 按 Value 升序：原始索引 1 的 1.1.1.1 排到显示第 1 行。
+    await page.getByTestId("blacklist-rules").locator("thead th", { hasText: "Value" }).click();
+    await expect(page.getByLabel("Blacklist rule 1 value")).toHaveValue("1.1.1.1");
+    await page.getByLabel("Blacklist rule 1 value").fill("2.2.2.2");
+    await page.getByTestId("entity-form-submit").click();
+    await expect.poll(() => saveRequests.length).toBe(1);
+    expect(JSON.parse((saveRequests[0].body as { blacklist?: string }).blacklist ?? "[]")).toEqual([
+      { type: "ip", value: "9.9.9.9" },
+      { type: "ip", value: "2.2.2.2" },
+    ]);
+
+    // 删除显示第 1 行（2.2.2.2，原始索引 1）后只剩 9.9.9.9。
+    await page.getByLabel("Remove Blacklist rule 1").click();
+    await page.getByTestId("entity-form-submit").click();
+    await expect.poll(() => saveRequests.length).toBe(2);
+    expect(JSON.parse((saveRequests[1].body as { blacklist?: string }).blacklist ?? "[]")).toEqual([
+      { type: "ip", value: "9.9.9.9" },
+    ]);
   });
 });

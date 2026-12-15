@@ -679,3 +679,67 @@ test("#540 sources With clicks is server-side, URL-reproducible and narrows list
   await expect(table.locator("tbody tr")).toHaveCount(3);
   await expect.poll(() => new URL(page.url()).searchParams.get("clicks")).toBeNull();
 });
+
+test("#1539 dns deep-link param is preserved by list URL canonicalization", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockEntity(page, "sources");
+  await page.goto("/sources?dns=cloudflare&q=Source");
+  await expect(page.getByTestId("sources-table").locator("tbody tr").first()).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get("dns")).toBe("cloudflare");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("Source");
+});
+
+test("#1539 row export waits for pending metrics and writes real metric values", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockEntity(page, "sources");
+  let releaseStats!: () => void;
+  const statsGate = new Promise<void>((resolve) => (releaseStats = resolve));
+  let statsRequested = false;
+  await page.route("**/api/report/over**", async (route) => {
+    statsRequested = true;
+    await statsGate;
+    return route.fulfill({
+      json: {
+        ok: true,
+        rows: [
+          {
+            sourceId: "1",
+            clicks: 10,
+            cost: 2,
+            sales: 1,
+            leads: 0,
+            rejected: 0,
+            revenue: 12.5,
+            profit: 10.5,
+            roi: 5.25,
+            epc: 1.25,
+            conversions: 1,
+            cr: 0.1,
+            uniques: 8,
+            payout: 12.5,
+            cpc: 0.2,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/sources");
+  await expect(page.getByTestId("sources-table").locator("tbody tr").first()).toBeVisible();
+  await expect.poll(() => statsRequested).toBe(true);
+
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("row-export-1").click();
+  // 导出处于等待指标状态：尚未生成下载。
+  await expect(page.getByTestId("sources-export")).toHaveAttribute("data-loading", "true");
+  expect(downloads).toEqual([]);
+  releaseStats();
+  const download = await downloadPromise;
+  const content = await readFile((await download.path())!, "utf8");
+  const lines = content.trim().split(/\r?\n/);
+  const header = lines[0].split(",").map((cell) => cell.replaceAll('"', ""));
+  const clicksIndex = header.indexOf("Clicks");
+  expect(clicksIndex).toBeGreaterThanOrEqual(0);
+  expect(lines[1].split(",")[clicksIndex]).toBe("10");
+});
