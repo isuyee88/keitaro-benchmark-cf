@@ -18,7 +18,7 @@ export default function CustomMetrics({
   error,
 }: {
   initial: CustomMetric[];
-  persist: (items: CustomMetric[]) => void;
+  persist: (items: CustomMetric[]) => Promise<boolean> | void;
   saving: boolean;
   error?: string | null;
 }) {
@@ -46,14 +46,16 @@ export default function CustomMetrics({
     setDraft({ ...item, highlighting: item.highlighting.map((r) => ({ ...r })) });
     setEditing(item);
   };
-  const commit = () => {
+  const commit = async () => {
     if (!canSave) return;
     const next = items.some((i) => i.id === draft.id)
       ? items.map((i) => (i.id === draft.id ? draft : i))
       : [...items, draft];
-    setItems(next);
-    persist(next);
-    setEditing(null);
+    const ok = await persist(next);
+    if (ok !== false) {
+      setItems(next);
+      setEditing(null);
+    }
   };
   const remove = (item: CustomMetric) => {
     setPendingDelete(item);
@@ -277,7 +279,12 @@ export default function CustomMetrics({
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
                 Cancel
               </button>
-              <button type="button" className="tc-btn tc-btn-primary" onClick={commit} disabled={saving || !canSave}>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                onClick={() => void commit()}
+                disabled={saving || !canSave}
+              >
                 {saving ? "Saving…" : "Save"}
               </button>
             </div>
@@ -292,11 +299,11 @@ export default function CustomMetrics({
         tone="danger"
         busy={saving}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!pendingDelete) return;
           const next = items.filter((i) => i.id !== pendingDelete.id);
-          setItems(next);
-          persist(next);
+          const ok = await persist(next);
+          if (ok !== false) setItems(next);
           setPendingDelete(null);
         }}
       />
