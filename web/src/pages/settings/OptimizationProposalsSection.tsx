@@ -18,12 +18,6 @@ interface ProposalItem {
 
 function ProposalsList({
   items,
-  busy,
-  onDecide,
-}: {
-  items: ProposalItem[];
-function ProposalsList({
-  items,
   isLoading,
   isError,
   errorMessage,
