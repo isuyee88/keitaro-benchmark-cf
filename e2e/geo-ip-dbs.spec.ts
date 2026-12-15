@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { mockSettingsApi, type SettingsMockState } from "./helpers";
+import { mockSettingsApi, seedLocale, type SettingsMockState } from "./helpers";
 
 // Task 7：Geo & IP DBs 页面。目录/状态来自 GET /api/admin/ip-dbs，更新走 POST /api/admin/ip-dbs/update，
 // 设置（自动更新时间/每源 cadence）复用 settings bundle 的 ip_dbs PUT。
@@ -59,6 +59,7 @@ function daysAgoIso(days: number): string {
 }
 
 async function openGeoIp(page: Page, options: OpenOptions = {}): Promise<Harness> {
+  await seedLocale(page);
   let failIpDbsOnce = options.failIpDbsOnce === true;
   let holdIpDbs = options.holdIpDbs === true;
   let ipDbsGate!: () => void;

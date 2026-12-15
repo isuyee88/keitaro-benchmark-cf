@@ -25,6 +25,7 @@ async function fixture(page: Page, overrides: Record<string, unknown> = {}) {
     if (path === "/api/admin/auth/me")
       return route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
+    if (path === "/api/rum") return route.fulfill({ json: { ok: true } });
     unexpected.push(path);
     return route.fulfill({ status: 501, json: { error: "Unmocked request" } });
   });

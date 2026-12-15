@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { seedLocale } from "./helpers";
+import { mockEntityFallbackLists, mockNotificationsApi, seedLocale } from "./helpers";
 
 const INITIAL = "2026-11-10T20:30:51.310Z";
 const REFRESHED = "2026-11-10T20:36:12.345Z";
@@ -8,6 +8,18 @@ type LogKind = "clicks" | "conversions";
 
 async function mockLog(page: Page, kind: LogKind, rowCount = 31) {
   await seedLocale(page);
+  // Shell 与日志页首屏会请求通知/bootstrap、campaigns/offers 下拉；缺桩会 401 清 token 并跳登录。
+  await mockNotificationsApi(page);
+  await mockEntityFallbackLists(page);
+  // URL 携带 filters 时，筛选值会按实体 id 解析展示名（如 campaign-a）；缺详情桩同样会 401 跳登录。
+  await page.route(
+    /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/[^/?]+$/,
+    (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+      return route.fulfill({ json: { ok: true, row: { id, name: `Entity ${id}` } } });
+    },
+  );
+  await page.route("**/api/rum", (route) => route.fulfill({ json: { ok: true } }));
   const requests: URL[] = [];
   const rows = Array.from({ length: rowCount }, (_, index) => {
     const timestamp = new Date(Date.parse(INITIAL) - (index + 1) * 1000).toISOString();

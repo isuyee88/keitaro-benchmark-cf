@@ -37,7 +37,8 @@ async function openShell(
     });
   });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  // 默认 locale 为 zh-CN（见下方 HELP/ACCOUNT/NOTIFICATIONS 中文锚点），标题锚点同步为中文。
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
   return { healthCount: () => count };
 }
 

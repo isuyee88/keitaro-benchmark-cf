@@ -128,7 +128,8 @@ test.describe("Settings mobile layout", () => {
         ]);
         await expectNoHorizontalOverflow(page);
         await page.reload();
-        await expect(control).toHaveValue(savedValue);
+        // System 的 Audit log retention 是带 suffix 的 Mantine NumberInput：回显 value 为 "14 days"。
+        await expect(control).toHaveValue(section.path === "system" ? "14 days" : savedValue);
         await expectWithinMobileWidth(control);
         await expectNoHorizontalOverflow(page);
       }
