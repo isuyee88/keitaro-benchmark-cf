@@ -125,7 +125,7 @@ async function fixture(page: Page) {
 
 test("#528 Traffic search runs on the server and finds a click beyond the first page", async ({ page }) => {
   const state = await fixture(page);
-  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
   await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute(
     "title",
     "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only",
@@ -156,7 +156,7 @@ test("#193 Received postbacks retry the failed page with both cursor fields and 
   page,
 }) => {
   const state = await fixture(page);
-  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await page.getByRole("tab", { name: "Received postbacks", exact: true }).click();
   await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute(
     "title",
@@ -180,7 +180,7 @@ test("#193 Received postbacks retry the failed page with both cursor fields and 
 
 test("#528 Received postbacks search by conversion id on the server", async ({ page }) => {
   const state = await fixture(page);
-  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await page.getByRole("tab", { name: "Received postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   // conversion-0002 只在第二页。
   await page.getByLabel("Log search").fill("conversion-0002");
@@ -194,7 +194,7 @@ test("#528 Received postbacks search by conversion id on the server", async ({ p
 
 test("#193 browsing freezes the seven-day window and Reload advances it while resetting cursors", async ({ page }) => {
   const state = await fixture(page);
-  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.clock.setFixedTime(new Date(LATER));
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
@@ -241,7 +241,7 @@ test("#528 System search finds an old failure beyond the first page without pagi
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   await expect(page.getByTestId("logs-table")).toContainText("ERROR");
   // 切 tab 清空检索并开新窗口。
-  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
   await expect(page.getByLabel("Log search")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   expect(state.unexpected).toEqual([]);
@@ -253,7 +253,7 @@ test("#535 switching tabs clears the first request and the System level", async 
   await page.getByLabel("Log search").fill("old-system-failure");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   const start = state.requests.length;
-  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   const target = state.requests.slice(start).filter((r) => r.pathname.endsWith("/clicks"));
   expect(target.length).toBeGreaterThan(0);
@@ -262,7 +262,7 @@ test("#535 switching tabs clears the first request and the System level", async 
     expect(request.searchParams.has("filters")).toBe(false);
     expect(request.searchParams.has("before")).toBe(false);
   }
-  await page.getByRole("button", { name: "System", exact: true }).click();
+  await page.getByRole("tab", { name: "System", exact: true }).click();
   await expect(page.getByTestId("logs-level")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   expect(state.requests.at(-1)!.searchParams.has("level")).toBe(false);
@@ -273,7 +273,7 @@ test("#535 a pending search cannot leak into another tab after its debounce expi
   const state = await fixture(page);
   const start = state.requests.length;
   await page.getByLabel("Log search").fill("stale-search");
-  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await page.getByRole("tab", { name: "Received postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.waitForTimeout(450);
   const target = state.requests.slice(start).filter((r) => r.pathname.endsWith("/conversions"));
@@ -295,7 +295,7 @@ test("empty history and a failed first load remain distinct and recoverable", as
         : { json: { ok: true, rows: [], next_before: null } },
     ),
   );
-  await page.getByRole("button", { name: "Traffic log", exact: true }).click();
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("History unavailable");
   await expect(page.getByRole("cell", { name: "No data", exact: true })).toHaveCount(0);
   fail = false;
@@ -349,24 +349,89 @@ test("System cleanup cancellation, failure, and retry preserve the chosen cutoff
   expect(state.unexpected).toEqual([]);
 });
 
-test("SSL remains read-only and switching back starts a fresh System history window", async ({ page }) => {
+test("#1547 SSL 如实说明未开放（不伪造当前时间 OK 行），切回 System 开新窗口", async ({ page }) => {
   const state = await fixture(page);
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
-  await page.getByRole("button", { name: "SSL", exact: true }).click();
-  await expect(page.getByTestId("logs-table")).toContainText("TLS certificate and renewal are managed by Cloudflare");
+  await page.getByRole("tab", { name: "SSL", exact: true }).click();
+  const notice = page.getByTestId("ssl-unavailable");
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("not available in this deployment");
+  await expect(notice).toContainText("TLS certificate");
+  // 不再伪造 “OK” 日志行/当前时间；无表格、搜索、清空或分页入口。
+  await expect(page.getByTestId("logs-table")).toHaveCount(0);
+  await expect(page.getByTestId("logs-summary")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Log pages" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
-  await page.getByLabel("Log search").fill("does-not-match");
-  await expect(page.getByTestId("logs-table")).not.toContainText("TLS certificate");
+  await expect(page.getByLabel("Log search")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveCount(0);
+  await expect(page.getByText("OK", { exact: true })).toHaveCount(0);
   await page.clock.setFixedTime(new Date(LATER));
-  await page.getByRole("button", { name: "System", exact: true }).click();
+  await page.getByRole("tab", { name: "System", exact: true }).click();
   await expect(page.getByLabel("Log search")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   const latest = state.requests.at(-1)!;
   expect(latest.searchParams.get("until_iso")).toBe(LATER);
   expect(latest.searchParams.has("before")).toBe(false);
   expect(state.unexpected).toEqual([]);
+});
+
+test("#1547 Logs Tab / 检索 / 级别写入 URL：刷新恢复，后退回到上一 Tab", async ({ page }) => {
+  const state = await fixture(page);
+  await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]tab=traffic/);
+  await expect(page.getByRole("tab", { name: "Traffic log", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "System", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]tab=system/);
+  await page.getByLabel("Log search").fill("old-system-failure");
+  await page.getByTestId("logs-level").selectOption("error");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("old-system-failure");
+  await expect.poll(() => new URL(page.url()).searchParams.get("level")).toBe("error");
+  await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
+
+  // 刷新：Tab、检索、级别从 URL 恢复，并继续按该条件请求服务端。
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "System", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Log search")).toHaveValue("old-system-failure");
+  await expect(page.getByTestId("logs-level")).toHaveValue("error");
+  await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
+
+  // 后退：回到上一 Tab（Traffic log），筛选清空。
+  await page.goBack();
+  await expect(page).toHaveURL(/[?&]tab=traffic/);
+  await expect(page.getByRole("tab", { name: "Traffic log", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Log search")).toHaveValue("");
+  await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
+  expect(state.unexpected).toEqual([]);
+});
+
+test("#1547 Logs Tab 具备 tablist/tab/aria-selected/aria-controls 与方向键导航", async ({ page }) => {
+  await fixture(page);
+  const tablist = page.getByRole("tablist", { name: "Log types" });
+  await expect(tablist).toBeVisible();
+  const systemTab = page.getByRole("tab", { name: "System", exact: true });
+  await expect(systemTab).toHaveAttribute("aria-selected", "true");
+  await expect(systemTab).toHaveAttribute("aria-controls", "logs-panel");
+  const panel = page.getByRole("tabpanel");
+  await expect(panel).toHaveAttribute("id", "logs-panel");
+  await expect(panel).toHaveAttribute("aria-labelledby", (await systemTab.getAttribute("id"))!);
+
+  await systemTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Received postbacks", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page).toHaveURL(/[?&]tab=received/);
+  await expect(page.getByRole("tabpanel")).toHaveAttribute(
+    "aria-labelledby",
+    (await page.getByRole("tab", { name: "Received postbacks", exact: true }).getAttribute("id"))!,
+  );
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "SSL", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=ssl/);
+  await page.keyboard.press("Home");
+  await expect(page.getByRole("tab", { name: "System", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=system/);
 });

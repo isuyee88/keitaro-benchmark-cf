@@ -1,8 +1,9 @@
 // Logs.tsx —— Maintenance → Logs（System / Received postbacks / S2S / Traffic / SSL）。
 // S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 
 import { fetchClicks } from "../../lib/clicks";
 import { fetchConversions } from "../../lib/conversions";
@@ -12,6 +13,8 @@ import { fmtDateTime } from "../../lib/report";
 // #298：真实分支 → 可读文本映射（纯函数），缺省显示 —，不虚构管线步骤。
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
 import { deriveSystemLogView } from "../../lib/system-log-meta";
+import { LOGS_TABS, logsQueryParams, parseLogsQuery, type LogsTab, type LogsUrlState } from "../../lib/maintenance-url";
+import { nextTabIndex } from "../../lib/tab-navigation";
 import type { DataTableColumn } from "mantine-datatable";
 import Modal from "../../components/Modal";
 import CursorPager from "../../components/CursorPager";
@@ -126,8 +129,15 @@ interface LogSummary {
 
 const EMPTY_SUMMARY: LogSummary = { total: 0, success: 0, failed: 0 };
 
-const TABS = ["System", "Received postbacks", "S2S postbacks", "Traffic log", "SSL"] as const;
-type Tab = (typeof TABS)[number];
+const TABS = LOGS_TABS;
+type Tab = LogsTab;
+const TAB_SLUG: Record<Tab, string> = {
+  System: "system",
+  "Received postbacks": "received",
+  "S2S postbacks": "s2s",
+  "Traffic log": "traffic",
+  SSL: "ssl",
+};
 
 /** Clean log 的服务端 scope；S2S 保留独立记录，无清理入口。 */
 const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
@@ -143,13 +153,31 @@ function defaultCutoff(): string {
 
 export default function Logs() {
   const help = useHelp();
-  const [tab, setTab] = useState<Tab>("System");
-  const [search, setSearch] = useState("");
-  const [level, setLevel] = useState<"" | "ok" | "error">("");
-  const [category, setCategory] = useState("");
-  const [action, setAction] = useState("");
+  // #1547：Tab / 检索 / 级别 / 分类 / 动作入 URL（刷新、分享、后退恢复）。
+  const [params, setParams] = useSearchParams();
+  const urlState = useMemo(() => parseLogsQuery(params), [params]);
+  const { tab, q: search, level, category, action } = urlState;
   const [selectedDetail, setSelectedDetail] = useState<SystemAdminLog | null>(null);
   const [window, setWindow] = useState(newWindow);
+  const updateLogsUrl = (patch: Partial<LogsUrlState>, options?: { replace?: boolean }) => {
+    const current = new URLSearchParams(location.search);
+    const next = logsQueryParams(current, { ...parseLogsQuery(current), ...patch });
+    setParams(next, options);
+  };
+  const switchTab = (nextTab: Tab) => {
+    if (nextTab === tab) return;
+    // 切 tab 清空检索/筛选并开新窗口（与既有行为一致）；写入 URL 使后退/刷新可恢复。
+    setWindow(newWindow());
+    updateLogsUrl({ tab: nextTab, q: "", level: "", category: "", action: "" });
+  };
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const nextIndex = nextTabIndex(event.key, TABS.indexOf(tab), TABS.length);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons[nextIndex]?.focus();
+    switchTab(TABS[nextIndex]);
+  };
   // #528：检索下沉到服务端——跨页命中历史记录，而不是只过滤已加载的一页。
   const query = useDebouncedValue(search.trim());
   // 检索条件变化即回到结果第一页；否则会停在新结果集的第 N 页。
@@ -304,26 +332,12 @@ export default function Logs() {
         reason: trafficClickReason({ isBot: r.isBot, offerId: r.offerId }),
       }));
     }
-    if (tab === "SSL") {
-      return [
-        {
-          ts: new Date().toISOString(),
-          level: "OK",
-          context: "cloudflare",
-          message: "TLS certificate and renewal are managed by Cloudflare for the custom domain.",
-          reason: null,
-        },
-      ];
-    }
+    // #1547：SSL 没有日志存储/状态 API，不伪造当前时间的 OK 行；由独立的“未开放”说明呈现。
     return [];
   }, [tab, rollupEnabled, systemAdminEnabled, rollup.data, systemAdminLogs.data, conversions.data, clicks.data]);
 
-  // 三个数据 tab 的检索已在服务端完成（跨页）；SSL 是单条静态说明，仍按输入本地过滤。
-  const filtered = useMemo(() => {
-    if (tab !== "SSL") return rows;
-    const t = search.trim().toLowerCase();
-    return t ? rows.filter((r) => `${r.ts} ${r.level} ${r.context} ${r.message}`.toLowerCase().includes(t)) : rows;
-  }, [rows, search, tab]);
+  // 三个数据 tab 的检索已在服务端完成（跨页），无需客户端过滤。
+  const filtered = rows;
 
   // Received postbacks summarize conversion states in the loaded, filtered rows.
   const summary = useMemo<LogSummary>(() => {
@@ -461,21 +475,22 @@ export default function Logs() {
         </a>
       </header>
 
-      <div className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6">
+      <div
+        role="tablist"
+        aria-label="Log types"
+        onKeyDown={onTabKeyDown}
+        className="mb-4 flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)] text-sm sm:gap-x-6"
+      >
         {TABS.map((t) => (
           <button
             key={t}
+            id={`logs-tab-${TAB_SLUG[t]}`}
             type="button"
-            onClick={() => {
-              if (t !== tab) {
-                setTab(t);
-                setSearch("");
-                setLevel("");
-                setCategory("");
-                setAction("");
-                setWindow(newWindow());
-              }
-            }}
+            role="tab"
+            aria-selected={tab === t}
+            aria-controls="logs-panel"
+            tabIndex={tab === t ? 0 : -1}
+            onClick={() => switchTab(t)}
             className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 pb-2 ${
               tab === t
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
@@ -487,403 +502,426 @@ export default function Logs() {
         ))}
       </div>
 
-      {tab === "S2S postbacks" ? (
-        <S2SLogs />
-      ) : (
-        <>
-          {showSummary && (
-            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
-              {(
-                [
-                  { key: "total", label: "Total", value: summary.total },
-                  { key: "approved", label: "Approved", value: summary.success },
-                  { key: "rejected", label: "Rejected", value: summary.failed },
-                ] as const
-              ).map((c) => (
-                <div
-                  key={c.key}
-                  className="border border-[var(--tc-border)] px-4 py-3"
-                  data-testid={`logs-summary-${c.key}`}
-                >
-                  <div className="text-xs text-[var(--tc-muted)]">{c.label}</div>
-                  <div className="mt-1 text-xl font-medium">{c.value}</div>
-                </div>
-              ))}
-            </div>
-          )}
-          {showSummary && (
-            <p className="mb-3 text-sm text-[var(--tc-muted)]">
-              Conversion states in the loaded records for the current search. These are not outbound delivery results.
+      <div role="tabpanel" id="logs-panel" aria-labelledby={`logs-tab-${TAB_SLUG[tab]}`} tabIndex={-1}>
+        {tab === "S2S postbacks" ? (
+          <S2SLogs />
+        ) : tab === "SSL" ? (
+          // #1547：不伪造当前时间的 OK 行；如实说明该部署没有 SSL 日志存储 / 证书状态 API。
+          <div
+            role="status"
+            data-testid="ssl-unavailable"
+            className="max-w-3xl rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm"
+          >
+            <h2 className="text-base font-medium text-[var(--tc-text)]">
+              SSL / TLS certificate status is not available in this deployment
+            </h2>
+            <p className="mt-2 text-[var(--tc-muted)]">
+              TLS certificates and renewal are managed by Cloudflare for the custom domain. This deployment does not
+              expose an SSL inspection log store or a certificate status API, so no log rows are shown and no live
+              certificate state is claimed here.
             </p>
-          )}
-
-          {active && (
-            <p className="mb-3 text-sm text-[var(--tc-muted)] [overflow-wrap:anywhere]">
-              {tab === "System"
-                ? "Search runs on the server across hourly records before the current snapshot, not just this page."
-                : tab === "SSL"
-                  ? "Search applies to this entry only."
-                  : "Search runs on the server and covers every record in the window, not just this page."}
-              {tab === "System"
-                ? " URL columns show the complete path/query with secret values masked. Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
-                : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`}
+            <p className="mt-2 text-[var(--tc-muted)]">
+              To inspect certificates or renewal settings, use the Cloudflare dashboard for the zone.
             </p>
-          )}
-
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <input
-              aria-label="Log search"
-              className="tc-input w-full sm:w-[320px]"
-              placeholder={
-                tab === "System"
-                  ? "Search category, action, URL, subid, error, or metadata"
-                  : tab === "SSL"
-                    ? "Search"
-                    : "Search by ID"
-              }
-              value={search}
-              maxLength={64}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {tab === "System" && (
-              <>
-                <select
-                  aria-label="Log category"
-                  className="tc-select w-full sm:w-[160px]"
-                  data-testid="logs-category"
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
-                    if (e.target.value !== "" && e.target.value !== "postback") setAction("");
-                  }}
-                >
-                  <option value="">All categories</option>
-                  {availableCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Log action"
-                  className="tc-select w-full sm:w-[170px]"
-                  data-testid="logs-action"
-                  value={action}
-                  onChange={(e) => setAction(e.target.value)}
-                >
-                  <option value="">All actions</option>
-                  {KNOWN_POSTBACK_ACTIONS.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Log level"
-                  className="tc-select w-full sm:w-[130px]"
-                  data-testid="logs-level"
-                  value={level}
-                  onChange={(e) => setLevel(e.target.value as "" | "ok" | "error")}
-                >
-                  <option value="">All levels</option>
-                  <option value="ok">OK</option>
-                  <option value="error">Error</option>
-                </select>
-              </>
-            )}
-            <button type="button" className="tc-btn ml-auto" onClick={() => setWindow(newWindow())} disabled={!active}>
-              Reload
-            </button>
-            <button
-              type="button"
-              className="tc-btn tc-btn-danger disabled:opacity-50"
-              disabled={!canClean}
-              title={cleanTitle}
-              onClick={() => {
-                setCleanResult(null);
-                setCleanError(null);
-                setCutoff(defaultCutoff());
-                setCleanOpen(true);
-              }}
-            >
-              Clean log
-            </button>
           </div>
-
-          {cleanResult && (
-            <p role="status" className="mb-2 text-sm text-[var(--tc-muted)]" data-testid="clean-result">
-              {cleanResult}
-            </p>
-          )}
-
-          {cleanOpen && (
-            <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
-              <p className="text-sm text-[var(--tc-muted)]">
-                Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
-              </p>
-              <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
-                Delete entries before
-              </label>
-              <input
-                id="clean-cutoff"
-                type="date"
-                className="tc-input mt-1 w-full"
-                value={cutoff}
-                onChange={(e) => setCutoff(e.target.value)}
-              />
-              {cleanError && (
-                <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-                  {cleanError}
-                </p>
-              )}
-              <div className="mt-5 flex justify-end gap-2">
-                <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="tc-btn tc-btn-danger disabled:opacity-50"
-                  disabled={cleaning || !cutoff}
-                  onClick={() => void clean()}
-                >
-                  {cleaning ? "Cleaning…" : "Delete"}
-                </button>
-              </div>
-            </Modal>
-          )}
-
-          {error && (
-            <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
-              Load failed: {(error as Error).message}
-              <button type="button" className="tc-btn ml-2" disabled={isFetching} onClick={retryActive}>
-                Retry page
-              </button>
-            </p>
-          )}
-
-          <div data-testid="logs-table">
-            <TcDataTable<LogRow>
-              rows={filtered}
-              getKey={(r) => (r.detail ? `admin-${r.detail.id}` : `${r.ts}-${r.level}-${r.context}-${r.message}`)}
-              emptyText="No data"
-              resizableColumns
-              storeColumnsKey="logs.columns.v1"
-              columnToggleKey="logs.columns-visible.v1"
-              fetching={loading}
-              // e2e（maintenance-pagination）以 role=cell 的 "No data" 区分空历史与失败首载：
-              // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。
-              emptyState={
-                !loading && !error && filtered.length === 0 ? (
-                  <table className="w-full">
-                    <tbody>
-                      <tr>
-                        <td className="py-6 text-center text-[var(--tc-muted)]">{tab === "SSL" ? "" : "No data"}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                ) : (
-                  <></>
-                )
-              }
-              columns={
-                [
-                  {
-                    accessor: "ts",
-                    title: "Date and time",
-                    width: 180,
-                    render: (r) => (r.ts ? fmtDateTime(r.ts) : "—"),
-                  },
-                  {
-                    accessor: "level",
-                    title: "Level",
-                    width: 90,
-                    cellsClassName: (r) =>
-                      r.level === "ERROR" || r.level === "REJECTED"
-                        ? "text-[var(--tc-neg)] font-medium"
-                        : "text-[var(--tc-muted)]",
-                    render: (r) => r.level,
-                  },
-                  {
-                    accessor: "reason",
-                    title: "Reason",
-                    width: 280,
-                    cellsClassName: "[overflow-wrap:anywhere]",
-                    // #298：实际管线分支原因；无分支信息显示 —。
-                    render: (r) => r.reason ?? "—",
-                  },
-                  {
-                    accessor: "context",
-                    title: "Context",
-                    width: 120,
-                    cellsClassName: "[overflow-wrap:anywhere]",
-                    render: (r) => r.context,
-                  },
-                  {
-                    accessor: "conversionId",
-                    title: "Conversion / Click",
-                    width: 220,
-                    cellsClassName: "[overflow-wrap:anywhere]",
-                    render: (r) =>
-                      r.conversionId && r.conversionId !== "—" ? (
-                        <div className="whitespace-normal font-mono text-xs leading-4">
-                          <div>conv: {r.conversionId}</div>
-                          {r.clickId && r.clickId !== "—" && <div>click: {r.clickId}</div>}
-                        </div>
-                      ) : (
-                        "—"
-                      ),
-                  },
-                  {
-                    accessor: "requestUrl",
-                    title: "Request URL",
-                    width: 280,
-                    cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs",
-                    render: (r) => r.requestUrl ?? "—",
-                  },
-                  {
-                    accessor: "destinationUrl",
-                    title: "Destination URL",
-                    width: 320,
-                    cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs whitespace-pre-line",
-                    render: (r) => r.destinationUrl ?? "—",
-                  },
-                  {
-                    accessor: "retryLabel",
-                    title: "Retry / Delivery",
-                    width: 220,
-                    cellsClassName: (r) =>
-                      [
-                        "text-xs [overflow-wrap:anywhere] whitespace-normal",
-                        r.retryTone === "ok"
-                          ? "text-[var(--tc-success-strong)]"
-                          : r.retryTone === "error"
-                            ? "text-[var(--tc-neg)]"
-                            : r.retryTone === "warn"
-                              ? "text-[var(--tc-warning-text)]"
-                              : "text-[var(--tc-muted)]",
-                      ].join(" "),
-                    render: (r) => r.retryLabel ?? "—",
-                  },
-                  {
-                    accessor: "message",
-                    title: "Message",
-                    cellsClassName: "text-[var(--tc-muted)] [overflow-wrap:anywhere]",
-                    render: (r) => (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>{r.message}</span>
-                        {r.detail && (r.detail.metadata || r.detail.url) && (
-                          <button
-                            type="button"
-                            className="tc-link shrink-0 text-xs"
-                            onClick={() => setSelectedDetail(r.detail ?? null)}
-                          >
-                            Details
-                          </button>
-                        )}
-                      </div>
-                    ),
-                  },
-                ] satisfies DataTableColumn<LogRow>[]
-              }
-            />
-          </div>
-          {selectedDetail && (
-            <Modal
-              title={`Log #${selectedDetail.id} · ${selectedDetail.category}`}
-              width={800}
-              onClose={() => setSelectedDetail(null)}
-            >
-              <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Time</dt>
-                  <dd>{fmtDateTime(selectedDetail.createdAt)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Action</dt>
-                  <dd>{selectedDetail.action}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Method / Status</dt>
-                  <dd>
-                    {selectedDetail.method ?? "—"} / {selectedDetail.status ?? "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Entity</dt>
-                  <dd>
-                    {selectedDetail.entityType ? `${selectedDetail.entityType}:${selectedDetail.entityId ?? ""}` : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Conversion ID</dt>
-                  <dd className="break-all font-mono text-xs">{selectedDetailView?.conversionId ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-[var(--tc-muted)]">Click ID</dt>
-                  <dd className="break-all font-mono text-xs">{selectedDetailView?.clickId ?? "—"}</dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-[var(--tc-muted)]">Retry / Delivery</dt>
-                  <dd
-                    className={
-                      selectedDetailView?.retryTone === "ok"
-                        ? "text-[var(--tc-success-strong)]"
-                        : selectedDetailView?.retryTone === "error"
-                          ? "text-[var(--tc-neg)]"
-                          : selectedDetailView?.retryTone === "warn"
-                            ? "text-[var(--tc-warning-text)]"
-                            : "text-[var(--tc-muted)]"
-                    }
+        ) : (
+          <>
+            {showSummary && (
+              <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
+                {(
+                  [
+                    { key: "total", label: "Total", value: summary.total },
+                    { key: "approved", label: "Approved", value: summary.success },
+                    { key: "rejected", label: "Rejected", value: summary.failed },
+                  ] as const
+                ).map((c) => (
+                  <div
+                    key={c.key}
+                    className="border border-[var(--tc-border)] px-4 py-3"
+                    data-testid={`logs-summary-${c.key}`}
                   >
-                    {selectedDetailView?.retryLabel ?? "—"}
-                  </dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-[var(--tc-muted)]">Request URL</dt>
-                  <dd className="break-all font-mono text-xs">{selectedDetailView?.requestUrl ?? "—"}</dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-[var(--tc-muted)]">Destination URL</dt>
-                  <dd className="whitespace-pre-line break-all font-mono text-xs">
-                    {selectedDetailView?.destinationUrl ?? "—"}
-                  </dd>
-                </div>
-                {selectedDetail.error && (
-                  <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--tc-muted)]">Error</dt>
-                    <dd className="text-[var(--tc-neg)]">{selectedDetail.error}</dd>
+                    <div className="text-xs text-[var(--tc-muted)]">{c.label}</div>
+                    <div className="mt-1 text-xl font-medium">{c.value}</div>
                   </div>
-                )}
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-[var(--tc-muted)]">Metadata</dt>
-                  <pre className="mt-1 max-h-72 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 font-mono text-xs">
-                    {formatMetadataJson(selectedDetail.metadata)}
-                  </pre>
-                </div>
-              </dl>
-            </Modal>
-          )}
-          {active && (
-            <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
-              <CursorPager
-                onPrevious={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
-                previousDisabled={window.page === 0 || isFetching}
-                onNext={next}
-                nextDisabled={!nextCursor || isFetching || !!error}
-                textPrevious="Previous"
-                textNext="Next"
-                ariaPrevious="Previous log page"
-                ariaNext="Next log page"
+                ))}
+              </div>
+            )}
+            {showSummary && (
+              <p className="mb-3 text-sm text-[var(--tc-muted)]">
+                Conversion states in the loaded records for the current search. These are not outbound delivery results.
+              </p>
+            )}
+
+            {active && (
+              <p className="mb-3 text-sm text-[var(--tc-muted)] [overflow-wrap:anywhere]">
+                {tab === "System"
+                  ? "Search runs on the server across hourly records before the current snapshot, not just this page."
+                  : "Search runs on the server and covers every record in the window, not just this page."}
+                {tab === "System"
+                  ? " URL columns show the complete path/query with secret values masked. Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
+                  : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`}
+              </p>
+            )}
+
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <input
+                aria-label="Log search"
+                className="tc-input w-full sm:w-[320px]"
+                placeholder={
+                  tab === "System" ? "Search category, action, URL, subid, error, or metadata" : "Search by ID"
+                }
+                value={search}
+                maxLength={64}
+                onChange={(e) => updateLogsUrl({ q: e.target.value }, { replace: true })}
               />
-              <span data-testid="logs-page-range" className="text-sm text-[var(--tc-muted)]">
-                {!loading && !error && rows.length > 0
-                  ? `${window.page * pageSize + 1}–${window.page * pageSize + rows.length}`
-                  : ""}
-              </span>
-            </nav>
-          )}
-        </>
-      )}
+              {tab === "System" && (
+                <>
+                  <select
+                    aria-label="Log category"
+                    className="tc-select w-full sm:w-[160px]"
+                    data-testid="logs-category"
+                    value={category}
+                    onChange={(e) => {
+                      const nextCategory = e.target.value;
+                      const nextAction = nextCategory !== "" && nextCategory !== "postback" ? "" : action;
+                      updateLogsUrl({ category: nextCategory, action: nextAction }, { replace: true });
+                    }}
+                  >
+                    <option value="">All categories</option>
+                    {availableCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Log action"
+                    className="tc-select w-full sm:w-[170px]"
+                    data-testid="logs-action"
+                    value={action}
+                    onChange={(e) => updateLogsUrl({ action: e.target.value }, { replace: true })}
+                  >
+                    <option value="">All actions</option>
+                    {KNOWN_POSTBACK_ACTIONS.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Log level"
+                    className="tc-select w-full sm:w-[130px]"
+                    data-testid="logs-level"
+                    value={level}
+                    onChange={(e) => updateLogsUrl({ level: e.target.value as "" | "ok" | "error" }, { replace: true })}
+                  >
+                    <option value="">All levels</option>
+                    <option value="ok">OK</option>
+                    <option value="error">Error</option>
+                  </select>
+                </>
+              )}
+              <button
+                type="button"
+                className="tc-btn ml-auto"
+                onClick={() => setWindow(newWindow())}
+                disabled={!active}
+              >
+                Reload
+              </button>
+              <button
+                type="button"
+                className="tc-btn tc-btn-danger disabled:opacity-50"
+                disabled={!canClean}
+                title={cleanTitle}
+                onClick={() => {
+                  setCleanResult(null);
+                  setCleanError(null);
+                  setCutoff(defaultCutoff());
+                  setCleanOpen(true);
+                }}
+              >
+                Clean log
+              </button>
+            </div>
+
+            {cleanResult && (
+              <p role="status" className="mb-2 text-sm text-[var(--tc-muted)]" data-testid="clean-result">
+                {cleanResult}
+              </p>
+            )}
+
+            {cleanOpen && (
+              <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
+                <p className="text-sm text-[var(--tc-muted)]">
+                  Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
+                </p>
+                <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
+                  Delete entries before
+                </label>
+                <input
+                  id="clean-cutoff"
+                  type="date"
+                  className="tc-input mt-1 w-full"
+                  value={cutoff}
+                  onChange={(e) => setCutoff(e.target.value)}
+                />
+                {cleanError && (
+                  <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
+                    {cleanError}
+                  </p>
+                )}
+                <div className="mt-5 flex justify-end gap-2">
+                  <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="tc-btn tc-btn-danger disabled:opacity-50"
+                    disabled={cleaning || !cutoff}
+                    onClick={() => void clean()}
+                  >
+                    {cleaning ? "Cleaning…" : "Delete"}
+                  </button>
+                </div>
+              </Modal>
+            )}
+
+            {error && (
+              <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
+                Load failed: {(error as Error).message}
+                <button type="button" className="tc-btn ml-2" disabled={isFetching} onClick={retryActive}>
+                  Retry page
+                </button>
+              </p>
+            )}
+
+            <div data-testid="logs-table">
+              <TcDataTable<LogRow>
+                rows={filtered}
+                getKey={(r) => (r.detail ? `admin-${r.detail.id}` : `${r.ts}-${r.level}-${r.context}-${r.message}`)}
+                emptyText="No data"
+                resizableColumns
+                storeColumnsKey="logs.columns.v1"
+                columnToggleKey="logs.columns-visible.v1"
+                fetching={loading}
+                // e2e（maintenance-pagination）以 role=cell 的 "No data" 区分空历史与失败首载：
+                // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。
+                emptyState={
+                  !loading && !error && filtered.length === 0 ? (
+                    <table className="w-full">
+                      <tbody>
+                        <tr>
+                          <td className="py-6 text-center text-[var(--tc-muted)]">No data</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  ) : (
+                    <></>
+                  )
+                }
+                columns={
+                  [
+                    {
+                      accessor: "ts",
+                      title: "Date and time",
+                      width: 180,
+                      render: (r) => (r.ts ? fmtDateTime(r.ts) : "—"),
+                    },
+                    {
+                      accessor: "level",
+                      title: "Level",
+                      width: 90,
+                      cellsClassName: (r) =>
+                        r.level === "ERROR" || r.level === "REJECTED"
+                          ? "text-[var(--tc-neg)] font-medium"
+                          : "text-[var(--tc-muted)]",
+                      render: (r) => r.level,
+                    },
+                    {
+                      accessor: "reason",
+                      title: "Reason",
+                      width: 280,
+                      cellsClassName: "[overflow-wrap:anywhere]",
+                      // #298：实际管线分支原因；无分支信息显示 —。
+                      render: (r) => r.reason ?? "—",
+                    },
+                    {
+                      accessor: "context",
+                      title: "Context",
+                      width: 120,
+                      cellsClassName: "[overflow-wrap:anywhere]",
+                      render: (r) => r.context,
+                    },
+                    {
+                      accessor: "conversionId",
+                      title: "Conversion / Click",
+                      width: 220,
+                      cellsClassName: "[overflow-wrap:anywhere]",
+                      render: (r) =>
+                        r.conversionId && r.conversionId !== "—" ? (
+                          <div className="whitespace-normal font-mono text-xs leading-4">
+                            <div>conv: {r.conversionId}</div>
+                            {r.clickId && r.clickId !== "—" && <div>click: {r.clickId}</div>}
+                          </div>
+                        ) : (
+                          "—"
+                        ),
+                    },
+                    {
+                      accessor: "requestUrl",
+                      title: "Request URL",
+                      width: 280,
+                      cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs",
+                      render: (r) => r.requestUrl ?? "—",
+                    },
+                    {
+                      accessor: "destinationUrl",
+                      title: "Destination URL",
+                      width: 320,
+                      cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs whitespace-pre-line",
+                      render: (r) => r.destinationUrl ?? "—",
+                    },
+                    {
+                      accessor: "retryLabel",
+                      title: "Retry / Delivery",
+                      width: 220,
+                      cellsClassName: (r) =>
+                        [
+                          "text-xs [overflow-wrap:anywhere] whitespace-normal",
+                          r.retryTone === "ok"
+                            ? "text-[var(--tc-success-strong)]"
+                            : r.retryTone === "error"
+                              ? "text-[var(--tc-neg)]"
+                              : r.retryTone === "warn"
+                                ? "text-[var(--tc-warning-text)]"
+                                : "text-[var(--tc-muted)]",
+                        ].join(" "),
+                      render: (r) => r.retryLabel ?? "—",
+                    },
+                    {
+                      accessor: "message",
+                      title: "Message",
+                      cellsClassName: "text-[var(--tc-muted)] [overflow-wrap:anywhere]",
+                      render: (r) => (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>{r.message}</span>
+                          {r.detail && (r.detail.metadata || r.detail.url) && (
+                            <button
+                              type="button"
+                              className="tc-link shrink-0 text-xs"
+                              onClick={() => setSelectedDetail(r.detail ?? null)}
+                            >
+                              Details
+                            </button>
+                          )}
+                        </div>
+                      ),
+                    },
+                  ] satisfies DataTableColumn<LogRow>[]
+                }
+              />
+            </div>
+            {selectedDetail && (
+              <Modal
+                title={`Log #${selectedDetail.id} · ${selectedDetail.category}`}
+                width={800}
+                onClose={() => setSelectedDetail(null)}
+              >
+                <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Time</dt>
+                    <dd>{fmtDateTime(selectedDetail.createdAt)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Action</dt>
+                    <dd>{selectedDetail.action}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Method / Status</dt>
+                    <dd>
+                      {selectedDetail.method ?? "—"} / {selectedDetail.status ?? "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Entity</dt>
+                    <dd>
+                      {selectedDetail.entityType
+                        ? `${selectedDetail.entityType}:${selectedDetail.entityId ?? ""}`
+                        : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Conversion ID</dt>
+                    <dd className="break-all font-mono text-xs">{selectedDetailView?.conversionId ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-[var(--tc-muted)]">Click ID</dt>
+                    <dd className="break-all font-mono text-xs">{selectedDetailView?.clickId ?? "—"}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-[var(--tc-muted)]">Retry / Delivery</dt>
+                    <dd
+                      className={
+                        selectedDetailView?.retryTone === "ok"
+                          ? "text-[var(--tc-success-strong)]"
+                          : selectedDetailView?.retryTone === "error"
+                            ? "text-[var(--tc-neg)]"
+                            : selectedDetailView?.retryTone === "warn"
+                              ? "text-[var(--tc-warning-text)]"
+                              : "text-[var(--tc-muted)]"
+                      }
+                    >
+                      {selectedDetailView?.retryLabel ?? "—"}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-[var(--tc-muted)]">Request URL</dt>
+                    <dd className="break-all font-mono text-xs">{selectedDetailView?.requestUrl ?? "—"}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-[var(--tc-muted)]">Destination URL</dt>
+                    <dd className="whitespace-pre-line break-all font-mono text-xs">
+                      {selectedDetailView?.destinationUrl ?? "—"}
+                    </dd>
+                  </div>
+                  {selectedDetail.error && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-xs text-[var(--tc-muted)]">Error</dt>
+                      <dd className="text-[var(--tc-neg)]">{selectedDetail.error}</dd>
+                    </div>
+                  )}
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs text-[var(--tc-muted)]">Metadata</dt>
+                    <pre className="mt-1 max-h-72 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 font-mono text-xs">
+                      {formatMetadataJson(selectedDetail.metadata)}
+                    </pre>
+                  </div>
+                </dl>
+              </Modal>
+            )}
+            {active && (
+              <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
+                <CursorPager
+                  onPrevious={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
+                  previousDisabled={window.page === 0 || isFetching}
+                  onNext={next}
+                  nextDisabled={!nextCursor || isFetching || !!error}
+                  textPrevious="Previous"
+                  textNext="Next"
+                  ariaPrevious="Previous log page"
+                  ariaNext="Next log page"
+                />
+                <span data-testid="logs-page-range" className="text-sm text-[var(--tc-muted)]">
+                  {!loading && !error && rows.length > 0
+                    ? `${window.page * pageSize + 1}–${window.page * pageSize + rows.length}`
+                    : ""}
+                </span>
+              </nav>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }
