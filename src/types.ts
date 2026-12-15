@@ -8,6 +8,7 @@ import type {
   RateLimit,
   Fetcher,
 } from "@cloudflare/workers-types";
+import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
 // 业务侧 M1 预留：冻结 token 载荷字段名（M2 起使用，勿改）
 // ct3 token 只携带 offerId 等引用，不携带 destination。
@@ -61,6 +62,10 @@ export interface Env {
    * #719 配置单一化：容量判定缓存（offer-capacity-cache.ts）与路由配置/Landing HTML 缓存
    * （live-config-cache.ts）共用同一个值，不再各自维护独立的 TTL 开关。 */
   CLICK_CONFIG_CACHE_TTL?: string;
+  /** Flagship 运行时调参聚合 flag 键名（默认 `runtime-tunables`）；改 Dashboard 值即可调 TTL，无需重部署。 */
+  RUNTIME_TUNABLES_FLAG_KEY?: string;
+  /** Flagship click-kernel 聚合 flag 键名（默认 `click-kernel-routing`）。 */
+  CLICK_KERNEL_FLAG_KEY?: string;
   /** 可调运行时参数（可在 Cloudflare Workers 控制台直接修改，非法/缺失回落默认值）： */
   CONFIG_SELECTOR_MEMO_MS?: string; // 版本/代次选择器 memo 重读间隔 ms（默认 5000）
   /** 选择器（version/epoch）SWR 宽限期秒数：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。 */
@@ -99,6 +104,18 @@ export interface Env {
   IPDB_ASN_MISSING_TTL_MS?: string;
   /** #1187：IP 声誉分桶 Cache API 边缘缓存 TTL（秒，默认 86400 = 24 小时，允许 60..604800）。 */
   IPDB_BUCKET_CACHE_TTL_SEC?: string;
+  /** #IPDB-Flat / #IP-Rep-Opt：IPDB 读取主路：flat（扁平快照，默认；未命中回退 D1→KV）| d1 | kv。 */
+  CLICK_IPDB_READ_MODE?: string;
+  /** 周更重建闸门（小时，默认 168=7 天；meta 缺失或超窗才重建；手动重建不受限）。 */
+  IPDB_REBUILD_INTERVAL_HOURS?: string;
+  /** 扁平快照 L0 isolate memo TTL（秒，默认 3600）。 */
+  IPDB_FLAT_L0_TTL_SEC?: string;
+  /** 扁平快照 L0 SWR 窗口（秒，默认 604800=7 天；过期先回旧值后台刷新）。 */
+  IPDB_FLAT_L0_SWR_SEC?: string;
+  /** 扁平快照 Workers Caching max-age（秒，默认 86400=24 小时）。 */
+  IPDB_FLAT_CACHE_MAX_AGE_SEC?: string;
+  /** 扁平快照 Workers Caching stale-while-revalidate 窗口（秒，默认 604800=7 天）。 */
+  IPDB_FLAT_CACHE_SWR_SEC?: string;
   /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
   SLOW_REQUEST_LOG_MS?: string;
   /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
@@ -131,6 +148,8 @@ export interface Env {
   D1_USAGE_TOKEN?: string;
   /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
   BOT_ENFORCEMENT?: string;
+  /** bot_enforce 冷 colo IPDB 同步等待预算（ms，默认 0=strict；允许 0..1000）。Flagship `botIpdbSyncBudgetMs` 优先。 */
+  BOT_IPDB_SYNC_BUDGET_MS?: string;
   /** #445：配置缓存失效策略。默认 targeted（只清受影响 Campaign）；设为 global 回退全局版本 bump。 */
   CLICK_CACHE_INVALIDATION?: string;
   /** #455：访客级 DO 分片作用域。默认 colo（唯一性/绑定留在入口 colo，避免跨洲往返）；
@@ -160,6 +179,10 @@ export interface Env {
   LANDING_DELIVERY_PUBLISHER?: string;
   CLICK_TOKEN_SECRET: string;
   CLICK_TOKEN_SECRET_PREVIOUS: string;
+  /** Shared AES-256-GCM secret (>=32 chars) for cross-plane __trk_vh visitor history cookie. */
+  VISITOR_COOKIE_SECRET?: string;
+  /** Previous AES-256-GCM secret for zero-downtime __trk_vh key rotation. */
+  VISITOR_COOKIE_SECRET_PREVIOUS?: string;
   POSTBACK_KEY: string;
   // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
   POSTBACK_GLOBAL_KEY_MODE?: string;
@@ -181,4 +204,12 @@ export interface Env {
   CONNECTOR_VAULT_KEY_PREVIOUS?: string;
   /** #881 Phase 3：管理端边缘首屏预注入回退开关。默认开；设为 false/0/off 关闭内联 window.__DSH_INITIAL__。 */
   EDGE_FP_INJECTION?: string;
+  /** Phase 3 点击热路径换核模式：off（默认）| shadow（0 副作用异步影子对比）| canary（灰度）。 */
+  CLICK_KERNEL_MODE?: string;
+  /** Phase 3 灰度 Campaign ID 逗号分隔白名单（如 "camp-1,camp-2" 或 "*"）。 */
+  CLICK_KERNEL_CANARY_CAMPAIGNS?: string;
+  /** Phase 3 紧急熔断 Offer ID 逗号分隔列表（命中即 fail-closed 404）。 */
+  CLICK_KERNEL_BLOCKED_OFFERS?: string;
+  /** Cloudflare Flagship (`cf-track`) binding — 秒级全球灰度与 A/B Test 分桶切换。 */
+  FLAGS?: FlagshipBindingLike;
 }

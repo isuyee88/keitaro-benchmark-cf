@@ -9,6 +9,7 @@ import {
   auditBackend,
   runGate,
   scanAdminRoutesOutsideApp,
+  scanClickKernelD1Imports,
   scanD1Bypass,
   scanKvBypass,
   scanWriteWithoutZod,
@@ -136,13 +137,30 @@ test("runGate: 单 gate 抛错只标记失败并截断，不影响另一 gate", 
   assert.ok(bad.error.length <= 201); // 截断：200 字符 + 省略号
 });
 
+test("G3: src/core/click-kernel/** 严禁 import D1/infra/db 或触碰 env.DB", () => {
+  const files = mk([
+    ["src/core/click-kernel/bad-db.ts", 'import { queryOne } from "../../infra/db";'],
+    ["src/core/click-kernel/bad-live.ts", 'import { loadLiveClickConfig } from "../../lib/live-click-config";'],
+    ["src/core/click-kernel/bad-env.ts", "export const run = (env: any) => env.DB.prepare('SELECT 1');"],
+    ["src/core/click-kernel/good.ts", 'import { evaluateFlowFilters } from "../../lib/flow-filter-runtime";'],
+    ["src/core/click-kernel/good.test.ts", 'import { queryOne } from "../../infra/db"; // 测试允许'],
+  ]);
+  const found = scanClickKernelD1Imports(files);
+  assert.deepEqual(found.map((f) => f.file).sort(), [
+    "src/core/click-kernel/bad-db.ts",
+    "src/core/click-kernel/bad-env.ts",
+    "src/core/click-kernel/bad-live.ts",
+  ]);
+});
+
 test("auditBackend: 汇总结构含每 gate 状态、errors/warns/unreadable；干净输入 PASS", () => {
   const files = mk([
     ["src/app.ts", CLEAN_APP],
     ["src/routes/ok.ts", 'import { queryAll } from "../infra/db";'],
+    ["src/core/click-kernel/snapshot.ts", 'import { z } from "zod";'],
   ]);
   const result = auditBackend(files);
-  assert.equal(result.gates.length, 5);
+  assert.equal(result.gates.length, 6);
   assert.equal(result.errors.length, 0);
   assert.equal(result.gates.filter((g) => g.status === "failed").length, 0);
   assert.ok(Array.isArray(result.warns));

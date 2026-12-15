@@ -42,6 +42,8 @@ tmp-pr-*.md
 
 # autopilot 收据（运行时产物，不入库）
 .autopilot-receipts.jsonl
+# 会话路由记录（运行时产物，不入库；供 DSH 会话桥精确回传结果）
+.session-routes.jsonl
 
 # webhook 事件队列（运行时产物）
 .webhook-events.jsonl

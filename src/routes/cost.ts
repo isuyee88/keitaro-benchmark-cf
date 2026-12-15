@@ -32,26 +32,11 @@ interface WritebackInput {
   clicks: ClickCostInput[];
 }
 
-/** 校验并归一请求体 → 合法返回 request+clicks，非法返回错误文案（路由转 400）。 */
-function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } | { ok: false; error: string } {
-  if (!raw || typeof raw !== "object") return { ok: false, error: "JSON object body required" };
-  const b = raw as Record<string, unknown>;
-
-  if (!isValidISO(b.fromISO)) return { ok: false, error: "fromISO must be an ISO-8601 timestamp" };
-  let untilISO: string | undefined;
-  if (b.untilISO !== undefined && b.untilISO !== null) {
-    if (!isValidISO(b.untilISO)) return { ok: false, error: "untilISO must be an ISO-8601 timestamp" };
-    if (Date.parse(b.untilISO as string) <= Date.parse(b.fromISO as string))
-      return { ok: false, error: "untilISO must be after fromISO" };
-    untilISO = b.untilISO as string;
-  }
-
-  if (!b.basis || typeof b.basis !== "object") return { ok: false, error: "basis required" };
-  const basisRaw = b.basis as Record<string, unknown>;
+function parseWritebackBasis(rawBasis: unknown): { ok: true; value: ClickCostBasis } | { ok: false; error: string } {
+  if (!rawBasis || typeof rawBasis !== "object") return { ok: false, error: "basis required" };
+  const basisRaw = rawBasis as Record<string, unknown>;
   if (typeof basisRaw.model !== "string" || !(COST_MODELS as readonly string[]).includes(basisRaw.model))
     return { ok: false, error: `basis.model must be one of ${COST_MODELS.join(",")}` };
-  // migration 0054: cost_writeback_ledger.basis_model CHECK (basis_model IN ('cpc','cpm','cpa','fixed')).
-  // 不支持 cpv 落账本，在入口明确校验拒绝，避免先写 admin_logs 再撞 SQLite CHECK 500 半写。
   if (basisRaw.model === "cpv")
     return {
       ok: false,
@@ -61,49 +46,39 @@ function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } |
   if (!isFiniteNonNeg(staticCost)) return { ok: false, error: "basis.staticCost must be a non-negative finite number" };
   if (basisRaw.costAuto !== undefined && typeof basisRaw.costAuto !== "boolean")
     return { ok: false, error: "basis.costAuto must be a boolean" };
-  const basis: ClickCostBasis = {
-    model: basisRaw.model as ClickCostBasis["model"],
-    staticCost,
-    costAuto: basisRaw.costAuto === true,
+  return {
+    ok: true,
+    value: { model: basisRaw.model as ClickCostBasis["model"], staticCost, costAuto: basisRaw.costAuto === true },
   };
+}
 
-  if (typeof b.source !== "string" || !(SOURCES as readonly string[]).includes(b.source))
-    return { ok: false, error: `source must be one of ${SOURCES.join(",")}` };
-  const source = b.source as CostWritebackRequest["source"];
-
-  let explicitCost: number | undefined;
-  if (source === "explicit") {
-    if (!isFiniteNonNeg(b.explicitCost))
-      return { ok: false, error: "explicitCost (non-negative) required when source=explicit" };
-    explicitCost = b.explicitCost as number;
+function parseWritebackFilters(
+  rawFilters: unknown,
+): { ok: true; value?: Record<string, string> } | { ok: false; error: string } {
+  if (rawFilters === undefined || rawFilters === null) return { ok: true };
+  if (!rawFilters || typeof rawFilters !== "object" || Array.isArray(rawFilters))
+    return { ok: false, error: "filters must be an object of { dim: value }" };
+  const entries = Object.entries(rawFilters as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_FILTERS)
+    return { ok: false, error: `filters must have 1..${MAX_FILTERS} entries` };
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (k.length > 64) return { ok: false, error: "filter dimension key too long (max 64)" };
+    if (typeof v !== "string" || !v || v.length > 128)
+      return { ok: false, error: "filter value must be a non-empty string (max 128)" };
+    out[k] = v;
   }
+  return { ok: true, value: out };
+}
 
-  if (b.skipBotCost !== undefined && typeof b.skipBotCost !== "boolean")
-    return { ok: false, error: "skipBotCost must be a boolean" };
-
-  let filters: Record<string, string> | undefined;
-  if (b.filters !== undefined && b.filters !== null) {
-    if (!b.filters || typeof b.filters !== "object" || Array.isArray(b.filters))
-      return { ok: false, error: "filters must be an object of { dim: value }" };
-    const keys = Object.keys(b.filters as Record<string, unknown>);
-    if (keys.length === 0 || keys.length > MAX_FILTERS)
-      return { ok: false, error: `filters must have 1..${MAX_FILTERS} entries` };
-    const out: Record<string, string> = {};
-    for (const k of keys) {
-      if (k.length > 64) return { ok: false, error: "filter dimension key too long (max 64)" };
-      const v = (b.filters as Record<string, unknown>)[k];
-      if (typeof v !== "string" || !v || v.length > 128)
-        return { ok: false, error: "filter value must be a non-empty string (max 128)" };
-      out[k] = v;
-    }
-    filters = out;
-  }
-
-  if (!Array.isArray(b.clicks) || b.clicks.length === 0)
+function parseWritebackClicks(
+  rawClicks: unknown,
+): { ok: true; value: ClickCostInput[] } | { ok: false; error: string } {
+  if (!Array.isArray(rawClicks) || rawClicks.length === 0)
     return { ok: false, error: "clicks must be a non-empty array" };
-  if (b.clicks.length > 50_000) return { ok: false, error: "clicks too large (max 50000)" };
+  if (rawClicks.length > 50_000) return { ok: false, error: "clicks too large (max 50000)" };
   const clicks: ClickCostInput[] = [];
-  for (const c of b.clicks) {
+  for (const c of rawClicks) {
     if (!c || typeof c !== "object") return { ok: false, error: "each click must be an object" };
     const row = c as Record<string, unknown>;
     if (typeof row.clickId !== "string" || !row.clickId)
@@ -114,19 +89,52 @@ function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } |
       return { ok: false, error: "click.key required (non-empty string, max 256)" };
     clicks.push({ clickId: row.clickId, isBot: row.isBot, originalCost: row.originalCost, key: row.key });
   }
+  return { ok: true, value: clicks };
+}
+
+function parseWritebackRange(
+  fromRaw: unknown,
+  untilRaw: unknown,
+): { ok: true; fromISO: string; untilISO?: string } | { ok: false; error: string } {
+  if (!isValidISO(fromRaw)) return { ok: false, error: "fromISO must be an ISO-8601 timestamp" };
+  if (untilRaw === undefined || untilRaw === null) return { ok: true, fromISO: fromRaw as string };
+  if (!isValidISO(untilRaw)) return { ok: false, error: "untilISO must be an ISO-8601 timestamp" };
+  if (Date.parse(untilRaw as string) <= Date.parse(fromRaw as string))
+    return { ok: false, error: "untilISO must be after fromISO" };
+  return { ok: true, fromISO: fromRaw as string, untilISO: untilRaw as string };
+}
+
+/** 校验并归一请求体 → 合法返回 request+clicks，非法返回错误文案（路由转 400）。 */
+function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object") return { ok: false, error: "JSON object body required" };
+  const b = raw as Record<string, unknown>;
+  const range = parseWritebackRange(b.fromISO, b.untilISO);
+  if (!range.ok) return range;
+  const basis = parseWritebackBasis(b.basis);
+  if (!basis.ok) return basis;
+  if (typeof b.source !== "string" || !(SOURCES as readonly string[]).includes(b.source))
+    return { ok: false, error: `source must be one of ${SOURCES.join(",")}` };
+  const source = b.source as CostWritebackRequest["source"];
+  if (source === "explicit" && !isFiniteNonNeg(b.explicitCost))
+    return { ok: false, error: "explicitCost (non-negative) required when source=explicit" };
+  if (b.skipBotCost !== undefined && typeof b.skipBotCost !== "boolean")
+    return { ok: false, error: "skipBotCost must be a boolean" };
+  const filters = parseWritebackFilters(b.filters);
+  if (!filters.ok) return filters;
+  const clicks = parseWritebackClicks(b.clicks);
+  if (!clicks.ok) return clicks;
 
   const request: CostWritebackRequest = {
-    fromISO: b.fromISO as string,
-    untilISO,
-    basis,
+    fromISO: range.fromISO,
+    untilISO: range.untilISO,
+    basis: basis.value,
     source,
     skipBotCost: b.skipBotCost === true,
-    operator: "admin", // 占位，路由用鉴权 sub 覆盖
+    operator: "admin",
   };
-  if (filters) request.filters = filters;
-  if (explicitCost !== undefined) request.explicitCost = explicitCost;
-
-  return { ok: true, value: { request, clicks } };
+  if (filters.value) request.filters = filters.value;
+  if (source === "explicit") request.explicitCost = b.explicitCost as number;
+  return { ok: true, value: { request, clicks: clicks.value } };
 }
 
 async function operatorOf(secret: string | undefined, header: string | undefined): Promise<string> {

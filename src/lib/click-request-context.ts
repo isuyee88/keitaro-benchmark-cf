@@ -190,35 +190,52 @@ const HEADERS: Record<string, string> = {
  * 仅用于非隐私敏感场景或同步单元测试；点击热路径（AE blob19 / D1 / DO）必须使用
  * {@link extractClickRequestContextWithPrivacy} 以确保遵循 `privacy.ipMode`。
  */
+function assignContextField(
+  result: ClickRequestContext,
+  omissions: ProjectionOmission[],
+  key: string,
+  value: unknown,
+): void {
+  if (typeof value === "string" && value) {
+    if (utf8Length(value) <= 256) result[key] = value;
+    else omissions.push({ field: key, reason: "oversize" });
+  } else if (typeof value === "number" && Number.isFinite(value)) {
+    result[key] = key === "asn" ? String(value) : value;
+  } else if (typeof value === "boolean") {
+    result[key] = value;
+  }
+}
+
+function assignBotManagementFields(
+  result: ClickRequestContext,
+  omissions: ProjectionOmission[],
+  bot: Record<string, unknown> | undefined,
+): void {
+  if (!bot) return;
+  for (const key of ["score", "verifiedBot", "staticResource", "ja3Hash", "ja4"] as const) {
+    const value = bot[key];
+    if (typeof value === "string") assignContextField(result, omissions, key, value);
+    else if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) result[key] = value;
+  }
+}
+
 export function extractClickRequestContext(request: { headers: Headers; cf?: unknown }): ClickRequestContext {
   const cf = request.cf && typeof request.cf === "object" ? (request.cf as Record<string, unknown>) : {};
   const omissions: ProjectionOmission[] = [];
   const result: ClickRequestContext = {};
-  const setText = (key: string, value: string, maximum: number) => {
-    if (utf8Length(value) <= maximum) result[key] = value;
-    else omissions.push({ field: key, reason: "oversize" });
-  };
   for (const [key, header] of Object.entries(HEADERS)) {
-    const value = request.headers.get(header);
-    if (value) setText(key, key === "deviceModel" ? value.replace(/^"|"$/g, "") : value, key === "ip" ? 128 : 256);
+    const raw = request.headers.get(header);
+    if (!raw) continue;
+    const text = key === "deviceModel" ? raw.replace(/^"|"$/g, "") : raw;
+    if (utf8Length(text) <= (key === "ip" ? 128 : 256)) result[key] = text;
+    else omissions.push({ field: key, reason: "oversize" });
   }
-
-  for (const key of CF_FIELDS) {
-    const value = cf[key];
-    if (typeof value === "string" && value) setText(key, value, 256);
-    else if (typeof value === "number" && Number.isFinite(value)) result[key] = key === "asn" ? String(value) : value;
-    else if (typeof value === "boolean") result[key] = value;
-  }
+  for (const key of CF_FIELDS) assignContextField(result, omissions, key, cf[key]);
   if (typeof cf.isEUCountry === "boolean") result.isEuCountry = cf.isEUCountry;
   const edge = cf.edgeL4 as Record<string, unknown> | undefined;
   if (edge && typeof edge.deliveryRate === "number" && Number.isFinite(edge.deliveryRate))
     result.edgeDeliveryRate = edge.deliveryRate;
-  const bot = cf.botManagement as Record<string, unknown> | undefined;
-  for (const key of ["score", "verifiedBot", "staticResource", "ja3Hash", "ja4"] as const) {
-    const value = bot?.[key];
-    if (typeof value === "string") setText(key, value, 256);
-    else if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) result[key] = value;
-  }
+  assignBotManagementFields(result, omissions, cf.botManagement as Record<string, unknown> | undefined);
   if (omissions.length) result.projectionOmissions = omissions;
   // AE is a bounded projection; non-allowlisted cf fields are silently skipped rather than stored per click.
   return result;

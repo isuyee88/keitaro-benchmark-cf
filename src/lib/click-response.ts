@@ -136,7 +136,44 @@ type FetchLike = (input: string, init?: { redirect?: "follow" | "manual" | "erro
  * - remote：请求 targetUrl，取响应体（trim 后）作为下一跳 URL，302 过去；
  *   解析失败/网络错误回落 302 直跳原目标（Keitaro 未定义失败分支，回落为现状决策）。
  * - curl：抓取页面内容 200 直接输出（无重定向）；上游非 2xx 或网络错误 → 404 no-store。
- * 响应体经 text() 读入——上游 content-length 超 4KB 的 REMOTE 响应视为无效（防大包拖垮 Worker）。
+ * 响应体经 text() 读入——上游 content-length 超 4KB 的 REMOTE 响应视为无效（防大包拖垮 Worker）。 */
+async function resolveRemoteOfferResponse(targetUrl: string, fetchImpl: FetchLike): Promise<Response> {
+  let nextUrl: string | null = null;
+  try {
+    const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
+    const length = Number(upstream.headers.get("content-length") ?? "0");
+    const text = (await upstream.text()).trim();
+    if (!text || text.length > 4096 || (Number.isFinite(length) && length > 4096)) throw new Error("bad remote body");
+    if (!isPublicHttpUrl(text)) throw new Error("bad remote url");
+    nextUrl = new URL(text).toString();
+  } catch {
+    // 回落：直跳原目标（已通过公网校验）
+  }
+  return new Response(null, {
+    status: 302,
+    headers: { Location: nextUrl ?? targetUrl, "Cache-Control": "no-store" },
+  });
+}
+
+async function proxyCurlOfferResponse(targetUrl: string, fetchImpl: FetchLike): Promise<Response> {
+  try {
+    const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
+    if (!upstream.ok) return notFoundResponse();
+    const body = await upstream.text();
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": upstream.headers.get("content-type") ?? "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch {
+    return notFoundResponse();
+  }
+}
+
+/** 异步分支：处理 REMOTE（读取目标直跳 URL 后 302）与 CURL（服务端拉取返回）；非异步类型转同步分支。
  * #108 SSRF：目标与 REMOTE 解析出的下一跳都必须过 isPublicHttpUrl（内网/回环拒绝，fail closed）。 */
 export async function createOfferResponseAsync(
   targetUrl: string,
@@ -146,41 +183,9 @@ export async function createOfferResponseAsync(
   const type = normalizeRedirectType(redirectType);
   if (type !== "remote" && type !== "curl") return createOfferResponse(targetUrl, redirectType);
   if (!isPublicHttpUrl(targetUrl)) return notFoundResponse();
-  if (type === "remote") {
-    let nextUrl: string | null = null;
-    try {
-      const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
-      const length = Number(upstream.headers.get("content-length") ?? "0");
-      const text = (await upstream.text()).trim();
-      if (!text || text.length > 4096 || (Number.isFinite(length) && length > 4096)) throw new Error("bad remote body");
-      if (!isPublicHttpUrl(text)) throw new Error("bad remote url");
-      nextUrl = new URL(text).toString();
-    } catch {
-      // 回落：直跳原目标（已通过公网校验）
-    }
-    return new Response(null, {
-      status: 302,
-      headers: { Location: nextUrl ?? targetUrl, "Cache-Control": "no-store" },
-    });
-  }
-  if (type === "curl") {
-    try {
-      const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
-      if (!upstream.ok) return notFoundResponse();
-      const body = await upstream.text();
-      return new Response(body, {
-        status: 200,
-        headers: {
-          "Content-Type": upstream.headers.get("content-type") ?? "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-        },
-      });
-    } catch {
-      return notFoundResponse();
-    }
-  }
-  return createOfferResponse(targetUrl, redirectType);
+  return type === "remote"
+    ? resolveRemoteOfferResponse(targetUrl, fetchImpl)
+    : proxyCurlOfferResponse(targetUrl, fetchImpl);
 }
 
 export type LandingRedirectType = "302" | "meta" | "js" | "double_meta" | "without_referrer" | "middleware";
@@ -206,11 +211,19 @@ function canonicalAudience(value: string): boolean {
     return false;
   }
 }
+function hasUnsafeDestChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
 function externalDestination(value: string, audience: string): URL {
   if (
     typeof value !== "string" ||
     value.trim() !== value ||
-    /[\u0000-\u001f\u007f\\]/u.test(value) ||
+    hasUnsafeDestChar(value) ||
     !canonicalAudience(audience) ||
     !safeIndependentOfferUrl(value, audience)
   )
@@ -286,6 +299,30 @@ export function buildLandingRedirectUrl(
   return result;
 }
 
+const LANDING_REDIRECT_TYPES: ReadonlySet<LandingRedirectType> = new Set([
+  "302",
+  "meta",
+  "js",
+  "double_meta",
+  "without_referrer",
+  "middleware",
+]);
+
+function assertLandingRedirectRequest(
+  targetUrl: string,
+  type: LandingRedirectType,
+  audience: string,
+  externalToken: string,
+  phase: "entry" | "bridge",
+): void {
+  const validPhase = phase === "entry" || (phase === "bridge" && type === "double_meta");
+  if (!LANDING_REDIRECT_TYPES.has(type) || !validPhase) invalidLanding();
+  checkedExternalToken(externalToken);
+  const target = externalDestination(targetUrl, audience);
+  if (continuationKeys(target).length !== 1 || target.searchParams.get("_cta") !== externalToken) invalidLanding();
+  urlBudget(targetUrl);
+}
+
 /** The double-meta bridge is read-only and must never invoke entry allocation or accounting. */
 export function createLandingRedirectResponse(
   targetUrl: string,
@@ -295,16 +332,7 @@ export function createLandingRedirectResponse(
   phase: "entry" | "bridge" = "entry",
   middlewareTemplate = "",
 ): Response {
-  if (
-    !["302", "meta", "js", "double_meta", "without_referrer", "middleware"].includes(type) ||
-    (phase !== "entry" && phase !== "bridge") ||
-    (phase === "bridge" && type !== "double_meta")
-  )
-    invalidLanding();
-  checkedExternalToken(externalToken);
-  const target = externalDestination(targetUrl, audience);
-  if (continuationKeys(target).length !== 1 || target.searchParams.get("_cta") !== externalToken) invalidLanding();
-  urlBudget(targetUrl);
+  assertLandingRedirectRequest(targetUrl, type, audience, externalToken, phase);
   const headers = {
     "Cache-Control": "private, no-store",
     "Referrer-Policy": "no-referrer",

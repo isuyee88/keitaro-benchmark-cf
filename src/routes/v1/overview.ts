@@ -6,8 +6,17 @@ import { Hono } from "hono";
 import type { Env } from "../../types";
 import { queryOne } from "../../infra/db";
 import { API_KEY_SCOPE_READ_OVERVIEW, requireApiKey } from "../../lib/api-key-auth";
+import { parseTraceParent } from "../../lib/traffic-channel";
 
 export const overview = new Hono<{ Bindings: Env }>();
+
+overview.use("*", async (c, next) => {
+  const trace = parseTraceParent(c.req.header("traceparent"));
+  if (trace) {
+    c.header("X-Trace-Id", trace.traceId);
+  }
+  await next();
+});
 
 // 整条 v1 路由受 API key 鉴权（read-only，最小 scope）。
 overview.use("*", requireApiKey(API_KEY_SCOPE_READ_OVERVIEW));

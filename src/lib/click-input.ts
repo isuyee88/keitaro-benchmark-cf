@@ -130,22 +130,30 @@ function osVersion(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
   return unavailable("not_identified");
 }
 
+const DEVICE_UA_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\biPhone\b/i, "iPhone"],
+  [/\biPad\b/i, "iPad"],
+  [/\biPod\b/i, "iPod"],
+];
+
+function isValidDeviceToken(token: string | undefined): token is string {
+  return Boolean(token && !/^wv$/i.test(token) && !/^K$/i.test(token.trim()));
+}
+
 function deviceModel(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
-  if (/\biPhone\b/i.test(ua)) return available("iPhone");
-  if (/\biPad\b/i.test(ua)) return available("iPad");
-  if (/\biPod\b/i.test(ua)) return available("iPod");
+  for (const [pattern, label] of DEVICE_UA_PATTERNS) {
+    if (pattern.test(ua)) return available(label);
+  }
   const android = /Android[ /][^;)]+;\s*(?:[a-z]{2}(?:[-_][A-Z]{2})?;\s*)?([^;)]+?)(?:\s+Build\/[^;)]*)?(?:;|\))/i.exec(
     ua,
   )?.[1];
-  if (android && !/^wv$/i.test(android) && !/^K$/i.test(android.trim())) return available(clean(android, 128));
+  if (isValidDeviceToken(android)) return available(clean(android, 128));
   const device = parsed?.().device;
-  if (device?.model) {
-    const vendor = device.vendor?.trim();
-    const model = device.model.trim();
-    if (model && !/^K$/i.test(model) && !/^wv$/i.test(model)) {
-      const label = vendor && !model.toLowerCase().startsWith(vendor.toLowerCase()) ? `${vendor} ${model}` : model;
-      return available(clean(label, 128));
-    }
+  const model = device?.model?.trim();
+  if (isValidDeviceToken(model)) {
+    const vendor = device?.vendor?.trim();
+    const label = vendor && !model.toLowerCase().startsWith(vendor.toLowerCase()) ? `${vendor} ${model}` : model;
+    return available(clean(label, 128));
   }
   return unavailable("not_identified");
 }
@@ -188,19 +196,27 @@ function referrerFields(referrer: string, source: string): { site: ClickInputVal
   }
 }
 
-export function normalizeClickInput(options: ClickInputOptions): NormalizedClickInput {
-  const campaign = readAliases(options.campaignAliases, "campaign");
-  const source = readAliases(options.sourceAliases, "source");
-  const global = readAliases(options.globalAliases, "global");
+function collectQueryParameters(url: URL): Record<string, string> {
   const parameters: Record<string, string> = {};
   let queryCount = 0;
-  for (const [name, value] of options.url.searchParams) {
+  for (const [name, value] of url.searchParams) {
     if (queryCount++ >= 200) break;
     if (name.length > 64 || dangerousNames.has(name) || Object.prototype.hasOwnProperty.call(parameters, name))
       continue;
     parameters[name] = clean(value);
   }
+  return parameters;
+}
+
+function resolveCanonicalParameters(
+  options: ClickInputOptions,
+  parameters: Record<string, string>,
+): { canonical: Record<string, string>; warnings: string[] } {
+  const campaign = readAliases(options.campaignAliases, "campaign");
+  const source = readAliases(options.sourceAliases, "source");
+  const global = readAliases(options.globalAliases, "global");
   const canonical: Record<string, string> = {};
+  const referer = options.headers?.get("referer") ?? "";
   for (const key of INBOUND_PARAMETER_KEYS) {
     const candidate = firstValue(parameters, [
       ...(campaign.aliases[key] ?? []),
@@ -208,26 +224,20 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
       ...canonicalNames(key),
       ...(global.aliases[key] ?? []),
     ]);
-    canonical[key] =
-      key === "source" && !candidate.present
-        ? clean(options.sourceFallback ?? "", 128)
-        : key === "keyword" && !candidate.present
-          ? parseKeyword(options.url, options.headers?.get("referer") ?? "")
-          : candidate.value.slice(0, key === "cost" || key === "currency" || key === "source" ? 128 : 2048);
+    if (key === "source" && !candidate.present) canonical[key] = clean(options.sourceFallback ?? "", 128);
+    else if (key === "keyword" && !candidate.present) canonical[key] = parseKeyword(options.url, referer);
+    else
+      canonical[key] = candidate.value.slice(0, key === "cost" || key === "currency" || key === "source" ? 128 : 2048);
   }
+  return { canonical, warnings: [...campaign.warnings, ...source.warnings, ...global.warnings] };
+}
 
-  const values: Record<string, ClickInputValue> = Object.fromEntries(
-    FLOW_FILTER_CATALOG.map((item) => [
-      item.type,
-      // provider 依赖的过滤器（proxy/ip_class 等）在未注入信誉结果前一律标记 provider 不可用，
-      // 而不是伪装成“请求没带这个参数”。
-      unavailable(item.dependency === "provider" ? "provider_unavailable" : "not_provided"),
-    ]),
-  );
-  for (const key of INBOUND_PARAMETER_KEYS) values[key] = available(canonical[key]);
-  values.sourceid = available(canonical.source);
-  values.subid = available(canonical.sub_id_1);
-
+function populateClientDimensions(
+  values: Record<string, ClickInputValue>,
+  options: ClickInputOptions,
+  parameters: Record<string, string>,
+  sourceValue: string,
+): void {
   const ua = clean(options.headers?.get("user-agent") ?? "");
   let cachedUa: ParsedUaResult | undefined;
   const parsedUa = () => (cachedUa ??= new UAParser(ua).getResult());
@@ -249,12 +259,14 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
   const locales = preferredLocale(options.headers?.get("accept-language") ?? "");
   values.language = locales.language;
   values.browser_locale = locales.locale;
-  const referring = referrerFields(referrer, canonical.source);
+  const referring = referrerFields(referrer, sourceValue);
   values.site = referring.site;
   values.search_engine = Object.prototype.hasOwnProperty.call(parameters, "se_referrer")
     ? referrerFields(parameters.se_referrer, "").search
     : referring.search;
+}
 
+function populateEdgeGeoAndIp(values: Record<string, ClickInputValue>, options: ClickInputOptions): void {
   const country = cfText(options.cf, "country");
   values.country =
     country.state === "available"
@@ -277,22 +289,39 @@ export function normalizeClickInput(options: ClickInputOptions): NormalizedClick
     typeof asn === "number" && Number.isSafeInteger(asn) && asn > 0
       ? available(String(asn))
       : unavailable(asn == null ? "not_provided" : "invalid");
-  if (options.ip) {
-    try {
-      if (options.ip.includes("%")) throw new Error("scoped IP is not an edge address");
-      const parsed = ipaddr.process(options.ip);
-      values.ip = available(parsed.toString());
-      values.ipv6 = available(String(parsed.kind() === "ipv6"));
-    } catch {
-      values.ip = unavailable("invalid");
-      values.ipv6 = unavailable("invalid");
-    }
+  if (!options.ip) return;
+  try {
+    if (options.ip.includes("%")) throw new Error("scoped IP is not an edge address");
+    const parsed = ipaddr.process(options.ip);
+    values.ip = available(parsed.toString());
+    values.ipv6 = available(String(parsed.kind() === "ipv6"));
+  } catch {
+    values.ip = unavailable("invalid");
+    values.ipv6 = unavailable("invalid");
   }
+}
+
+export function normalizeClickInput(options: ClickInputOptions): NormalizedClickInput {
+  const parameters = collectQueryParameters(options.url);
+  const { canonical, warnings } = resolveCanonicalParameters(options, parameters);
+  const values: Record<string, ClickInputValue> = Object.fromEntries(
+    FLOW_FILTER_CATALOG.map((item) => [
+      item.type,
+      // provider 依赖的过滤器（proxy/ip_class 等）在未注入信誉结果前一律标记 provider 不可用，
+      // 而不是伪装成“请求没带这个参数”。
+      unavailable(item.dependency === "provider" ? "provider_unavailable" : "not_provided"),
+    ]),
+  );
+  for (const key of INBOUND_PARAMETER_KEYS) values[key] = available(canonical[key]);
+  values.sourceid = available(canonical.source);
+  values.subid = available(canonical.sub_id_1);
+  populateClientDimensions(values, options, parameters, canonical.source);
+  populateEdgeGeoAndIp(values, options);
   return {
     parameters,
     canonical,
     values,
     now: options.now ?? Date.now(),
-    warnings: [...campaign.warnings, ...source.warnings, ...global.warnings],
+    warnings,
   };
 }

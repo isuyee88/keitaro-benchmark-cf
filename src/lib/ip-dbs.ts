@@ -4,6 +4,8 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
+import { sha256HexBytes } from "./crypto-primitives";
+import { writeKvTextStrict } from "../infra/cache";
 import {
   IP_DB_SOURCES,
   splitCsvRow,
@@ -17,6 +19,7 @@ import { parseSettingsValue } from "./settings";
 import { readIpDbStates, writeIpDbState, type IpDbState } from "./ip-db-state";
 import { batchInsertAdminLogs, type AdminLogEntry } from "./admin-logs";
 import { rebuildIpReputationIndex } from "./ip-reputation-build";
+import { isFlatReindexDue } from "./ipdb-flat-cache";
 
 const LOCK_KEY = "ipdb:lock";
 const LOCK_TTL_SECONDS = 900;
@@ -207,9 +210,8 @@ function hostOf(url: string): string | null {
   }
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+function sha256Hex(bytes: Uint8Array): Promise<string> {
+  return sha256HexBytes(bytes);
 }
 
 /**
@@ -360,7 +362,7 @@ async function updateOneSource(
 
   // 仅在下载成功后才覆盖 KV；KV 写失败只标记该源 error，不阻断 run 的其它源。
   try {
-    await env.IP_DB_CACHE.put(`ipdb:raw:${source.id}`, body);
+    await writeKvTextStrict(env.IP_DB_CACHE, `ipdb:raw:${source.id}`, body);
   } catch (err) {
     return writeErrorState(env, source, prev, nowIso, `kv put failed: ${fmtErr(err)}`, res.status);
   }
@@ -494,11 +496,22 @@ export async function updateIpDbSources(
     } catch {
       // 软指标表失败不阻断 run。
     }
-    // IP 信誉开启时，下载成功后重建分桶索引（派生数据；失败保留旧代，不影响抓取结果）。
+    // IP 信誉开启时，下载成功后重建索引（派生数据；失败保留旧代，不影响抓取结果）。
+    // #IPDB-Flat（方案 C）：重建按周闸门（默认 168h）；meta 缺失/超窗才重建，手动重建不受限。
     if (results.some((result) => result.status === "ok" && result.httpStatus === 200)) {
       try {
         if (await ipReputationEnabled(db)) {
-          await rebuildIpReputationIndex(env, await loadIpDbConfig(db));
+          if (await isFlatReindexDue(env, nowMs)) {
+            await rebuildIpReputationIndex(env, await loadIpDbConfig(db));
+          } else {
+            console.log(
+              JSON.stringify({
+                event: "ipdb-rebuild-skipped",
+                reason: "weekly-interval",
+                at: new Date(nowMs).toISOString(),
+              }),
+            );
+          }
         }
       } catch {
         // 索引重建失败可重试；抓取与状态写入已提交。

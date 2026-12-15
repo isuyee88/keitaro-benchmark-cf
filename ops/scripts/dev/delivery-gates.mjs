@@ -14,15 +14,12 @@
 export const REQUIRED_GATES = ["quality", "ops", "qa", "unit", "cloudflare"];
 
 /**
- * 非阻塞（已知 flake/慢）：e2e / perf / codex。
+ * 非阻塞（仅参考/慢/flake）：e2e / perf / codex。
  *
- * `e2e` 自 2026-12-10 起**真实存在**于 `ci.yml`（此前该 gate 指向一个不存在的 job，
- * 使 106 个 spec / 992 条断言零执行 —— 见 #1185 / #1195 P1-v）。
- * 当前为灰度观察期：CI job 带 `continue-on-error: true`。
- * 转阻塞的三个前置：
- *   1. 连续 3 次 main 绿；
- *   2. 删除 `ci.yml` e2e job 的 `continue-on-error`；
- *   3. 把 `e2e` 移入 `REQUIRED_GATES`，并同步 `ci.yml` ci-summary 的阻塞循环。
+ * `e2e` 自 2026-12-15 起迁出主 `ci.yml`，改由独立异步 workflow `e2e-report.yml` 执行
+ * （Playwright core 4×shard；结果只产出 PR comment + job summary + 失败 artifacts），
+ * 不再参与 ci-summary、合并或部署门禁。保留此 canonical key 以兼容历史 PR check /
+ * 独立 e2e-report 的 check 归类（永远非阻塞，不进入 REQUIRED_GATES）。
  */
 export const NON_BLOCKING = ["e2e", "perf", "codex"];
 

@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchClicks } from "../../lib/clicks";
 import { fetchConversions } from "../../lib/conversions";
 import { apiFetch } from "../../lib/api";
+import { queryKeys } from "../../lib/query-keys";
 import { fmtDateTime } from "../../lib/report";
 // #298：真实分支 → 可读文本映射（纯函数），缺省显示 —，不虚构管线步骤。
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
@@ -126,7 +127,7 @@ export default function Logs() {
   if (level) rollupParams.set("level", level);
 
   const rollup = useQuery({
-    queryKey: ["rollup-status", "maintenance", window.revision, window.page, cursor, query, level],
+    queryKey: queryKeys.logs.maintenance.rollupStatus(window.revision, window.page, cursor, query, level),
     queryFn: ({ signal }) =>
       apiFetch<{ ok: true; runs: RollupRun[]; next_before?: string | null }>(
         `/api/admin/rollup/status?${rollupParams}`,
@@ -136,7 +137,7 @@ export default function Logs() {
     enabled: tab === "System",
   });
   const systemAdminLogs = useQuery({
-    queryKey: ["system-admin-logs", "maintenance", window.revision, window.page, cursor, query, level],
+    queryKey: queryKeys.logs.maintenance.systemAdminLogs(window.revision, window.page, cursor, query, level),
     queryFn: ({ signal }) =>
       apiFetch<{ ok: true; logs: SystemAdminLog[]; next_before?: string | null }>(
         `/api/admin/logs/system?${rollupParams}`,
@@ -146,7 +147,7 @@ export default function Logs() {
     enabled: tab === "System",
   });
   const conversions = useQuery({
-    queryKey: ["maintenance-received", window.revision, window.page, cursor, query],
+    queryKey: queryKeys.logs.maintenance.receivedPostbacks(window.revision, window.page, cursor, query),
     queryFn: () =>
       fetchConversions({
         sinceIso,
@@ -160,7 +161,7 @@ export default function Logs() {
     enabled: tab === "Received postbacks",
   });
   const clicks = useQuery({
-    queryKey: ["maintenance-traffic", window.revision, window.page, cursor, query],
+    queryKey: queryKeys.logs.maintenance.traffic(window.revision, window.page, cursor, query),
     queryFn: () =>
       fetchClicks({
         sinceIso,

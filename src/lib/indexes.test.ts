@@ -64,9 +64,18 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.68.0（0082 external_api_keys）", () => {
+  it("迁移链最终 schema_version == 1.70.0（0084 ip_index_d1）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.68.0");
+    expect(row.value).toBe("1.70.0");
+    // 0084：IP 信誉索引 D1 窄表（PK = generation+family+bucket，expand-only 新表）。
+    const ipBuckets = db.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_index_buckets'")
+      .get();
+    expect(ipBuckets).toBeTruthy();
+    const ipBucketCols = (
+      db.raw.prepare("PRAGMA table_info(ip_index_buckets)").all() as Array<{ name: string; pk: number }>
+    ).map((c) => c.name);
+    expect(ipBucketCols).toEqual(["generation", "family", "bucket", "payload"]);
     expect(
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_db_state'").get(),
     ).toBeTruthy();

@@ -21,6 +21,7 @@ import {
   DASHBOARD_PANEL_COLUMN_OPTIONS,
   DASHBOARD_PANEL_OPTIONS,
   DASHBOARD_PREFS_KEY,
+  dashboardBootstrapQueryKey,
   dashboardPanelMetricValue,
   dashboardQueryParams,
   parseDashboardPreferences,
@@ -376,9 +377,7 @@ export default function Dashboard() {
   const activeRetries = retryFlags.scope === bootstrapScopeKey ? retryFlags : { scope: bootstrapScopeKey };
 
   const bootstrapQuery = useQuery({
-    queryKey: [
-      "dash",
-      "bootstrap",
+    queryKey: dashboardBootstrapQueryKey({
       since,
       until,
       campaignId,
@@ -387,7 +386,7 @@ export default function Dashboard() {
       needSummary,
       needRecent,
       compareSinceIso,
-    ],
+    }),
     queryFn: ({ signal }) =>
       fetchDashboardBootstrap({
         sinceIso: since,

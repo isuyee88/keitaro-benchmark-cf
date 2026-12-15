@@ -505,7 +505,7 @@ export async function loadConversionsForDispatch(
   const cursorParams = sinceConversionId ? [sinceIso, sinceIso, sinceConversionId] : [sinceIso];
   const sql = `
     SELECT c.conversion_id, c.click_id, c.campaign_id, c.offer_id, c.source_id, c.status,
-           c.revenue, c.created_at, ctx.captured_at, ctx.network_json, ctx.client_json, ctx.dimensions_json, ctx.sub_ids_json
+           COALESCE(c.revenue_account, c.revenue) AS revenue, c.created_at, ctx.captured_at, ctx.network_json, ctx.client_json, ctx.dimensions_json, ctx.sub_ids_json
       FROM conversions c
       LEFT JOIN conversion_click_context ctx
              ON ctx.campaign_id = c.campaign_id AND ctx.click_id = c.click_id

@@ -12,21 +12,43 @@ import type { Env, Ct3TokenPayload } from "../types";
 import { createCt3 } from "../lib/ct3";
 import {
   readLandingHtmlCached,
+  liveConfigCacheTtlSeconds,
   readLiveClickConfigCached,
   type LandingHtmlValue,
   type LiveConfig,
   type LiveConfigCacheSource,
   type ObserveConfigCache,
 } from "../lib/live-config-cache";
+import { createD1RoutingConfigAdapter } from "../lib/routing-config-port";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponseAsync } from "../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../lib/runtime-outbound";
-import { resolveClickCost as resolveClickCostModel } from "../lib/cost-model";
+import {
+  botEvidenceSettingsFrom,
+  enrichClickRowWithIpReputation,
+  flowMatches,
+  resolveClickCost,
+  resolvePrivacyCollectionAllowed,
+} from "../lib/click-route-helpers";
+export { flowMatches, resolveClickCost, resolvePrivacyCollectionAllowed };
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
-import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
+import {
+  botIpdbSyncBudgetMs,
+  clickStateModeOverride,
+  flowCapExhaustedMemoMs,
+  shouldCaptureRawClickContext,
+} from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
+import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
+import {
+  createFlagshipProvider,
+  resolveBundleEpochFromConfigReads,
+  trySelectFlowWithClickKernelFromKv,
+} from "../lib/click-kernel-canary";
+import { resolveIpAsnLists } from "../lib/flagship-ip-lists";
+import { preloadRuntimeTunables, getRuntimeTunablesDebug } from "../lib/runtime-tunables";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../lib/runtime-version-cache";
@@ -48,6 +70,17 @@ import { pairedRows, pairedVisitorBinding, pickPairedRow } from "../lib/paired-v
 import { loadEligiblePairedRows } from "../lib/paired-candidate-eligibility";
 import { followCampaignTransfers, type CampaignTransferDecision } from "../lib/campaign-transfer";
 import { writeClickDataPoint, type ClickAnalyticsRow } from "../lib/ae";
+import {
+  clickPhaseSegments,
+  collectClickMark,
+  collectClickSpan,
+  d7ZeroSignal,
+  formatClickServerTiming,
+  getClickSpans,
+  timedClickPhase as timed,
+  type ClickPhaseSegments,
+  type D7ZeroCtx,
+} from "../lib/click-telemetry";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { extractDimensions, isLikelyBot } from "../lib/dimensions";
 import { normalizeSourceId, type CampaignConfig } from "../lib/campaign-config";
@@ -70,6 +103,7 @@ import {
   signUniquenessCookieHeader,
   type UniquenessCookieState,
 } from "../lib/uniqueness-cookie";
+import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "../lib/click-visitor-history";
 import type { FlowRecentVisits } from "../lib/flow-filter-runtime";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import {
@@ -97,13 +131,8 @@ import {
   type OfferRecord,
 } from "../lib/click-legacy-snapshots";
 import { loadSourceInboundAliases } from "../lib/source-config";
-import { isConfiguredBot, loadRuntimeSettings, resolveAliasParam, type RuntimeSettings } from "../lib/runtime-settings";
-import {
-  enforceBotDecision,
-  evaluateBotEvidence,
-  type BotEvidenceSettings,
-  type BotEvidenceSource,
-} from "../lib/bot-evidence";
+import { isConfiguredBot, loadRuntimeSettings } from "../lib/runtime-settings";
+import { enforceBotDecision, evaluateBotEvidence, type BotEvidenceSource } from "../lib/bot-evidence";
 import { ipReputationContext } from "../lib/ip-reputation";
 import {
   classifyClickIp,
@@ -115,84 +144,19 @@ import {
   type ObserveIpdbRead,
 } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
+import {
+  ipdbFlatReadEnabled,
+  loadFlatIpSnapshot,
+  type FlatSnapshotExports,
+  type FlatSnapshotLoadResult,
+} from "../lib/ipdb-flat-cache";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
 
 const ct3 = createCt3();
 
-/** #1198 F3：解析请求中的 tc_consent Cookie 与 GPC/DNT 信号，结合 privacy 设置判定是否允许采集/落 Cookie。 */
-export function resolvePrivacyCollectionAllowed(
-  privacy: RuntimeSettings["privacy"] | undefined,
-  header: (name: string) => string | undefined,
-): boolean {
-  if (privacy?.allowCollectingData !== true) return false;
-  if (privacy.consentMode !== "enforce") return true;
-
-  const cookieHeader = header("cookie") ?? "";
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq === -1) continue;
-    const name = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    if (name === "tc_consent" && val.toLowerCase() === "denied") {
-      return false;
-    }
-  }
-
-  if (privacy.honorGpc) {
-    const gpc = header("sec-gpc")?.trim();
-    const dnt = header("dnt")?.trim();
-    if (gpc === "1" || dnt === "1") return false;
-  }
-
-  return true;
-}
-
-/** #304：把 settings.BotSettings 投影为影子证据所需的设置形状（避免 bot-evidence↔runtime 循环依赖）。 */
-function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings {
-  return {
-    emptyUaAsBot: bots.emptyUaAsBot,
-    enableUserAgentList: bots.enableUserAgentList,
-    extraSignatures: bots.extraSignatures,
-    uaRules: bots.uaRules,
-    enableIpList: bots.enableIpList,
-    extraIpList: bots.extraIpList,
-    enableDatacenterAsnList: bots.enableDatacenterAsnList,
-    customAsnList: bots.customAsnList,
-    enableTrustedBotList: bots.enableTrustedBotList,
-    trustedAsnList: bots.trustedAsnList,
-    trustedIpList: bots.trustedIpList,
-  };
-}
-
 /** Landing HTML 读取迁移至 live-config-cache（缓存 miss 回源 + 热点击命中零 D1）。 */
-
-/** Compatibility adapter for callers with the original seven-dimension test contract. */
-export function flowMatches(
-  flow: FlowConfig,
-  dims: { country: string; device: string; subId: string; keyword: string },
-  sourceId: string,
-  unique = true,
-  flowClicksToday: Map<string, number> | null = null,
-): boolean {
-  const input = normalizeClickInput({
-    url: new URL("https://input.example/"),
-    cf: { country: dims.country },
-    sourceFallback: sourceId,
-  });
-  const available = (value: string) => ({ state: "available" as const, value });
-  const values = {
-    ...input.values,
-    device: available(dims.device),
-    subid: available(dims.subId),
-    keyword: available(dims.keyword),
-  };
-  const counts = flowClicksToday
-    ? new Map([...flowClicksToday].map(([id, value]) => [id, { per_hour: value, rolling_24h: value, all_time: value }]))
-    : null;
-  return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
-}
 
 /**
  * #753 子系统 B / B1：flow 是否消费 uniqueness 判定（filters 含 `uniqueness` 行）。
@@ -207,73 +171,22 @@ export function flowMatches(
 /** #103：等权随机（flow_rotation=random）——忽略 weight，hash 抽签均匀落组内任一 active flow。 */
 
 // 简单 UA 粗判 bot（M2 留空/轻量；M3 可由参数映射强化）。
-/** 每请求的阶段耗时（供 Server-Timing 输出；WeakMap 避免污染 Context 类型）。 */
-const clickSpans = new WeakMap<object, Array<{ name: string; ms: number }>>();
-/** 阶段检查点（相对 handler 起点的累计毫秒）：直接写进 Server-Timing，无需开日志。 */
-const clickMarks = new WeakMap<object, Array<{ label: string; t: number }>>();
-export function collectClickMark(context: object, label: string, t: number): void {
-  const marks = clickMarks.get(context) ?? [];
-  marks.push({ label, t });
-  clickMarks.set(context, marks);
-}
-export function collectClickSpan(context: object, name: string, ms: number): void {
-  const spans = clickSpans.get(context) ?? [];
-  spans.push({ name, ms: Math.round(ms * 10) / 10 });
-  clickSpans.set(context, spans);
-}
-
-/** #1187 AE 分段耗时（d14–d16）口径的唯一实现：只读**已有** ph-* 检查点的差值，
- *  不新增 performance.now() 采样点、不新增 I/O、不改变 302 时序。
- *  某段两端标记缺一（该路径没有跑这个阶段，例如 blocked / parent / 无判重 / inline uncapped offer）
- *  → 0 = 未采集；与 src/lib/ae.ts ClickAnalyticsRow 注释、AE d14–d16 完全同源。
- *  同一批 marks 也写进 Server-Timing（ph-*），因此线上可用 curl 交叉核对 AE 值。 */
-export interface ClickPhaseSegments {
-  configMs: number;
-  uniqueMs: number;
-  capacityMs: number;
-}
-export function clickPhaseSegments(context: object): ClickPhaseSegments {
-  const marks = clickMarks.get(context) ?? [];
-  const between = (from: string, to: string) => {
-    const start = marks.find((mark) => mark.label === from)?.t;
-    const end = marks.find((mark) => mark.label === to)?.t;
-    return start === undefined || end === undefined ? 0 : Math.max(0, Math.round(end - start));
-  };
-  return {
-    configMs: between("start", "config-loaded"),
-    uniqueMs: between("pre-uniqueness", "post-uniqueness"),
-    capacityMs: between("pre-capacity-offer", "post-capacity-offer"),
-  };
-}
-
-/**
- * #perf 分阶段计时：阶段耗时进入 Server-Timing 响应头（生产可观测，无需开日志）。
- * enabled=false 时只做两次 performance.now()，不写头也不打日志。
- */
-async function timed<T>(enabled: boolean, context: object, phase: string, run: () => Promise<T>): Promise<T> {
-  const startedAt = performance.now();
-  try {
-    return await run();
-  } finally {
-    const ms = performance.now() - startedAt;
-    // 始终收集（响应头可观测）；日志只在 CLICK_TIMING_LOG=true 时输出，避免常态刷日志。
-    collectClickSpan(context, phase, ms);
-    if (enabled) console.log({ event: "click-timing", phase, ms: Math.round(ms * 10) / 10 });
-  }
-}
+export {
+  clickPhaseSegments,
+  collectClickMark,
+  collectClickSpan,
+  d7ZeroSignal,
+  type ClickPhaseSegments,
+  type D7ZeroCtx,
+};
 
 export const click = new Hono<{ Bindings: Env }>();
 
 // #perf：把点击热路径的分阶段耗时写进 Server-Timing 响应头，生产可直接用 curl 观测，无需开日志。
 click.use("*", async (c, next) => {
   await next();
-  const spans = clickSpans.get(c) ?? [];
-  const marks = clickMarks.get(c) ?? [];
-  if (!spans.length && !marks.length) return;
-  const value = [
-    ...marks.map((m) => `ph-${m.label};dur=${m.t}`),
-    ...spans.map((span) => `${span.name};dur=${span.ms}`),
-  ].join(", ");
+  const value = formatClickServerTiming(c);
+  if (!value) return;
   try {
     c.res.headers.append("Server-Timing", value);
   } catch {
@@ -318,39 +231,24 @@ export interface ClickExecutionOptions {
   onReputation?: (reputation: IpReputation) => void;
 }
 
-/** #135 per-click cost 解析：委托 lib/cost-model 的唯一实现（不再保留第二套算法）。
- *  口径优先级：explicit 覆写 > bots.skipBotCost 排除已判定 Bot > costAuto 参数 > 静态值（cpm/1000）。
- *  campaignCfg 缺失/旧快照无字段 → 全回退 0（回归不破）。 */
-export function resolveClickCost(
-  campaignCfg: CampaignConfig | null,
-  runtime: RuntimeSettings,
-  requestUrl: URL,
-  input?: NormalizedClickInput,
-  bot?: { isBot: boolean },
-): number {
-  const paramCost = campaignCfg?.costAuto
-    ? input
-      ? input.canonical.cost
-      : resolveAliasParam(requestUrl, runtime, "cost")
-    : "";
-  return resolveClickCostModel(
-    {
-      model: campaignCfg?.costModel ?? "cpc",
-      staticCost: Number(campaignCfg?.cost),
-      // 兼容历史快照：costAuto 可能以 1/0 数值或 true/false 出现，统一按真值收敛。
-      costAuto: Boolean(campaignCfg?.costAuto),
-    },
-    {
-      paramCost,
-      isBot: bot?.isBot ?? false,
-      skipBotCost: runtime.bots?.skipBotCost === true,
-    },
-  );
-}
-
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
+  // 旗舰运行时调参预热（免重部署调 TTL 等参数）：memo 未过期时 0 开销，过期则后台求值（不阻塞 302）。
+  preloadRuntimeTunables(env.FLAGS, {
+    flagKey: env.RUNTIME_TUNABLES_FLAG_KEY,
+    defer: (task) => {
+      try {
+        c.executionCtx?.waitUntil(task);
+      } catch {
+        /* 测试环境无 executionCtx：保持 fire-and-forget。 */
+      }
+    },
+  });
+  // 生效 TTL 观测通道：Dashboard 改 runtime-tunables 后 ~5s，此处应变为新值（真实浏览器 DevTools 可见）。
+  collectClickSpan(c, `cfg-ttl:${liveConfigCacheTtlSeconds(env)}`, 0);
+  const tunDebug = getRuntimeTunablesDebug();
+  if (tunDebug) collectClickSpan(c, `tun-debug:${tunDebug}`, 0);
   if (/^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
     // Public IDs are not capabilities: primary Campaign state must authorize every click.
     // Query parameters describe inbound traffic and never select the delivery target.
@@ -415,66 +313,6 @@ export function resetFlowCapExhaustedMemo(): void {
   flowCapExhaustedMemo.clear();
 }
 
-/** 异步富化点击 AE 行：把 waitUntil 中完成的 IP 信誉分类、运营商与 hosting Bot 证据合入最终 AE 行。 */
-function enrichClickRowWithIpReputation(
-  row: ClickAnalyticsRow,
-  rep: IpReputation | null,
-  carrier: string | null,
-  botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting">,
-  botSettings: BotSettings,
-): ClickAnalyticsRow {
-  if (!rep && !carrier) return row;
-  const nextReqCtx: ClickRequestContext = {
-    ...(row.requestContext ?? {}),
-    ...(rep ? ipReputationContext(rep) : {}),
-    ...(carrier && !row.requestContext?.mobileOperator ? { mobileOperator: carrier } : {}),
-  };
-  let nextBotScore = row.botScore;
-  if (rep?.ipClass === "hosting") {
-    const ev = evaluateBotEvidence(
-      { ...botSourceBase, ipReputationHosting: true },
-      botEvidenceSettingsFrom(botSettings),
-    );
-    if (ev.reasons.length) nextReqCtx.bot_reason = ev.reasons;
-    nextReqCtx.bot_score = ev.score;
-    nextBotScore = ev.score;
-  }
-  return {
-    ...row,
-    ipScore: rep?.score ?? row.ipScore,
-    ...(nextBotScore !== undefined ? { botScore: nextBotScore } : {}),
-    requestContext: nextReqCtx,
-  };
-}
-
-/** #1091 观测：AE 写盘时 double7(bridgeTimeMs) 非正的 collectClicks 行打标（仅审计异常，不伪造 0）。
- * 覆盖主302/v2/direct/action 四分支；blocked/:blocked 与 parent 无 outboundAction 语义，不打标。 */
-export interface D7ZeroCtx {
-  hasExecutionCtx: boolean;
-  ipReputationSettled: boolean;
-}
-export function d7ZeroSignal(row: ClickAnalyticsRow, ctx: D7ZeroCtx): Record<string, unknown> | null {
-  if (typeof row.bridgeTimeMs === "number" && row.bridgeTimeMs > 0) return null;
-  if (row.context?.outboundAction === undefined) return null;
-  const c = (row.context ?? {}) as Record<string, unknown>;
-  return {
-    event: "click_d7_zero",
-    clickId: row.clickId,
-    campaignId: row.campaignId,
-    offerId: row.offerId,
-    flowId: row.flowId,
-    outboundAction: row.context.outboundAction,
-    httpStatus: row.httpStatus,
-    bridgeTimeMs: row.bridgeTimeMs,
-    cfgSrc: typeof c.cfgSrc === "string" ? c.cfgSrc : undefined,
-    capSrc: typeof c.capSrc === "string" ? c.capSrc : undefined,
-    isUnique: row.isUnique,
-    isBot: row.isBot,
-    hasExecutionCtx: ctx.hasExecutionCtx,
-    ipReputationSettled: ctx.ipReputationSettled,
-  };
-}
-
 let hasProcessedLiveClick = false;
 
 type ConfigCacheReads = Partial<
@@ -505,6 +343,15 @@ export async function executeClick(
   } catch {
     hasExecutionCtx = false;
   }
+  // Workers Caching loopback：ctx.exports.IpdbSnapshot（per-entrypoint cache，见 wrangler exports/cache）。
+  const workerExports = (() => {
+    try {
+      // ExecutionContext.exports 才是 ctx.exports 命名入口对象；直接传 ExecutionContext 会拿不到 IpdbSnapshot。
+      return (c.executionCtx as unknown as { exports?: FlatSnapshotExports } | undefined)?.exports ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   // Attribution persistence must never sit on the 302 path: a cold `click-attr:v1` shard can take
   // hundreds of ms. Keep the write alive after the response instead of awaiting it.
   const defer: DeferTask = (task) => {
@@ -522,9 +369,13 @@ export async function executeClick(
   const elapsedMs = () => Math.max(0, Math.round(performance.now() - t0));
   let ipdbWaitMs = 0;
   let ipdbSettledAt: number | undefined;
+  let ipdbFlatSource: string | undefined;
+  let ipdbFlatMs = 0;
+  let ipdbFlatStatus: string | undefined;
   let carrierWaitMs = 0;
   let carrierSettledAt: number | undefined;
-  let ipdbWaitMode: "disabled" | "background" | "routing" | "bot_enforce" | "routing_and_bot" | "execution" =
+  let ipdbWaitMode:
+    "disabled" | "background" | "routing" | "bot_enforce" | "bot_enforce_budget" | "routing_and_bot" | "execution" =
     "disabled";
   let cfgSrc: LiveConfigCacheSource = "d1";
   const transferConfigSources: LiveConfigCacheSource[] = [];
@@ -581,6 +432,8 @@ export async function executeClick(
       config_loaded_ms: configLoadedMs,
       ipdb_wait_ms: ipdbWaitMs,
       ipdb_wait_mode: ipdbWaitMode,
+      ...(ipdbFlatSource ? { ipdb_flat_src: ipdbFlatSource, ipdb_flat_ms: ipdbFlatMs } : {}),
+      ...(ipdbFlatStatus ? { ipdb_flat_status: ipdbFlatStatus } : {}),
       carrier_wait_ms: carrierWaitMs,
       route_ready_ms: routeReadyMs,
       isolate_first_click: isolateFirstClick,
@@ -720,32 +573,61 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 桶 + ASN 查找，与 live-config 完全并行，
+  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 信誉读取，与 live-config 完全并行，
   // 绝不串行等待；已知 ipReputation 关闭时跳过以保持 0 KV。
+  // #IPDB-Flat（方案 C）：flat 模式在 t0 预取扁平快照（L0 SWR → Workers Caching → KV）；分桶预取仅在 d1/kv 模式。
+  const flatModeCandidate = Boolean(env.IP_DB_CACHE) && ipdbFlatReadEnabled(env);
+  // 记录扁平快照加载来源/耗时（Server-Timing + AE performance.ipdb_flat_src/ms），便于线上区分
+  // Workers Caching(命中/上层) / KV 兜底 / L0 memo，验证分层缓存与 SWR 是否真正生效。
+  const trackFlatLoad = (
+    promise: Promise<FlatSnapshotLoadResult | null> | null,
+  ): Promise<FlatSnapshotLoadResult["snapshot"] | null> | null => {
+    if (!promise) return null;
+    const started = performance.now();
+    return promise
+      .then((loaded) => {
+        ipdbFlatSource = loaded?.source ?? "miss";
+        ipdbFlatStatus = loaded?.cacheStatus;
+        ipdbFlatMs = Math.max(0, Math.round(performance.now() - started));
+        collectClickSpan(c, `ipdb-flat:${ipdbFlatSource}${ipdbFlatStatus ? `:${ipdbFlatStatus}` : ""}`, ipdbFlatMs);
+        return loaded?.snapshot ?? null;
+      })
+      .catch(() => {
+        ipdbFlatSource = "miss";
+        return null;
+      });
+  };
   const t0IpPrefetch =
-    env.IP_DB_CACHE && lastKnownIpReputationEnabled !== false
+    env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb)
+      : null;
+  const t0FlatPrefetch =
+    flatModeCandidate && lastKnownIpReputationEnabled !== false
+      ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
   try {
-    if (env.DB)
-      live = await timed(timingOn, c, "d1-live-config", () =>
-        readLiveClickConfigCached(
-          env,
-          entryPayload.campaignId,
-          hotPathReadMode(env.CLICK_READ_MODE),
-          undefined,
-          (s) => {
+    if (env.DB) {
+      // 经 RoutingConfigPort（B09）读取：入口不再直接选择数据源；cfgSrc 契约原样保留。
+      const cfgRead = await timed(timingOn, c, "d1-live-config", () =>
+        createD1RoutingConfigAdapter(env, {
+          readMode: hotPathReadMode(env.CLICK_READ_MODE),
+          onSource: (s) => {
             cfgSrc = s;
           },
           cacheBase,
           defer,
-          observeConfig(configReads),
-        ),
+          observe: observeConfig(configReads),
+        }).load(entryPayload.campaignId),
       );
+      if (cfgRead.source === "none" && cfgRead.reason !== "binding_missing") {
+        return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
+      }
+      if (cfgRead.source === "d1-live-config") live = cfgRead.live;
+    }
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
@@ -795,20 +677,30 @@ export async function executeClick(
         flow.state === "active" &&
         Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
     );
-  const ipPrefetch = ipReputationSettings.enabled
-    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+  const flatMode = ipReputationSettings.enabled && flatModeCandidate;
+  const flatSnapshotPromise = flatMode
+    ? (t0FlatPrefetch ?? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer)))
     : null;
+  const ipPrefetch =
+    ipReputationSettings.enabled && !flatMode
+      ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+      : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
-    ? timed(timingOn, c, "ipdb", () =>
-        classifyClickIp(env, {
+    ? timed(timingOn, c, "ipdb", async () => {
+        return classifyClickIp(env, {
           ip,
           asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
           settings: ipReputationSettings,
           bots: runtime.bots,
           cacheBase,
           prefetched: ipPrefetch,
-        }),
-      ).catch(() => null)
+          flat: flatSnapshotPromise,
+          // ASN 名单惰性求值：flat 主路用快照内 ASN（不再 await Flagship，省冷 colo ~50ms）；
+          // 仅 flat 未命中回退分桶/D1/KV 时才求值 Flagship `ipdb-asn-lists`（不可用/超时回落 KV）。
+          resolveAsnLists: async () => (await resolveIpAsnLists({ provider: createFlagshipProvider(env.FLAGS) })).lists,
+          observe: observeIpdb,
+        });
+      }).catch(() => null)
     : Promise.resolve(null);
   ipReputationSettled = !ipReputationSettings.enabled;
   pendingRawIpdbTask = rawIpdbTask;
@@ -822,31 +714,60 @@ export async function executeClick(
   const waitsForRouting = !ipReputationSettings.observeOnly && entryHasIpClassConsumer;
   const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
   const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
-  const needsSyncIpReputation = waitsForExecution || waitsForRouting || waitsForBot;
+  // bot_enforce 冷 colo IPDB 预算降级：仅当存在 executionCtx（可异步补写 AE/DO）、无 routing/execution
+  // 等强同步消费者、且预算 >0 时启用。默认 0 = strict（完全保持现状：同步等 IPDB，行为与测试不变）。
+  const botBudgetMs = botIpdbSyncBudgetMs(env);
+  const botBudgeted = waitsForBot && botBudgetMs > 0 && !waitsForRouting && !waitsForExecution;
+  const needsSyncIpReputation = waitsForExecution || waitsForRouting || (waitsForBot && !botBudgeted);
   if (ipReputationSettings.enabled) {
     if (waitsForRouting && waitsForBot) ipdbWaitMode = "routing_and_bot";
     else if (waitsForRouting) ipdbWaitMode = "routing";
-    else if (waitsForBot) ipdbWaitMode = "bot_enforce";
+    else if (waitsForBot) ipdbWaitMode = botBudgeted ? "bot_enforce_budget" : "bot_enforce";
     else ipdbWaitMode = waitsForExecution ? "execution" : "background";
   }
   needsSyncIpReputationForClick = needsSyncIpReputation;
-  const ipdbTask: Promise<IpReputation | null> =
-    !ipReputationSettings.enabled || needsSyncIpReputation ? rawIpdbTask : Promise.resolve(settledIpReputation);
+  // 预算模式下 rawIpdbTask 继续飞行（.then 照旧写 settledIpReputation/ipdbSettledAt），这里只等最多
+  // botBudgetMs；超时返回 null → evaluateBotEvidence/enforceBotDecision 用便宜证据（无 ipReputationHosting）
+  // 判定并继续 302，完整 IPDB 由 writeClick/captureContext 在 waitUntil 里异步补齐 AE/DO。
+  const ipdbBudgetStartedAt = botBudgeted && ipReputationSettings.enabled ? performance.now() : undefined;
+  let ipdbBudgetTimedOut = false;
+  let ipdbBudgetWaitedAt: number | undefined;
+  let ipdbBudgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const ipdbTask: Promise<IpReputation | null> = !ipReputationSettings.enabled
+    ? Promise.resolve(null)
+    : botBudgeted
+      ? Promise.race([
+          rawIpdbTask.then((rep) => rep ?? null),
+          new Promise<null>((resolve) => {
+            ipdbBudgetTimer = setTimeout(() => {
+              ipdbBudgetTimedOut = true;
+              ipdbBudgetWaitedAt = performance.now();
+              resolve(null);
+            }, botBudgetMs);
+          }),
+        ]).finally(() => {
+          if (ipdbBudgetTimer !== undefined) clearTimeout(ipdbBudgetTimer);
+        })
+      : needsSyncIpReputation
+        ? rawIpdbTask
+        : Promise.resolve(settledIpReputation);
   // 只有 Flow 实际配置了 operator 过滤器（或测试无 executionCtx）才阻塞等移动运营商；否则后台随 waitUntil 富化日志。
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
   );
-  const rawMobileCarrierTask: Promise<string | null> =
-    entryUsesOperatorFilter || ipReputationSettings.enabled
-      ? lookupMobileCarrier(
-          env,
-          (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
-          ipPrefetch,
-          observeIpdb,
-        ).catch(() => null)
-      : Promise.resolve(null);
+  // #IPDB-Flat（方案 C）：carrier/ASN 与 CIDR 分离；flat 主路下 carrier 仅在 operator 过滤需要时读取，
+  // 不把额外 gen+carrier KV 读带回点击热路径（仍可由异步/管理路径单独刷新）。
+  const wantsCarrier = entryUsesOperatorFilter || (!flatMode && ipReputationSettings.enabled);
+  const rawMobileCarrierTask: Promise<string | null> = wantsCarrier
+    ? lookupMobileCarrier(
+        env,
+        (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+        ipPrefetch,
+        observeIpdb,
+      ).catch(() => null)
+    : Promise.resolve(null);
   pendingRawMobileCarrierTask = rawMobileCarrierTask;
-  if (entryUsesOperatorFilter || ipReputationSettings.enabled) {
+  if (wantsCarrier) {
     void rawMobileCarrierTask.then((carrier) => {
       carrierSettledAt = performance.now();
       settledMobileCarrier = carrier;
@@ -1041,9 +962,17 @@ export async function executeClick(
   }
 
   const ipdbWaitStart =
-    ipReputationSettings.enabled && needsSyncIpReputation && !ipReputationSettled ? performance.now() : undefined;
+    ipReputationSettings.enabled && (needsSyncIpReputation || botBudgeted) && !ipReputationSettled
+      ? performance.now()
+      : undefined;
   const [ipReputation, resolvedDeliveryControls] = await Promise.all([ipdbTask, entryDeliveryTask]);
-  if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
+  if (botBudgeted && ipdbBudgetTimedOut) {
+    // 预算超时：rawIpdbTask 仍在飞行；记录实际预算等待（race 启动→计时器触发）保证 AE 可观测。
+    ipdbWaitMs = Math.max(
+      0,
+      Math.round((ipdbBudgetWaitedAt ?? performance.now()) - (ipdbBudgetStartedAt ?? performance.now())),
+    );
+  } else if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
     ipdbWaitMs = Math.max(0, Math.round(ipdbSettledAt - ipdbWaitStart));
   }
   if (deliveryControlsError) {
@@ -1605,11 +1534,20 @@ export async function executeClick(
     return { campaigns, offers };
   })();
 
+  const historyAuthorized = (controls: DeliverySideEffectControls | null, flow?: FlowConfig) =>
+    controls?.status === "ok" &&
+    controls.privacy === true &&
+    controls.cookies === true &&
+    !!flow &&
+    controls.collectingFlowIds?.includes(flow.flowId) === true;
   const selectFlow = async (
     payload: Ct3TokenPayload,
     campaignCfg: CampaignConfig | null,
     flows: FlowConfig[],
     tokenOffer: OfferRecord | null,
+    // #1510：bundle 代次应绑定到本次 Campaign 自己的 config 读取（入口=configReads；
+    // transfer 目标=该目标自己的 reads）；undefined=沿用入口 configReads。
+    bundleEpoch?: string | null,
     depth = 0,
     capped: ReadonlySet<string> = new Set(),
   ): Promise<{
@@ -1620,8 +1558,45 @@ export async function executeClick(
     boundFlow: FlowConfig | undefined;
     selectedFlow: FlowConfig | undefined;
     capReservationId: string | null;
+    historyAllowed: boolean;
+    kernelRoute: { flagSource: "flagship" | "fallback"; bundleSource: "memo" | "kv" | "compiled" } | null;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+    // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
+    // 走 0-D1/0-AE 纯核 click-kernel 裁决（跳过复杂多轨兼容分支），同时保留后续容灾与退还语义。
+    // #1510：liveConfig 已在 config 阶段就绪；L0 miss 时本地编译 bundle（<1ms），不再在 select-flow 内等冷 KV。
+    if (!boundFlow && !capped.size && !payload.flowId) {
+      const canary = await trySelectFlowWithClickKernelFromKv({
+        env,
+        kv: env.DOMAIN_CONFIG_CACHE,
+        epoch: bundleEpoch === undefined ? resolveBundleEpochFromConfigReads(configReads) : bundleEpoch,
+        campaignId: payload.campaignId,
+        clickId,
+        liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
+        input: normalizedInput,
+        flows,
+        filterDeps: { unique, recentVisits: cookieRecentVisits, env: c.env },
+        flagshipContext: {
+          host: new URL(c.req.url).hostname,
+          country:
+            normalizedInput.values.country?.state === "available" ? normalizedInput.values.country.value : undefined,
+        },
+      });
+      if (canary) {
+        collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
+        return {
+          payload,
+          campaignCfg,
+          flows,
+          tokenOffer,
+          boundFlow,
+          selectedFlow: canary.selectedFlow,
+          capReservationId: null,
+          historyAllowed: canary.selectedFlow?.collectClicks !== false,
+          kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
+        };
+      }
+    }
     const lifetimeFlows = flows
       .filter((flow) => {
         if (flow.state !== "active" || flow.isDefault === 1) return false;
@@ -1694,7 +1669,8 @@ export async function executeClick(
     //   weighted   = 现逻辑（默认）。旧 campaign KV 快照无 flowRotation 字段 → weighted（回归不破）。
     const rotation = campaignCfg?.flowRotation ?? "weighted";
     let sideEffectControls: DeliverySideEffectControls | null = null;
-    if (flows.some((flow) => flow.flowDeliveryVersion === 2)) {
+    const hasV2 = flows.some((flow) => flow.flowDeliveryVersion === 2);
+    if (hasV2) {
       try {
         // Filter evaluation may await other services; renew authorization immediately before affinity writes.
         sideEffectControls = await sideEffectControlsFor(payload.campaignId);
@@ -1792,6 +1768,7 @@ export async function executeClick(
           campaignCfg,
           flows,
           tokenOffer,
+          bundleEpoch,
           depth + 1,
           new Set([...capped, selectedFlow.flowId]),
         );
@@ -1799,7 +1776,19 @@ export async function executeClick(
       // 选中 flow 且未撞上限：保留凭据，随 Selection 带出，供「转走成功/下游失败」时对称退还。
       capReservationId = cap.reservationId;
     }
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId };
+    const historyAllowed =
+      selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow));
+    return {
+      payload,
+      campaignCfg,
+      flows,
+      tokenOffer,
+      boundFlow,
+      selectedFlow,
+      capReservationId,
+      historyAllowed,
+      kernelRoute: null,
+    };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -1813,6 +1802,7 @@ export async function executeClick(
   };
   let routingStorageUnavailable = false;
   let terminal: Selection;
+  let entryKernelRoute: Selection["kernelRoute"];
   // 转走链上的每个父 flow 名额在「转走决定」落定后即对称退还：父 flow 只把点击转走、绝不落地，
   // 其预留不应占上限（无论终端成败）。同步 await 保证退还先于失败判定/响应，紧接的点击即见空余名额。
   const releaseTransferredReservations = async (): Promise<void> => {
@@ -1825,6 +1815,7 @@ export async function executeClick(
     const first = await timed(timingOn, c, "select-flow", () =>
       selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
     );
+    entryKernelRoute = first.kernelRoute;
     mark("pre-transfers");
     const traversal = await timed(timingOn, c, "transfers", () =>
       followCampaignTransfers(
@@ -1894,6 +1885,7 @@ export async function executeClick(
               campaignCfg,
               flows,
               tokenOffer,
+              resolveBundleEpochFromConfigReads(reads),
             ),
           );
         },
@@ -1926,7 +1918,13 @@ export async function executeClick(
     });
     return c.json({ ok: false, status }, status);
   }
-  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow, kernelRoute } = terminal;
+  // A/B 可观测：把本次内核裁决的来源（flagship/fallback、memo/kv/compiled）写入 AE context，
+  // 否则 kernel 命中路径无法按变体/来源拆分指标。非 kernel 路径展开为空对象，不改变既有 AE 结构。
+  const kernelRouteContextOf = (route: Selection["kernelRoute"]): Record<string, string> =>
+    route ? { kernelFlagSource: route.flagSource, kernelBundleSource: route.bundleSource } : {};
+  // terminal 自身命中 kernel 用自身；否则回落到入口内核裁决（canary 选出的 send_to_campaign 转走链）。
+  const kernelRouteContext = kernelRouteContextOf(kernelRoute ?? entryKernelRoute);
   // #664 H4：终端 flow 名额退还收拢到单一 try/finally（默认未交付即退还，只有实际交付前才置 true）。
   const releaseTerminalReservation = () =>
     releaseFlowCap(payload.campaignId, selectedFlow?.flowId ?? "", terminal.capReservationId);
@@ -2070,7 +2068,34 @@ export async function executeClick(
       defer(globalUniquePromise.catch(() => null));
     }
     const globalUniqueBit = globalUnique === true ? 1 : 0;
-    const appendUniquenessCookie = async () => {
+    const appendVisitorHistoryCookie = async (visit: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (
+        options.dryRun ||
+        !privacyCollectionAllowed ||
+        !env.VISITOR_COOKIE_SECRET ||
+        runtime.main.trackingCookies !== true ||
+        (entryHasV2 && !historyAuthorized(entryDeliveryControls, (parents[0] ?? terminal).selectedFlow)) ||
+        !parents.every((parent) => parent.historyAllowed) ||
+        !terminal.historyAllowed
+      ) {
+        return;
+      }
+      // 历史不参与判重；入口、转走链和最终交付都允许后才读取、解密。
+      const visitorHistoryCtx = await readClickVisitorHistory(env, requestUrl, input.headers, {
+        allowCollectingData: privacyCollectionAllowed,
+        honorGpc: runtime.privacy?.honorGpc,
+      });
+      if (!visitorHistoryCtx.enabled) return;
+      const vhHeader = await buildClickVisitorHistorySetCookie(
+        env,
+        visitorHistoryCtx,
+        visit,
+        requestUrl.protocol === "https:",
+      );
+      if (vhHeader) c.header("Set-Cookie", vhHeader, { append: true });
+    };
+    const appendUniquenessCookie = async (visit?: { campaignId: string; offerId?: string; landingId?: string }) => {
+      if (visit) await appendVisitorHistoryCookie(visit);
       if (
         options.dryRun ||
         !privacyCollectionAllowed ||
@@ -2116,12 +2141,41 @@ export async function executeClick(
         isBot: isBotFinal,
         cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
       });
+      if (!options.dryRun && isClickKernelShadowEnabled(env)) {
+        const legacyOutcome =
+          value.type === "action" || value.type === "do_nothing"
+            ? "action"
+            : selectedFlow?.directUrl
+              ? "direct"
+              : value.offerId
+                ? "offer"
+                : "not_found";
+        defer(
+          Promise.resolve().then(() => {
+            runClickKernelShadowCompare({
+              campaignId: value.campaignId,
+              clickId,
+              liveConfig: live,
+              input: normalizedInput,
+              legacy: {
+                outcome: legacyOutcome,
+                flowId: value.flowId || null,
+                offerId: value.offerId || null,
+                landingId: value.landingId || null,
+                directUrl: selectedFlow?.directUrl ?? null,
+                actionType: selectedFlow?.actionType ?? null,
+              },
+            });
+          }),
+        );
+      }
     };
     if (canCollectClick)
       for (const [index, parent] of parents.entries()) {
         if (parent.selectedFlow?.collectClicks === false) continue;
         writeClick({
           ...collection,
+          context: { ...collection.context, ...kernelRouteContextOf(parent.kernelRoute) },
           campaignId: parent.payload.campaignId,
           clickId,
           offerId: "",
@@ -2278,6 +2332,7 @@ export async function executeClick(
             ...collection,
             context: {
               ...collection.context,
+              ...kernelRouteContext,
               outboundAction: result.landingId ? "landing" : "redirect",
               ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
             },
@@ -2463,6 +2518,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: "direct_redirect",
             offerUrl: schemaTarget.directUrl.slice(0, 512),
             destinationUrl: targetUrl.slice(0, 512),
@@ -2494,7 +2550,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsDirect.toFixed(1)}`);
@@ -2577,6 +2633,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: actionType,
           },
           campaignId: payload.campaignId,
@@ -2605,7 +2662,7 @@ export async function executeClick(
           ...clickPhaseSegments(c),
         });
       }
-      await appendUniquenessCookie();
+      await appendUniquenessCookie({ campaignId: payload.campaignId });
       if (privacyCollectionAllowed)
         c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
       c.header("Server-Timing", `worker;dur=${workerMsAction.toFixed(1)}`);
@@ -2838,7 +2895,7 @@ export async function executeClick(
     // #perf D1 落地证据：把本击命中了哪些回源段也记入 AE，才能按「真实用户」区分
     // 稳态（配置+容量均命中缓存 → 零 D1）与冷击（回源 D1）。否则 d7 一列无法归因。
     const servedFromD1: string[] = [];
-    for (const span of clickSpans.get(c) ?? []) {
+    for (const span of getClickSpans(c)) {
       // `capacity-offer` 是 mark（ph-*）不是 span，不会出现在这里；只看真正的 cfg 回源 span。
       if (span.name === "cfg-src:d1") servedFromD1.push(span.name);
     }
@@ -2878,6 +2935,7 @@ export async function executeClick(
         // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
         context: {
           ...collection.context,
+          ...kernelRouteContext,
           outboundAction: landingHtml
             ? "landing"
             : !offer.redirectType || offer.redirectType === "302"
@@ -2903,7 +2961,11 @@ export async function executeClick(
     // 5) 附 cookie 佐证（不改变判重；仅写身份 cookie 供 M3 报表佐证）
     // Set-Cookie 记录访客身份；本轮不入 DO，只经 AE 预留槽佐证。
     const cookieVal = `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`;
-    await appendUniquenessCookie();
+    await appendUniquenessCookie({
+      campaignId: payload.campaignId,
+      offerId,
+      landingId: resolvedLandingId,
+    });
     if (privacyCollectionAllowed) c.header("Set-Cookie", cookieVal, { append: true });
 
     // 5.1 Serve the current Landing HTML already validated before attribution; no Landing means direct Offer delivery.

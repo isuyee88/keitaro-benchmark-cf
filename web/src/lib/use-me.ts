@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { getToken } from "./auth";
+import { queryKeys } from "./query-keys";
 import { fetchMe, type Me } from "./session";
 
 const ADMIN = "administrator";
@@ -26,7 +27,7 @@ export function useMe(): { me: Me | undefined; loaded: boolean } {
   // #614：按会话身份隔离缓存并立即失鲜——同文档换账号（writer→signout→reader）后，
   // 不能复用上一个身份的 me（60s stale 会让只读账号仍显示写入口）。
   const q = useQuery({
-    queryKey: ["session", "me", sessionFingerprint(getToken())],
+    queryKey: queryKeys.session.me(sessionFingerprint(getToken())),
     queryFn: () => fetchMe(),
     staleTime: 0,
     refetchOnMount: "always",

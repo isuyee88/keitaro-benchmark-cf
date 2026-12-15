@@ -7,6 +7,7 @@ import {
   type ProgressionRange,
 } from "../../shared/progression-report-contract";
 import { progressionDataset } from "./progression-query";
+import { aeRecord } from "./progression-values";
 import { currentDeliveryVersionSql, loadAuthenticatedDeliveryVersion } from "./delivery-version-match";
 import {
   dbSession,
@@ -40,8 +41,7 @@ const validEvidence = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
 export const CAPTURE_READ_TIMEOUT_MS = 1000;
 const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+const record = aeRecord;
 const validTime = (value: unknown): value is string => progressionReportTime.safeParse(value).success;
 
 function primary(env: CaptureEnv): D1DatabaseSession {

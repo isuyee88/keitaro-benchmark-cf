@@ -1,17 +1,20 @@
 // #899 Phase 4：桌面端（0ms JS 预载 + 80ms 悬停防抖 API 预取 + Tab 聚焦）与移动端（pointerdown 预载预取）引擎。
 // 快模式的命中前提 = 预取 queryKey 与页面 useQuery queryKey 逐字一致（TanStack Query 按 key 精确匹配）。
-// 各页面默认首屏 key 的构建统一收敛到本文的 `*DefaultQueryKey*` 纯函数，prefetchRouteData 与测试共用，
+// 已收口键的构造统一来自 queryKeys 工厂（FE-P0a），无法在悬停时复现的日志窗口只预加载 chunk，
 // 避免「页面换 key 而预取没跟上」的失配回归（docs/frontend-perf-pattern.md）。
 import { rangeBounds, rangeSinceIso } from "../components/DateRange";
 import { getToken } from "./auth";
 import { apiFetch } from "./api";
-import { fetchClicks } from "./clicks";
-import { fetchConversions } from "./conversions";
-import { getEntity, listAllEntities, listEntitiesPage, type EntityName } from "./entities";
-import { logRangeBounds } from "./log-query";
+import { getEntity, listEntitiesPage, type EntityName } from "./entities";
+import { entityColumnVisible } from "./entity-columns";
+import { defaultEntityListQueryParams } from "./entity-list-query";
+import { fetchDashboardBootstrap } from "./dashboard-bootstrap";
+import { DASHBOARD_PREFS_KEY, parseDashboardPreferences } from "./dashboard-state";
+import { queryKeys } from "./query-keys";
 import { queryClient } from "./query";
 import { fetchTimeSeriesReportPage } from "./report";
-import { fetchSummary } from "./stats";
+import type { Me } from "./session";
+import { canRead, sessionIdentity } from "./use-me";
 
 const preloadedChunks = new Set<string>();
 const PREFETCH_STALE_MS = 25_000;
@@ -25,6 +28,36 @@ export function shouldPrefetchData(): boolean {
   if (conn?.saveData) return false;
   if (conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g") return false;
   return Boolean(getToken());
+}
+
+function offersReadableFor(identity: string): boolean {
+  const me = queryClient.getQueryData<Me>(queryKeys.session.me(identity));
+  return Boolean(me && canRead(me, "offers"));
+}
+
+function enqueuePrefetch(key: readonly unknown[], queryFn: () => unknown) {
+  void queryClient.prefetchQuery({ queryKey: key, queryFn, staleTime: PREFETCH_STALE_MS }).catch(() => {});
+}
+
+function prefetchEntityListRoute(entity: EntityName) {
+  const sessionScoped = entity === "offers" || entity === "campaigns";
+  const identity = sessionScoped ? sessionIdentity() : undefined;
+  if (entity === "offers" && (!identity || !offersReadableFor(identity))) return;
+  const flowsColumnVisible = entity === "campaigns" ? entityColumnVisible("campaigns", "flows") : false;
+  const params = defaultEntityListQueryParams(entity, { identity, flowsColumnVisible });
+  enqueuePrefetch(queryKeys.entities.list(entity, params), () => {
+    if (sessionScoped && sessionIdentity() !== identity) throw new Error("session changed before entity prefetch");
+    if (entity === "offers" && (!identity || !offersReadableFor(identity)))
+      throw new Error("offers read permission required");
+    return listEntitiesPage(entity, {
+      limit: params.pageSize,
+      offset: 0,
+      sort: params.sort,
+      order: params.order,
+      includeCapacity: entity === "offers" ? true : undefined,
+      includeFlowCounts: entity === "campaigns" && flowsColumnVisible ? true : undefined,
+    });
+  });
 }
 
 const ROUTE_CHUNK_LOADERS: Array<{ match: (path: string) => boolean; key: string; load: () => Promise<unknown> }> = [
@@ -84,115 +117,104 @@ const ENTITY_PATHS = new Set<string>([
  * 这些即 prefetchRouteData 用来命中缓存的 key；页面使用同一批取值范围函数推导，
  * 使悬停预取与点击后页面取数落在同一 key（见 docs/frontend-perf-pattern.md）。
  *
- * 日志类页面（clicks/conversions）的 queryKey 尾部含每挂载随机的 `revision`（以及
- * conversions 的 contextSnapshotIso），无法在悬停时预知，故预取 key 只取到其确定性前缀
- * （页面 key.slice(0, len) === 预取 key）。
+ * 日志类页面（clicks/conversions/maintenance）的 queryKey 含每挂载随机/观测快照，
+ * 悬停时无法复现同一 observation，故只预加载 chunk，不写无人消费的孤儿数据键。
  */
 
-/** ClickLog 首屏 key：范围同 use-log-query 默认 24h preset（logRangeBounds，非桶化）。 */
-export function clicksDefaultQueryKey(now = Date.now()): readonly unknown[] {
-  const { since, until } = logRangeBounds({ kind: "preset", key: "24h" }, now);
-  return ["clicks", since, until, [], 25, undefined, 0, null];
+function readDashboardDefaultPrefs() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(DASHBOARD_PREFS_KEY) : null;
+    return parseDashboardPreferences(raw);
+  } catch {
+    return parseDashboardPreferences(null);
+  }
 }
 
-/** ConversionLog 首屏 key：范围同 use-log-query 默认 7d preset（conversions 缺省 7d）。 */
-export function conversionsDefaultQueryKey(now = Date.now()): readonly unknown[] {
-  const { since, until } = logRangeBounds({ kind: "preset", key: "7d" }, now);
-  return ["conversions", since, until, [], 25, undefined, 0, null];
-}
-
-/** S2SLogs 首屏 key：默认 queue 视图 + 空筛选 + 无游标（view=queue 时 query 默认启用）。 */
-export function s2sLogsDefaultQueryKey(): readonly unknown[] {
-  return ["s2s-logs", "queue", { since: "", until: "", entity_type: "", entity_id: "", state: "" }, null];
-}
-
-/** Dashboard 首屏数据预取 key 集：默认 24h + 无 campaign 筛选（rangeBounds 桶化，同一 5 分钟窗内可命中）。 */
+/** Dashboard 首屏数据预取 key 集：与 Dashboard.tsx 共用同一 bootstrap queryKey（默认 24h + hour 桶）。 */
 export function dashboardDefaultQueryKeys(now = Date.now()): Array<readonly unknown[]> {
   const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, now);
-  const campaignId = "";
+  const prefs = readDashboardDefaultPrefs();
+  const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
   return [
-    ["dash", "campaigns"],
-    ["dash", "summary", since, until, campaignId],
-    ["dash", "recent", since, until, campaignId],
+    queryKeys.dashboard.bootstrap({
+      since,
+      until,
+      campaignId: "",
+      bucket: "hour",
+      panelDimsKey: panelDims.join(","),
+      needSummary: prefs.metrics.length > 0,
+      needRecent: prefs.recentColumns.length > 0,
+      compareSinceIso: null,
+    }),
   ];
 }
 
 export function prefetchRouteData(to: string): void {
   if (!shouldPrefetchData()) return;
-  const pathname = to.split("?")[0]?.split("#")[0] ?? "/";
-  const enqueue = (key: readonly unknown[], queryFn: () => unknown) =>
-    void queryClient.prefetchQuery({ queryKey: key, queryFn, staleTime: PREFETCH_STALE_MS }).catch(() => {});
+  const pathAndQuery = to.split("#")[0] ?? "/";
+  const pathname = pathAndQuery.split("?")[0] ?? "/";
+  const hasQuery = pathAndQuery.includes("?");
   if (pathname === "/") {
-    // Dashboard 首屏：campaigns 命中后让 bootstrap 跳过该子请求（includeCampaigns=false）；
-    // summary/recent 在 bootstrap fallback 路径下直接命中缓存（同一 5 分钟桶内窗口一致）。
+    // Phase 4：悬停预取直接复用单次 /api/dashboard/bootstrap，与 Dashboard.tsx 精确共享同一 queryKey。
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" });
-    const campaignId = "";
-    enqueue(["dash", "campaigns"], () => listAllEntities("campaigns"));
-    enqueue(["dash", "summary", since, until, campaignId], () =>
-      fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
-    );
-    enqueue(["dash", "recent", since, until, campaignId], () =>
-      fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
-    );
-    return;
-  }
-  if (pathname === "/reports/clicks") {
-    const key = clicksDefaultQueryKey();
-    const since = key[1] as string;
-    const until = key[2] as string | undefined;
-    enqueue(key, () => fetchClicks({ sinceIso: since, untilIso: until, filters: [], limit: 25 }));
-    return;
-  }
-  if (pathname === "/reports/conversions") {
-    const key = conversionsDefaultQueryKey();
-    const since = key[1] as string;
-    const until = key[2] as string | undefined;
-    enqueue(key, () => fetchConversions({ sinceIso: since, untilIso: until, filters: [], limit: 25 }));
-    return;
-  }
-  if (pathname === "/maintenance/logs") {
-    // 默认 Tab=System：rollup-status 与 system-admin-logs 共用同一窗口/游标/检索。
-    // 二者 queryKey 中段含每挂载随机 window.revision，无法命中同一缓存条目；此分支仍按默认
-    // System 查询发出预取，提前触发 API，缩短用户进入后的首字渲染等待（见 docs）。
-    const revision = crypto.randomUUID();
-    const untilIso = new Date().toISOString();
-    const params = new URLSearchParams({ limit: "100", until_iso: untilIso });
-    enqueue(["rollup-status", "maintenance", revision, 0, undefined, "", ""], () =>
-      apiFetch<{ ok: true }>(`/api/admin/rollup/status?${params}`),
-    );
-    enqueue(["system-admin-logs", "maintenance", revision, 0, undefined, "", ""], () =>
-      apiFetch<{ ok: true }>(`/api/admin/logs/system?${params}`),
+    const prefs = readDashboardDefaultPrefs();
+    const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
+    const needSummary = prefs.metrics.length > 0;
+    const needRecent = prefs.recentColumns.length > 0;
+    const key = queryKeys.dashboard.bootstrap({
+      since,
+      until,
+      campaignId: "",
+      bucket: "hour",
+      panelDimsKey: panelDims.join(","),
+      needSummary,
+      needRecent,
+      compareSinceIso: null,
+    });
+    enqueuePrefetch(key, () =>
+      fetchDashboardBootstrap({
+        sinceIso: since,
+        untilIso: until,
+        bucket: "hour",
+        dims: panelDims,
+        includeSummary: needSummary,
+        includeRecent: needRecent,
+        recentLimit: 10,
+        includeCampaigns: !queryClient.getQueryData?.(queryKeys.dashboard.campaigns()),
+        compareSinceIso: null,
+      }),
     );
     return;
   }
   if (pathname === "/maintenance/s2s-logs") {
-    enqueue(s2sLogsDefaultQueryKey(), () => apiFetch<{ ok: true }>(`/api/admin/logs/s2s/queue?limit=50`));
+    enqueuePrefetch(queryKeys.logs.s2sDefault(), () => apiFetch<{ ok: true }>(`/api/admin/logs/s2s/queue?limit=50`));
     return;
   }
   if (pathname === "/trends" || pathname === "/reports/trends") {
     const sinceIso = rangeSinceIso({ kind: "preset", key: "30d" });
-    enqueue(["trends", "day", sinceIso, undefined, {}], () =>
+    enqueuePrefetch(["trends", "day", sinceIso, undefined, {}], () =>
       fetchTimeSeriesReportPage("day", sinceIso, { metrics: true }),
     );
     return;
   }
   const seg = pathname.slice(1);
-  if (ENTITY_PATHS.has(seg)) {
-    // 实体列表页（MantineEntityList）的 listQueryKey 深度依赖 URL 筛选/默认排序/identity 等
-    // 运行时状态，无法在悬停时静态复现；offer 等页面当前数据量小、响应快，此处维持原
-    // 预取（写入 ["prefetch-entity-list", entity]），不强行对齐（docs 已说明）。
-    const entity = seg as EntityName;
-    enqueue(["prefetch-entity-list", entity], () => listEntitiesPage(entity, { limit: 25, offset: 0 }));
-  }
+  // 带筛选的深链无法在悬停时复现页面初始键；只预加载 chunk，避免写入错误筛选结果。
+  if (ENTITY_PATHS.has(seg) && !hasQuery) prefetchEntityListRoute(seg as EntityName);
 }
 
 export function prefetchEntityDetail(entity: EntityName, id: string): void {
   preloadRouteChunk(`/${entity}/${id}`);
   if (!shouldPrefetchData() || !id) return;
+  const identity = entity === "offers" ? sessionIdentity() : undefined;
+  if (entity === "offers" && (!identity || !offersReadableFor(identity))) return;
   void queryClient
     .prefetchQuery({
-      queryKey: ["entity", entity, id],
-      queryFn: ({ signal }) => getEntity(entity, id, signal),
+      queryKey: queryKeys.entities.detail(entity, id, identity),
+      queryFn: ({ signal }) => {
+        if (entity === "offers" && (sessionIdentity() !== identity || !identity || !offersReadableFor(identity)))
+          throw new Error("offers read permission required");
+        return getEntity(entity, id, signal);
+      },
       staleTime: PREFETCH_STALE_MS,
     })
     .catch(() => {});

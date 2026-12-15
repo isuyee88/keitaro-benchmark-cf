@@ -45,6 +45,7 @@ import { exports } from "./routes/exports";
 import { capi } from "./routes/capi";
 import { apiKeys } from "./routes/admin/api-keys";
 import { overview } from "./routes/v1/overview";
+import { v1Router } from "./routes/v1";
 import { sloRouter } from "./routes/slo";
 import { requireAdmin } from "./lib/auth";
 import { noStoreIfAbsent } from "./lib/cache";
@@ -233,6 +234,9 @@ app.route("/api/callbacks/feishu", feishuCallback);
 // #1192 D6 F4：对外只读 REST API（/api/v1/*），每路由内自挂 API key 鉴权（read:overview），
 // 位于 /api/admin/* 守卫之外；返回非敏感只读汇总。
 app.route("/api/v1/overview", overview);
+// Phase 1 V1 三平面最小契约（/api/v1/capabilities, /analytics/query, /costs/ingest, /audit/:agentRunId）：
+// 位于 /api/admin/* 守卫之外，由各路由按最小 scope 强制 requireApiKey。
+app.route("/api/v1", v1Router);
 
 // 管理侧：守卫先注册（仅 login 精确路径放行），再挂路由——未来新增 /api/admin/auth/* 自动受保护。
 app.use("/api/admin/*", requireAdmin);
