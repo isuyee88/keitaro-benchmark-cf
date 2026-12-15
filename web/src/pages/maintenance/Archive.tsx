@@ -102,16 +102,13 @@ export default function Archive() {
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">{t("maintenance.archive.title", { defaultValue: "Archive" })}</h1>
-        <a
+        <button
+          type="button"
           className="tc-link inline-flex items-center gap-1"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open("archive");
-          }}
+          onClick={() => help.open("archive")}
         >
           {t("maintenance.archive.help", { defaultValue: "How to work with archive?" })}
-        </a>
+        </button>
         <button
           type="button"
           className="tc-link ml-auto text-[var(--tc-danger-accent)]"
@@ -159,7 +156,7 @@ export default function Archive() {
         role="tablist"
         aria-label={t("maintenance.archive.tablist", { defaultValue: "Archive object types" })}
         onKeyDown={onTabKeyDown}
-        className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm"
+        className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6"
       >
         {TABS.map((item) => (
           <button
@@ -172,7 +169,7 @@ export default function Archive() {
             tabIndex={tab === item.key ? 0 : -1}
             data-testid={`archive-tab-${item.key}`}
             onClick={() => setTab(item.key)}
-            className={`-mb-px border-b-2 px-1 pb-2 ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 ${
               tab === item.key
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"

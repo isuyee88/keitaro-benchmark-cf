@@ -75,7 +75,7 @@ export default function MainSettings({
         label={t("settings.main.urlPath", { defaultValue: "URL path for landings" })}
         htmlFor="settings-landing-path"
       >
-        <div className="flex h-[36.8px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)]">
+        <div className="flex h-[36.8px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] focus-within:ring-2 focus-within:ring-[var(--tc-focus-ring)]">
           <span className="grid w-[43px] place-items-center rounded-l-md border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
             /
           </span>
