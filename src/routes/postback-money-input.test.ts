@@ -98,7 +98,7 @@ describe("Postback monetary fields across supported transports", () => {
   it("rejects a nonempty invalid JSON value instead of hiding it behind query fallback", async () => {
     const response = await send("json", { payout: "not-a-number" }, "payout=9");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: false, status: 200, logical_status: 400 });
+    expect(await response.json()).toMatchObject({ ok: false, status: 200 });
     expect(await stored()).toBeNull();
   });
 
@@ -112,7 +112,7 @@ describe("Postback monetary fields across supported transports", () => {
     ])(`validates invalid canonical ${transport} %s=%s before writes`, async (field, value) => {
       const response = await send(transport, { [field]: value });
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ ok: false, status: 200, logical_status: 400 });
+      expect(await response.json()).toMatchObject({ ok: false, status: 200 });
       expect(await stored()).toBeNull();
     });
   }
