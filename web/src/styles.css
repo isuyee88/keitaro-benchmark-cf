@@ -47,6 +47,8 @@
   --base-red-600: #e53935;
   --base-red-700: #b91c1c;
   --base-pink-500: #e24b71;
+  /* #1543：danger 文本需在 --tc-danger-bg（#fef2f2）上 ≥4.5:1，粉 500 仅 3.50:1，故补深一档。 */
+  --base-pink-700: #c2185b;
   /* 琥珀：warning 系。 */
   --base-amber-50: #fff7e6;
   --base-amber-700: #8a6d3b;
@@ -54,6 +56,8 @@
   --base-blue-link: #1565c0;
   --base-blue-500: #1d94c4;
   --base-blue-300: #64b5f6;
+  /* #1543：浅/soft 焦点环图形 ≥3:1（#64b5f6 on #fff 仅 2.21:1、on soft bg 1.88:1）；深色档仍用蓝 300。 */
+  --base-blue-focus: #1e88e5;
 
   /* ── #881 基准缩放骨架（1:1 口径）：显式钉死 `--mantine-scale: 1`（1rem=16px，
      Mantine theme `scale: 1` + body font-size 16px 现状），不改默认字号数字、不动 html 字号基准，
@@ -107,16 +111,20 @@
   --tc-pos: var(--base-green-700);
   --tc-neg: var(--base-red-700);
   --tc-danger: var(--base-red-600);
-  --tc-danger-accent: var(--base-pink-500);
+  /* #1543：danger 文本（危险按钮/删除链接）在 surface 与 danger-bg 均 ≥4.5:1。 */
+  --tc-danger-accent: var(--base-pink-700);
   --tc-danger-bg: var(--base-red-50);
   --tc-danger-border: var(--base-red-100);
+  /* #1543：Mantine filled/danger 按钮的语义前景/背景（白字 on #b91c1c ≈6.47:1，四档一致）。 */
+  --tc-danger-filled: var(--base-red-700);
+  --tc-on-danger: var(--base-white);
   --tc-success: var(--base-green-400);
   --tc-success-strong: var(--base-green-600);
   /* #676：盈利绿专档底（正 profit/roi 单元格的喷涂底，比 surface 略绿但足够浅，不伤 tc-pos 文本对比）。 */
   --tc-prof-bg: #e7f4ea; /* 待收敛：盈利绿专档底，无对应 Base 原始值，保留字面量 */
   --tc-warning-text: var(--base-amber-700);
   --tc-warning-bg: var(--base-amber-50);
-  --tc-focus-ring: var(--base-blue-300);
+  --tc-focus-ring: var(--base-blue-focus);
   --tc-accent: var(--base-blue-500);
 
   /* ── #881 字号语义 token（解析值保持原样：.tc-* 规则里的 14px/13px 与 body 16px 改引用此处）── */
@@ -165,6 +173,8 @@
   --tc-warning-bg: #39301c;
   --tc-accent: #3eabdb;
   --tc-link: #6cb6ff;
+  /* #1543：深色档焦点环保持既有提亮值（原 :root 继承值），不随 light 调深而退化。 */
+  --tc-focus-ring: var(--base-blue-300);
 }
 
 /* ── #58 柔和浅色档（soft）：底/面/边整体降一档对比，视觉更柔和；正文与状态色沿用浅色数值 ——
@@ -222,6 +232,8 @@
   --tc-warning-bg: #2e2718;
   --tc-accent: #4cc3ea;
   --tc-link: #8ac2ff;
+  /* #1543：dark-hc 与 dark 共用提亮焦点环。 */
+  --tc-focus-ring: var(--base-blue-300);
 }
 
 /* ── #59 accent 主色系覆盖（blue=默认不写属性走 :root/主题档基线；green/violet 按 data-accent 切换）──
@@ -231,7 +243,8 @@
 [data-accent="green"] {
   --tc-accent: #2f9e63;
   --tc-link: #15803d;
-  --tc-focus-ring: #2f9e63;
+  /* #1543：绿色 accent 浅/soft 焦点环对 soft bg（#ececef）需 ≥3:1，取链接绿深档。 */
+  --tc-focus-ring: #15803d;
 }
 [data-accent="violet"] {
   --tc-accent: #8b5cf6;
@@ -455,7 +468,7 @@ textarea {
   cursor: pointer;
 }
 .tc-th-sort:focus-visible {
-  outline: 2px solid var(--tc-accent, var(--tc-accent));
+  outline: 2px solid var(--tc-focus-ring);
   outline-offset: 2px;
 }
 .tc-th-sort:hover {
@@ -504,7 +517,7 @@ textarea {
   cursor: grabbing;
 }
 .tc-drag-handle:focus-visible {
-  outline: 2px solid var(--tc-accent, var(--tc-accent));
+  outline: 2px solid var(--tc-focus-ring);
   outline-offset: 2px;
 }
 /* #26：列宽拖拽柄。放在 th 右缘，覆盖 6px 命中区，不占布局宽度。 */

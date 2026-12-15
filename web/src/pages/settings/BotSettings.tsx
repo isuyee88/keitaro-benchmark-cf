@@ -48,7 +48,7 @@ function EntryEditor({
     <>
       <textarea
         aria-label={label}
-        className="mb-2 min-h-[77px] w-full rounded-md border border-[var(--tc-border)] p-3 text-sm"
+        className="mb-2 min-h-[77px] w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 text-sm text-[var(--tc-text)]"
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}

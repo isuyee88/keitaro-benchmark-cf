@@ -141,7 +141,7 @@ export default function ColumnPicker<K extends string>({
                   onChange={() => onToggle(c.key)}
                 />
                 <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
-                {c.missing && <span className="text-[10px] text-[var(--tc-text-faint)]">not captured</span>}
+                {c.missing && <span className="text-xs text-[var(--tc-text-muted)]">not captured</span>}
               </label>
               {visible.includes(c.key) && (onReorder || onChange) && (
                 <button

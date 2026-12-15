@@ -40,6 +40,33 @@ function semanticTokenNames(blocks: ReturnType<typeof parseCssTokenBlocks>): str
 
 const tokenNames = semanticTokenNames(blocksBefore);
 
+// #1543：本次变更**有意**调整的对比度 token（浅色/soft 焦点环与 danger 文本），以及新增的
+// danger filled 语义 token。除下列白名单外的任何 --tc-* 最终计算值变化仍视为视觉回归。
+const INTENTIONAL_TOKEN_CHANGES: Record<string, Partial<Record<`${ResolvedTheme4}/${AccentKey}`, string>>> = {
+  // 蓝色焦点环 #64b5f6(2.21:1) → #1e88e5；绿色 #2f9e63(soft bg 2.88:1) → 链接绿深档。
+  "--tc-focus-ring": {
+    "light/blue": "#1e88e5",
+    "soft/blue": "#1e88e5",
+    "light/green": "#15803d",
+    "soft/green": "#15803d",
+  },
+  // 危险按钮文本 #e24b71(on #fef2f2 3.50:1) → --base-pink-700 #c2185b(5.37:1)。
+  "--tc-danger-accent": {
+    "light/blue": "#c2185b",
+    "light/green": "#c2185b",
+    "light/violet": "#c2185b",
+    "soft/blue": "#c2185b",
+    "soft/green": "#c2185b",
+    "soft/violet": "#c2185b",
+  },
+};
+
+// #1543：Mantine filled/danger 按钮的语义前景/背景组合，四档一致。
+const ADDED_TOKENS: Record<string, string> = {
+  "--tc-danger-filled": "#b91c1c",
+  "--tc-on-danger": "#ffffff",
+};
+
 describe("#881 token-layers：零视觉回归（改动前 vs 改动后最终计算 hex 集合一致）", () => {
   for (const theme of THEMES) {
     for (const accent of ACCENTS) {
@@ -48,15 +75,38 @@ describe("#881 token-layers：零视觉回归（改动前 vs 改动后最终计�
           const b = effectiveToken(blocksBefore, theme, accent, name);
           const a = effectiveToken(blocksAfter, theme, accent, name);
           expect(a, `${name}(${theme}/${accent}) 改动后应可解析`).toBeDefined();
-          expect(a).toBe(b ?? undefined);
+          const intentional = INTENTIONAL_TOKEN_CHANGES[name]?.[`${theme}/${accent}`];
+          if (intentional) {
+            // #1543 有意变更：断言新值，防止白名单外的漂移或白名单值被随手改回。
+            expect(a).toBe(intentional);
+          } else {
+            expect(a).toBe(b ?? undefined);
+          }
         });
       }
     }
   }
 
-  it("整集对比：改动后 --tc-* 集合 ∈ 改动前集合（无新增/无缺失语义 token）", () => {
+  it("整集对比：仅允许新增 #1543 danger filled 语义 token（无其它新增/缺失）", () => {
     const namesAfter = semanticTokenNames(blocksAfter);
-    expect(namesAfter.filter((n) => !tokenNames.includes(n))).toEqual([]);
+    // 未提交时 before=origin/main，新增集应为两个 danger token；已提交后 before=HEAD 已含它们，新增集为空。
+    const added = namesAfter.filter((n) => !tokenNames.includes(n));
+    expect(
+      added.every((n) => Object.hasOwn(ADDED_TOKENS, n)),
+      `未登记的新增 token: ${added.join(",")}`,
+    ).toBe(true);
+    expect(Object.keys(ADDED_TOKENS).every((n) => namesAfter.includes(n))).toBe(true);
+    expect(tokenNames.filter((n) => !namesAfter.includes(n))).toEqual([]);
+  });
+
+  it("新增 danger filled 语义 token 在 4 主题 × 3 accent 下取四档一致值", () => {
+    for (const theme of THEMES) {
+      for (const accent of ACCENTS) {
+        for (const [name, value] of Object.entries(ADDED_TOKENS)) {
+          expect(effectiveToken(blocksAfter, theme, accent, name), `${theme}/${accent} ${name}`).toBe(value);
+        }
+      }
+    }
   });
 });
 

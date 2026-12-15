@@ -165,11 +165,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                         />
                       )}
                       {error && (
-                        <p
-                          role="alert"
-                          data-testid={`${key}-error-${i}`}
-                          className="mt-1 text-xs text-[var(--tc-danger)]"
-                        >
+                        <p role="alert" data-testid={`${key}-error-${i}`} className="mt-1 text-xs text-[var(--tc-neg)]">
                           {error}
                         </p>
                       )}
@@ -243,7 +239,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
             onChange={(e) => onChange("block_redirect", e.target.value)}
           />
           {redirectErr ? (
-            <span role="alert" data-testid="block-redirect-error" className="block text-xs text-[var(--tc-danger)]">
+            <span role="alert" data-testid="block-redirect-error" className="block text-xs text-[var(--tc-neg)]">
               {redirectErr}
             </span>
           ) : (

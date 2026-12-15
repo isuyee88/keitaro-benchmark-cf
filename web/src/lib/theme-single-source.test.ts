@@ -64,6 +64,22 @@ describe("#1148 等值证明：ACCENT_VALUES.light.accent === styles.css --tc-ac
   }
 });
 
+// #1543：焦点环单一真源——CSS 是运行时真源，ACCENT_VALUES 是 TS 同步值。
+// soft 解析为 light 组、dark-hc 解析为 dark 组（与 theme.ts resolvedTheme 口径一致），
+// 因此逐一断言四主题 × 三 accent 的 CSS 实际值与 TS 常量逐字相等，防止再次漂移。
+describe("#1543 等值证明：ACCENT_VALUES.focusRing === styles.css --tc-focus-ring（四主题 × 三 accent）", () => {
+  for (const theme of THEMES) {
+    for (const accent of ACCENTS) {
+      it(`${theme}/${accent} --tc-focus-ring 与 ACCENT_VALUES 一致`, () => {
+        const token = effectiveToken(blocks, theme, accent, "--tc-focus-ring");
+        expect(token, `${theme}/${accent} --tc-focus-ring 应从 styles.css 解析`).toBeDefined();
+        const group = theme === "light" || theme === "soft" ? "light" : "dark";
+        expect(ACCENT_VALUES[accent][group].focusRing.toLowerCase()).toBe(token!.toLowerCase());
+      });
+    }
+  }
+});
+
 describe("#1148 AppearanceSettings 不再保存第二份 accent 色值", () => {
   const source = read("web/src/pages/settings/AppearanceSettings.tsx");
 
