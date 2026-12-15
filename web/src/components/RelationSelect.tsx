@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
 import { Link } from "react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import {
   type EntityName,
   type EntityRow,
 } from "../lib/entities";
-import { useEscapeLayer } from "../lib/dialog-layer";
+import { DialogDepth, closeIntent, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { canSelectEntityReference } from "../lib/entity-reference";
 import Modal from "./Modal";
@@ -53,6 +53,8 @@ export default function RelationSelect({
 }) {
   const client = useQueryClient();
   const id = useId();
+  const depth = useContext(DialogDepth);
+  const createFormId = `${id}-create-form`.replace(/[^a-zA-Z0-9_-]/g, "");
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const restoringFocus = useRef(false);
@@ -167,7 +169,7 @@ export default function RelationSelect({
     },
   });
   const dismissCreate = () => {
-    if (create.isPending) return;
+    if (closeIntent(create.isPending) !== "close") return;
     setCreateOpen(false);
     create.reset();
   };
@@ -176,7 +178,7 @@ export default function RelationSelect({
     <div ref={root} className="relative min-w-0 flex-1">
       <Combobox
         store={combobox}
-        zIndex={360}
+        zIndex={popupZIndex(depth)}
         withinPortal
         keepMounted={false}
         onOptionSubmit={(val) => choose(val === "__clear__" ? "" : val)}
@@ -356,8 +358,29 @@ export default function RelationSelect({
       )}
       {createOpen && (
         <div onClick={(event) => event.stopPropagation()}>
-          <Modal title={`Create ${singular}`} width={500} onClose={dismissCreate}>
+          <Modal
+            title={`Create ${singular}`}
+            width={500}
+            onClose={dismissCreate}
+            closeDisabled={create.isPending}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" className="tc-btn" disabled={create.isPending} onClick={dismissCreate}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form={createFormId}
+                  className="tc-btn-primary"
+                  disabled={!draft.trim() || create.isPending}
+                >
+                  {create.isPending ? "Creating…" : "Create"}
+                </button>
+              </div>
+            }
+          >
             <form
+              id={createFormId}
               onSubmit={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -381,14 +404,6 @@ export default function RelationSelect({
                   {(create.error as Error).message}
                 </p>
               )}
-              <div className="mt-5 flex justify-end gap-2">
-                <button type="button" className="tc-btn" disabled={create.isPending} onClick={dismissCreate}>
-                  Cancel
-                </button>
-                <button type="submit" className="tc-btn-primary" disabled={!draft.trim() || create.isPending}>
-                  {create.isPending ? "Creating…" : "Create"}
-                </button>
-              </div>
             </form>
           </Modal>
         </div>

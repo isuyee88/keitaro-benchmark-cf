@@ -11,6 +11,7 @@ import {
   type FavouriteFlowTemplate,
 } from "../lib/flow-favourite-insert";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { closeIntent } from "../lib/dialog-layer";
 
 export default function FlowFavouriteInsert({
   campaignId,
@@ -53,8 +54,9 @@ export default function FlowFavouriteInsert({
     },
   });
   const close = useCallback(() => {
-    if (!submitting.current) setOpen(false);
-  }, []);
+    if (closeIntent(submitting.current || insert.isPending) !== "close") return;
+    setOpen(false);
+  }, [insert.isPending]);
   const rows = catalogue.data?.rows ?? [];
   const total = catalogue.data?.total ?? 0;
   const pageSize = catalogue.data?.page_size ?? 20;
@@ -75,7 +77,61 @@ export default function FlowFavouriteInsert({
         Insert favourite
       </button>
       {open && (
-        <Modal title="Insert favourite Flow" onClose={close}>
+        <Modal
+          title="Insert favourite Flow"
+          onClose={close}
+          closeDisabled={insert.isPending}
+          footer={
+            insert.data ? (
+              <div className="flex justify-end gap-3">
+                <Link className="tc-btn" to={`/flows/${insert.data.row.id}`} onClick={close}>
+                  Open inserted Flow
+                </Link>
+                <button type="button" className="tc-btn tc-btn-primary" onClick={close}>
+                  Done
+                </button>
+              </div>
+            ) : (
+              <div className="flex justify-end gap-2">
+                {failure?.unknown && (
+                  <button
+                    type="button"
+                    className="tc-btn"
+                    onClick={() => {
+                      onShowAllFlows();
+                      void refreshEntityCache(client, "flows");
+                      close();
+                    }}
+                  >
+                    Check Campaign flows
+                  </button>
+                )}
+                <button type="button" className="tc-btn" onClick={close} disabled={insert.isPending}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="tc-btn tc-btn-primary"
+                  disabled={
+                    !selectedVisible ||
+                    catalogue.isFetching ||
+                    catalogue.isError ||
+                    insert.isPending ||
+                    failure?.unknown === true
+                  }
+                  onClick={() => {
+                    if (!selected || submitting.current || failure?.unknown) return;
+                    submitting.current = true;
+                    setFailure(null);
+                    insert.mutate(selected.id);
+                  }}
+                >
+                  {insert.isPending ? "Inserting…" : "Insert Flow"}
+                </button>
+              </div>
+            )
+          }
+        >
           {insert.data ? (
             <div className="space-y-4">
               <p role="status" className="text-sm">
@@ -88,14 +144,6 @@ export default function FlowFavouriteInsert({
                   </>
                 )}
               </p>
-              <div className="flex justify-end gap-3">
-                <Link className="tc-btn" to={`/flows/${insert.data.row.id}`} onClick={close}>
-                  Open inserted Flow
-                </Link>
-                <button type="button" className="tc-btn tc-btn-primary" onClick={close}>
-                  Done
-                </button>
-              </div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -227,43 +275,6 @@ export default function FlowFavouriteInsert({
                   {failure.message}
                 </p>
               )}
-              <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-4">
-                {failure?.unknown && (
-                  <button
-                    type="button"
-                    className="tc-btn"
-                    onClick={() => {
-                      onShowAllFlows();
-                      void refreshEntityCache(client, "flows");
-                      close();
-                    }}
-                  >
-                    Check Campaign flows
-                  </button>
-                )}
-                <button type="button" className="tc-btn" onClick={close} disabled={insert.isPending}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="tc-btn tc-btn-primary"
-                  disabled={
-                    !selectedVisible ||
-                    catalogue.isFetching ||
-                    catalogue.isError ||
-                    insert.isPending ||
-                    failure?.unknown === true
-                  }
-                  onClick={() => {
-                    if (!selected || submitting.current || failure?.unknown) return;
-                    submitting.current = true;
-                    setFailure(null);
-                    insert.mutate(selected.id);
-                  }}
-                >
-                  {insert.isPending ? "Inserting…" : "Insert Flow"}
-                </button>
-              </div>
             </div>
           )}
         </Modal>

@@ -25,7 +25,7 @@ import { Button, Group, Popover, SimpleGrid, Stack, Text, TextInput } from "@man
 import { DatePicker } from "@mantine/dates";
 import { useTranslation } from "react-i18next";
 
-import { DialogDepth, useEscapeLayer } from "../lib/dialog-layer";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { dateTimeLocalToIso, isoToDateTimeLocal, TZ_OFFSET_MS } from "../lib/calendar";
 import { RANGES, dayKeyRange, rangeLabel, startOfLocalDay, type RangeKey } from "../lib/report";
 
@@ -138,8 +138,8 @@ export default function DateRange({
   const { t } = useTranslation();
   const resolvedAriaLabel = ariaLabel ?? t("common.dateRange", { defaultValue: "Date range" });
   const depth = useContext(DialogDepth);
-  // 浮层必须高于所在 Modal（Modal zIndex = 300 + depth * 10；本层 depth 已比其容器深一层）。
-  const zIndex = 300 + (depth + 1) * 10;
+  // 页面级用 --z-popover；位于 Modal 内时用 --z-modal-popover 叠加所在深度，始终高于该 Modal。
+  const zIndex = popupZIndex(depth);
   const rawId = useId();
   const baseId = `date-range-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const dropdownId = `${baseId}-dropdown`;

@@ -4,14 +4,22 @@
 // 复用 CampaignLists 组件与既有 entity PUT（/api/admin/campaigns/:id）持久化。
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import Modal from "./Modal";
+import ConfirmDialog from "./ConfirmDialog";
 import CampaignLists from "./CampaignLists";
 import { listAllEntities, updateEntity, type EntityRow } from "../lib/entities";
 import { campaignListsInvalid } from "../lib/lists";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { closeIntent } from "../lib/dialog-layer";
 
 type ListKey = "blacklist" | "whitelist" | "list_mode" | "block_redirect";
+type ListDraft = Record<ListKey, string>;
+
+const sameDraft = (left: ListDraft | null, right: ListDraft | null) =>
+  left === right ||
+  (left !== null && right !== null && (Object.keys(left) as ListKey[]).every((key) => left[key] === right[key]));
 
 export default function BlackWhiteListsModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -23,9 +31,11 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
   });
 
   const [selectedId, setSelectedId] = useState<string>("");
-  const [draft, setDraft] = useState<Record<ListKey, string> | null>(null);
+  const [draft, setDraft] = useState<ListDraft | null>(null);
+  const [baseline, setBaseline] = useState<ListDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: "close" } | { kind: "switch"; id: string } | null>(null);
 
   // #84：下拉切换/查询返回时把该 campaign 现有规则载入草稿——渲染期重置模式
   // （React 官方推荐，替代 effect 内 setState；依赖=selectedId + campaigns.data）。
@@ -33,24 +43,45 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
   if (prevKey.id !== selectedId || prevKey.data !== campaigns.data) {
     setPrevKey({ id: selectedId, data: campaigns.data });
     const row = campaigns.data?.find((c) => c.id === selectedId);
-    setDraft(
-      row
-        ? {
-            blacklist: String(row.blacklist ?? ""),
-            whitelist: String(row.whitelist ?? ""),
-            list_mode: String(row.list_mode ?? "blacklist"),
-            block_redirect: String(row.block_redirect ?? ""),
-          }
-        : null,
-    );
+    const next = row
+      ? {
+          blacklist: String(row.blacklist ?? ""),
+          whitelist: String(row.whitelist ?? ""),
+          list_mode: String(row.list_mode ?? "blacklist"),
+          block_redirect: String(row.block_redirect ?? ""),
+        }
+      : null;
+    setDraft(next);
+    setBaseline(next);
   }
 
   const invalid = useMemo(
     () => (draft ? campaignListsInvalid(draft.blacklist, draft.whitelist, draft.block_redirect) : null),
     [draft],
   );
+  const dirty = !sameDraft(draft, baseline);
 
   const change = (key: ListKey, value: string) => setDraft((d) => (d ? { ...d, [key]: value } : d));
+
+  const requestClose = () => {
+    const intent = closeIntent(saving, dirty);
+    if (intent === "ignore") return;
+    if (intent === "confirm") {
+      setConfirm({ kind: "close" });
+      return;
+    }
+    onClose();
+  };
+
+  const requestSelect = (nextId: string) => {
+    if (saving || nextId === selectedId) return;
+    const intent = closeIntent(saving, dirty);
+    if (intent === "confirm") {
+      setConfirm({ kind: "switch", id: nextId });
+      return;
+    }
+    setSelectedId(nextId);
+  };
 
   const save = async () => {
     if (!selectedId || !draft || invalid) return;
@@ -77,16 +108,49 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
 
   const rows = campaigns.data ?? [];
   const selected = rows.find((c) => c.id === selectedId);
+  const loaded = !campaigns.isLoading && !campaigns.error;
 
   return (
-    <Modal title="Click filtering lists" onClose={onClose} width={500}>
+    <Modal
+      title="Click filtering lists"
+      onClose={requestClose}
+      closeDisabled={saving}
+      width={500}
+      footer={
+        loaded ? (
+          <div className="flex justify-end gap-2">
+            <button type="button" className="tc-btn" onClick={requestClose} disabled={saving}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary"
+              onClick={save}
+              disabled={saving || !selectedId || !draft || Boolean(invalid)}
+              data-testid="bwl-save"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
       {campaigns.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {campaigns.error && (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Load failed: {(campaigns.error as Error).message}
-        </p>
+        <div role="alert" className="space-y-2 text-sm text-[var(--tc-neg)]">
+          <p>Load failed: {(campaigns.error as Error).message}</p>
+          <Button
+            size="xs"
+            variant="default"
+            onClick={() => void campaigns.refetch()}
+            loading={campaigns.isFetching}
+            data-testid="bwl-retry"
+          >
+            Retry campaigns
+          </Button>
+        </div>
       )}
-      {!campaigns.isLoading && !campaigns.error && (
+      {loaded && (
         <div data-testid="black-white-lists-panel" className="space-y-4">
           <label className="block space-y-2 text-sm">
             <span className="block text-[var(--tc-text)]">Campaign</span>
@@ -95,7 +159,8 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
               data-testid="bwl-campaign-select"
               className="tc-select w-full"
               value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
+              disabled={saving}
+              onChange={(e) => requestSelect(e.target.value)}
             >
               <option value="">{rows.length === 0 ? "No campaigns" : "Select a campaign…"}</option>
               {rows.map((c: EntityRow) => (
@@ -134,22 +199,28 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-4">
-            <button type="button" className="tc-btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              onClick={save}
-              disabled={saving || !selectedId || !draft || Boolean(invalid)}
-              data-testid="bwl-save"
-            >
-              {saving ? "Saving…" : "Save"}
-            </button>
-          </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirm !== null}
+        title="Discard unsaved list changes?"
+        message={
+          confirm?.kind === "switch"
+            ? "Switching campaigns discards the list edits you have not saved."
+            : "You have unsaved list edits. Discard them and close?"
+        }
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        tone="danger"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          const pending = confirm;
+          setConfirm(null);
+          if (!pending) return;
+          if (pending.kind === "close") onClose();
+          else setSelectedId(pending.id);
+        }}
+      />
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import Modal from "./Modal";
 import { parseParameters, simulateTraffic, type SimulateResult } from "../lib/simulate";
+import { closeIntent } from "../lib/dialog-layer";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -50,9 +51,28 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
     onSuccess: (data) => setResult(data.result),
     onError: () => setResult(null),
   });
+  const requestClose = () => {
+    if (closeIntent(run.isPending) === "close") onClose();
+  };
 
   return (
-    <Modal title="Simulate traffic" onClose={onClose}>
+    <Modal
+      title="Simulate traffic"
+      onClose={requestClose}
+      closeDisabled={run.isPending}
+      footer={
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {run.error && (
+            <p role="alert" className="mr-auto text-sm text-[var(--tc-neg)]">
+              {(run.error as Error).message}
+            </p>
+          )}
+          <button type="button" className="tc-btn" onClick={() => run.mutate()} disabled={run.isPending}>
+            {run.isPending ? "Simulating…" : "Simulate"}
+          </button>
+        </div>
+      }
+    >
       <p className="mb-3 text-sm text-[var(--tc-muted)]">
         Runs the real click decision for the given visitor IP and User-Agent. Dry run: nothing is written to statistics,
         uniqueness or Flow caps.
@@ -141,17 +161,6 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
             onChange={(e) => setParametersRaw(e.target.value)}
           />
         </label>
-      </div>
-
-      <div className="mt-3 flex items-center gap-3">
-        <button type="button" className="tc-btn" onClick={() => run.mutate()} disabled={run.isPending}>
-          {run.isPending ? "Simulating…" : "Simulate"}
-        </button>
-        {run.error && (
-          <p role="alert" className="text-sm text-[var(--tc-neg)]">
-            {(run.error as Error).message}
-          </p>
-        )}
       </div>
 
       {result && (

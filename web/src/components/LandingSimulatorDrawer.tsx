@@ -2,9 +2,9 @@
 // 输入国家、UA/设备、SubID1，直接调用 POST /api/admin/landings/:id/simulate 预览命中的 Flow 规则与 A/B 变体。
 import { useContext, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Modal } from "@mantine/core";
+import { Button, Modal } from "@mantine/core";
 import { apiFetch } from "../lib/api";
-import { DialogDepth, layerZIndex, useEscapeLayer } from "../lib/dialog-layer";
+import { DialogDepth, closeIntent, layerZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 interface SimResult {
   matchedRuleName: string | null;
@@ -60,8 +60,6 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
   // 这里把 Simulator 注册为更高的栈层（Esc 只关抽屉、不离开 Landing 编辑页），并关闭 Mantine 自带的
   // Esc 监听避免双重处理。层级走 --z-modal 语义 token（叠加所在 DialogDepth）。
   const depth = useContext(DialogDepth) + 1;
-  const close = () => setOpen(false);
-  useEscapeLayer(close, open);
 
   const sim = useMutation<{ ok: boolean; simulation: SimResult }, Error, void>({
     mutationFn: () =>
@@ -70,6 +68,11 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
         body: JSON.stringify({ country, ua, subId1 }),
       }),
   });
+  // #1545/F-MODAL-08：模拟请求进行中不接受 Esc / X / 遮罩关闭，结果/失败保留可见。
+  const close = () => {
+    if (closeIntent(sim.isPending) === "close") setOpen(false);
+  };
+  useEscapeLayer(close, open);
 
   return (
     <>
@@ -112,7 +115,14 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
               {sim.isPending ? "Simulating…" : "Run Simulation"}
             </button>
           </div>
-          {sim.isError && <p className="text-xs text-[var(--tc-neg)]">{sim.error.message}</p>}
+          {sim.isError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-neg)]">
+              <span>{sim.error.message}</span>
+              <Button size="xs" variant="default" onClick={() => sim.mutate()} loading={sim.isPending}>
+                Retry
+              </Button>
+            </div>
+          )}
           {sim.data?.simulation && <SimResultCard result={sim.data.simulation} />}
         </div>
       </Modal>

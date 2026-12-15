@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { Z_INDEX, dropdownZIndex, layerZIndex, popupZIndex, pushLayer, topLayer } from "./dialog-layer";
+import { Z_INDEX, closeIntent, dropdownZIndex, layerZIndex, popupZIndex, pushLayer, topLayer } from "./dialog-layer";
 
 /** 用最小结构体替代 hook 内部的 Layer：单测只锁定「谁有权消费 Escape」的栈序规则。 */
 type TestLayer = { depth: number; element: object | null };
@@ -86,5 +86,19 @@ describe("#1545 z-index 语义 token 与层级顺序", () => {
     }
     // 嵌套越深浮层越高，保证内层 Popover 不被外层 Modal 遮住。
     expect(popupZIndex(2)).toBeGreaterThan(popupZIndex(1));
+  });
+});
+
+describe("#1545 浮层关闭守卫（F-MODAL-08）", () => {
+  it("mutation/保存进行中：Esc/X/遮罩的关闭意图一律忽略（不能关掉进行中的浮层）", () => {
+    expect(closeIntent(true)).toBe("ignore");
+    expect(closeIntent(true, false)).toBe("ignore");
+    expect(closeIntent(true, true)).toBe("ignore");
+  });
+
+  it("草稿未保存：要求确认；无草稿或已干净：直接关闭", () => {
+    expect(closeIntent(false, true)).toBe("confirm");
+    expect(closeIntent(false, false)).toBe("close");
+    expect(closeIntent(false)).toBe("close");
   });
 });

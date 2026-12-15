@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { mockNotificationsApi, seedLocale } from "./helpers";
+import { mockCampaignClickApiMetadata, mockNotificationsApi, mockSettingsApi, seedLocale } from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
 async function openLog(page: Page, log: "clicks" | "conversions") {
@@ -227,7 +227,8 @@ test("FlowFiltersEditor MultiSelect: Esc closes dropdown only, second Esc leaves
   await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
   await page.keyboard.press("Escape");
   await expect(listbox).toHaveCount(0);
-  await expect(page).toHaveURL(/\/flows\/1$/);
+  // Tab 状态已进入 URL（#1540 follow-up），编辑器仍在同一 Flow 上即可。
+  await expect(page).toHaveURL(/\/flows\/1(?:\?|$)/);
   await expect(editor).toBeVisible();
   await expect(editor.getByTestId("flow-filters-editor")).toBeVisible();
   // 第二次 Esc 才离开编辑器（栈顶弹出后下层仍收到 Escape）。
@@ -250,5 +251,325 @@ test("LandingSimulatorDrawer: Esc closes the simulator without leaving the Landi
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(/\/landings\/l1$/);
   await expect(page.getByTestId("landing-page-editor")).toBeVisible();
+  await expect(open).toBeFocused();
+});
+
+// #1545 第二批：Mantine Select 入栈/z-index token、Modal footer 常驻、进行中/草稿关闭保护与失败重试。
+
+test("log quick-filter Select: portal dropdown uses --z-dropdown token and Esc closes only the dropdown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route("**/api/admin/campaigns?*", (route) =>
+    route.fulfill({
+      json: { ok: true, rows: [{ id: "1", name: "Campaign One" }], total: 1, limit: 25, offset: 0 },
+    }),
+  );
+  await page.route("**/api/admin/offers?*", (route) =>
+    route.fulfill({ json: { ok: true, rows: [{ id: "2", name: "Offer Two" }], total: 1, limit: 25, offset: 0 } }),
+  );
+  await openLog(page, "clicks");
+  const trigger = page.getByTestId("quick-filter-campaign");
+  await trigger.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: "Campaign One", exact: true })).toBeVisible();
+  // Portal 逃逸 + 语义 token（--z-dropdown = 200）。
+  await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  const zIndex = await listbox.evaluate((el) => {
+    let node: HTMLElement | null = el as HTMLElement;
+    while (node) {
+      const value = Number(getComputedStyle(node).zIndex);
+      if (Number.isFinite(value) && value > 0) return value;
+      node = node.parentElement;
+    }
+    return 0;
+  });
+  expect(zIndex).toBe(200);
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(page).toHaveURL(/\/reports\/clicks/);
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+});
+
+const SIMULATE_DECISION = {
+  ok: true,
+  result: {
+    httpStatus: 302,
+    destination: "https://matched.example/?c=k",
+    flowId: "1",
+    offerId: "1",
+    landingId: null,
+    clickId: "c-sim-1",
+    type: "redirect",
+    isBot: false,
+    unique: true,
+    streamUnique: true,
+    globalUnique: true,
+    reputation: null,
+    asnEvaluated: false,
+  },
+};
+
+test("Simulate traffic: short viewport keeps footer actions visible; pending run blocks Esc/X and result stays visible", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await seedLocale(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+  );
+  let release: (() => void) | undefined;
+  let hold = true;
+  const bodies: unknown[] = [];
+  await page.route("**/api/admin/simulate**", async (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (hold) await new Promise<void>((resolve) => (release = resolve));
+    return route.fulfill({ json: SIMULATE_DECISION });
+  });
+  await mockSettingsApi(page);
+  await page.goto("/settings/main");
+  await expect(page.getByTestId("settings-save")).toBeDisabled();
+  await page.getByTestId("app-nav-maintenance").click();
+  await page.getByTestId("app-nav-action-simulate").click();
+  const dialog = page.getByRole("dialog", { name: "Simulate traffic", exact: true });
+  await expect(dialog).toBeVisible();
+
+  const footer = dialog.locator('[data-testid="modal-footer"]');
+  await expect(footer).toBeVisible();
+  const simulate = dialog.getByRole("button", { name: "Simulate", exact: true });
+  const box = await simulate.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(420 + 1);
+  // 长表单内容独立滚动，footer 不随内容滚走。
+  await expect
+    .poll(() => dialog.locator('[data-testid="modal-body"]').evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+
+  await simulate.click();
+  await expect(dialog.getByRole("button", { name: "Simulating…", exact: true })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  expect(bodies).toHaveLength(1);
+  await expect.poll(() => release !== undefined).toBe(true);
+  hold = false;
+  release!();
+  await expect(dialog.getByTestId("simulate-result")).toContainText("302");
+  await expect(dialog.getByRole("button", { name: "Simulate", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Click filtering lists: load failure has Retry; unsaved draft confirms before closing", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await seedLocale(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+  );
+  let fail = true;
+  await page.route("**/api/admin/campaigns?*", (route) => {
+    if (fail) return route.fulfill({ status: 503, json: { ok: false, error: "campaigns temporarily unavailable" } });
+    return route.fulfill({
+      json: {
+        ok: true,
+        rows: [
+          {
+            id: "1",
+            name: "Campaign One",
+            blacklist: "",
+            whitelist: "",
+            list_mode: "blacklist",
+            block_redirect: "",
+          },
+        ],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      },
+    });
+  });
+  await mockSettingsApi(page);
+  await page.goto("/settings/main");
+  await expect(page.getByTestId("settings-save")).toBeDisabled();
+  await page.getByTestId("app-nav-reports").click();
+  await page.getByTestId("app-nav-action-blacklist").click();
+  const dialog = page.getByRole("dialog", { name: "Click filtering lists", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText("Load failed");
+  fail = false;
+  await dialog.getByRole("button", { name: "Retry campaigns", exact: true }).click();
+  await expect(dialog.getByTestId("black-white-lists-panel")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  await dialog.getByTestId("bwl-campaign-select").selectOption("1");
+  await expect(dialog.getByTestId("campaign-lists")).toBeVisible();
+  await expect(dialog.getByTestId("modal-footer")).toBeVisible();
+  await expect(dialog.getByTestId("bwl-save")).toBeEnabled();
+  await dialog.getByTestId("list-block-redirect").fill("https://blocked.example/");
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("dialog", { name: "Discard unsaved list changes?", exact: true });
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("list-block-redirect")).toHaveValue("https://blocked.example/");
+
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-accept").click();
+  await expect(dialog).toHaveCount(0);
+});
+
+async function attachFixture(page: Page) {
+  const flows: Array<{
+    id: string;
+    name: string;
+    campaign_id: string | null;
+    campaign_ids: string[];
+    offer_id: string | null;
+    is_default: number;
+    weight: number;
+    position: number;
+    state: string;
+    collect_clicks: number;
+  }> = [
+    {
+      id: "10",
+      name: "Alpha Shared",
+      campaign_id: "1",
+      campaign_ids: ["1"],
+      offer_id: "5",
+      is_default: 0,
+      weight: 100,
+      position: 0,
+      state: "active",
+      collect_clicks: 1,
+    },
+    {
+      id: "11",
+      name: "Beta Shared",
+      campaign_id: null,
+      campaign_ids: [],
+      offer_id: null,
+      is_default: 0,
+      weight: 100,
+      position: 0,
+      state: "active",
+      collect_clicks: 1,
+    },
+  ];
+  const attached = new Set(["10"]);
+  const attachCalls: string[] = [];
+  let release: (() => void) | undefined;
+  let hold = true;
+  await seedLocale(page);
+  await page.setViewportSize({ width: 390, height: 420 });
+  await mockSettingsApi(page);
+  await mockCampaignClickApiMetadata(page);
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (/settings|branding|archive/.test(url.pathname)) return route.fallback();
+    if (url.pathname === "/api/admin/notifications")
+      return json({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] });
+    if (url.pathname === "/api/admin/auth/me")
+      return json({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 });
+    if (url.pathname.includes("monitoring-tasks")) return json({ ok: true, tasks: [] });
+    if (url.pathname === "/api/report/group") return json({ ok: true, dims: ["flowId"], rows: [], has_more: false });
+    if (url.pathname === "/api/admin/tracking-links")
+      return json({ ok: true, url: "", token: null, campaignId: "1", offerId: "", issuedAt: "" });
+    if (url.pathname === "/api/admin/campaigns/1")
+      return json({ ok: true, row: { id: "1", name: "Campaign One", state: "active" } });
+    const attach = /^\/api\/admin\/flows\/(\d+)\/attach$/.exec(url.pathname);
+    if (attach && request.method() === "POST") {
+      attachCalls.push(attach[1]);
+      if (hold) await new Promise<void>((resolve) => (release = resolve));
+      attached.add(attach[1]);
+      return json({ ok: true, attached: 1, skipped: 0 }, 201);
+    }
+    if (url.pathname === "/api/admin/flows") {
+      const search = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const rows = flows
+        .filter((flow) => (search ? flow.name.toLowerCase().includes(search) : true))
+        .map((flow) => ({
+          ...flow,
+          campaign_ids: attached.has(flow.id) ? [...new Set([...flow.campaign_ids, "1"])] : flow.campaign_ids,
+        }));
+      return json({ ok: true, rows, total: rows.length, limit: 250, offset: 0 });
+    }
+    if (url.pathname === "/api/admin/campaigns")
+      return json({
+        ok: true,
+        rows: [{ id: "1", name: "Campaign One", state: "active" }],
+        total: 1,
+        limit: 250,
+        offset: 0,
+      });
+    return json({ ok: true, rows: [], total: 0, limit: 100, offset: 0, settings: {}, logo: null, favicon: null });
+  });
+  return {
+    attachCalls,
+    stopHolding: () => {
+      hold = false;
+    },
+    release: () => release?.(),
+    waitForRelease: () => expect.poll(() => release !== undefined).toBe(true),
+  };
+}
+
+test("FlowAttachDialog: footer pinned on short viewport; dirty confirm; pending Esc/X blocked; focus returns", async ({
+  page,
+}) => {
+  const fixture = await attachFixture(page);
+  await page.goto("/campaigns/1");
+  const open = page.getByTestId("campaign-flow-attach");
+  await expect(open).toBeVisible();
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Attach Flow", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("flow-attach-select-11")).toBeVisible();
+
+  // 390×420：footer 操作区常驻视口，长列表在 modal-body 内独立滚动。
+  await expect(dialog.getByTestId("modal-footer")).toBeVisible();
+  const submit = dialog.getByTestId("flow-attach-submit");
+  const box = await submit.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390 + 1);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(420 + 1);
+  await expect
+    .poll(() => dialog.getByTestId("modal-body").evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+
+  // 已勾选但未提交：Esc 先弹丢弃确认，取消后草稿仍在。
+  await dialog.getByTestId("flow-attach-select-11").check();
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("dialog", { name: "Discard selected flows?", exact: true });
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("flow-attach-select-11")).toBeChecked();
+
+  // 提交进行中：Esc / X 均不关闭；完成后结果可见，关闭归还焦点。
+  await submit.click();
+  await expect(dialog.getByRole("button", { name: "Attaching…", exact: true })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await fixture.waitForRelease();
+  expect(fixture.attachCalls).toEqual(["11"]);
+  fixture.stopHolding();
+  fixture.release();
+  await expect(dialog.getByTestId("flow-attach-result")).toContainText("Attached 1 Flow");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
 });
