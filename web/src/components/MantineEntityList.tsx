@@ -1,7 +1,16 @@
 // CampaignsMantine.tsx —— Mantine 9 + Mantine DataTable 迁移竖切（新路由，不动旧 /campaigns）。
 // 目标：验证服务端分页（首/末页/页码/页大小）、吸顶表头、冻结名称列、列宽拖拽、
 // 名称全文 + 复制链接/报表/复制三动作；通过后再切主路由并迁移其余表格。
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "./QueryErrorNotice";
@@ -16,7 +25,7 @@ import {
   Group,
   NumberInput,
   Pagination,
-  Paper,
+  Popover,
   Select,
   Stack,
   Text,
@@ -24,7 +33,7 @@ import {
   Title,
   Tooltip,
 } from "@mantine/core";
-import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
+import { DataTable, type DataTableColumn } from "mantine-datatable";
 
 import "./MantineEntityList.css";
 
@@ -33,6 +42,8 @@ import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
 import { useColumnReorder } from "../lib/use-column-reorder";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
+import { applyTableHeaderSemantics } from "../lib/table-header-semantics";
 import EntityRefLink from "../components/EntityRefLink";
 // #1148 C：/flows 列表恢复 ★ 收藏与「Favourite flows」过滤（与 Campaign 编辑器 Flows 面板共用同一后端语义）。
 import FlowFavouriteButton from "../components/FlowFavouriteButton";
@@ -335,6 +346,44 @@ function GroupFilterLink({ basePath, group }: { basePath: string; group: string 
   return <Link to={`${basePath}?group=${encodeURIComponent(group)}`}>{group}</Link>;
 }
 
+/** #1542：排序按钮的可访问名包含当前方向；未排序时说明可排序。 */
+function entitySortLabel(label: string, active: "asc" | "desc" | null): string {
+  return active === "asc"
+    ? i18n.t("ui.column.sortAsc", { label, defaultValue: `Sort by ${label} (ascending)` })
+    : active === "desc"
+      ? i18n.t("ui.column.sortDesc", { label, defaultValue: `Sort by ${label} (descending)` })
+      : i18n.t("ui.column.sortBy", { label, defaultValue: `Sort by ${label}` });
+}
+
+function EntitySortIcon({ state }: { state: "asc" | "desc" | "none" }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        display: "inline-flex",
+        flexShrink: 0,
+        marginLeft: 4,
+        transform: state === "desc" ? "rotate(180deg)" : undefined,
+        opacity: state === "none" ? 0.45 : 1,
+      }}
+    >
+      <svg
+        data-sort-icon={state === "none" ? "unsorted" : "sorted"}
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {state === "none" ? <path d="M7 15l5 5 5-5M7 9l5-5 5 5" /> : <path d="M12 19V5M12 5l-6 6M12 5l6 6" />}
+      </svg>
+    </span>
+  );
+}
+
 export default function MantineEntityList({ name }: { name: EntityName }) {
   useLocation();
   // #538/#486：Offers 与 Campaigns（权限门控的 Flows 投影）按会话身份隔离缓存；换账号即整体重挂载。
@@ -512,14 +561,30 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   });
   const [widths, setWidths] = useState<Record<string, number>>(initialColumnState.widths);
   const [columnsOpen, setColumnsOpen] = useState(false);
-  const columnsButtonRef = useRef<HTMLButtonElement>(null);
-  const columnsPanelRef = useRef<HTMLDivElement>(null);
-  const [columnsPosition, setColumnsPosition] = useState({ top: 0, left: 0, maxHeight: 0, width: 280 });
+  const [columnsSearch, setColumnsSearch] = useState("");
+  const [columnsDragging, setColumnsDragging] = useState(false);
+  const dialogDepth = useContext(DialogDepth);
+  const closeColumnsPanel = useCallback(() => {
+    setColumnsOpen(false);
+    setColumnsDragging(false);
+  }, []);
+  // Esc 由 dialog 栈顶独占：先收起列面板，不惊动下层页面/编辑器；拖拽中让位给 useColumnReorder 的 Esc。
+  useEscapeLayer(closeColumnsPanel, columnsOpen && !columnsDragging);
+  useEffect(() => {
+    if (!columnsDragging) return;
+    const stop = () => setColumnsDragging(false);
+    window.addEventListener("pointerup", stop, true);
+    window.addEventListener("pointercancel", stop, true);
+    return () => {
+      window.removeEventListener("pointerup", stop, true);
+      window.removeEventListener("pointercancel", stop, true);
+    };
+  }, [columnsDragging]);
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectAllBusy, setSelectAllBusy] = useState(false);
-  // #538/#753：所有批量二次确认（Assign / Delete / Replace Domain / Report）统一走 Mantine ConfirmDialog
-  // （全仓以 window.confirm 清零），文案走 i18n；danger 色调并说明归档/不可回滚语义。空对象 = 无待确认动作。
+  // #538/#753：所有批量二次确认（Assign / Delete / Replace Domain / Report）统一走 Mantine ConfirmDialog，
+  // 文案走 i18n；danger 色调并说明归档/不可回滚语义。空对象 = 无待确认动作。
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     message: string;
@@ -903,54 +968,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  const placeColumnsPanel = () => {
-    const button = columnsButtonRef.current;
-    if (!button) return;
-    const rect = button.getBoundingClientRect();
-    const viewport = window.innerHeight;
-    const spaceBelow = viewport - rect.bottom - 8;
-    const spaceAbove = rect.top - 8;
-    const openBelow = spaceBelow >= Math.min(360, viewport * 0.5) || spaceBelow >= spaceAbove;
-    const maxHeight = Math.max(160, Math.min(viewport * 0.7, 600, openBelow ? spaceBelow : spaceAbove));
-    // #1541：列面板在窄屏/44px 触控行下需要更宽；两侧至少留 16px，避免 320/200% 缩放溢出。
-    const width = Math.min(window.innerWidth <= 640 ? 360 : 280, window.innerWidth - 32);
-    setColumnsPosition({
-      top: openBelow ? rect.bottom + 4 : Math.max(8, rect.top - 4 - maxHeight),
-      left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)),
-      maxHeight,
-      width,
-    });
-  };
-
-  useEffect(() => {
-    if (!columnsOpen) return;
-    placeColumnsPanel();
-    columnsPanelRef.current?.focus();
-    const reposition = () => placeColumnsPanel();
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (columnsPanelRef.current?.contains(target) || columnsButtonRef.current?.contains(target)) return;
-      setColumnsOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setColumnsOpen(false);
-        columnsButtonRef.current?.focus();
-      }
-    };
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [columnsOpen]);
-
   const clearSelection = useCallback(() => {
     // #538：清空即新代次——旧 in-flight 全选/分组的 success/error/finally 不得再回填。
     selectionEpoch.bump();
@@ -958,6 +975,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setBulkResult(null);
     setBulkGroup("");
   }, [selectionEpoch]);
+
+  // #1542：排序改由 th 内的真实 button 触发（th 保持 columnheader + scope/aria-sort）。
+  // 同列再次点击翻转方向；切换到其他列沿用当前方向（与旧 mantine-datatable 行为一致）。
+  const sortByColumn = (key: string) => {
+    if (!sortableKeys.has(key)) return;
+    const nextOrder = sort === key ? (order === "asc" ? "desc" : "asc") : order;
+    writeListState({ sort: key, order: nextOrder, page: 0 });
+    clearSelection();
+  };
 
   // #718 I6 + #1539：筛选/排序/页大小变化（含同路由链接、后退/前进、Clear filters）都是一次"范围已变"：
   // 在同一套 selectionEpoch 上 bump 并清空选择；page 不在范围签名内（同范围翻页保留选择）。
@@ -1016,6 +1042,28 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     const byKey = new Map(ui.columns.map((column) => [column.key, column]));
     return columnOrder.map((key) => byKey.get(key)).filter((c): c is ListColumn => Boolean(c));
   }, [columnOrder, ui.columns]);
+  const filteredPickerColumns = useMemo(() => {
+    const term = columnsSearch.trim().toLowerCase();
+    if (!term) return orderedPickerColumns;
+    return orderedPickerColumns.filter(
+      (column) => L(column.label).toLowerCase().includes(term) || column.key.toLowerCase().includes(term),
+    );
+  }, [orderedPickerColumns, columnsSearch]);
+  const allFilteredPickerSelected =
+    filteredPickerColumns.length > 0 && filteredPickerColumns.every((column) => visibleKeys.includes(column.key));
+  const selectAllPickerColumns = (checked: boolean) => {
+    let next = visibleKeys;
+    for (const column of filteredPickerColumns) {
+      next = nextVisibleAfterToggle(columnOrder, next, column.key, checked);
+    }
+    setVisibleKeys(next);
+  };
+  const onColumnsPanelPointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("input,select,textarea,[role='separator']")) return;
+    if (target.closest("[data-column-key]")) setColumnsDragging(true);
+  };
 
   const invertPage = () => {
     // #538：placeholder/防抖未决不可操作——placeholder 行不产生选择。
@@ -1899,12 +1947,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  const toggleCf = async (row: EntityRow) => {
+  const applyCfAction = async (row: EntityRow, action: "attach" | "detach") => {
     if (name !== "domains") return;
     setCfBusyId(String(row.id));
     setCfError(null);
     try {
-      const action = row.cf_status === "attached" ? "detach" : "attach";
       await apiFetch(`/api/admin/domains/${row.id}/${action}`, { method: "POST" });
       await qc.invalidateQueries({ queryKey: ["entities", "domains"] });
     } catch (error) {
@@ -1912,6 +1959,28 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     } finally {
       setCfBusyId(null);
     }
+  };
+
+  // #552/F-ENTITY-17：Cloudflare detach 是破坏性写动作（移除自定义域名绑定，域名立即停止承载流量），
+  // 统一走 danger 色调 ConfirmDialog；取消零 POST，确认后刷新实体缓存并保持错误反馈。
+  // 其余 Cloudflare 写动作（attach / 盘点导入 / recheck）为非破坏性或只读探测，不增加阻断确认。
+  const toggleCf = (row: EntityRow) => {
+    if (name !== "domains") return;
+    if (row.cf_status !== "attached") {
+      void applyCfAction(row, "attach");
+      return;
+    }
+    const hostname = String(row.hostname ?? row.id);
+    openConfirm({
+      title: i18n.t("domains.detachConfirmTitle", { defaultValue: "Detach from Cloudflare" }),
+      message: i18n.t("domains.detachConfirmBody", {
+        hostname,
+        defaultValue: `Detach "${hostname}" from Cloudflare? Its custom domain binding will be removed and the hostname stops serving tracker traffic until it is attached again.`,
+      }),
+      tone: "danger",
+      confirmLabel: i18n.t("domains.detachConfirmAction", { defaultValue: "Detach" }),
+      onConfirm: () => void applyCfAction(row, "detach"),
+    });
   };
 
   const recheckDomain = async (row: EntityRow) => {
@@ -1939,7 +2008,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  // #552：Groups 行删除——二次确认走 Mantine ConfirmDialog（禁用 window.confirm）。
+  // #552：Groups 行删除——二次确认走 Mantine ConfirmDialog。
   // 有占用的组显示影响面（per-type），后端仍会以 409 拒绝归档在用组，失败在此如实提示。
   const confirmDeleteGroup = (row: EntityRow) => {
     if (name !== "groups") return;
@@ -2022,7 +2091,36 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         {...reorder.headerProps(column.key)}
         className={`tc-col-drag ${reorder.over === column.key ? "tc-col-drag-over" : ""}`}
       >
-        {L(column.label)}
+        {sortableKeys.has(column.key) ? (
+          <button
+            type="button"
+            aria-label={entitySortLabel(L(column.label), sort === column.key ? order : null)}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              sortByColumn(column.key);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              flex: "1 1 auto",
+              minWidth: 0,
+              padding: 0,
+              border: 0,
+              background: "transparent",
+              color: "inherit",
+              font: "inherit",
+              fontWeight: "inherit",
+              textAlign: "left",
+              cursor: "pointer",
+            }}
+          >
+            {L(column.label)}
+            <EntitySortIcon state={sort === column.key ? order : "none"} />
+          </button>
+        ) : (
+          <span>{L(column.label)}</span>
+        )}
         <span
           aria-hidden="true"
           className="tc-drag-handle tc-col-drag-handle"
@@ -2054,7 +2152,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     width: columnWidth(column.key),
     textAlign: column.align === "right" ? "right" : undefined,
     cellsClassName: column.align === "right" || column.kind === "id" ? "tabular-nums" : undefined,
-    sortable: sortableKeys.has(column.key),
+    // #1542：库不负责排序交互，避免把 th 的 role 覆盖为 button；排序由上方真实 button 承担。
+    sortable: false,
     resizable: false,
     ...(column.kind === "name" && !narrow && visibleColumns[0]?.kind === "name"
       ? {
@@ -2239,7 +2338,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               size={narrow ? "md" : "sm"}
               variant="subtle"
               color="gray"
-              aria-label={`${row.cf_status === "attached" ? "解除附挂" : "附挂"} ${row.id}`}
+              aria-label={
+                row.cf_status === "attached"
+                  ? i18n.t("domains.detachRow", {
+                      hostname: String(row.hostname ?? row.id),
+                      defaultValue: `Detach ${String(row.hostname ?? row.id)} from Cloudflare`,
+                    })
+                  : i18n.t("domains.attachRow", {
+                      hostname: String(row.hostname ?? row.id),
+                      defaultValue: `Attach ${String(row.hostname ?? row.id)} to Cloudflare`,
+                    })
+              }
               data-testid={`row-cf-${row.id}`}
               loading={cfBusyId === String(row.id)}
               disabled={row.status === "archived"}
@@ -2291,7 +2400,18 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     },
   ];
 
-  const sortStatus: DataTableSortStatus<EntityRow> = { columnAccessor: sort, direction: order };
+  // #1542：排序交互已由表头 button 承担；这里经 tableRef 给真实 th 写 scope/aria-sort。
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const setTableRef = useCallback((node: HTMLTableElement | null) => {
+    tableRef.current = node;
+  }, []);
+  const semanticColumns = useMemo(
+    () => visibleColumns.map((column) => ({ key: column.key, sortable: sortableKeys.has(column.key) })),
+    [visibleColumns, sortableKeys],
+  );
+  useLayoutEffect(() => {
+    applyTableHeaderSemantics(tableRef.current, semanticColumns, { key: sort, dir: order });
+  }, [semanticColumns, sort, order]);
 
   const prefetchPage = (targetPage: number) => {
     if (!shouldPrefetchData() || targetPage < 0 || targetPage >= pages) return;
@@ -2437,147 +2557,164 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               <Icon name="refresh" width={15} height={15} />
             </ActionIcon>
           </Tooltip>
-          <div className="relative">
-            <span
-              data-testid="column-picker"
-              onClick={() => {
-                const next = !columnsOpen;
-                setColumnsOpen(next);
-                if (next) placeColumnsPanel();
-              }}
-            >
-              <Tooltip label={L("Columns")}>
-                <ActionIcon
-                  ref={columnsButtonRef}
-                  variant="default"
-                  size={30}
-                  aria-label={L("Columns")}
-                  data-testid={`${name}-columns`}
-                  aria-expanded={columnsOpen}
-                  aria-haspopup="dialog"
-                >
-                  <Icon name="columns" width={15} height={15} />
-                </ActionIcon>
-              </Tooltip>
-            </span>
-            {columnsOpen && (
-              <div data-testid="column-picker-panel">
-                <Paper
-                  ref={columnsPanelRef}
-                  shadow="md"
-                  p="sm"
-                  withBorder
-                  style={{
-                    position: "fixed",
-                    top: columnsPosition.top,
-                    left: columnsPosition.left,
-                    width: columnsPosition.width,
-                    maxHeight: columnsPosition.maxHeight || "70vh",
-                    overflowY: "auto",
-                    zIndex: 1000,
-                  }}
-                  data-testid={`${name}-columns-panel`}
-                  role="dialog"
-                  aria-label={L("Columns")}
-                  tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setColumnsOpen(false);
-                      columnsButtonRef.current?.focus();
-                    }
-                  }}
-                >
-                  <Stack
-                    gap={4}
-                    data-testid="column-order-list"
-                    data-column-order-group
-                    onClickCapture={pickerReorder.onClickCapture}
+          <Popover
+            opened={columnsOpen}
+            onChange={(next) => {
+              setColumnsOpen(next);
+              if (!next) setColumnsDragging(false);
+            }}
+            position="bottom-end"
+            width="min(320px, calc(100vw - 2rem))"
+            withinPortal
+            trapFocus
+            returnFocus
+            closeOnEscape={false}
+            middlewares={{ flip: true, shift: { padding: 16 }, size: { padding: 16 } }}
+            zIndex={popupZIndex(dialogDepth)}
+            shadow="lg"
+            id={`${name}-columns-popover`}
+          >
+            <Tooltip label={L("Columns")}>
+              <span data-testid="column-picker" className="inline-flex">
+                <Popover.Target>
+                  <ActionIcon
+                    variant="default"
+                    size={30}
+                    aria-label={L("Columns")}
+                    data-testid={`${name}-columns`}
+                    onClick={() => setColumnsOpen((open) => !open)}
                   >
-                    {orderedPickerColumns.map((column) => {
-                      const position = visibleKeys.indexOf(column.key);
-                      return (
-                        <Group
-                          key={column.key}
-                          gap={4}
-                          wrap="nowrap"
-                          className="tc-entity-column-row"
-                          {...pickerReorder.headerProps(column.key)}
-                          data-column-key={column.key}
-                        >
-                          <Checkbox
-                            label={
-                              <span>
-                                {L(column.label)}
-                                {column.hint && (
-                                  <span className="block text-xs" style={{ color: "var(--tc-text-muted)" }}>
-                                    {L(column.hint)}
-                                  </span>
-                                )}
-                              </span>
-                            }
-                            checked={position >= 0}
-                            data-testid={`${name}-column-option-${column.key}`}
-                            onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
-                          />
-                          {position >= 0 && (
-                            <>
-                              <ActionIcon
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                className="tc-entity-column-grip"
-                                aria-label={i18n.t("ui.column.reorder", {
-                                  label: L(column.label),
-                                  defaultValue: `调整列序 ${L(column.label)}`,
-                                })}
-                                title={L("Drag to reorder; Alt+↑ / Alt+↓")}
-                                data-testid={`${name}-column-grip-${column.key}`}
-                                data-drag-handle="true"
-                                {...pickerReorder.handleProps(column.key)}
-                              >
-                                <DragHandle />
-                              </ActionIcon>
-                              <ActionIcon
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                aria-label={`${L("Move left")} ${L(column.label)}`}
-                                data-testid={`${name}-column-left-${column.key}`}
-                                disabled={position === 0}
-                                onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
-                              >
-                                <Icon name="chevron" width={12} height={12} className="rotate-90" />
-                              </ActionIcon>
-                              <ActionIcon
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                aria-label={`${L("Move right")} ${L(column.label)}`}
-                                data-testid={`${name}-column-right-${column.key}`}
-                                disabled={position === visibleKeys.length - 1}
-                                onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
-                              >
-                                <Icon name="chevron" width={12} height={12} className="-rotate-90" />
-                              </ActionIcon>
-                            </>
-                          )}
-                        </Group>
-                      );
-                    })}
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      aria-label={L("Reset")}
-                      data-testid={`${name}-columns-reset`}
-                      onClick={resetColumns}
-                    >
-                      {L("Reset")}
-                    </Button>
-                  </Stack>
-                </Paper>
+                    <Icon name="columns" width={15} height={15} />
+                  </ActionIcon>
+                </Popover.Target>
+              </span>
+            </Tooltip>
+            <Popover.Dropdown
+              data-testid="column-picker-panel"
+              p="sm"
+              className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-lg"
+              style={{ maxHeight: "calc(100dvh - 24px)", overflowY: "auto", overscrollBehavior: "contain" }}
+              onPointerDownCapture={onColumnsPanelPointerDownCapture}
+            >
+              <div data-testid={`${name}-columns-panel`}>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{L("Columns")}</span>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    aria-label={L("Reset")}
+                    data-testid={`${name}-columns-reset`}
+                    onClick={resetColumns}
+                  >
+                    {L("Reset")}
+                  </Button>
+                </div>
+                <TextInput
+                  type="search"
+                  size="xs"
+                  aria-label={i18n.t("columnPicker.searchLabel", { defaultValue: "Search columns" })}
+                  placeholder={i18n.t("columnPicker.searchPlaceholder", { defaultValue: "Search..." })}
+                  data-testid={`${name}-column-search`}
+                  value={columnsSearch}
+                  onChange={(event) => setColumnsSearch(event.currentTarget.value)}
+                />
+                <Checkbox
+                  mt="xs"
+                  label={i18n.t("columnPicker.selectAll", { defaultValue: "Select All" })}
+                  checked={allFilteredPickerSelected}
+                  disabled={filteredPickerColumns.length === 0}
+                  data-testid={`${name}-column-select-all`}
+                  onChange={(event) => selectAllPickerColumns(event.currentTarget.checked)}
+                />
+                <Stack
+                  gap={4}
+                  mt="xs"
+                  data-testid="column-order-list"
+                  data-column-order-group
+                  onClickCapture={pickerReorder.onClickCapture}
+                >
+                  {filteredPickerColumns.length === 0 && (
+                    <p className="text-sm text-[var(--tc-text-muted)]">
+                      {i18n.t("columnPicker.noMatch", { defaultValue: "No matching columns" })}
+                    </p>
+                  )}
+                  {filteredPickerColumns.map((column) => {
+                    const position = visibleKeys.indexOf(column.key);
+                    return (
+                      <Group
+                        key={column.key}
+                        gap={4}
+                        wrap="nowrap"
+                        className="tc-entity-column-row tc-column-picker-row"
+                        {...pickerReorder.headerProps(column.key)}
+                        data-column-key={column.key}
+                      >
+                        <Checkbox
+                          label={
+                            <span>
+                              {L(column.label)}
+                              {column.hint && (
+                                <span className="block text-xs" style={{ color: "var(--tc-text-muted)" }}>
+                                  {L(column.hint)}
+                                </span>
+                              )}
+                            </span>
+                          }
+                          checked={position >= 0}
+                          data-testid={`${name}-column-option-${column.key}`}
+                          onChange={(event) => toggleColumn(column.key, event.currentTarget.checked)}
+                        />
+                        {position >= 0 && (
+                          <>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              className="tc-entity-column-grip"
+                              aria-label={i18n.t("ui.column.reorder", {
+                                label: L(column.label),
+                                defaultValue: `调整列序 ${L(column.label)}`,
+                              })}
+                              title={L("Drag to reorder; Alt+↑ / Alt+↓")}
+                              data-testid={`${name}-column-grip-${column.key}`}
+                              data-drag-handle="true"
+                              {...pickerReorder.handleProps(column.key)}
+                            >
+                              <DragHandle />
+                            </ActionIcon>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              className="tc-column-picker-move"
+                              aria-label={`${L("Move left")} ${L(column.label)}`}
+                              data-testid={`${name}-column-left-${column.key}`}
+                              disabled={position === 0}
+                              onClick={() => moveColumn(column.key, visibleKeys[position - 1])}
+                            >
+                              <Icon name="chevron" width={12} height={12} className="rotate-90" />
+                            </ActionIcon>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              color="gray"
+                              className="tc-column-picker-move"
+                              aria-label={`${L("Move right")} ${L(column.label)}`}
+                              data-testid={`${name}-column-right-${column.key}`}
+                              disabled={position === visibleKeys.length - 1}
+                              onClick={() => moveColumn(column.key, visibleKeys[position + 1])}
+                            >
+                              <Icon name="chevron" width={12} height={12} className="-rotate-90" />
+                            </ActionIcon>
+                          </>
+                        )}
+                      </Group>
+                    );
+                  })}
+                </Stack>
               </div>
-            )}
-          </div>
+            </Popover.Dropdown>
+          </Popover>
         </Group>
       </Group>
 
@@ -3100,7 +3237,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
       {name === "domains" && writable && <CloudflareDomainsPanel />}
 
-      {/* #753：批量 Delete 走 Mantine ConfirmDialog 二次确认（禁用 window.confirm）。 */}
+      {/* #753：批量 Delete 走 Mantine ConfirmDialog 二次确认。 */}
       {pendingConfirm && (
         <ConfirmDialog
           open
@@ -3176,16 +3313,21 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           height="calc(100dvh - 300px)"
           minHeight={420}
           scrollViewportRef={scrollViewportRef}
+          tableRef={setTableRef}
           highlightOnHover
           withTableBorder
           pinFirstColumn={!narrow}
           pinLastColumn={narrow}
           selectionTrigger="cell"
-          sortStatus={sortStatus}
-          onSortStatusChange={(status) => {
-            writeListState({ sort: String(status.columnAccessor), order: status.direction, page: 0 });
-            clearSelection();
+          allRecordsSelectionCheckboxProps={{
+            "aria-label": i18n.t("table.selectAllRows", { defaultValue: "Select all rows on this page" }),
           }}
+          getRecordSelectionCheckboxProps={(_record, index) => ({
+            "aria-label": i18n.t("table.selectRow", {
+              index: String(index + 1),
+              defaultValue: `Select row ${index + 1}`,
+            }),
+          })}
           selectedRecords={selectedRecords}
           onSelectedRecordsChange={(records) => {
             // #538：placeholder/防抖未决时行选不落（placeholder 行不产生选择）。

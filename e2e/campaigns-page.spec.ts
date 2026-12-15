@@ -1461,4 +1461,49 @@ test.describe("#1539 campaign lists row identity", () => {
       { type: "ip", value: "9.9.9.9" },
     ]);
   });
+
+  test("#1542 TcDataTable headers keep scope/aria-sort and directional sort control names", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+    await mockEditorApi(page, {
+      campaigns: [
+        {
+          id: "1",
+          name: "Campaign One",
+          state: "active",
+          blacklist: JSON.stringify([
+            { type: "ip", value: "9.9.9.9" },
+            { type: "ip", value: "1.1.1.1" },
+          ]),
+        },
+      ],
+    });
+    await page.route("**/api/report/group**", (route) =>
+      route.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+    );
+    await page.goto("/campaigns/1");
+    await page.getByRole("button", { name: "Lists", exact: true }).first().click();
+    const table = page.getByTestId("blacklist-rules");
+    const headers = table.locator("thead th");
+    await expect(headers.first()).toBeVisible();
+    const scopes = await headers.evaluateAll((ths) => ths.map((th) => th.getAttribute("scope")));
+    expect(scopes.length).toBeGreaterThan(1);
+    expect(scopes.every((scope) => scope === "col")).toBe(true);
+
+    // 排序触发放在 th 内的 button，th 保持 columnheader 语义；未排序时名称仍是列标题本身。
+    const valueHeader = headers.filter({ hasText: "Value" });
+    await expect(table.getByRole("columnheader", { name: "Value", exact: true })).toBeVisible();
+    await expect(valueHeader).toHaveAttribute("aria-sort", "none");
+    const sortButton = valueHeader.getByRole("button");
+    await expect(sortButton).toHaveAccessibleName("Value");
+
+    await sortButton.click();
+    await expect(valueHeader).toHaveAttribute("aria-sort", "ascending");
+    await expect(sortButton).toHaveAccessibleName("Sort by Value (ascending)");
+    await sortButton.click();
+    await expect(valueHeader).toHaveAttribute("aria-sort", "descending");
+    await expect(sortButton).toHaveAccessibleName("Sort by Value (descending)");
+
+    // 非排序列（操作列）没有 aria-sort。
+    await expect(headers.last()).not.toHaveAttribute("aria-sort", /.*/);
+  });
 });
