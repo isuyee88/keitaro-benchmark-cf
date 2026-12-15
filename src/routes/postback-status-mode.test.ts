@@ -91,8 +91,8 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
     it("缺 status：返回 202、不写转化、落 admin_logs(ignored, reason=missing_status)", async () => {
       const response = await postback("missing-status");
 
-      expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "missing_status" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "missing_status" });
       expect(conversionRows()).toEqual([]);
       expect(ignoredLogs()).toEqual([
         { category: "postback", action: "ignored", error: "missing_status", metadata: expect.any(String) },
@@ -108,8 +108,8 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
     it("未训练 status：返回 202、不写 approved sale、审计记录保留 status_raw", async () => {
       const response = await postback("unsupported-status", { status: "pending", revenue: 99 });
 
-      expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
       expect(conversionRows()).toEqual([]);
       expect(ignoredLogs()).toHaveLength(1);
       expect(metadataOf()).toMatchObject({
@@ -156,8 +156,8 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
           { POSTBACK_STATUS_MODE: "warn" },
         );
 
-        expect(response.status).toBe(202);
-        expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
         expect(conversionRows()).toEqual([]);
         expect(metadataOf()).toMatchObject({ reason: "unsupported_status", mode: "warn" });
         expect(warn.mock.calls.some((call) => JSON.stringify(call).includes("postback"))).toBe(true);

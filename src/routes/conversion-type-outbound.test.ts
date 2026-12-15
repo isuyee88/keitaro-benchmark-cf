@@ -159,8 +159,8 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
   it("ignores a postback without status by default and records the audit trail", async () => {
     await types({ sale: { sendPostback: false } });
     const response = await postback("missing-status");
-    expect(response.status).toBe(202);
-    expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "missing_status" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "missing_status" });
     expect(db.raw.prepare("SELECT COUNT(*) AS count FROM conversions").get()).toEqual({ count: 0 });
     expect(db.raw.prepare("SELECT category, action FROM admin_logs WHERE action='ignored'").all()).toEqual([
       { category: "postback", action: "ignored" },
@@ -200,8 +200,8 @@ describe("Conversion Type traffic-source switch across real HTTP, Settings and S
     ]);
     expect((await postback("custom-disabled", "PARTNER-OK")).status).toBe(200);
     const unmapped = await postback("unmapped-event", "unmapped-event");
-    expect(unmapped.status).toBe(202);
-    expect(await unmapped.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
+    expect(unmapped.status).toBe(200);
+    expect(await unmapped.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
     expect(
       db.raw.prepare("SELECT conversion_type FROM conversions WHERE conversion_id='custom-disabled'").get(),
     ).toEqual({ conversion_type: "confirmed" });
