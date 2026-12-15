@@ -161,8 +161,15 @@ describe("#1541 实体列表响应式与操作可达", () => {
     expect(entityList).toContain("tc-entity-column-row");
     expect(entityList).toContain('data-drag-handle="true"');
     expect(entityList).toMatch(/const actionIconCount = 1 \+/);
-    expect(entityList).toContain("width: columnsPosition.width");
-    expect(entityList).toMatch(/Math\.min\(window\.innerWidth <= 640 \? 360 : 280, window\.innerWidth - 32\)/);
+    // #1535：列面板由手写 fixed + placeColumnsPanel 收敛到 Mantine Popover，
+    // 宽度按视口 clamp 且保留 Portal；触控行/左右移按钮仍通过共享列选择器样式达 44px。
+    expect(entityList).toContain("<Popover");
+    expect(entityList).toContain("withinPortal");
+    expect(entityList).toContain('width="min(320px, calc(100vw - 2rem))"');
+    expect(entityList).toContain("tc-column-picker-row");
+    expect(entityList).toContain("tc-column-picker-move");
+    expect(entityList).not.toContain("width: columnsPosition.width");
+    expect(entityList).not.toMatch(/position:\s*"fixed"/);
     expect(mobile).toMatch(/\.tc-column-picker-row\s*\{[^}]*min-height:\s*44px/s);
     expect(columnPicker).toContain("tc-column-picker-row");
     expect(columnPicker).toContain("tc-column-picker-select-all");
