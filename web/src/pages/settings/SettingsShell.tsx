@@ -9,6 +9,35 @@ import { useHelp } from "../../components/HelpPanel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import type { HelpTopic } from "../../lib/help";
 
+function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  return (
+    <ConfirmDialog
+      open={blocker.state === "blocked"}
+      title="Unsaved changes"
+      message="You have unsaved settings changes. Leave this page and discard them?"
+      confirmLabel="Discard changes"
+      cancelLabel="Stay"
+      tone="danger"
+      onCancel={() => blocker.reset?.()}
+      onConfirm={() => blocker.proceed?.()}
+    />
+  );
+}
+
 export function SettingsShell({
   title,
   pageId,
@@ -39,32 +68,9 @@ export function SettingsShell({
   wide?: boolean;
 }) {
   const helpApi = useHelp();
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
-  );
-
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
-
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <ConfirmDialog
-        open={blocker.state === "blocked"}
-        title="Unsaved changes"
-        message="You have unsaved settings changes. Leave this page and discard them?"
-        confirmLabel="Discard changes"
-        cancelLabel="Stay"
-        tone="danger"
-        onCancel={() => blocker.reset?.()}
-        onConfirm={() => blocker.proceed?.()}
-      />
+      <UnsavedChangesGuard dirty={dirty} />
       <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 lg:flex-nowrap">
         <h1 className="page-title mb-0">{title}</h1>
         {help && (
