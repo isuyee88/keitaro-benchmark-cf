@@ -2,6 +2,16 @@ import * as ipaddr from "ipaddr.js";
 
 const MAX_URL_LENGTH = 2048;
 export const MAX_POSTBACK_TARGETS = 16;
+/** Full URL kept for diagnostics; only pathological query strings are capped. */
+export const MAX_LOGGED_URL_LENGTH = 8192;
+
+/**
+ * Query parameters whose values are credentials/tokens. Log URLs keep every
+ * other path/query field so operators can identify the conversion and replay
+ * the exact request shape, while these values stay masked.
+ */
+const SENSITIVE_LOG_QUERY_KEY =
+  /^(?:key|postback_key|postbackkey|token|secret|password|passwd|api_key|apikey|auth|authorization|access_token|refresh_token|signature|sig)$/i;
 
 /** 本地/保留主机名（RFC 6761/6762/1918 内网语义等）：不回溯也不可出站。 */
 function reservedLocalHostname(hostname: string): boolean {
@@ -70,4 +80,28 @@ export function redactOutboundPostbackUrl(value: string): string {
   } catch {
     return "[invalid-url]";
   }
+}
+
+/**
+ * Full diagnostic URL for system/S2S logs (Request URL / Destination URL):
+ * keeps protocol, host, path and all non-secret query parameters, drops
+ * embedded credentials, and masks secret-bearing query values.
+ */
+export function sanitizeLoggedUrl(value: string | URL): string {
+  let url: URL;
+  try {
+    url = new URL(value instanceof URL ? value.toString() : value);
+  } catch {
+    return "[invalid-url]";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "[invalid-url]";
+  url.username = "";
+  url.password = "";
+  const safe = new URLSearchParams();
+  for (const [name, paramValue] of url.searchParams) {
+    safe.append(name, SENSITIVE_LOG_QUERY_KEY.test(name.trim()) ? "***" : paramValue);
+  }
+  url.search = safe.toString();
+  const full = url.toString();
+  return full.length > MAX_LOGGED_URL_LENGTH ? `${full.slice(0, MAX_LOGGED_URL_LENGTH - 3)}...` : full;
 }

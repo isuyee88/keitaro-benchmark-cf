@@ -78,6 +78,19 @@ export interface PostbackResult {
   entityType?: "campaign_id" | "source_id" | "network_id";
   entityId?: string;
   queueState?: "delivered" | "deferred" | "failed" | "lease_lost";
+  /** Outbox task identity and conversion snapshot for audit/system logs. */
+  conversionId?: string;
+  clickId?: string | null;
+  conversionStatus?: string | null;
+  revenue?: number | null;
+  payout?: number | null;
+  currency?: string | null;
+  targetIndex?: number;
+  /** true = another automatic retry is scheduled; false = terminal/stopped. */
+  retryable?: boolean;
+  terminal?: boolean;
+  failureReason?: string;
+  nextAttemptAt?: string;
 }
 
 /** statuses 阵列有效性（长度 ≤ 全状态集、全字符串）；isS2SPostback 与 parseS2SPostbacks 共用。 */

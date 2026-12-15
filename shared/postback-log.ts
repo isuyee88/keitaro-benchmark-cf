@@ -24,7 +24,12 @@ export interface S2SLogRow {
   reason?: string | null;
   attempts: number | null;
   queueState: string | null;
-  conversionId?: string;
+  conversionId?: string | null;
+  clickId?: string | null;
+  retryable?: boolean | null;
+  terminal?: boolean | null;
+  failureReason?: string | null;
+  nextAttemptAt?: string | null;
   availableAt?: string;
   deliveredAt?: string | null;
   updatedAt?: string;

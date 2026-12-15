@@ -11,6 +11,7 @@ import { queryKeys } from "../../lib/query-keys";
 import { fmtDateTime } from "../../lib/report";
 // #298：真实分支 → 可读文本映射（纯函数），缺省显示 —，不虚构管线步骤。
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
+import { deriveSystemLogView } from "../../lib/system-log-meta";
 import type { DataTableColumn } from "mantine-datatable";
 import Modal from "../../components/Modal";
 import CursorPager from "../../components/CursorPager";
@@ -71,6 +72,12 @@ interface LogRow {
   message: string;
   /** #298：实际管线分支的可读文本；无对应分支信息时为 null（显示 —）。 */
   reason: string | null;
+  conversionId?: string;
+  clickId?: string;
+  requestUrl?: string;
+  destinationUrl?: string;
+  retryLabel?: string;
+  retryTone?: "ok" | "error" | "warn" | "muted";
   detail?: SystemAdminLog | null;
 }
 
@@ -259,13 +266,20 @@ export default function Logs() {
         ? (systemAdminLogs.data?.logs ?? []).map((l) => {
             const isErr = (l.status !== null && l.status >= 400) || Boolean(l.error);
             const ctx = l.entityId ? `${l.category}:${l.entityId}` : l.category;
-            const msgParts = [l.method, l.action, l.status != null ? `HTTP ${l.status}` : null, l.url].filter(Boolean);
+            const msgParts = [l.method, l.action, l.status != null ? `HTTP ${l.status}` : null].filter(Boolean);
+            const view = deriveSystemLogView(l);
             return {
               ts: l.createdAt,
               level: isErr ? "ERROR" : "OK",
               context: ctx,
               message: msgParts.join(" · "),
               reason: l.error,
+              conversionId: view.conversionId,
+              clickId: view.clickId,
+              requestUrl: view.requestUrl,
+              destinationUrl: view.destinationUrl,
+              retryLabel: view.retryLabel,
+              retryTone: view.retryTone,
               detail: l,
             };
           })
@@ -429,6 +443,8 @@ export default function Logs() {
     }
   };
 
+  const selectedDetailView = selectedDetail ? deriveSystemLogView(selectedDetail) : null;
+
   return (
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex flex-wrap items-center gap-3">
@@ -509,7 +525,7 @@ export default function Logs() {
                   ? "Search applies to this entry only."
                   : "Search runs on the server and covers every record in the window, not just this page."}
               {tab === "System"
-                ? " Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
+                ? " URL columns show the complete path/query with secret values masked. Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
                 : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`}
             </p>
           )}
@@ -648,7 +664,7 @@ export default function Logs() {
           <div data-testid="logs-table">
             <TcDataTable<LogRow>
               rows={filtered}
-              getKey={(r) => `${r.ts}-${r.level}-${r.context}-${r.message}`}
+              getKey={(r) => (r.detail ? `admin-${r.detail.id}` : `${r.ts}-${r.level}-${r.context}-${r.message}`)}
               emptyText="No data"
               resizableColumns
               storeColumnsKey="logs.columns.v1"
@@ -703,6 +719,52 @@ export default function Logs() {
                     render: (r) => r.context,
                   },
                   {
+                    accessor: "conversionId",
+                    title: "Conversion / Click",
+                    width: 220,
+                    cellsClassName: "[overflow-wrap:anywhere]",
+                    render: (r) =>
+                      r.conversionId && r.conversionId !== "—" ? (
+                        <div className="whitespace-normal font-mono text-xs leading-4">
+                          <div>conv: {r.conversionId}</div>
+                          {r.clickId && r.clickId !== "—" && <div>click: {r.clickId}</div>}
+                        </div>
+                      ) : (
+                        "—"
+                      ),
+                  },
+                  {
+                    accessor: "requestUrl",
+                    title: "Request URL",
+                    width: 280,
+                    cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs",
+                    render: (r) => r.requestUrl ?? "—",
+                  },
+                  {
+                    accessor: "destinationUrl",
+                    title: "Destination URL",
+                    width: 320,
+                    cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs whitespace-pre-line",
+                    render: (r) => r.destinationUrl ?? "—",
+                  },
+                  {
+                    accessor: "retryLabel",
+                    title: "Retry / Delivery",
+                    width: 220,
+                    cellsClassName: (r) =>
+                      [
+                        "text-xs [overflow-wrap:anywhere] whitespace-normal",
+                        r.retryTone === "ok"
+                          ? "text-[var(--tc-success)]"
+                          : r.retryTone === "error"
+                            ? "text-[var(--tc-neg)]"
+                            : r.retryTone === "warn"
+                              ? "text-[var(--tc-warning-text)]"
+                              : "text-[var(--tc-muted)]",
+                      ].join(" "),
+                    render: (r) => r.retryLabel ?? "—",
+                  },
+                  {
                     accessor: "message",
                     title: "Message",
                     cellsClassName: "text-[var(--tc-muted)] [overflow-wrap:anywhere]",
@@ -752,9 +814,39 @@ export default function Logs() {
                     {selectedDetail.entityType ? `${selectedDetail.entityType}:${selectedDetail.entityId ?? ""}` : "—"}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-xs text-[var(--tc-muted)]">Conversion ID</dt>
+                  <dd className="break-all font-mono text-xs">{selectedDetailView?.conversionId ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--tc-muted)]">Click ID</dt>
+                  <dd className="break-all font-mono text-xs">{selectedDetailView?.clickId ?? "—"}</dd>
+                </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-xs text-[var(--tc-muted)]">URL</dt>
-                  <dd className="break-all font-mono text-xs">{selectedDetail.url ?? "—"}</dd>
+                  <dt className="text-xs text-[var(--tc-muted)]">Retry / Delivery</dt>
+                  <dd
+                    className={
+                      selectedDetailView?.retryTone === "ok"
+                        ? "text-[var(--tc-success)]"
+                        : selectedDetailView?.retryTone === "error"
+                          ? "text-[var(--tc-neg)]"
+                          : selectedDetailView?.retryTone === "warn"
+                            ? "text-[var(--tc-warning-text)]"
+                            : "text-[var(--tc-muted)]"
+                    }
+                  >
+                    {selectedDetailView?.retryLabel ?? "—"}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[var(--tc-muted)]">Request URL</dt>
+                  <dd className="break-all font-mono text-xs">{selectedDetailView?.requestUrl ?? "—"}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[var(--tc-muted)]">Destination URL</dt>
+                  <dd className="whitespace-pre-line break-all font-mono text-xs">
+                    {selectedDetailView?.destinationUrl ?? "—"}
+                  </dd>
                 </div>
                 {selectedDetail.error && (
                   <div className="sm:col-span-2">

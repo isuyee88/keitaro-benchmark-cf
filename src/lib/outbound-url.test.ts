@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isAllowedOutboundPostbackDestination, isAllowedOutboundPostbackUrlTemplate } from "./outbound-url";
+import {
+  isAllowedOutboundPostbackDestination,
+  isAllowedOutboundPostbackUrlTemplate,
+  sanitizeLoggedUrl,
+} from "./outbound-url";
 
 describe("outbound postback URL policies", () => {
   it("keeps the 2048-character template limit separate from the expanded destination", () => {
@@ -33,5 +37,15 @@ describe("outbound postback URL policies", () => {
   it("allows path and query placeholders without allowing a placeholder to choose the host", () => {
     expect(isAllowedOutboundPostbackUrlTemplate("https://partner.example/{click_id}?status={status}")).toBe(true);
     expect(isAllowedOutboundPostbackUrlTemplate("https://{click_id}.example/postback")).toBe(false);
+  });
+
+  it("keeps full path/query for log diagnostics while masking credentials and secret values", () => {
+    expect(
+      sanitizeLoggedUrl(
+        "https://user:password@partner.example/cb/click-1?tid=conv-2&payout=12.5&token=api-secret&key=postback-secret",
+      ),
+    ).toBe("https://partner.example/cb/click-1?tid=conv-2&payout=12.5&token=***&key=***");
+    expect(sanitizeLoggedUrl("not-a-url")).toBe("[invalid-url]");
+    expect(sanitizeLoggedUrl("javascript:alert(1)")).toBe("[invalid-url]");
   });
 });
