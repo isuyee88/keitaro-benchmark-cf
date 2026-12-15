@@ -460,6 +460,44 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(getObjectDetails).toHaveBeenCalledTimes(2);
   });
 
+  it("times out a slow cold Flagship binding to env flags, then warms memo when the real eval resolves", async () => {
+    const gate = deferredFlag();
+    const getObjectDetails = vi.fn(() => gate.promise) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const env = {
+      FLAGS: { getObjectDetails },
+      CLICK_KERNEL_MODE: "canary",
+      CLICK_KERNEL_CANARY_CAMPAIGNS: "59",
+      CLICK_KERNEL_BLOCKED_OFFERS: "",
+    };
+    const started = Date.now();
+    const first = await resolveRuntimeClickKernelFlags({
+      env,
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+      flagTimeoutMs: 10,
+    });
+    expect(first.source).toBe("fallback");
+    expect(first.flags).toMatchObject({ mode: "canary", canaryCampaignIds: ["59"] });
+    expect(Date.now() - started).toBeLessThan(500);
+    // 在途 Flagship 求值继续完成并回填 memo；后续调用不再超时/不再重复调用 binding。
+    gate.resolve({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: ["77"] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = await resolveRuntimeClickKernelFlags({
+      env,
+      campaignId: "59",
+      host: "p.isuyee.com",
+      country: "US",
+      flagTimeoutMs: 10,
+    });
+    expect(second.source).toBe("flagship");
+    expect(second.flags.blockedOfferIds).toEqual(["77"]);
+    expect(getObjectDetails).toHaveBeenCalledTimes(1);
+  });
+
   it("compiles the bundle locally from liveConfig on a cold isolate without paying a KV read (#1510)", async () => {
     const live = makeLiveConfig()!;
     const kv = {
