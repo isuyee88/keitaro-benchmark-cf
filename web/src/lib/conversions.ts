@@ -402,6 +402,7 @@ export function saveConversionColumns(cols: ConversionColumnKey[]): void {
   }
 }
 
+/** #1549 CSV 表头策略：始终使用规范英文源 label（与服务端导出/机器消费一致），屏幕列名由 `log.col.*` 本地化。 */
 export function conversionsToCsv(rows: ConversionRow[], columns: ConversionColumn[]): string {
   const head = columns.map((c) => csvCell(c.label)).join(",");
   const body = rows.map((r) => columns.map((c) => csvCell(c.value(r))).join(","));

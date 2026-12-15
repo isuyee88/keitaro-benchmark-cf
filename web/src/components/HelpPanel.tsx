@@ -87,8 +87,8 @@ function HelpPanel({
   return (
     <Modal title={`${t("shell.help")} · ${title}`} onClose={onClose}>
       <div className="space-y-3 text-sm text-[var(--tc-text)]">
-        {content.paragraphs.map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
+        {content.paragraphs.map((paragraph, index) => (
+          <p key={paragraph}>{t(`help.${topic}.p${index + 1}`, { defaultValue: paragraph })}</p>
         ))}
       </div>
     </Modal>

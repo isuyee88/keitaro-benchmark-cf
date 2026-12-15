@@ -47,11 +47,11 @@ async function computedContrast(locator: Locator): Promise<{ color: string; back
 // 页面标题锚点 = 默认 locale（zh-CN，playwright.config.ts 固定）：Click log 标题已 i18n 化，
 // 渲染值为「点击日志」（原英文 "Clicks log" 锚点是页面双语化前的存量值）。
 const FIVE_PAGES: Array<{ path: string; testId?: string; heading?: string }> = [
-  { path: "/", heading: "Dashboard" },
+  { path: "/", heading: "仪表盘" },
   { path: "/campaigns", testId: "object-list-campaigns" },
   { path: "/offers", testId: "object-list-offers" },
   { path: "/reports/clicks", heading: "点击日志" },
-  { path: "/settings/main", heading: "Main settings" },
+  { path: "/settings/main", heading: "常规设置" },
 ];
 
 async function stubApp(page: Page) {
@@ -278,7 +278,7 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("Settings Save 主按钮使用 --tc-on-success 深前景（原白字 2.20 不达标）", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const save = page.getByTestId("settings-save");
     await expect(save).toBeVisible();
     // 初始 disabled（未 dirty）时禁用样式不反映正常状态配色：先真实编辑字段使 Save 启用。
@@ -303,7 +303,7 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   });
 
   test("Settings 帮助链接（.tc-link 消费者）使用 #1565c0", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const help = page.getByTestId("settings-help");
     await expect(help).toBeVisible();
     const color = await help.evaluate((el) => getComputedStyle(el).color);
@@ -311,14 +311,14 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   });
 
   test("弱文字 hint（--tc-text-muted 消费者）使用 #595d62", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const hint = page.getByTestId("settings-runtime-note");
     await expect(hint).toBeVisible();
     const color = await hint.evaluate((el) => getComputedStyle(el).color);
     expect(color).toBe("rgb(89, 93, 98)"); // #595d62
   });
   test("Spotlight 搜索输入 ::placeholder 与背景对比度 ≥4.5", async ({ page }) => {
-    await openPage(page, { path: "/", heading: "Dashboard" }, "light");
+    await openPage(page, { path: "/", heading: "仪表盘" }, "light");
     await page.getByRole("button", { name: "打开搜索", exact: true }).click();
     const input = page.getByRole("textbox", { name: "全局搜索" });
     await expect(input).toBeVisible();
@@ -341,8 +341,8 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   });
   test("Recent Clicks 标题四主题 computed ≥4.5（soft 原 4.32:1，soft axe 复核 0 serious）", async ({ page }) => {
     for (const theme of ["light", "soft", "dark", "dark-hc"] as const) {
-      await openPage(page, { path: "/", heading: "Dashboard" }, theme);
-      const heading = page.getByRole("heading", { name: "Recent Clicks", exact: true });
+      await openPage(page, { path: "/", heading: "仪表盘" }, theme);
+      const heading = page.getByRole("heading", { name: "最近点击", exact: true });
       await expect(heading).toBeVisible();
       await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid-1");
       const cs = await heading.evaluate((el) => {
@@ -481,7 +481,7 @@ test.describe("#1543 Logs / System / ColumnPicker 四主题对比度", () => {
       await stubSystemExtras(page);
       await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
       await page.goto("/settings/system");
-      await expect(page.getByRole("heading", { name: "System settings", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "系统设置", exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const saveRule = page.getByTestId("alarm-rule-save");
       const scanZones = page.getByTestId("proposals-scan-zones");
@@ -520,7 +520,7 @@ test.describe("#1543 Logs / System / ColumnPicker 四主题对比度", () => {
       await page.getByTestId("column-picker").click();
       const panel = page.getByTestId("column-picker-panel");
       await expect(panel).toBeVisible();
-      const notCaptured = panel.getByText("not captured", { exact: true }).first();
+      const notCaptured = panel.getByText("未采集", { exact: true }).first();
       await expect(notCaptured).toBeVisible();
       await notCaptured.scrollIntoViewIfNeeded();
 

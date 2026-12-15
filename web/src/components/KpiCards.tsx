@@ -1,4 +1,5 @@
 import { fmtInt, fmtMetricMoney, fmtPct } from "../lib/report";
+import { useTranslation } from "react-i18next";
 import { deltaText } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
@@ -27,6 +28,18 @@ export const DASHBOARD_KPIS: KpiDef[] = [
   { key: "roi", label: "ROI (confirmed)", value: (s) => fmtPct(s.roi) },
 ];
 
+function KpiMixedNote({ currencies }: { currencies: string[] }) {
+  const { t } = useTranslation();
+  return (
+    <p className="mt-1 text-[11px] text-[var(--tc-text-muted)]" data-testid="kpi-currency-mixed">
+      {t("dashboard.currencyMixedDetail", {
+        currencies: currencies.join(" / "),
+        defaultValue: `Mixed currencies: ${currencies.join(" / ")} (not converted; amounts are added in their original currencies; see summary.currencyBreakdown for per-currency totals)`,
+      })}
+    </p>
+  );
+}
+
 export default function KpiCards({
   summary,
   hidden = [],
@@ -37,9 +50,11 @@ export default function KpiCards({
   /** #51 对比区间差值（与 DASHBOARD_KPIS 同 key 对齐）；空 = 不显示差值行。 */
   deltas?: Delta[];
 }) {
+  const { t } = useTranslation();
   useDisplayCurrency();
   const theme = useChartTheme();
   const palette = CHART_SERIES[theme];
+  const mixedCurrencies = summary?.currencies && summary.currencies.length > 1 ? summary.currencies : null;
   // #718 V-02：卡片本体改为语义令牌背景（--tc-surface），不再按主题色/逐 tile 前景色匹配；
   // 顶部 3px 色条仍用 palette 标识系列（见下方 92 行），KPI_FOREGROUND（#549/A02）不再消费。
   const s: Summary =
@@ -73,8 +88,11 @@ export default function KpiCards({
                 className="relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]"
                 // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
                 title={
-                  s.currencies && s.currencies.length > 1
-                    ? `多币种混算：${s.currencies.join(" / ")}（未换汇，金额按原币相加）`
+                  mixedCurrencies
+                    ? t("dashboard.currencyMixed", {
+                        currencies: mixedCurrencies.join(" / "),
+                        defaultValue: `Mixed currencies: ${mixedCurrencies.join(" / ")} (not converted; amounts are added in their original currencies)`,
+                      })
                     : undefined
                 }
               >
@@ -83,7 +101,9 @@ export default function KpiCards({
                   className="absolute inset-x-0 top-0 h-[3px]"
                   style={{ backgroundColor: palette[i] }}
                 />
-                <span className="text-center text-[13px] leading-[18px] text-[var(--tc-muted)]">{k.label}</span>
+                <span className="text-center text-[13px] leading-[18px] text-[var(--tc-muted)]">
+                  {t(`kpi.${k.key}`, { defaultValue: k.label })}
+                </span>
                 <span className="mt-0.5 text-center text-[18px] font-semibold leading-[20px] tabular-nums text-[var(--tc-text)]">
                   {k.value(s)}
                 </span>
@@ -101,11 +121,7 @@ export default function KpiCards({
       </div>
       {/* #346 币种携带：不做静默换汇（汇率源待用户决策），窗口内 DISTINCT currency>1
           时合计为混算值，必须显式提示，不得让用户误以为单一货币。 */}
-      {s.currencies && s.currencies.length > 1 && (
-        <p className="mt-1 text-[11px] text-[var(--tc-text-muted)]" data-testid="kpi-currency-mixed">
-          多币种混算：{s.currencies.join(" / ")}（未换汇，金额按原币相加；逐币种口径见 summary.currencyBreakdown）
-        </p>
-      )}
+      {mixedCurrencies && <KpiMixedNote currencies={mixedCurrencies} />}
     </div>
   );
 }

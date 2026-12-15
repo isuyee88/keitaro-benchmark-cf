@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockDashboardApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockDashboardApi, mockSettingsApi, seedLocale } from "./helpers";
 
 const settings = [
   { path: "main", pageId: "main-settings", label: "URL path for landings", control: "#settings-landing-path" },
@@ -49,6 +49,7 @@ async function openSettings(page: Page, baseURL: string, section: SettingsSectio
     }
   }
 
+  await seedLocale(page);
   await page.goto(`/settings/${section.path}`);
   const panel = page.getByTestId(`settings-${section.pageId}`);
   const label = panel.getByText(section.label, { exact: true });

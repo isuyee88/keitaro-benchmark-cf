@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { mockNotificationsApi } from "./helpers";
+import { mockNotificationsApi, seedLocale } from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
 async function openLog(page: Page, log: "clicks" | "conversions") {
+  await seedLocale(page);
   const requests: URL[] = [];
   await mockNotificationsApi(page);
   await page.clock.setFixedTime(new Date("2026-11-11T04:00:00Z"));
@@ -45,7 +46,7 @@ async function openLog(page: Page, log: "clicks" | "conversions") {
     });
   });
   await page.goto(`/reports/${log}`);
-  const closeSidebar = page.getByRole("button", { name: "关闭侧栏", exact: true });
+  const closeSidebar = page.getByRole("button", { name: "Close sidebar", exact: true });
   if (await closeSidebar.isVisible()) await closeSidebar.click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   return requests;
@@ -115,7 +116,7 @@ for (const width of [1440, 390]) {
     await expect(dateTrigger).toBeFocused();
     await filters.getByRole("button", { name: "Apply", exact: true }).focus();
     await page.keyboard.press("Tab");
-    await expect(filters.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    await expect(filters.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(filters.getByRole("button", { name: "Apply", exact: true })).toBeFocused();
     await dateTrigger.click();

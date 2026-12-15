@@ -66,7 +66,7 @@ export default function Modal({
       closeOnEscape={false}
       trapFocus
       returnFocus
-      closeButtonProps={{ "aria-label": t("_24") }}
+      closeButtonProps={{ "aria-label": t("common.close", { defaultValue: "Close" }) }}
       styles={{
         header: { borderBottom: "1px solid var(--tc-border)", background: "var(--tc-surface)" },
         title: { fontWeight: 500, fontSize: "1.125rem", color: "var(--tc-text)" },

@@ -56,6 +56,7 @@ const AUDIT_SPECS = [
   "**/design-system-audit.spec.ts",
   "**/i18n.spec.ts",
   "**/i18n-zh-smoke.spec.ts",
+  "**/i18n-core.spec.ts",
   "**/shell-i18n.spec.ts",
   "**/overlay-contract.spec.ts",
   "**/settings-responsive.spec.ts",

@@ -1,6 +1,8 @@
 // #874 / #881：Trends 桌面端常用维度快捷筛选（Campaign / Country），与 FilterDialog 共享 URL filters 状态。
 // #1148：Campaign 改为远程搜索（服务端 q=），不再全量拉取实体目录。
+// #1549：aria/placeholder 全部走 i18n。
 import { Select } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
 
 const QUICK_COUNTRIES = ["US", "GB", "CA", "DE", "FR", "AU", "BR", "IN", "JP", "SG", "NL", "ID", "TH", "VN"] as const;
@@ -19,6 +21,7 @@ export default function TrendsQuickFilters({
   filters: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
 }) {
+  const { t } = useTranslation();
   const campaigns = useRemoteEntityOptions("campaigns", filters.campaignId ?? null);
 
   return (
@@ -28,9 +31,9 @@ export default function TrendsQuickFilters({
         w={160}
         clearable
         searchable
-        aria-label="Quick filter campaign"
+        aria-label={t("trends.quick.campaignAria", { defaultValue: "Quick filter campaign" })}
         data-testid="trends-quick-campaign"
-        placeholder="All Campaigns"
+        placeholder={t("trends.quick.allCampaigns", { defaultValue: "All Campaigns" })}
         comboboxProps={{ zIndex: 350 }}
         data={campaigns.options}
         searchValue={campaigns.search}
@@ -45,9 +48,9 @@ export default function TrendsQuickFilters({
         w={130}
         clearable
         searchable
-        aria-label="Quick filter country"
+        aria-label={t("trends.quick.countryAria", { defaultValue: "Quick filter country" })}
         data-testid="trends-quick-country"
-        placeholder="All Countries"
+        placeholder={t("trends.quick.allCountries", { defaultValue: "All Countries" })}
         comboboxProps={{ zIndex: 350 }}
         data={QUICK_COUNTRIES.map((c) => ({ value: c, label: c }))}
         value={filters.country ?? null}

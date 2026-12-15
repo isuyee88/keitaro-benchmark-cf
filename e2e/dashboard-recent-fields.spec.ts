@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
 test("Dashboard recent clicks uses the log Click UUID and full captured IP fields", async ({ page }) => {
   const ip = "2001:db8:1234:5678:9abc:def0:1234:5678";
   await page.route("**/api/**", (route) =>
@@ -42,6 +44,7 @@ test("Dashboard recent clicks uses the log Click UUID and full captured IP field
       },
     }),
   );
+  await seedLocale(page);
   await page.goto("/");
   const table = page.getByTestId("recent-clicks");
   await expect(table.getByRole("columnheader", { name: "Click UUID", exact: true })).toBeVisible();

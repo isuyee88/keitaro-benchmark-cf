@@ -23,10 +23,11 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button, Group, Popover, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import { DatePicker } from "@mantine/dates";
+import { useTranslation } from "react-i18next";
 
 import { DialogDepth, useEscapeLayer } from "../lib/dialog-layer";
 import { dateTimeLocalToIso, isoToDateTimeLocal, TZ_OFFSET_MS } from "../lib/calendar";
-import { RANGES, dayKeyRange, startOfLocalDay, type RangeKey } from "../lib/report";
+import { RANGES, dayKeyRange, rangeLabel, startOfLocalDay, type RangeKey } from "../lib/report";
 
 export interface CustomRange {
   sinceIso: string;
@@ -72,6 +73,13 @@ function ymdToUtc8Midnight(ymd: string): number {
 /** 精确时间输入的校验结果（纯函数，便于单测）。until 为左闭右开上界，直接作为 sinceIso/untilIso 写回。 */
 export type CustomRangeValidation = { range: CustomRange; error: null } | { range: null; error: string };
 
+/** Optional localized validation messages (component passes t(); defaults keep the English contract). */
+export interface CustomRangeMessages {
+  required?: string;
+  invalid?: string;
+  future?: string;
+}
+
 /**
  * 校验 UTC+8 datetime-local 起止：非空、格式合法、start < end、不允许未来（until > now）。
  * 错误文案与 #53 历史实现保持一致（e2e/UI 回归基线）。
@@ -80,17 +88,18 @@ export function validateCustomRangeInputs(
   startLocal: string,
   endLocal: string,
   now = Date.now(),
+  messages: CustomRangeMessages = {},
 ): CustomRangeValidation {
   if (!startLocal || !endLocal) {
-    return { range: null, error: "Enter both a start and end time." };
+    return { range: null, error: messages.required ?? "Enter both a start and end time." };
   }
   const sinceIso = dateTimeLocalToIso(startLocal);
   const untilIso = dateTimeLocalToIso(endLocal);
   if (!sinceIso || !untilIso || Date.parse(sinceIso) >= Date.parse(untilIso)) {
-    return { range: null, error: "Enter a valid start and end time; the end must be later." };
+    return { range: null, error: messages.invalid ?? "Enter a valid start and end time; the end must be later." };
   }
   if (Date.parse(untilIso) > now) {
-    return { range: null, error: "The end time cannot be in the future." };
+    return { range: null, error: messages.future ?? "The end time cannot be in the future." };
   }
   return { range: { sinceIso, untilIso }, error: null };
 }
@@ -116,7 +125,7 @@ export default function DateRange({
   value,
   onChange,
   onClose,
-  ariaLabel = "时间范围",
+  ariaLabel,
   triggerRef,
 }: {
   value: DateRangeValue;
@@ -126,6 +135,8 @@ export default function DateRange({
   /** 可选的真实触发按钮引用；缺省时按结构兄弟节点解析（调用方无需改接口）。 */
   triggerRef?: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
+  const resolvedAriaLabel = ariaLabel ?? t("common.dateRange", { defaultValue: "Date range" });
   const depth = useContext(DialogDepth);
   // 浮层必须高于所在 Modal（Modal zIndex = 300 + depth * 10；本层 depth 已比其容器深一层）。
   const zIndex = 300 + (depth + 1) * 10;
@@ -189,7 +200,7 @@ export default function DateRange({
     };
     trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-controls", dropdownId);
-    if (saved.label == null) trigger.setAttribute("aria-label", ariaLabel);
+    if (saved.label == null) trigger.setAttribute("aria-label", resolvedAriaLabel);
     // Mantine ModalBase 的 window capture Esc 监听注册早于本层：标记后它才会跳过（见文件头注释）。
     trigger.setAttribute("data-mantine-stop-propagation", "true");
     return () => {
@@ -209,9 +220,9 @@ export default function DateRange({
         }, 0);
       }
     };
-    // dropdownId/ariaLabel 在挂载期内稳定；不把 onClose 放进依赖，避免父级重渲染导致的提前清理/抢焦点。
+    // dropdownId/resolvedAriaLabel 在挂载期内稳定；不把 onClose 放进依赖，避免父级重渲染导致的提前清理/抢焦点。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ariaLabel, dropdownId]);
+  }, [resolvedAriaLabel, dropdownId]);
 
   // 外点关闭：排除真实触发按钮与下拉本身（否则 mousedown 先关、click 再开，触发按钮永远关不掉，#119）。
   useEffect(() => {
@@ -258,7 +269,13 @@ export default function DateRange({
   };
 
   const applyCustom = () => {
-    const result = validateCustomRangeInputs(customSince, customUntil, Date.now());
+    const result = validateCustomRangeInputs(customSince, customUntil, Date.now(), {
+      required: t("dateRange.errorRequired", { defaultValue: "Enter both a start and end time." }),
+      invalid: t("dateRange.errorOrder", {
+        defaultValue: "Enter a valid start and end time; the end must be later.",
+      }),
+      future: t("dateRange.errorFuture", { defaultValue: "The end time cannot be in the future." }),
+    });
     if (!result.range) {
       setCustomError(result.error);
       return;
@@ -299,7 +316,7 @@ export default function DateRange({
       <Popover.Dropdown
         ref={dropdownRef}
         role="dialog"
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         data-mantine-stop-propagation="true"
         style={{ maxHeight: "calc(100dvh - 24px)", overflowY: "auto", overscrollBehavior: "contain" }}
       >
@@ -316,7 +333,7 @@ export default function DateRange({
                   onClose();
                 }}
               >
-                {r.label}
+                {rangeLabel(r.key, r.label)}
               </Button>
             ))}
           </Group>
@@ -341,21 +358,21 @@ export default function DateRange({
               applyPick(start, end);
             }}
             getDayAriaLabel={(d) => d}
-            previousLabel="上一月"
-            nextLabel="下一月"
-            aria-label={ariaLabel}
+            previousLabel={t("dateRange.previousMonth", { defaultValue: "Previous month" })}
+            nextLabel={t("dateRange.nextMonth", { defaultValue: "Next month" })}
+            aria-label={resolvedAriaLabel}
           />
           {/* 精确时间范围（#1544 恢复）：UTC+8 datetime-local，非空/先后/未来校验，错误 role="alert"。 */}
           <Stack gap={4}>
             <Text size="xs" style={{ color: "var(--tc-text)" }}>
-              Custom range (UTC+8, end exclusive)
+              {t("common.customRangeHint", { defaultValue: "Custom range (UTC+8, end exclusive)" })}
             </Text>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <TextInput
                 size="xs"
                 type="datetime-local"
-                label="Start (UTC+8)"
-                aria-label="Custom start time"
+                label={t("common.startTimeUtc8", { defaultValue: "Start (UTC+8)" })}
+                aria-label={t("common.customStartTime", { defaultValue: "Custom start time" })}
                 value={customSince}
                 max={maxDateTimeLocal}
                 onChange={(event) => {
@@ -366,8 +383,8 @@ export default function DateRange({
               <TextInput
                 size="xs"
                 type="datetime-local"
-                label="End (UTC+8)"
-                aria-label="Custom end time"
+                label={t("common.endTimeUtc8", { defaultValue: "End (UTC+8)" })}
+                aria-label={t("common.customEndTime", { defaultValue: "Custom end time" })}
                 value={customUntil}
                 max={maxDateTimeLocal}
                 onChange={(event) => {
@@ -378,7 +395,7 @@ export default function DateRange({
             </SimpleGrid>
             <Group justify="flex-end">
               <Button size="xs" variant="default" onClick={applyCustom}>
-                Apply custom range
+                {t("common.applyCustomRange", { defaultValue: "Apply custom range" })}
               </Button>
             </Group>
             {customError ? (
@@ -390,10 +407,14 @@ export default function DateRange({
           {/* Cancel 必须是弹层内最后一个可聚焦元素：Modal/浮层 Tab 循环从末尾回到首个预设（overlay-contract）。 */}
           <Group justify="space-between">
             <Text size="xs" c="dimmed">
-              {pick[0] ? (pick[1] == null ? "Select end date" : "Range selected") : "Pick dates for a custom range"}
+              {pick[0]
+                ? pick[1] == null
+                  ? t("dateRange.selectEnd", { defaultValue: "Select end date" })
+                  : t("dateRange.rangeSelected", { defaultValue: "Range selected" })
+                : t("dateRange.pickDates", { defaultValue: "Pick dates for a custom range" })}
             </Text>
             <Button size="xs" variant="default" onClick={onClose}>
-              Cancel
+              {t("common.cancel", { defaultValue: "Cancel" })}
             </Button>
           </Group>
         </Stack>

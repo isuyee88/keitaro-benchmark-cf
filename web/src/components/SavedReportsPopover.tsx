@@ -31,10 +31,11 @@ function PresetList({
   onSelect: (preset: SavedReportPreset) => void;
   onDelete: (preset: SavedReportPreset) => void;
 }) {
+  const { t } = useTranslation();
   if (loading) {
     return (
-      <Text size="xs" c="dimmed">
-        ...
+      <Text size="xs" c="dimmed" role="status" aria-busy="true" aria-live="polite">
+        {t("report.saved.listLoading", { defaultValue: "Loading saved reports…" })}
       </Text>
     );
   }
@@ -65,7 +66,7 @@ function PresetList({
             size="sm"
             variant="subtle"
             color="red"
-            aria-label={`Delete ${preset.name}`}
+            aria-label={t("report.saved.deleteAria", { name: preset.name, defaultValue: `Delete ${preset.name}` })}
             onClick={() => onDelete(preset)}
             disabled={deleting}
             data-testid={`saved-report-delete-${preset.name}`}
@@ -90,7 +91,7 @@ function useSavedReportsState(opened: boolean) {
       setErrorMsg(null);
     },
     onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "保存失败" })),
+      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "Save failed" })),
   });
   const deleteM = useMutation({
     mutationFn: (id: string) => deleteReportPreset(id),
@@ -98,7 +99,10 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) => setErrorMsg(err instanceof Error ? err.message : "Delete failed"),
+    onError: (err) =>
+      setErrorMsg(
+        err instanceof Error ? err.message : t("report.saved.deleteFailed", { defaultValue: "Delete failed" }),
+      ),
   });
   return { listQ, saveM, deleteM, errorMsg };
 }
@@ -136,6 +140,8 @@ function SavedReportsDropdownContent({
         <TextInput
           size="xs"
           style={{ flex: 1 }}
+          label={t("report.saved.nameLabel", { defaultValue: "Report name" })}
+          aria-label={t("report.saved.nameLabel", { defaultValue: "Report name" })}
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && onSave()}
@@ -163,7 +169,7 @@ function SavedReportsDropdownContent({
             {(listQ.error as Error).message}
           </Text>
           <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </Button>
         </Group>
       ) : (
@@ -177,6 +183,39 @@ function SavedReportsDropdownContent({
         />
       )}
     </Stack>
+  );
+}
+
+function DeletePresetDialog({
+  preset,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  preset: SavedReportPreset | null;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialog
+      open={preset !== null}
+      title={t("report.saved.confirmTitle", { defaultValue: "Delete saved report" })}
+      message={
+        preset
+          ? t("report.saved.confirmMessage", {
+              name: preset.name,
+              defaultValue: `Delete saved report "${preset.name}"?`,
+            })
+          : ""
+      }
+      confirmLabel={t("report.saved.delete", { defaultValue: "Delete" })}
+      tone="danger"
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
   );
 }
 
@@ -244,12 +283,8 @@ export default function SavedReportsPopover({
           />
         </Popover.Dropdown>
       </Popover>
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title="Delete saved report"
-        message={pendingDelete ? `Delete saved report "${pendingDelete.name}"?` : ""}
-        confirmLabel="Delete"
-        tone="danger"
+      <DeletePresetDialog
+        preset={pendingDelete}
         busy={deleteM.isPending}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

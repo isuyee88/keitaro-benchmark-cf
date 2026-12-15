@@ -14,13 +14,13 @@ test.describe.configure({ timeout: 60_000 });
 // 必须写 zh 渲染值（Clicks log→点击日志 / Conversions log→转化日志 / Users→用户）；
 // 仍硬编码英文的页面（Dashboard/Trends/Logs/Main settings…）保持英文锚点。
 const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
-  { path: "/", heading: "Dashboard" },
-  { path: "/reports/trends", heading: "Trends" },
+  { path: "/", heading: "仪表盘" },
+  { path: "/reports/trends", heading: "趋势" },
   { path: "/reports/create", heading: "Report" },
   { path: "/reports/clicks", heading: "点击日志" },
   { path: "/reports/conversions", heading: "转化日志" },
   { path: "/offers", heading: "Offers", testId: "object-list-offers" },
-  { path: "/settings/main", heading: "Main settings" },
+  { path: "/settings/main", heading: "常规设置" },
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/users", heading: "用户" },
   { path: "/maintenance/logs", heading: "Logs" },
@@ -106,12 +106,12 @@ test.describe("#1542 settings form focus and labels", () => {
     await mockEntityApi(page);
     await mockBrandingApi(page);
     await page.goto("/settings/main");
-    await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "常规设置", exact: true })).toBeVisible();
 
     const timezone = page.locator("#settings-report-timezone");
     await expect(timezone).toBeVisible();
     await expect(timezone).toHaveAttribute("role", "combobox");
-    await expect(timezone).toHaveAccessibleName("Report timezone");
+    await expect(timezone).toHaveAccessibleName("报表时区");
     await page.locator('label[for="settings-report-timezone"]').click();
     await expect(timezone).toBeFocused();
     // 可搜索下拉仍可键盘选择。

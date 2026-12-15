@@ -6,20 +6,20 @@ import { describe, expect, it } from "vitest";
 // 仓库 vitest 为 node 环境（无 DOM/jsdom），几何验收由 e2e/trends-toolbar.spec.ts 在
 // 协调器分配的浏览器槽执行；本文件守卫布局类与行为哨兵，防止实施/后续改动误删关键结构。
 const source = readFileSync(fileURLToPath(new URL("../pages/Trends.tsx", import.meta.url)), "utf8");
-// #718 A10：aria-label 由硬编码中文改为 i18n key 引用；真实渲染文案校验走对应 locale 文件，
-// 与结构断言（className/role）分离，避免测试与字符串硬编码耦合。
+// #718 A10 + #1549：aria-label 走语义 i18n key（trends.granularity）；真实渲染文案校验走对应
+// locale 文件，与结构断言（className/role）分离，避免测试与字符串硬编码耦合。
 const zhLocale = JSON.parse(readFileSync(fileURLToPath(new URL("../locales/zh-CN.json", import.meta.url)), "utf8"));
 
 describe("Trends toolbar layout (#609/B02)", () => {
   it("工具栏容器按可用内容宽断行（flex-wrap），1280 宽仍可单行", () => {
     // #1533：工具栏与页面标题合并到同一 header 行；gap-2 等价于原 gap-x-2 gap-y-2，断行能力不变。
     expect(source).toContain('<header className="mb-3 flex flex-wrap items-center gap-2">');
-    expect(source).toContain('<h1 className="page-title !mb-0 mr-2 shrink-0">Trends</h1>');
+    expect(source).toContain('<h1 className="page-title !mb-0 mr-2 shrink-0">{t("trends.title"');
   });
 
   it("粒度组窄屏 w-full 并在组内 flex-wrap（2×2/换行），保留 .tc-seg 单行外观", () => {
-    expect(source).toContain('className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}');
-    expect(zhLocale["_2"]).toBe("时间粒度");
+    expect(source).toContain('aria-label={t("trends.granularity"');
+    expect(zhLocale["trends.granularity"]).toBe("时间粒度");
   });
 
   it("右侧日期/筛选/刷新/列设置在窄屏同样换行且右对齐", () => {

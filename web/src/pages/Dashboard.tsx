@@ -39,11 +39,13 @@ import {
   fmtInt,
   fmtDateTime,
   rangeHours,
+  rangeLabel,
   type Bucket,
   type ReportRow,
   type TimeSeriesPoint,
 } from "../lib/report";
 import { isoToDateTimeLocal } from "../lib/calendar";
+import { L } from "../lib/ui-label";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
 
@@ -101,11 +103,13 @@ const RECENT_COLUMNS: Array<GridColumn<ClickRow>> = [
 function PanelTable({
   dim,
   title,
+  testIdTitle,
   rows,
   selectedColumns,
 }: {
   dim: DashboardPanelKey;
   title: string;
+  testIdTitle: string;
   rows: ReportRow[];
   selectedColumns: DashboardPanelColumnKey[];
 }) {
@@ -127,7 +131,7 @@ function PanelTable({
     },
     ...DASHBOARD_PANEL_COLUMN_OPTIONS.filter((column) => selectedColumns.includes(column.key)).map((column) => ({
       key: column.key,
-      label: column.label,
+      label: L(column.label),
       align: "right" as const,
       render: (row: ReportRow) => {
         const value = dashboardPanelMetricValue(dim, column.key, row);
@@ -142,7 +146,7 @@ function PanelTable({
   ];
   return (
     <ReportGrid
-      testId={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}
+      testId={`dashboard-${testIdTitle.toLowerCase().replaceAll(" ", "-")}`}
       rows={rows.slice(0, 8)}
       getKey={(r) => r.name}
       columns={columns}
@@ -167,6 +171,7 @@ function PanelTable({
 function DashboardPanel({
   dim,
   title,
+  testIdTitle,
   since,
   until,
   campaignId,
@@ -178,6 +183,7 @@ function DashboardPanel({
 }: {
   dim: DashboardPanelKey;
   title: string;
+  testIdTitle: string;
   since: string;
   until?: string;
   campaignId: string;
@@ -187,6 +193,7 @@ function DashboardPanel({
   bootstrapSection?: BootstrapSection<ReportRow[]>;
   fallbackEnabled: boolean;
 }) {
+  const { t } = useTranslation();
   const shouldFetchStandalone =
     selectedColumns.length > 0 && !bootstrapPending && (fallbackEnabled || (!bootstrapError && !bootstrapSection));
   const q = useQuery({
@@ -216,19 +223,25 @@ function DashboardPanel({
         <>
           <h2 className="border-b border-[var(--tc-border)] px-3 py-2 text-sm">{title}</h2>
           {selectedColumns.length === 0 ? (
-            <p className="p-3 text-sm text-[var(--tc-muted)]">No top block columns selected.</p>
+            <p className="p-3 text-sm text-[var(--tc-muted)]">
+              {t("dashboard.noPanelColumns", { defaultValue: "No top block columns selected." })}
+            </p>
           ) : errorMessage ? (
             <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-              {title} failed: {errorMessage}
+              {t("dashboard.panel.failed", {
+                title,
+                message: errorMessage,
+                defaultValue: `${title} failed: ${errorMessage}`,
+              })}
             </p>
           ) : (
             <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
-              Loading {title}…
+              {t("dashboard.panel.loadingTitle", { title, defaultValue: `Loading ${title}…` })}
             </p>
           )}
         </>
       ) : (
-        <PanelTable dim={dim} title={title} rows={rows} selectedColumns={selectedColumns} />
+        <PanelTable dim={dim} title={title} testIdTitle={testIdTitle} rows={rows} selectedColumns={selectedColumns} />
       )}
     </section>
   );
@@ -300,7 +313,10 @@ export default function Dashboard() {
     } catch (error) {
       return {
         value: parseDashboardPreferences(null),
-        error: `Dashboard settings storage could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        error: t("dashboard.prefsReadError", {
+          message: error instanceof Error ? error.message : String(error),
+          defaultValue: `Dashboard settings storage could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        }),
       };
     }
   });
@@ -315,7 +331,10 @@ export default function Dashboard() {
     } catch (error) {
       setPreferenceState((current) => ({
         ...current,
-        error: `Dashboard settings could not be saved to storage: ${error instanceof Error ? error.message : String(error)}`,
+        error: t("dashboard.prefsWriteError", {
+          message: error instanceof Error ? error.message : String(error),
+          defaultValue: `Dashboard settings could not be saved to storage: ${error instanceof Error ? error.message : String(error)}`,
+        }),
       }));
       return false;
     }
@@ -579,18 +598,20 @@ export default function Dashboard() {
     <section>
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="page-title" style={{ marginBottom: 0 }}>
-          Dashboard
+          {t("dashboard.title", { defaultValue: "Dashboard" })}
         </h1>
         <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
           <select
-            aria-label="Campaigns"
+            aria-label={t("dashboard.campaigns", { defaultValue: "Campaigns" })}
             className="tc-select min-w-0 flex-1 sm:w-[220px] sm:flex-none"
             value={campaignId}
             onChange={(e) => updateQuery({ campaignId: e.target.value })}
           >
-            <option value="">Campaigns</option>
+            <option value="">{t("dashboard.campaigns", { defaultValue: "Campaigns" })}</option>
             {campaignId && !campaignOptions.some((campaign) => campaign.id === campaignId) && (
-              <option value={campaignId}>Campaign {campaignId}</option>
+              <option value={campaignId}>
+                {t("dashboard.campaignOption", { id: campaignId, defaultValue: `Campaign ${campaignId}` })}
+              </option>
             )}
             {campaignOptions.map((c) => (
               <option key={c.id} value={c.id}>
@@ -603,7 +624,7 @@ export default function Dashboard() {
             const dateText =
               dateValue.kind === "custom"
                 ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                : (RANGES.find((r) => r.key === range)?.label ?? "Today");
+                : rangeLabel(range, RANGES.find((r) => r.key === range)?.label ?? "Today");
             return (
               <div className="relative">
                 <button
@@ -646,7 +667,9 @@ export default function Dashboard() {
             >
               {DASHBOARD_COMPARE_FACTORS.map((f) => (
                 <option key={f} value={f}>
-                  {f === 1 ? "Same length" : `${f}x longer`}
+                  {f === 1
+                    ? t("dashboard.compareSameLength", { defaultValue: "Same length" })
+                    : t("dashboard.compareLonger", { factor: f, defaultValue: `${f}x longer` })}
                 </option>
               ))}
             </select>
@@ -680,7 +703,12 @@ export default function Dashboard() {
       )}
       {campaignsError && (
         <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>Campaign list failed: {campaignsError.message}</span>
+          <span>
+            {t("dashboard.campaignsFailed", {
+              message: campaignsError.message,
+              defaultValue: `Campaign list failed: ${campaignsError.message}`,
+            })}
+          </span>
           <button
             type="button"
             className="tc-btn"
@@ -692,20 +720,25 @@ export default function Dashboard() {
               void campaignsQuery.refetch();
             }}
           >
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </button>
         </p>
       )}
       {preferences.metrics.length === 0 ? (
         <div className="tc-panel flex flex-wrap items-center justify-between gap-2 p-3 text-sm text-[var(--tc-muted)]">
-          <span>No metrics selected.</span>
+          <span>{t("dashboard.noMetrics", { defaultValue: "No metrics selected." })}</span>
           <button type="button" className="tc-btn" onClick={() => setPreferencesOpen(true)}>
-            Configure dashboard
+            {t("dashboard.configure", { defaultValue: "Configure dashboard" })}
           </button>
         </div>
       ) : summaryState.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>Summary failed: {summaryState.error?.message}</span>
+          <span>
+            {t("dashboard.summaryFailed", {
+              message: summaryState.error?.message ?? "",
+              defaultValue: `Summary failed: ${summaryState.error?.message ?? ""}`,
+            })}
+          </span>
           <button
             type="button"
             className="tc-btn"
@@ -721,12 +754,12 @@ export default function Dashboard() {
               }
             }}
           >
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </button>
         </p>
       ) : summaryState.isPending || !summaryState.data ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
-          Loading metrics…
+          {t("dashboard.loadingMetrics", { defaultValue: "Loading metrics…" })}
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -737,14 +770,22 @@ export default function Dashboard() {
       )}
       {compare !== "off" && compareSummaryState.isError && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
-          Comparison summary failed: {compareSummaryState.error?.message}
+          {t("dashboard.comparisonFailed", {
+            message: compareSummaryState.error?.message ?? "",
+            defaultValue: `Comparison summary failed: ${compareSummaryState.error?.message ?? ""}`,
+          })}
         </p>
       )}
 
       <div className="mt-[40px]">
         {seriesState.isError ? (
           <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-            <span>Chart failed: {seriesState.error?.message}</span>
+            <span>
+              {t("dashboard.chartFailed", {
+                message: seriesState.error?.message ?? "",
+                defaultValue: `Chart failed: ${seriesState.error?.message ?? ""}`,
+              })}
+            </span>
             <button
               type="button"
               className="tc-btn"
@@ -760,12 +801,12 @@ export default function Dashboard() {
                 }
               }}
             >
-              Retry
+              {t("common.retry", { defaultValue: "Retry" })}
             </button>
           </p>
         ) : seriesState.isPending ? (
           <p role="status" className="text-sm text-[var(--tc-muted)]">
-            Loading chart…
+            {t("dashboard.loadingChart", { defaultValue: "Loading chart…" })}
           </p>
         ) : (
           <DashboardChart
@@ -784,7 +825,10 @@ export default function Dashboard() {
         )}
         {compare !== "off" && compareSeriesState.error && (
           <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
-            Comparison failed: {compareSeriesState.error.message}
+            {t("dashboard.comparisonSeriesFailed", {
+              message: compareSeriesState.error.message,
+              defaultValue: `Comparison failed: ${compareSeriesState.error.message}`,
+            })}
           </p>
         )}
       </div>
@@ -794,7 +838,8 @@ export default function Dashboard() {
           <DashboardPanel
             key={panel.key}
             dim={panel.key}
-            title={panel.label}
+            title={L(panel.label)}
+            testIdTitle={panel.label}
             since={since}
             until={until}
             campaignId={campaignId}
@@ -806,31 +851,38 @@ export default function Dashboard() {
           />
         ))}
         {selectedPanels.length === 0 && (
-          <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">No top blocks selected.</p>
+          <p className="tc-panel p-3 text-sm text-[var(--tc-muted)]">
+            {t("dashboard.noPanels", { defaultValue: "No top blocks selected." })}
+          </p>
         )}
       </div>
 
       <section className="tc-panel mt-4">
         {/* #549：标题用语义正文色（原 --tc-muted 在 soft 的 --tc-surface-muted #f0f0f3 上仅 4.32:1）。 */}
         <h2 className="flex h-[36.7px] items-center border-b border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-3 text-[13px] text-[var(--tc-text)]">
-          Recent Clicks
+          {t("dashboard.recentClicks", { defaultValue: "Recent Clicks" })}
         </h2>
         {recentColumns.length === 0 ? (
-          <p className="p-3 text-sm text-[var(--tc-muted)]">No recent click columns selected.</p>
+          <p className="p-3 text-sm text-[var(--tc-muted)]">
+            {t("dashboard.recentNoColumns", { defaultValue: "No recent click columns selected." })}
+          </p>
         ) : recentState.isError ? (
           <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-            Recent clicks failed: {recentState.error?.message}
+            {t("dashboard.recentFailed", {
+              message: recentState.error?.message ?? "",
+              defaultValue: `Recent clicks failed: ${recentState.error?.message ?? ""}`,
+            })}
           </p>
         ) : recentState.isPending || !recentState.data ? (
           <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
-            Loading recent clicks…
+            {t("dashboard.recentLoading", { defaultValue: "Loading recent clicks…" })}
           </p>
         ) : (
           <ReportGrid
             rows={recentState.data.rows}
             getKey={(r) => r.clickId}
             testId="recent-clicks"
-            columns={recentColumns}
+            columns={recentColumns.map((column) => ({ ...column, label: L(column.label) }))}
           />
         )}
       </section>

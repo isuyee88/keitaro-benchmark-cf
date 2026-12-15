@@ -36,7 +36,7 @@ export default function ConfirmDialog({
       </Text>
       <Group justify="flex-end" gap="xs" mt="lg">
         <Button variant="default" disabled={busy} onClick={onCancel} data-testid="confirm-cancel">
-          {cancelLabel ?? t("_24")}
+          {cancelLabel ?? t("common.cancel", { defaultValue: "Cancel" })}
         </Button>
         <Button
           variant="filled"
@@ -45,7 +45,7 @@ export default function ConfirmDialog({
           onClick={onConfirm}
           data-testid="confirm-accept"
         >
-          {confirmLabel ?? "Confirm"}
+          {confirmLabel ?? t("common.confirm", { defaultValue: "Confirm" })}
         </Button>
       </Group>
     </Modal>

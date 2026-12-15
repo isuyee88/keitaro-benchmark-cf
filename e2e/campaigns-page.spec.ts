@@ -193,7 +193,7 @@ test.describe("campaigns page", () => {
   test("State, group and source filters are reflected in the URL", async ({ page }) => {
     await page.goto("/campaigns-mantine");
     await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
-    await page.getByRole("option", { name: "active", exact: true }).click();
+    await page.getByRole("option", { name: "启用", exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBe("active");
 
     await page.getByTestId("campaigns-filter-group").getByRole("combobox").click();
@@ -496,7 +496,7 @@ test.describe("campaigns page bulk and columns", () => {
     await page.getByTestId("campaigns-table").locator("tbody input[type=checkbox]").first().check();
     await expect(page.getByTestId("campaigns-bulk-bar")).toBeVisible();
     await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
-    await page.getByRole("option", { name: "active", exact: true }).click();
+    await page.getByRole("option", { name: "启用", exact: true }).click();
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
   });
 
@@ -786,7 +786,7 @@ test.describe("campaigns workbench #486/#538", () => {
     await page.getByTestId("campaigns-bulk-select-all").click();
     await sawSecond; // select-all 的第二页请求已被闸住
     await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
-    await page.getByRole("option", { name: "active", exact: true }).click();
+    await page.getByRole("option", { name: "启用", exact: true }).click();
     await expect(page.getByTestId("campaigns-bulk-bar")).toHaveCount(0);
     release();
     // 旧响应到达后不得回填选择，也不得产生任何 PATCH。
@@ -1323,7 +1323,7 @@ test.describe("campaigns page #1539 URL state and bulk reconciliation", () => {
     await expect(rows.first()).toBeVisible();
 
     await page.getByTestId("campaigns-filter-state").getByRole("combobox").click();
-    await page.getByRole("option", { name: "active", exact: true }).click();
+    await page.getByRole("option", { name: "Active", exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBe("active");
     await expect(page.getByTestId("campaigns-filter-state").getByRole("combobox")).toHaveValue("active");
 

@@ -1,10 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
 const INITIAL = "2026-11-10T20:30:51.310Z";
 const REFRESHED = "2026-11-10T20:36:12.345Z";
 type LogKind = "clicks" | "conversions";
 
 async function mockLog(page: Page, kind: LogKind, rowCount = 31) {
+  await seedLocale(page);
   const requests: URL[] = [];
   const rows = Array.from({ length: rowCount }, (_, index) => {
     const timestamp = new Date(Date.parse(INITIAL) - (index + 1) * 1000).toISOString();
@@ -158,14 +161,14 @@ for (const kind of ["clicks", "conversions"] as const) {
         page: "999",
       });
       await page.goto(`/reports/${kind}?${params}#${fragment}`);
-      await expect(page.getByLabel("用户名")).toBeVisible();
+      await expect(page.getByLabel("Username")).toBeVisible();
       const loginUrl = new URL(page.url());
       expect(loginUrl.pathname).toBe("/login");
       expect(loginUrl.search.length).toBeLessThan(600);
       expect(loginUrl.hash.length).toBeGreaterThan(65_536);
-      await page.getByLabel("用户名").fill("admin");
-      await page.getByLabel("密码", { exact: true }).fill("e2e-mock-password");
-      await page.getByRole("button", { name: "登录", exact: true }).click();
+      await page.getByLabel("Username").fill("admin");
+      await page.getByLabel("Password", { exact: true }).fill("e2e-mock-password");
+      await page.getByRole("button", { name: "Login", exact: true }).click();
       await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
       const first = rows[24975];
       await expect(

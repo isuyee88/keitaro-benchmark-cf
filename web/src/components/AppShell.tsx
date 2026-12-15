@@ -144,8 +144,10 @@ function isGroupActive(group: Group, pathname: string): boolean {
 }
 
 function HealthBadge() {
+  const { t } = useTranslation();
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
+  const display = t(`shell.health.${label}`, { defaultValue: label });
   const tone = error
     ? "bg-[var(--tc-danger)]"
     : isLoading
@@ -157,7 +159,7 @@ function HealthBadge() {
   return (
     <span className="inline-flex items-center gap-2 text-xs text-[var(--tc-muted)]">
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
-      <span data-testid="health-status">{label}</span>
+      <span data-testid="health-status">{display}</span>
     </span>
   );
 }

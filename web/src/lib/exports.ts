@@ -5,6 +5,7 @@ import { apiFetch } from "./api";
 import { getToken } from "./auth";
 import { queryClient } from "./query";
 import { CSV_BOM, csvExportNote, fitCsvToByteLimit } from "./csv";
+import { currentFormatLocale } from "./display-format";
 
 export interface ExportRecord {
   id: string;
@@ -89,7 +90,11 @@ export function downloadRowsCsvAndRecord<T>(
   try {
     const fitted = fitCsvToByteLimit(rows, build);
     if (rows.length && !fitted.rows.length) throw new Error("No complete data row fits.");
-    const note = csvExportNote(fitted.rows.length, fitted.trimmed || Boolean(opts.rowLimitReached));
+    const note = csvExportNote(
+      fitted.rows.length,
+      fitted.trimmed || Boolean(opts.rowLimitReached),
+      currentFormatLocale(),
+    );
     downloadCsvAndRecord(filename, fitted.csv, {
       onRecordError: () =>
         notify(

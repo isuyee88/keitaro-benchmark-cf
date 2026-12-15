@@ -362,6 +362,6 @@ test.describe("#541 D09 账户部署身份三态与单次请求", () => {
     await expect(page.getByTestId("deploy-identity-unavailable")).toBeVisible();
     await expect(page.getByTestId("deploy-tag")).toHaveCount(0);
     await expect(page.getByTestId("deploy-identity-fallback")).toHaveCount(0);
-    await expect(page.getByTestId("health-status")).toHaveText("unreachable");
+    await expect(page.getByTestId("health-status")).toHaveText("不可达");
   });
 });

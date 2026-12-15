@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, seedLocale } from "./helpers";
 
 type Row = Record<string, unknown> & { id: string; name: string };
 
 async function fixture(page: Page) {
+  await seedLocale(page);
   const unexpected: string[] = [];
   const store: Record<string, Row[]> = {
     offers: [{ id: "o1", name: "Original offer", url: "https://offer.example.test", status: "active" }],

@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockEntityApi, seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page, "en-US");
+});
 import { parseCsv } from "../web/src/lib/csv";
 
 const CLICK = {
@@ -167,7 +171,7 @@ test("click dimensions render local graphics in light and dark narrow tables wit
     }, theme);
     await page.screenshot({ path: testInfo.outputPath(`click-dimensions-${theme}-wide.png`), fullPage: true });
   }
-  await page.getByRole("button", { name: "按 Country flag 排序", exact: true }).click();
+  await page.getByRole("button", { name: "Sort by Country flag", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("country");
 });
 

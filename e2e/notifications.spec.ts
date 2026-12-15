@@ -56,7 +56,7 @@ async function openShellWithNotifications(
     });
   });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 }
 
 test.describe("#541 通知中心", () => {
@@ -112,7 +112,7 @@ test.describe("#541 通知中心", () => {
     await expect(empty).toBeVisible();
     await expect(empty).toHaveText("通知暂不可用");
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
   });
 
   test("键盘：ArrowDown 打开聚焦首项、Arrow 循环、Esc 归还触发器", async ({ page }) => {

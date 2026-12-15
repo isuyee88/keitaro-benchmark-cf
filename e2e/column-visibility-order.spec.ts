@@ -2,6 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedLocale } from "./helpers";
 import { readFile } from "node:fs/promises";
 
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
+
 async function mockApis(page: Page) {
   await page.route("**/api/**", (route) =>
     route.fulfill({ json: { ok: true, rows: [], items: [], total: 0, currency: "USD" } }),
@@ -51,7 +55,7 @@ for (const [path, tableId, target, targetKey] of [
     const headers = table.locator("thead th");
     await expect(headers.first()).toBeVisible();
     const defaults = await headers.allTextContents();
-    const handle = table.getByRole("button", { name: `调整列序 ${target}`, exact: true });
+    const handle = table.getByRole("button", { name: `Reorder ${target}`, exact: true });
     await handle.focus();
     await page.keyboard.press("Alt+ArrowLeft");
     const ordered = await headers.allTextContents();

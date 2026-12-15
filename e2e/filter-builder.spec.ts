@@ -1,5 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
 interface Rule {
   field: string;
   operator: string;
@@ -7,6 +9,7 @@ interface Rule {
 }
 
 async function mockLogs(page: Page, path: "clicks" | "conversions") {
+  await seedLocale(page);
   const requests: URL[] = [];
   await page.route(`**/api/admin/${path}**`, async (route) => {
     requests.push(new URL(route.request().url()));

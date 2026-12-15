@@ -36,7 +36,7 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
   );
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 
   // 最多 20 次 Tab，直到焦点落在 Offers 链接（侧栏顺序可能随导航组调整）。
   let reached = false;

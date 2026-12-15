@@ -17,6 +17,7 @@ import {
 } from "../../../../shared/ip-reputation";
 import type { DataTableColumn } from "mantine-datatable";
 import { formatBytes } from "../../lib/exports";
+import { formatNumber } from "../../lib/display-format";
 import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry } from "../../lib/settings";
 import { isLastProxyClass, toggleProxyClass } from "../../lib/geo-db-form";
 import { geoDbsQueryParams, parseGeoDbsTab, type GeoDbsTab } from "../../lib/maintenance-url";
@@ -136,7 +137,7 @@ function geoDbRows(cloudflare: typeof CLOUDFLARE_ROWS, catalog: IpDbCatalogEntry
         type: KIND_LABEL[entry.kind],
         updated: formatUpdated(st.lastSuccessAt),
         size: typeof st.bytes === "number" ? formatBytes(st.bytes) : "—",
-        records: typeof st.records === "number" ? st.records.toLocaleString() : "—",
+        records: typeof st.records === "number" ? formatNumber(st.records) : "—",
         recordsSub: st.error?.startsWith("count:") ? "record count unavailable" : undefined,
         entryId: entry.id,
       };
