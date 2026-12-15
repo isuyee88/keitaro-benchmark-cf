@@ -9,6 +9,7 @@ import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/setting
 import { setDisplayCurrency, setDisplayMoneyDecimals } from "../../lib/display-currency";
 import { setDisplayTimezone } from "../../lib/display-timezone";
 import { formatSettingsError, settingsRetryOptions } from "../../lib/settings-retry";
+import { initialSettingsFeedback, settingsSaveSettled, settingsSaveStarted } from "../../lib/settings-feedback";
 import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
@@ -50,16 +51,15 @@ export default function SettingsPage() {
     ...settingsRetryOptions,
     enabled: !isAudit,
   });
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [savedKey, setSavedKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // #1547：error / savedKey 属于当前 section；切页即重置，旧页晚回执不写入新页。
+  const [feedback, setFeedback] = useState(() => initialSettingsFeedback(section));
+  if (feedback.section !== section) setFeedback(initialSettingsFeedback(section));
 
   if (!VALID.includes(section as Section)) return <Navigate to="/settings/main" replace />;
   if (isAudit) return <SettingsAudit />;
 
-  const save = async (key: SettingsKey, value: unknown): Promise<boolean> => {
-    setSavingKey(key);
-    setError(null);
+  const save = async (key: SettingsKey, value: unknown): Promise<{ ok: boolean; error: string | null }> => {
+    setFeedback((current) => settingsSaveStarted(current, section, key));
     try {
       await saveSettings(key, value);
       if (key === "main") {
@@ -70,13 +70,12 @@ export default function SettingsPage() {
       }
       await qc.invalidateQueries({ queryKey: ["settings"] });
       if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
-      setSavedKey(key);
-      return true;
+      setFeedback((current) => settingsSaveSettled(current, section, key, null));
+      return { ok: true, error: null };
     } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setSavingKey(null);
+      const message = (e as Error).message;
+      setFeedback((current) => settingsSaveSettled(current, section, key, message));
+      return { ok: false, error: message };
     }
   };
 
@@ -100,20 +99,34 @@ export default function SettingsPage() {
   if (!q.data) return null;
 
   const s = q.data.settings;
-  const common = { saving: savingKey !== null, error };
+  const common = { saving: feedback.savingKey !== null, error: feedback.error };
 
   switch (section as Section) {
     case "main":
-      return <MainSettings initial={s.main} onSave={(v) => save("main", v)} saved={savedKey === "main"} {...common} />;
+      return (
+        <MainSettings
+          initial={s.main}
+          onSave={(v) => void save("main", v)}
+          saved={feedback.savedKey === "main"}
+          {...common}
+        />
+      );
     case "bots":
-      return <BotSettings initial={s.bots} onSave={(v) => save("bots", v)} saved={savedKey === "bots"} {...common} />;
+      return (
+        <BotSettings
+          initial={s.bots}
+          onSave={(v) => void save("bots", v)}
+          saved={feedback.savedKey === "bots"}
+          {...common}
+        />
+      );
     case "system":
       return (
         <>
           <SystemSettings
             initial={s.system}
-            onSave={(v) => save("system", v)}
-            saved={savedKey === "system"}
+            onSave={(v) => void save("system", v)}
+            saved={feedback.savedKey === "system"}
             effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
             {...common}
           />
@@ -130,8 +143,8 @@ export default function SettingsPage() {
       return (
         <PrivacySettings
           initial={s.privacy}
-          onSave={(v) => save("privacy", v)}
-          saved={savedKey === "privacy"}
+          onSave={(v) => void save("privacy", v)}
+          saved={feedback.savedKey === "privacy"}
           {...common}
         />
       );
@@ -143,7 +156,7 @@ export default function SettingsPage() {
       return (
         <CustomMetrics
           initial={s.custom_metrics.items}
-          persist={(items) => save("custom_metrics", { items })}
+          persist={async (items) => (await save("custom_metrics", { items })).ok}
           {...common}
         />
       );
@@ -151,7 +164,7 @@ export default function SettingsPage() {
       return (
         <ConversionTypes
           initial={s.conversion_types.items}
-          persist={(items) => save("conversion_types", { items })}
+          persist={async (items) => (await save("conversion_types", { items })).ok}
           {...common}
         />
       );
@@ -161,12 +174,25 @@ export default function SettingsPage() {
           initial={s.ip_dbs}
           reputation={s.ip_reputation}
           onSave={async (v, reputation) => {
-            const ok = await save("ip_dbs", v);
-            if (ok) await save("ip_reputation", reputation);
+            const db = await save("ip_dbs", v);
+            if (!db.ok) return;
+            const rep = await save("ip_reputation", reputation);
+            if (!rep.ok) {
+              // #1547：两次 PUT 不做跨端点原子化；第一键已落库时明确告知“部分成功”，
+              // 并保留 rep 草稿（dirty）供管理员重试，而不是把失败伪装成整体失败/成功。
+              setFeedback((current) =>
+                current.section === section
+                  ? {
+                      ...current,
+                      error: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
+                    }
+                  : current,
+              );
+            }
           }}
-          saving={savingKey !== null}
-          saved={savedKey === "ip_dbs" || savedKey === "ip_reputation"}
-          error={error}
+          saving={feedback.savingKey !== null}
+          saved={feedback.savedKey === "ip_dbs" || feedback.savedKey === "ip_reputation"}
+          error={feedback.error}
         />
       );
     default:

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, Table } from "@mantine/core";
 import { apiFetch } from "../../lib/api";
+import { decideProposal, type ProposalDecisionResult } from "../../lib/proposal-flow";
 
 interface ProposalItem {
   id: string;
@@ -38,7 +39,7 @@ function ProposalsList({
             <Table.Td w={170} style={{ textAlign: "right" }}>
               <Group gap={4} justify="flex-end" wrap="nowrap">
                 <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
-                  Approve
+                  Approve &amp; apply
                 </Button>
                 <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
                   Reject
@@ -52,16 +53,52 @@ function ProposalsList({
   );
 }
 
-export default function OptimizationProposalsSection() {
+/** 列表三态：加载 / 失败（可重试）/ 成功（含真实空态），失败不得伪装成“没有提案”。 */
+function ProposalListRegion({
+  listQuery,
+  busy,
+  onDecide,
+}: {
+  listQuery: {
+    isLoading: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    error: Error | null;
+    data?: { ok: true; items: ProposalItem[] };
+    refetch: () => unknown;
+  };
+  busy: boolean;
+  onDecide: (id: string, decision: "approved" | "rejected") => void;
+}) {
+  if (listQuery.isLoading) {
+    return (
+      <p role="status" data-testid="proposals-loading" className="text-xs text-[var(--tc-muted)]">
+        Loading optimization proposals…
+      </p>
+    );
+  }
+  if (listQuery.isError) {
+    return (
+      <div
+        role="alert"
+        data-testid="proposals-list-error"
+        className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-neg)]"
+      >
+        <span>Failed to load optimization proposals: {(listQuery.error as Error).message}</span>
+        <Button size="xs" variant="default" onClick={() => void listQuery.refetch()} loading={listQuery.isFetching}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  return <ProposalsList items={listQuery.data?.items ?? []} busy={busy} onDecide={onDecide} />;
+}
+
+/** 扫描与审批动作：Approve 必须走后端 /review + /apply 两步（见 proposal-flow.ts）。 */
+function useProposalActions() {
   const qc = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const listQuery = useQuery({
-    queryKey: ["optimization-proposals"],
-    queryFn: () => apiFetch<{ ok: true; items: ProposalItem[] }>("/api/admin/proposals?status=pending"),
-  });
-
   const scan = useMutation<{ ok: true; scannedZones: number; created?: number }, Error, void>({
     mutationFn: () =>
       apiFetch("/api/admin/proposals/evaluate-zones", {
@@ -73,43 +110,82 @@ export default function OptimizationProposalsSection() {
       setNotice(`Scanned ${res.scannedZones} zones · ${res.created ?? 0} new proposals created.`);
       void qc.invalidateQueries({ queryKey: ["optimization-proposals"] });
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => {
+      setNotice(null);
+      setError(e.message);
+    },
   });
-
-  const decide = useMutation<unknown, Error, { id: string; decision: "approved" | "rejected" }>({
+  const decide = useMutation<ProposalDecisionResult, Error, { id: string; decision: "approved" | "rejected" }>({
     mutationFn: ({ id, decision }) =>
-      apiFetch(`/api/admin/proposals/${encodeURIComponent(id)}/review`, {
-        method: "POST",
-        body: JSON.stringify({ decision }),
-      }),
-    onSuccess: () => {
-      setError(null);
+      decideProposal(
+        {
+          review: (proposalId, value) =>
+            apiFetch(`/api/admin/proposals/${encodeURIComponent(proposalId)}/review`, {
+              method: "POST",
+              body: JSON.stringify({ decision: value }),
+            }),
+          apply: (proposalId) =>
+            apiFetch(`/api/admin/proposals/${encodeURIComponent(proposalId)}/apply`, {
+              method: "POST",
+              body: JSON.stringify({}),
+            }),
+        },
+        id,
+        decision,
+      ),
+    onSuccess: (res) => {
+      setNotice(res.notice);
+      setError(res.error);
       void qc.invalidateQueries({ queryKey: ["optimization-proposals"] });
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => {
+      setNotice(null);
+      setError(e.message);
+    },
+  });
+  return { notice, error, scan, decide };
+}
+
+export default function OptimizationProposalsSection() {
+  const { notice, error, scan, decide } = useProposalActions();
+  const listQuery = useQuery({
+    queryKey: ["optimization-proposals"],
+    queryFn: () => apiFetch<{ ok: true; items: ProposalItem[] }>("/api/admin/proposals?status=pending"),
+    retry: false,
   });
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="proposals-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">Optimization Proposals (Propose-Only)</h2>
-          <p className="text-xs text-[var(--tc-text-muted)]">
+          <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">
+            Optimization Proposals (Approve &amp; Execute)
+          </h2>
+          <p className="text-xs text-[var(--tc-muted)]">
             Evaluates materialized zone performance and queues stop-loss / scale-up proposals for manual approval.
+            Approving executes the proposal immediately; rejecting only records the decision.
           </p>
         </div>
         <Button size="sm" disabled={scan.isPending} onClick={() => scan.mutate()} data-testid="proposals-scan-zones">
           {scan.isPending ? "Scanning…" : "Scan Zones (24h)"}
         </Button>
       </div>
-      {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
+      {notice && (
+        <p
+          role="status"
+          data-testid="proposals-notice"
+          className={`text-xs ${error ? "text-[var(--tc-text-muted)]" : "text-[var(--tc-pos)]"}`}
+        >
+          {notice}
+        </p>
+      )}
       {error && (
-        <p role="alert" className="text-xs text-[var(--tc-neg)]">
+        <p role="alert" data-testid="proposals-error" className="text-xs text-[var(--tc-neg)]">
           {error}
         </p>
       )}
-      <ProposalsList
-        items={listQuery.data?.items ?? []}
+      <ProposalListRegion
+        listQuery={listQuery}
         busy={decide.isPending}
         onDecide={(id, decision) => decide.mutate({ id, decision })}
       />

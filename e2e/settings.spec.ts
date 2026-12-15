@@ -642,13 +642,17 @@ test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {
   await expect(page.getByTestId("logs-table")).toContainText("2026-11-04 00:07:00");
   await expect(page.getByTestId("logs-table")).not.toContainText("2026-11-04T00:07:00.000Z");
 
-  await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
+  await page.getByRole("tab", { name: "S2S postbacks", exact: true }).click();
   await expect(page.getByTestId("s2s-table")).toContainText("No delivery tasks match these filters.");
   await expect(page.getByTestId("s2s-summary-total")).toHaveText(/Tasks\s*0/);
   await expect(page.getByTestId("logs-summary-unposted")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "SSL", exact: true }).click();
-  await expect(page.getByTestId("logs-table")).toContainText("TLS certificate");
+  await page.getByRole("tab", { name: "SSL", exact: true }).click();
+  // #1547：SSL 明确说明未开放，不伪造当前时间 OK 行、不渲染日志表。
+  const sslNotice = page.getByTestId("ssl-unavailable");
+  await expect(sslNotice).toContainText("not available in this deployment");
+  await expect(sslNotice).toContainText("TLS certificate");
+  await expect(page.getByTestId("logs-table")).toHaveCount(0);
   // #61：非 postbacks tab 不渲染四卡。
   await expect(page.getByTestId("logs-summary")).toHaveCount(0);
 });
@@ -765,7 +769,7 @@ test("#272 Received postbacks uses Approved/Rejected conversion states with no i
     });
   });
   await open(page, "/maintenance/logs");
-  await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
+  await page.getByRole("tab", { name: "Received postbacks", exact: true }).click();
 
   const card = (key: string) => page.getByTestId(`logs-summary-${key}`);
   await expect(card("total")).toHaveText(/Total\s*4/);
@@ -823,7 +827,7 @@ test("#14 Logs Clean log：System 二次确认后删除，其余日志无清理�
     ["Received postbacks", "Received conversion history has no clean API"],
     ["Traffic log", "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only"],
   ]) {
-    await page.getByRole("button", { name: tab, exact: true }).click();
+    await page.getByRole("tab", { name: tab, exact: true }).click();
     await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Clean log", exact: true })).toHaveAttribute("title", title);
   }
@@ -1176,4 +1180,347 @@ test("#480/#500 双语：Conversion types 与 Bot lists 中文渲染，切回英
   await page.reload();
   await expect(page.getByRole("heading", { name: "Bot lists", exact: true })).toBeVisible();
   await expect(page.getByTestId("bot-replay-entry")).toContainText("Replay report");
+});
+
+// ---------------------------------------------------------------------------
+// #1547：设置与维护页状态 / 校验 / 反馈收口
+// ---------------------------------------------------------------------------
+
+test("#1547 Settings：切换 section 清除上一页错误与 Saved，晚回执不串页", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/settings/main", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, error: "save rejected" }),
+        })
+      : route.fallback(),
+  );
+  await page.goto("/settings/main");
+  const sidebar = page.getByTestId("app-sidebar");
+  const go = async (name: string) => {
+    const link = sidebar.getByRole("link", { name, exact: true });
+    if (!(await link.isVisible())) await sidebar.getByTestId("app-nav-settings").click();
+    await link.click();
+  };
+
+  await page.getByLabel("URL path for landings").fill("landings");
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByRole("alert")).toContainText("save rejected");
+
+  // SPA 切换：新 section 不显示上一页的错误。
+  await go("Bot lists");
+  await expect(page.getByTestId("settings-bots")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+
+  // 保存成功 → Saved 只属于 Bot lists；再切 Privacy 不显示上一页的 Saved。
+  await page.getByLabel("Enable datacenter ASN list").check();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await go("Privacy");
+  await expect(page.getByTestId("settings-privacy")).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("#1547 Conversion types：边界输入给字段错误，Save 禁用与校验一致", async ({ page }) => {
+  const state = await open(page, "/settings/conversion-types");
+  await page.getByTestId("conversion-type-add").click();
+  const dialog = page.getByRole("dialog", { name: "Conversion type" });
+  const saveButton = dialog.getByRole("button", { name: "Save", exact: true });
+  const nameInput = dialog.getByLabel("Name", { exact: true });
+  const valuesInput = dialog.getByLabel("Parameter values", { exact: true });
+
+  // 填了参数值但名称为空 → 名称错误可见 + Save 禁用。
+  await valuesInput.fill("signup, reg");
+  await expect(dialog.getByTestId("conversion-type-name-error")).toContainText("Name is required");
+  await expect(saveButton).toBeDisabled();
+
+  await nameInput.fill("Signup");
+  // 只有逗号 → 明确提示而非静默 return。
+  await valuesInput.fill(",,,");
+  await expect(dialog.getByTestId("conversion-type-values-error")).toContainText("at least one parameter value");
+  await expect(saveButton).toBeDisabled();
+  expect(state.saves).toHaveLength(0);
+
+  await valuesInput.fill("signup, reg");
+  await expect(dialog.getByTestId("conversion-type-values-error")).toHaveCount(0);
+  await expect(saveButton).toBeEnabled();
+  await saveButton.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("conversion-types-table")).toContainText("Signup");
+});
+
+test("#1547 Custom metrics：保存失败错误在弹窗内可见，保留草稿可重试", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  const state = await mockSettingsApi(page);
+  let failOnce = true;
+  await page.route("**/api/admin/settings/custom_metrics", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    if (failOnce) {
+      failOnce = false;
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: "metrics write failed" }),
+      });
+    }
+    const value = route.request().postDataJSON();
+    state.saves.push({ key: "custom_metrics", value });
+    state.data.settings.custom_metrics = value;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, key: "custom_metrics", value }),
+    });
+  });
+  await page.goto("/settings/custom-metrics");
+  await page.getByTestId("custom-metric-add").click();
+  const dialog = page.getByRole("dialog", { name: "Custom metric" });
+  await dialog.getByLabel("Name", { exact: true }).fill("EPC");
+  await dialog.getByLabel("Formula", { exact: true }).fill("revenue / clicks");
+  const saveButton = dialog.getByRole("button", { name: "Save", exact: true });
+  await saveButton.click();
+
+  // 失败：弹窗保持打开，错误显示在弹窗内（不被 Modal 遮在背后）。
+  await expect(dialog).toBeVisible();
+  const saveError = dialog.getByTestId("custom-metric-save-error");
+  await expect(saveError).toBeVisible();
+  await expect(saveError).toContainText("metrics write failed");
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("EPC");
+
+  // 重试成功。
+  await saveButton.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("custom-metrics-table")).toContainText("EPC");
+  expect(state.saves).toHaveLength(1);
+});
+
+test("#1547 优化提案：列表失败可重试；Approve 走 review + apply 并如实反馈执行失败", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/alarm-rules**", (r) => r.fulfill({ json: { ok: true, rules: [] } }));
+  const calls: string[] = [];
+  let failListOnce = true;
+  let pending = [
+    {
+      id: "p-1",
+      campaignId: "1",
+      targetType: "zone",
+      targetId: "zone-1",
+      action: "pause",
+      reason: "ROI negative",
+      metrics: { clicks: 10, conversions: 0, spend: 5, revenue: 0, roi: -1 },
+      status: "pending",
+      reviewedBy: null,
+      createdAt: "2026-11-13T00:00:00.000Z",
+    },
+    {
+      id: "p-2",
+      campaignId: "2",
+      targetType: "zone",
+      targetId: "zone-2",
+      action: "scale_up",
+      reason: "Scale winner",
+      metrics: { clicks: 20, conversions: 4, spend: 5, revenue: 20, roi: 3 },
+      status: "pending",
+      reviewedBy: null,
+      createdAt: "2026-11-13T00:00:00.000Z",
+    },
+  ];
+  await page.route("**/api/admin/proposals**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (req.method() === "GET") {
+      if (failListOnce) {
+        failListOnce = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "proposals unavailable" } });
+      }
+      return route.fulfill({ json: { ok: true, items: pending } });
+    }
+    if (path.endsWith("/evaluate-zones")) {
+      return route.fulfill({ json: { ok: true, dryRun: false, scannedZones: 0, created: 0 } });
+    }
+    const id = path.split("/").at(-2)!;
+    if (path.endsWith("/review")) {
+      const body = req.postDataJSON() as { decision: "approved" | "rejected" };
+      calls.push(`review:${id}:${body.decision}`);
+      pending = pending.filter((item) => item.id !== id);
+      return route.fulfill({ json: { ok: true, id, decision: body.decision, reviewedBy: "admin" } });
+    }
+    if (path.endsWith("/apply")) {
+      calls.push(`apply:${id}`);
+      if (id === "p-2") {
+        return route.fulfill({ status: 409, json: { ok: false, error: "invalid_state", currentStatus: "approved" } });
+      }
+      return route.fulfill({ json: { ok: true, id, status: "executed", executedBy: "admin" } });
+    }
+    return route.fulfill({ status: 400, json: { ok: false, error: "unexpected proposal request" } });
+  });
+  await page.goto("/settings/system");
+  await expect(page.getByRole("heading", { name: "System settings", exact: true })).toBeVisible();
+
+  // 列表失败不再伪装成“没有待处理提案”；可重试。
+  const section = page.getByTestId("proposals-section");
+  await expect(section.getByTestId("proposals-list-error")).toContainText("proposals unavailable");
+  await expect(section.getByText("No pending optimization proposals.")).toHaveCount(0);
+  await section.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(section.getByTestId("proposals-list-error")).toHaveCount(0);
+  const rowFor = (reason: string) => section.getByRole("row").filter({ hasText: reason });
+
+  // Approve → /review 后立即 /apply；成功后给出 executed 反馈。
+  await rowFor("ROI negative").getByRole("button", { name: "Approve & apply", exact: true }).click();
+  await expect(section.getByTestId("proposals-notice")).toContainText("approved and executed");
+  expect(calls).toEqual(["review:p-1:approved", "apply:p-1"]);
+
+  // apply 失败：明确告知“已批准但未执行”，不假装成功。
+  await rowFor("Scale winner").getByRole("button", { name: "Approve & apply", exact: true }).click();
+  await expect(section.getByTestId("proposals-error")).toContainText("approved but could not be executed");
+  await expect(section.getByTestId("proposals-error")).toContainText("invalid_state");
+  await expect(section.getByTestId("proposals-notice")).toContainText("Proposal p-2 approved.");
+  expect(calls).toEqual(["review:p-1:approved", "apply:p-1", "review:p-2:approved", "apply:p-2"]);
+});
+
+test("#1547 Archive：Tab 入 URL/ARIA/方向键，失败可重试", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  let failOnce = true;
+  await page.route("**/api/admin/archive**", (route) => {
+    const url = new URL(route.request().url());
+    const entity = url.searchParams.get("entity") ?? "offers";
+    if (failOnce) {
+      failOnce = false;
+      return route.fulfill({ status: 503, json: { ok: false, error: "archive unavailable" } });
+    }
+    return route.fulfill({
+      json: {
+        ok: true,
+        entity,
+        retentionDays: 60,
+        purged: 0,
+        counts: { offers: 1, flows: 0, campaigns: 0 },
+        rows:
+          entity === "offers" ? [{ id: "o-1", name: "Archived Offer", archived_at: "2026-11-01T10:00:00.000Z" }] : [],
+      },
+    });
+  });
+  await page.goto("/maintenance/archive?tab=offers");
+  await expect(page.getByRole("tablist", { name: "Archive object types" })).toBeVisible();
+  await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-controls", "archive-panel");
+  await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "archive-tab-offers");
+
+  // 首次加载失败：错误 + Retry 恢复。
+  const errorBox = page.getByTestId("archive-error");
+  await expect(errorBox).toContainText("archive unavailable");
+  await errorBox.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("archive-row-o-1")).toContainText("Archived Offer");
+
+  // Tab 切换写入 URL → 刷新恢复 → 后退回到 offers。
+  await page.getByTestId("archive-tab-flows").click();
+  await expect(page).toHaveURL(/[?&]tab=flows/);
+  await expect(page.getByTestId("archive-tab-flows")).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByTestId("archive-tab-flows")).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("archive-row-o-1")).toContainText("Archived Offer");
+
+  // 方向键在 Tab 间移动并更新 URL。
+  await page.getByTestId("archive-tab-offers").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("archive-tab-flows")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=flows/);
+});
+
+test("#1547 S2S：view 与筛选入 URL，刷新/后退恢复", async ({ page }) => {
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  const requests: URL[] = [];
+  await page.route("**/api/admin/logs/s2s**", (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    return route.fulfill({
+      json: {
+        ok: true,
+        rows: [],
+        nextCursor: null,
+        summary: {
+          total: 0,
+          waiting: 0,
+          retry_pending: 0,
+          in_flight: 0,
+          delivered: 0,
+          failed: 0,
+          succeeded: 0,
+        },
+      },
+    });
+  });
+  await page.goto("/maintenance/logs");
+  await page.getByRole("tab", { name: "S2S postbacks", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]tab=s2s/);
+  await page.getByLabel("Entity type").selectOption("campaign_id");
+  await page.getByLabel("Entity ID", { exact: true }).fill("7");
+  await page.getByLabel("Delivery state").selectOption("retry_pending");
+  await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("state")).toBe("retry_pending");
+  await expect.poll(() => new URL(page.url()).searchParams.get("entity_id")).toBe("7");
+  await expect.poll(() => new URL(page.url()).searchParams.get("entity_type")).toBe("campaign_id");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("state")).toBe("retry_pending");
+
+  await page.getByRole("button", { name: "Attempt history", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("view")).toBe("attempts");
+  await expect.poll(() => new URL(page.url()).searchParams.has("state")).toBe(false);
+
+  // 刷新恢复 Attempt history 与筛选。
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Attempt history", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByLabel("Entity ID", { exact: true })).toHaveValue("7");
+  await expect.poll(() => requests.at(-1)?.pathname).toBe("/api/admin/logs/s2s");
+
+  // 后退回到 Delivery tasks + 已应用筛选。
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Delivery tasks", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByLabel("Delivery state")).toHaveValue("retry_pending");
 });

@@ -7,6 +7,7 @@ import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import TcDataTable from "../../components/TcDataTable";
 import { newId, type ConversionType } from "../../lib/settings";
+import { validateConversionTypeDraft } from "../../lib/conversion-type-form";
 import { SettingsShell } from "./SettingsShell";
 import { offerCapacityEffect } from "../../../../shared/conversion-capacity";
 
@@ -39,6 +40,7 @@ export default function ConversionTypes({
   const [pendingDelete, setPendingDelete] = useState<ConversionType | null>(null);
   const [draft, setDraft] = useState<ConversionType>(EMPTY);
   const [valuesText, setValuesText] = useState("");
+  const [touched, setTouched] = useState({ name: false, values: false });
 
   // #84：props 变化重置列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   const [prevInitial, setPrevInitial] = useState(initial);
@@ -50,6 +52,7 @@ export default function ConversionTypes({
   const openNew = () => {
     setDraft({ ...EMPTY, id: newId("type") });
     setValuesText("");
+    setTouched({ name: false, values: false });
     setEditing({ ...EMPTY });
   };
   const openEdit = (item: ConversionType) => {
@@ -60,15 +63,20 @@ export default function ConversionTypes({
       offerCapacity: offerCapacityEffect(item.id, [item]),
     });
     setValuesText(item.values.join(", "));
+    setTouched({ name: false, values: false });
     setEditing(item);
   };
+  // #1547：字段校验与 Save 禁用同源；边界输入给明确提示，不再静默 return。
+  const validation = validateConversionTypeDraft({
+    name: draft.name,
+    valuesText,
+    trackingSnippet: draft.trackingSnippet ?? "",
+  });
+  const showNameError = (touched.name || touched.values) && validation.nameError;
+  const showValuesError = touched.values && validation.valuesError;
   const commit = async () => {
-    const values = valuesText
-      .split(",")
-      .map((v) => v.trim())
-      .filter(Boolean);
-    if (!draft.name.trim() || values.length === 0) return;
-    const nextItem = { ...draft, values };
+    if (!validation.canSave) return;
+    const nextItem = { ...draft, name: draft.name.trim(), values: validation.values };
     const next = items.some((i) => i.id === nextItem.id)
       ? items.map((i) => (i.id === nextItem.id ? nextItem : i))
       : [...items, nextItem];
@@ -195,22 +203,49 @@ export default function ConversionTypes({
               <input
                 className="tc-input w-full"
                 aria-label={t("settings.conversionTypes.fieldName")}
+                aria-invalid={Boolean(showNameError)}
                 value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                onChange={(e) => {
+                  setTouched((t) => ({ ...t, name: true }));
+                  setDraft({ ...draft, name: e.target.value });
+                }}
               />
+              {showNameError && (
+                <span
+                  role="alert"
+                  data-testid="conversion-type-name-error"
+                  className="mt-1 block text-xs text-[var(--tc-neg)]"
+                >
+                  {showNameError}
+                </span>
+              )}
             </label>
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldValues")}</span>
               <input
                 className="tc-input w-full"
                 aria-label={t("settings.conversionTypes.fieldValues")}
+                aria-invalid={Boolean(showValuesError)}
                 placeholder="sale, approved, done"
                 value={valuesText}
-                onChange={(e) => setValuesText(e.target.value)}
+                onChange={(e) => {
+                  setTouched((t) => ({ ...t, values: true }));
+                  setValuesText(e.target.value);
+                }}
               />
-              <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
-                {t("settings.conversionTypes.fieldValuesHint")}
-              </span>
+              {showValuesError ? (
+                <span
+                  role="alert"
+                  data-testid="conversion-type-values-error"
+                  className="mt-1 block text-xs text-[var(--tc-neg)]"
+                >
+                  {showValuesError}
+                </span>
+              ) : (
+                <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
+                  {t("settings.conversionTypes.fieldValuesHint")}
+                </span>
+              )}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -243,6 +278,7 @@ export default function ConversionTypes({
               <textarea
                 className="tc-input w-full font-mono"
                 aria-label={t("settings.conversionTypes.fieldTrackingSnippet")}
+                aria-invalid={Boolean(validation.snippetError)}
                 rows={6}
                 placeholder="https://{domain}/api/postback?..."
                 value={draft.trackingSnippet ?? ""}
@@ -251,6 +287,15 @@ export default function ConversionTypes({
               <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
                 {t("settings.conversionTypes.fieldTrackingSnippetHint")}
               </span>
+              {validation.snippetError && (
+                <span
+                  role="alert"
+                  data-testid="conversion-type-snippet-error"
+                  className="mt-1 block text-xs text-[var(--tc-neg)]"
+                >
+                  {validation.snippetError}
+                </span>
+              )}
             </label>
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
@@ -297,6 +342,15 @@ export default function ConversionTypes({
               )}
             </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">{t("settings.conversionTypes.semanticsNote")}</p>
+            {error && (
+              <p
+                role="alert"
+                data-testid="conversion-type-save-error"
+                className="rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]"
+              >
+                {error}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
                 {t("settings.conversionTypes.cancel")}
@@ -304,8 +358,8 @@ export default function ConversionTypes({
               <button
                 type="button"
                 className="tc-btn tc-btn-primary"
-                onClick={commit}
-                disabled={saving || !draft.name.trim() || valuesText.trim() === ""}
+                onClick={() => void commit()}
+                disabled={saving || !validation.canSave}
               >
                 {saving ? t("settings.conversionTypes.saving") : t("settings.conversionTypes.save")}
               </button>

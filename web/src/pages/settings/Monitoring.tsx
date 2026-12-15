@@ -3,8 +3,10 @@
 // 纯展示、无写操作；窗口可在 24h / 7d 间切换（服务端默认窗口由 env RUM_SUMMARY_WINDOW_HOURS 决定）。
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import { apiFetch } from "../../lib/api";
+import { gradeRumGoodRatio, rumGradeClass, rumGradeLabel } from "../../lib/rum-grade";
 
 interface RumMetricSummary {
   metric: "LCP" | "INP" | "CLS" | "FCP" | "TTFB";
@@ -82,6 +84,7 @@ function WindowToggle({ hours, onChange }: { hours: number; onChange: (h: number
 
 function MetricCard({ m }: { m: RumMetricSummary }) {
   const unit = m.metric === "CLS" ? "" : "ms";
+  const grade = m.goodRatio !== null ? gradeRumGoodRatio(m.goodRatio) : "unknown";
   return (
     <div className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
       <div className="flex items-baseline justify-between">
@@ -100,7 +103,9 @@ function MetricCard({ m }: { m: RumMetricSummary }) {
           <span className="text-[var(--tc-muted)]">
             达标率（{m.good}/{m.n}）
           </span>
-          <span className="ml-2 font-medium text-[var(--tc-pos)]">{pct(m.goodRatio)}</span>
+          <span className={`ml-2 font-medium ${rumGradeClass(grade)}`} data-testid={`rum-grade-${m.metric}`}>
+            {pct(m.goodRatio)} · {rumGradeLabel(grade)}
+          </span>
         </div>
       ) : (
         <div className="mt-3 border-t border-[var(--tc-border)] pt-2 text-xs text-[var(--tc-muted)]">
@@ -126,14 +131,19 @@ function TopPaths({ list }: { list: RumPathStat[] }) {
     <section className="mt-6" data-testid="rum-top-paths">
       <h2 className="mb-2 text-sm font-semibold text-[var(--tc-text)]">LCP by path（top）</h2>
       <ul className="divide-y divide-[var(--tc-border)] overflow-hidden rounded-md border border-[var(--tc-border)]">
-        {list.map((p) => (
-          <li key={p.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
-            <code className="min-w-0 flex-1 truncate text-[var(--tc-text)]">{p.path}</code>
-            <span className="text-xs text-[var(--tc-muted)]">n={p.n}</span>
-            <span className="text-right text-[var(--tc-text)] sm:w-20">p90 {fmt(p.p90, "ms")}</span>
-            <span className="text-right text-[var(--tc-pos)] sm:w-16">{pct(p.goodRatio)}</span>
-          </li>
-        ))}
+        {list.map((p) => {
+          const grade = gradeRumGoodRatio(p.goodRatio);
+          return (
+            <li key={p.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+              <code className="min-w-0 flex-1 truncate text-[var(--tc-text)]">{p.path}</code>
+              <span className="text-xs text-[var(--tc-muted)]">n={p.n}</span>
+              <span className="text-right text-[var(--tc-text)] sm:w-20">p90 {fmt(p.p90, "ms")}</span>
+              <span className={`text-right sm:w-32 ${rumGradeClass(grade)}`}>
+                {pct(p.goodRatio)} · {rumGradeLabel(grade)}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -160,11 +170,20 @@ export default function Monitoring() {
       </div>
 
       {q.isLoading ? (
-        <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
-      ) : q.error ? (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          读取 RUM 概览失败：{(q.error as Error).message}
+        <p role="status" className="text-sm text-[var(--tc-muted)]">
+          Loading…
         </p>
+      ) : q.error ? (
+        <div
+          role="alert"
+          data-testid="rum-error"
+          className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] px-3 py-2 text-sm text-[var(--tc-neg)]"
+        >
+          <span>读取 RUM 概览失败：{(q.error as Error).message}</span>
+          <Button variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
+            Retry
+          </Button>
+        </div>
       ) : !q.data || q.data.metrics.length === 0 ? (
         <p className="text-sm text-[var(--tc-muted)]">窗口内暂无 RUM 样本。</p>
       ) : (

@@ -2,6 +2,7 @@
 // 资产存 KV（见 src/lib/branding.ts 选型说明）；服务端按魔数校验，前端只做提前提示。
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import { assetSrc, type BrandingKind } from "../../lib/branding";
 import {
@@ -143,10 +144,27 @@ export default function BrandingSettings() {
 
   return (
     <SettingsShell title="Branding">
-      {q.error ? (
-        <p role="alert" className="text-sm text-[var(--tc-danger)]">
-          {(q.error as Error).message}
-        </p>
+      {q.isLoading ? (
+        <div role="status" aria-busy="true" data-testid="branding-loading" className="space-y-4">
+          <span className="sr-only">Loading branding assets…</span>
+          {[0, 1].map((row) => (
+            <div key={row} className="space-y-2">
+              <div className="h-4 w-28 animate-pulse rounded bg-[var(--tc-surface-muted)]" />
+              <div className="h-9 w-32 animate-pulse rounded bg-[var(--tc-surface-muted)]" />
+            </div>
+          ))}
+        </div>
+      ) : q.error ? (
+        <div
+          role="alert"
+          data-testid="branding-load-error"
+          className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] px-3 py-2 text-sm text-[var(--tc-danger)]"
+        >
+          <span>Failed to load branding assets: {(q.error as Error).message}</span>
+          <Button variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
+            Retry
+          </Button>
+        </div>
       ) : (
         <>
           {row("logo", "Your logo")}

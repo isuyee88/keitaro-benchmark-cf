@@ -5,7 +5,8 @@ async function open(page: Page) {
   await page.route("**/api/admin/auth/me**", (r) => r.fulfill({ json: { ok: true, sub: "admin", exp: 9999999999 } }));
   await mockSettingsApi(page);
   await page.goto("/maintenance/logs");
-  await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
+  // #1547：Logs Tab 改为 WAI-ARIA role=tab（保留同一可访问名）。
+  await page.getByRole("tab", { name: "S2S postbacks", exact: true }).click();
 }
 const task = {
   id: 3,
