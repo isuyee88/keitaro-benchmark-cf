@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
   buildReportMarkdown,
@@ -6,6 +7,7 @@ import {
   evaluateStep,
   extractErrorExcerpt,
   postPrComment,
+  postWebhook,
   shouldFailWorkflow,
 } from "./pr-test-report.mjs";
 
@@ -203,4 +205,134 @@ test("passing deploy-path step reports the deploy chain as passed", () => {
   });
   assert.equal(hasBlockingFailure, false);
   assert.match(markdown, /部署链路.*检查通过/);
+});
+
+test("policy_skipped with explicit reason is non-blocking and honestly labeled", () => {
+  const step = evaluateStep(
+    {
+      id: "04-unit",
+      name: "Unit Tests",
+      command: "npm run test",
+      outcome: "policy_skipped",
+      exitCode: 0,
+      durationSec: 0,
+      isTestCheck: true,
+      policySkipReason: "参数 skip_unit=true",
+    },
+    "",
+  );
+
+  assert.equal(step.status, "POLICY_SKIPPED");
+  assert.equal(step.blockingFailure, false);
+  assert.match(step.warnings[0], /skip_unit=true/);
+
+  const { markdown, hasBlockingFailure } = buildReportMarkdown({
+    evaluatedSteps: [step],
+    commitSha: "abc1234",
+  });
+  assert.equal(hasBlockingFailure, false);
+  assert.match(markdown, /按策略跳过/);
+  assert.match(markdown, /未伪装为通过/);
+});
+
+test("policy_skipped without reason is rejected as FALSE_SUCCESS_SKIPPED", () => {
+  const step = evaluateStep(
+    {
+      id: "04-unit",
+      name: "Unit Tests",
+      command: "npm run test",
+      outcome: "policy_skipped",
+      exitCode: 0,
+      durationSec: 0,
+    },
+    "",
+  );
+
+  assert.equal(step.status, "FALSE_SUCCESS_SKIPPED");
+  assert.equal(step.blockingFailure, true);
+});
+
+test("async_pending marks E2E as non-blocking without faking PASS", () => {
+  const passStep = evaluateStep(
+    {
+      id: "01-lint",
+      name: "Lint",
+      command: "npm run lint",
+      outcome: "success",
+      exitCode: 0,
+      durationSec: 6,
+      isTestCheck: false,
+    },
+    "ok",
+  );
+  const asyncStep = evaluateStep(
+    {
+      id: "99-e2e",
+      name: "Playwright E2E (Core)",
+      command: "npx playwright test --project=core",
+      outcome: "async_pending",
+      exitCode: null,
+      durationSec: 0,
+      isTestCheck: true,
+      deployPath: true,
+      policySkipReason: "已转入后台异步非阻塞执行，如遇非常规失败将追加汇报",
+    },
+    "",
+  );
+
+  assert.equal(asyncStep.status, "ASYNC_PENDING");
+  assert.equal(asyncStep.blockingFailure, false);
+
+  const { markdown, hasBlockingFailure } = buildReportMarkdown({
+    evaluatedSteps: [passStep, asyncStep],
+    commitSha: "abc1234",
+  });
+  assert.equal(hasBlockingFailure, false);
+  assert.match(markdown, /快检通过（耗时测试异步执行中/);
+  assert.match(markdown, /异步执行中（非阻塞）/);
+  assert.match(markdown, /部署链路.*后台异步执行/);
+});
+
+test("postWebhook signs JSON payload with HMAC-SHA256", async () => {
+  let capturedHeaders = {};
+  let capturedBody = "";
+  const secret = "whsec_test_123";
+  const payload = { event: "ci_fast_report", prNumber: "1494", hasBlockingFailure: false };
+
+  const res = await postWebhook({
+    url: "https://agent.example.com/webhook",
+    secret,
+    payload,
+    fetchImpl: async (_url, init) => {
+      capturedHeaders = init?.headers ?? {};
+      capturedBody = String(init?.body ?? "");
+      return { ok: true, status: 202 };
+    },
+  });
+
+  const expectedSig = `sha256=${createHmac("sha256", secret).update(capturedBody).digest("hex")}`;
+  assert.equal(res.ok, true);
+  assert.equal(res.status, 202);
+  assert.equal(capturedHeaders["X-CI-Signature-256"], expectedSig);
+});
+
+test("postWebhook returns failure result on missing url or non-2xx response", async () => {
+  const missing = await postWebhook({ url: "", payload: {} });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 0);
+
+  const failed = await postWebhook({
+    url: "https://agent.example.com/webhook",
+    payload: { event: "test" },
+    fetchImpl: async () => ({
+      ok: false,
+      status: 500,
+      async text() {
+        return "internal error";
+      },
+    }),
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.status, 500);
+  assert.match(failed.error, /internal error/);
 });

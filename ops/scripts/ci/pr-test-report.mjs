@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,6 +130,50 @@ function normalizeMeta(meta) {
     isTestCheck: Boolean(meta.isTestCheck ?? true),
     deployPath: Boolean(meta.deployPath ?? false),
     reason: meta.reason ? String(meta.reason) : "",
+    policySkipReason: meta.policySkipReason ? String(meta.policySkipReason) : "",
+  };
+}
+
+function evaluateNonBlockingOutcome(base) {
+  const skipReason = base.policySkipReason || base.reason;
+  if (base.outcome === "policy_skipped" && skipReason) {
+    return {
+      ...base,
+      status: "POLICY_SKIPPED",
+      badge: "⏭️ 按策略跳过",
+      blockingFailure: false,
+      warnings: [`按参数策略跳过：${skipReason}`],
+      excerpt: "",
+    };
+  }
+  if (base.outcome === "async_pending") {
+    return {
+      ...base,
+      status: "ASYNC_PENDING",
+      badge: "⏳ 异步执行中（非阻塞）",
+      blockingFailure: false,
+      warnings: [skipReason || "已转入后台异步执行，发现异常将追加汇报"],
+      excerpt: "",
+    };
+  }
+  return null;
+}
+
+function evaluateSkippedFailure(base, cleanLog) {
+  const warnings = ["步骤被跳过或未产出退出码，禁止视为通过"];
+  if (base.deployPath) {
+    warnings.push("跳过型假成功：部署路径（E2E/部署）未执行，后续部署不会发生 → 判定失败");
+  }
+  if (base.reason) {
+    warnings.push(`跳过原因：${base.reason}`);
+  }
+  return {
+    ...base,
+    status: "FALSE_SUCCESS_SKIPPED",
+    badge: "⚠️ 跳过（假的成功）",
+    blockingFailure: true,
+    warnings,
+    excerpt: extractErrorExcerpt(cleanLog || base.reason || "步骤未执行（skipped）"),
   };
 }
 
@@ -136,22 +181,13 @@ export function evaluateStep(meta, logText = "") {
   const base = normalizeMeta(meta);
   const cleanLog = stripAnsi(logText);
 
-  if (base.outcome === "skipped" || base.exitCode === null) {
-    const warnings = ["步骤被跳过或未产出退出码，禁止视为通过"];
-    if (base.deployPath) {
-      warnings.push("跳过型假成功：部署路径（E2E/部署）未执行，后续部署不会发生 → 判定失败");
-    }
-    if (base.reason) {
-      warnings.push(`跳过原因：${base.reason}`);
-    }
-    return {
-      ...base,
-      status: "FALSE_SUCCESS_SKIPPED",
-      badge: "⚠️ 跳过（假的成功）",
-      blockingFailure: true,
-      warnings,
-      excerpt: extractErrorExcerpt(cleanLog || base.reason || "步骤未执行（skipped）"),
-    };
+  const nonBlocking = evaluateNonBlockingOutcome(base);
+  if (nonBlocking) {
+    return nonBlocking;
+  }
+
+  if (base.outcome === "skipped" || base.outcome === "policy_skipped" || base.exitCode === null) {
+    return evaluateSkippedFailure(base, cleanLog);
   }
   if (base.outcome === "cancelled") {
     return {
@@ -174,9 +210,7 @@ export function evaluateStep(meta, logText = "") {
     };
   }
 
-  const warnings = detectFalseSuccessSignals(cleanLog, {
-    isTestCheck: base.isTestCheck,
-  });
+  const warnings = detectFalseSuccessSignals(cleanLog, { isTestCheck: base.isTestCheck });
   if (warnings.length > 0) {
     return {
       ...base,
@@ -204,7 +238,7 @@ export function shouldFailWorkflow(evaluatedSteps) {
   return evaluatedSteps.some((step) => step.blockingFailure);
 }
 
-function resolveHeadline({ failedCount, skippedCount, warningCount }) {
+function resolveHeadline({ failedCount, skippedCount, warningCount, asyncPendingCount, policySkippedCount }) {
   if (skippedCount > 0 && failedCount > 0) {
     return "❌ 测试失败且检测到跳过（假的成功）";
   }
@@ -217,7 +251,27 @@ function resolveHeadline({ failedCount, skippedCount, warningCount }) {
   if (warningCount > 0) {
     return "⚠️ 退出码为 0，但日志包含 skipped/空跑告警（请核查）";
   }
+  if (asyncPendingCount > 0) {
+    return "✅ 快检通过（耗时测试异步执行中，异常将追报）";
+  }
+  if (policySkippedCount > 0) {
+    return "✅ 执行项全部通过（含按策略跳过项）";
+  }
   return "✅ 全部测试通过（无跳过 / 无虚假成功）";
+}
+
+function formatDeployLine(evaluatedSteps) {
+  const deploySteps = evaluatedSteps.filter((s) => s.deployPath);
+  if (deploySteps.length === 0) {
+    return null;
+  }
+  if (deploySteps.some((s) => s.blockingFailure)) {
+    return "- **部署链路**: ❌ 部署路径（E2E）未执行或未通过 → 后续部署不会发生，整体判定失败（跳过型假成功）";
+  }
+  if (deploySteps.some((s) => s.status === "ASYNC_PENDING")) {
+    return "- **部署链路**: ⏳ 部署路径（E2E）正在后台异步执行（非阻塞，如遇异常将追报）";
+  }
+  return "- **部署链路**: ✅ 部署路径（E2E）检查通过";
 }
 
 function formatStepRow(step) {
@@ -256,16 +310,29 @@ export function buildReportMarkdown({
     (s) => s.status === "FALSE_SUCCESS_SKIPPED" || s.status === "CANCELLED",
   ).length;
   const warningCount = evaluatedSteps.filter((s) => s.status === "PASS_WITH_SKIP_WARNING").length;
+  const policySkippedCount = evaluatedSteps.filter((s) => s.status === "POLICY_SKIPPED").length;
+  const asyncPendingCount = evaluatedSteps.filter((s) => s.status === "ASYNC_PENDING").length;
   const hasBlockingFailure = shouldFailWorkflow(evaluatedSteps);
-  const headline = resolveHeadline({ failedCount, skippedCount, warningCount });
-  const deploySteps = evaluatedSteps.filter((s) => s.deployPath);
-  const deployBlocked = deploySteps.some((s) => s.blockingFailure);
-  const deployLine =
-    deploySteps.length === 0
-      ? null
-      : deployBlocked
-        ? "- **部署链路**: ❌ 部署路径（E2E）未执行或未通过 → 后续部署不会发生，整体判定失败（跳过型假成功）"
-        : "- **部署链路**: ✅ 部署路径（E2E）检查通过";
+  const headline = resolveHeadline({
+    failedCount,
+    skippedCount,
+    warningCount,
+    asyncPendingCount,
+    policySkippedCount,
+  });
+
+  const statsParts = [
+    `总计 ${evaluatedSteps.length} 项`,
+    `❌ 失败 ${failedCount}`,
+    `⚠️ 跳过/取消（假成功拦截） ${skippedCount}`,
+    `⚠️ 日志跳过告警 ${warningCount}`,
+  ];
+  if (policySkippedCount > 0) {
+    statsParts.push(`⏭️ 策略跳过 ${policySkippedCount}`);
+  }
+  if (asyncPendingCount > 0) {
+    statsParts.push(`⏳ 异步中 ${asyncPendingCount}`);
+  }
 
   const lines = [
     "<!-- pr-ci-test-report -->",
@@ -275,20 +342,22 @@ export function buildReportMarkdown({
     prNumber ? `- **PR**: #${prNumber}` : null,
     runUrl ? `- **Workflow Run**: [查看完整日志](${runUrl})` : null,
     `- **生成时间**: ${generatedAt}`,
-    `- **统计**: 总计 ${evaluatedSteps.length} 项 ｜ ❌ 失败 ${failedCount} ｜ ⚠️ 跳过/取消（假成功拦截） ${skippedCount} ｜ ⚠️ 日志跳过告警 ${warningCount}`,
-    deployLine,
+    `- **统计**: ${statsParts.join(" ｜ ")}`,
+    formatDeployLine(evaluatedSteps),
     "",
     "| 检查项 | 结论 | 退出码 | 耗时(s) | 命令 | 异常 / 假成功说明 |",
     "| :--- | :--- | :---: | :---: | :--- | :--- |",
     ...evaluatedSteps.map(formatStepRow),
   ].filter((item) => item !== null);
 
-  const detailSteps = evaluatedSteps.filter((s) => s.blockingFailure || s.warnings.length > 0);
+  const detailSteps = evaluatedSteps.filter((s) => s.blockingFailure || s.status === "PASS_WITH_SKIP_WARNING");
   if (detailSteps.length > 0) {
     lines.push("", "### 详细错误信息与假成功核查");
     for (const step of detailSteps) {
       lines.push(...formatDetailLines(step));
     }
+  } else if (asyncPendingCount > 0 || policySkippedCount > 0) {
+    lines.push("", "> 已执行检查项全部通过；策略跳过或后台异步项已如实标注，未伪装为通过。");
   } else {
     lines.push("", "> 所有检查项均真实执行并返回退出码 `0`，未检测到 `skipped` 步骤或测试空跑。");
   }
@@ -326,6 +395,28 @@ export async function postPrComment({ repo, prNumber, body, token, fetchImpl = g
   }
   const payload = await res.json();
   return { ok: true, status: res.status, url: payload.html_url ?? "" };
+}
+
+export async function postWebhook({ url, secret = "", payload, fetchImpl = globalThis.fetch }) {
+  if (!url) {
+    return { ok: false, status: 0, error: "缺少 webhook url，无法投递 Webhook" };
+  }
+  const body = JSON.stringify(payload);
+  const sig = createHmac("sha256", secret).update(body).digest("hex");
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CI-Signature-256": `sha256=${sig}`,
+    },
+    body,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    return { ok: false, status: res.status, error: errText.slice(0, 500) };
+  }
+  return { ok: true, status: res.status };
 }
 
 export function runCheckCommand(check, resultsDir) {
@@ -404,6 +495,42 @@ function parseArgs(argv) {
   return args;
 }
 
+async function deliverOutputs({ args, repo, prNumber, commitSha, runUrl, hasBlockingFailure, markdown }) {
+  let commentResult = null;
+  if (args["post-comment"]) {
+    const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "";
+    commentResult = await postPrComment({ repo, prNumber, body: markdown, token });
+    if (!commentResult.ok) {
+      console.error(`[pr-test-report] 回写 PR 评论失败 (${commentResult.status}): ${commentResult.error}`);
+    }
+  }
+
+  let webhookResult = null;
+  if (args["webhook-url"]) {
+    const secret = String(args["webhook-secret"] ?? process.env.DEEPSEEK_WEBHOOK_SECRET ?? "");
+    const event = String(args["event-name"] ?? "ci_test_report");
+    webhookResult = await postWebhook({
+      url: String(args["webhook-url"]),
+      secret,
+      payload: {
+        event,
+        repo,
+        prNumber,
+        commitSha,
+        runUrl,
+        hasBlockingFailure,
+        reportMarkdown: markdown,
+        timestamp: new Date().toISOString(),
+      },
+    });
+    if (!webhookResult.ok) {
+      console.error(`[pr-test-report] 投递 Webhook 失败 (${webhookResult.status}): ${webhookResult.error}`);
+    }
+  }
+
+  return { commentResult, webhookResult };
+}
+
 export async function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const resultsDir = resolve(String(args["results-dir"] ?? ".ci-report"));
@@ -430,30 +557,26 @@ export async function runCli(argv = process.argv.slice(2)) {
     writeFileSync(process.env.GITHUB_STEP_SUMMARY, markdown, { flag: "a" });
   }
 
-  let commentResult = null;
-  if (args["post-comment"]) {
-    const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "";
-    commentResult = await postPrComment({
-      repo,
-      prNumber,
-      body: markdown,
-      token,
-    });
-    if (!commentResult.ok) {
-      console.error(`[pr-test-report] 回写 PR 评论失败 (${commentResult.status}): ${commentResult.error}`);
-    }
-  }
+  const { commentResult, webhookResult } = await deliverOutputs({
+    args,
+    repo,
+    prNumber,
+    commitSha,
+    runUrl,
+    hasBlockingFailure,
+    markdown,
+  });
 
-  return { outputMd, hasBlockingFailure, evaluatedSteps, commentResult };
+  return { outputMd, hasBlockingFailure, evaluatedSteps, commentResult, webhookResult };
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const { hasBlockingFailure, commentResult } = await runCli();
+  const { hasBlockingFailure, commentResult, webhookResult } = await runCli();
   if (hasBlockingFailure && process.argv.includes("--fail-on-issue")) {
     process.exitCode = 1;
-  } else if (commentResult && !commentResult.ok) {
+  } else if ((commentResult && !commentResult.ok) || (webhookResult && !webhookResult.ok)) {
     process.exitCode = 2;
   }
 }
