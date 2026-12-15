@@ -52,7 +52,7 @@ export default function FlowMonitoringPanel({
   const client = useQueryClient();
   const [taskForm, setTaskForm] = useState<TaskForm | null>(null);
   const [editing, setEditing] = useState<{ id: number; revision?: string } | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string } | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<MonitoringRun | null>(null);
   const [offset, setOffset] = useState(0);
@@ -255,7 +255,7 @@ export default function FlowMonitoringPanel({
                   className="tc-btn tc-btn-danger"
                   data-testid={`monitoring-delete-${task.id}`}
                   disabled={deleteTask.isPending || runTask.isPending}
-                  onClick={() => setPendingDelete({ id: task.id, name: task.name })}
+                  onClick={() => setPendingDeleteId(task.id)}
                 >
                   Delete
                 </button>
@@ -401,17 +401,17 @@ export default function FlowMonitoringPanel({
         </div>
       </section>
       <ConfirmDialog
-        open={pendingDelete !== null}
+        open={pendingDeleteId !== null}
         title="Delete monitoring task"
-        message={pendingDelete ? `Delete monitoring task "${pendingDelete.name}"?` : ""}
+        message={pendingDeleteId !== null ? `Delete monitoring task #${pendingDeleteId}?` : ""}
         confirmLabel="Delete"
         tone="danger"
         busy={deleteTask.isPending}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => setPendingDeleteId(null)}
         onConfirm={() => {
-          if (!pendingDelete) return;
-          const id = pendingDelete.id;
-          setPendingDelete(null);
+          if (pendingDeleteId === null) return;
+          const id = pendingDeleteId;
+          setPendingDeleteId(null);
           deleteTask.mutate(id);
         }}
       />
