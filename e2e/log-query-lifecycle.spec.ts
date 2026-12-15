@@ -164,7 +164,7 @@ for (const kind of ["clicks", "conversions"] as const) {
       expect(loginUrl.search.length).toBeLessThan(600);
       expect(loginUrl.hash.length).toBeGreaterThan(65_536);
       await page.getByLabel("用户名").fill("admin");
-      await page.getByLabel("密码").fill("e2e-mock-password");
+      await page.getByLabel("密码", { exact: true }).fill("e2e-mock-password");
       await page.getByRole("button", { name: "登录", exact: true }).click();
       await expect(page.getByTestId("page-range")).toHaveText("24976–25000");
       const first = rows[24975];
