@@ -17,28 +17,18 @@ export default function GeoProfiles() {
   const help = useHelp();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
-  const [items, setItems] = useState<GeoProfile[]>([]);
+  const items = q.data?.settings.geo_profiles.items ?? [];
   const [editing, setEditing] = useState<GeoProfile | null>(null);
   const [draft, setDraft] = useState<GeoProfile>({ id: "", name: "", countries: [] });
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<GeoProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // #84：查询返回载入列表用渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
-  // seenQData 初值 null=未捕获：从缓存已加载的页面打开时首渲染 q.data 即 truthy，
-  // 差异比较须以「捕获状态」为前提（初值捕获则条件恒不成立）。
-  const [seenQData, setSeenQData] = useState<GeoProfile[] | null>(null);
-  if (q.data && seenQData === null) {
-    setSeenQData(q.data.settings.geo_profiles.items);
-    setItems(q.data.settings.geo_profiles.items);
-  }
-
   const persist = async (next: GeoProfile[]) => {
     setSaving(true);
     setError(null);
     try {
       await saveSettings("geo_profiles", { items: next });
-      setItems(next);
       await invalidateGeoProfiles(qc);
       await qc.invalidateQueries({ queryKey: ["settings"] });
       setEditing(null);
@@ -50,10 +40,12 @@ export default function GeoProfiles() {
   };
 
   const openNew = () => {
+    setError(null);
     setDraft({ id: newId("geo"), name: "", countries: [] });
     setEditing({ id: "", name: "", countries: [] });
   };
   const openEdit = (item: GeoProfile) => {
+    setError(null);
     setDraft({ ...item, countries: normalizeCountryValues(item.countries) });
     setEditing(item);
   };
@@ -71,8 +63,8 @@ export default function GeoProfiles() {
 
   return (
     <section data-testid="maintenance-geo-profiles">
-      <header className="mb-5 flex items-center gap-4">
-        <h1 className="page-title mb-0">Geo profiles</h1>
+      <header className="mb-5 flex flex-wrap items-center gap-4">
+        <h1 className="page-title !mb-0">Geo profiles</h1>
         <a
           className="tc-link inline-flex items-center gap-1"
           href="#"
@@ -86,17 +78,26 @@ export default function GeoProfiles() {
       </header>
 
       {q.error != null && (
-        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
-        </p>
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
+          <span>Load failed: {(q.error as Error).message}</span>
+          <button type="button" className="tc-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>
+            Retry
+          </button>
+        </div>
       )}
-      {error && (
+      {error && !editing && (
         <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
           {error}
         </p>
       )}
 
-      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="geo-profile-create">
+      <button
+        type="button"
+        className="tc-btn tc-btn-primary disabled:opacity-50"
+        disabled={q.isLoading || q.isError || saving}
+        onClick={openNew}
+        data-testid="geo-profile-create"
+      >
         Create
       </button>
 
@@ -151,7 +152,18 @@ export default function GeoProfiles() {
 
       {editing && (
         <Modal title="Geo profile" width={500} onClose={() => setEditing(null)}>
-          <div className="space-y-4">
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              commit();
+            }}
+          >
+            {error && (
+              <p role="alert" className="text-sm text-[var(--tc-neg)]">
+                {error}
+              </p>
+            )}
             <label className="block text-sm">
               <span className="mb-1 block">Name</span>
               <input
@@ -171,15 +183,14 @@ export default function GeoProfiles() {
                 Cancel
               </button>
               <button
-                type="button"
+                type="submit"
                 className="tc-btn tc-btn-primary"
                 disabled={saving || !draft.name.trim() || draft.countries.length === 0}
-                onClick={commit}
               >
                 {saving ? "Saving…" : "Save"}
               </button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
       <ConfirmDialog

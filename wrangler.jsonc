@@ -146,6 +146,11 @@
     "CLICK_KERNEL_MODE": "canary",
     "CLICK_KERNEL_CANARY_CAMPAIGNS": "59",
     "CLICK_KERNEL_BLOCKED_OFFERS": "",
+    // 回传兼容：生产联盟回传常不带 status 或 tid（2026-12-10 起 70 条真实转化因 missing_status 被忽略）。
+    // 开启 allow + optional_tid 让缺失 status 按默认 sale 入账、缺失 tid 按 clickId+status 派生；
+    // 全部联盟 URL 补齐 &status= 后可在 Workers 控制台改回 ignore（无需重发）。
+    "POSTBACK_STATUS_MODE": "allow",
+    "POSTBACK_OPTIONAL_TID": "true",
   },
   // Cloudflare Flagship (`cf-track`) 秒级开关/灰度/A/B Test 绑定（env.FLAGS），不可达时自动降级到上面 vars。
   "flagship": [

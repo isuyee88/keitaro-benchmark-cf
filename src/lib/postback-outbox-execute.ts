@@ -113,6 +113,9 @@ async function deferMacroUnresolved(
     entityId: row.entity_id ?? undefined,
     error: reason,
     queueState: update.changes === 1 ? (terminal ? "failed" : "deferred") : "lease_lost",
+    retryable: !terminal,
+    terminal,
+    ...(terminal ? { failureReason: "macro_unresolved" } : { nextAttemptAt: availableAt }),
   };
 }
 
@@ -138,6 +141,9 @@ async function failNetworkReference(db: D1Database, row: OutboxRow): Promise<Pos
     entityId: row.entity_id ?? undefined,
     error: "callback_reference_not_outbound",
     queueState: update.changes === 1 ? "failed" : "lease_lost",
+    retryable: false,
+    terminal: true,
+    failureReason: "callback_reference_not_outbound",
   };
 }
 
@@ -157,6 +163,8 @@ async function deferBudgetExhausted(db: D1Database, row: OutboxRow): Promise<Pos
     attempts: row.attempts - 1,
     error: "Background delivery budget exhausted",
     queueState: update.changes === 1 ? "deferred" : "lease_lost",
+    retryable: update.changes === 1,
+    terminal: false,
   };
 }
 
@@ -196,6 +204,8 @@ async function guardNewerDelivery(
       attempts: row.attempts - 1,
       error: "newer_version_in_flight",
       queueState: update.changes === 1 ? "deferred" : "lease_lost",
+      retryable: update.changes === 1,
+      terminal: false,
     };
   }
   const update = await executeSql(
@@ -215,6 +225,9 @@ async function guardNewerDelivery(
     entityId: row.entity_id ?? undefined,
     error: "superseded_by_newer_version",
     queueState: update.changes === 1 ? "failed" : "lease_lost",
+    retryable: false,
+    terminal: true,
+    failureReason: "superseded_by_newer_version",
   };
 }
 
@@ -256,6 +269,19 @@ function isRetryableResult(result: PostbackResult): boolean {
   );
 }
 
+function failureDisposition(
+  result: PostbackResult,
+  attempts: number,
+): { retryableFailure: boolean; terminal: boolean; failureReason?: string } {
+  const retryableFailure = isRetryableResult(result);
+  const terminal = !retryableFailure || attempts >= MAX_ATTEMPTS;
+  return {
+    retryableFailure,
+    terminal,
+    ...(terminal ? { failureReason: retryableFailure ? "max_attempts" : "non_retryable_status" } : {}),
+  };
+}
+
 /** 发送未成功（非 2xx 或无状态）：按 retryable 与 attempts 写 pending(指数退避) 或终态 failed。 */
 async function settleFailure(
   db: D1Database,
@@ -264,7 +290,7 @@ async function settleFailure(
   finishedAtMs: number,
   deps: OutboxDeliveryDeps,
 ): Promise<PostbackResult> {
-  const terminal = !isRetryableResult(result) || row.attempts >= MAX_ATTEMPTS;
+  const { terminal, failureReason } = failureDisposition(result, row.attempts);
   const finishedAt = new Date(finishedAtMs).toISOString();
   const nextAttempt = new Date(finishedAtMs + retryDelayMs(row.attempts)).toISOString();
   const update = await executeSql(
@@ -292,6 +318,10 @@ async function settleFailure(
     entityId: row.entity_id ?? undefined,
     attempts: row.attempts,
     queueState: updated ? (terminal ? "failed" : "deferred") : "lease_lost",
+    retryable: updated ? !terminal : false,
+    terminal: updated ? terminal : false,
+    ...(failureReason ? { failureReason } : {}),
+    ...(terminal ? {} : { nextAttemptAt: nextAttempt }),
   };
 }
 
@@ -331,6 +361,8 @@ async function finishSend(
       entityId: row.entity_id ?? undefined,
       attempts: row.attempts,
       queueState: update.changes === 1 ? "delivered" : "lease_lost",
+      retryable: false,
+      terminal: false,
     };
   }
 

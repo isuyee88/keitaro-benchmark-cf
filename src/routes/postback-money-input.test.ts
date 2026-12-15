@@ -97,7 +97,8 @@ describe("Postback monetary fields across supported transports", () => {
 
   it("rejects a nonempty invalid JSON value instead of hiding it behind query fallback", async () => {
     const response = await send("json", { payout: "not-a-number" }, "payout=9");
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: false, status: 400 });
     expect(await stored()).toBeNull();
   });
 
@@ -105,16 +106,25 @@ describe("Postback monetary fields across supported transports", () => {
     it.each([
       ["payout", "no-money"],
       ["payout", "Infinity"],
-      ["currency", "EURO"],
       // #346 极端负值（溢出/精度风险）：绝对值超 MAX_ABS_MONEY 仍拒绝，沿用类型/精度校验风格。
       ["payout", "-1000000000001"],
       ["cost", "-1000000000001"],
     ])(`validates invalid canonical ${transport} %s=%s before writes`, async (field, value) => {
       const response = await send(transport, { [field]: value });
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: false, status: 400 });
       expect(await stored()).toBeNull();
     });
   }
+
+  it.each<Transport>(["GET", "form", "json"])(
+    "falls back to USD for an invalid currency from %s instead of dropping the conversion",
+    async (transport) => {
+      const response = await send(transport, { currency: "EURO", revenue: "5", status: "sale" });
+      expect(response.status).toBe(200);
+      expect(await stored()).toMatchObject({ revenue: 5, currency: "USD" });
+    },
+  );
 
   // #346 Keitaro 口径（docs.keitaro.io postback.html Optional Parameters）：
   // 「Positive and negative values are supported」——负值 revenue/payout = rejected 扣回对冲，

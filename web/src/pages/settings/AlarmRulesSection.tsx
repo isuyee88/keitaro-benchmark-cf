@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, NumberInput, Select, Table, TextInput } from "@mantine/core";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { apiFetch } from "../../lib/api";
 
 export interface AlarmRuleDto {
@@ -138,9 +139,68 @@ function RuleCreateForm({
   );
 }
 
+function AlarmRulesList({
+  rules,
+  isLoading,
+  isError,
+  errorMessage,
+  removing,
+  onRetry,
+  onRequestDelete,
+}: {
+  rules: AlarmRuleDto[];
+  isLoading: boolean;
+  isError: boolean;
+  errorMessage?: string;
+  removing: boolean;
+  onRetry: () => void;
+  onRequestDelete: (id: string) => void;
+}) {
+  if (isLoading) return <p className="text-xs text-[var(--tc-muted)]">Loading alarm rules…</p>;
+  if (isError) {
+    return (
+      <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
+        <span>Failed to load alarm rules: {errorMessage}</span>
+        <Button size="xs" variant="default" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (rules.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
+        <Table.Tbody>
+          {rules.map((r) => (
+            <Table.Tr key={r.id}>
+              <Table.Td>
+                <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
+                {Math.round(r.cooldownMs / 60_000)}m cooldown
+              </Table.Td>
+              <Table.Td w={90} style={{ textAlign: "right" }}>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={removing}
+                  onClick={() => onRequestDelete(r.id)}
+                  data-testid={`alarm-rule-delete-${r.id}`}
+                >
+                  Delete
+                </Button>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
+  );
+}
+
 export default function AlarmRulesSection() {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["alarm-rules"],
     queryFn: () => apiFetch<{ ok: true; rules: AlarmRuleDto[] }>("/api/admin/alarm-rules"),
@@ -161,11 +221,14 @@ export default function AlarmRulesSection() {
     mutationFn: (id) => apiFetch(`/api/admin/alarm-rules/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSuccess: () => {
       setError(null);
+      setPendingDeleteId(null);
       void qc.invalidateQueries({ queryKey: ["alarm-rules"] });
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => {
+      setPendingDeleteId(null);
+      setError(e.message);
+    },
   });
-  const rules = query.data?.rules ?? [];
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="alarm-rules-section">
@@ -185,33 +248,27 @@ export default function AlarmRulesSection() {
           {error}
         </p>
       )}
-      {rules.length === 0 ? (
-        <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>
-      ) : (
-        <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
-          <Table.Tbody>
-            {rules.map((r) => (
-              <Table.Tr key={r.id}>
-                <Table.Td>
-                  <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
-                  {Math.round(r.cooldownMs / 60_000)}m cooldown
-                </Table.Td>
-                <Table.Td w={90} style={{ textAlign: "right" }}>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(r.id)}
-                    data-testid={`alarm-rule-delete-${r.id}`}
-                  >
-                    Delete
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      )}
+      <AlarmRulesList
+        rules={query.data?.rules ?? []}
+        isLoading={query.isLoading}
+        isError={query.isError}
+        errorMessage={query.error ? (query.error as Error).message : undefined}
+        removing={remove.isPending}
+        onRetry={() => void query.refetch()}
+        onRequestDelete={setPendingDeleteId}
+      />
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Delete alarm rule"
+        message={pendingDeleteId ? `Delete alarm rule "${pendingDeleteId}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={() => {
+          if (pendingDeleteId) remove.mutate(pendingDeleteId);
+        }}
+      />
     </section>
   );
 }

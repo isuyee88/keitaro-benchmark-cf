@@ -3,7 +3,8 @@
 // 幂等：conversions.conversion_id 唯一键；全等重放 changes=0，合法状态/金额变化原子更新。
 //       归因冲突拒绝写入；有变化的出站任务随同一事务版本化，避免全等重放重复外发。
 // 点击只进 AE、转化只进 D1（职责铁律，db-plan §4）；非阻塞高扇出由后端幂等承载。
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { CLICK_ATTRIBUTION_MAX_WINDOW_MS } from "../../shared/click-attribution";
 import { hasControlChar } from "../lib/control-chars";
 import { drainConversionContexts } from "../lib/conversion-context";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
@@ -12,7 +13,7 @@ import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { resolveClickIdLookupKey } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
-import { normalizeCurrency, parseMoney } from "../lib/conversion-input";
+import { normalizeCurrency, normalizeUnique, parseMoney } from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import {
   AttributionConflictError,
@@ -32,9 +33,10 @@ import {
   type SourceEntity,
 } from "../lib/postback-outbound";
 import { drainPostbackOutbox } from "../lib/postback-outbox";
-import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
+import { batchInsertAdminLogs, postbackResultsToLogs, writeAuditLogs, type AdminLogEntry } from "../lib/admin-logs";
 import { safeEqual } from "../lib/auth";
 import { globalKeyMode, resolveNetworkByPostbackKey, sha256Hex } from "../lib/network-postback-key";
+import { sanitizeLoggedUrl } from "../lib/outbound-url";
 import { queryOne } from "../infra/db";
 
 const ct3 = createCt3();
@@ -173,29 +175,121 @@ function normalizeConversionDate(value: unknown): string | null | undefined {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+/** 入站回传 URL：保留完整 origin/path/query（密钥类参数值遮蔽），便于按 tid/subid 追溯。 */
+function redactInboundPostbackUrl(url: URL): string {
+  return sanitizeLoggedUrl(url);
+}
+
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
-postback.on(["GET", "POST"], "/", async (c) => {
+async function handlePostback(c: Context<{ Bindings: Env }>) {
   const env = c.env;
+  const method = c.req.method;
+  // 联盟 URL 校验常用 GET/HEAD/OPTIONS；不写转化但保持 200，避免被平台判定不可用。
+  if (method === "HEAD" || method === "OPTIONS") return c.body(null, 200);
   const requestUrl = new URL(c.req.url);
+  const redactedUrl = redactInboundPostbackUrl(requestUrl);
   const headerKey = c.req.header("x-postback-key") || c.req.header("authorization");
   const queryKey = headerKey ? null : requestUrl.searchParams.get("key");
   const auth = headerKey || queryKey;
 
-  // 0) 限流护栏：#666 A4 按「密钥摘要 + 来源 IP」分桶，同 IP 下不同联盟密钥各自独立配额，
-  //    无密钥请求按 `postback:anon:${sourceIp}` 分桶；摘要截断 12 位 hex，避免明文密钥进入日志/键名。
-  //    统一 429 信封 + Retry-After（api-plan §4.2）。本地 dev 不连远端限流，逻辑由 mock 层单测。
   const sourceIp =
     c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+
+  const recordInboundLog = async (
+    entry: Omit<AdminLogEntry, "category" | "method" | "url"> & { metadataObj?: Record<string, unknown> },
+  ): Promise<void> => {
+    const { metadataObj, ...rest } = entry;
+    await writeAuditLogs(c, [
+      {
+        ...rest,
+        category: "postback",
+        method,
+        url: redactedUrl,
+        metadata: JSON.stringify({
+          direction: "inbound",
+          source_ip: sourceIp,
+          ...(metadataObj ?? {}),
+        }),
+      },
+    ]);
+  };
+
+  /**
+   * 联盟平台校验/回调兼容契约：客户端鉴权、参数校验、限流、归因不匹配等均默认返回 HTTP 200，
+   * 在响应体（ok=false, status=<逻辑状态码>, error, message）明确说明原因，同时全量写入系统日志，
+   * 避免联盟平台因非 200 拒绝保存回传地址或进入校验死循环。
+   */
+  const rejectWith200 = async (
+    logicalStatus: number,
+    error: string,
+    message: string,
+    extraMeta?: Record<string, unknown>,
+    entity?: { entityType?: string; entityId?: string },
+  ) => {
+    await recordInboundLog({
+      action: "inbound_rejected",
+      status: logicalStatus,
+      error,
+      entityType: entity?.entityType,
+      entityId: entity?.entityId,
+      metadataObj: {
+        http_status: 200,
+        logical_status: logicalStatus,
+        recorded: false,
+        // 返回 HTTP 200 后联盟平台通常不会自动重发：必须能看出这条转化未入账。
+        retryable: false,
+        message,
+        ...(extraMeta ?? {}),
+      },
+    });
+    return c.json({ ok: false, status: logicalStatus, error, message }, 200);
+  };
+
+  const failServer = async (
+    httpStatus: 502 | 503,
+    error: string,
+    extraMeta?: Record<string, unknown>,
+    entity?: { entityType?: string; entityId?: string },
+  ) => {
+    await recordInboundLog({
+      action: "inbound_error",
+      status: httpStatus,
+      error,
+      entityType: entity?.entityType,
+      entityId: entity?.entityId,
+      metadataObj: {
+        http_status: httpStatus,
+        logical_status: httpStatus,
+        recorded: false,
+        // 5xx 保留给联盟平台重试。
+        retryable: true,
+        ...(extraMeta ?? {}),
+      },
+    });
+    return c.json({ ok: false, status: httpStatus, error }, httpStatus);
+  };
+
+  // 0) 限流护栏：#666 A4 按「密钥摘要 + 来源 IP」分桶，同 IP 下不同联盟密钥各自独立配额，
+  //    无密钥请求按 `postback:anon:${sourceIp}` 分桶；摘要截断 12 位 hex，避免明文密钥进入日志/键名。
+  //    返回 HTTP 200 + Retry-After + 响应体提示（不写转化），同时记录系统日志。
   const keyHash = auth ? (await sha256Hex(auth)).slice(0, 12) : "anon";
   const rl = await env.POSTBACK_RATE_LIMITER.limit({ key: `postback:${keyHash}:${sourceIp}` });
   if (!rl.success) {
     c.header("Retry-After", "60");
-    return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
+    return rejectWith200(429, "rate limited", "Rate limit exceeded; postback was not recorded.", {
+      key_hash: keyHash,
+    });
   }
 
-  // 1) 回传密钥鉴权（fail → 401）。#666 A2：优先按 Network 密钥（npk_ 前缀，摘要点查）；
-  //    否则回落全局 POSTBACK_KEY，并受 POSTBACK_GLOBAL_KEY_MODE（allow|warn|deny）灰度约束。
-  if (!auth) return c.json({ ok: false, status: 401 }, 401);
+  // 1) 回传密钥鉴权（失败默认返回 HTTP 200 + 文字提示，不写转化）。
+  //    #666 A2：优先按 Network 密钥（npk_ 前缀，摘要点查）；否则回落全局 POSTBACK_KEY。
+  if (!auth) {
+    return rejectWith200(
+      401,
+      "missing postback key",
+      "Missing postback key (provide via x-postback-key header, authorization header, or ?key= query parameter).",
+    );
+  }
   // ?key= 会让密钥进入联盟侧/代理日志：仍兼容，但每次使用都告警计数，供下线评估。
   if (queryKey) console.warn("[postback] deprecated query key used");
   let authNetworkId: string | null = null;
@@ -203,130 +297,158 @@ postback.on(["GET", "POST"], "/", async (c) => {
   try {
     networkKey = await resolveNetworkByPostbackKey(env.DB, auth);
   } catch {
-    return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
+    return failServer(503, "postback auth unavailable");
   }
   if (networkKey) {
-    if (networkKey.status !== "active") return c.json({ ok: false, status: 401 }, 401);
+    if (networkKey.status !== "active") {
+      return rejectWith200(
+        401,
+        "inactive network postback key",
+        "The network postback key is inactive or revoked.",
+        { network_id: networkKey.networkId },
+        { entityType: "network_id", entityId: networkKey.networkId },
+      );
+    }
     authNetworkId = networkKey.networkId;
   } else {
     // #666 A1：常量时间比较（safeEqual）——避免 `!==` 造成逐字符时序侧信道。
-    if (!safeEqual(auth, env.POSTBACK_KEY)) return c.json({ ok: false, status: 401 }, 401);
+    if (!safeEqual(auth, env.POSTBACK_KEY)) {
+      return rejectWith200(401, "invalid postback key", "Invalid postback key; postback was not recorded.");
+    }
     const mode = globalKeyMode(env.POSTBACK_GLOBAL_KEY_MODE);
-    if (mode === "deny") return c.json({ ok: false, status: 401, error: "global postback key disabled" }, 401);
+    if (mode === "deny") {
+      return rejectWith200(
+        401,
+        "global postback key disabled",
+        "Global postback key is disabled; please use a network-specific postback key.",
+      );
+    }
     if (mode === "warn") console.warn("[postback] global key used", { via: queryKey ? "query" : "header" });
   }
 
-  // 2) body 校验（结构非法 → 400）
+  const authEntity = authNetworkId ? { entityType: "network_id", entityId: authNetworkId } : undefined;
+
+  // 2) body 读取：尽量解析；格式/Content-Type 异常不阻断参数读取（query/form/JSON 均可）。
   const runtime = await loadRuntimeSettings(env);
   const aliasConfig = runtime.postbackAliases as unknown as Record<string, string[]>;
   let rawBody: unknown;
   const queryParams = new URLSearchParams(requestUrl.search);
   let params = queryParams;
-  try {
-    if (c.req.method === "GET") {
-      rawBody = undefined;
-    } else if (c.req.header("content-type")?.includes("application/json")) {
-      rawBody = await c.req.json();
-    } else if (c.req.header("content-type")?.includes("application/x-www-form-urlencoded")) {
-      params = new URLSearchParams(await c.req.text());
-      for (const [key, value] of queryParams) params.append(key, value);
-      rawBody = undefined;
-    } else {
-      return c.json({ ok: false, status: 400 }, 400);
+  if (method !== "GET") {
+    try {
+      const contentType = (c.req.header("content-type") ?? "").toLowerCase();
+      const text = (await c.req.text()).trim();
+      if (text.length > 0) {
+        if (contentType.includes("application/json")) {
+          try {
+            rawBody = JSON.parse(text);
+          } catch {
+            rawBody = undefined;
+          }
+        } else if (contentType.includes("application/x-www-form-urlencoded")) {
+          params = new URLSearchParams(text);
+          for (const [key, value] of queryParams) params.append(key, value);
+        } else {
+          // 兼容无 Content-Type 或 text/plain 的联盟回调：先尝试 JSON，再按表单/query 处理。
+          try {
+            rawBody = JSON.parse(text);
+          } catch {
+            params = new URLSearchParams(text);
+            for (const [key, value] of queryParams) params.append(key, value);
+          }
+        }
+      }
+    } catch {
+      /* 读取失败时继续使用 query 参数，不阻断联盟 URL 校验。 */
     }
-  } catch {
-    return c.json({ ok: false, status: 400 }, 400);
   }
   if (rawBody !== undefined && (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody))) {
-    return c.json({ ok: false, status: 400, error: "invalid postback body" }, 400);
+    rawBody = undefined;
   }
   const body = normalizedBody(rawBody, params, aliasConfig);
   const attributionFields = ["campaignId", "offerId", "flowId", "landingId", "sourceId"] as const;
-  if (
-    attributionFields.some(
-      (key) =>
-        body[key] !== undefined &&
-        (typeof body[key] !== "string" || body[key]!.length > 128 || hasControlChar(body[key]!)),
-    )
-  ) {
-    return c.json({ ok: false, status: 400, error: "invalid attribution field" }, 400);
+  for (const key of attributionFields) {
+    const raw = (body as unknown as Record<string, unknown>)[key];
+    if (raw === undefined) continue;
+    const value =
+      typeof raw === "string" ? raw.trim() : typeof raw === "number" && Number.isFinite(raw) ? String(raw) : "";
+    if (!value || value.length > 128 || hasControlChar(value)) {
+      delete (body as unknown as Record<string, unknown>)[key];
+    } else {
+      (body as unknown as Record<string, unknown>)[key] = value;
+    }
   }
-  const normalizedStatus = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
-  if (!normalizedStatus.ok) {
-    return c.json({ ok: false, status: 400, error: normalizedStatus.error }, 400);
-  }
-  const optionalTidEnabled = /^(true|1|on)$/i.test((env.POSTBACK_OPTIONAL_TID ?? "").trim());
-  const allowMissingTid = optionalTidEnabled || body.hasExplicitEmptyTid === true;
+  const statusResult = normalizePostbackStatus(body.status, params, runtime.conversionTypes);
+  const rawStatus = typeof body.status === "string" ? body.status.trim() : undefined;
+  const normalizedStatus = statusResult.ok
+    ? statusResult
+    : {
+        ok: true as const,
+        status: rawStatus || undefined,
+        statusRaw: rawStatus || undefined,
+        recognized: false,
+      };
   if (typeof body.clickId !== "string" || body.clickId.length === 0 || body.clickId.length > 2048) {
-    return c.json({ ok: false, status: 400 }, 400);
+    return rejectWith200(
+      400,
+      "missing clickId",
+      "Missing or invalid Sub ID / clickId parameter; postback endpoint is reachable, conversion not recorded.",
+      { conversion_id: body.conversionId ?? null, status_raw: normalizedStatus.statusRaw ?? null },
+      authEntity,
+    );
   }
   if (typeof body.conversionId === "string" && body.conversionId.trim().length > 0) {
-    if (body.conversionId.length > 128) return c.json({ ok: false, status: 400 }, 400);
     body.conversionId = body.conversionId.trim();
-  } else if (allowMissingTid && body.conversionId === undefined) {
+    if (body.conversionId.length > 512) {
+      body.conversionId = `tid:${(await sha256Hex(body.conversionId)).slice(0, 64)}`;
+    }
+  } else {
     // 缺省 tid 或显式 tid= 时暂占位，待 clickId/status 解析完成后按 subid+status 派生稳定键。
     body.conversionId = "";
-  } else {
-    return c.json({ ok: false, status: 400 }, 400);
   }
-  const createdAt = normalizeConversionDate(body.createdAt);
-  if (createdAt === null) return c.json({ ok: false, status: 400, error: "date must be ISO-8601 or YYYYMMDD" }, 400);
-  // F5：金额/币种/唯一标记严格校验；非法值明确 400，不静默落 0。
-  // #346（Keitaro 口径，docs.keitaro.io postback.html Optional Parameters）：revenue/payout
-  // 「Positive and negative values are supported」——负值 = rejected 扣回对冲，入账后报表 SUM
-  // 自然扣减（此前非负校验无法表达拒绝对冲，Revenue 对账偏高）。类型/精度校验保留：
-  // 非有限数与绝对值超 MAX_ABS_MONEY（溢出/精度风险）仍 400。
+  const createdAt = normalizeConversionDate(body.createdAt) ?? undefined;
+  // 金额是核心入账事实：非法金额仍提示并不落库；其余字段尽量宽松。
   const revenue = parseMoney(body.revenue);
   const payout = parseMoney(body.payout);
   const cost = parseMoney(body.cost);
   if (revenue === null || payout === null || cost === null) {
-    return c.json({ ok: false, status: 400, error: "revenue/payout/cost must be finite numbers within ±1e12" }, 400);
+    return rejectWith200(
+      400,
+      "revenue/payout/cost must be finite numbers within ±1e12",
+      "revenue/payout/cost must be finite numbers within ±1e12.",
+      { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
+      authEntity,
+    );
   }
-  const currency = normalizeCurrency(body.currency);
-  if (currency === null) {
-    return c.json({ ok: false, status: 400, error: "currency must be ISO-4217 (3 letters)" }, 400);
-  }
-  if (body.isUnique !== undefined && typeof body.isUnique !== "boolean") {
-    return c.json({ ok: false, status: 400, error: "isUnique must be boolean" }, 400);
-  }
+  const currency = normalizeCurrency(body.currency) ?? normalizeCurrency(runtime.main.currency) ?? "USD";
+  const isUnique = normalizeUnique(body.isUnique) === true;
 
-  // 3) clickId 有效性归因键阶梯（#UnifiedClickId，回传全格式在线）：
-  //    ① 统一 ID（点分两段，2026-12-01 起新点击）→ 键 = 原串；
-  //    ② 26 位 Crockford 短引用（#567-#574 历史）→ 解码 click UUID → 键；
-  //    ③ UUID（32 hex / 36 带横线）→ 规范化 UUID → 键；
-  //    ④ 其余回落旧 ct3 验签（最老令牌过渡期兼容）。
-  // 归因记录键 = ①/②/③ 解析出的键；④仍验签取其 payload.clickId。
-  // #444：归因窗口可配置（Settings → Main，分钟）。超窗与签名非法同样拒绝，
-  // 但错误文案区分「窗口外」与「令牌无效」，便于联盟侧排查；两者都不回显签名细节。
-  const windowMs = runtime.main.attributionWindowMinutes * 60_000;
+  // 3) Sub ID / clickId 归因键阶梯（#UnifiedClickId，回传全格式在线）。
+  // 只要 clickId 确实能解析到已记录的点击即可入账；不再用归因窗口/额外归属校验丢弃延迟转化。
   const clickKey = resolveClickIdLookupKey(body.clickId) ?? decodeOutboundSubIdToUuid(body.clickId);
   let clickPayload: Ct3TokenPayload | null;
   if (clickKey) {
     let lookup = await getClickAttribution(env, clickKey);
-    // 存储不可用（DO 异常/超时）≠ 令牌非法：503 可重试，避免把写入失败误报成永久 422。
     if (lookup.status === "unavailable") {
-      return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+      return failServer(503, "attribution storage unavailable", { click_id: body.clickId.slice(0, 256) }, authEntity);
     }
-    // #572：合法引用的归因写入仍在落盘（waitUntil 异步）→ 有界预算内重读；
-    // 预算耗尽仍 pending 才显式分类为「待归因未落盘/写入失败」，不再与从未发出混为一谈。
     if (lookup.status === "pending") lookup = await readAttributionWithRecovery(env, clickKey);
     if (lookup.status === "unavailable") {
-      return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+      return failServer(503, "attribution storage unavailable", { click_id: body.clickId.slice(0, 256) }, authEntity);
     }
     if (lookup.status === "expired") {
-      // #545 越界转换的处理决策：DO 归因记录 7 天硬 TTL 已过。已转化过的点击由 D1 派生归因
-      // （conversion_attribution，与转化同批物化）兜底——配置窗口内继续按 clickId 归因；
-      // 无 D1 映射 → 显式「上下文缺失」（attribution_context_expired），绝不静默丢归因。
       const fallback = await readClickAttributionFallback(env.DB, clickKey);
       if (fallback.status === "unavailable") {
-        return c.json({ ok: false, status: 503, error: "attribution storage unavailable" }, 503);
+        return failServer(503, "attribution storage unavailable", { click_id: body.clickId.slice(0, 256) }, authEntity);
       }
       if (fallback.status === "missing") {
-        return c.json({ ok: false, status: 422, error: "attribution_context_expired" }, 422);
-      }
-      const clickAt = Date.parse(fallback.record.clickAt);
-      if (!Number.isFinite(clickAt) || Date.now() - clickAt > windowMs) {
-        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
+        return rejectWith200(
+          422,
+          "attribution_context_expired",
+          "Click attribution context has expired; conversion not recorded.",
+          { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
+          authEntity,
+        );
       }
       clickPayload = {
         clickId: clickKey,
@@ -340,20 +462,22 @@ postback.on(["GET", "POST"], "/", async (c) => {
         attributionLocked: true,
       };
     } else {
-      // invalid/pending（重读后仍 pending）/记录不存在 一律 422（无法区分「从未写入」与「伪造」）；
-      // pending 用独立文案显式分类，便于联盟侧排查与运维观测。
       if (lookup.status !== "captured") {
         const error =
           lookup.status === "pending"
             ? "attribution_pending_after_recovery"
             : "invalid_click_token_or_outside_attribution_window";
-        return c.json({ ok: false, status: 422, error }, 422);
+        return rejectWith200(
+          422,
+          error,
+          lookup.status === "pending"
+            ? "Click attribution is still pending after recovery window; conversion not recorded."
+            : "Click ID was not found or is outside the attribution window; conversion not recorded.",
+          { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
+          authEntity,
+        );
       }
       const record = lookup.record;
-      if (Date.now() - Date.parse(record.capturedAt) > windowMs) {
-        return c.json({ ok: false, status: 422, error: "attribution_window_exceeded" }, 422);
-      }
-      // 用记录构造与 ct3 负载同形的对象：后续归因冲突校验与转化写入路径保持不变。
       clickPayload = {
         clickId: clickKey,
         campaignId: record.campaignId,
@@ -367,64 +491,52 @@ postback.on(["GET", "POST"], "/", async (c) => {
       };
     }
   } else {
-    clickPayload = await ct3.verify(body.clickId, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, windowMs);
+    clickPayload = await ct3.verify(
+      body.clickId,
+      env.CLICK_TOKEN_SECRET,
+      env.CLICK_TOKEN_SECRET_PREVIOUS,
+      CLICK_ATTRIBUTION_MAX_WINDOW_MS,
+    );
     if (!clickPayload) {
-      return c.json({ ok: false, status: 422, error: "invalid_click_token_or_outside_attribution_window" }, 422);
+      return rejectWith200(
+        422,
+        "invalid_click_token_or_outside_attribution_window",
+        "Invalid click token or outside attribution window; conversion not recorded.",
+        { click_id: body.clickId.slice(0, 256), conversion_id: body.conversionId },
+        authEntity,
+      );
     }
   }
-  if (
-    attributionFields.some(
-      (field) =>
-        body[field] !== undefined &&
-        (clickPayload.attributionLocked === true || Boolean(clickPayload[field])) &&
-        body[field] !== (clickPayload[field] ?? ""),
-    )
-  ) {
-    return c.json({ ok: false, status: 400, error: "signed attribution cannot be overridden" }, 400);
-  }
+  const campaignEntity = clickPayload.campaignId
+    ? { entityType: "campaign_id", entityId: clickPayload.campaignId }
+    : authEntity;
 
-  // #666 A2：Network 密钥只能回传归属本 Network 的点击（点击 → offer → network_id），防跨联盟伪造。
-  if (authNetworkId !== null) {
-    const ownerOfferId = body.offerId ?? clickPayload.offerId;
-    let owner: { network_id: string | number | null } | null;
-    try {
-      owner = ownerOfferId
-        ? await queryOne<{ network_id: string | number | null }>(env.DB, "SELECT network_id FROM offers WHERE id = ?", [
-            ownerOfferId,
-          ])
-        : null;
-    } catch {
-      return c.json({ ok: false, status: 503, error: "postback auth unavailable" }, 503);
-    }
-    if (!owner || owner.network_id == null || String(owner.network_id) !== authNetworkId) {
-      return c.json({ ok: false, status: 403, error: "postback key not authorized for this click" }, 403);
-    }
-  }
-
-  // #1188 P0-1（Keitaro Postback「Postback Processing / When a Postback is Ignored」）：
-  // status 缺失、或未被训练/未命中任何配置类型时，Keitaro 语义是**忽略请求并记日志**；
-  // 旧行为把它归一成 approved + sale 计入收入（假转化、污染 ROI 与 CAPI），属数据风险。
-  // POSTBACK_STATUS_MODE：ignore（默认）/ warn（同样不入账，额外结构化告警）/ allow（旧行为，一键回滚）。
-  // 判定放在鉴权 / 字段校验 / 归因解析 / Network 归属校验之后、写库之前：
-  // 既保住既有 4xx 语义（非法点击、跨 Network 伪造不被忽略分支吞掉），又绝不产生假转化。
+  // #1188 P0-1：status 缺失或未命中配置/训练类型时，按 POSTBACK_STATUS_MODE 决定忽略（默认）或允许。
+  // 无论何种结果均返回 HTTP 200 并写入完整入站日志（含 payout/revenue/url 等，便于追溯）。
   const statusMode = postbackStatusMode(env.POSTBACK_STATUS_MODE);
   if (!normalizedStatus.recognized && statusMode !== "allow") {
     const reason = normalizedStatus.status === undefined ? "missing_status" : "unsupported_status";
-    // 软指标表（admin_logs）：写失败不阻断，忽略语义不受日志可用性影响。
-    await batchInsertAdminLogs(env.DB, [
-      {
-        category: "postback",
-        action: "ignored",
-        error: reason,
-        metadata: JSON.stringify({
-          reason,
-          status_raw: normalizedStatus.statusRaw ?? null,
-          mode: statusMode,
-          conversion_id: body.conversionId,
-          click_id: body.clickId.slice(0, 256),
-        }),
+    await recordInboundLog({
+      action: "ignored",
+      status: 200,
+      error: reason,
+      entityType: campaignEntity?.entityType,
+      entityId: campaignEntity?.entityId,
+      metadataObj: {
+        http_status: 200,
+        logical_status: 202,
+        recorded: false,
+        retryable: false,
+        reason,
+        status_raw: normalizedStatus.statusRaw ?? null,
+        mode: statusMode,
+        conversion_id: body.conversionId,
+        click_id: body.clickId.slice(0, 256),
+        payout: payout ?? null,
+        revenue: revenue ?? null,
+        currency: currency ?? null,
       },
-    ]);
+    });
     if (statusMode === "warn") {
       console.warn("[postback] ignored untrained status", {
         reason,
@@ -432,7 +544,18 @@ postback.on(["GET", "POST"], "/", async (c) => {
         conversionId: body.conversionId,
       });
     }
-    return c.json({ ok: true, status: 202, ignored: reason }, 202);
+    return c.json(
+      {
+        ok: true,
+        status: 200,
+        ignored: reason,
+        message:
+          reason === "missing_status"
+            ? "Postback received but ignored because status parameter is missing."
+            : `Postback received but ignored because status '${normalizedStatus.statusRaw ?? ""}' is not configured.`,
+      },
+      200,
+    );
   }
 
   // #1188 F2：当允许缺省 tid 时，按 clickId + 规范 status 派生稳定键（Keitaro 同 subid 覆写语义）。
@@ -455,17 +578,17 @@ postback.on(["GET", "POST"], "/", async (c) => {
     conversionId: persistedConversionId,
     rawTid: body.conversionId,
     clickId: clickPayload.clickId,
-    campaignId: body.campaignId ?? clickPayload.campaignId,
-    offerId: body.offerId ?? clickPayload.offerId,
-    flowId: body.flowId ?? clickPayload.flowId,
-    landingId: body.landingId ?? clickPayload.landingId,
-    sourceId: body.sourceId ?? clickPayload.sourceId,
+    campaignId: clickPayload.campaignId || body.campaignId,
+    offerId: clickPayload.offerId || body.offerId,
+    flowId: clickPayload.flowId || body.flowId,
+    landingId: clickPayload.landingId || body.landingId,
+    sourceId: clickPayload.sourceId || body.sourceId,
     revenue,
     payout,
     cost,
     currency,
     networkScope,
-    isUnique: body.isUnique === true,
+    isUnique,
     status: normalizedStatus.status,
     statusRaw: normalizedStatus.statusRaw,
     createdAt,
@@ -507,7 +630,12 @@ postback.on(["GET", "POST"], "/", async (c) => {
       };
     }
   } catch {
-    return c.json({ ok: false, status: 503, error: "outbound configuration lookup unavailable" }, 503);
+    return failServer(
+      503,
+      "outbound configuration lookup unavailable",
+      { click_id: clickPayload.clickId, conversion_id: body.conversionId },
+      campaignEntity,
+    );
   }
   // #290：结算策略消费——payout/currency 默认值按 Offer 配置裁决（Keitaro creating-offer 口径，
   // 见 resolveConversionPayout）；落库与出站 S2S（buildPostbackRequests 的 {payout}/{currency} 宏）
@@ -532,6 +660,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
     rec.payoutAccount = payConv.ok ? payConv.amount : null;
   }
   const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
+  const destinationUrls = requests.map((request) => sanitizeLoggedUrl(request.url));
 
   try {
     const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(
@@ -558,15 +687,43 @@ postback.on(["GET", "POST"], "/", async (c) => {
       }
     }
     if (transitionRejected) {
-      return c.json(
-        {
-          ok: false,
-          status: 400,
-          error: `illegal conversion status transition: ${currentStatus} -> ${rec.status}`,
-        },
+      return rejectWith200(
         400,
+        `illegal conversion status transition: ${currentStatus} -> ${rec.status}`,
+        `Illegal conversion status transition: ${currentStatus} -> ${rec.status}.`,
+        {
+          click_id: rec.clickId,
+          conversion_id: body.conversionId,
+          current_status: currentStatus,
+          next_status: rec.status,
+        },
+        campaignEntity,
       );
     }
+
+    await recordInboundLog({
+      action: "inbound_ok",
+      status: 200,
+      entityType: rec.campaignId ? "campaign_id" : authEntity?.entityType,
+      entityId: rec.campaignId || authEntity?.entityId,
+      metadataObj: {
+        http_status: 200,
+        logical_status: 200,
+        recorded: true,
+        retryable: false,
+        click_id: clickPayload.clickId,
+        conversion_id: body.conversionId,
+        destination_urls: destinationUrls,
+        status: rec.status ?? null,
+        status_raw: rec.statusRaw ?? null,
+        payout: rec.payout ?? null,
+        revenue: rec.revenue ?? null,
+        currency: rec.currency ?? null,
+        inserted,
+        changes,
+        attribution,
+      },
+    });
 
     const deliver = async () => {
       try {
@@ -617,9 +774,26 @@ postback.on(["GET", "POST"], "/", async (c) => {
       },
     });
   } catch (e: unknown) {
-    if (e instanceof AttributionConflictError)
-      return c.json({ ok: false, status: 409, error: "conversion attribution conflict" }, 409);
+    if (e instanceof AttributionConflictError) {
+      return rejectWith200(
+        409,
+        "conversion attribution conflict",
+        "Conversion attribution conflict: this conversion belongs to a different click.",
+        { click_id: rec.clickId, conversion_id: body.conversionId },
+        campaignEntity,
+      );
+    }
     // D1 写失败 → 502（5xx 语义，可重试）；不把写入异常伪装成 2xx
-    return c.json({ ok: false, status: 502, error: "conversion write unavailable" }, 502);
+    return failServer(
+      502,
+      "conversion write unavailable",
+      { click_id: rec.clickId, conversion_id: body.conversionId },
+      campaignEntity,
+    );
   }
-});
+}
+
+// 联盟侧 URL 校验可能带尾斜杠或探测 HEAD/OPTIONS；两种路径都返回 200。
+postback.on(["GET", "POST", "HEAD"], "/", handlePostback);
+postback.on(["GET", "POST", "HEAD"], "/*", handlePostback);
+postback.options("*", (c) => c.body(null, 200));

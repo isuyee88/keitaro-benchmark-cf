@@ -491,7 +491,7 @@ test("#272 Received postbacks uses Approved/Rejected conversion states with no i
   await expect(card("unposted")).toHaveCount(0);
 
   // 与 tab 内表格同源：搜索过滤后四卡联动。
-  await page.getByLabel("日志搜索").fill("c4");
+  await page.getByLabel("Log search").fill("c4");
   await expect(card("total")).toHaveText(/Total\s*1/);
   await expect(card("approved")).toHaveText(/Approved\s*0/);
   await expect(card("rejected")).toHaveText(/Rejected\s*1/);

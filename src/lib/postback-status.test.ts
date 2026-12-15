@@ -90,11 +90,12 @@ describe("normalizePostbackStatus", () => {
 });
 
 describe("postbackStatusMode", () => {
-  it("defaults to ignore and accepts warn/allow (case/space tolerant)", () => {
-    expect(postbackStatusMode(undefined)).toBe("ignore");
-    expect(postbackStatusMode("")).toBe("ignore");
-    expect(postbackStatusMode("unexpected")).toBe("ignore");
+  it("defaults to allow and accepts explicit ignore/warn (case/space tolerant)", () => {
+    expect(postbackStatusMode(undefined)).toBe("allow");
+    expect(postbackStatusMode("")).toBe("allow");
+    expect(postbackStatusMode("unexpected")).toBe("allow");
     expect(postbackStatusMode("warn")).toBe("warn");
+    expect(postbackStatusMode(" IGNORE ")).toBe("ignore");
     expect(postbackStatusMode(" ALLOW ")).toBe("allow");
   });
 });

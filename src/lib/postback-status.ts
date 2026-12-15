@@ -24,13 +24,13 @@ const TRAINING_TYPE_BY_PARAMETER = new Map<string, string>(
  * 若把规范状态误判为「未训练」丢弃，会让续费/续订回传静默消失。 */
 const CANONICAL_STATUS_IDS = new Set<string>(POSTBACK_STATUSES);
 
-/** #1188 P0-1 灰度开关取值：ignore（默认，Keitaro「忽略并记日志」）/ warn（同样不入账，额外结构化告警）/ allow（旧行为）。 */
+/** #1188 P0-1 灰度开关取值：allow（默认，缺 status 也入账）/ warn（不入账并告警）/ ignore（不入账并记日志）。 */
 export type PostbackStatusMode = "ignore" | "warn" | "allow";
 
-/** POSTBACK_STATUS_MODE 解析：未知值/缺省一律 ignore（安全默认），仅显式 warn/allow 才放宽。 */
+/** POSTBACK_STATUS_MODE 解析：未知值/缺省一律 allow（不因 status 字段丢转化），仅显式 ignore/warn 才拦截。 */
 export function postbackStatusMode(value: string | undefined): PostbackStatusMode {
   const mode = value?.trim().toLowerCase();
-  return mode === "warn" || mode === "allow" ? mode : "ignore";
+  return mode === "warn" || mode === "ignore" ? mode : "allow";
 }
 
 export type PostbackStatusResult =

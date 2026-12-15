@@ -353,9 +353,10 @@ describe("Postback outbound integration", () => {
       mockEnv,
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       ok: false,
+      status: 400,
       error: "illegal conversion status transition: trash -> sale",
     });
     expect(drainSpy).not.toHaveBeenCalled();
@@ -515,7 +516,7 @@ describe("Postback outbound integration", () => {
     );
   });
 
-  it("redacts query values before storing postback URLs in admin logs", () => {
+  it("keeps the complete outbound URL for diagnostics while masking secret query values", () => {
     const logs = adminLogs.postbackResultsToLogs(
       [
         {
@@ -530,16 +531,19 @@ describe("Postback outbound integration", () => {
       "camp1",
     );
 
-    expect(logs[0].url).toBe("https://affiliate.example");
-    expect(JSON.stringify(logs)).not.toContain("click-secret");
+    expect(logs[0].url).toBe(
+      "https://affiliate.example/pixel?click_id=click-secret&conversion_id=conv-secret&token=***",
+    );
+    expect(logs[0].url).toContain("click-secret");
+    expect(logs[0].url).toContain("conv-secret");
     expect(JSON.stringify(logs)).not.toContain("api-secret");
   });
 
-  it("redacts identifiers and credentials embedded in outbound URL paths", () => {
+  it("retains paths/identifiers but strips credentials embedded in outbound URLs", () => {
     const logs = adminLogs.postbackResultsToLogs(
       [
         {
-          url: "https://affiliate.example/cb/click-secret/conversion-secret/api-secret",
+          url: "https://user:private-password@affiliate.example/cb/click-1/conversion-2?token=api-secret",
           method: "GET",
           status: 200,
           latency: 12,
@@ -550,8 +554,10 @@ describe("Postback outbound integration", () => {
       "net1",
     );
 
-    expect(logs[0].url).toBe("https://affiliate.example");
-    expect(JSON.stringify(logs)).not.toContain("click-secret");
+    expect(logs[0].url).toBe("https://affiliate.example/cb/click-1/conversion-2?token=***");
+    expect(logs[0].url).toContain("click-1");
+    expect(logs[0].url).toContain("conversion-2");
+    expect(JSON.stringify(logs)).not.toContain("private-password");
     expect(JSON.stringify(logs)).not.toContain("api-secret");
   });
 });

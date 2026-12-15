@@ -32,7 +32,7 @@ async function seedQueue() {
       )
       .bind(
         `conversion-${index}`,
-        "https://user:private-password@partner.example/private-path?secret=private-query",
+        "https://user:private-password@partner.example/callback?secret=private-query&tid=conversion-" + index,
         state,
         index,
         "2026-11-10T00:00:00.000Z",
@@ -51,7 +51,12 @@ async function seedAttempts() {
       .prepare(
         `INSERT INTO admin_logs (category, action, entity_type, entity_id, method, url, status, error, metadata, created_at) VALUES ('postback', 'outbound_fetch', 'campaign_id', '7', 'GET', ?, ?, ?, ?, '2026-11-10T00:00:00.000Z')`,
       )
-      .bind("https://user:private-password@partner.example/private-path?secret=private-query", status, error, metadata)
+      .bind(
+        "https://user:private-password@partner.example/callback?secret=private-query&tid=conversion-attempt",
+        status,
+        error,
+        metadata,
+      )
       .run();
   }
   await db
@@ -81,7 +86,7 @@ describe("S2S read APIs (#272)", () => {
     expect(body.nextCursor).toBe(4);
     expect(body.rows[0]).toMatchObject({
       state: "failed",
-      destination: "https://partner.example",
+      destination: "https://partner.example/callback?secret=***&tid=conversion-4",
       error: "delivery_error",
     });
     expect(JSON.stringify(body)).not.toMatch(/private-|lease_token|"body"/);
@@ -122,7 +127,14 @@ describe("S2S read APIs (#272)", () => {
     expect(body.rows[0]).toMatchObject({ state: "failed", error: "network_error", attempts: null, queueState: null });
     expect(body.rows[1].error).toBe("timeout");
     const next = (await (await get("?limit=2&before_id=3")).json()) as any;
-    expect(next.rows[1]).toMatchObject({ state: "succeeded", attempts: 2, queueState: "delivered" });
+    expect(next.rows[1]).toMatchObject({
+      state: "succeeded",
+      attempts: 2,
+      queueState: "delivered",
+      destination: "https://partner.example/callback?secret=***&tid=conversion-attempt",
+      retryable: false,
+      terminal: false,
+    });
     expect(next.rows[0].error).toBe("http_error");
     expect(JSON.stringify([body, next])).not.toMatch(/private-|metadata/);
     const filtered = (await (
@@ -213,7 +225,7 @@ describe("S2S read APIs (#272)", () => {
     );
     await writeConversion(db, { conversionId: "test", clickId: "click", campaignId: "7", status: "sale" }, [
       {
-        url: "https://partner.example/private-path?secret=private-query",
+        url: "https://partner.example/callback?secret=private-query&tid=test",
         method: "POST",
         body: "private-body",
         entityType: "campaign_id",
@@ -233,9 +245,34 @@ describe("S2S read APIs (#272)", () => {
     const tasks = (await (await get("/queue")).json()) as any;
     const attempts = (await (await get()).json()) as any;
     expect(tasks.summary).toMatchObject({ total: 1, delivered: 1 });
-    expect(tasks.rows[0]).toMatchObject({ state: "delivered", attempts: 2, status: 204 });
+    expect(tasks.rows[0]).toMatchObject({
+      state: "delivered",
+      attempts: 2,
+      status: 204,
+      conversionId: "test",
+      clickId: "click",
+      destination: "https://partner.example/callback?secret=***&tid=test",
+    });
     expect(attempts.summary).toEqual({ total: 2, succeeded: 1, failed: 1 });
-    expect(JSON.stringify([tasks, attempts])).not.toContain("private-");
+    expect(attempts.rows[0]).toMatchObject({
+      state: "succeeded",
+      queueState: "delivered",
+      conversionId: "test",
+      clickId: "click",
+      retryable: false,
+      terminal: false,
+    });
+    expect(attempts.rows[1]).toMatchObject({
+      state: "failed",
+      queueState: "deferred",
+      conversionId: "test",
+      clickId: "click",
+      retryable: true,
+      terminal: false,
+    });
+    const serialized = JSON.stringify([tasks, attempts]);
+    expect(serialized).not.toContain("private-query");
+    expect(serialized).not.toContain("private-body");
   });
 
   // #298：S2S 日志保留 outbox 真实写入的分支代码并给出可读 reason；未知串仍折叠为 delivery_error。
@@ -283,6 +320,41 @@ describe("S2S read APIs (#272)", () => {
       ["succeeded", null, null],
       ["failed", "http_error", "Destination responded with a non-2xx status"],
     ]);
+  });
+
+  it("surfaces terminal non-retryable failures with conversion/click identity and full destination URL", async () => {
+    await db
+      .prepare(
+        `INSERT INTO admin_logs (category, action, entity_type, entity_id, method, url, status, error, metadata, created_at)
+         VALUES ('postback', 'outbound_fetch', 'source_id', '198', 'GET', ?, 400, 'HTTP 400', ?, '2026-11-10T00:00:00.000Z')`,
+      )
+      .bind(
+        "https://partner.example/cb?tid=conv-terminal&payout=12.5&token=***",
+        JSON.stringify({
+          attempts: 1,
+          queueState: "failed",
+          conversion_id: "conv-terminal",
+          click_id: "click-terminal",
+          revenue: 12.5,
+          payout: 12.5,
+          currency: "USD",
+          retryable: false,
+          terminal: true,
+          failure_reason: "non_retryable_status",
+        }),
+      )
+      .run();
+    const body = (await (await get("?entity_id=198")).json()) as any;
+    expect(body.rows[0]).toMatchObject({
+      state: "failed",
+      destination: "https://partner.example/cb?tid=conv-terminal&payout=12.5&token=***",
+      conversionId: "conv-terminal",
+      clickId: "click-terminal",
+      retryable: false,
+      terminal: true,
+      failureReason: "non_retryable_status",
+      error: "http_error",
+    });
   });
 
   it("reuses bounded summary cache on cursor pagination and refreshes on un-cursored query (#628)", async () => {
