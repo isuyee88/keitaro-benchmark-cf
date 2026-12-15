@@ -1125,7 +1125,7 @@ describe("postback HTTP 200 compatibility & complete inbound admin_logs", () => 
       expect(await r4.json()).toMatchObject({ ok: true, status: 200 });
 
       const rows = db.raw
-        .prepare("SELECT category, action, method, url, status, error FROM admin_logs ORDER BY id ASC")
+        .prepare("SELECT category, action, method, url, status, error, metadata FROM admin_logs ORDER BY id ASC")
         .all() as Array<{
         category: string;
         action: string;
@@ -1133,6 +1133,7 @@ describe("postback HTTP 200 compatibility & complete inbound admin_logs", () => 
         url: string;
         status: number;
         error: string | null;
+        metadata: string | null;
       }>;
       expect(rows).toHaveLength(4);
       expect(rows.map((r) => `${r.category}:${r.action}:${r.status}`)).toEqual([
@@ -1143,8 +1144,16 @@ describe("postback HTTP 200 compatibility & complete inbound admin_logs", () => 
       ]);
       expect(rows[1].url).toContain("key=***");
       expect(rows[1].url).not.toContain("super-secret-wrong");
+      expect(rows[1].url).toContain("http://localhost/api/postback");
       expect(rows[3].url).toContain("key=***");
       expect(rows[3].url).not.toContain(validKey);
+      expect(JSON.parse(rows[3].metadata ?? "{}")).toMatchObject({
+        recorded: true,
+        retryable: false,
+        conversion_id: "log-ok-1",
+        destination_urls: [],
+      });
+      expect(JSON.parse(rows[1].metadata ?? "{}")).toMatchObject({ recorded: false, retryable: false });
     } finally {
       db.close();
     }

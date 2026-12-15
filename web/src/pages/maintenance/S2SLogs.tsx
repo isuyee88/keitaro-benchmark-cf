@@ -25,6 +25,34 @@ const LABELS: Record<string, string> = {
   failed: "Failed",
   succeeded: "Succeeded",
 };
+
+function queueDeliveryLabel(state: string): string {
+  if (state === "failed") return "Final failure — no further automatic retry";
+  if (state === "delivered") return "Delivered";
+  if (state === "retry_pending") return "Automatic retry scheduled";
+  if (state === "in_flight") return "Delivery in progress";
+  return "Waiting for first attempt";
+}
+
+function attemptDeliveryLabel(row: {
+  state: string;
+  queueState: string | null;
+  retryable?: boolean | null;
+  terminal?: boolean | null;
+  failureReason?: string | null;
+  nextAttemptAt?: string | null;
+}): string {
+  if (row.queueState === "delivered" || row.state === "succeeded") return "Delivered";
+  if (row.terminal === true || row.queueState === "failed") {
+    const why = row.failureReason?.replaceAll("_", " ");
+    return why ? `Final failure — ${why}` : "Final failure — no further automatic retry";
+  }
+  if (row.retryable === true || row.queueState === "deferred") {
+    return row.nextAttemptAt ? `Retry scheduled · ${row.nextAttemptAt}` : "Retry scheduled";
+  }
+  return "Delivery failed";
+}
+
 export default function S2SLogs() {
   const [view, setView] = useState<S2SView>("queue");
   const [draft, setDraft] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
@@ -80,8 +108,8 @@ export default function S2SLogs() {
         {view === "queue"
           ? "One row per delivery task. Retries belong to the same task."
           : "One row per recorded delivery attempt. A task can have several attempts; historical attempts are kept independently."}{" "}
-        Times and date filters use UTC. Totals cover all matching records, across pages. Destinations show the origin
-        only.{" "}
+        Times and date filters use UTC. Totals cover all matching records, across pages. Destinations show the full URL
+        with secret values masked.{" "}
         {view === "queue"
           ? "Date filters select when the task was created."
           : "Date filters select when the attempt was recorded."}
@@ -205,9 +233,9 @@ export default function S2SLogs() {
                     accessor: "destination",
                     title: "Destination",
                     render: (row) => (
-                      <>
-                        {row.method} {row.destination}
-                      </>
+                      <div className="whitespace-normal">
+                        <span>{row.method}</span> <span className="break-all font-mono text-xs">{row.destination}</span>
+                      </div>
                     ),
                   },
                   {
@@ -238,6 +266,8 @@ export default function S2SLogs() {
                         {view === "queue" ? (
                           <>
                             <div>Conversion: {row.conversionId}</div>
+                            <div>Click: {row.clickId ?? "—"}</div>
+                            <div>{queueDeliveryLabel(row.state)}</div>
                             <div>Updated: {row.updatedAt}</div>
                             <div>
                               {row.state === "waiting" || row.state === "retry_pending"
@@ -249,8 +279,11 @@ export default function S2SLogs() {
                           </>
                         ) : (
                           <>
+                            <div>Conversion: {row.conversionId ?? "—"}</div>
+                            <div>Click: {row.clickId ?? "—"}</div>
                             <div>{row.latencyMs == null ? "Latency unavailable" : `${row.latencyMs} ms`}</div>
                             <div>{row.queueState ?? "Legacy attempt"}</div>
+                            <div>{attemptDeliveryLabel(row)}</div>
                           </>
                         )}
                       </div>

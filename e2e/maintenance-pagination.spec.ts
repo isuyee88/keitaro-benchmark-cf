@@ -135,7 +135,7 @@ test("#528 Traffic search runs on the server and finds a click beyond the first 
     page.getByText(/Search runs on the server and covers every record in the window, not just this page/),
   ).toBeVisible();
   // click 0002 只在第二页；服务端检索应一次命中，无需翻页。
-  await page.getByLabel("日志搜索").fill("0002");
+  await page.getByLabel("Log search").fill("0002");
   await expect(page.getByTestId("logs-table")).toContainText("0002");
   await expect(page.getByTestId("logs-table")).not.toContainText("0003");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
@@ -146,7 +146,7 @@ test("#528 Traffic search runs on the server and finds a click beyond the first 
   expect(search.searchParams.has("before")).toBe(false);
   expect(state.requests.at(-1)!.searchParams.has("q")).toBe(true);
   // 清空检索回到完整第一页。
-  await page.getByLabel("日志搜索").fill("");
+  await page.getByLabel("Log search").fill("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await expect(page.getByTestId("logs-table")).toContainText("0103");
   expect(state.unexpected).toEqual([]);
@@ -183,7 +183,7 @@ test("#528 Received postbacks search by conversion id on the server", async ({ p
   await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   // conversion-0002 只在第二页。
-  await page.getByLabel("日志搜索").fill("conversion-0002");
+  await page.getByLabel("Log search").fill("conversion-0002");
   await expect(page.getByTestId("logs-table")).toContainText("conversion-0002");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   const search = state.requests.filter((r) => r.searchParams.has("q")).at(-1)!;
@@ -219,14 +219,14 @@ test("#528 System search finds an old failure beyond the first page without pagi
     .getByTestId("maintenance-logs")
     .screenshot({ path: ".gstack/gallery-pagination-20261113/system-page-2.png" });
   // 从第二页发起检索，结果集回到第一页，且请求不再带游标。
-  await page.getByLabel("日志搜索").fill("old-system-failure");
+  await page.getByLabel("Log search").fill("old-system-failure");
   await expect(page.getByTestId("logs-table")).toContainText("old-system-failure");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   const search = state.requests.filter((r) => r.searchParams.has("q")).at(-1)!;
   expect(search.searchParams.get("q")).toBe("old-system-failure");
   expect(search.searchParams.has("before")).toBe(false);
   // 级别过滤同样在服务端执行。
-  await page.getByLabel("日志搜索").fill("");
+  await page.getByLabel("Log search").fill("");
   await page.getByTestId("logs-level").selectOption("error");
   // 输入去抖 300ms：清空检索后的请求才不带 q。
   await expect
@@ -242,7 +242,7 @@ test("#528 System search finds an old failure beyond the first page without pagi
   await expect(page.getByTestId("logs-table")).toContainText("ERROR");
   // 切 tab 清空检索并开新窗口。
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
-  await expect(page.getByLabel("日志搜索")).toHaveValue("");
+  await expect(page.getByLabel("Log search")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   expect(state.unexpected).toEqual([]);
 });
@@ -250,7 +250,7 @@ test("#528 System search finds an old failure beyond the first page without pagi
 test("#535 switching tabs clears the first request and the System level", async ({ page }) => {
   const state = await fixture(page);
   await page.getByTestId("logs-level").selectOption("error");
-  await page.getByLabel("日志搜索").fill("old-system-failure");
+  await page.getByLabel("Log search").fill("old-system-failure");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–1");
   const start = state.requests.length;
   await page.getByRole("button", { name: "Traffic log", exact: true }).click();
@@ -272,7 +272,7 @@ test("#535 switching tabs clears the first request and the System level", async 
 test("#535 a pending search cannot leak into another tab after its debounce expires", async ({ page }) => {
   const state = await fixture(page);
   const start = state.requests.length;
-  await page.getByLabel("日志搜索").fill("stale-search");
+  await page.getByLabel("Log search").fill("stale-search");
   await page.getByRole("button", { name: "Received postbacks", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   await page.waitForTimeout(450);
@@ -359,11 +359,11 @@ test("SSL remains read-only and switching back starts a fresh System history win
   await expect(page.getByRole("navigation", { name: "Log pages" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Clean log", exact: true })).toBeDisabled();
-  await page.getByLabel("日志搜索").fill("does-not-match");
+  await page.getByLabel("Log search").fill("does-not-match");
   await expect(page.getByTestId("logs-table")).not.toContainText("TLS certificate");
   await page.clock.setFixedTime(new Date(LATER));
   await page.getByRole("button", { name: "System", exact: true }).click();
-  await expect(page.getByLabel("日志搜索")).toHaveValue("");
+  await expect(page.getByLabel("Log search")).toHaveValue("");
   await expect(page.getByTestId("logs-page-range")).toHaveText("1–100");
   const latest = state.requests.at(-1)!;
   expect(latest.searchParams.get("until_iso")).toBe(LATER);

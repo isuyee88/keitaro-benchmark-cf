@@ -35,6 +35,7 @@ import { drainPostbackOutbox } from "../lib/postback-outbox";
 import { batchInsertAdminLogs, postbackResultsToLogs, writeAuditLogs, type AdminLogEntry } from "../lib/admin-logs";
 import { safeEqual } from "../lib/auth";
 import { globalKeyMode, resolveNetworkByPostbackKey, sha256Hex } from "../lib/network-postback-key";
+import { sanitizeLoggedUrl } from "../lib/outbound-url";
 import { queryOne } from "../infra/db";
 
 const ct3 = createCt3();
@@ -173,27 +174,9 @@ function normalizeConversionDate(value: unknown): string | null | undefined {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-const SENSITIVE_QUERY_KEYS = new Set([
-  "key",
-  "postback_key",
-  "postbackkey",
-  "token",
-  "secret",
-  "password",
-  "api_key",
-  "apikey",
-  "auth",
-]);
-
-/** 脱敏入站回传 URL：保留调试必需的 subid/tid/status/payout 等参数，仅遮蔽密钥类参数。 */
+/** 入站回传 URL：保留完整 origin/path/query（密钥类参数值遮蔽），便于按 tid/subid 追溯。 */
 function redactInboundPostbackUrl(url: URL): string {
-  const safe = new URLSearchParams();
-  for (const [k, v] of url.searchParams) {
-    safe.append(k, SENSITIVE_QUERY_KEYS.has(k.toLowerCase()) ? "***" : v);
-  }
-  const qs = safe.toString();
-  const full = qs ? `${url.pathname}?${qs}` : url.pathname;
-  return full.length > 1024 ? `${full.slice(0, 1021)}...` : full;
+  return sanitizeLoggedUrl(url);
 }
 
 /** 金额/币种校验与批量导入共用（conversion-input.ts），避免两套口径漂移。 */
@@ -249,6 +232,9 @@ postback.on(["GET", "POST"], "/", async (c) => {
       metadataObj: {
         http_status: 200,
         logical_status: logicalStatus,
+        recorded: false,
+        // 返回 HTTP 200 后联盟平台通常不会自动重发：必须能看出这条转化未入账。
+        retryable: false,
         message,
         ...(extraMeta ?? {}),
       },
@@ -271,6 +257,9 @@ postback.on(["GET", "POST"], "/", async (c) => {
       metadataObj: {
         http_status: httpStatus,
         logical_status: httpStatus,
+        recorded: false,
+        // 5xx 保留给联盟平台重试。
+        retryable: true,
         ...(extraMeta ?? {}),
       },
     });
@@ -642,6 +631,8 @@ postback.on(["GET", "POST"], "/", async (c) => {
       metadataObj: {
         http_status: 200,
         logical_status: 202,
+        recorded: false,
+        retryable: false,
         reason,
         status_raw: normalizedStatus.statusRaw ?? null,
         mode: statusMode,
@@ -775,6 +766,7 @@ postback.on(["GET", "POST"], "/", async (c) => {
     rec.payoutAccount = payConv.ok ? payConv.amount : null;
   }
   const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
+  const destinationUrls = requests.map((request) => sanitizeLoggedUrl(request.url));
 
   try {
     const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(
@@ -823,8 +815,11 @@ postback.on(["GET", "POST"], "/", async (c) => {
       metadataObj: {
         http_status: 200,
         logical_status: 200,
+        recorded: true,
+        retryable: false,
         click_id: clickPayload.clickId,
         conversion_id: body.conversionId,
+        destination_urls: destinationUrls,
         status: rec.status ?? null,
         status_raw: rec.statusRaw ?? null,
         payout: rec.payout ?? null,
