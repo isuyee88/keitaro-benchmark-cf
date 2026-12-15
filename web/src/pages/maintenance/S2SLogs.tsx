@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
 import { Button, NativeSelect, TextInput } from "@mantine/core";
+import { useSearchParams } from "react-router";
 import {
   ATTEMPT_STATES,
-  EMPTY_S2S_LOG_FILTER,
   ENTITY_TYPES,
   type S2SLogFilter,
   TASK_STATES,
@@ -16,6 +16,7 @@ import CursorPager from "../../components/CursorPager";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 import { queryKeys } from "../../lib/query-keys";
+import { parseS2SQuery, s2sQueryParams } from "../../lib/maintenance-url";
 
 const LABELS: Record<string, string> = {
   waiting: "Waiting",
@@ -54,11 +55,27 @@ function attemptDeliveryLabel(row: {
 }
 
 export default function S2SLogs() {
-  const [view, setView] = useState<S2SView>("queue");
-  const [draft, setDraft] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
-  const [filters, setFilters] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
+  // #1547：view 与筛选入 URL（刷新/分享/后退恢复）；URL 是已应用筛选的唯一事实源。
+  const [params, setParams] = useSearchParams();
+  const urlState = useMemo(() => parseS2SQuery(params), [params]);
+  const view = urlState.view;
+  const filters = urlState.filter;
+  const [draft, setDraft] = useState<S2SLogFilter>(() => ({ ...urlState.filter }));
   const [cursors, setCursors] = useState<(number | null)[]>([null]);
   const [validation, setValidation] = useState("");
+  // URL 变化（提交筛选 / 切 view / 浏览器后退前进 / 分享直达）时把草稿与分页同步到已应用状态。
+  const urlKey = `${view}|${JSON.stringify(filters)}`;
+  const [prevUrlKey, setPrevUrlKey] = useState(urlKey);
+  if (prevUrlKey !== urlKey) {
+    setPrevUrlKey(urlKey);
+    setDraft({ ...filters });
+    setCursors([null]);
+    setValidation("");
+  }
+  const updateUrl = (next: { view: S2SView; filter: S2SLogFilter }) => {
+    const current = new URLSearchParams(location.search);
+    setParams(s2sQueryParams(current, next));
+  };
   const cursor = cursors.at(-1);
   const query = useQuery({
     queryKey: queryKeys.logs.s2s(view, filters, cursor),
@@ -76,11 +93,10 @@ export default function S2SLogs() {
   const states = view === "queue" ? TASK_STATES : ATTEMPT_STATES;
   const data = !query.isError && !query.isPending ? query.data : undefined;
   const switchView = (next: S2SView) => {
-    setView(next);
-    setDraft({ ...draft, state: "" });
-    setFilters({ ...filters, state: "" });
+    if (next === view) return;
     setCursors([null]);
     setValidation("");
+    updateUrl({ view: next, filter: { ...filters, state: "" } });
   };
   return (
     <section aria-label="S2S delivery logs">
@@ -123,8 +139,8 @@ export default function S2SLogs() {
             return;
           }
           setValidation("");
-          setFilters({ ...draft, entity_id: draft.entity_id.trim() });
           setCursors([null]);
+          updateUrl({ view, filter: { ...draft, entity_id: draft.entity_id.trim() } });
         }}
       >
         <label className="text-sm">

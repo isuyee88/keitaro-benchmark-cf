@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, NumberInput, Select, Table, TextInput } from "@mantine/core";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { apiFetch } from "../../lib/api";
+import { validateAlarmRuleDraft } from "../../lib/alarm-rule-form";
 
 export interface AlarmRuleDto {
   id: string;
@@ -26,35 +27,26 @@ function ruleThresholdText(rule: AlarmRuleDto): string {
   return `usage ≥ ${Math.round((rule.capRatio ?? 1) * 100)}%`;
 }
 
-function buildRulePayload(
-  metric: AlarmRuleDto["metric"],
-  channel: AlarmRuleDto["channel"],
-  threshold: number,
-  cooldownMin: number,
-) {
-  const base = { metric, channel, cooldownMs: Math.max(1, Math.round(cooldownMin)) * 60_000 };
-  if (metric === "roi") return { ...base, roiBelow: threshold };
-  if (metric === "conversionDrop") return { ...base, conversionDropRate: threshold };
-  return { ...base, capRatio: threshold };
-}
-
 function ChannelCooldownField({
   channel,
   cooldownMin,
+  cooldownError,
   onChannel,
   onCooldown,
 }: {
   channel: AlarmRuleDto["channel"];
   cooldownMin: string;
+  cooldownError?: string;
   onChannel: (v: AlarmRuleDto["channel"]) => void;
   onCooldown: (v: string) => void;
 }) {
   return (
-    <Group gap="xs" align="flex-end" wrap="wrap">
+    <Group gap="xs" align="flex-start" wrap="wrap">
       <Select
-        label="Channel / Cooldown (m)"
+        label="Channel"
         size="xs"
         w={120}
+        allowDeselect={false}
         data={[
           { value: "feishu", label: "Feishu" },
           { value: "console", label: "Console" },
@@ -63,12 +55,14 @@ function ChannelCooldownField({
         onChange={(v) => onChannel((v as AlarmRuleDto["channel"]) ?? "console")}
       />
       <NumberInput
-        aria-label="Cooldown minutes"
+        label="Cooldown (min)"
         size="xs"
         min={1}
-        w={84}
+        max={10080}
+        w={110}
         value={cooldownMin === "" ? undefined : Number(cooldownMin)}
         onChange={(v) => onCooldown(v == null ? "" : String(v))}
+        error={cooldownError}
       />
     </Group>
   );
@@ -86,6 +80,8 @@ function RuleCreateForm({
   const [channel, setChannel] = useState<AlarmRuleDto["channel"]>("feishu");
   const [threshold, setThreshold] = useState("0");
   const [cooldownMin, setCooldownMin] = useState("60");
+  // #1547：与后端告警规则 schema 同源；校验不通过时 Save 禁用并就地显示原因。
+  const validation = validateAlarmRuleDraft({ id, metric, channel, threshold, cooldownMin });
 
   const handleMetricChange = (next: AlarmRuleDto["metric"]) => {
     setMetric(next);
@@ -101,11 +97,13 @@ function RuleCreateForm({
         className="font-mono"
         value={id}
         onChange={(e) => setId(e.currentTarget.value)}
+        error={validation.errors.id}
       />
       <Select
         label="Metric"
         size="xs"
         data-testid="alarm-rule-metric"
+        allowDeselect={false}
         data={Object.entries(METRIC_LABELS).map(([k, label]) => ({ value: k, label }))}
         value={metric}
         onChange={(v) => handleMetricChange((v as AlarmRuleDto["metric"]) ?? "roi")}
@@ -116,20 +114,20 @@ function RuleCreateForm({
         data-testid="alarm-rule-threshold"
         value={threshold === "" ? undefined : Number(threshold)}
         onChange={(v) => setThreshold(v == null ? "" : String(v))}
+        error={validation.errors.threshold}
       />
       <ChannelCooldownField
         channel={channel}
         cooldownMin={cooldownMin}
+        cooldownError={validation.errors.cooldown ?? undefined}
         onChannel={setChannel}
         onCooldown={setCooldownMin}
       />
       <div className="flex items-end">
         <Button
           fullWidth
-          disabled={busy || !id.trim()}
-          onClick={() =>
-            onCreate(id.trim(), buildRulePayload(metric, channel, Number(threshold), Number(cooldownMin) || 60))
-          }
+          disabled={busy || !validation.ok}
+          onClick={() => validation.payload && onCreate(id.trim(), validation.payload)}
           data-testid="alarm-rule-save"
         >
           Save Rule
@@ -197,9 +195,10 @@ function AlarmRulesList({
   );
 }
 
-export default function AlarmRulesSection() {
+function useAlarmRulesState() {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["alarm-rules"],
@@ -213,22 +212,33 @@ export default function AlarmRulesSection() {
       }),
     onSuccess: () => {
       setError(null);
+      setNotice("Alarm rule saved.");
       void qc.invalidateQueries({ queryKey: ["alarm-rules"] });
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => {
+      setNotice(null);
+      setError(e.message);
+    },
   });
   const remove = useMutation<unknown, Error, string>({
     mutationFn: (id) => apiFetch(`/api/admin/alarm-rules/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSuccess: () => {
       setError(null);
+      setNotice("Alarm rule deleted.");
       setPendingDeleteId(null);
       void qc.invalidateQueries({ queryKey: ["alarm-rules"] });
     },
     onError: (e) => {
       setPendingDeleteId(null);
+      setNotice(null);
       setError(e.message);
     },
   });
+  return { error, notice, pendingDeleteId, setPendingDeleteId, query, save, remove };
+}
+
+export default function AlarmRulesSection() {
+  const { error, notice, pendingDeleteId, setPendingDeleteId, query, save, remove } = useAlarmRulesState();
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="alarm-rules-section">
@@ -243,6 +253,11 @@ export default function AlarmRulesSection() {
         busy={save.isPending || remove.isPending}
         onCreate={(id, payload) => save.mutate({ id, payload })}
       />
+      {notice && (
+        <p role="status" data-testid="alarm-rule-notice" className="text-xs text-[var(--tc-pos)]">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-[var(--tc-neg)]">
           {error}

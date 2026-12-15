@@ -443,7 +443,12 @@ export default function ImportConversions() {
           accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
           className="sr-only"
           data-testid="import-file"
-          onChange={(e) => void onFile(e.target.files?.[0])}
+          onChange={(e) => {
+            // #1547：选完即清空 input value，使同一文件再次选择也能触发 change 重新读取。
+            const picked = e.target.files?.[0];
+            e.target.value = "";
+            void onFile(picked);
+          }}
         />
         <button type="button" className="tc-btn" onClick={() => fileRef.current?.click()}>
           Choose CSV / TSV
@@ -478,6 +483,7 @@ export default function ImportConversions() {
 
       {error && (
         <p
+          role="alert"
           className="mb-4 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]"
           data-testid="import-error"
         >
@@ -487,10 +493,10 @@ export default function ImportConversions() {
 
       {file && (
         <>
-          <div className="mb-6 grid max-w-4xl grid-cols-2 gap-3" data-testid="import-mapping">
+          <div className="mb-6 grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2" data-testid="import-mapping">
             {IMPORT_FIELDS.map((f) => (
-              <label key={f.key} className="flex items-center gap-3 text-sm">
-                <span className="w-[130px] shrink-0 text-[var(--tc-muted)]">
+              <label key={f.key} className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">
+                <span className="shrink-0 text-[var(--tc-muted)] sm:w-[130px]">
                   {f.label}
                   {f.required && <span className="text-[var(--tc-danger-accent)]"> *</span>}
                 </span>
@@ -586,11 +592,16 @@ export default function ImportConversions() {
                 Cancel
               </button>
             )}
-            {progress && <span className="text-sm text-[var(--tc-muted)]">{progress}</span>}
+            {progress && (
+              <span role="status" data-testid="import-progress" className="text-sm text-[var(--tc-muted)]">
+                {progress}
+              </span>
+            )}
           </div>
 
           {(dry || runSummary) && (
             <div
+              role="status"
               className="mb-4 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm"
               data-testid="import-summary"
             >
@@ -667,6 +678,11 @@ export default function ImportConversions() {
                   ] satisfies DataTableColumn<LocalIssue & { __i: number }>[]
                 }
               />
+              {shownErrors.length > 50 && (
+                <p className="mt-2 text-xs text-[var(--tc-muted)]" data-testid="import-errors-truncated">
+                  Showing the first 50 of {shownErrors.length} issues. Download the error report for the complete list.
+                </p>
+              )}
             </div>
           )}
         </>
