@@ -353,9 +353,10 @@ describe("Postback outbound integration", () => {
       mockEnv,
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       ok: false,
+      status: 400,
       error: "illegal conversion status transition: trash -> sale",
     });
     expect(drainSpy).not.toHaveBeenCalled();

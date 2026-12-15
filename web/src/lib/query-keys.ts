@@ -88,8 +88,18 @@ export const queryKeys = {
     maintenance: {
       rollupStatus: (revision: string, page: number, cursor: unknown, query: string, level: string) =>
         ["rollup-status", "maintenance", revision, page, cursor, query, level] as const,
-      systemAdminLogs: (revision: string, page: number, cursor: unknown, query: string, level: string) =>
-        ["system-admin-logs", "maintenance", revision, page, cursor, query, level] as const,
+      systemAdminLogs: (
+        revision: string,
+        page: number,
+        cursor: unknown,
+        query: string,
+        level: string,
+        category = "",
+        action = "",
+      ) =>
+        category || action
+          ? (["system-admin-logs", "maintenance", revision, page, cursor, query, level, category, action] as const)
+          : (["system-admin-logs", "maintenance", revision, page, cursor, query, level] as const),
       receivedPostbacks: (revision: string, page: number, cursor: unknown, query: string) =>
         ["maintenance-received", revision, page, cursor, query] as const,
       traffic: (revision: string, page: number, cursor: unknown, query: string) =>

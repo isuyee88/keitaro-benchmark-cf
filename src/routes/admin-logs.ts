@@ -19,8 +19,7 @@ const escapeSqlLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${c
 
 export const adminLogs = new Hono<{ Bindings: Env }>();
 
-const SYSTEM_LOG_CATEGORIES = ["click_404", "click_blocked", "cron", "maintenance"] as const;
-
+// 系统日志不隐藏任何 category：所有进出（postback 入站/出站/忽略、s2s、click_404/click_blocked、cron、maintenance、auth、alarm、capi、ipdb、settings、user 等）全部可查，支持按 category/action/level/q 筛选。
 interface SystemAdminLogRow {
   id: number;
   category: string;
@@ -35,28 +34,39 @@ interface SystemAdminLogRow {
   created_at: string;
 }
 
+const VALID_TOKEN_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
 function buildSystemLogQuery(opts: {
   until: string;
   before?: string;
+  category?: string;
+  action?: string;
   level?: "ok" | "error";
   q?: string;
   limit: number;
 }) {
-  const placeholders = SYSTEM_LOG_CATEGORIES.map(() => "?").join(",");
-  const where = [`category IN (${placeholders})`, "created_at < ?"];
-  const params: (string | number)[] = [...SYSTEM_LOG_CATEGORIES, opts.until];
+  const where = ["created_at < ?"];
+  const params: (string | number)[] = [opts.until];
   if (opts.before) {
     where.push("created_at < ?");
     params.push(opts.before);
+  }
+  if (opts.category) {
+    where.push("category = ?");
+    params.push(opts.category);
+  }
+  if (opts.action) {
+    where.push("action = ?");
+    params.push(opts.action);
   }
   if (opts.level === "error") where.push("(status >= 400 OR error IS NOT NULL)");
   else if (opts.level === "ok") where.push("(status IS NULL OR status < 400) AND error IS NULL");
   if (opts.q) {
     const like = `%${escapeSqlLike(opts.q)}%`;
     where.push(
-      "(category LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR COALESCE(entity_id, '') LIKE ? ESCAPE '\\' OR COALESCE(url, '') LIKE ? ESCAPE '\\' OR COALESCE(error, '') LIKE ? ESCAPE '\\' OR COALESCE(metadata, '') LIKE ? ESCAPE '\\')",
+      "(category LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR COALESCE(method, '') LIKE ? ESCAPE '\\' OR COALESCE(entity_id, '') LIKE ? ESCAPE '\\' OR COALESCE(url, '') LIKE ? ESCAPE '\\' OR COALESCE(error, '') LIKE ? ESCAPE '\\' OR COALESCE(metadata, '') LIKE ? ESCAPE '\\')",
     );
-    params.push(like, like, like, like, like, like);
+    params.push(like, like, like, like, like, like, like);
   }
   params.push(opts.limit + 1);
   return {
@@ -66,32 +76,71 @@ function buildSystemLogQuery(opts: {
   };
 }
 
-adminLogs.get("/system", async (c) => {
-  c.header("Cache-Control", "no-store");
+type ParsedSystemLogParams =
+  | {
+      ok: true;
+      limit: number;
+      level?: "ok" | "error";
+      category?: string;
+      action?: string;
+      q?: string;
+      until: string;
+      before?: string;
+    }
+  | { ok: false; error: string };
+
+function parseOptionalToken(
+  raw: string | undefined,
+  name: string,
+): { ok: true; value?: string } | { ok: false; error: string } {
+  const trimmed = raw?.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  return VALID_TOKEN_RE.test(trimmed) ? { ok: true, value: trimmed } : { ok: false, error: `bad ${name}` };
+}
+
+function parseSystemLogRequest(c: {
+  req: { query(name: string): string | undefined; queries(name: string): string[] | undefined };
+}): ParsedSystemLogParams {
   const limit = Number(c.req.query("limit") ?? 100);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-    return c.json({ ok: false, error: "bad limit, 1..200 required" }, 400);
+    return { ok: false, error: "bad limit, 1..200 required" };
   }
   const rawLevel = c.req.query("level");
   if (rawLevel !== undefined && rawLevel !== "ok" && rawLevel !== "error") {
-    return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
+    return { ok: false, error: "bad level, ok|error required" };
   }
-  let q: string | undefined;
+  const category = parseOptionalToken(c.req.query("category"), "category");
+  if (!category.ok) return category;
+  const action = parseOptionalToken(c.req.query("action"), "action");
+  if (!action.ok) return action;
   try {
-    q = parseLogSearch(c.req.queries("q"));
+    const q = parseLogSearch(c.req.queries("q"));
+    return {
+      ok: true,
+      limit,
+      level: rawLevel,
+      category: category.value,
+      action: action.value,
+      q,
+      until: c.req.query("until_iso") ?? new Date().toISOString(),
+      before: c.req.query("before"),
+    };
   } catch (error) {
-    return c.json({ ok: false, error: (error as Error).message }, 400);
+    return { ok: false, error: (error as Error).message };
   }
-  const query = buildSystemLogQuery({
-    until: c.req.query("until_iso") ?? new Date().toISOString(),
-    before: c.req.query("before"),
-    level: rawLevel,
-    q,
-    limit,
-  });
+}
+
+adminLogs.get("/system", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = parseSystemLogRequest(c);
+  if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+  const query = buildSystemLogQuery(parsed);
   try {
-    const rows = await queryAll<SystemAdminLogRow>(c.env.DB, query.sql, query.params);
-    const logs = rows.slice(0, limit).map((r) => ({
+    const [rows, categoryRows] = await Promise.all([
+      queryAll<SystemAdminLogRow>(c.env.DB, query.sql, query.params),
+      queryAll<{ category: string }>(c.env.DB, "SELECT DISTINCT category FROM admin_logs ORDER BY category ASC"),
+    ]);
+    const logs = rows.slice(0, parsed.limit).map((r) => ({
       id: r.id,
       category: r.category,
       entityType: r.entity_type,
@@ -104,7 +153,12 @@ adminLogs.get("/system", async (c) => {
       metadata: r.metadata,
       createdAt: r.created_at,
     }));
-    return c.json({ ok: true, logs, next_before: rows.length > limit ? (logs.at(-1)?.createdAt ?? null) : null });
+    return c.json({
+      ok: true,
+      logs,
+      categories: categoryRows.map((r) => r.category),
+      next_before: rows.length > parsed.limit ? (logs.at(-1)?.createdAt ?? null) : null,
+    });
   } catch {
     return c.json({ ok: false, status: 502, error: "System logs unavailable" }, 502);
   }
