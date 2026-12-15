@@ -2,6 +2,7 @@
 // 归档 = DELETE 软删除；本页列出归档行，支持 Restore / Delete permanently / Delete all archive。
 // 保留期读取 Settings → System 的 archiveRetentionDays，服务端在每次打开时清理过期行。
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { EntityName } from "../../lib/entities";
@@ -37,9 +38,24 @@ function when(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
+type ArchiveTab = EntityName | "users";
+
 export default function Archive() {
   const help = useHelp();
-  const [tab, setTab] = useState<EntityName | "users">("campaigns");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab") as ArchiveTab | null;
+  const tab: ArchiveTab = rawTab && TABS.some((t) => t.key === rawTab) ? rawTab : "campaigns";
+  const setTab = (next: ArchiveTab) => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next === "campaigns") p.delete("tab");
+        else p.set("tab", next);
+        return p;
+      },
+      { replace: true },
+    );
+  };
   const [confirmState, setConfirmState] = useState<{ kind: "all" } | { kind: "row"; row: ArchivedRow } | null>(null);
   const qc = useQueryClient();
   const queryEntity: EntityName = tab === "users" ? "offers" : tab;
@@ -78,18 +94,11 @@ export default function Archive() {
 
   return (
     <section data-testid="maintenance-archive">
-      <header className="mb-4 flex items-center gap-4">
-        <h1 className="page-title mb-0">Archive</h1>
-        <a
-          className="tc-link inline-flex items-center gap-1"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open("archive");
-          }}
-        >
+      <header className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="page-title !mb-0">Archive</h1>
+        <button type="button" className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
           How to work with archive?
-        </a>
+        </button>
         <button
           type="button"
           className="tc-link ml-auto text-[var(--tc-danger-accent)]"
@@ -118,14 +127,20 @@ export default function Archive() {
         )}
       </p>
 
-      <div className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm">
+      <div
+        role="tablist"
+        aria-label="Archive entities"
+        className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6"
+      >
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
+            role="tab"
+            aria-selected={tab === t.key}
             data-testid={`archive-tab-${t.key}`}
             onClick={() => setTab(t.key)}
-            className={`-mb-px border-b-2 px-1 pb-2 ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 sm:pb-2 sm:pt-0 ${
               tab === t.key
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"

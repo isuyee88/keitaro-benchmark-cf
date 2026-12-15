@@ -2,6 +2,7 @@
 // S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchClicks } from "../../lib/clicks";
@@ -143,11 +144,41 @@ function defaultCutoff(): string {
 
 export default function Logs() {
   const help = useHelp();
-  const [tab, setTab] = useState<Tab>("System");
-  const [search, setSearch] = useState("");
-  const [level, setLevel] = useState<"" | "ok" | "error">("");
-  const [category, setCategory] = useState("");
-  const [action, setAction] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab") as Tab | null;
+  const tab: Tab = rawTab && (TABS as readonly string[]).includes(rawTab) ? rawTab : "System";
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  const rawLevel = searchParams.get("level");
+  const level: "" | "ok" | "error" = rawLevel === "ok" || rawLevel === "error" ? rawLevel : "";
+  const category = searchParams.get("category") ?? "";
+  const action = searchParams.get("action") ?? "";
+
+  const updateUrlParams = (patch: Record<string, string | null>) => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(patch)) {
+          if (!v) p.delete(k);
+          else p.set(k, v);
+        }
+        return p;
+      },
+      { replace: true },
+    );
+  };
+  const setTab = (next: Tab) =>
+    updateUrlParams({
+      tab: next === "System" ? null : next,
+      q: null,
+      level: null,
+      category: null,
+      action: null,
+      view: null,
+    });
+  const setLevel = (next: "" | "ok" | "error") => updateUrlParams({ level: next || null });
+  const setCategory = (next: string) =>
+    updateUrlParams({ category: next || null, action: next !== "" && next !== "postback" ? null : action || null });
+  const setAction = (next: string) => updateUrlParams({ action: next || null });
   const [selectedDetail, setSelectedDetail] = useState<SystemAdminLog | null>(null);
   const [window, setWindow] = useState(newWindow);
   // #528：检索下沉到服务端——跨页命中历史记录，而不是只过滤已加载的一页。
@@ -449,34 +480,34 @@ export default function Logs() {
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="page-title !mb-0">Logs</h1>
-        <a
+        <button
+          type="button"
           className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open("logs");
-          }}
+          onClick={() => help.open("logs")}
         >
           How to work with logs?
-        </a>
+        </button>
       </header>
 
-      <div className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6">
+      <div
+        role="tablist"
+        aria-label="Log views"
+        className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6"
+      >
         {TABS.map((t) => (
           <button
             key={t}
             type="button"
+            role="tab"
+            aria-selected={tab === t}
             onClick={() => {
               if (t !== tab) {
                 setTab(t);
                 setSearch("");
-                setLevel("");
-                setCategory("");
-                setAction("");
                 setWindow(newWindow());
               }
             }}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 pb-2 ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 sm:pb-2 sm:pt-0 ${
               tab === t
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"
@@ -554,7 +585,6 @@ export default function Logs() {
                   value={category}
                   onChange={(e) => {
                     setCategory(e.target.value);
-                    if (e.target.value !== "" && e.target.value !== "postback") setAction("");
                   }}
                 >
                   <option value="">All categories</option>

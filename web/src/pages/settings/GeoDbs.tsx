@@ -246,8 +246,8 @@ export default function GeoDbs({
       {/* #1148：手写 tab → Mantine Tabs（role=tab，e2e 同步为 getByRole("tab")）。 */}
       <Tabs value={tab} onChange={(value) => setTab(String(value) as Tab)}>
         <Tabs.List className="mb-4" variant="default">
-          <Tabs.Tab value="databases">databases</Tabs.Tab>
-          <Tabs.Tab value="settings">settings</Tabs.Tab>
+          <Tabs.Tab value="databases">Databases</Tabs.Tab>
+          <Tabs.Tab value="settings">Settings</Tabs.Tab>
         </Tabs.List>
       </Tabs>
 

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
 import { Button, NativeSelect, TextInput } from "@mantine/core";
@@ -54,7 +55,9 @@ function attemptDeliveryLabel(row: {
 }
 
 export default function S2SLogs() {
-  const [view, setView] = useState<S2SView>("queue");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawView = searchParams.get("view");
+  const view: S2SView = rawView === "attempts" ? "attempts" : "queue";
   const [draft, setDraft] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
   const [filters, setFilters] = useState<S2SLogFilter>(() => ({ ...EMPTY_S2S_LOG_FILTER }));
   const [cursors, setCursors] = useState<(number | null)[]>([null]);
@@ -76,7 +79,15 @@ export default function S2SLogs() {
   const states = view === "queue" ? TASK_STATES : ATTEMPT_STATES;
   const data = !query.isError && !query.isPending ? query.data : undefined;
   const switchView = (next: S2SView) => {
-    setView(next);
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next === "queue") p.delete("view");
+        else p.set("view", next);
+        return p;
+      },
+      { replace: true },
+    );
     setDraft({ ...draft, state: "" });
     setFilters({ ...filters, state: "" });
     setCursors([null]);

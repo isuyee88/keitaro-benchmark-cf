@@ -388,15 +388,16 @@ textarea {
 .tc-seg {
   display: inline-flex;
   flex-wrap: wrap;
+  gap: 1px;
   overflow: hidden;
   border: 1px solid var(--tc-border);
   border-radius: 6px;
+  background: var(--tc-border);
 }
 .tc-seg > button {
   min-height: 34.8px;
   padding: 6px 14px;
   border: 0;
-  border-right: 1px solid var(--tc-border);
   background: var(--tc-surface);
   color: var(--tc-text);
   font-size: var(--tc-font-sm);
@@ -405,9 +406,6 @@ textarea {
 }
 .tc-seg > button:hover:not([aria-pressed="true"]) {
   background: var(--tc-surface-muted);
-}
-.tc-seg > button:last-child {
-  border-right: 0;
 }
 .tc-seg > button[aria-pressed="true"] {
   background: var(--tc-active);
