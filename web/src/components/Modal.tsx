@@ -15,7 +15,11 @@ function ModalLayer({ children, footer, onClose }: { children: ReactNode; footer
   return (
     <DialogDepth value={depth}>
       <span ref={anchorRef} className="hidden" aria-hidden="true" />
-      <Box px={{ base: "md", sm: "lg" }} py={{ base: "md", sm: "lg" }}>
+      <Box
+        px={{ base: "md", sm: "lg" }}
+        py={{ base: "md", sm: "lg" }}
+        style={{ maxHeight: "calc(100dvh - 11rem)", overflowY: "auto", overscrollBehavior: "contain" }}
+      >
         {children}
       </Box>
       {footer ? (
@@ -56,10 +60,10 @@ export default function Modal({
       size={width}
       centered
       zIndex={300 + depth * 10}
-      lockScroll={false}
+      lockScroll={depth === 1}
       closeOnEscape
-      trapFocus={false}
-      returnFocus={false}
+      trapFocus
+      returnFocus
       closeButtonProps={{ "aria-label": t("_24") }}
       styles={{
         header: { borderBottom: "1px solid var(--tc-border)", background: "var(--tc-surface)" },

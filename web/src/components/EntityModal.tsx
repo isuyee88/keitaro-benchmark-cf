@@ -59,8 +59,8 @@ export default function EntityModal({
         zIndex={zIndex}
         lockScroll={false}
         closeOnEscape={false}
-        trapFocus={false}
-        returnFocus={false}
+        trapFocus
+        returnFocus
       >
         <MantineModal.Overlay backgroundOpacity={0.4} onClick={onClose} data-testid={overlayTestId} />
         <MantineModal.Content
@@ -76,7 +76,7 @@ export default function EntityModal({
             maxHeight: "calc(100dvh - 1rem)",
             overflow: "hidden",
           }}
-          className="w-[800px] max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
+          className="max-w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-xl"
           data-testid={contentTestId}
         >
           {children}
