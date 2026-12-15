@@ -30,7 +30,6 @@ export const IMPORT_FIELDS: ImportFieldSpec[] = [
   {
     key: "conversionId",
     label: "Conversion ID",
-    required: true,
     aliases: ["conversionid", "conversion_id", "conversion id", "event id", "eventid", "tid", "transaction_id"],
   },
   {
@@ -51,7 +50,7 @@ export const IMPORT_FIELDS: ImportFieldSpec[] = [
     ],
   },
   { key: "status", label: "Status / type", aliases: ["status", "conversion type", "conversion_type", "type"] },
-  { key: "revenue", label: "Revenue", aliases: ["revenue", "sale amount", "amount"] },
+  { key: "revenue", label: "Revenue", required: true, aliases: ["revenue", "sale amount", "amount"] },
   { key: "payout", label: "Payout", aliases: ["payout", "commission"] },
   { key: "cost", label: "Cost", aliases: ["cost"] },
   { key: "currency", label: "Currency", aliases: ["currency"] },

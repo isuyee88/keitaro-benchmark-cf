@@ -280,7 +280,7 @@ describe("writeConversion", () => {
 describe("POST /api/admin/conversions/import", () => {
   const rows = [
     { conversionId: "bulk-a", clickId: "click-a", status: "sale", revenue: "9.5", currency: "eur" },
-    { conversionId: "bulk-b", clickId: "click-b", cost: "-1" },
+    { conversionId: "bulk-b", clickId: "click-b", cost: "-1", revenue: 0 },
   ];
 
   function post(body: unknown, db: unknown, auth = true) {
@@ -352,8 +352,8 @@ describe("POST /api/admin/conversions/import", () => {
           headers: { "content-type": "application/json", ...AUTH.headers },
           body: JSON.stringify({
             rows: [
-              { conversionId: "configured-sale", clickId: "one", status: "sale" },
-              { conversionId: "configured-custom", clickId: "two", status: "settlement" },
+              { conversionId: "configured-sale", clickId: "one", status: "sale", revenue: 5 },
+              { conversionId: "configured-custom", clickId: "two", status: "settlement", revenue: 5 },
             ],
           }),
         },
@@ -400,6 +400,7 @@ describe("POST /api/admin/conversions/import", () => {
             clickId: "click-bulk-postback",
             campaignId: "902",
             status: "sale",
+            revenue: 5,
           },
         ],
       },
@@ -428,7 +429,7 @@ describe("POST /api/admin/conversions/import", () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
-      const response = await post({ rows: [{ conversionId: "no-target-X", clickId: "x-click" }] }, db);
+      const response = await post({ rows: [{ conversionId: "no-target-X", clickId: "x-click", revenue: 5 }] }, db);
       expect(response.status).toBe(200);
       expect((await response.json()) as any).toMatchObject({ inserted: 1, skipped: 0 });
       // 无目标导入绝不领走无关 due 任务，也不外发。
@@ -476,7 +477,7 @@ describe("POST /api/admin/conversions/import", () => {
       vi.stubGlobal("fetch", fetchMock);
       const response = await post(
         {
-          rows: [{ conversionId: "bulk-scoped", clickId: "sc-click", campaignId: "902", status: "sale" }],
+          rows: [{ conversionId: "bulk-scoped", clickId: "sc-click", campaignId: "902", status: "sale", revenue: 5 }],
         },
         db,
       );

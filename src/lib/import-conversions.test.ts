@@ -12,7 +12,10 @@ describe("validateImportRow", () => {
       error: { row: 1, field: "clickId" },
     });
     expect(validateImportRow({ clickId: "k" }, 2)).toMatchObject({
-      error: { row: 2, field: "conversionId" },
+      error: { row: 2, field: "revenue", message: "revenue is required" },
+    });
+    expect(validateImportRow({ clickId: "k", revenue: 5 }, 2)).toMatchObject({
+      rec: { conversionId: "auto:k:sale", clickId: "k", revenue: 5 },
     });
     expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: "bad" }, 3)).toMatchObject({
       error: { field: "revenue" },
@@ -21,10 +24,10 @@ describe("validateImportRow", () => {
     expect(validateImportRow({ conversionId: "c2", clickId: "k2", revenue: -1 }, 3)).toMatchObject({
       rec: { revenue: -1 },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", currency: "EURO" }, 4)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: 5, currency: "EURO" }, 4)).toMatchObject({
       error: { field: "currency" },
     });
-    expect(validateImportRow({ conversionId: "c", clickId: "k", isUnique: "maybe" }, 5)).toMatchObject({
+    expect(validateImportRow({ conversionId: "c", clickId: "k", revenue: 5, isUnique: "maybe" }, 5)).toMatchObject({
       error: { field: "isUnique" },
     });
   });
@@ -54,7 +57,9 @@ describe("importConversions", () => {
         .bind(7, "Source", "https://source.example/pb?status={status:mapping}", '["sale"]', '{"sale":"converted"}')
         .run();
       const types = conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true }));
-      const rows = [{ conversionId: "import-mapped", clickId: "import-click", sourceId: "7", status: "approved" }];
+      const rows = [
+        { conversionId: "import-mapped", clickId: "import-click", sourceId: "7", status: "approved", revenue: 10 },
+      ];
       expect(await importConversions(db, rows, false, types)).toMatchObject({ inserted: 1, failed: 0 });
       expect(await importConversions(db, rows, false, types)).toMatchObject({ inserted: 0, skipped: 1 });
       expect((await db.prepare("SELECT status, conversion_type FROM conversions").all()).results).toEqual([
@@ -76,7 +81,11 @@ describe("importConversions", () => {
       );
       db.exec("INSERT INTO offers(id,name,url,network_id) VALUES(1,'Offer','https://offer.example',1)");
       expect(
-        await importConversions(db, [{ conversionId: "network-only", clickId: "click-one", offerId: "1" }], false),
+        await importConversions(
+          db,
+          [{ conversionId: "network-only", clickId: "click-one", offerId: "1", revenue: 10 }],
+          false,
+        ),
       ).toMatchObject({ inserted: 1, failed: 0 });
       expect((await db.prepare("SELECT id FROM postback_outbox").all()).results).toEqual([]);
     } finally {
@@ -85,7 +94,7 @@ describe("importConversions", () => {
   });
   const rows = [
     { conversionId: "imp-a", clickId: "click-a", status: "sale", revenue: 10, currency: "eur" },
-    { conversionId: "imp-b", clickId: "click-b", status: "rejected" },
+    { conversionId: "imp-b", clickId: "click-b", status: "rejected", revenue: 5 },
     { conversionId: "imp-c", clickId: "click-c", revenue: "bad" },
   ];
 
@@ -99,8 +108,8 @@ describe("importConversions", () => {
         ],
       }).items;
       const input = [
-        { conversionId: "ignore-sale", clickId: "one", status: "approved", offerId: "1" },
-        { conversionId: "increase-custom", clickId: "two", status: "confirm", offerId: "1" },
+        { conversionId: "ignore-sale", clickId: "one", status: "approved", offerId: "1", revenue: 0 },
+        { conversionId: "increase-custom", clickId: "two", status: "confirm", offerId: "1", revenue: 0 },
       ];
       expect(await importConversions(db, input, false, types)).toMatchObject({ inserted: 2, failed: 0 });
       expect(
@@ -142,8 +151,8 @@ describe("importConversions", () => {
     const r = await importConversions(
       db,
       [
-        { conversionId: "dup", clickId: "k1" },
-        { conversionId: "dup", clickId: "k2" },
+        { conversionId: "dup", clickId: "k1", revenue: 5 },
+        { conversionId: "dup", clickId: "k2", revenue: 5 },
       ],
       false,
     );
@@ -158,7 +167,11 @@ describe("importConversions", () => {
 
     const r = await importConversions(
       db,
-      [rows[0], { conversionId: "imp-new", clickId: "k" }, { conversionId: "imp-new", clickId: "k2" }],
+      [
+        rows[0],
+        { conversionId: "imp-new", clickId: "k", revenue: 5 },
+        { conversionId: "imp-new", clickId: "k2", revenue: 5 },
+      ],
       true,
     );
     expect(r).toMatchObject({ dryRun: true, total: 3, valid: 2, skipped: 1, failed: 1 });
@@ -201,6 +214,7 @@ describe("importConversions", () => {
       clickId: "click-postback",
       campaignId: "901",
       status: "sale",
+      revenue: 5,
     };
 
     const dryRun = await importConversions(db, [row], true);
@@ -254,7 +268,13 @@ describe("importConversions", () => {
           ]),
         )
         .run();
-      const withTarget = { conversionId: "scope-target", clickId: "click-t", campaignId: "902", status: "sale" };
+      const withTarget = {
+        conversionId: "scope-target",
+        clickId: "click-t",
+        campaignId: "902",
+        status: "sale",
+        revenue: 5,
+      };
       const s1: string[] = [];
       await importConversions(db, [withTarget], false, [], s1);
       expect(s1).toEqual(["scope-target"]);
@@ -264,7 +284,7 @@ describe("importConversions", () => {
       expect(s2).toEqual([]);
       // 无目标的新行不进入 scope。
       const s3: string[] = [];
-      await importConversions(db, [{ conversionId: "no-target", clickId: "k" }], false, [], s3);
+      await importConversions(db, [{ conversionId: "no-target", clickId: "k", revenue: 5 }], false, [], s3);
       expect(s3).toEqual([]);
       // dryRun 不进入 scope。
       const s4: string[] = [];
@@ -296,7 +316,7 @@ describe("importConversions", () => {
       // 预置一个"库中已存在"的带目标转换。
       await importConversions(
         real,
-        [{ conversionId: "db-dup", clickId: "kdb", campaignId: "903", status: "sale" }],
+        [{ conversionId: "db-dup", clickId: "kdb", campaignId: "903", status: "sale", revenue: 5 }],
         false,
       );
       // 只对写入 stage 的某个 id 注入失败，其余走真实 SQLite。
@@ -314,12 +334,18 @@ describe("importConversions", () => {
       } as any;
       const scope: string[] = [];
       const rows = [
-        { conversionId: "new-has-target", clickId: "a", campaignId: "903", status: "sale" }, // 插入且有目标
-        { conversionId: "new-has-target", clickId: "a2" }, // 片内重复(Skipped)
-        { conversionId: "new-no-target", clickId: "b" }, // 插入但无目标
-        { conversionId: "db-dup", clickId: "kdb", campaignId: "903", status: "sale" }, // 库中已存在(与预置同 click，归属一致 → Skipped)
+        { conversionId: "new-has-target", clickId: "a", campaignId: "903", status: "sale", revenue: 5 }, // 插入且有目标
+        { conversionId: "new-has-target", clickId: "a2", revenue: 5 }, // 片内重复(Skipped)
+        { conversionId: "new-no-target", clickId: "b", revenue: 5 }, // 插入但无目标
+        {
+          conversionId: "db-dup",
+          clickId: "kdb",
+          campaignId: "903",
+          status: "sale",
+          revenue: 5,
+        }, // 库中已存在(与预置同 click，归属一致 → Skipped)
         { conversionId: "", clickId: "c" }, // 无效输入(Failed)
-        { conversionId: "write-fail", clickId: "d", campaignId: "903", status: "sale" }, // 写失败(Failed)
+        { conversionId: "write-fail", clickId: "d", campaignId: "903", status: "sale", revenue: 5 }, // 写失败(Failed)
       ];
       const result = await importConversions(flaky, rows, false, [], scope);
       expect(scope).toEqual(["new-has-target"]);

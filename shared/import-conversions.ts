@@ -29,6 +29,21 @@ const MAX_ID = 128;
 const MAX_CLICK_ID = 512;
 const MAX_STATUS = 64;
 
+function stableHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** Conversion ID 可选：缺省时按 clickId + status 派生稳定键，保证重复导入仍幂等。 */
+export function deriveImportConversionId(clickId: string, status?: string): string {
+  const statusKey = (status ?? "").trim().toLowerCase() || "sale";
+  const natural = `auto:${clickId}:${statusKey}`;
+  return natural.length <= MAX_ID ? natural : `auto:${stableHash(natural)}`;
+}
+
 function str(v: unknown, max: number): string | null {
   if (v === undefined || v === null) return "";
   if (typeof v !== "string" && typeof v !== "number") return null;
@@ -42,7 +57,7 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
     return { error: { row, conversionId: "", message: "row must be an object" } };
   }
   const r = raw as Record<string, unknown>;
-  const conversionId = str(r.conversionId, MAX_ID);
+  const parsedConversionId = str(r.conversionId, MAX_ID);
   const clickId = str(r.clickId, MAX_CLICK_ID);
   const status = str(r.status, MAX_STATUS);
   const campaignId = str(r.campaignId, MAX_ID);
@@ -51,12 +66,17 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
   const landingId = str(r.landingId, MAX_ID);
   const sourceId = str(r.sourceId, MAX_ID);
 
-  if (!conversionId) {
-    return { error: { row, conversionId: "", field: "conversionId", message: "conversionId is required (max 128)" } };
-  }
   if (!clickId) {
-    return { error: { row, conversionId, field: "clickId", message: "clickId is required (max 512)" } };
+    return {
+      error: {
+        row,
+        conversionId: parsedConversionId ?? "",
+        field: "clickId",
+        message: "Click ID / Sub ID is required (max 512)",
+      },
+    };
   }
+  const conversionId = parsedConversionId || deriveImportConversionId(clickId, status || undefined);
   for (const [field, value] of [
     ["campaignId", campaignId],
     ["offerId", offerId],
@@ -68,6 +88,11 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
     if (value === null) {
       return { error: { row, conversionId, field, message: `${field} must be a string` } };
     }
+  }
+  const revenueMissing =
+    r.revenue === undefined || r.revenue === null || (typeof r.revenue === "string" && r.revenue.trim() === "");
+  if (revenueMissing) {
+    return { error: { row, conversionId, field: "revenue", message: "revenue is required" } };
   }
   const revenue = parseMoney(r.revenue);
   const payout = parseMoney(r.payout);
