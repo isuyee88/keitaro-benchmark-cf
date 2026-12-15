@@ -167,3 +167,5 @@ jobs:
           path: perf-telemetry.json
           retention-days: 14
           if-no-files-found: ignore
+
+# verify-workflow-write: 2026-12-15 harmless test comment
