@@ -1,0 +1,35 @@
+name: daily-us-rum-feishu-report
+
+on:
+  schedule:
+    # 每天北京时间 08:00 (UTC 00:00) 自动触发，统计昨日 (UTC+8 00:00~24:00) 数据
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Optional date YYYY-MM-DD (UTC+8, defaults to yesterday)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rum-daily-report:
+    name: US Real-User Web Vitals Daily Report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+      - name: Query Cloudflare US RUM & Push to Feishu
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: |
+          node ops/scripts/ci/daily-us-rum-report.mjs | tee -a "$GITHUB_STEP_SUMMARY"
