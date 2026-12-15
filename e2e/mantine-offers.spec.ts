@@ -257,4 +257,84 @@ test.describe("mantine offers page", () => {
       "Day 3 / 5 left · Total 8 / 20 left",
     );
   });
+
+  test("#1539 /offers?landing= renders a visible removable filter chip", async ({ page }) => {
+    const { listRequests } = await mockApi(page);
+    await page.goto("/offers?landing=42");
+    await expect(page.getByTestId("offers-filter-landing")).toContainText("42");
+    await expect.poll(() => listRequests.some((url) => url.searchParams.get("landing") === "42")).toBe(true);
+
+    await page.getByTestId("offers-filter-landing-clear").click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("landing")).toBeNull();
+    await expect(page.getByTestId("offers-filter-landing")).toHaveCount(0);
+    await expect.poll(() => listRequests.at(-1)?.searchParams.get("landing") ?? null).toBeNull();
+  });
+
+  test("#1539 export and row export never silently write metric — when stats fail, then recover", async ({ page }) => {
+    await mockApi(page);
+    // 指标首查失败（列表行仍可用）：刷新让 statsQ 进入 error 态。
+    await page.route("**/api/report/over**", (route) =>
+      route.fulfill({ status: 500, json: { ok: false, error: "report unavailable" } }),
+    );
+    await page.getByTestId("offers-refresh").click();
+    await expect.poll(() => page.getByTestId("offers-export-error").count()).toBe(0);
+
+    const downloads: string[] = [];
+    page.on("download", (download) => downloads.push(download.suggestedFilename()));
+    await page.getByTestId("offers-export").click();
+    await expect(page.getByTestId("offers-export-error")).toContainText("No file was downloaded");
+    expect(downloads).toEqual([]);
+
+    await page.getByTestId("row-export-1").click();
+    await expect(page.getByTestId("offers-export-error")).toContainText("No file was downloaded");
+    expect(downloads).toEqual([]);
+
+    // 指标恢复后导出成功下载（同一按钮重试即可，不产生全 — CSV）。
+    await page.route("**/api/report/over**", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          rows: [
+            { offerId: "1", clicks: 10, conversions: 1, revenue: 12.5, cost: 2, profit: 10.5, roi: 5.25, epc: 1.25 },
+          ],
+        },
+      }),
+    );
+    const download = page.waitForEvent("download");
+    await page.getByTestId("offers-export").click();
+    await download;
+    expect(downloads).toEqual(["offers-24h.csv"]);
+  });
+
+  test("#1539 replace domain unknown results stay visible and block re-dispatch until reconciled", async ({ page }) => {
+    const { putBodies } = await mockApi(page);
+    await page.route(/\/api\/admin\/offers\/[^/?]+$/, (route) => {
+      if (route.request().method() === "PUT") {
+        putBodies.push({
+          id: new URL(route.request().url()).pathname.split("/").pop() ?? "",
+          body: route.request().postDataJSON(),
+        });
+        return route.fulfill({ status: 502, json: { ok: false, error: "upstream timeout" } });
+      }
+      return route.fulfill({
+        json: { ok: true, row: { id: "1", name: "Offer One", url: "https://new.example.com/1" } },
+      });
+    });
+    await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
+    await page.getByTestId("offers-bulk-replace-domain-input").fill("new.example.com");
+    await page.getByTestId("offers-bulk-replace-domain").click();
+    await page.getByTestId("confirm-accept").click();
+    await expect.poll(() => putBodies.length).toBe(1);
+    await expect(page.getByTestId("offers-replace-domain-result")).toContainText("Replaced 0; skipped 1");
+    await expect(page.getByTestId("offers-replace-domain-unresolved")).toBeVisible();
+    await expect(page.getByTestId("offers-bulk-replace-domain")).toBeDisabled();
+
+    // 只读对账：回读 URL host，已换域名的计为已应用；确认后才恢复 Replace。
+    await page.getByTestId("offers-replace-domain-reconcile").click();
+    await expect(page.getByTestId("offers-replace-domain-unresolved")).toHaveCount(0);
+    await expect(page.getByTestId("offers-replace-domain-result")).toContainText("Replaced 1; skipped 0");
+    // 对账后 pending 为空 → 选择被清空，重新选择同一行后 Replace 才可再次提交。
+    await page.getByTestId("offers-table").locator("tbody input[type=checkbox]").first().check();
+    await expect(page.getByTestId("offers-bulk-replace-domain")).toBeEnabled();
+  });
 });

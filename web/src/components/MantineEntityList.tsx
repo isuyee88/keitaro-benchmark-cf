@@ -48,7 +48,7 @@ import {
 import { defaultVisibleEntityKeys, entityColumnStorageKey, loadEntityColumnState } from "../lib/entity-columns";
 import { queryKeys } from "../lib/query-keys";
 import { reorderVisibleSlots } from "../lib/column-order";
-import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
+import { ENTITY_UI, LP_METRIC_KEYS, entityExportMetricGap, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, getEntity, type EntityName, type BulkDeliveryReference } from "../lib/entities";
 import { createPrefetchHandlers, shouldPrefetchData } from "../lib/prefetch";
 import {
@@ -80,7 +80,14 @@ import {
 } from "../lib/entities";
 import { groupOccupancyDetail, groupOptionLabel, occupancyTotal, type GroupOccupancy } from "../lib/groups-occupancy";
 import { customRangeFromQueryValues, customRangeToQueryValues, isoToDateTimeLocal } from "../lib/calendar";
-import { fromRowPage, parseCampaignListState, writeCampaignListState } from "../lib/campaign-list-state";
+import {
+  clearCampaignListFilters,
+  fromRowPage,
+  hasActiveCampaignListFilters,
+  parseCampaignListState,
+  writeCampaignListState,
+  type CampaignListState,
+} from "../lib/campaign-list-state";
 // #539：分页控件共享页数学（服务器 offset 预算 / 跳页解析）。
 import { maxOffsetPage, parseJumpPage, totalPages } from "../lib/pagination";
 import {
@@ -90,10 +97,12 @@ import {
   fetchLandingProgression,
   presetRange,
   type Dim,
+  type LandingProgressionRow,
   type ReportRow,
 } from "../lib/report";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
+type BulkAction = "assign" | "state" | "clone" | "delete";
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"] as const;
 const METRIC_SORT_COLUMNS = new Set([
   "sales",
@@ -129,6 +138,30 @@ const REPORT_DIM: Partial<Record<EntityName, Dim>> = {
 const EXPORT_MAX_ROWS = 5000;
 const EXPORT_PAGE_SIZE = 250;
 
+/** 列表渲染与 CSV 导出共用同一套指标合并（stats + Landings LP progression），避免只读展示用旧闭包。 */
+function buildEntityStats(
+  statsRows: ReportRow[] | undefined,
+  landingRows: Map<string, LandingProgressionRow> | undefined,
+  name: EntityName,
+): Map<string, ReportRow> {
+  const map = new Map<string, ReportRow>();
+  for (const row of statsRows ?? []) map.set(row.name, row);
+  // #465：只增强已在列表中的 landing 的 LP 指标；不凭空造行（phantom 行会污染列表渲染）。
+  if (name === "landings" && landingRows) {
+    for (const [landingId, lp] of landingRows) {
+      const existing = map.get(landingId);
+      if (!existing) continue;
+      map.set(landingId, {
+        ...existing,
+        lpViews: lp.lpViews,
+        lpClicks: lp.lpClicks,
+        lpCtr: lp.lpCtr ?? undefined,
+      });
+    }
+  }
+  return map;
+}
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
   useEffect(() => {
@@ -139,6 +172,65 @@ function useIsNarrow(): boolean {
     return () => media.removeEventListener("change", sync);
   }, []);
   return narrow;
+}
+
+/**
+ * #1539：搜索框是唯一需要本地草稿的字段——连续输入即时写 URL（replace）会带来
+ * 受控输入回写竞争，因此保留 draft；当 URL 的 q 被外部导航改变（后退/前进/同路由链接/
+ * Clear filters）时再同步回输入框。自身写入用 written ref 区分，避免把输入中的值回退。
+ */
+function useSyncedSearchField(urlValue: string): readonly [string, (next: string) => void] {
+  const [value, setValue] = useState(urlValue);
+  const written = useRef(urlValue);
+  useEffect(() => {
+    if (urlValue === written.current) return;
+    written.current = urlValue;
+    setValue(urlValue);
+  }, [urlValue]);
+  const write = useCallback((next: string) => {
+    written.current = next.slice(0, 100);
+    setValue(next);
+  }, []);
+  return [value, write] as const;
+}
+
+/**
+ * #1539：受控 checkbox 的乐观草稿——原生 checkbox 在 URL 导航完成前会被受控 value 回弹，
+ * 导致点击后短暂“未勾选”且自动化 check() 判定失败；与搜索一样保留 draft，URL 外部变化再同步。
+ */
+function useSyncedFlag(urlValue: boolean): readonly [boolean, (next: boolean) => void] {
+  const [value, setValue] = useState(urlValue);
+  const written = useRef(urlValue);
+  useEffect(() => {
+    if (urlValue === written.current) return;
+    written.current = urlValue;
+    setValue(urlValue);
+  }, [urlValue]);
+  const write = useCallback((next: boolean) => {
+    written.current = next;
+    setValue(next);
+  }, []);
+  return [value, write] as const;
+}
+
+/**
+ * #1539：翻页是即时交互（连续 p3→p4 不能因 router transition 合并而丢请求/丢目标页），
+ * 因此 page 保留乐观 draft：点击立即驱动列表查询，URL 同步写入；外部前进/后退/深链再把 URL 值同步回来。
+ */
+function useSyncedNumberField(urlValue: number): readonly [number, (next: number) => void] {
+  const [value, setValue] = useState(urlValue);
+  const written = useRef(urlValue);
+  useEffect(() => {
+    if (urlValue === written.current) return;
+    written.current = urlValue;
+    setValue(urlValue);
+  }, [urlValue]);
+  const write = useCallback((next: number) => {
+    const target = Math.max(0, Math.trunc(next));
+    written.current = target;
+    setValue(target);
+  }, []);
+  return [value, write] as const;
 }
 
 function EntityNameActions({
@@ -299,28 +391,67 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const stateOptions = ui.filters.find((filter) => filter.key === "state")?.options ?? [];
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const [init] = useState(() =>
-    parseCampaignListState(params, {
+  const defaultPageSize = ui.defaultPageSize ?? 25;
+  const parseOptions = useMemo(
+    () => ({
       sorts: sortableKeys,
       sizes: PAGE_SIZE_OPTIONS,
       states: stateOptions,
       // #539：缺省 size 与真实请求同源（Offers/Landings 默认 250），URL page 预算 clamp 不得按 25 放行越界 offset。
-      defaultPageSize: ui.defaultPageSize ?? 25,
+      defaultPageSize,
     }),
+    [sortableKeys, stateOptions, defaultPageSize],
   );
-  const [search, setSearch] = useState(init.q);
+  // #1539：URL 是唯一事实源——filters/search/sort/page/pageSize/dateRange 全部从 searchParams 派生，
+  // 同路由导航、浏览器前进/后退、深链与手工改地址栏都能自然同步；本地只留输入草稿与纯展示状态。
+  const urlState = useMemo(() => parseCampaignListState(params, parseOptions), [params, parseOptions]);
+  const [search, writeSearch] = useSyncedSearchField(urlState.q);
   const deferredSearch = useDeferredValue(search);
-  const [state, setState] = useState<string | null>(init.state || null);
-  const [group, setGroup] = useState<string | null>(init.group || null);
-  const [source, setSource] = useState<string | null>(init.source || null);
-  const [network, setNetwork] = useState<string | null>(init.network || null);
-  const [landing, setLanding] = useState<string | null>(name === "offers" ? init.landing || null : null);
-  const [page, setPage] = useState(init.page);
+  const state = urlState.state || null;
+  const group = urlState.group || null;
+  const source = urlState.source || null;
+  const network = urlState.network || null;
+  const landing = name === "offers" ? urlState.landing || null : null;
+  // 翻页保留乐观 draft（连续快速翻页不被 router transition 合并吞掉），外部 URL 变化再同步。
+  const [page, writePage] = useSyncedNumberField(urlState.page);
   // #540：With clicks（Sources 专属）——URL clicks=1 恢复；与生命周期状态取交集。
-  const [withClicks, setWithClicks] = useState(() => init.clicks === "1");
+  const [withClicks, writeWithClicks] = useSyncedFlag(urlState.clicks === "1");
   // #1148 C：/flows「Favourite flows」过滤——URL favourite=1 恢复（刷新/深链保持），
   // 服务端 ?favourite=1 与 Campaign 编辑器 Flows 面板同一语义。
-  const [favouriteOnly, setFavouriteOnly] = useState(() => init.favourite === "1");
+  const [favouriteOnly, writeFavouriteOnly] = useSyncedFlag(urlState.favourite === "1");
+  const pageSize = urlState.size;
+  const sort = urlState.sort;
+  const order = urlState.order;
+  const dateValue = useMemo<DateRangeValue>(() => {
+    const custom = customRangeFromQueryValues(urlState.since, urlState.until);
+    return custom ? { kind: "custom", range: custom } : { kind: "preset", key: presetRange(urlState.range) ?? "24h" };
+  }, [urlState.since, urlState.until, urlState.range]);
+  // 写入 URL：每次从当前地址栏读取最新参数再合并 patch（连续输入/筛选事件不会互相覆盖旧快照）。
+  // 显式筛选/排序/翻页默认 push 形成可后退历史；搜索连续输入传 replace: true 避免堆积历史。
+  const pendingSearchRef = useRef<string | null>(null);
+  const writeListState = useCallback(
+    (patch: Partial<CampaignListState>, options: { replace?: boolean } = {}) => {
+      const live = new URLSearchParams(window.location.search);
+      // 连续导航尚未提交时以 pending 目标为基线，避免第二次写入丢参数/被误判为无变化。
+      const pending = pendingSearchRef.current;
+      const current = pending !== null && pending !== live.toString() ? new URLSearchParams(pending) : live;
+      const next = writeCampaignListState(
+        current,
+        { ...parseCampaignListState(current, parseOptions), ...patch },
+        { defaultSize: defaultPageSize },
+      );
+      // page 是即时交互：先同步乐观页状态驱动查询，再写 URL（外部 URL 变化由 useSyncedNumberField 回填）。
+      if (typeof patch.page === "number") writePage(patch.page);
+      if (next.toString() === current.toString()) return;
+      pendingSearchRef.current = next.toString();
+      setParams(next, { replace: options.replace ?? false });
+    },
+    [parseOptions, defaultPageSize, setParams, writePage],
+  );
+  // URL 已提交（或外部导航接管）后清掉 pending 快照。
+  useEffect(() => {
+    pendingSearchRef.current = null;
+  }, [params]);
   // #554：表格滚动视口可聚焦（方向键/PageUp/PageDown 键盘滚动），渲染后设置 tabIndex。
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -334,19 +465,12 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   // 初挂 / 同页 / size/filter/sort 作用域重置不置位（不作伪翻页）。
   const pendingNavRef = useRef(false);
   const goToPage = (next: number, mark = true) => {
+    const target = Math.max(0, Math.trunc(next));
     pageNavRef.current = Date.now();
-    if (mark && next !== page) pendingNavRef.current = true;
-    setPage(next);
+    if (mark && target !== page) pendingNavRef.current = true;
+    writeListState({ page: target });
   };
   const [jumpValue, setJumpValue] = useState("");
-  // #539：parser 已按实际默认页大小定 size，此处直接取同源值。
-  const [pageSize, setPageSize] = useState(init.size);
-  const [sort, setSort] = useState(init.sort);
-  const [order, setOrder] = useState<"asc" | "desc">(init.order);
-  const [dateValue, setDateValue] = useState<DateRangeValue>(() => {
-    const custom = customRangeFromQueryValues(init.since, init.until);
-    return custom ? { kind: "custom", range: custom } : { kind: "preset", key: presetRange(init.range) ?? "24h" };
-  });
   const [dateOpen, setDateOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   // #538：选择代次——筛选/排序/清空/覆盖/离页使旧任务失效；同范围翻页保留选择。
@@ -388,9 +512,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const [bulkGroup, setBulkGroup] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectAllBusy, setSelectAllBusy] = useState(false);
-  // #538/#753：批量 Delete 走 Mantine ConfirmDialog 二次确认（禁用 window.confirm），
-  // 内容走 i18n；danger 色调并说明归档语义。空对象 = 无待确认动作。
-  // Assign / Replace Domain / Report 按 brief「保留」维持 window.confirm。
+  // #538/#753：所有批量二次确认（Assign / Delete / Replace Domain / Report）统一走 Mantine ConfirmDialog
+  // （全仓以 window.confirm 清零），文案走 i18n；danger 色调并说明归档/不可回滚语义。空对象 = 无待确认动作。
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     message: string;
@@ -405,7 +528,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     failed: Array<{ id: string; reason: string; references?: BulkDeliveryReference[] }>;
     error?: string;
     /** #538：本次批量动作类型（决定结果文案与确认语义）。 */
-    action?: "assign" | "state" | "clone" | "delete";
+    action?: BulkAction;
     /** 分片中断后结果未知的对象（先只读对账）。 */
     unknown?: string[];
     /** 分片中断后尚未尝试的对象。 */
@@ -414,12 +537,19 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     reconciled?: ReconcileClassification;
     /** 本次确认时选定的目标组（对账必须用原目标，禁止按后来改动的下拉误判）。 */
     targetGroup?: string;
+    /** clone 无法只读映射到新 ID：刷新列表后由用户显式确认。 */
+    acknowledged?: boolean;
   } | null>(null);
-  // #538 C06：未对账的 unknown 证据独立于可关闭/可清空的结果展示与选择状态——dismiss/清空/全选
-  // 不得抹掉未对账集合；同一批对象在对账完成前保持不可重发（Assign/改组禁用）。不引入持久任务系统。
+  // #538 C06 + #1539：未对账的 unknown/untried 证据独立于可关闭/可清空的结果展示与选择状态——
+  // dismiss/清空/全选不得抹掉未对账集合；同一动作（及所有批量写）在对账完成前保持不可重发。
+  // 覆盖 Assign 与 state/clone/delete 非 Assign 动作。不引入持久任务系统。
   const [unresolved, setUnresolved] = useState<{
+    action: BulkAction;
     unknown: string[];
+    untried: string[];
     target: string;
+    /** state 动作的目标状态，只读对账按它比较。 */
+    stateValue?: string;
     failed: Array<{ id: string; reason: string }>;
   } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
@@ -451,6 +581,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     applied: number;
     skipped: Array<{ id: string; reason: string }>;
   } | null>(null);
+  // #1539：Replace Domain 的 PUT 失败可能是“服务端已生效但回执丢失”——持久记录待只读对账的 ID 与目标 host，
+  // 对账前禁止重复 Replace，避免把未知结果当普通失败重放。
+  const [replaceUnresolved, setReplaceUnresolved] = useState<{ ids: string[]; host: string } | null>(null);
+  const [replaceProgress, setReplaceProgress] = useState<{ done: number; total: number } | null>(null);
   const supportsReplaceDomain = name === "offers";
   const supportsGroup = config.fields.some((field) => field.key === "group_name");
   // #538：对象能力矩阵（Keitaro 双端矩阵）——仅矩阵内对象渲染对应批量动作，无越权动作。
@@ -473,79 +607,41 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
 
+  // #1539：外部导航（深链 / 前进后退 / 同路由 Group 链接）先规范化 URL：非法、越界或非白名单值
+  // 回写为当前解析结果，仅 replace 不新增历史。dns/landing 等 schema 参数按解析结果原样保留，
+  // 不再被旧本地 state 的「dns: ""」静默删除。
   useEffect(() => {
-    const custom = dateValue.kind === "custom" ? customRangeToQueryValues(dateValue.range) : { since: "", until: "" };
-    const next = writeCampaignListState(
-      params,
-      {
-        q: search,
-        state: state ?? "",
-        group: group ?? "",
-        source: source ?? "",
-        network: network ?? "",
-        landing: landing ?? "",
-        dns: "",
-        clicks: withClicks ? "1" : "",
-        favourite: favouriteOnly ? "1" : "",
-        page,
-        size: pageSize,
-        sort,
-        order,
-        range: ui.range ? (dateValue.kind === "preset" ? dateValue.key : init.range) : "24h",
-        since: ui.range ? custom.since : "",
-        until: ui.range ? custom.until : "",
-      },
-      { defaultSize: ui.defaultPageSize ?? 25 },
-    );
-    // #539：序列化相等才 replace（与 Legacy 同步守卫同语义）——router setter 总触发导航，
-    // 无条件 setParams 会产生多余导航；page=0 规范化等收敛即止。
-    if (next.toString() === params.toString()) return;
-    setParams(next, { replace: true });
-  }, [
-    search,
-    state,
-    group,
-    source,
-    network,
-    landing,
-    withClicks,
-    favouriteOnly,
-    page,
-    pageSize,
-    sort,
-    order,
-    dateValue,
-    init.range,
-    ui.range,
-    ui.defaultPageSize,
-    params,
-    setParams,
-  ]);
+    // router 的 params 快照与地址栏不一致时可能是并发导航中间态，先不动，避免抢写别的目标。
+    if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
+    const canonical = writeCampaignListState(params, urlState, { defaultSize: defaultPageSize });
+    if (canonical.toString() === params.toString()) return;
+    setParams(canonical, { replace: true });
+  }, [params, urlState, defaultPageSize, setParams]);
 
   const listFilters = useMemo(
     () => ({
-      search: deferredSearch.trim() || undefined,
+      search: deferredSearch.trim().slice(0, 100) || undefined,
       state: state || undefined,
       group: group || undefined,
       source: source || undefined,
       network: network || undefined,
       landing: landing || undefined,
       // #540：Sources With clicks——服务端在统计窗口内过滤 clicks > 0（URL clicks=1 可复现）。
-      clicks: withClicks || undefined,
+      clicks: urlState.clicks === "1" || undefined,
       // #1148 C：Flows 收藏过滤——服务端只返回 ★ 收藏的 Flow（URL favourite=1 可复现）。
-      favourite: favouriteOnly || undefined,
+      favourite: urlState.favourite === "1" || undefined,
     }),
-    [deferredSearch, state, group, source, network, landing, withClicks, favouriteOnly],
+    [deferredSearch, state, group, source, network, landing, urlState.clicks, urlState.favourite],
   );
   const sortOptions = useMemo(
     () => ({
       sort,
       order,
       // #540：With clicks 需要统计窗口判定，任何时候开启都携带 since/until（不限于指标排序）。
-      sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? since : undefined,
-      untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || withClicks) ? until : undefined,
+      sinceIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || urlState.clicks === "1") ? since : undefined,
+      untilIso: scopedTotals && (METRIC_SORT_COLUMNS.has(sort) || urlState.clicks === "1") ? until : undefined,
     }),
-    [sort, order, scopedTotals, since, until, withClicks],
+    [sort, order, scopedTotals, since, until, urlState.clicks],
   );
   // #486：只有 Campaigns 实际显示 Flows 列才携带投影计数（隐藏时目录/投影读取均为 0）。
   const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
@@ -647,8 +743,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const entityFilter = scopedTotals ? listFilters : undefined;
   const statsScope = name === "networks" ? undefined : workbenchScope[name];
   const hasMetrics = !!ui.dim || name === "networks";
-  const statsQ = useQuery({
-    queryKey: [
+  const statsQueryKey = useMemo(
+    () => [
       "entity-stats",
       name,
       ui.dim,
@@ -659,6 +755,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       // #46：Campaigns 列表同样按会话隔离（受 Flow 读取权限门控的投影），Σ 不得跨账号复用 60s 新鲜缓存。
       ...(campaignsIdentity ? [campaignsIdentity] : []),
     ],
+    [name, ui.dim, since, until, entityFilter, offersIdentity, campaignsIdentity],
+  );
+  const statsQ = useQuery({
+    queryKey: statsQueryKey,
     queryFn: () =>
       name === "networks"
         ? fetchNetworkReport(since, until, entityFilter)
@@ -674,36 +774,23 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   });
   // #465：Landings 额外读 progression AE 的落地页 LP 指标（LP clicks / LP CTR），并入 stats 供列渲染。
   // 读取非阻塞：progression 不可用/超时降级为空表，不阻塞列表主指标。
+  const landingLpQueryKey = useMemo(() => ["entity-landing-lp", since, until], [since, until]);
   const landingLpQ = useQuery({
-    queryKey: ["entity-landing-lp", since, until],
+    queryKey: landingLpQueryKey,
     queryFn: () => (name === "landings" ? fetchLandingProgression(since, until) : new Map<string, never>()),
     enabled: name === "landings" && hasMetrics,
     staleTime: 30_000,
     retry: false,
   });
-  const stats = useMemo(() => {
-    const map = new Map<string, ReportRow>();
-    for (const row of statsQ.data ?? []) map.set(row.name, row);
-    // #465：只增强已在列表中的 landing 的 LP 指标；不凭空造行（phantom 行会污染列表渲染）。
-    if (name === "landings" && landingLpQ.data) {
-      for (const [landingId, lp] of landingLpQ.data) {
-        const existing = map.get(landingId);
-        if (!existing) continue;
-        map.set(landingId, {
-          ...existing,
-          lpViews: lp.lpViews,
-          lpClicks: lp.lpClicks,
-          lpCtr: lp.lpCtr ?? undefined,
-        });
-      }
-    }
-    return map;
-  }, [statsQ.data, landingLpQ.data, name]);
+  const stats = useMemo(
+    () => buildEntityStats(statsQ.data, landingLpQ.data, name),
+    [statsQ.data, landingLpQ.data, name],
+  );
 
   const totals = useMemo(
     // #540：With clicks 时 Σ 只统计窗口内 clicks > 0 的匹配对象（与服务端列表谓词同源 AE 数据）。
-    () => (statsQ.data ?? []).filter((row) => !withClicks || Number(row.clicks ?? 0) > 0),
-    [statsQ.data, withClicks],
+    () => (statsQ.data ?? []).filter((row) => urlState.clicks !== "1" || Number(row.clicks ?? 0) > 0),
+    [statsQ.data, urlState.clicks],
   );
   const totalsReady = statsQ.isSuccess;
 
@@ -727,9 +814,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     dateValue.kind === "custom"
       ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
       : (RANGES.find((entry) => entry.key === dateValue.key)?.label ?? "Today");
-
-  // #539：size/filter/sort 作用域重置：不作伪翻页（不标记），目标页由全新 key 挂载自然取数。
-  const resetPage = () => goToPage(0, false);
 
   const applyJump = () => {
     const next = parseJumpPage(jumpValue, pages);
@@ -765,10 +849,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       queueMicrotask(() => {
         pageNavRef.current = Date.now();
         pendingNavRef.current = true;
-        setPage(last);
+        // 纠偏不是用户翻页：replace 当前历史项（urlState 仍指向越界页），由新 key 精确重查。
+        writeListState({ page: last }, { replace: true });
       });
     }
-  }, [listQ.isSuccess, listQ.isPlaceholderData, listQ.dataUpdatedAt, page, total, pageSize]);
+  }, [listQ.isSuccess, listQ.isPlaceholderData, listQ.dataUpdatedAt, page, total, pageSize, writeListState]);
 
   // #539：每次实际翻页在 committed key 上精确刷新目标页：≤1 新请求/翻页，cancelRefetch:false 复用
   // in-flight（不 abort/restart）。不做 total 比较/快照——快速连续翻页（p3→p4）时目标页一定重查，
@@ -857,20 +942,27 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     };
   }, [columnsOpen]);
 
-  const clearSelection = () => {
+  const clearSelection = useCallback(() => {
     // #538：清空即新代次——旧 in-flight 全选/分组的 success/error/finally 不得再回填。
     selectionEpoch.bump();
     setSelected([]);
     setBulkResult(null);
     setBulkGroup("");
-  };
+  }, [selectionEpoch]);
 
-  // #718 I6：筛选/排序变化同样是一次"范围已变"，并入 selectionEpoch 这同一套代次保护
-  // （而非再维护一个独立计数器）；listFilters/sortOptions 已用 useMemo 稳定身份，
-  // 只在真实值变化时才 bump，不会每次渲染误触发。
+  // #718 I6 + #1539：筛选/排序/页大小变化（含同路由链接、后退/前进、Clear filters）都是一次"范围已变"：
+  // 在同一套 selectionEpoch 上 bump 并清空选择；page 不在范围签名内（同范围翻页保留选择）。
+  // listFilters/sortOptions 身份稳定，只在真实值变化时触发。
+  const scopeSignature = useMemo(
+    () => JSON.stringify([name, listFilters, sortOptions, pageSize]),
+    [name, listFilters, sortOptions, pageSize],
+  );
+  const scopeSignatureRef = useRef(scopeSignature);
   useEffect(() => {
-    selectionEpoch.bump();
-  }, [name, listFilters, sortOptions, selectionEpoch]);
+    if (scopeSignatureRef.current === scopeSignature) return;
+    scopeSignatureRef.current = scopeSignature;
+    clearSelection();
+  }, [scopeSignature, clearSelection]);
 
   const pageIds = rows.map((row) => String(row.id));
 
@@ -993,7 +1085,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         ...(f.references?.length ? { references: f.references } : {}),
       }));
       if (sessionIntact && outcome.unknown.length > 0)
-        setUnresolved({ unknown: outcome.unknown, target: targetGroup, failed });
+        setUnresolved({
+          action: "assign",
+          unknown: outcome.unknown,
+          untried: outcome.untried,
+          target: targetGroup,
+          failed,
+        });
       if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
       setBulkResult({
         updated: outcome.updated,
@@ -1030,27 +1128,59 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     });
   };
 
-  /** #538 C06：未知项只读对账——按确认时原目标组比较；回填前重验代次/会话；404 落 missing 且不并入重试。 */
+  /**
+   * #538 C06 + #1539：未知项对账。Assign 比较原目标组、state 比较目标状态、delete 把已归档视为已应用；
+   * 回填前重验代次/会话；404 落 missing 且不并入重试。clone 产生新 ID，无法只读映射——
+   * 刷新列表后由用户显式确认（acknowledged）才清除持久警告。
+   */
   const reconcileUnknown = async () => {
     if (!unresolved) return;
-    const { unknown: ids, target: targetGroup, failed } = unresolved;
+    const { action, unknown: ids, untried, target: targetGroup, failed, stateValue } = unresolved;
     const epoch = selectionEpoch.current();
     setBulkBusy(true);
     try {
-      const rows: Array<{ id: string; groupName: string | null }> = [];
+      assertListSession();
+      if (action === "clone") {
+        // 克隆生成全新 ID，旧 ID 仍存在，无法用只读查询判断“哪些已克隆”：刷新列表供人工核对后显式确认。
+        await qc.invalidateQueries({ queryKey: ["entities", name] });
+        setBulkResult((current) => ({
+          ...(current ?? { updated: 0, failed, unknown: ids, untried }),
+          action,
+          unknown: ids,
+          untried,
+          error: undefined,
+          acknowledged: true,
+        }));
+        setUnresolved(null);
+        return;
+      }
+      const rows: Array<{ id: string; groupName: string | null; state: string; archived: boolean }> = [];
       for (const id of ids) {
         // 逐条派发前/回执后校验原会话；单条 404 落 missing 并继续；非 404 错误保持未完成。
         assertListSession();
         try {
           const row = await getEntity(name, id);
           assertListSession();
-          rows.push({ id, groupName: (row.group_name as string | null | undefined) ?? null });
+          rows.push({
+            id,
+            groupName: (row.group_name as string | null | undefined) ?? null,
+            state: String(row.state ?? row.status ?? ""),
+            archived: Boolean(row.archived_at),
+          });
         } catch (error) {
           if (error instanceof ApiError && error.status === 404) continue;
           throw error;
         }
       }
-      const classified = classifyReconciled(ids, targetGroup, rows);
+      // 复用同一分类器表达三种动作的对账语义（assign=目标组；state=目标状态；delete=是否已归档）。
+      const archiveTarget = "__archived__";
+      const mapped = rows.map((row) => ({
+        id: row.id,
+        groupName:
+          action === "assign" ? row.groupName : action === "state" ? row.state : row.archived ? archiveTarget : "",
+      }));
+      const target = action === "assign" ? targetGroup : action === "state" ? (stateValue ?? "") : archiveTarget;
+      const classified = classifyReconciled(ids, target, mapped);
       // 已应用对象刷新受影响缓存（仍允许），随后再核代次才回填界面。
       try {
         if (classified.alreadyApplied.length) await refreshEntityCache(qc, name, classified.alreadyApplied);
@@ -1062,8 +1192,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       assertListSession();
       setBulkResult((current) => {
         // 结果展示可能已被关闭/清空：以最小报告恢复对账结论（不复活旧选择）。
-        const base = current ?? { updated: 0, failed, unknown: ids, untried: [] };
-        return { ...base, reconciled: classified, error: undefined, targetGroup };
+        const base = current ?? { updated: 0, failed, unknown: ids, untried, action };
+        return { ...base, action, reconciled: classified, error: undefined, targetGroup };
       });
       // 只把仍待处理的并入选择；missing（详情已确认不存在）不进入重试。
       const keep = new Set(failed.map((f) => f.id));
@@ -1099,7 +1229,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   const runReplaceDomain = async () => {
     const host = replaceDomain.trim().toLowerCase();
-    if (!host || selected.length === 0) return;
+    if (!host || selected.length === 0 || unknownUnresolved || replaceUnresolved) return;
     setBulkBusy(true);
     setBulkResult(null);
     setReplacePreview(null);
@@ -1153,11 +1283,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       }
       const applyReplace = async () => {
         setBulkBusy(true);
+        setReplaceProgress({ done: 0, total: selected.length });
         const appliedIds: string[] = [];
         try {
           let applied = 0;
           const putFailed: Array<{ id: string; reason: string }> = [];
+          let done = 0;
           for (const id of selected) {
+            done += 1;
+            setReplaceProgress({ done, total: selected.length });
             if (skipped.some((entry) => entry.id === id)) continue;
             const row = selectedRows.get(id);
             const url = typeof row?.url === "string" ? row.url : "";
@@ -1177,11 +1311,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           }
           setReplacePreview({ applied, skipped: [...skipped, ...putFailed] });
           setSelected([...new Set([...skipped, ...putFailed].map((entry) => entry.id))]);
+          // PUT 失败可能是服务端已生效但回执丢失：保留待对账清单，对账前阻止重复 Replace。
+          if (putFailed.length > 0) setReplaceUnresolved({ ids: putFailed.map((entry) => entry.id), host });
           if (putFailed.length === 0) setReplaceDomain("");
         } catch (error) {
           setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
         } finally {
           setBulkBusy(false);
+          setReplaceProgress(null);
           if (appliedIds.length && offersIdentity === sessionIdentity()) void refreshEntityCache(qc, name, appliedIds);
         }
       };
@@ -1204,6 +1341,45 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
+  /** #1539：Replace Domain 未知宿主只读对账——回读 URL host，已换域名的计为已应用；确认后才恢复 Replace。 */
+  const reconcileReplaceDomain = async () => {
+    if (!replaceUnresolved) return;
+    const { ids, host } = replaceUnresolved;
+    const epoch = selectionEpoch.current();
+    setBulkBusy(true);
+    try {
+      assertOfferWriteSession();
+      const applied: string[] = [];
+      const pending: Array<{ id: string; reason: string }> = [];
+      for (const id of ids) {
+        assertOfferWriteSession();
+        try {
+          const row = await getEntity("offers", id);
+          assertOfferWriteSession();
+          const url = typeof row.url === "string" ? row.url : "";
+          if (urlHost(url) === host) applied.push(id);
+          else pending.push({ id, reason: "host not replaced yet" });
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) continue;
+          throw error;
+        }
+      }
+      try {
+        if (applied.length) await refreshEntityCache(qc, "offers", applied);
+      } catch {
+        /* 缓存刷新尽力而为。 */
+      }
+      if (!selectionEpoch.isCurrent(epoch)) return;
+      setReplacePreview({ applied: applied.length, skipped: pending });
+      setSelected(pending.map((entry) => entry.id));
+      setReplaceUnresolved(null);
+    } catch (error) {
+      setBulkResult({ updated: 0, failed: [], error: (error as Error).message });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   // #538：通用批量动作执行器——分片写入（200/片，未知中断三分）→ 失败保留/成功缓存刷新。
   // Delete 的二次确认由打开的 ConfirmDialog 承担（#753）；状态/复制类直接调用端点。
   // 与批量 Assign 共用 runBulkGroupAssignment（确认成功/结果未知/尚未尝试三分 + 代次/会话校验）。
@@ -1211,10 +1387,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     action,
     endpoint,
     payload,
+    stateValue,
   }: {
     action: "state" | "clone" | "delete";
     endpoint: string;
     payload: (chunk: string[]) => Record<string, unknown>;
+    /** state 动作的目标状态：持久 unresolved 对账按它比较实际状态（不使用后来改动的 UI）。 */
+    stateValue?: string;
   }) => {
     if (selected.length === 0 || !scopeActionable || unknownUnresolved || bulkBusy || selectAllBusy) return;
     const epoch = selectionEpoch.current();
@@ -1257,6 +1436,17 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         reason: maskBulkReason(f.reason),
         ...(f.references?.length ? { references: f.references } : {}),
       }));
+      // #1539：非 Assign 动作的 unknown/untried 同样写入持久 unresolved（独立于可关闭的结果 Alert/选择），
+      // 即使范围已变也保留证据；对账前阻断重复提交。
+      if (sessionIntact && outcome.unknown.length > 0)
+        setUnresolved({
+          action,
+          unknown: outcome.unknown,
+          untried: outcome.untried,
+          target: "",
+          ...(stateValue ? { stateValue } : {}),
+          failed,
+        });
       // 过期（选择代次已变或账号已变）不得回填选择/结果界面；busy 由 finally 释放。
       if (!selectionEpoch.isCurrent(epoch) || !sessionIntact) return;
       setBulkResult({
@@ -1280,6 +1470,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       action: "state",
       endpoint: `/api/admin/${name}/bulk-state`,
       payload: (chunk) => ({ ids: chunk, state: "active" }),
+      stateValue: "active",
     });
   };
   const runBulkDisable = () => {
@@ -1289,6 +1480,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       action: "state",
       endpoint: `/api/admin/${name}/bulk-state`,
       payload: (chunk) => ({ ids: chunk, state: off }),
+      stateValue: off,
     });
   };
   const runBulkClone = () => {
@@ -1479,6 +1671,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     setExportError(null);
     try {
       assertOfferReadSession();
+      assertListSession();
+      // #1539：先确认可见指标列的数据已成功就绪（未就绪则 await 查询，失败则抛错中止），
+      // 避免把未加载/失败的指标静默写成 “—” 并记入导出历史。失败时不生成文件、不记历史。
+      const exportStats = await ensureExportMetrics();
+      assertListSession();
       const all = await listAllEntities(
         name,
         {
@@ -1492,7 +1689,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       );
       assertListSession(); // 末页回执后、生成文件/记录导出历史前再校验原会话
       const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
-      const rangeKey = dateValue.kind === "preset" ? dateValue.key : init.range;
+      const rangeKey = dateValue.kind === "preset" ? dateValue.key : urlState.range;
       assertListSession();
       downloadRowsCsvAndRecord(
         `${name}-${rangeKey}.csv`,
@@ -1500,7 +1697,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         (rows) =>
           [
             head,
-            ...rows.map((row) => visibleColumns.map((column) => csvCell(entityCellText(column, row))).join(",")),
+            ...rows.map((row) =>
+              visibleColumns.map((column) => csvCell(entityCellText(column, row, exportStats, true))).join(","),
+            ),
           ].join("\r\n"),
         { onNotice: notify },
       );
@@ -1572,7 +1771,52 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   const visibleColumns = visibleKeys
     .map((key) => columnByKey.get(key))
     .filter((column): column is ListColumn => Boolean(column));
-  const entityCellText = (column: ListColumn, row: EntityRow): string => {
+  /**
+   * #1539：CSV 导出前确认可见指标列对应的查询已成功（未成功先 await 重试，仍失败则抛错中止），
+   * 返回与当前查询结果同源的统计 Map，避免用渲染旧闭包导出一份 “—” 数据。
+   */
+  const ensureExportMetrics = async (): Promise<Map<string, ReportRow>> => {
+    const metricColumnsVisible = visibleColumns.some((column) => column.metric != null);
+    const lpMetricColumnsVisible =
+      name === "landings" &&
+      visibleColumns.some((column) => column.metric != null && LP_METRIC_KEYS.has(column.metric));
+    let statsSuccess = statsQ.isSuccess;
+    let lpSuccess = landingLpQ.isSuccess;
+    const nextGap = () =>
+      entityExportMetricGap({
+        metricColumnsVisible,
+        lpMetricColumnsVisible,
+        stats: { isSuccess: statsSuccess },
+        landingProgression: { isSuccess: lpSuccess },
+      });
+    let gap = nextGap();
+    if (gap === "stats") {
+      const result = await statsQ.refetch({ cancelRefetch: false });
+      statsSuccess = result.isSuccess;
+      if (!statsSuccess) {
+        throw new Error(`metrics are unavailable (${result.error?.message ?? "request failed"}); export was cancelled`);
+      }
+      gap = nextGap();
+    }
+    if (gap === "landing-progression") {
+      const result = await landingLpQ.refetch({ cancelRefetch: false });
+      lpSuccess = result.isSuccess;
+      if (!lpSuccess) {
+        throw new Error(
+          `landing metrics are unavailable (${result.error?.message ?? "request failed"}); export was cancelled`,
+        );
+      }
+    }
+    const freshStats = qc.getQueryData<ReportRow[]>(statsQueryKey) ?? statsQ.data;
+    const freshLp = qc.getQueryData<Map<string, LandingProgressionRow>>(landingLpQueryKey) ?? landingLpQ.data;
+    return buildEntityStats(freshStats, freshLp, name);
+  };
+  const entityCellText = (
+    column: ListColumn,
+    row: EntityRow,
+    statsMap: Map<string, ReportRow> = stats,
+    statsReady: boolean = statsQ.isSuccess,
+  ): string => {
     if (column.kind === "id") return String(row.id);
     switch (column.key) {
       case "capacity":
@@ -1623,8 +1867,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       if (status === "unavailable" || status === "denied") return "—";
       return row.flow_count == null ? "—" : String(row.flow_count);
     }
-    if (column.metric)
-      return statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
+    if (column.metric) return statsReady ? metricText(column.metric, statsMap.get(String(row.id))) : "—";
     switch (column.key) {
       case "source":
         return (
@@ -1729,25 +1972,34 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     }
   };
 
-  const exportRow = (row: EntityRow) => {
+  const exportRow = async (row: EntityRow) => {
+    if (exportBusy) return;
+    setExportBusy(true);
     try {
       assertOfferReadSession();
       assertCampaignReadSession();
+      assertListSession();
+      // #1539：行导出与整表导出同规则——先等待/校验指标查询，失败则报错且不下载文件。
+      const exportStats = await ensureExportMetrics();
+      assertListSession(); // 生成文件/记录导出历史前再校验原会话
+      const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
+      downloadRowsCsvAndRecord(
+        `${name}-${row.id}.csv`,
+        [row],
+        (rows) =>
+          [
+            head,
+            ...rows.map((r) =>
+              visibleColumns.map((column) => csvCell(entityCellText(column, r, exportStats, true))).join(","),
+            ),
+          ].join("\r\n"),
+        { onNotice: setExportError },
+      );
     } catch (error) {
-      setExportError((error as Error).message);
-      return;
+      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+    } finally {
+      setExportBusy(false);
     }
-    const head = visibleColumns.map((column) => csvCell(column.label)).join(",");
-    assertListSession(); // 生成文件/记录导出历史前再校验原会话
-    downloadRowsCsvAndRecord(
-      `${name}-${row.id}.csv`,
-      [row],
-      (rows) =>
-        [head, ...rows.map((r) => visibleColumns.map((column) => csvCell(entityCellText(column, r))).join(","))].join(
-          "\r\n",
-        ),
-      { onNotice: setExportError },
-    );
   };
 
   // #1148 E2：表头 tooltip 优先展示 column.hint（列口径说明）；无 hint 才回退 label + drag to reorder。
@@ -2018,7 +2270,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             color="gray"
             aria-label={`导出 ${row.id}`}
             data-testid={`row-export-${row.id}`}
-            onClick={() => exportRow(row)}
+            onClick={() => void exportRow(row)}
           >
             <Icon name="download" width={15} height={15} />
           </ActionIcon>
@@ -2138,10 +2390,14 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   ariaLabel="时间范围"
                   value={dateValue}
                   onChange={(value) => {
-                    setDateValue(value);
+                    if (value.kind === "custom") {
+                      const custom = customRangeToQueryValues(value.range);
+                      writeListState({ since: custom.since, until: custom.until, page: 0 });
+                    } else {
+                      writeListState({ range: value.key, since: "", until: "", page: 0 });
+                    }
                     setDateOpen(false);
                     clearSelection();
-                    resetPage();
                   }}
                   onClose={() => setDateOpen(false)}
                 />
@@ -2316,9 +2572,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             placeholder={L("Search")}
             value={search}
             onChange={(event) => {
-              setSearch(event.currentTarget.value);
+              const next = event.currentTarget.value;
+              writeSearch(next);
+              // 连续输入用 replace，不把每个按键写进浏览器历史。
+              writeListState({ q: next.slice(0, 100), page: 0 }, { replace: true });
               clearSelection();
-              resetPage();
             }}
             w={200}
           />
@@ -2329,9 +2587,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             <FlowFavouriteFilter
               value={favouriteOnly}
               onChange={(next) => {
-                setFavouriteOnly(next);
+                writeFavouriteOnly(next);
+                writeListState({ favourite: next ? "1" : undefined, page: 0 });
                 clearSelection();
-                resetPage();
               }}
             />
           </div>
@@ -2350,12 +2608,15 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                       ? network
                       : null;
             const setValue = (next: string | null) => {
-              if (filter.key === "state") setState(next);
-              else if (filter.key === "group") setGroup(next);
-              else if (filter.key === "source") setSource(next);
-              else if (filter.key === "network") setNetwork(next);
+              const patch: Partial<CampaignListState> = { page: 0 };
+              if (filter.key === "state") patch.state = next ?? "";
+              else if (filter.key === "group") patch.group = next ?? "";
+              else if (filter.key === "source") patch.source = next ?? "";
+              else if (filter.key === "network") patch.network = next ?? "";
+              else return;
+              // 显式筛选 push 历史：浏览器后退可恢复上一次筛选。
+              writeListState(patch);
               clearSelection();
-              resetPage();
             };
             const options =
               filter.key === "state"
@@ -2399,12 +2660,34 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               label={L("With clicks")}
               checked={withClicks}
               onChange={(event) => {
-                setWithClicks(event.currentTarget.checked);
+                const next = event.currentTarget.checked;
+                writeWithClicks(next);
+                writeListState({ clicks: next ? "1" : undefined, page: 0 });
                 clearSelection();
-                resetPage();
               }}
             />
           </div>
+        )}
+        {/* #1539：/offers?landing=<id> 深链筛选必须有可见的选中态与清除入口（不能只暗中生效）。 */}
+        {name === "offers" && landing && (
+          <Group gap={4} wrap="nowrap" data-testid={`${name}-filter-landing`}>
+            <Button
+              size="xs"
+              variant="light"
+              rightSection={<Icon name="close" width={14} height={14} />}
+              aria-label={i18n.t("ui.clearLandingFilter", {
+                defaultValue: `Clear landing filter {{landing}}`,
+                landing,
+              })}
+              data-testid={`${name}-filter-landing-clear`}
+              onClick={() => {
+                writeListState({ landing: undefined, page: 0 });
+                clearSelection();
+              }}
+            >
+              {L("Landing")}: {landing}
+            </Button>
+          </Group>
         )}
       </Group>
 
@@ -2569,7 +2852,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 placeholder="new-domain.com"
                 data-testid={`${name}-bulk-replace-domain-input`}
                 value={replaceDomain}
-                disabled={bulkBusy}
+                disabled={bulkBusy || unknownUnresolved || replaceUnresolved !== null}
                 onChange={(event) => {
                   setReplaceDomain(event.currentTarget.value);
                   setReplacePreview(null);
@@ -2579,7 +2862,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 size="xs"
                 variant="default"
                 data-testid={`${name}-bulk-replace-domain`}
-                disabled={!replaceDomain.trim() || bulkBusy}
+                disabled={!replaceDomain.trim() || bulkBusy || unknownUnresolved || replaceUnresolved !== null}
                 onClick={() => void runReplaceDomain()}
               >
                 {L("Replace Domain")}
@@ -2680,9 +2963,23 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           {bulkResult.reconciled && (
             <div data-testid={`${name}-bulk-reconciled`}>
               <Text span size="sm">
-                {L("Reconciled")}: {bulkResult.reconciled.alreadyApplied.length} {L("already in group")},{" "}
-                {bulkResult.reconciled.pending.length} {L("still pending")}, {bulkResult.reconciled.missing.length}{" "}
+                {L("Reconciled")}: {bulkResult.reconciled.alreadyApplied.length}{" "}
+                {bulkResult.action === "assign"
+                  ? L("already in group")
+                  : bulkResult.action === "state"
+                    ? L("already updated")
+                    : L("already archived")}
+                , {bulkResult.reconciled.pending.length} {L("still pending")}, {bulkResult.reconciled.missing.length}{" "}
                 {L("missing")}.
+              </Text>
+            </div>
+          )}
+          {bulkResult.acknowledged && (
+            <div data-testid={`${name}-bulk-acknowledged`}>
+              <Text span size="sm">
+                {L(
+                  "Clone results cannot be verified automatically. The list was refreshed; review the copies before continuing.",
+                )}
               </Text>
             </div>
           )}
@@ -2694,7 +2991,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         <Alert color="yellow" data-testid={`${name}-bulk-unknown-pending`}>
           <Group gap="sm" wrap="wrap">
             <Text span size="sm">
-              {L("Interrupted")}: {unresolved.unknown.length} {L("results unknown")}.{" "}
+              {L("Interrupted")}: {unresolved.unknown.length} {L("results unknown")}
+              {unresolved.untried.length > 0 ? `, ${unresolved.untried.length} ${L("not attempted")}` : ""}.{" "}
               {L("No automatic resend; reconcile before retrying")}.
             </Text>
             <Button
@@ -2705,7 +3003,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               loading={bulkBusy}
               onClick={() => void reconcileUnknown()}
             >
-              {L("Reconcile & retry")}
+              {unresolved.action === "clone" ? L("Refresh & acknowledge") : L("Reconcile & retry")}
             </Button>
           </Group>
         </Alert>
@@ -2713,6 +3011,31 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       {replacePreview && (
         <Alert color={replacePreview.skipped.length ? "yellow" : "green"} data-testid={`${name}-replace-domain-result`}>
           Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
+        </Alert>
+      )}
+      {replaceProgress && (
+        <Text size="xs" data-testid={`${name}-replace-domain-progress`}>
+          {L("Replacing")} {replaceProgress.done} / {replaceProgress.total}…
+        </Text>
+      )}
+      {replaceUnresolved && (
+        <Alert color="yellow" data-testid={`${name}-replace-domain-unresolved`}>
+          <Group gap="sm" wrap="wrap">
+            <Text span size="sm">
+              {L("Interrupted")}: {replaceUnresolved.ids.length} {L("results unknown")}.{" "}
+              {L("No automatic resend; reconcile before retrying")}.
+            </Text>
+            <Button
+              size="xs"
+              variant="default"
+              data-testid={`${name}-replace-domain-reconcile`}
+              disabled={bulkBusy}
+              loading={bulkBusy}
+              onClick={() => void reconcileReplaceDomain()}
+            >
+              {L("Reconcile & retry")}
+            </Button>
+          </Group>
         </Alert>
       )}
       {exportError && (
@@ -2777,6 +3100,47 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         </Text>
       )}
 
+      {/* #1539：空态可行动指引放在表格外（表格 emptyState 内部按钮会被滚动视口拦截），
+          有筛选时一键清空，有写权限时直达创建。 */}
+      {listQ.isSuccess &&
+        !listQ.isFetching &&
+        !listQ.isPlaceholderData &&
+        total === 0 &&
+        (hasActiveCampaignListFilters(urlState) || writable) && (
+          <Group gap="xs" wrap="wrap" data-testid={`${name}-empty-actions`}>
+            {hasActiveCampaignListFilters(urlState) && (
+              <>
+                <Text size="xs" c="dimmed">
+                  {L("No records match the current filters.")}
+                </Text>
+                <Button
+                  size="xs"
+                  variant="default"
+                  data-testid={`${name}-empty-clear-filters`}
+                  onClick={() => {
+                    writeListState(clearCampaignListFilters(urlState));
+                    writeSearch("");
+                    clearSelection();
+                  }}
+                >
+                  {L("Clear filters")}
+                </Button>
+              </>
+            )}
+            {writable && (
+              <Button
+                component={Link}
+                to={`${config.path}/new`}
+                size="xs"
+                variant="light"
+                data-testid={`${name}-empty-create`}
+              >
+                {L(ui.createLabel)}
+              </Button>
+            )}
+          </Group>
+        )}
+
       <div data-testid="entity-table" data-column-order-group onClickCapture={reorder.onClickCapture}>
         <DataTable
           className="tc-mantine-table"
@@ -2793,10 +3157,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           pinFirstColumn={!narrow}
           sortStatus={sortStatus}
           onSortStatusChange={(status) => {
-            setSort(String(status.columnAccessor));
-            setOrder(status.direction);
+            writeListState({ sort: String(status.columnAccessor), order: status.direction, page: 0 });
             clearSelection();
-            resetPage();
           }}
           selectedRecords={selectedRecords}
           onSelectedRecordsChange={(records) => {
@@ -2830,9 +3192,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               value={String(pageSize)}
               onChange={(value) => {
                 if (!value) return;
-                setPageSize(Number(value));
+                writeListState({ size: Number(value), page: 0 });
                 clearSelection();
-                resetPage();
               }}
               w={82}
             />
