@@ -1358,5 +1358,12 @@
   "appearance.variant": "主题档位",
   "appearance.variantHint": "主色系作用于链接、焦点框与选中高亮；图表系列色保持各主题固定色板。",
   "appearance.primaryColor": "主色系",
-  "appearance.localStorageHint": "即时生效并保存在本浏览器（localStorage），不写入服务端设置。"
+  "appearance.localStorageHint": "即时生效并保存在本浏览器（localStorage），不写入服务端设置。",
+  "editor.leave.title": "未保存的更改",
+  "editor.leave.message": "放弃未保存的更改？",
+  "editor.leave.discard": "放弃更改",
+  "editor.leave.cancel": "继续编辑",
+  "editor.createFlow.discardTitle": "放弃 Flow 草稿？",
+  "editor.createFlow.discardMessage": "正在创建的 Flow 尚未应用，确定放弃这份草稿？",
+  "editor.createFlow.discardConfirm": "放弃草稿"
 }

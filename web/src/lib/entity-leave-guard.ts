@@ -4,10 +4,12 @@
 // 的脏判定注册为组合谓词，由唯一顶层 blocker（SingleLeaveBlocker）在每次导航时评估：
 // 仅当「某实例有未保存变更」且「该导航会让该实例离开其编辑树」时才拦截——打开/切换同页
 // ?flow 子编辑器（父实例仍挂载）不算离开，干净子关闭/保存回父不误问。
-// 页面级表单（SettingsShell 等）使用文件尾部的 useUnsavedChangesGuard：同一页面只会挂一个
-// 页面级表单，所以它独立注册 blocker，不与编辑树实例同页共存。
+// 页面级表单（SettingsShell 等）与编辑树（EntityEditor 的 SingleLeaveBlocker）共用文件尾部的
+// useUnsavedChangesGuard：页面级表单传 dirty；编辑树传 shouldBlock=shouldBlockNavigation 与
+// isDirty=anyLeaveDirty，把组合判定与 beforeunload 挂到同一个 blocker 上（react-router 只询问
+// 最后注册的 blocker，因此同页只能有一个 blocker 实例——编辑树只由顶层 SingleLeaveBlocker 注册）。
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useBlocker } from "react-router";
 
 export interface EditTreeGuard {
@@ -48,11 +50,40 @@ export function leaveGuardCount(): number {
   return guards.size;
 }
 
+/** Create Flow 内联草稿（Campaign 页 Create Flow 模态）的业务快照。 */
+export interface InlineFlowDraftSnapshot {
+  flowForm: Record<string, unknown>;
+  /** 打开模态时的空草稿基线（EMPTY_FLOW）。 */
+  baselineForm: Record<string, unknown>;
+  newFlowRows: readonly unknown[];
+  newLandingPool: readonly unknown[];
+  newOfferPool: readonly unknown[];
+  monitoringDrafts: readonly unknown[];
+  newFlowMode: string;
+  defaultFlowMode?: string;
+}
+
+/**
+ * #1540/F-MODAL-03：纯判定 Create Flow 内联草稿是否有未应用内容。
+ * 以打开模态时的空草稿为基线；仅业务值参与比较（当前 Tab、校验标记、草稿计数等 UI 态不算未保存内容）。
+ */
+export function inlineFlowDraftDirty(draft: InlineFlowDraftSnapshot): boolean {
+  return (
+    JSON.stringify(draft.flowForm) !== JSON.stringify(draft.baselineForm) ||
+    draft.newFlowRows.length > 0 ||
+    draft.newLandingPool.length > 0 ||
+    draft.newOfferPool.length > 0 ||
+    draft.monitoringDrafts.length > 0 ||
+    draft.newFlowMode !== (draft.defaultFlowMode ?? "landings")
+  );
+}
+
 // ── #1546 共享未保存离开保护（useUnsavedChangesGuard）──────────────────────────
-// 设置页等「页面级表单」用这一层：dirty 时同时拦截 SPA 路由导航（React Router blocker +
-// 确认弹窗）与浏览器 beforeunload（刷新/关标签）。保存/删除成功后调用方把 dirty 置 false，
-// 两个出口立即静默；已弹出的路由确认也会自动收敛。编辑树（EntityEditor）仍用上面的组合
-// 守卫，避免两套 blocker 互抢（react-router 只询问最后注册的 blocker）。
+// 设置页等「页面级表单」与 EntityEditor 编辑树共用这一层：dirty 时同时拦截 SPA 路由导航
+// （React Router blocker + 确认弹窗）与浏览器 beforeunload（刷新/关标签）。保存/删除成功后
+// 调用方把 dirty 置 false（编辑树由提交快照/恢复基线标记 clean），两个出口立即静默；页面级
+// 表单已弹出的路由确认也会自动收敛。编辑树通过 shouldBlock/isDirty 复用同一 hook，避免两套
+// blocker 互抢（react-router 只询问最后注册的 blocker）。
 
 /** 默认 beforeunload / 路由确认文案（SettingsShell 等英文文案面）。 */
 export const DEFAULT_LEAVE_MESSAGE = "You have unsaved changes. If you leave this page, your changes will be lost.";
@@ -102,14 +133,18 @@ export interface BeforeUnloadGuard {
  */
 export function createBeforeUnloadGuard({
   message = DEFAULT_LEAVE_MESSAGE,
+  isActiveNow,
   target = typeof window !== "undefined" ? (window as unknown as BeforeUnloadTarget) : null,
 }: {
   message?: string;
+  /** 实时脏判定（优先于 setActive 的内部开关）：编辑树组合守卫在事件发生时读取最新 ref。 */
+  isActiveNow?: () => boolean;
   target?: BeforeUnloadTarget | null;
 } = {}): BeforeUnloadGuard {
   let active = false;
+  const isActive = () => (isActiveNow ? isActiveNow() : active);
   const handler = (event: BeforeUnloadEventLike) => {
-    const prompt = beforeUnloadPrompt({ active, message });
+    const prompt = beforeUnloadPrompt({ active: isActive(), message });
     if (prompt === null) return;
     // 兼容旧浏览器：preventDefault + returnValue 才会触发「离开此页面？」提示。
     event.preventDefault();
@@ -121,7 +156,7 @@ export function createBeforeUnloadGuard({
     setActive(next) {
       active = next;
     },
-    isActive: () => active,
+    isActive,
     dispose() {
       target?.removeEventListener("beforeunload", handler);
     },
@@ -133,6 +168,10 @@ export interface UnsavedChangesGuardOptions {
   dirty: boolean;
   /** false = 两个出口都关闭（只读页/测试）。 */
   enabled?: boolean;
+  /** 可选：自定义路由拦截判定（编辑树组合守卫）；提供时优先于 dirty/enabled。 */
+  shouldBlock?: (next: { pathname: string; search: string }) => boolean;
+  /** 可选：beforeunload 的实时脏判定（编辑树组合守卫）；提供时优先于 dirty 快照。 */
+  isDirty?: () => boolean;
   message?: string;
   title?: string;
   confirmLabel?: string;
@@ -169,18 +208,44 @@ export interface UnsavedChangesGuardState {
 export function useUnsavedChangesGuard({
   dirty,
   enabled = true,
+  shouldBlock,
+  isDirty,
   message = DEFAULT_LEAVE_MESSAGE,
   title = DEFAULT_LEAVE_TITLE,
   confirmLabel = DEFAULT_LEAVE_CONFIRM_LABEL,
   cancelLabel = DEFAULT_LEAVE_CANCEL_LABEL,
 }: UnsavedChangesGuardOptions): UnsavedChangesGuardState {
   const active = shouldBlockUnsavedLeave({ dirty, enabled });
-  const blocker = useBlocker(() => active);
+  const customMode = shouldBlock !== undefined || isDirty !== undefined;
+  const shouldBlockRef = useRef(shouldBlock);
+  const liveDirtyRef = useRef(isDirty);
+  const activeRef = useRef(active);
+  const enabledRef = useRef(enabled);
+  // 每次渲染同步最新真实判定：导航/beforeunload 事件发生时读取，避免渲染期快照过期。
+  useLayoutEffect(() => {
+    shouldBlockRef.current = shouldBlock;
+    liveDirtyRef.current = isDirty;
+    activeRef.current = active;
+    enabledRef.current = enabled;
+  });
+  const blocker = useBlocker(({ nextLocation }) => {
+    if (!enabledRef.current) return false;
+    const custom = shouldBlockRef.current;
+    if (custom) return custom({ pathname: nextLocation.pathname, search: nextLocation.search });
+    return activeRef.current;
+  });
   const beforeUnloadRef = useRef<BeforeUnloadGuard | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
-    const guard = createBeforeUnloadGuard({ message });
+    const guard = createBeforeUnloadGuard({
+      message,
+      isActiveNow: () => {
+        if (!enabledRef.current) return false;
+        const live = liveDirtyRef.current;
+        return live ? live() : activeRef.current;
+      },
+    });
     beforeUnloadRef.current = guard;
     return () => {
       guard.dispose();
@@ -193,9 +258,11 @@ export function useUnsavedChangesGuard({
   }, [active]);
 
   // 保存/删除成功（dirty → false）时收敛已弹出的路由确认，避免「已保存却仍被拦」。
+  // 编辑树模式（自定义谓词）的 blocked 仅由用户确认/取消关闭：保存成功时导航本身不再被拦，
+  // 无需在渲染期读取编辑树 ref 快照做收敛。
   useEffect(() => {
-    if (!active && blocker.state === "blocked") blocker.reset();
-  }, [active, blocker]);
+    if (!active && !customMode && blocker.state === "blocked") blocker.reset();
+  }, [active, customMode, blocker]);
 
   return {
     blocked: blocker.state === "blocked",

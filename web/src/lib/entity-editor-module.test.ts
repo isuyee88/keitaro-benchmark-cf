@@ -21,6 +21,13 @@ const landingRouting = readFileSync(
 const api = readFileSync(fileURLToPath(new URL("../lib/api.ts", import.meta.url)), "utf8");
 const entities = readFileSync(fileURLToPath(new URL("../lib/entities.ts", import.meta.url)), "utf8");
 const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts", import.meta.url)), "utf8");
+const mabDialog = readFileSync(fileURLToPath(new URL("../components/CampaignMabDialog.tsx", import.meta.url)), "utf8");
+const enLocale = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../locales/en-US.json", import.meta.url)), "utf8"),
+) as Record<string, string>;
+const zhLocale = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../locales/zh-CN.json", import.meta.url)), "utf8"),
+) as Record<string, string>;
 
 describe("#610 实体弹窗短视口布局", () => {
   it("浮层收敛为共享 EntityModal：两处 MantineModal.Content 在组件内且恒 flex 布局，正文单一纵滚，无 55vh 上限", () => {
@@ -50,16 +57,40 @@ describe("#610 实体弹窗短视口布局", () => {
 describe("#612 未保存草稿离开保护", () => {
   it("整棵编辑树唯一 blocker（SingleLeaveBlocker），按 nextLocation 组合判定，内嵌实例不注册", () => {
     expect(editor).toContain("function SingleLeaveBlocker()");
-    expect(editor).toContain("shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search })");
-    expect(editor).toContain('message="放弃未保存的更改？"');
-    expect(editor).toContain("blocker.proceed()");
-    expect(editor).toContain("blocker.reset()");
+    expect(editor).toContain("shouldBlock: (next) => shouldBlockNavigation(next)");
+    // #1540/F-UX-02：接入 #1546 共享 useUnsavedChangesGuard（SPA blocker + beforeunload 双出口）。
+    expect(editor).toContain("useUnsavedChangesGuard({");
+    expect(editor).toContain("isDirty: anyLeaveDirty");
+    expect(editor).toContain("<ConfirmDialog {...leaveGuard.confirmProps} />");
+    expect(editor).not.toContain("const blocker = useBlocker(");
     expect(editor).toContain("{!embedded && <SingleLeaveBlocker />}");
     expect(editor).toContain("registerEditTreeGuard(");
     expect(editor).toContain("stillEditing: (next) =>");
     expect(editor).toContain('new URLSearchParams(next.search).get("flow")');
     // 内嵌 Flow 实例显式 embedded：不渲染 blocker。
     expect(editor).toContain("embedded");
+  });
+  it("离开确认文案走语义 key，zh-CN 保持既有 e2e 契约，en-US 有对应英文", () => {
+    expect(editor).toContain('title: t("editor.leave.title")');
+    expect(editor).toContain('message: t("editor.leave.message")');
+    expect(zhLocale["editor.leave.title"]).toBe("未保存的更改");
+    expect(zhLocale["editor.leave.message"]).toBe("放弃未保存的更改？");
+    expect(zhLocale["editor.leave.discard"]).toBe("放弃更改");
+    expect(enLocale["editor.leave.title"]).toBeTruthy();
+    expect(enLocale["editor.leave.message"]).toBeTruthy();
+    expect(enLocale["editor.leave.title"]).not.toBe(zhLocale["editor.leave.title"]);
+    for (const key of [
+      "editor.leave.title",
+      "editor.leave.message",
+      "editor.leave.discard",
+      "editor.leave.cancel",
+      "editor.createFlow.discardTitle",
+      "editor.createFlow.discardMessage",
+      "editor.createFlow.discardConfirm",
+    ]) {
+      expect(enLocale[key], key).toBeTruthy();
+      expect(zhLocale[key], key).toBeTruthy();
+    }
   });
   it("成功基线绑定提交瞬间快照（form + Flow payload），慢保存期间新编辑保持 dirty", () => {
     expect(editor).toContain("submittedFormSnapshot");
@@ -70,9 +101,13 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("flowPayloadNowRef.current !== flowPayloadCleanRef.current");
   });
   it("Flow 内嵌 Esc 豁免保留；保存/删除成功先标记 clean 再导航", () => {
-    expect(editor).toContain(
-      'if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen) navigate(leaveTo);',
-    );
+    // Campaign 页面 Esc 兜底：Flow 覆盖层 / Create Flow / Attach / MAB / 确认弹窗打开时不得抢先离开。
+    expect(editor).toContain("!flowOverlayId &&");
+    expect(editor).toContain("!flowOpen &&");
+    expect(editor).toContain("!attachOpen &&");
+    expect(editor).toContain("!mabOpen &&");
+    expect(editor).toContain("!editorConfirm");
+    expect(editor).toContain("navigate(leaveTo);");
     expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current);");
   });
   it("createFlow 内不再写父提交快照（子成功不可清父）", () => {
@@ -285,6 +320,59 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
     expect(editor).toContain("campaign-lists-repair");
     expect(editor).toContain("Saved list JSON could not be read");
     expect(editor).toContain("(listsMalformed || campaignListsInvalid");
+  });
+
+  it("F-MODAL-03：Create Flow 草稿计入编辑树 dirty；脏关闭弹确认，pending/locked 禁止关闭", () => {
+    expect(editor).toContain("inlineFlowDraftDirty({");
+    expect(editor).toContain('(name === "campaigns" && inlineFlowDirty)');
+    expect(editor).toContain("const flowCloseBlocked = creation.isPending || creation.locked;");
+    expect(editor).toContain("const requestCloseInlineFlow = () => {");
+    expect(editor).toContain("if (flowCloseBlocked) return;");
+    expect(editor).toContain('title: t("editor.createFlow.discardTitle")');
+    expect(editor).toContain('message: t("editor.createFlow.discardMessage")');
+    expect(editor).toContain("if (flowOpen) requestCloseInlineFlow();");
+    // 遮罩（EntityModal onClose）、X、Cancel 与 Esc 全部走受保护关闭路径。
+    expect(editor).toContain("onClose={requestCloseInlineFlow}");
+    expect(editor).toContain("onClick={requestCloseInlineFlow}");
+    expect(editor).toContain("disabled={flowCloseBlocked}");
+  });
+
+  it("F-MODAL-02：MAB 弹窗注册 Escape 层并关闭 Mantine 内置 Esc；Campaign 层排除 MAB 打开态", () => {
+    expect(editor).toContain("onOpenChange={setMabOpen}");
+    expect(editor).toContain("const [mabOpen, setMabOpen] = useState(false);");
+    expect(mabDialog).toContain("useEscapeLayer(");
+    expect(mabDialog).toContain("closeOnEscape={false}");
+    expect(mabDialog).toContain("onOpenChange");
+  });
+
+  it("F-CROSS-14：EntityEditor 字段错误以 aria-invalid/aria-describedby 关联错误文本 id", () => {
+    expect(editor).toContain("const fieldErrorId = (key: string) => `field-error-${name}-${key}`;");
+    expect(editor).toContain('"aria-invalid": true as const');
+    expect(editor).toContain('"aria-describedby": fieldErrorId(f.key)');
+    expect(editor).toContain("id={fieldErrorId(f.key)}");
+    // 错误摘要保持可读的 role=alert。
+    expect(editor).toContain('data-testid="entity-validation-error"');
+    expect(editor).toContain('data-testid="entity-form-error"');
+  });
+
+  it("F-CROSS-14：四个编辑器组件把 repair 错误与修复输入框程序化关联", () => {
+    for (const [label, source] of [
+      ["RowFieldEditor", rowEditor],
+      ["S2sPostbacksEditor", s2sEditor],
+      ["FlowBotUaEditor", botUaEditor],
+      ["LandingRoutingPanel", landingRouting],
+    ] as const) {
+      expect(source, label).toContain("aria-invalid");
+      expect(source, label).toContain("aria-describedby");
+      expect(source, label).toContain("useId()");
+    }
+  });
+
+  it("F-UX-01：EntityEditor 不再使用不透明 _24 key，改用语义 common.close", () => {
+    expect(editor).not.toContain('t("_24")');
+    expect(editor).toContain('t("common.close")');
+    expect(enLocale["common.close"]).toBe("Close");
+    expect(zhLocale["common.close"]).toBe("关闭");
   });
 });
 

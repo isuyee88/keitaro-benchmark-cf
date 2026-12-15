@@ -1,7 +1,7 @@
 // LandingRoutingPanel.tsx —— 着陆页内置「Flow 条件分流 + A/B Test 变体池」编辑面板。
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Textarea } from "@mantine/core";
 import FlowFiltersEditor from "./FlowFiltersEditor";
 import {
@@ -235,13 +235,16 @@ function RuleItem({
 
 /** #1540/F-FORM-03：非法存量 routing_rules 不静默回退为「无规则」，保留原文并显式修复。 */
 function LandingRoutingRepair({ value, onChange }: { value: string; onChange: (nextJson: string | null) => void }) {
+  const repairErrorId = useId();
   return (
     <div className="space-y-2" data-testid="landing-routing-repair">
-      <p role="alert" className="text-sm text-[var(--tc-danger)]">
+      <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
         Saved routing JSON could not be read. Repair the original text below; it has not been cleared.
       </p>
       <Textarea
         aria-label="Landing routing JSON (repair)"
+        aria-invalid
+        aria-describedby={repairErrorId}
         autosize
         minRows={5}
         styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}

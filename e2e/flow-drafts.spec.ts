@@ -35,7 +35,7 @@ async function draftApi(page: Page, independent = false) {
     domains: [],
   };
   const writes: Row[] = [];
-  const control = { conflict: false };
+  const control: { conflict: boolean; postGate?: Promise<void>; postStarted?: () => void } = { conflict: false };
   await mockSettingsApi(page);
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
@@ -58,6 +58,8 @@ async function draftApi(page: Page, independent = false) {
     if (req.method() === "POST") {
       const body = req.postDataJSON() as Row;
       writes.push(body);
+      control.postStarted?.();
+      if (control.postGate) await control.postGate;
       const row = { ...body, id: "2", schema_rows: body.rows, schema_revision: "created-revision" };
       store[entity].push(row);
       return json(201, { ok: true, row, monitoring_tasks: [] });
@@ -148,23 +150,29 @@ test("#242 Campaign inline draft shares the pool editor, cancel never writes and
 }) => {
   const { writes } = await draftApi(page);
   await page.goto("/campaigns/c1");
+  const createDialog = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("heading", { name: "Create Flow", exact: true }) });
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  let dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Flow name", { exact: true }).fill("Cancelled draft");
-  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
-  await addPools(dialog);
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await createDialog.getByLabel("Flow name", { exact: true }).fill("Cancelled draft");
+  await createDialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await createDialog.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await addPools(createDialog);
+  await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // #1540/F-MODAL-03：脏草稿关闭先确认；确认放弃后不落任何写请求。
+  const discard = page.getByRole("dialog", { name: "放弃 Flow 草稿？", exact: true });
+  await expect(discard).toBeVisible();
+  await discard.getByTestId("confirm-accept").click();
+  await expect(createDialog).toBeHidden();
   expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Flow name", { exact: true }).fill("Inline independent");
-  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await expect(dialog.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
-  await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
-  await addPools(dialog);
-  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await createDialog.getByLabel("Flow name", { exact: true }).fill("Inline independent");
+  await createDialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(createDialog.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
+  await createDialog.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await addPools(createDialog);
+  await createDialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(createDialog).toBeHidden();
   expect(writes[0]).toMatchObject({
     campaign_id: "c1",
     state: "inactive",
@@ -178,6 +186,125 @@ test("#242 Campaign inline draft shares the pool editor, cancel never writes and
   await page.getByRole("button", { name: "Schema", exact: true }).click();
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("35");
   await expect(page.getByLabel("Offer pool 1 weight")).toHaveValue("65");
+});
+
+test.describe("#1540 F-MODAL-03 Create Flow 草稿关闭保护", () => {
+  const createDialogOf = (page: Page) =>
+    page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Create Flow", exact: true }) });
+  const discardDialogOf = (page: Page) => page.getByRole("dialog", { name: "放弃 Flow 草稿？", exact: true });
+
+  test("干净打开：Esc / X / Cancel / 遮罩直接关闭，不弹确认", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const open = async () => {
+      await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      await expect(createDialog).toBeVisible();
+    };
+
+    await open();
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await createDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(createDialog).toBeHidden();
+
+    await expect(discardDialogOf(page)).toHaveCount(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  test("脏草稿 Esc 弹确认：取消保留草稿；确认放弃关闭且零写请求", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft Flow");
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(discard).toBeHidden();
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft Flow");
+    // 再次 Esc → 确认放弃 → 模态关闭；未 Apply，零写请求。
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(discard).toBeHidden();
+    await expect(createDialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+
+  test("脏草稿 X / Cancel / 遮罩均走确认（取消保留草稿，确认放弃关闭）", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+
+    // X：取消确认后草稿仍在；Cancel：确认放弃后关闭。
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft X");
+    await createDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft X");
+    await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(createDialog).toBeHidden();
+
+    // 遮罩：取消确认后保留草稿；Esc 确认放弃关闭。
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft overlay");
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft overlay");
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(createDialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+
+  test("创建请求进行中（pending/locked）：Esc/遮罩不关闭，X/Cancel 禁用；完成后自动关闭", async ({ page }) => {
+    const { writes, control } = await draftApi(page);
+    let release!: () => void;
+    control.postGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      control.postStarted = resolve;
+    });
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Pending draft");
+    await createDialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await started;
+    await expect(createDialog.getByRole("button", { name: "Close", exact: true })).toBeDisabled();
+    await expect(createDialog.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+    // 请求进行中任何关闭入口都不得关闭或弹放弃确认。
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toBeVisible();
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(createDialog).toBeVisible();
+    await expect(discard).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    release();
+    await expect(createDialog).toBeHidden();
+    await expect.poll(() => writes.length).toBe(1);
+  });
 });
 
 test("#242 stale revision feedback retains unsaved pool changes", async ({ page }) => {

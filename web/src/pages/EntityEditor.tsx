@@ -7,9 +7,15 @@ import { ActionIcon, Button, NativeSelect, TextInput, Textarea } from "@mantine/
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
-import { registerEditTreeGuard, shouldBlockNavigation } from "../lib/entity-leave-guard";
+import {
+  anyLeaveDirty,
+  inlineFlowDraftDirty,
+  registerEditTreeGuard,
+  shouldBlockNavigation,
+  useUnsavedChangesGuard,
+} from "../lib/entity-leave-guard";
 import { editorSubmitBlocked } from "../lib/entity-editor-submit";
-import { Link, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { apiFetch } from "../lib/api";
 
 import CampaignLists from "../components/CampaignLists";
@@ -904,24 +910,19 @@ const nowMs = () => Date.now();
  * 干净子关闭/保存回父不误问）；确认弹窗也只在唯一组件内出现。
  */
 function SingleLeaveBlocker() {
-  const blocker = useBlocker(({ nextLocation }) =>
-    shouldBlockNavigation({ pathname: nextLocation.pathname, search: nextLocation.search }),
-  );
-  return (
-    <ConfirmDialog
-      open={blocker.state === "blocked"}
-      title="未保存的更改"
-      message="放弃未保存的更改？"
-      confirmLabel="放弃更改"
-      tone="danger"
-      onConfirm={() => {
-        if (blocker.state === "blocked") blocker.proceed();
-      }}
-      onCancel={() => {
-        if (blocker.state === "blocked") blocker.reset();
-      }}
-    />
-  );
+  const { t } = useTranslation();
+  // #1540/F-UX-02：接入 #1546 共享 useUnsavedChangesGuard——SPA 路由拦截（编辑树组合谓词）
+  // + beforeunload（刷新/关闭标签）双出口；编辑树任一实例 dirty 即触发，保存/删除成功后立即静默。
+  const leaveGuard = useUnsavedChangesGuard({
+    dirty: false,
+    shouldBlock: (next) => shouldBlockNavigation(next),
+    isDirty: anyLeaveDirty,
+    title: t("editor.leave.title"),
+    message: t("editor.leave.message"),
+    confirmLabel: t("editor.leave.discard"),
+    cancelLabel: t("editor.leave.cancel"),
+  });
+  return <ConfirmDialog {...leaveGuard.confirmProps} />;
 }
 
 /**
@@ -1058,6 +1059,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const [flowOpen, setFlowOpen] = useState(false);
   // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
   const [attachOpen, setAttachOpen] = useState(false);
+  // #1540/F-MODAL-02：MAB 弹窗打开态纳入 Campaign 的 Escape 排除，避免一次 Esc 既关弹窗又离开 Campaign。
+  const [mabOpen, setMabOpen] = useState(false);
   const [associationBusy, setAssociationBusy] = useState<string | null>(null);
   const [editorConfirm, setEditorConfirm] = useState<{
     title: string;
@@ -1080,6 +1083,19 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const [newOfferPool, setNewOfferPool] = useState<FlowPoolEntry[]>([]);
   const [monitoringDrafts, setMonitoringDrafts] = useState<MonitoringDraft[]>([]);
   const [validateMonitoring, setValidateMonitoring] = useState(false);
+  // #1540/F-MODAL-03：Create Flow 内联模态的业务草稿（form/rows/pools/monitoring/mode）计入编辑树 dirty，
+  // 关闭（Esc/遮罩/X/Cancel）、浏览器后退、刷新/关闭标签均走受保护路径。
+  const inlineFlowDirty =
+    flowOpen &&
+    inlineFlowDraftDirty({
+      flowForm: flowForm as unknown as Record<string, unknown>,
+      baselineForm: EMPTY_FLOW as unknown as Record<string, unknown>,
+      newFlowRows,
+      newLandingPool,
+      newOfferPool,
+      monitoringDrafts,
+      newFlowMode,
+    });
   // #105：Flows 面板运营统计时间范围（AE 按 flowId 聚合）。
   const [statsRange, setStatsRange] = useState<FlowStatsRange>("24h");
   const [progressionFlowId, setProgressionFlowId] = useState<string | null>(null);
@@ -1173,12 +1189,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         JSON.stringify(formRef.current) !== cleanMirror.current ||
         (name === "flows" && flowPayloadNowRef.current !== flowPayloadCleanRef.current) ||
         // 批量域名追加：仅「非空有效草稿」计入脏——空白追加 UI 行不误报。
-        (name === "domains" && moreHosts.some((row) => row.value.trim() !== "")),
+        (name === "domains" && moreHosts.some((row) => row.value.trim() !== "")) ||
+        // #1540/F-MODAL-03：Create Flow 内联模态草稿未应用同样算未保存（含浏览器后退/刷新/关标签）。
+        (name === "campaigns" && inlineFlowDirty),
       stillEditing: (next) =>
         next.pathname === location.pathname &&
         (name !== "flows" || new URLSearchParams(next.search).get("flow") === currentSearch.get("flow")),
     });
-  }, [name, location.pathname, location.search, moreHosts]);
+  }, [name, location.pathname, location.search, moreHosts, inlineFlowDirty]);
 
   // #84：查询返回载入表单——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
   // seenQData 初值 null=未捕获：从缓存已加载的列表页打开时首渲染 q.data 即 truthy，
@@ -1291,6 +1309,23 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       else navigate(config.path);
     },
   );
+  // #1540/F-MODAL-03：Create Flow 的受保护关闭路径——Esc/遮罩/X/Cancel 全部走这里。
+  // 创建/恢复请求进行中禁止关闭（避免请求结果与恢复入口被隐藏）；草稿 dirty 时弹确认，干净时直接关闭。
+  const flowCloseBlocked = creation.isPending || creation.locked;
+  const requestCloseInlineFlow = () => {
+    if (flowCloseBlocked) return;
+    if (!inlineFlowDirty) {
+      resetInlineFlow();
+      return;
+    }
+    setEditorConfirm({
+      title: t("editor.createFlow.discardTitle"),
+      message: t("editor.createFlow.discardMessage"),
+      confirmLabel: t("editor.createFlow.discardConfirm"),
+      tone: "danger",
+      onConfirm: () => resetInlineFlow(),
+    });
+  };
   const restoreCreationDraft = (payload: NonNullable<typeof creation.recovery.payload>) => {
     // 防御不完整收据：monitoring/rows/pools 缺省时按空值恢复，不让恢复本身渲染崩溃。
     const tasks = Array.isArray(payload.monitoring_tasks) ? payload.monitoring_tasks : [];
@@ -1375,17 +1410,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   useEffect(() => {
     if (ui.editor !== "campaign") return;
     const onKey = (e: KeyboardEvent) => {
-      // 内嵌的 Flow 编辑器 / Create Flow / Attach Flow 自己处理 Escape；外层 Campaign 不能抢先跳走。
-      if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen) navigate(leaveTo);
+      // 内嵌的 Flow 编辑器 / Create Flow / Attach Flow / MAB / 确认弹窗自己处理 Escape；外层 Campaign 不能抢先跳走。
+      if (e.key === "Escape" && !flowOverlayId && !flowOpen && !attachOpen && !mabOpen && !editorConfirm)
+        navigate(leaveTo);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ui.editor, navigate, leaveTo, flowOverlayId, flowOpen, attachOpen]);
+  }, [ui.editor, navigate, leaveTo, flowOverlayId, flowOpen, attachOpen, mabOpen, editorConfirm]);
 
   const inlineFlowLayer = useDialogLayer(
     inlineFlowDialogRef,
     () => {
-      if (flowOpen) resetInlineFlow();
+      if (flowOpen) requestCloseInlineFlow();
     },
     undefined,
     flowOpen,
@@ -1737,6 +1773,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   // 未知/跨字段路径不匹配任何字段，仍留在总提示（err.message 含完整明细）。
   const fieldIssues = err instanceof ApiError ? err.fieldIssues : [];
   const fieldIssueFor = (key: string) => fieldIssues.find((issue) => issue.path === key)?.message;
+  // #1540/F-CROSS-14：字段错误的稳定 id——错误文本与控件通过 aria-describedby 程序化关联。
+  const fieldErrorId = (key: string) => `field-error-${name}-${key}`;
   const detailBlocked = !isNew && (!q.isSuccess || seenQData === null);
   // #1540/F-MODAL-04：page 对象（sources/networks/domains/groups）在普通页面流中渲染；
   // form 改为普通流式布局（不再 overflow-hidden），粘底 footer 才能相对视口固定（modal 回退分支保留原 flex 填充）。
@@ -1753,10 +1791,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const renderField = (f: FieldConfig, autoFocus = false) => {
     // #474：稳定 testid 与可见文案解耦——e2e 用它定位后，标签翻译不再打破断言。
     const testId = `field-${name}-${f.key}`;
+    const errorAria = fieldIssueFor(f.key)
+      ? { "aria-invalid": true as const, "aria-describedby": fieldErrorId(f.key) }
+      : {};
     if (f.type === "textarea") {
       return (
         <Textarea
           aria-label={f.label}
+          {...errorAria}
           data-testid={testId}
           rows={4}
           styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
@@ -1772,6 +1814,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       return (
         <NativeSelect
           aria-label={f.label}
+          {...errorAria}
           data-testid={testId}
           data={(f.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
           value={String(form[f.key] ?? "")}
@@ -1853,6 +1896,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         <input
           type="checkbox"
           aria-label={f.label}
+          {...errorAria}
           data-testid={testId}
           checked={Number(form[f.key]) === 1}
           onChange={(e) => {
@@ -1870,6 +1914,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       return (
         <NativeSelect
           aria-label={f.label}
+          {...errorAria}
           data-testid={testId}
           disabled={disabled}
           data={[
@@ -1900,6 +1945,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     return (
       <TextInput
         aria-label={f.label}
+        {...errorAria}
         data-testid={testId}
         autoFocus={autoFocus}
         type={f.type === "number" ? "number" : "text"}
@@ -2312,7 +2358,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 {tip}
               </div>
               {fieldIssueFor(f.key) && (
-                <p role="alert" data-testid={`field-error-${name}-${f.key}`} className="text-sm text-[var(--tc-neg)]">
+                <p
+                  id={fieldErrorId(f.key)}
+                  role="alert"
+                  data-testid={`field-error-${name}-${f.key}`}
+                  className="text-sm text-[var(--tc-neg)]"
+                >
                   {fieldIssueFor(f.key)}
                 </p>
               )}
@@ -2327,7 +2378,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             </div>
             {renderField(field, first)}
             {fieldIssueFor(f.key) && (
-              <p role="alert" data-testid={`field-error-${name}-${f.key}`} className="text-sm text-[var(--tc-neg)]">
+              <p
+                id={fieldErrorId(f.key)}
+                role="alert"
+                data-testid={`field-error-${name}-${f.key}`}
+                className="text-sm text-[var(--tc-neg)]"
+              >
                 {fieldIssueFor(f.key)}
               </p>
             )}
@@ -2827,7 +2883,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               inboundParameters={form.inbound_parameters}
             />
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} />
+              <CampaignMabDialog campaignId={isNew ? undefined : (id ?? undefined)} onOpenChange={setMabOpen} />
               <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={() => requestSave()}>
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
               </Button>
@@ -2907,13 +2963,15 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       listsMalformed ? (
                         // #1540/F-FORM-03：损坏的名单 JSON 保留原文并显式修复；不在表格里静默丢弃规则。
                         <div data-testid="campaign-lists-repair" className="space-y-4">
-                          <p role="alert" className="text-sm text-[var(--tc-danger)]">
+                          <p id="campaign-lists-repair-error" role="alert" className="text-sm text-[var(--tc-danger)]">
                             Saved list JSON could not be read. Repair the original text below; it has not been cleared.
                             Structured editing returns once both lists parse.
                           </p>
                           {blackListRepair && !blackListRepair.ok && (
                             <Textarea
                               aria-label="Blacklist JSON (repair)"
+                              aria-invalid
+                              aria-describedby="campaign-lists-repair-error"
                               autosize
                               minRows={4}
                               styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
@@ -2924,6 +2982,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                           {whiteListRepair && !whiteListRepair.ok && (
                             <Textarea
                               aria-label="Whitelist JSON (repair)"
+                              aria-invalid
+                              aria-describedby="campaign-lists-repair-error"
                               autosize
                               minRows={4}
                               styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
@@ -3236,7 +3296,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           {flowOpen && (
             <EntityModal
               open
-              onClose={resetInlineFlow}
+              onClose={requestCloseInlineFlow}
               size={800}
               centered={false}
               yOffset="0.5rem"
@@ -3246,6 +3306,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               dialogDepth={inlineFlowLayer.depth}
               dialogRef={inlineFlowDialogRef}
               ariaLabel="Create Flow"
+              overlayTestId="create-flow-overlay"
             >
               <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
                 <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
@@ -3253,8 +3314,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   variant="default"
                   size="input-sm"
                   aria-label="Close"
+                  disabled={flowCloseBlocked}
                   className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
-                  onClick={resetInlineFlow}
+                  onClick={requestCloseInlineFlow}
                 >
                   <Icon name="close" width={18} height={18} />
                 </ActionIcon>
@@ -3445,7 +3507,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 </fieldset>
               </div>
               <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-                <Button type="button" variant="default" onClick={resetInlineFlow}>
+                <Button type="button" variant="default" disabled={flowCloseBlocked} onClick={requestCloseInlineFlow}>
                   Cancel
                 </Button>
                 <Button
@@ -3553,7 +3615,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           <button
             ref={entityModalCloseRef}
             type="button"
-            aria-label={t("_24")}
+            aria-label={t("common.close")}
             className="grid h-11 w-11 place-items-center rounded text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
             onClick={close}
           >
