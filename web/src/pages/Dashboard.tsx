@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import DimensionValue from "../components/DimensionValue";
 import EntityRefLink from "../components/EntityRefLink";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import QueryErrorNotice from "../components/QueryErrorNotice";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { countryCode, countryLabel } from "../../../shared/countries";
 import { CONVERSION_METRICS_NOTICE } from "../../../shared/report-capabilities";
@@ -48,6 +49,7 @@ import { isoToDateTimeLocal } from "../lib/calendar";
 import { L } from "../lib/ui-label";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
+import { DASHBOARD_PANEL_VISIBLE_ROWS, dashboardPanelTotals } from "../lib/report-dashboard-panel";
 
 const RECENT_CLICK_UUID = CLICK_COLUMNS.find((column) => column.key === "clickId")!;
 const RECENT_CLICK_IP = CLICK_COLUMNS.find((column) => column.key === "ip")!;
@@ -113,6 +115,8 @@ function PanelTable({
   rows: ReportRow[];
   selectedColumns: DashboardPanelColumnKey[];
 }) {
+  const { t } = useTranslation();
+  const totals = dashboardPanelTotals(dim, selectedColumns, rows);
   const columns: GridColumn<ReportRow>[] = [
     {
       key: "name",
@@ -147,21 +151,18 @@ function PanelTable({
   return (
     <ReportGrid
       testId={`dashboard-${testIdTitle.toLowerCase().replaceAll(" ", "-")}`}
-      rows={rows.slice(0, 8)}
+      rows={rows.slice(0, DASHBOARD_PANEL_VISIBLE_ROWS)}
       getKey={(r) => r.name}
       columns={columns}
       // #463：补合计尾行（Keitaro 每表底部有汇总）。只汇总当前展示的前 8 行，
-      // 与表格所见一致；首列显示 Σ，数值列求和，非数值列留空。
+      // 与表格所见一致；F-DASH-16：行数超过 8 行时首列标「Σ（部分）/Σ (partial)」，
+      // 避免把可见行合计误读成全量合计；数值列求和，非数值列留空。
       totalsRow={{
         cells: [
-          "Σ",
-          ...DASHBOARD_PANEL_COLUMN_OPTIONS.filter((column) => selectedColumns.includes(column.key)).map((column) => {
-            const values = rows
-              .slice(0, 8)
-              .map((row) => dashboardPanelMetricValue(dim, column.key, row))
-              .filter((value): value is number => typeof value === "number");
-            return values.length ? fmtInt(values.reduce((sum, value) => sum + value, 0)) : "";
-          }),
+          totals.partial
+            ? t("report.create.totalsPartial", { defaultValue: "Σ (partial)" })
+            : t("report.create.totals", { defaultValue: "Σ" }),
+          ...totals.values,
         ],
       }}
     />
@@ -179,6 +180,8 @@ function DashboardPanel({
   bootstrapPending,
   bootstrapError,
   bootstrapSection,
+  bootstrapFetching,
+  onBootstrapRetry,
   fallbackEnabled,
 }: {
   dim: DashboardPanelKey;
@@ -191,6 +194,8 @@ function DashboardPanel({
   bootstrapPending: boolean;
   bootstrapError?: Error | null;
   bootstrapSection?: BootstrapSection<ReportRow[]>;
+  bootstrapFetching: boolean;
+  onBootstrapRetry: () => Promise<unknown>;
   fallbackEnabled: boolean;
 }) {
   const { t } = useTranslation();
@@ -206,40 +211,35 @@ function DashboardPanel({
   const isPending =
     selectedColumns.length > 0 &&
     (shouldFetchStandalone ? q.isPending : bootstrapPending || (!bootstrapError && !bootstrapSection));
-  const errorMessage = shouldFetchStandalone
+  const error: unknown = shouldFetchStandalone
     ? q.isError
-      ? q.error.message
-      : undefined
+      ? q.error
+      : null
     : bootstrapError
-      ? bootstrapError.message
+      ? bootstrapError
       : bootstrapSection && !bootstrapSection.ok
         ? bootstrapSection.error
-        : undefined;
+        : null;
+  const fetching = shouldFetchStandalone ? q.isFetching : bootstrapFetching;
+  const retry = () => (shouldFetchStandalone ? q.refetch() : onBootstrapRetry());
   const rows = shouldFetchStandalone ? (q.data ?? []) : bootstrapSection?.ok ? bootstrapSection.data : [];
 
   return (
-    <section className="tc-panel" data-testid={`panel-${dim}`}>
-      {selectedColumns.length === 0 || isPending || errorMessage ? (
-        <>
-          <h2 className="border-b border-[var(--tc-border)] px-3 py-2 text-sm">{title}</h2>
-          {selectedColumns.length === 0 ? (
-            <p className="p-3 text-sm text-[var(--tc-muted)]">
-              {t("dashboard.noPanelColumns", { defaultValue: "No top block columns selected." })}
-            </p>
-          ) : errorMessage ? (
-            <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-              {t("dashboard.panel.failed", {
-                title,
-                message: errorMessage,
-                defaultValue: `${title} failed: ${errorMessage}`,
-              })}
-            </p>
-          ) : (
-            <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
-              {t("dashboard.panel.loadingTitle", { title, defaultValue: `Loading ${title}…` })}
-            </p>
-          )}
-        </>
+    <section className="tc-panel" data-testid={`panel-${dim}`} aria-labelledby={`panel-heading-${dim}`}>
+      {/* F-DASH-24：加载前后都保留稳定 h2 标题，section 用 aria-labelledby 获得可访问名。 */}
+      <h2 id={`panel-heading-${dim}`} className="border-b border-[var(--tc-border)] px-3 py-2 text-sm">
+        {title}
+      </h2>
+      {selectedColumns.length === 0 ? (
+        <p className="p-3 text-sm text-[var(--tc-muted)]">
+          {t("dashboard.noPanelColumns", { defaultValue: "No top block columns selected." })}
+        </p>
+      ) : error ? (
+        <QueryErrorNotice scope="report" error={error} fetching={fetching} onRetry={retry} />
+      ) : isPending ? (
+        <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
+          {t("dashboard.panel.loadingTitle", { title, defaultValue: `Loading ${title}…` })}
+        </p>
       ) : (
         <PanelTable dim={dim} title={title} testIdTitle={testIdTitle} rows={rows} selectedColumns={selectedColumns} />
       )}
@@ -286,6 +286,23 @@ function resolveBootstrapSection<T>(
 export default function Dashboard() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  // #1537 follow-up / F-DASH-23：Dashboard 下所有查询（bootstrap/standalone 区块/面板/对比/最近点击）
+  // 共享 ["dash"] 前缀。任一在途时显示 spin / aria-busy；仅在用户主动 Refresh 后到本轮
+  // 请求结束前禁用按钮，避免重复触发，同时不阻断其它查询在途时的手动刷新（如快速切换 Campaign 后立即刷新）。
+  const dashFetching = useIsFetching({ queryKey: ["dash"] }) > 0;
+  const [refreshPending, setRefreshPending] = useState(false);
+  const refreshSawFetch = useRef(false);
+  useEffect(() => {
+    if (!refreshPending) return;
+    if (dashFetching) {
+      refreshSawFetch.current = true;
+      return;
+    }
+    if (refreshSawFetch.current) {
+      refreshSawFetch.current = false;
+      setRefreshPending(false);
+    }
+  }, [refreshPending, dashFetching]);
   const [params, setParams] = useSearchParams();
   const querySnapshot = useMemo(() => ({ state: parseDashboardQuery(params), now: Date.now() }), [params]);
   const queryState = querySnapshot.state;
@@ -577,8 +594,35 @@ export default function Dashboard() {
   const comparePoints: TimeSeriesPoint[] =
     !compareSeriesState.isPending && !compareSeriesState.isError ? (compareSeriesState.data ?? []) : [];
 
+  // F-DASH-13：每个失败区块都给出可恢复的 Retry；bootstrap 整体/分节失败时重取 bootstrap，
+  // 独立查询失败时只重取该查询，保留其余已成功区块。
+  const retryCampaigns = () => (useStandaloneCampaigns ? campaignsQuery.refetch() : bootstrapQuery.refetch());
+  const retrySummary = () => {
+    if (bootstrapError) return bootstrapQuery.refetch();
+    setRetryFlags((prev) => ({
+      ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
+      summary: true,
+    }));
+    return summaryQuery.refetch();
+  };
+  const retrySeries = () => {
+    if (bootstrapError) return bootstrapQuery.refetch();
+    setRetryFlags((prev) => ({
+      ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
+      series: true,
+    }));
+    return seriesQuery.refetch();
+  };
+  const retryCompareSummary = () =>
+    useStandaloneCompareSummary ? compareSummaryQuery.refetch() : bootstrapQuery.refetch();
+  const retryCompareSeries = () =>
+    useStandaloneCompareSeries ? compareSeriesQuery.refetch() : bootstrapQuery.refetch();
+  const retryRecent = () => (useStandaloneRecent ? recentQuery.refetch() : bootstrapQuery.refetch());
+
   const refresh = () => {
     if (new URLSearchParams(window.location.search).toString() !== params.toString()) return;
+    refreshSawFetch.current = false;
+    setRefreshPending(true);
     const nextNow = Date.now();
     const nextBounds = rangeBounds(dateValue, nextNow);
     if (nextBounds.since === since && nextBounds.until === until) {
@@ -677,10 +721,18 @@ export default function Dashboard() {
           <button
             type="button"
             aria-label={t("dashboard.refresh.label")}
+            aria-busy={dashFetching}
             className="tc-btn tc-icon-btn"
+            data-testid="dashboard-refresh"
+            disabled={refreshPending}
             onClick={refresh}
           >
-            <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={dashFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+            />
           </button>
           <button
             type="button"
@@ -702,27 +754,14 @@ export default function Dashboard() {
         </p>
       )}
       {campaignsError && (
-        <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>
-            {t("dashboard.campaignsFailed", {
-              message: campaignsError.message,
-              defaultValue: `Campaign list failed: ${campaignsError.message}`,
-            })}
-          </span>
-          <button
-            type="button"
-            className="tc-btn"
-            onClick={() => {
-              setRetryFlags((prev) => ({
-                ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
-                campaigns: true,
-              }));
-              void campaignsQuery.refetch();
-            }}
-          >
-            {t("common.retry", { defaultValue: "Retry" })}
-          </button>
-        </p>
+        <div data-testid="dashboard-campaigns-error">
+          <QueryErrorNotice
+            scope="list"
+            error={campaignsError}
+            fetching={campaignsQuery.isFetching || bootstrapQuery.isFetching}
+            onRetry={retryCampaigns}
+          />
+        </div>
       )}
       {preferences.metrics.length === 0 ? (
         <div className="tc-panel flex flex-wrap items-center justify-between gap-2 p-3 text-sm text-[var(--tc-muted)]">
@@ -732,31 +771,14 @@ export default function Dashboard() {
           </button>
         </div>
       ) : summaryState.isError ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>
-            {t("dashboard.summaryFailed", {
-              message: summaryState.error?.message ?? "",
-              defaultValue: `Summary failed: ${summaryState.error?.message ?? ""}`,
-            })}
-          </span>
-          <button
-            type="button"
-            className="tc-btn"
-            onClick={() => {
-              if (bootstrapError) {
-                void bootstrapQuery.refetch();
-              } else {
-                setRetryFlags((prev) => ({
-                  ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
-                  summary: true,
-                }));
-                void summaryQuery.refetch();
-              }
-            }}
-          >
-            {t("common.retry", { defaultValue: "Retry" })}
-          </button>
-        </p>
+        <div data-testid="dashboard-summary-error">
+          <QueryErrorNotice
+            scope="metrics"
+            error={summaryState.error}
+            fetching={summaryQuery.isFetching || bootstrapQuery.isFetching}
+            onRetry={retrySummary}
+          />
+        </div>
       ) : summaryState.isPending || !summaryState.data ? (
         <p role="status" className="text-sm text-[var(--tc-muted)]">
           {t("dashboard.loadingMetrics", { defaultValue: "Loading metrics…" })}
@@ -766,41 +788,26 @@ export default function Dashboard() {
         <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
       )}
       {compare !== "off" && compareSummaryState.isError && (
-        <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
-          {t("dashboard.comparisonFailed", {
-            message: compareSummaryState.error?.message ?? "",
-            defaultValue: `Comparison summary failed: ${compareSummaryState.error?.message ?? ""}`,
-          })}
-        </p>
+        <div data-testid="dashboard-comparison-summary-error">
+          <QueryErrorNotice
+            scope="metrics"
+            error={compareSummaryState.error}
+            fetching={compareSummaryQuery.isFetching || bootstrapQuery.isFetching}
+            onRetry={retryCompareSummary}
+          />
+        </div>
       )}
 
       <div className="mt-[40px]">
         {seriesState.isError ? (
-          <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-            <span>
-              {t("dashboard.chartFailed", {
-                message: seriesState.error?.message ?? "",
-                defaultValue: `Chart failed: ${seriesState.error?.message ?? ""}`,
-              })}
-            </span>
-            <button
-              type="button"
-              className="tc-btn"
-              onClick={() => {
-                if (bootstrapError) {
-                  void bootstrapQuery.refetch();
-                } else {
-                  setRetryFlags((prev) => ({
-                    ...(prev.scope === bootstrapScopeKey ? prev : { scope: bootstrapScopeKey }),
-                    series: true,
-                  }));
-                  void seriesQuery.refetch();
-                }
-              }}
-            >
-              {t("common.retry", { defaultValue: "Retry" })}
-            </button>
-          </p>
+          <div data-testid="dashboard-chart-error">
+            <QueryErrorNotice
+              scope="report"
+              error={seriesState.error}
+              fetching={seriesQuery.isFetching || bootstrapQuery.isFetching}
+              onRetry={retrySeries}
+            />
+          </div>
         ) : seriesState.isPending ? (
           <p role="status" className="text-sm text-[var(--tc-muted)]">
             {t("dashboard.loadingChart", { defaultValue: "Loading chart…" })}
@@ -821,12 +828,14 @@ export default function Dashboard() {
           />
         )}
         {compare !== "off" && compareSeriesState.error && (
-          <p role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
-            {t("dashboard.comparisonSeriesFailed", {
-              message: compareSeriesState.error.message,
-              defaultValue: `Comparison failed: ${compareSeriesState.error.message}`,
-            })}
-          </p>
+          <div data-testid="dashboard-comparison-series-error">
+            <QueryErrorNotice
+              scope="report"
+              error={compareSeriesState.error}
+              fetching={compareSeriesQuery.isFetching || bootstrapQuery.isFetching}
+              onRetry={retryCompareSeries}
+            />
+          </div>
         )}
       </div>
 
@@ -844,6 +853,8 @@ export default function Dashboard() {
             bootstrapPending={bootstrapQuery.isPending}
             bootstrapError={bootstrapError}
             bootstrapSection={bootstrapData?.panels[panel.key]}
+            bootstrapFetching={bootstrapQuery.isFetching}
+            onBootstrapRetry={() => bootstrapQuery.refetch()}
             fallbackEnabled={fallbackEnabled}
           />
         ))}
@@ -864,12 +875,14 @@ export default function Dashboard() {
             {t("dashboard.recentNoColumns", { defaultValue: "No recent click columns selected." })}
           </p>
         ) : recentState.isError ? (
-          <p role="alert" className="p-3 text-sm text-[var(--tc-neg)]">
-            {t("dashboard.recentFailed", {
-              message: recentState.error?.message ?? "",
-              defaultValue: `Recent clicks failed: ${recentState.error?.message ?? ""}`,
-            })}
-          </p>
+          <div data-testid="dashboard-recent-error">
+            <QueryErrorNotice
+              scope="report"
+              error={recentState.error}
+              fetching={recentQuery.isFetching || bootstrapQuery.isFetching}
+              onRetry={retryRecent}
+            />
+          </div>
         ) : recentState.isPending || !recentState.data ? (
           <p role="status" className="p-3 text-sm text-[var(--tc-muted)]">
             {t("dashboard.recentLoading", { defaultValue: "Loading recent clicks…" })}

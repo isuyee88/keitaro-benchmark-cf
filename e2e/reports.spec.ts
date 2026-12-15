@@ -1117,7 +1117,10 @@ test("Trends renders segmented time series and day table", async ({ page }) => {
 
 test("report API failure shows error state without React errors", async ({ page }) => {
   const errors = collectErrors(page);
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
+  // 强制 Dashboard 走 standalone 回退路径（与旧用例覆盖的图表查询一致）。
+  await page.route("**/api/dashboard/bootstrap**", (route) => route.fulfill({ status: 404, json: { ok: false } }));
   await page.route("**/api/stats/summary**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
   );
@@ -1137,7 +1140,11 @@ test("report API failure shows error state without React errors", async ({ page 
   );
 
   await page.goto("/");
-  await expect(page.getByText("Chart failed: ae down")).toBeVisible();
+  // F-DASH-13：失败区块显示脱敏错误 + Retry，不直出上游原始错误文本。
+  const chartError = page.getByTestId("dashboard-chart-error").getByRole("alert");
+  await expect(chartError).toContainText("Unable to load the report");
+  await expect(chartError.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect(page.getByText("ae down")).toHaveCount(0);
 
   // 故意触发 502：浏览器会把失败请求记为 console error（"Failed to load resource"）。
   // 这里只断言没有 React/JS 运行时错误；网络失败由 UI 错误态承载。

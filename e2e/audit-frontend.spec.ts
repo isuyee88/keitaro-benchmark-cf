@@ -61,6 +61,7 @@ test("report refresh refetches applied filters even while draft grouping differs
 });
 
 test("dashboard current and previous windows keep the same campaign across every request", async ({ page }) => {
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/admin/campaigns?**", (route) =>
     route.fulfill({ json: { ok: true, rows: [{ id: "audit-campaign", name: "Audit campaign" }] } }),

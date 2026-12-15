@@ -292,14 +292,16 @@ export default function Trends() {
   }));
   const dimText = (dim: Dim): string => t(`report.dim.${dim}`, { defaultValue: DIM_LABEL[dim] });
 
-  // #498 分组模式：图表按维度值名称（实体维度 → 标签）聚成对比序列，供 DashboardChart 分组渲染。
+  // #498 分组模式：图表按维度值（dimValue）聚成对比序列，供 DashboardChart 分组渲染。
+  // F-DASH-20：序列身份必须是维度值而不是显示名——重名实体（同名 Campaign/Offer）不能合并成一条；
+  // 重名时仅在显示标签追加维度值后缀，图例/提示框仍可区分。
   const groupSeries = useMemo(() => {
     if (!groupDim || !trendRows) return [];
-    const byName = new Map<string, TimeSeriesPoint[]>();
+    const byValue = new Map<string, { name: string; points: TimeSeriesPoint[] }>();
     for (const row of trendRows) {
       const name = trendDimensionLabel(groupDim, row.dimValue, labels);
-      const list = byName.get(name) ?? [];
-      list.push({
+      const entry = byValue.get(row.dimValue) ?? { name, points: [] };
+      entry.points.push({
         name,
         bucket: row.bucket,
         clicks: row.clicks,
@@ -318,9 +320,15 @@ export default function Trends() {
         epc: row.epc,
         roi: row.roi,
       });
-      byName.set(name, list);
+      byValue.set(row.dimValue, entry);
     }
-    return [...byName.entries()].map(([name, points]) => ({ id: name, name, points }));
+    const nameCounts = new Map<string, number>();
+    for (const entry of byValue.values()) nameCounts.set(entry.name, (nameCounts.get(entry.name) ?? 0) + 1);
+    return [...byValue.entries()].map(([id, entry]) => ({
+      id,
+      name: (nameCounts.get(entry.name) ?? 0) > 1 ? `${entry.name} (${id})` : entry.name,
+      points: entry.points,
+    }));
   }, [groupDim, trendRows, labels]);
 
   // 分组模式图表指标：转化/金额类指标在维度不含 D1 归因时不可用 → 只留点击类。
