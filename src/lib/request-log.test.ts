@@ -72,7 +72,7 @@ describe("application request logs", () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: false, status: 401 });
+    expect(await res.json()).toMatchObject({ ok: false, status: 200, logical_status: 401 });
     expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
   });
 
@@ -132,7 +132,8 @@ describe("application request logs", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({
         ok: false,
-        status: 401,
+        status: 200,
+        logical_status: 401,
         error: "missing postback key",
       });
     });

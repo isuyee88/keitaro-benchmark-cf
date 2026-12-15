@@ -242,7 +242,9 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
         ...(extraMeta ?? {}),
       },
     });
-    return c.json({ ok: false, status: logicalStatus, error, message }, 200);
+    // HTTP 与响应体 status 都保持 200（联盟 URL 校验常直接检查响应体 status）；
+    // 具体失败原因保留在 logical_status/error/message，日志仍记录 logical status。
+    return c.json({ ok: false, status: 200, logical_status: logicalStatus, error, message }, 200);
   };
 
   const failServer = async (
