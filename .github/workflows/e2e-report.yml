@@ -102,7 +102,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ -n "${PR_NUMBER}" ] && [ "${PR_IS_SAME_REPO}" = "true" ]; then
-            gh pr comment "${PR_NUMBER}" --body "$(cat <<EOF
+            # report job 不 checkout 仓库（gh 无法从 git remote 推断仓库）→ 必须显式 --repo；
+            # 否则会报 "not a git repository" 且仅打印 warning（PR #1515 首次运行实测）。
+            gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "$(cat <<EOF
           <!-- e2e-report -->
           ### E2E 异步报告（仅参考，不阻塞合并/发布）
 
