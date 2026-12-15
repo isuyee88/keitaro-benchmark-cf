@@ -79,6 +79,35 @@ export function parseRules(raw: unknown): ListRule[] {
   }
 }
 
+export type ListRulesParseResult = { ok: true; rules: ListRule[] } | { ok: false; raw: string; reason: string };
+
+/**
+ * #1540/F-FORM-03：结构化读取「区分合法空值与无法还原的存量」。
+ * parseRules 的宽松语义保留给 campaignListsInvalid/运行时兼容；编辑器用本函数进入 repair 态，
+ * 原样保留文本而不是把未知/损坏规则静默丢掉。
+ */
+export function parseRulesResult(raw: unknown): ListRulesParseResult {
+  const text = typeof raw === "string" ? raw : "";
+  if (!text.trim()) return { ok: true, rules: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, raw: text, reason: "Saved list JSON is invalid." };
+  }
+  if (!Array.isArray(parsed)) return { ok: false, raw: text, reason: "Saved list JSON must be an array." };
+  const rules: ListRule[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return { ok: false, raw: text, reason: "Saved list JSON contains entries this editor cannot read." };
+    const candidate = entry as Record<string, unknown>;
+    if (!LIST_RULE_TYPES.includes(candidate.type as ListRuleType) || typeof candidate.value !== "string")
+      return { ok: false, raw: text, reason: "Saved list JSON contains unknown rule types or values." };
+    rules.push({ type: candidate.type as ListRuleType, value: candidate.value });
+  }
+  return { ok: true, rules };
+}
+
 /** 序列化：去掉空值并 trim；空名单返回 ""（提交时由 fieldValue 转 null）。 */
 export function serializeRules(rules: ListRule[]): string {
   const clean = rules.map((r) => ({ type: r.type, value: r.value.trim() })).filter((r) => r.value !== "");

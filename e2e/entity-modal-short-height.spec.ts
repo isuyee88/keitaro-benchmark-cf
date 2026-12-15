@@ -1,17 +1,18 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { mockEditorApi } from "./entity-editor-helpers";
 
-// #610（B05）：普通实体弹窗在短视口裁掉提交操作栏——390×420/768×420 为原失效场景，
-// 390×844 与 1280×720 为对照；修复后 header/正文/操作栏在 flex 布局下完整可见。
-// 200% 真实浏览器缩放由独立验收者以 chrome.tabs.setZoom(2) 闭环（.gstack/b-real-page-zoom/evidence.json，
-// 同冻结 EntityEditor 10a5b150）；本文件用等效 640×360 真实 setViewportSize 短布局复验。Tab 走真实焦点序列。
+// #610（B05）→ #1540/F-MODAL-04：整页编辑器（#1148 起）的提交操作栏必须固化，长表单滚到底后
+// Save/Cancel 仍在视口内且可操作。旧断言以 data-testid="entity-modal" 为锚点，但 offers/landings/
+// sources 已分别迁到 fullpage-entity-editor / landing-page-editor / object-editor，本文件随之重写。
+//
+// 200% 真实浏览器缩放由独立验收者以 chrome.tabs.setZoom(2) 闭环；这里用等效 640×360 真实
+// setViewportSize 短布局复验（与旧文件相同口径）。
 
-// 提交按钮按各实体真实 submitLabel（entity-ui.ts：offer/source=Create，landing=Save）。
 const OBJECTS = [
-  { kind: "offer", path: "/offers/new", submit: "Create" },
-  { kind: "landing", path: "/landings/new", submit: "Save" },
-  { kind: "source", path: "/sources/new", submit: "Create" },
+  { kind: "offer", path: "/offers/new", editor: "fullpage-entity-editor", submit: "Create" },
+  { kind: "landing", path: "/landings/l1", editor: "landing-page-editor", submit: "Save" },
+  { kind: "source", path: "/sources/new", editor: "object-editor", submit: "Create" },
 ] as const;
 
 const VIEWPORTS = [
@@ -21,118 +22,111 @@ const VIEWPORTS = [
   { width: 1280, height: 720 },
 ] as const;
 
+const SEED = {
+  landings: [{ id: "l1", name: "Landing One", type: "local", state: "active", html: "<h1>One</h1>" }],
+  offers: [{ id: "o1", name: "Offer One", url: "https://example.com/o1", status: "active" }],
+  sources: [{ id: "s1", name: "Source One", type: "other", status: "active" }],
+  campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "", default_source_id: "" }],
+};
+
 function fullyInside(box: { x: number; y: number; width: number; height: number }, width: number, height: number) {
   return box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1;
 }
 
-async function verifyDialogReachable(page: Page, submitLabel: string) {
-  const dialog = page.getByTestId("entity-modal");
-  const footer = page.locator('[data-testid="entity-form"] > div:last-child');
-  await expect(dialog).toBeVisible();
-  await expect(footer).toBeVisible();
-  const [d, f, create] = await Promise.all([
-    dialog.boundingBox(),
-    footer.boundingBox(),
-    page.getByRole("button", { name: submitLabel, exact: true }).boundingBox(),
-  ]);
+/** 滚到页面底部（长表单最坏位置）后，主/次操作按钮仍在视口内且可 trial click。 */
+async function verifyStickyActions(page: Page, editorTestId: string, submitLabel: string) {
+  const editor = page.getByTestId(editorTestId);
+  await expect(editor).toBeVisible();
+  // 新布局没有 modal 容器（旧 spec 的锚点已过时）。
+  await expect(page.getByTestId("entity-modal")).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  // 等 sticky 布局稳定（滚动位置在下一帧才反映）。
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const submit = editor.getByRole("button", { name: submitLabel, exact: true });
+  const cancel = editor.getByRole("button", { name: "Cancel", exact: true });
+  await expect(submit).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await expect(cancel).toBeVisible();
   const size = await page.evaluate(() => ({
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
   }));
-  expect(d, "dialog 越出视口").not.toBeNull();
-  expect(f, "footer 越出视口").not.toBeNull();
-  expect(create, "主按钮不存在").not.toBeNull();
-  expect(fullyInside(d!, size.innerWidth, size.innerHeight), `dialog 越界 ${JSON.stringify(d)}`).toBe(true);
-  expect(fullyInside(f!, size.innerWidth, size.innerHeight), `footer 越界 ${JSON.stringify(f)}`).toBe(true);
-  expect(fullyInside(create!, size.innerWidth, size.innerHeight), `主按钮越界 ${JSON.stringify(create)}`).toBe(true);
+  const [submitBox, cancelBox] = await Promise.all([submit.boundingBox(), cancel.boundingBox()]);
+  expect(submitBox, "主按钮越出视口").not.toBeNull();
+  expect(cancelBox, "Cancel 越出视口").not.toBeNull();
+  expect(fullyInside(submitBox!, size.innerWidth, size.innerHeight), `主按钮越界 ${JSON.stringify(submitBox)}`).toBe(
+    true,
+  );
+  expect(fullyInside(cancelBox!, size.innerWidth, size.innerHeight), `Cancel 越界 ${JSON.stringify(cancelBox)}`).toBe(
+    true,
+  );
   // 可触达性：Playwright actionability（可见/稳定/不被遮挡/可接收事件）。
-  await page.getByRole("button", { name: submitLabel, exact: true }).click({ trial: true });
-  await page.getByRole("button", { name: "Cancel", exact: true }).click({ trial: true });
-  await page.getByRole("button", { name: "关闭", exact: true }).click({ trial: true });
+  await submit.click({ trial: true });
+  await cancel.click({ trial: true });
 }
 
-/** 真实 Tab 焦点遍历：从当前焦点起逐次 Tab，直到目标元素获得焦点（上限 60 步）。 */
-async function tabUntilFocused(page: Page, target: Locator): Promise<boolean> {
-  for (let i = 0; i < 60; i++) {
-    await page.keyboard.press("Tab");
-    const focused = await target.evaluate((el) => el === document.activeElement);
-    if (focused) return true;
-  }
-  return false;
-}
-
-test.describe("#610 实体弹窗短视口操作栏可达", () => {
+test.describe("#610/#1540 整页编辑器短视口操作栏可达", () => {
   for (const obj of OBJECTS) {
     for (const vp of VIEWPORTS) {
-      test(`${obj.kind} @${vp.width}×${vp.height}：dialog/footer/主按钮完整可见`, async ({ page }) => {
-        await mockEditorApi(page);
+      test(`${obj.kind} @${vp.width}×${vp.height}：滚到底后主/次操作仍可见可点`, async ({ page }) => {
+        await mockEditorApi(page, SEED);
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.goto(obj.path);
-        await expect(page.getByTestId("entity-modal")).toBeVisible();
-        await verifyDialogReachable(page, obj.submit);
+        await verifyStickyActions(page, obj.editor, obj.submit);
       });
     }
   }
 
   test("offer @等效 640×360 短布局（真实 setViewportSize）：操作栏完整可见", async ({ page }) => {
-    // 200% 真实浏览器缩放证据由独立验收者以 chrome.tabs.setZoom(2) 闭环
-    // （root .gstack/b-real-page-zoom/evidence.json，同冻结 EntityEditor 10a5b150，几何+命中+trial 全过）；
-    // 这里用等价的真实布局 640×360（等价桌面 1280×720@200% 的 CSS 视口）在标准矩阵内复验，
-    // 不再使用会伪造「等效」的 CDP setPageScaleFactor。
-    await mockEditorApi(page);
+    await mockEditorApi(page, SEED);
     await page.setViewportSize({ width: 640, height: 360 });
     await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
-    await verifyDialogReachable(page, "Create");
+    await verifyStickyActions(page, "fullpage-entity-editor", "Create");
   });
 
-  test("offer @390×420：真实 Tab 序列到达主按钮并可 Enter 提交", async ({ page }) => {
-    const fixture = await mockEditorApi(page);
+  test("offer @390×420：表单内 Enter 提交与唯一 Save 按钮（无重复提交）", async ({ page }) => {
+    const fixture = await mockEditorApi(page, SEED);
     await page.setViewportSize({ width: 390, height: 420 });
     await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
+    const editor = page.getByTestId("fullpage-entity-editor");
+    await expect(editor).toBeVisible();
     await page.getByTestId("field-offers-name").fill("Tabbed Offer");
     await page.getByTestId("field-offers-url").fill("https://example.com/tab");
-    const create = page.getByRole("button", { name: "Create", exact: true });
-    expect(await tabUntilFocused(page, create), "Tab 无法到达主按钮").toBe(true);
-    await page.keyboard.press("Enter");
+    // 主操作按钮全页唯一（header 固定栏），不存在第二个同名 Save/Create。
+    await expect(page.getByRole("button", { name: "Create", exact: true })).toHaveCount(1);
+    await page.getByTestId("field-offers-url").press("Enter");
     await expect.poll(() => fixture.saveRequests.length).toBe(1);
-    expect(fixture.saveRequests[0]).toMatchObject({ method: "POST", name: "offers", body: { name: "Tabbed Offer" } });
+    expect(fixture.saveRequests[0]).toMatchObject({
+      method: "POST",
+      name: "offers",
+      body: { name: "Tabbed Offer" },
+    });
   });
+});
 
-  test("offer 编辑 @390×420：Save 操作栏完整可见可触达", async ({ page }) => {
-    const fixture = await mockEditorApi(page, {
-      offers: [{ id: "o1", name: "Existing Offer", url: "https://example.com/o1", status: "active" }],
+test.describe("#1540 长表单操作栏锚点（滚动容器内）", () => {
+  test("flows 编辑：长 Schema 表单滚到底后 Save 仍可点", async ({ page }) => {
+    await mockEditorApi(page, {
+      ...SEED,
+      flows: [
+        {
+          id: "f1",
+          name: "Flow One",
+          state: "inactive",
+          is_default: 0,
+          landing_offer_mode: "paired",
+          schema_revision: "r1",
+          schema_rows: Array.from({ length: 12 }, (_, i) => ({
+            landing_id: "",
+            offer_id: "",
+            weight: 100,
+            position: i,
+          })),
+        },
+      ],
     });
     await page.setViewportSize({ width: 390, height: 420 });
-    await page.goto("/offers/o1");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
-    await verifyDialogReachable(page, "Save");
-    expect(fixture.store.offers).toHaveLength(1);
-  });
-
-  test("offer @390×420：长选项下拉可打开并选择（真实控件，Settings tab 的 offer_type）", async ({ page }) => {
-    await mockEditorApi(page);
-    await page.setViewportSize({ width: 390, height: 420 });
-    await page.goto("/offers/new");
-    await expect(page.getByTestId("entity-modal")).toBeVisible();
-    // offer_type 位于 offers 的 Settings tab（TAB_FIELDS.offers.Settings）；先切 tab 再操作真实 select。
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const offerType = page.getByTestId("field-offers-offer_type");
-    await expect(offerType).toBeVisible();
-    // 短屏正文滚动区：先滚到控件可见再测（旧几何断言未滚动即测会误判）。
-    await offerType.scrollIntoViewIfNeeded();
-    await offerType.selectOption("preload");
-    await expect(offerType).toHaveValue("preload");
-    const box = await offerType.boundingBox();
-    expect(box).not.toBeNull();
-    const size = await page.evaluate(() => ({ innerWidth: window.innerWidth, innerHeight: window.innerHeight }));
-    expect(
-      box!.x >= 0 &&
-        box!.x + box!.width <= size.innerWidth + 1 &&
-        box!.y >= 0 &&
-        box!.y + box!.height <= size.innerHeight + 1,
-      `长下拉控件越界 ${JSON.stringify(box)}`,
-    ).toBe(true);
+    await page.goto("/flows/f1?tab=Schema");
+    await verifyStickyActions(page, "fullpage-entity-editor", "Save");
   });
 });

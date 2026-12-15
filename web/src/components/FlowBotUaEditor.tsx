@@ -4,12 +4,9 @@
  * 独立表格，添加、编辑、删除和启停 Flow 级 UA 字面规则。
  */
 import { useState, useEffect } from "react";
+import { Button, Textarea } from "@mantine/core";
 
-interface BotUaPattern {
-  pattern: string;
-  enabled: boolean;
-  comment: string;
-}
+import { parseBotUaPatterns, type BotUaPattern } from "../lib/entity-editor-json";
 
 interface FlowBotUaEditorProps {
   value: string | null | undefined; // JSON 文本、null 或空字符串（都表示无模式）
@@ -18,29 +15,17 @@ interface FlowBotUaEditorProps {
 }
 
 export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEditorProps) {
+  const parsed = parseBotUaPatterns(value);
   const [patterns, setPatterns] = useState<BotUaPattern[]>([]);
-  const [parseError, setParseError] = useState<string | null>(null);
 
   // value 变化时解析并更新 patterns。
   // #440：props.value 来自服务端已保存数据，patterns 为本地编辑态（未保存前可编辑）。
   // 豁免 set-state-in-effect：此处同步 setState 将外部数据源（服务端 JSON）加载为本地编辑态，
   // 属于"从外部系统同步状态到 React"的正当场景（React 文档允许的模式之一）。
   useEffect(() => {
-    if (!value || value === "") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPatterns([]);
-      setParseError(null);
-      return;
-    }
-    try {
-      const parsed = JSON.parse(value) as BotUaPattern[];
-      if (!Array.isArray(parsed)) throw new Error("Must be an array");
-      setPatterns(parsed);
-      setParseError(null);
-    } catch (e) {
-      setParseError(e instanceof Error ? e.message : String(e));
-      setPatterns([]);
-    }
+    const result = parseBotUaPatterns(value);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPatterns(result.ok ? result.patterns : []);
   }, [value]); // 依赖 value 字符串，不是解析后的数组
 
   // 提交编辑
@@ -80,16 +65,28 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
         </p>
       </div>
 
-      {parseError && (
+      {!parsed.ok && (
+        // #1540/F-FORM-03：非法存量不把原值覆盖成空模式列表；保留原文并进入显式修复。
         <div
-          className="rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]"
+          className="space-y-2 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3"
           role="alert"
+          data-testid="flow-bot-ua-repair"
         >
-          Failed to parse existing patterns: {parseError}
+          <p className="text-sm text-[var(--tc-neg)]">
+            Saved Bot UA patterns could not be read as JSON. Repair the original text below; it has not been cleared.
+          </p>
+          <Textarea
+            aria-label="Bot UA patterns JSON (repair)"
+            autosize
+            minRows={4}
+            styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
+            value={value ?? ""}
+            onChange={(e) => onChange(e.currentTarget.value === "" ? null : e.currentTarget.value)}
+          />
         </div>
       )}
 
-      <div className="space-y-3">
+      <div className="space-y-3" hidden={!parsed.ok}>
         {patterns.map((pat, idx) => (
           <div
             key={idx}
@@ -138,11 +135,18 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
         ))}
       </div>
 
-      <button type="button" onClick={addPattern} className="tc-btn" data-testid="add-bot-ua-pattern">
+      <Button
+        size="xs"
+        variant="default"
+        type="button"
+        onClick={addPattern}
+        data-testid="add-bot-ua-pattern"
+        hidden={!parsed.ok}
+      >
         Add Pattern
-      </button>
+      </Button>
 
-      {patterns.length > 0 && (
+      {parsed.ok && patterns.length > 0 && (
         <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-sm text-[var(--tc-text)]">
           {patterns.filter((p) => p.enabled).length} enabled pattern(s),{" "}
           {patterns.length - patterns.filter((p) => p.enabled).length} disabled.
