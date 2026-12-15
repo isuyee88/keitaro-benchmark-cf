@@ -105,10 +105,12 @@ async function mockConversions(page: Page, opts: MockOpts = {}) {
     const offer = url.searchParams.get("offer_id");
     const status = url.searchParams.get("status");
     const conversionId = url.searchParams.get("conversion_id");
+    const q = url.searchParams.get("q")?.toLowerCase();
     if (campaign) rows = rows.filter((r) => r.campaignId === campaign);
     if (offer) rows = rows.filter((r) => r.offerId === offer);
     if (status) rows = rows.filter((r) => r.status === status);
     if (conversionId) rows = rows.filter((r) => r.conversionId === conversionId);
+    if (q) rows = rows.filter((r) => r.conversionId.toLowerCase().includes(q));
     const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
       field: keyof FixtureRow;
       operator: string;
@@ -323,6 +325,66 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await expect(secondPageEventId).toBeVisible();
   expect(new URL(page.url()).searchParams.get("sort")).toBe("revenue");
   expect(new URL(page.url()).searchParams.get("page")).toBe("1");
+});
+
+test("#1538 conversion search joins the URL query, resets the cursor page and drives exports", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.route("**/api/admin/exports**", (route) => route.fulfill({ json: { ok: true, limit: 100, rows: [] } }));
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const original = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((text) => {
+        w.__csvText = text;
+      });
+      return original(blob);
+    };
+  });
+  const input = page.getByTestId("conversions-search");
+  const table = page.getByTestId("conversion-table");
+
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+
+  await input.fill("cv120");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("cv120");
+  expect(new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(new URL(page.url()).searchParams.has("cursors")).toBe(false);
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.get("q") === "cv120" && !url.searchParams.has("before")))
+    .toBe(true);
+
+  await page.reload();
+  await expect(input).toHaveValue("cv120");
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect(input).toHaveValue("");
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect(input).toHaveValue("cv120");
+
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+  const csvRows = parseCsv(csv ?? "");
+  expect(csvRows[0].length).toBeGreaterThan(1);
+  expect(csvRows.slice(1).map((row) => row[0])).toEqual(["cv120"]);
+  const exportRequests = requests.filter((url) => url.searchParams.get("limit") === "200");
+  expect(exportRequests.length).toBeGreaterThan(0);
+  expect(exportRequests.every((url) => url.searchParams.get("q") === "cv120")).toBe(true);
+
+  await input.fill("no-such-conversion");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("no-such-conversion");
+  await expect(table).toContainText("No conversions match the current query");
+  await page.getByTestId("clear-search").click();
+  await expect.poll(() => new URL(page.url()).searchParams.has("q")).toBe(false);
+  await expect(input).toHaveValue("");
+  await expect(table.locator("tbody tr").first()).toBeVisible();
 });
 
 test("malformed context snapshot cursor resets conversions to the first page", async ({ page }) => {

@@ -86,6 +86,17 @@ for (const path of ["clicks", "conversions"] as const) {
     expect(requests).toHaveLength(appliedCount);
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(page.getByTestId("filters")).toHaveText("Filters");
+    // #1538: Reset filters must keep the current window (clicks 24h / conversions 7d), not force 24h.
+    const expectedWindowMs = (path === "clicks" ? 24 : 7 * 24) * 3600_000;
+    await expect
+      .poll(() => {
+        const last = requests.at(-1);
+        if (!last) return null;
+        const since = Date.parse(last.searchParams.get("since_iso") ?? "");
+        const until = Date.parse(last.searchParams.get("until_iso") ?? "");
+        return Number.isFinite(since) && Number.isFinite(until) ? until - since : null;
+      })
+      .toBe(expectedWindowMs);
     await page.getByTestId("filters").click();
     await expect(dialog.getByTestId("filter-row")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -95,6 +106,24 @@ for (const path of ["clicks", "conversions"] as const) {
     await expect.poll(() => rules(requests[requests.length - 1])).toEqual([]);
   });
 }
+
+test("#1538 Reset filters preserves the selected date window", async ({ page }) => {
+  const { dialog } = await mockLogs(page, "conversions");
+  await dialog.getByRole("button", { name: "Date range", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Date range", exact: true })
+    .getByRole("button", { name: "Yesterday", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
+  await page.getByTestId("filters").click();
+  await dialog.getByRole("button", { name: "Reset filters", exact: true }).click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
+  await page.getByTestId("filters").click();
+  await expect(dialog.getByRole("button", { name: "Date range", exact: true })).toContainText("Yesterday");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+});
 
 test("text lists, false and numeric zero are transmitted without losing values", async ({ page }) => {
   const { dialog, requests } = await mockLogs(page, "clicks");

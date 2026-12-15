@@ -90,12 +90,14 @@ async function mockClicks(page: Page, opts: MockOpts = {}) {
     const beforeId = url.searchParams.get("before_id");
     const country = url.searchParams.get("country");
     const subId = url.searchParams.get("sub_id");
+    const q = url.searchParams.get("q")?.toLowerCase();
     const sort = url.searchParams.get("sort");
     const desc = url.searchParams.get("order") === "desc";
     const offset = Number(url.searchParams.get("offset") ?? 0);
     let rows = data;
     if (country) rows = rows.filter((r) => r.country === country);
     if (subId) rows = rows.filter((r) => r.subId === subId);
+    if (q) rows = rows.filter((r) => r.clickId.toLowerCase().includes(q));
     const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
       field: keyof FixtureRow;
       operator: string;
@@ -254,6 +256,88 @@ test("cursor page is restored after reload", async ({ page }) => {
   await expect(
     page.getByTestId("click-table").getByRole("button", { name: "View click details c35", exact: true }),
   ).toBeVisible();
+});
+
+test("#1538 search joins the URL query, resets the cursor page and drives exports", async ({ page }) => {
+  const requests: URL[] = [];
+  const serverExportRequests: URL[] = [];
+  await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.route("**/api/admin/exports**", (r) => r.fulfill({ json: { ok: true, limit: 100, rows: [] } }));
+  await page.route("**/api/admin/clicks/export**", (route) => {
+    serverExportRequests.push(new URL(route.request().url()));
+    return route.fulfill({
+      status: 200,
+      contentType: "text/csv",
+      body: "clickId,ts\r\nc59,2026-11-03T12:30:00Z\r\n",
+    });
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const original = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((text) => {
+        w.__csvText = text;
+      });
+      return original(blob);
+    };
+  });
+  const input = page.getByTestId("clicks-search");
+  const table = page.getByTestId("click-table");
+
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+
+  await input.fill("c59");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("c59");
+  expect(new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(new URL(page.url()).searchParams.has("cursors")).toBe(false);
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect(table.getByRole("button", { name: "View click details c59", exact: true })).toBeVisible();
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.get("q") === "c59" && !url.searchParams.has("before")))
+    .toBe(true);
+
+  // Reload, browser Back and Forward restore the same unified query state.
+  await page.reload();
+  await expect(input).toHaveValue("c59");
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect(input).toHaveValue("");
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect(input).toHaveValue("c59");
+
+  // Client export uses the same search, so the CSV only contains the matching row.
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+  const csvRows = parseCsv(csv ?? "");
+  expect(csvRows[0].length).toBeGreaterThan(1);
+  expect(csvRows.slice(1).map((row) => row[0])).toEqual(["c59"]);
+  const exportRequests = requests.filter((url) => url.searchParams.get("limit") === "200");
+  expect(exportRequests.length).toBeGreaterThan(0);
+  expect(exportRequests.every((url) => url.searchParams.get("q") === "c59")).toBe(true);
+  expect(exportRequests.every((url) => !url.searchParams.has("before"))).toBe(true);
+
+  // The server export (fixed columns/default order, not in export history) carries the search too.
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export-server-csv").click()]);
+  await expect.poll(() => serverExportRequests.length).toBe(1);
+  expect(serverExportRequests[0].searchParams.get("q")).toBe("c59");
+  expect(serverExportRequests[0].searchParams.get("format")).toBe("csv");
+  await expect(page.getByTestId("export-note")).toContainText("fixed columns, default date order");
+
+  // P2 empty state: a query with no matches offers clearing search without losing the page.
+  await input.fill("no-such-click");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("no-such-click");
+  await expect(table).toContainText("No clicks match the current query");
+  await page.getByTestId("clear-search").click();
+  await expect.poll(() => new URL(page.url()).searchParams.has("q")).toBe(false);
+  await expect(input).toHaveValue("");
+  await expect(table.locator("tbody tr").first()).toBeVisible();
 });
 
 test("malformed cursor URL resets the page and removes invalid state", async ({ page }) => {

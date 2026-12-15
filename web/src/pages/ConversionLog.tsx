@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Button, Group } from "@mantine/core";
 
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
@@ -13,9 +14,15 @@ import LogQuickFilterBar from "../components/LogQuickFilterBar";
 import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
-import { useLogQuery } from "../lib/use-log-query";
+import { useLogQuery, useLogSearchInput } from "../lib/use-log-query";
 import { useDisplayTimezone } from "../lib/display-timezone";
-import { parseConversionCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
+import {
+  MAX_LOG_SEARCH_LENGTH,
+  parseConversionCursor,
+  readLogLocation,
+  resetLogObservation,
+  writeLogLocation,
+} from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import { queryKeys } from "../lib/query-keys";
@@ -102,18 +109,13 @@ function ConversionLogView({
     Boolean(sort),
     visible,
   );
-  const { filters, dateRange, pageSize, page, cursor, since, until } = log;
+  const { filters, dateRange, pageSize, page, cursor, since, until, search } = log;
+  const [searchInput, setSearchInput] = useLogSearchInput(log.search, log.applySearch);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const columns = useTableColumnOrder("conversion-table", ALL_CONVERSION_COLUMN_KEYS, visible);
   const [widths, setWidths] = useState<Record<string, number>>(() =>
     readStorageJson<Record<string, number>>("log.widths.conversions.v1", {}),
   );
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
   useEffect(() => {
     writeStorageJson("log.widths.conversions.v1", widths);
   }, [widths]);
@@ -133,7 +135,7 @@ function ConversionLogView({
         contextSnapshotIso,
         revision: log.revision,
       }),
-      debouncedSearch,
+      search,
     ],
     queryFn: () =>
       fetchConversions({
@@ -143,7 +145,7 @@ function ConversionLogView({
           ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir, offset: page * pageSize }
           : { cursor }),
         filters,
-        idSearch: debouncedSearch || undefined,
+        idSearch: search || undefined,
         limit: pageSize,
         contextSnapshotIso,
       }),
@@ -156,7 +158,7 @@ function ConversionLogView({
   const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
-    JSON.stringify([since, until, filters, pageSize, page, cursor, log.revision]),
+    JSON.stringify([since, until, filters, pageSize, page, cursor, search, log.revision]),
     Boolean(log.error || query.error || query.isFetching || !log.ready),
   );
   const visibleColumns = useMemo(
@@ -189,6 +191,7 @@ function ConversionLogView({
         untilIso: until,
         contextSnapshotIso,
         filters,
+        idSearch: search || undefined,
         // UI 列键与服务端白名单不同名（unique→isUnique、status→conversionType）；
         // 必须与页面查询走同一映射，否则 unique 导出 400、status 导出顺序与屏幕不一致。
         ...(sort ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir } : {}),
@@ -213,17 +216,20 @@ function ConversionLogView({
     const nextCursor = sort ? undefined : { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
     void qc
       .prefetchQuery({
-        queryKey: queryKeys.logs.conversions({
-          since,
-          until,
-          filters,
-          pageSize,
-          cursor: sort ? cursor : nextCursor,
-          page: page + 1,
-          sort,
-          contextSnapshotIso,
-          revision: log.revision,
-        }),
+        queryKey: [
+          ...queryKeys.logs.conversions({
+            since,
+            until,
+            filters,
+            pageSize,
+            cursor: sort ? cursor : nextCursor,
+            page: page + 1,
+            sort,
+            contextSnapshotIso,
+            revision: log.revision,
+          }),
+          search,
+        ],
         queryFn: () =>
           fetchConversions({
             sinceIso: since,
@@ -232,6 +238,7 @@ function ConversionLogView({
               ? { sort: conversionSortKey(sort.key) ?? undefined, order: sort.dir, offset: (page + 1) * pageSize }
               : { cursor: nextCursor }),
             filters,
+            idSearch: search || undefined,
             limit: pageSize,
             contextSnapshotIso,
           }),
@@ -306,7 +313,7 @@ function ConversionLogView({
           placeholder="Search ID…"
           className="tc-input h-[30px] w-full text-xs sm:w-44"
           value={searchInput}
-          maxLength={128}
+          maxLength={MAX_LOG_SEARCH_LENGTH}
           onChange={(e) => setSearchInput(e.target.value)}
         />
         <div className="ml-auto flex items-center gap-2">
@@ -373,9 +380,32 @@ function ConversionLogView({
             label: (row) => "View conversion details " + row.conversionId,
           }}
           loading={query.isFetching}
-          emptyText={query.isLoading || query.isFetching ? "Loading…" : hasError ? "" : "No conversions"}
+          emptyText={
+            query.isLoading || query.isFetching
+              ? "Loading…"
+              : hasError
+                ? ""
+                : search || filters.length > 0
+                  ? "No conversions match the current query"
+                  : "No conversions"
+          }
         />
       </div>
+
+      {!hasError && !query.isLoading && !query.isFetching && rows.length === 0 && (search || filters.length > 0) && (
+        <Group gap="xs" mt="sm" data-testid="log-empty-actions">
+          {search && (
+            <Button variant="subtle" size="xs" data-testid="clear-search" onClick={() => log.applySearch("")}>
+              Clear search
+            </Button>
+          )}
+          {filters.length > 0 && (
+            <Button variant="subtle" size="xs" data-testid="clear-filters" onClick={() => log.apply([], dateRange)}>
+              Clear filters
+            </Button>
+          )}
+        </Group>
+      )}
 
       <MantinePager
         pageSize={pageSize}

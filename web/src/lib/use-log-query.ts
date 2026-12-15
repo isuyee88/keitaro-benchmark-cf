@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import type { FilterRule, FilterScope } from "../../../shared/table-filters";
 import {
+  defaultRangeForScope,
   logRangeBounds,
+  MAX_LOG_SEARCH_LENGTH,
   type LogCursor,
   readLogLocation,
   readLogSnapshotValue,
@@ -15,6 +17,38 @@ import {
   writeLogPageState,
   writeLogQuery,
 } from "./log-query";
+
+const SEARCH_DEBOUNCE_MS = 250;
+
+/**
+ * #1538: the search box is a view of the unified URL query. Local typing stays responsive,
+ * while the debounced value is written through `applySearch` (which clears page/cursor/snapshot
+ * state). Browser Back/Forward/reload/reset wins over stale local typing.
+ */
+export function useLogSearchInput(search: string, applySearch: (value: string) => void) {
+  const [input, setInput] = useState(search);
+  const requested = useRef(search);
+  const applyRef = useRef(applySearch);
+  useEffect(() => {
+    applyRef.current = applySearch;
+  }, [applySearch]);
+  // Adopt an external navigation (Back/Forward/reload/reset) unless it just echoes our own debounce.
+  useEffect(() => {
+    if (requested.current === search) return;
+    requested.current = search;
+    setInput(search);
+  }, [search]);
+  useEffect(() => {
+    const next = input.trim().slice(0, MAX_LOG_SEARCH_LENGTH);
+    if (next === search || next === requested.current) return;
+    const timer = setTimeout(() => {
+      requested.current = next;
+      applyRef.current(next);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [input, search]);
+  return [input, setInput] as const;
+}
 
 /** Views are keyed by query/snapshot; page and column navigation preserve that observation. */
 export function useLogQuery<C extends LogCursor>(
@@ -75,6 +109,11 @@ export function useLogQuery<C extends LogCursor>(
     if (location.search === search && location.hash === hash) refresh();
     else void navigate(location, { replace });
   };
+  const applySearch = (value: string) => {
+    const search = value.trim().slice(0, MAX_LOG_SEARCH_LENGTH);
+    if (search === selection.search) return;
+    changeQuery(writeLogQuery(params, { ...selection, search }));
+  };
   return {
     ...selection,
     ...bounds,
@@ -87,6 +126,7 @@ export function useLogQuery<C extends LogCursor>(
     refresh,
     apply: (filters: FilterRule[], dateRange = selection.dateRange) =>
       changeQuery(writeLogQuery(params, { ...selection, filters, dateRange })),
+    applySearch,
     setPageSize: (pageSize: number) => changeQuery(writeLogQuery(params, { ...selection, pageSize }), true),
     previous: () => {
       const page = Math.max(0, pageState.page - 1);
@@ -108,9 +148,10 @@ export function useLogQuery<C extends LogCursor>(
     resetQuery: () =>
       changeQuery(
         writeLogQuery(params, {
-          dateRange: { kind: "preset", key: scope === "conversions" ? "7d" : "24h" },
+          dateRange: defaultRangeForScope(scope),
           filters: [],
           pageSize: 25,
+          search: "",
         }),
         true,
       ),

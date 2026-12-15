@@ -4,7 +4,12 @@ const mocks = vi.hoisted(() => ({ fetchClicks: vi.fn(), fetchConversions: vi.fn(
 vi.mock("./clicks", () => ({ fetchClicks: mocks.fetchClicks }));
 vi.mock("./conversions", () => ({ fetchConversions: mocks.fetchConversions }));
 
-import { LOG_EXPORT_MAX_ROWS, collectClicksForExport, collectConversionsForExport } from "./log-export";
+import {
+  LOG_EXPORT_MAX_ROWS,
+  collectClicksForExport,
+  collectConversionsForExport,
+  serverClicksExportUrl,
+} from "./log-export";
 import { CSV_EXPORT_MAX_BYTES, csvExportNote, fitCsvToByteLimit } from "./csv";
 
 const args = { sinceIso: "2026-11-01T00:00:00.000Z", untilIso: "2026-11-02T00:00:00.000Z" };
@@ -116,6 +121,53 @@ describe("#494 collectConversionsForExport", () => {
 
     expect(result.rows).toHaveLength(201);
     expect(mocks.fetchConversions.mock.calls[1][0]).toMatchObject({ sort: "revenue", offset: 200 });
+  });
+});
+
+describe("#1538 export carries the active search", () => {
+  it("passes the search to every clicks export page", async () => {
+    mocks.fetchClicks
+      .mockResolvedValueOnce({
+        rows: [clickRow("a"), clickRow("b")],
+        nextBefore: "2026-11-01T10:00:00Z",
+        nextBeforeId: "b",
+      })
+      .mockResolvedValueOnce({ rows: [clickRow("c")], nextBefore: null, nextBeforeId: null });
+
+    await collectClicksForExport({ ...args, filters: [], idSearch: "tid-42" });
+
+    expect(mocks.fetchClicks.mock.calls.map(([query]) => query.idSearch)).toEqual(["tid-42", "tid-42"]);
+  });
+  it("passes the search to every conversions export page", async () => {
+    mocks.fetchConversions
+      .mockResolvedValueOnce({
+        rows: [conversionRow(2)],
+        nextBefore: "2026-11-01T10:00:00.000Z",
+        nextBeforeId: 2,
+        contextSnapshotIso: "2026-11-01T12:00:00.000Z",
+      })
+      .mockResolvedValueOnce({ rows: [conversionRow(1)], nextBefore: null });
+
+    await collectConversionsForExport({ ...args, filters: [], idSearch: "tid-42" });
+
+    expect(mocks.fetchConversions.mock.calls.map(([query]) => query.idSearch)).toEqual(["tid-42", "tid-42"]);
+  });
+  it("keeps the search in the server-side export request", () => {
+    const filters = [{ field: "country", operator: "EQUALS" as const, values: ["US"] }];
+    const url = new URL(
+      serverClicksExportUrl("csv", { ...args, filters, idSearch: "tid-42" }),
+      "https://local.invalid",
+    );
+    expect(url.pathname).toBe("/api/admin/clicks/export");
+    expect(url.searchParams.get("format")).toBe("csv");
+    expect(url.searchParams.get("since_iso")).toBe(args.sinceIso);
+    expect(url.searchParams.get("until_iso")).toBe(args.untilIso);
+    expect(url.searchParams.get("q")).toBe("tid-42");
+    expect(JSON.parse(url.searchParams.get("filters")!)).toEqual(filters);
+
+    const html = new URL(serverClicksExportUrl("html", { ...args, idSearch: "tid-42" }), "https://local.invalid");
+    expect(html.searchParams.get("format")).toBe("html");
+    expect(new URL(serverClicksExportUrl("csv", args), "https://local.invalid").searchParams.has("q")).toBe(false);
   });
 });
 

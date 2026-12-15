@@ -22,6 +22,8 @@ export interface LogExportArgs {
   untilIso?: string;
   contextSnapshotIso?: string;
   filters?: FilterRule[];
+  /** #1538: the same server-side ID search (`q`) the log screen is showing. */
+  idSearch?: string;
   /** 排序模式（服务端白名单键）：改用 OFFSET 分页，游标只对默认排序有效。 */
   sort?: string;
   order?: "asc" | "desc";
@@ -35,6 +37,7 @@ export async function collectClicksForExport(args: LogExportArgs): Promise<LogEx
       sinceIso: args.sinceIso,
       untilIso: args.untilIso,
       filters: args.filters,
+      idSearch: args.idSearch,
       limit: LOG_EXPORT_PAGE_SIZE,
       ...(args.sort ? { sort: args.sort, order: args.order, offset: rows.length } : { cursor }),
     });
@@ -62,6 +65,7 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
       untilIso: args.untilIso,
       contextSnapshotIso: snapshot,
       filters: args.filters,
+      idSearch: args.idSearch,
       limit: LOG_EXPORT_PAGE_SIZE,
       ...(args.sort ? { sort: args.sort, order: args.order, offset: rows.length } : { cursor }),
     });
@@ -79,16 +83,25 @@ export async function collectConversionsForExport(args: LogExportArgs): Promise<
   }
 }
 
-/** #494：调用服务端游标分页流式导出端点（GET /api/admin/clicks/export?format=csv|html），突破客户端 5k 行限制（最高 100k 行）。 */
-export async function downloadServerClicksExport(
+/** #1538: server streaming exports honor the same `q` filter, so the downloaded set matches the screen. */
+export function serverClicksExportUrl(
   format: "csv" | "html",
-  args: Pick<LogExportArgs, "sinceIso" | "untilIso" | "filters">,
-): Promise<void> {
+  args: Pick<LogExportArgs, "sinceIso" | "untilIso" | "filters" | "idSearch">,
+): string {
   const params = new URLSearchParams({ format, since_iso: args.sinceIso });
   if (args.untilIso) params.set("until_iso", args.untilIso);
   if (args.filters && args.filters.length > 0) params.set("filters", JSON.stringify(args.filters));
+  if (args.idSearch) params.set("q", args.idSearch);
+  return `/api/admin/clicks/export?${params}`;
+}
+
+/** #494：调用服务端游标分页流式导出端点（GET /api/admin/clicks/export?format=csv|html），突破客户端 5k 行限制（最高 100k 行）。 */
+export async function downloadServerClicksExport(
+  format: "csv" | "html",
+  args: Pick<LogExportArgs, "sinceIso" | "untilIso" | "filters" | "idSearch">,
+): Promise<void> {
   const token = getToken();
-  const res = await fetch(`/api/admin/clicks/export?${params}`, {
+  const res = await fetch(serverClicksExportUrl(format, args), {
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) throw new Error(`Server export failed (${res.status})`);

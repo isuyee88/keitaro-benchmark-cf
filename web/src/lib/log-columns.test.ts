@@ -169,12 +169,20 @@ describe("log selector catalogs", () => {
     expect(DEFAULT_CONVERSION_COLUMNS).toContain("clickId");
   });
 
-  it("derives UTC date parts and handles unavailable timestamps", () => {
+  it("derives date parts in the default UTC window and handles unavailable timestamps", () => {
     expect(logDatePart("2026-12-31T23:30:00-02:00", "year")).toBe("2027");
     expect(logDatePart("2026-12-31T23:30:00-02:00", "month")).toBe("01");
     expect(logDatePart("2026-12-31T23:30:00-02:00", "day")).toBe("01");
     expect(logDatePart("2026-12-31T23:30:00-02:00", "hour")).toBe("01");
     expect(logDatePart("", "year")).toBe("—");
     expect(logDatePart("invalid", "year")).toBe("—");
+  });
+
+  it("#1538 no log timestamp is labelled UTC while it renders in the displayed timezone", () => {
+    for (const columns of [CLICK_COLUMNS, CONVERSION_COLUMNS]) {
+      for (const column of columns) expect(column.label).not.toMatch(/\(UTC\)/);
+    }
+    expect(CONVERSION_COLUMNS.find((column) => column.key === "clickDatetime")?.label).toBe("Click date and time");
+    expect(CONVERSION_COLUMNS.find((column) => column.key === "contextCapturedAt")?.label).toBe("Click captured at");
   });
 });

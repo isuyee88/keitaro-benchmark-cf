@@ -1,4 +1,4 @@
-import { logTimestampUtc } from "./log-timestamp";
+import { fmtDateTime } from "./report";
 
 /** Shared reference catalog. Availability is supplied by each log's read model. */
 const DIMENSIONS = [
@@ -72,10 +72,12 @@ export function optionalLogColumns<R>(
     }));
 }
 
-/** Date parts use UTC, matching the stored event timestamp; invalid timestamps stay unavailable. */
+/** Date parts slice the exact same Settings → Main clock as the primary "Date and time" column.
+ * The default report timezone is UTC, but a non-UTC timezone must never disagree with the full
+ * timestamp at midnight (the `(UTC)` labels were removed for the same reason in #1538). */
 export function logDatePart(timestamp: string, part: "year" | "month" | "day" | "hour"): string {
-  const iso = logTimestampUtc(timestamp);
-  if (!iso) return "—";
+  const formatted = fmtDateTime(timestamp);
+  if (!formatted) return "—";
   const ranges = { year: [0, 4], month: [5, 7], day: [8, 10], hour: [11, 13] } as const;
-  return iso.slice(...ranges[part]);
+  return formatted.slice(...ranges[part]);
 }

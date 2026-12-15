@@ -63,7 +63,7 @@ async function mock(
   page: Page,
   kind: Kind,
   row: ClickRow | ConversionRow,
-  options: { error?: boolean; delay?: Promise<void>; empty?: boolean } = {},
+  options: { error?: boolean; delay?: Promise<void>; empty?: boolean; timezone?: string } = {},
 ) {
   const requests: URL[] = [];
   await page.route("**/api/**", async (route) => {
@@ -75,8 +75,7 @@ async function mock(
           ok: true,
           me: { ok: true, sub: "admin", role: "administrator" },
           currency: "USD",
-          // 与 pinReportTimezone("UTC") 对齐：日期/时间断言按 UTC 书写，展示时区必须固定为 UTC。
-          timezone: "UTC",
+          timezone: options.timezone ?? "UTC",
           customMetrics: [],
         }),
       });
@@ -427,44 +426,59 @@ for (const state of ["pending", "not_linked", "expired", "unavailable", "legacy_
   });
 }
 
-for (const timezoneId of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
-  test.describe(timezoneId, () => {
-    test.use({ timezoneId });
-    for (const kind of ["clicks", "conversions"] as const) {
-      test(kind + ": full time and date parts agree near midnight", async ({ page }) => {
-        // 确定性化：报表时区固定 UTC 后，「Date and time」（跟随时区）与 Year/Month/Day/Hour
-        // （按契约切 UTC 事件时间）才描述同一刻度；浏览器时区仍由外层 timezoneId 轮换，
-        // 用来证明浏览器本地时区不得泄漏进日志展示（UTC/上海/洛杉矶三档）。
-        await pinReportTimezone(page, "UTC");
-        await page.addInitScript((kind) => {
-          localStorage.setItem(
-            kind === "clicks" ? "clicklog.columns.v2" : "conversionlog.columns.v2",
-            JSON.stringify([kind === "clicks" ? "ts" : "createdAt", "year", "month", "day", "hour"]),
-          );
-        }, kind);
-        await mock(page, kind, kind === "clicks" ? click : conversion);
-        await page.goto("/reports/" + kind);
-        await expect(table(page, kind)).toContainText(
-          kind === "clicks" ? "2026-01-01 00:30:00" : "2025-12-31 16:30:00",
-        );
-        await table(page, kind).locator("tbody tr").first().click();
-        await expect(page.getByRole("dialog")).toBeVisible();
-        await expect(field(page, kind === "clicks" ? "ts" : "createdAt")).toHaveText(
-          kind === "clicks" ? "2026-01-01 00:30:00" : "2025-12-31 16:30:00",
-        );
-        await expect(field(page, "hour")).toHaveText(kind === "clicks" ? "00" : "16");
-        await expect(field(page, "day")).toHaveText(kind === "clicks" ? "01" : "31");
-        await page.keyboard.press("Escape");
-        const downloaded = page.waitForEvent("download");
-        await page.getByTestId("export").click();
-        const stream = await (await downloaded).createReadStream();
-        const chunks: Buffer[] = [];
-        for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
-        const csv = Buffer.concat(chunks).toString("utf8");
-        expect(csv).toContain(
-          kind === "clicks" ? "2026-01-01 00:30:00,2026,01,01,00" : "2025-12-31 16:30:00,2025,12,31,16",
-        );
-      });
+// #1538: every log timestamp follows the Settings → Main report timezone (the old `(UTC)` labels
+// lied whenever the display timezone was not UTC). Browser timezone rotates across three zones to
+// prove it never leaks into the rendered values; the displayed zone is varied independently, and
+// the conversion fixture crosses midnight between UTC and Shanghai.
+const DISPLAYED_TIME = {
+  UTC: {
+    clicks: ["2026-01-01 00:30:00", "2026", "01", "01", "00"],
+    conversions: ["2025-12-31 16:30:00", "2025", "12", "31", "16"],
+  },
+  "Asia/Shanghai": {
+    clicks: ["2026-01-01 08:30:00", "2026", "01", "01", "08"],
+    conversions: ["2026-01-01 00:30:00", "2026", "01", "01", "00"],
+  },
+  "America/Los_Angeles": {
+    clicks: ["2025-12-31 16:30:00", "2025", "12", "31", "16"],
+    conversions: ["2025-12-31 08:30:00", "2025", "12", "31", "08"],
+  },
+} as const;
+
+for (const browserTimezone of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
+  test.describe("browser " + browserTimezone, () => {
+    test.use({ timezoneId: browserTimezone });
+    for (const [displayTimezone, expected] of Object.entries(DISPLAYED_TIME)) {
+      for (const kind of ["clicks", "conversions"] as const) {
+        test(kind + ": full time and date parts agree in " + displayTimezone, async ({ page }) => {
+          await pinReportTimezone(page, displayTimezone);
+          await page.addInitScript((kind) => {
+            localStorage.setItem(
+              kind === "clicks" ? "clicklog.columns.v2" : "conversionlog.columns.v2",
+              JSON.stringify([kind === "clicks" ? "ts" : "createdAt", "year", "month", "day", "hour"]),
+            );
+          }, kind);
+          await mock(page, kind, kind === "clicks" ? click : conversion, { timezone: displayTimezone });
+          const [full, year, month, day, hour] = expected[kind];
+          await page.goto("/reports/" + kind);
+          await expect(table(page, kind)).toContainText(full);
+          await table(page, kind).locator("tbody tr").first().click();
+          await expect(page.getByRole("dialog")).toBeVisible();
+          await expect(field(page, kind === "clicks" ? "ts" : "createdAt")).toHaveText(full);
+          await expect(field(page, "year")).toHaveText(year);
+          await expect(field(page, "month")).toHaveText(month);
+          await expect(field(page, "day")).toHaveText(day);
+          await expect(field(page, "hour")).toHaveText(hour);
+          await page.keyboard.press("Escape");
+          const downloaded = page.waitForEvent("download");
+          await page.getByTestId("export").click();
+          const stream = await (await downloaded).createReadStream();
+          const chunks: Buffer[] = [];
+          for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+          const csv = Buffer.concat(chunks).toString("utf8");
+          expect(csv).toContain(`${full},${year},${month},${day},${hour}`);
+        });
+      }
     }
   });
 }

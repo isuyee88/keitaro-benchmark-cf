@@ -212,7 +212,8 @@ const BASE_CONVERSION_COLUMNS: ConversionColumn[] = [
   { key: "createdAt", label: "Date and time", value: (r) => fmtDateTime(r.createdAt) },
   {
     key: "clickDatetime",
-    label: "Click date and time (UTC)",
+    // #1538: rendered in the Settings → Main report timezone, so it must not claim UTC.
+    label: "Click date and time",
     value: (r) => (r.clickDatetime ? fmtDateTime(r.clickDatetime) : DASH),
   },
   { key: "revenue", label: "Revenue", value: (r) => fmtMetricMoney(r.revenue, "revenue", r.currency) },
@@ -288,7 +289,8 @@ const CONVERSION_COLUMN_CANDIDATES: ConversionColumn[] = [
   },
   {
     key: "contextCapturedAt",
-    label: "Click captured at (UTC)",
+    // #1538: same displayed clock as the primary time column.
+    label: "Click captured at",
     value: (r) => (r.contextCapturedAt ? fmtDateTime(r.contextCapturedAt) : DASH),
   },
   // 点击日志已移除 X-Requested-With（直接点击恒为空值）；转化日志仍展示原始点击抓到的该字段。
