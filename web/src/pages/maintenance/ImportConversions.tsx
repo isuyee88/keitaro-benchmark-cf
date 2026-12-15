@@ -77,7 +77,7 @@ export default function ImportConversions() {
 
   const rows = useMemo(() => (file ? toImportRows(file.data, mapping) : []), [file, mapping]);
   const localIssues = useMemo(() => validateRows(rows), [rows]);
-  const mappedRequired = mapping.conversionId != null && mapping.clickId != null;
+  const mappedRequired = mapping.revenue != null && mapping.clickId != null;
 
   const currentFingerprint = file ? importFingerprint(file, mapping) : "";
   const runSummary = run ? summarizeRun(run) : null;
@@ -384,17 +384,18 @@ export default function ImportConversions() {
             <code>comma</code> or <code>semicolon</code>.
           </li>
           <li>
-            Required columns: <strong>Conversion ID</strong> and <strong>Click ID / Sub ID</strong> (headers like{" "}
-            <code>conversion_id</code>, <code>click_id</code>, <code>subid</code> are auto-mapped).
+            Required columns: <strong>Click ID / Sub ID</strong> and <strong>Revenue</strong> (headers like{" "}
+            <code>click_id</code>, <code>subid</code>, <code>revenue</code>, <code>amount</code> are auto-mapped).
+            <strong> Conversion ID is optional</strong> — if omitted, a stable ID is derived from Click ID + status.
           </li>
           <li>
-            Optional columns: <code>status</code>, <code>revenue</code> (amount), <code>payout</code> (commission),{" "}
+            Optional columns: <code>conversion_id</code>, <code>status</code>, <code>payout</code> (commission),{" "}
             <code>cost</code>, <code>currency</code> (default USD), <code>campaign_id</code>, <code>offer_id</code>,{" "}
             <code>flow_id</code>, <code>landing_id</code>, <code>source_id</code>, <code>unique</code>.
           </li>
           <li>
             Amounts are plain numbers; negative values are allowed for rejected clawbacks. Without a header row the
-            column order is: <code>conversion_id, click_id, status, revenue, payout, currency</code>.
+            column order is: <code>click_id, revenue, status, payout, currency</code>.
           </li>
           <li>
             Excel file? Copy the cells and paste here, or export/save as <strong>CSV UTF-8</strong> and upload below.
@@ -525,7 +526,7 @@ export default function ImportConversions() {
 
           {!mappedRequired && (
             <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">
-              Map both Conversion ID and Click ID (Sub ID) to continue.
+              Map both Click ID (Sub ID) and Revenue to continue.
             </p>
           )}
 

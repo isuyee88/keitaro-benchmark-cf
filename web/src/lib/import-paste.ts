@@ -2,14 +2,14 @@
 import { detectCsvDelimiter, parseCsv, type CsvDelimiter } from "./csv";
 import { autoMap, type ImportMapping } from "./import-conversions";
 
-/** 无表头粘贴的默认列顺序（行业常用：Conversion ID、Sub ID/Click ID、状态、收入、佣金、币种）。 */
-export const PASTE_DEFAULT_HEADERS = ["conversion_id", "click_id", "status", "revenue", "payout", "currency"] as const;
+/** 无表头粘贴的默认列顺序（必填 Sub ID/Click ID 与收入在前，其余可选）。 */
+export const PASTE_DEFAULT_HEADERS = ["click_id", "revenue", "status", "payout", "currency"] as const;
 
 export const IMPORT_CSV_TEMPLATE = [
-  "conversion_id,click_id,status,revenue,payout,cost,currency",
-  "cv-1001,click-abc,sale,12.50,9.00,0,USD",
-  "cv-1002,click-def,sale,25.00,25.00,0,EUR",
-  "cv-1003,click-ghi,rejected,-12.50,-9.00,0,USD",
+  "click_id,revenue,status,payout,currency,conversion_id",
+  "click-abc,12.50,sale,9.00,USD,cv-1001",
+  "click-def,25.00,sale,25.00,EUR,cv-1002",
+  "click-ghi,-12.50,rejected,-9.00,USD,",
   "",
 ].join("\n");
 
@@ -27,8 +27,8 @@ export interface ParsedImportText {
 /**
  * 解析粘贴文本：
  * - 自动识别 Tab（Excel 复制）、分号、逗号分隔；
- * - 首行能映射 Conversion ID + Click ID/Sub ID 时视为表头；
- * - 否则按默认列顺序（conversion_id, click_id, status, revenue, payout, currency）当作数据行。
+ * - 首行包含已知列名（如 Click ID / Sub ID、Revenue）时视为表头；
+ * - 否则按默认列顺序（click_id, revenue, status, payout, currency）当作数据行。
  */
 export function parseImportText(text: string): ParsedImportText {
   const source = text.replace(/^\uFEFF/, "");
@@ -59,8 +59,8 @@ export function parseImportText(text: string): ParsedImportText {
 
 export function importTextNeedsHeaderError(parsed: ParsedImportText): string | null {
   if (parsed.data.length === 0) return "CSV needs a header row and at least one data row.";
-  if (parsed.mapping.conversionId == null || parsed.mapping.clickId == null) {
-    return "Could not find Conversion ID and Click ID (Sub ID) columns. Use the header names from the sample.";
+  if (parsed.mapping.clickId == null || parsed.mapping.revenue == null) {
+    return "Could not find Click ID (Sub ID) and Revenue columns. Use the header names from the sample.";
   }
   return null;
 }

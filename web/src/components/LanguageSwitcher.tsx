@@ -1,17 +1,21 @@
 import { useTranslation } from "react-i18next";
 
-export function LanguageSwitcher() {
+export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | "surface" }) {
   const { i18n } = useTranslation();
 
   const next = i18n.resolvedLanguage === "en-US" ? "zh-CN" : "en-US";
   const label = next === "zh-CN" ? "切换到中文" : "Switch to English";
+  const tone =
+    variant === "surface"
+      ? "text-[var(--tc-text-muted)] hover:bg-[var(--tc-active)]"
+      : "text-[var(--tc-topbar-text)] hover:bg-white/10";
 
   return (
     <button
       type="button"
       onClick={() => void i18n.changeLanguage(next)}
       data-testid="language-switcher"
-      className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10 transition-colors"
+      className={`grid h-10 w-10 place-items-center rounded transition-colors ${tone}`}
       aria-label={label}
       title={label}
       lang={next}

@@ -284,7 +284,22 @@ export default function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 768,
   );
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const node of NAV) {
+      if (node.kind === "group" && isGroupActive(node, pathname)) initial[node.label] = true;
+    }
+    return initial;
+  });
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    for (const node of NAV) {
+      if (node.kind === "group" && isGroupActive(node, pathname) && !expanded[node.label]) {
+        setExpanded((s) => ({ ...s, [node.label]: true }));
+      }
+    }
+  }
   const [action, setAction] = useState<ActionName | null>(null);
   const actionDescriptionKey = action ? ACTION_DESCRIPTION_KEYS[action] : undefined;
 

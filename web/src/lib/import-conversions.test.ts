@@ -17,16 +17,18 @@ describe("import mapping", () => {
   it("未映射列留空，缺失必填行逐行报错", () => {
     const rows = toImportRows(
       [
-        ["c1", "k1"],
-        ["", "k2"],
-        ["c1", "k3"],
+        ["k1", "10"],
+        ["", "10"],
+        ["k1", "10"],
+        ["k2", ""],
       ],
-      { conversionId: 0, clickId: 1 },
+      { clickId: 0, revenue: 1 },
     );
-    expect(rows[0]).toMatchObject({ conversionId: "c1", clickId: "k1", revenue: "" });
+    expect(rows[0]).toMatchObject({ conversionId: "", clickId: "k1", revenue: "10" });
     expect(validateRows(rows)).toEqual([
-      expect.objectContaining({ row: 2, field: "conversionId" }),
+      expect.objectContaining({ row: 2, field: "clickId" }),
       expect.objectContaining({ row: 3, message: "duplicate conversionId within file" }),
+      expect.objectContaining({ row: 4, field: "revenue", message: "revenue is required" }),
     ]);
   });
 
@@ -35,7 +37,7 @@ describe("import mapping", () => {
       conversionId: "c",
       clickId: "k",
       status: "",
-      revenue: "",
+      revenue: "10",
       payout: "",
       cost: "",
       currency: "",
@@ -59,7 +61,7 @@ describe("import mapping", () => {
       conversionId: "c",
       clickId: "k",
       status: "",
-      revenue: "",
+      revenue: "10",
       payout: "",
       cost: "",
       currency: "",
@@ -70,7 +72,7 @@ describe("import mapping", () => {
       sourceId: "",
       isUnique: "",
     };
-    expect(validateRows([{ ...base, conversionId: "x".repeat(129) }])[0]).toMatchObject({ field: "conversionId" });
+    expect(validateRows([{ ...base, conversionId: "x".repeat(129) }])).toEqual([]);
     expect(validateRows([{ ...base, clickId: "x".repeat(513) }])[0]).toMatchObject({ field: "clickId" });
   });
 
@@ -86,8 +88,8 @@ describe("importAll", () => {
 
   it("保留本地错误并将筛选后服务端错误映射到原文件行号", async () => {
     const rows = toImportRows(
-      Array.from({ length: 203 }, (_, i) => [`c${i + 1}`, `k${i + 1}`]),
-      { conversionId: 0, clickId: 1 },
+      Array.from({ length: 203 }, (_, i) => [`c${i + 1}`, `k${i + 1}`, "10"]),
+      { conversionId: 0, clickId: 1, revenue: 2 },
     );
     rows[0] = { ...rows[0], clickId: "" };
     rows[201] = { ...rows[201], conversionId: rows[1].conversionId };
@@ -161,7 +163,7 @@ describe("importAll", () => {
       conversionId: `c${i}`,
       clickId: `k${i}`,
       status: "",
-      revenue: "",
+      revenue: "10",
       payout: "",
       cost: "",
       currency: "",

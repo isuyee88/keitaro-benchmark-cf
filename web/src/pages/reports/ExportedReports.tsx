@@ -135,14 +135,16 @@ export default function ExportedReports() {
             type="button"
             className="tc-link mr-4"
             data-testid={`exports-download-${row.id}`}
-            disabled={download.isPending}
+            disabled={download.isPending && download.variables?.id === row.id}
             onClick={() => download.mutate(row)}
           >
-            {download.isPending ? t("report.exported.downloading") : t("report.exported.download")}
+            {download.isPending && download.variables?.id === row.id
+              ? t("report.exported.downloading")
+              : t("report.exported.download")}
           </button>
           <button
             type="button"
-            className="tc-link text-[var(--tc-danger-accent)]"
+            className="tc-link text-[var(--tc-neg)]"
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
             onClick={() => setPendingDelete(row)}
@@ -249,7 +251,7 @@ export default function ExportedReports() {
       />
 
       {del.error || download.error ? (
-        <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+        <p role="alert" className="mt-4 text-sm text-[var(--tc-neg)]">
           {((del.error || download.error) as Error).message}
         </p>
       ) : null}

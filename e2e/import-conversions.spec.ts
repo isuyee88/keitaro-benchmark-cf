@@ -120,11 +120,11 @@ test("Validate keeps cross-chunk duplicates visible and exports original rows", 
     });
   });
   await page.goto("/maintenance/import");
-  const lines = Array.from({ length: 201 }, (_, i) => `${i === 200 ? "id-1" : `id-${i + 1}`},click-${i + 1}`);
+  const lines = Array.from({ length: 201 }, (_, i) => `${i === 200 ? "id-1" : `id-${i + 1}`},click-${i + 1},10`);
   await page.getByTestId("import-file").setInputFiles({
     name: "boundary.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from(["conversion_id,click_id", ...lines].join("\n")),
+    buffer: Buffer.from(["conversion_id,click_id,revenue", ...lines].join("\n")),
   });
   await expect(page.getByTestId("import-errors")).toContainText("duplicate conversionId within file");
   await page.getByTestId("import-validate").click();
@@ -375,7 +375,7 @@ test("replacing with same-name but different-content file clears the old run and
     name: "i616.csv",
     mimeType: "text/csv",
     // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
-    buffer: Buffer.from("conversion_id,click_id\nnext-1,click-1\nnext-2,click-2\n"),
+    buffer: Buffer.from("conversion_id,click_id,revenue\nnext-1,click-1,10\nnext-2,click-2,10\n"),
   });
   await expect(page.getByTestId("import-file-name")).toContainText("i616.csv · 2 data rows");
   await expect(page.getByTestId("import-summary")).toHaveCount(0);
@@ -423,7 +423,7 @@ test("synchronous double-click sends only one first-chunk request", async ({ pag
     name: "dup.csv",
     mimeType: "text/csv",
     // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
-    buffer: Buffer.from("conversion_id,click_id\nc1,k1\nc2,k2\nc3,k3\n"),
+    buffer: Buffer.from("conversion_id,click_id,revenue\nc1,k1,10\nc2,k2,10\nc3,k3,10\n"),
   });
   // 同一 JS 任务内连点两次：busyRef 同步锁应只推进一次。
   await page.locator('[data-testid="import-run"]').evaluate((el) => {
@@ -508,7 +508,7 @@ test("after a real import, Validate shows the current preflight summary instead 
     name: "revalidate.csv",
     mimeType: "text/csv",
     // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
-    buffer: Buffer.from("conversion_id,click_id\nc1,k1\nc2,k2\nc3,k3\n"),
+    buffer: Buffer.from("conversion_id,click_id,revenue\nc1,k1,10\nc2,k2,10\nc3,k3,10\n"),
   });
   await page.getByTestId("import-run").click();
   await expect(page.getByTestId("import-summary")).toContainText("Imported: 3 inserted · 0 skipped · 0 failed");
