@@ -5,6 +5,7 @@ import {
   emptyCapiDraft,
   fetchCapiStatus,
   normalizeCapiStatus,
+  sameCapiPlatformView,
   saveCapiPlatform,
   testCapiPlatform,
 } from "./integrations-capi";
@@ -24,6 +25,16 @@ beforeEach(() => {
 });
 
 describe("integrations CAPI contract", () => {
+  it("draft comparison only tracks user-editable fields", () => {
+    const base = { enabled: false, sourceId: "pixel-1", eventName: "Purchase", testEventCode: "" };
+    expect(sameCapiPlatformView(base, { ...base })).toBe(true);
+    expect(sameCapiPlatformView(base, { ...base, cursor: "c1", cursorId: "id1" })).toBe(true);
+    expect(sameCapiPlatformView(base, { ...base, enabled: true })).toBe(false);
+    expect(sameCapiPlatformView(base, { ...base, sourceId: "pixel-2" })).toBe(false);
+    expect(sameCapiPlatformView(base, { ...base, eventName: "Lead" })).toBe(false);
+    expect(sameCapiPlatformView(base, { ...base, testEventCode: "TEST123" })).toBe(false);
+  });
+
   it("uses the reference defaults for every platform draft", () => {
     expect(emptyCapiDraft()).toEqual({
       facebook: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },

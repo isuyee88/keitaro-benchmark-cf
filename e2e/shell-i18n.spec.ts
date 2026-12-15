@@ -22,9 +22,8 @@ const CASES = {
     suggest: "建议新增集成",
     tiktokDescription: "接收广告花费并向 TikTok 回传转化",
     note: "卡片对齐参考站的集成目录",
-    deleteDialog: "删除统计数据",
-    deleteDescription: "已有意禁用",
-    ok: "确定",
+    deleteLabel: "删除统计数据",
+    deleteDescription: "删除统计数据已有意禁用：未开放数据删除端点，因此管理界面无法抹除已记录的流量。",
   },
   "en-US": {
     searchOpen: "Open search",
@@ -39,9 +38,9 @@ const CASES = {
     suggest: "Suggest integration",
     tiktokDescription: "Receiving costs and sending conversions to TikTok",
     note: "Cards mirror the reference integration catalog",
-    deleteDialog: "Delete statistics",
-    deleteDescription: "intentionally disabled",
-    ok: "OK",
+    deleteLabel: "Delete statistics",
+    deleteDescription:
+      "Deleting statistics is intentionally disabled: no data-deletion endpoint is exposed, so recorded traffic cannot be erased from the admin UI.",
   },
 } as const;
 
@@ -106,15 +105,16 @@ for (const lang of ["zh-CN", "en-US"] as const) {
     await expect(pageSection).toContainText(c.note);
   });
 
-  test(`${lang}: 删除统计 fallback 弹层（标题/说明/确认）跟随语言`, async ({ page }) => {
+  test(`${lang}: 删除统计为禁用入口并说明原因（无死胡同弹层）`, async ({ page }) => {
     await openShell(page, lang);
     await page.getByTestId("app-nav-maintenance").click();
-    await page.getByTestId("app-nav-action-delete").click();
-    const dialog = page.getByRole("dialog", { name: c.deleteDialog });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText(c.deleteDescription);
-    await expect(dialog.getByRole("button", { name: c.ok, exact: true })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    const item = page.getByTestId("app-nav-item-delete-statistics");
+    await expect(item).toBeVisible();
+    await expect(item).toHaveAttribute("aria-disabled", "true");
+    await expect(item).toContainText(c.deleteLabel);
+    await expect(item).toHaveAttribute("aria-describedby", "app-nav-disabled-delete-statistics");
+    await expect(page.locator("#app-nav-disabled-delete-statistics")).toHaveText(c.deleteDescription);
+    await item.click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 }

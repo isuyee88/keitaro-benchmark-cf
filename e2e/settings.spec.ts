@@ -322,24 +322,254 @@ test("Users shows administrator access and limits member actions", async ({ page
   await expect(table.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
 });
 
-test("Integrations：6 张卡片、静态详情页可进，账户连接如实禁用", async ({ page }) => {
+test("Users：/auth/me 失败显示错误与重试，不永久 Loading", async ({ page }) => {
+  let meAttempts = 0;
+  await page.route("**/api/admin/users", (route) =>
+    route.fulfill({
+      json: { ok: true, users: [{ id: 1, username: "admin", role: "administrator", permissions: {} }] },
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/auth/me**", (r) => {
+    meAttempts += 1;
+    const status = meAttempts === 1 ? 500 : 200;
+    const body =
+      meAttempts === 1
+        ? { ok: false, status: 500, error: "me unavailable" }
+        : { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 };
+    return r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/users");
+  await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Failed to load your session");
+  await expect(page.getByTestId("users-session-retry")).toBeVisible();
+  await page.getByTestId("users-session-retry").click();
+  await expect(page.getByTestId("users-table")).toBeVisible();
+});
+
+test("Users：列表加载失败可重试", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/admin/users", (route) => {
+    attempts += 1;
+    if (attempts === 1)
+      return route.fulfill({ status: 500, json: { ok: false, status: 500, error: "users unavailable" } });
+    return route.fulfill({
+      json: { ok: true, users: [{ id: 1, username: "admin", role: "administrator", permissions: {} }] },
+    });
+  });
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.goto("/users");
+  await expect(page.getByRole("alert")).toContainText("Load failed: users unavailable");
+  await page.getByTestId("users-retry").click();
+  await expect(page.getByTestId("users-table")).toBeVisible();
+});
+
+test("Users 编辑：Role Select、语言只读说明、密码显隐、write 联动 read", async ({ page }) => {
+  await page.route("**/api/admin/users", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        users: [{ id: 1, username: "member1", role: "member", permissions: { offers: ["read"] } }],
+      },
+    }),
+  );
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.goto("/users");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByTestId("user-editor");
+
+  const role = editor.getByTestId("user-role");
+  await expect(role).toHaveValue("member");
+  expect(await role.evaluate((element) => element.tagName)).toBe("SELECT");
+
+  await expect(editor.getByLabel("Language")).toBeDisabled();
+  await expect(editor.getByTestId("user-language-hint")).toContainText("Read-only");
+
+  const password = editor.getByTestId("user-password");
+  await expect(password).toHaveAttribute("type", "password");
+  await editor.getByTestId("user-password-toggle").click();
+  await expect(editor.getByTestId("user-password-toggle")).toHaveAttribute("aria-pressed", "true");
+  await expect(password).toHaveAttribute("type", "text");
+  await editor.getByTestId("user-password-toggle").click();
+  await expect(password).toHaveAttribute("type", "password");
+
+  // write 隐含 read：勾 write 自动勾 read；取消 write 保留 read；取消 read 一并清 write。
+  await editor.getByLabel("offers write").check();
+  await expect(editor.getByLabel("offers read")).toBeChecked();
+  await editor.getByLabel("offers write").uncheck();
+  await expect(editor.getByLabel("offers read")).toBeChecked();
+  await editor.getByLabel("offers read").uncheck();
+  await expect(editor.getByLabel("offers read")).not.toBeChecked();
+  await expect(editor.getByLabel("offers write")).not.toBeChecked();
+});
+
+test("Users 编辑：未保存关闭需确认，可选择继续编辑", async ({ page }) => {
+  await page.route("**/api/admin/users", (route) =>
+    route.fulfill({
+      json: { ok: true, users: [{ id: 1, username: "member1", role: "member", permissions: {} }] },
+    }),
+  );
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.goto("/users");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByTestId("user-editor");
+  await editor.getByTestId("user-username").fill("member2");
+
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Keep editing" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(editor).toBeVisible();
+
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByTestId("users-table")).toContainText("member1");
+});
+
+test("Integrations：6 张卡片、每张可进详情，未实现能力如实说明", async ({ page }) => {
   await open(page, "/integrations");
-  const cards = page.locator('[data-testid^="integration-"]');
+  const cards = page.locator('[data-testid^="integration-"]:not([data-testid$="-details"])');
   await expect(cards).toHaveCount(6);
   await expect(page.getByTestId("integration-google-ads")).toContainText("Google Ads");
   await expect(page.getByTestId("integration-facebook-cost")).toContainText("Facebook");
 
-  // 当前只有静态卡片是详情入口；CAPI 卡片详情入口的 IA 决策跟踪 #1548。
-  await expect(page.locator('a[data-testid^="integration-"]')).toHaveCount(3);
+  // 6 张卡片都有详情入口：静态卡片整卡是链接，CAPI 卡片在卡内有 Details 链接。
+  await expect(page.locator('a[data-testid^="integration-"]')).toHaveCount(6);
   await page.getByTestId("integration-facebook-cost").click();
   await expect(page).toHaveURL(/\/integrations\/facebook-cost$/);
   await expect(page.getByRole("heading", { name: "How to integrate with Facebook?", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add account" })).toBeDisabled();
-  await expect(page.getByLabel("Search account")).toBeDisabled();
-  await expect(page.getByText("No accounts connected.")).toBeVisible();
+  await expect(page.getByTestId("integration-detail-not-implemented")).toContainText("Not implemented yet");
+  // 不再展示禁用假控件（Add account / Search / 空账户表）。
+  await expect(page.getByRole("button", { name: "Add account" })).toHaveCount(0);
+  await expect(page.getByLabel("Search account")).toHaveCount(0);
+  await expect(page.getByText("No accounts connected.")).toHaveCount(0);
 
   await page.getByRole("link", { name: "← All integrations" }).click();
   await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+
+  // CAPI 卡片详情入口与静态卡片一致，并给出回到配置卡片的入口。
+  await page.getByTestId("integration-google-ads-details").click();
+  await expect(page).toHaveURL(/\/integrations\/google-ads$/);
+  await expect(page.getByRole("heading", { name: "How to integrate with Google Ads?", exact: true })).toBeVisible();
+  await expect(page.getByTestId("integration-detail-capi")).toContainText("configured inline");
+  await expect(page.getByRole("link", { name: "Open integration settings" })).toHaveAttribute("href", "/integrations");
+});
+
+test("Integrations CAPI：草稿不驱动徽标/Test/Dispatch，保存后才生效", async ({ page }) => {
+  const config: Record<string, Record<string, unknown>> = {
+    facebook: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
+    tiktok: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
+    google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
+  };
+  const tokens = { facebook: true, tiktok: false, google: false };
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/integrations/capi**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "GET" && !url.pathname.endsWith("/test") && !url.pathname.endsWith("/dispatch")) {
+      return route.fulfill({ json: { ok: true, config, tokens, logs: [] } });
+    }
+    if (request.method() === "PUT") {
+      const body = request.postDataJSON() as { platform: string } & Record<string, unknown>;
+      config[body.platform] = {
+        enabled: body.enabled,
+        sourceId: body.sourceId,
+        eventName: body.eventName,
+        testEventCode: body.testEventCode,
+      };
+      return route.fulfill({ json: { ok: true, config, tokens } });
+    }
+    if (url.pathname.endsWith("/test")) {
+      return route.fulfill({ json: { ok: true, status: 200, eventId: "test-1" } });
+    }
+    return route.fulfill({
+      json: { ok: true, summaries: [{ platform: "facebook", conversions: 1, delivered: true }] },
+    });
+  });
+
+  await page.goto("/integrations");
+  await expect(page.getByTestId("capi-status-facebook")).toHaveText("Disabled");
+  await expect(page.getByTestId("capi-facebook-test")).toBeDisabled();
+  await expect(page.getByTestId("capi-facebook-dispatch")).toBeDisabled();
+
+  await page.getByTestId("capi-facebook-source").fill("pixel-42");
+  await page.getByTestId("integration-facebook-conversion").getByLabel("Enable conversion events").check();
+  // 草稿：徽标不变、未保存标记出现、Test/Dispatch 保持禁用。
+  await expect(page.getByTestId("capi-status-facebook")).toHaveText("Disabled");
+  await expect(page.getByTestId("capi-dirty-facebook")).toBeVisible();
+  await expect(page.getByTestId("capi-unsaved-facebook")).toContainText("save before testing");
+  await expect(page.getByTestId("capi-facebook-test")).toBeDisabled();
+  await expect(page.getByTestId("capi-facebook-dispatch")).toBeDisabled();
+
+  await page.getByTestId("capi-facebook-save").click();
+  await expect(page.getByTestId("capi-status-facebook")).toHaveText("Enabled");
+  await expect(page.getByTestId("capi-dirty-facebook")).toHaveCount(0);
+  await expect(page.getByTestId("capi-facebook-test")).toBeEnabled();
+  await expect(page.getByTestId("capi-facebook-dispatch")).toBeEnabled();
+});
+
+test("Integrations：状态加载失败显示 Retry，重试后恢复可用", async ({ page }) => {
+  let attempts = 0;
+  const config = {
+    facebook: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
+    tiktok: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
+    google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
+  };
+  await page.route("**/api/admin/auth/me**", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
+    }),
+  );
+  await mockSettingsApi(page);
+  await page.route("**/api/admin/integrations/capi**", (route) => {
+    attempts += 1;
+    if (attempts === 1)
+      return route.fulfill({ status: 500, json: { ok: false, status: 500, error: "status unavailable" } });
+    return route.fulfill({
+      json: { ok: true, config, tokens: { facebook: false, tiktok: false, google: false }, logs: [] },
+    });
+  });
+
+  await page.goto("/integrations");
+  await expect(page.getByRole("alert")).toContainText("Failed to load integration status");
+  await expect(page.getByTestId("capi-facebook-source")).toBeDisabled();
+  await expect(page.getByTestId("integrations-retry")).toBeVisible();
+  await page.getByTestId("integrations-retry").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("capi-facebook-source")).toBeEnabled();
 });
 
 test("Logs：System 渲染 rollup，S2S/SSL 如实标注", async ({ page }) => {

@@ -50,14 +50,14 @@ for (const target of [
     });
 
     await page.goto(target.path);
-    await expect(page.getByRole("alert")).toContainText(/could not be loaded/i);
+    await expect(page.getByRole("alert")).toContainText(/此页面无法加载|could not be loaded/i);
     const recoveredReads = target.reads.map((path) =>
       page.waitForResponse(
         (response) => new URL(response.url()).pathname === path && response.request().method() === "GET",
       ),
     );
     allowChunk = true;
-    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: /reload/i }).click()]);
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: /重新加载页面|reload/i }).click()]);
     const responses = await Promise.all(recoveredReads);
     for (const response of responses) {
       expect(await response.finished()).toBeNull();
@@ -79,6 +79,6 @@ for (const target of [
     }
     await expect(page).toHaveURL(new RegExp(`${target.path}$`));
     expect(await page.evaluate(() => localStorage.getItem("admin.token"))).toBe("e2e-token");
-    await expect(page.getByRole("heading", { name: "This page could not be loaded", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /此页面无法加载|This page could not be loaded/ })).toHaveCount(0);
   });
 }

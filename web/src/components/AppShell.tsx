@@ -26,7 +26,6 @@ import { createPrefetchHandlers, prefetchRouteData, preloadRouteChunk } from "..
 // 全局搜索、帮助菜单、内联 fallback Modal 从首屏 entry 下沉：仅在用户实际需要时加载，腾出入口包体预算。
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
 const HelpMenu = lazy(() => import("./HelpPanel").then((m) => ({ default: m.HelpMenu })));
-const Modal = lazy(() => import("./Modal"));
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
@@ -35,7 +34,7 @@ const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
 const NotificationMenu = lazy(() => import("./NotificationMenu"));
 
-type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
+type ActionName = "blacklist" | "postback" | "status" | "simulate";
 
 interface Leaf {
   kind: "link";
@@ -49,7 +48,9 @@ interface Group {
   label: string;
   icon: IconName;
   children: Array<
-    { label: string; to: string } | { label: string; action: ActionName } | { label: string; disabled: true }
+    | { label: string; to: string }
+    | { label: string; action: ActionName }
+    | { label: string; disabled: true; descriptionKey: string }
   >;
 }
 
@@ -108,24 +109,12 @@ const NAV: TopLevel[] = [
       { label: "Archive", to: "/maintenance/archive" },
       { label: "Import conversions", to: "/maintenance/import" },
       { label: "Simulate traffic", action: "simulate" },
-      { label: "Delete statistics", action: "delete" },
+      // F-SHELL-03：删除统计没有后端删除端点，保留「有意禁用」入口 + 说明，不再用只含 OK 的死胡同弹层。
+      { label: "Delete statistics", disabled: true, descriptionKey: "shell.action.delete.description" },
     ],
   },
   { kind: "link", label: "Integrations", to: "/integrations", icon: "integrations" },
 ];
-
-// #474：动作名 → 既有导航标签键（标题跟随语言）。四个动作弹层由各自惰性组件渲染，
-// shell 内联 fallback Modal 目前只覆盖 delete；标题/说明/按钮均走 i18n，不残留英文常量。
-const ACTION_TITLE_KEYS: Record<ActionName, string> = {
-  blacklist: "shell.nav.Click filtering lists",
-  postback: "shell.nav.Postback URL",
-  status: "shell.nav.Status",
-  simulate: "shell.nav.Simulate traffic",
-  delete: "shell.nav.Delete statistics",
-};
-const ACTION_DESCRIPTION_KEYS: Partial<Record<ActionName, string>> = {
-  delete: "shell.action.delete.description",
-};
 
 // `label` is the stable English source key, not the rendered text.
 function titleRoutes(labelFor: (label: string) => string) {
@@ -301,7 +290,6 @@ export default function AppShell() {
     }
   }
   const [action, setAction] = useState<ActionName | null>(null);
-  const actionDescriptionKey = action ? ACTION_DESCRIPTION_KEYS[action] : undefined;
 
   useEffect(() => {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
@@ -513,11 +501,23 @@ export default function AppShell() {
                               {labels(child.label)}
                             </NavLink>
                           ) : "disabled" in child ? (
-                            <span
-                              aria-disabled="true"
-                              className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]"
-                            >
-                              {labels(child.label)}
+                            <span className="flex h-10 items-center">
+                              <span
+                                tabIndex={0}
+                                aria-disabled="true"
+                                aria-describedby={`app-nav-disabled-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                title={t(child.descriptionKey)}
+                                data-testid={`app-nav-item-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                className="flex h-10 w-full cursor-not-allowed items-center rounded-md pl-10 pr-2 text-sm text-[var(--tc-text-faint)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]"
+                              >
+                                {labels(child.label)}
+                              </span>
+                              <span
+                                id={`app-nav-disabled-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                className="sr-only"
+                              >
+                                {t(child.descriptionKey)}
+                              </span>
                             </span>
                           ) : (
                             <button
@@ -570,22 +570,6 @@ export default function AppShell() {
         {action === "blacklist" && <BlackWhiteListsModal onClose={() => setAction(null)} />}
         {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
-      {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
-        <Suspense fallback={null}>
-          <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
-            {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
-            <div className="mt-6 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setAction(null)}
-                className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
-              >
-                {t("shell.action.ok")}
-              </button>
-            </div>
-          </Modal>
-        </Suspense>
-      )}
     </div>
   );
 }
