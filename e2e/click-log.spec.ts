@@ -160,7 +160,7 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "点击日志", exact: true })).toBeVisible();
   expect(await headerLabels(page)).toEqual([
     "Click UUID",
     "Date and time",

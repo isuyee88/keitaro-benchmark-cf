@@ -2,6 +2,11 @@
 // 验证门禁核心 `scanAddedLines` 能拒绝；干净 diff 放行。纯函数单测，不触网、无子进程。
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { scanAddedLines } from "./check-design-gates.mjs";
 
@@ -92,4 +97,27 @@ test("跨 hunk / 多文件都能正确归位行号与文件名", () => {
       ["web/src/b.tsx", 100, "overlay"],
     ],
   );
+});
+
+test("CI 环境无法解析 base 时 fail-closed（不再静默跳过）", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "design-gates-ci-"));
+  try {
+    const script = fileURLToPath(new URL("./check-design-gates.mjs", import.meta.url));
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [script], {
+        cwd: tmp,
+        env: { ...process.env, CI: "true", DESIGN_GATE_BASE: "", GITHUB_BASE_REF: "" },
+        stdio: "pipe",
+      });
+    } catch (error) {
+      status = Number(error.status ?? 1);
+      stderr = String(error.stderr ?? "");
+    }
+    assert.equal(status, 2);
+    assert.match(stderr, /fail-open|无法解析 base/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

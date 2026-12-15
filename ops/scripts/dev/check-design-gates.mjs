@@ -124,6 +124,13 @@ export function resolveBase(args, { refExists: existsRef = refExists } = {}) {
 function main() {
   const base = resolveBase(process.argv.slice(2));
   if (!base) {
+    // CI 不能静默跳过：浅克隆/缺 base 时门禁必须明确失败，避免违规改动被放行。
+    if (process.env.CI === "true" || process.env.CI === "1") {
+      console.error(
+        "[design-gates] CI 环境无法解析 base 引用 —— 拒绝 fail-open。请 checkout 完整历史或传入 --base / DESIGN_GATE_BASE。",
+      );
+      return 2;
+    }
     console.warn("[design-gates] 无法解析 base 引用（浅克隆或无 origin/main）——跳过新增检查，不误伤 lint。");
     return 0;
   }

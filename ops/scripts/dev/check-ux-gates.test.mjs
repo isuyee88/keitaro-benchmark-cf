@@ -3,6 +3,11 @@
 // 不触网、无子进程。
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { iterAddedLines, resolveBase } from "./check-design-gates.mjs";
 import { checkLine, LINE_HEIGHT_MIN, TOUCH_MIN_PX, VIEWPORT_PX } from "./check-ux-gates.mjs";
@@ -165,4 +170,27 @@ test("iterAddedLines 正确归位文件/行号/内容", () => {
     ],
   );
   assert.ok(rows[0].content.includes("Button"));
+});
+
+test("CI 环境无法解析 base 时 fail-closed（不再静默跳过）", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "ux-gates-ci-"));
+  try {
+    const script = fileURLToPath(new URL("./check-ux-gates.mjs", import.meta.url));
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [script], {
+        cwd: tmp,
+        env: { ...process.env, CI: "true", DESIGN_GATE_BASE: "", GITHUB_BASE_REF: "" },
+        stdio: "pipe",
+      });
+    } catch (error) {
+      status = Number(error.status ?? 1);
+      stderr = String(error.stderr ?? "");
+    }
+    assert.equal(status, 2);
+    assert.match(stderr, /fail-open|无法解析 base/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
