@@ -72,3 +72,36 @@ test("create report grouping controls wrap without widening the document", async
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
   }
 });
+
+// #1545：ColumnPicker 收敛到 Mantine Popover（withinPortal/外点/Esc/焦点归还/ARIA 触发关系），
+// 列搜索/全选/拖拽排序能力与现有 data-testid 契约保持不变。
+test("column picker closes on Escape and outside click, returns focus and exposes ARIA state", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/reports/clicks");
+  await closeSidebar(page);
+  const trigger = page.getByTestId("column-picker");
+  const panel = page.getByTestId("column-picker-panel");
+  await expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+  // Esc：只关面板，焦点归还触发按钮。
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const controls = await trigger.getAttribute("aria-controls");
+  expect(controls).toBeTruthy();
+  await expect(page.locator(`[id="${controls}"]`)).toHaveCount(1);
+  // Portal：面板在 #root 之外，不被表格 overflow 容器裁剪。
+  await expect.poll(() => panel.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+
+  // 外点：关闭面板（点击非交互标题区不抢焦点回触发按钮，焦点留在用户点击的上下文）。
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await page.locator("h1.page-title").click();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});

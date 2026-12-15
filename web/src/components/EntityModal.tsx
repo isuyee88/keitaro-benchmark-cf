@@ -3,13 +3,19 @@
 // 统一 Overlay/Content 的 flex 布局、role/aria、zIndex 与 DialogDepth 栈语义，布局与 data-testid 契约保持不变。
 import { type ReactNode, type Ref } from "react";
 import { Modal as MantineModal } from "@mantine/core";
-import { DialogDepth } from "../lib/dialog-layer";
+import { DialogDepth, layerZIndex } from "../lib/dialog-layer";
 
 export interface EntityModalProps {
   open: boolean;
   onClose: () => void;
-  zIndex: number;
+  /** 缺省按 --z-modal + dialogDepth * 10 计算；调用方显式传入时以传入值为准。 */
+  zIndex?: number;
   dialogDepth: number;
+  /**
+   * 背景滚动锁。默认开启：react-remove-scroll 以 lockStack 支持嵌套锁，
+   * 顶层 EntityModal 关闭后不会误解锁下层；需要自行管理背景滚动的场景可显式传 false。
+   */
+  lockScroll?: boolean;
   size?: number;
   centered?: boolean;
   yOffset?: string;
@@ -33,6 +39,7 @@ export default function EntityModal({
   onClose,
   zIndex,
   dialogDepth,
+  lockScroll = true,
   size = 800,
   centered = false,
   yOffset,
@@ -56,8 +63,9 @@ export default function EntityModal({
         yOffset={yOffset}
         xOffset={xOffset}
         transitionProps={transitionProps}
-        zIndex={zIndex}
-        lockScroll={false}
+        zIndex={zIndex ?? layerZIndex(dialogDepth)}
+        lockScroll={lockScroll}
+        // #1545：Esc 由调用方（EntityEditor 的 useDialogLayer）独占；此处保持关闭，避免双重关闭。
         closeOnEscape={false}
         trapFocus
         returnFocus

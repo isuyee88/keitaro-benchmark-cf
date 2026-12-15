@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { mockNotificationsApi } from "./helpers";
+import { mockEditorApi } from "./entity-editor-helpers";
 
 async function openLog(page: Page, log: "clicks" | "conversions") {
   const requests: URL[] = [];
@@ -163,4 +164,90 @@ test("desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter
   await expect(page.getByTestId("quick-filter-campaign")).toBeVisible();
   await expect(page.getByTestId("quick-filter-offer")).toBeVisible();
   await expect(page.getByTestId("quick-filter-country")).toBeVisible();
+});
+
+// #1545 F-MODAL-01：未注册的下拉/日历/裸 Modal 会被整页编辑器的 capture 级 Escape 抢先关闭。
+// 以上日期栈用例（nested date dialog owns Escape）已覆盖 FilterDialog → DateRange；
+// 下面补齐 TemplateCombobox、FlowFiltersEditor MultiSelect 与 LandingSimulatorDrawer。
+
+test("TemplateCombobox: Esc closes only the portal listbox, editor stays; next Esc still leaves", async ({ page }) => {
+  await mockEditorApi(page, { sources: [{ id: "s1", name: "Source 1", type: "manual" }] });
+  await page.goto("/sources/s1");
+  const input = page.getByRole("combobox", { name: "From template", exact: true });
+  await expect(input).toBeVisible();
+  await input.click();
+  await input.fill("roller");
+  const option = page.getByRole("option", { name: /RollerAds/ });
+  await expect(option).toBeVisible();
+  // Portal：listbox 在 #root 之外，不被编辑器滚动/overflow 容器裁剪。
+  await expect.poll(() => option.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  await expect(input).toHaveAttribute("aria-expanded", "true");
+  await expect(input).toHaveAttribute("aria-activedescendant", /.+-option-0$/);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  // 只关下拉：编辑器仍在当前 URL / 未被离开确认打断。
+  await expect(page).toHaveURL(/\/sources\/s1$/);
+  await expect(page.getByTestId("object-editor")).toBeVisible();
+  // 栈已弹出：再按 Esc 才轮到整页编辑器 leaveTo。
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/sources(?:\?|$)/);
+});
+
+test("FlowFiltersEditor MultiSelect: Esc closes dropdown only, second Esc leaves the Flow editor", async ({ page }) => {
+  const filters = {
+    version: 2,
+    mode: "AND",
+    rows: [{ type: "country", values: ["US"], mode: "IS", valueMode: "OR", match: "exact" }],
+  };
+  await mockEditorApi(page, {
+    campaigns: [{ id: "1", name: "Overlay fixture campaign", state: "active", archived_at: null }],
+    flows: [
+      {
+        id: "1",
+        name: "Overlay Flow",
+        campaign_ids: ["1"],
+        state: "active",
+        filters: JSON.stringify(filters),
+        schema_rows: [],
+        landing_pool: [],
+        offer_pool: [],
+      },
+    ],
+  });
+  await page.goto("/flows/1");
+  const editor = page.getByTestId("fullpage-entity-editor");
+  await editor.getByRole("button", { name: "Filters", exact: true }).click();
+  const select = editor.getByLabel("Filter values select 1", { exact: true });
+  await select.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  // Portal：选项列表在 #root 之外（不被 Modal/编辑器 overflow 容器裁剪）。
+  await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(page).toHaveURL(/\/flows\/1$/);
+  await expect(editor).toBeVisible();
+  await expect(editor.getByTestId("flow-filters-editor")).toBeVisible();
+  // 第二次 Esc 才离开编辑器（栈顶弹出后下层仍收到 Escape）。
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/flows(?:\?|$)/);
+});
+
+test("LandingSimulatorDrawer: Esc closes the simulator without leaving the Landing editor", async ({ page }) => {
+  await mockEditorApi(page, {
+    landings: [{ id: "l1", name: "Sim Landing", status: "active", url: "https://landing.example/" }],
+  });
+  await page.goto("/landings/l1");
+  const open = page.getByTestId("landing-simulate-open");
+  await expect(open).toBeVisible();
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Traffic Simulator (Dry Run)" });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/landings\/l1$/);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/landings\/l1$/);
+  await expect(page.getByTestId("landing-page-editor")).toBeVisible();
+  await expect(open).toBeFocused();
 });
