@@ -41,7 +41,7 @@ export default function Login() {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
       <div className="absolute right-4 top-4">
-        <LanguageSwitcher />
+        <LanguageSwitcher variant="surface" />
       </div>
       {branding.logo && (
         <img

@@ -1,12 +1,16 @@
 import { Link } from "react-router";
+import { useTranslation } from "react-i18next";
 
 export default function NotFound() {
+  const { t } = useTranslation();
   return (
     <section className="space-y-3">
-      <h1 className="page-title">页面不存在</h1>
-      <p className="text-sm text-slate-600 dark:text-slate-300">该前端路由未注册，或链接已失效。</p>
-      <Link className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" to="/">
-        返回 Dashboard
+      <h1 className="page-title">{t("notFound.title", "Page not found")}</h1>
+      <p className="text-sm text-[var(--tc-muted)]">
+        {t("notFound.description", "This route is not registered or the link has expired.")}
+      </p>
+      <Link className="tc-link text-sm font-medium" to="/">
+        {t("notFound.backToDashboard", "Back to Dashboard")}
       </Link>
     </section>
   );
