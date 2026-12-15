@@ -151,7 +151,9 @@ export async function handleBundlePublish(c: Context<{ Bindings: Env }>, adapter
       if (c.env.DOMAIN_CONFIG_CACHE) {
         const ttl = contentWriteTtlSeconds(c.env);
         await publishClickKernelBundle(c.env.DOMAIN_CONFIG_CACHE, res.bundle, ttl).catch(() => false);
-        await invalidateConfigForEntity(c.env, "campaign", campaignId).catch(() => {});
+        // `campaigns` 是 affectedCampaignIds 支持的定向实体；旧值单数 "campaign" 会落入
+        // entity-unsupported → 保守全局 bump，使每次 bundle 发布都清空全站版本（#1511 评论核实）。
+        await invalidateConfigForEntity(c.env, "campaigns", campaignId, "v1").catch(() => {});
       }
     },
   });

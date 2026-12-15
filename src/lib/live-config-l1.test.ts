@@ -780,7 +780,7 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
     await d.settle();
   });
 
-  it("单键 latest 命中后仍按 5s 语义后台重验：代次变化即删 latest 并纠正下一击", async () => {
+  it("单键 latest 命中后后台重验换代：删旧 latest 并回填新 L1/memo，下一击 0ms 命中新配置", async () => {
     const { kv, env } = makeEnv();
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
@@ -807,13 +807,21 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       undefined,
       d.defer,
     );
-    // 最坏陈旧窗口 = 本 colo 的第一击（与既有 L1 语义一致），随后后台重验删除 latest。
+    // 最坏陈旧窗口 = 本 colo 的第一击（与既有 L1 语义一致），随后后台重验删旧 latest 并回填新配置。
     expect(stale?.campaign).toMatchObject({ id: 111 });
     expect(first.sources).toEqual(["kv"]);
     await d.settle();
-    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false);
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false); // 旧 latest 未复用 → 删除
+    const revalidated = parseL1Snapshot(
+      await caches.store.get(l1SnapshotUrl("61"))!.json(),
+      (v): v is LiveConfig => !!v && typeof v === "object" && "campaign" in v,
+    );
+    expect(revalidated?.version).toBe("vA");
+    expect(revalidated?.token).toBe("tNEW");
+    expect(revalidated?.config?.campaign).toMatchObject({ id: 222 });
 
-    // 下一击：即使旧的 L1 回填与删除存在竞态，新鲜 epochMemo 也会拒绝旧快照 → 权威路径拿到新配置。
+    // 下一击：新配置已在 liveConfigMemo/L1，直接 0 KV 命中（不再穿透 KV）。
+    kv.getMock.mockClear();
     const second = tracked();
     const fresh = await readLiveClickConfigCached(
       env,
@@ -825,7 +833,8 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       d.defer,
     );
     expect(fresh?.campaign).toMatchObject({ id: 222 });
-    expect(second.sources).toEqual(["cache"]);
+    expect(second.sources).toEqual(["memo"]);
+    expect(kv.getMock).not.toHaveBeenCalled();
     await d.settle();
   });
 
@@ -907,6 +916,211 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       expect(refreshed?.campaign).toMatchObject({ id: 222 });
       expect(later.sources).toEqual(["memo"]);
       await d.settle();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
+
+// #1511 评论追加：revalidateL1Selector 发现换代后不再「删后不补」——拉取新配置原地写回 L1 + memo，
+// 失败保留删除让下一击走权威路径；陈旧窗口仍为「每 colo 第一击 + 节流 5s 重验」，不新增。
+describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
+  const asConfig = (v: unknown): v is LiveConfig =>
+    !!v && typeof v === "object" && "campaign" in v && "flows" in v && "runtimeSettings" in v;
+
+  it("重验换代（epoch 变化）→ 从 push-on-write KV 内容键拉取新配置，原地替换 L1 + memo；下一击 0ms", async () => {
+    const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "3600" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    const oldCfg = cfg({ campaign: { id: 111 } as never });
+    const newCfg = cfg({ campaign: { id: 222 } as never });
+    await seedSnapshot(caches, "61", { version: "vA", token: "tOLD", config: oldCfg });
+    // 模拟 push-on-write：保存路径已写入新代次 KV 内容键；旧 latest 仍指向旧快照。
+    await kv.cache.put("livecfg:v2:vA:tNEW:61", JSON.stringify(newCfg));
+    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vA", token: "tOLD", config: oldCfg }));
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+
+    const first = tracked();
+    const stale = await readLiveClickConfigCached(env, "61", "replica", loader, first.onSource, undefined, d.defer);
+    // 第一击仍按既有 L1 契约返回旧值（陈旧窗口 = 每 colo 第一击），同时后台重验回填新配置。
+    expect(stale?.campaign).toMatchObject({ id: 111 });
+    expect(first.sources).toEqual(["l1"]);
+    await d.settle();
+
+    const snapshot = parseL1Snapshot(await caches.store.get(l1SnapshotUrl("61"))!.json(), asConfig);
+    expect(snapshot?.version).toBe("vA");
+    expect(snapshot?.token).toBe("tNEW");
+    expect(snapshot?.config?.campaign).toMatchObject({ id: 222 });
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false); // 旧 latest 未复用 → 删除
+    // 重验里的 latest 读是权威裸读（不带 cacheTtl），避免长边缘缓存旧值误删新 latest。
+    const latestCalls = kv.getMock.mock.calls.filter(([k]) => k === liveConfigLatestKey("61"));
+    expect(latestCalls.length).toBeGreaterThan(0);
+    for (const call of latestCalls) expect(call).toHaveLength(1);
+
+    // 下一击：新配置已在 memo，0 KV 命中（不再穿透 KV）。
+    kv.getMock.mockClear();
+    const second = tracked();
+    const fresh = await readLiveClickConfigCached(env, "61", "replica", loader, second.onSource, undefined, d.defer);
+    expect(fresh?.campaign).toMatchObject({ id: 222 });
+    expect(second.sources).toEqual(["memo"]);
+    expect(kv.getMock).not.toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("重验换代（全局 version 变化）→ 复用保存路径已写的新 latest 并保留（不误删 fresh latest）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vNEW");
+    const oldCfg = cfg({ campaign: { id: 111 } as never });
+    const newCfg = cfg({ campaign: { id: 222 } as never });
+    await seedSnapshot(caches, "61", { version: "vOLD", token: null, config: oldCfg });
+    // 保存/预热路径已写入新选择器 latest（version=vNEW、token=null）。
+    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vNEW", token: null, config: newCfg }));
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+
+    const first = tracked();
+    const stale = await readLiveClickConfigCached(env, "61", "replica", loader, first.onSource, undefined, d.defer);
+    expect(stale?.campaign).toMatchObject({ id: 111 });
+    expect(first.sources).toEqual(["l1"]);
+    await d.settle();
+
+    // 新 latest 被复用并保留（不删除），L1 已被新配置原地替换。
+    const keptLatest = kv.store.get(liveConfigLatestKey("61"));
+    expect(keptLatest).toBeTruthy();
+    const parsedLatest = parseL1Snapshot(JSON.parse(keptLatest!), asConfig);
+    expect(parsedLatest?.version).toBe("vNEW");
+    expect(parsedLatest?.config?.campaign).toMatchObject({ id: 222 });
+    const snapshot = parseL1Snapshot(await caches.store.get(l1SnapshotUrl("61"))!.json(), asConfig);
+    expect(snapshot?.version).toBe("vNEW");
+    expect(snapshot?.token).toBeNull();
+    expect(snapshot?.config?.campaign).toMatchObject({ id: 222 });
+
+    kv.getMock.mockClear();
+    const second = tracked();
+    const fresh = await readLiveClickConfigCached(env, "61", "replica", loader, second.onSource, undefined, d.defer);
+    expect(fresh?.campaign).toMatchObject({ id: 222 });
+    expect(second.sources).toEqual(["memo"]);
+    expect(kv.getMock).not.toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("重验换代但新配置拉取失败 → 保留删除，下一击走权威路径（不服务旧快照）", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "tOLD",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    await kv.cache.put(
+      liveConfigLatestKey("61"),
+      JSON.stringify({ version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) }),
+    );
+    const newCfg = cfg({ campaign: { id: 222 } as never });
+    const loader = vi.fn(async () => newCfg);
+    const d = deferCollector();
+
+    const first = tracked();
+    const stale = await readLiveClickConfigCached(env, "61", "replica", loader, first.onSource, undefined, d.defer);
+    expect(stale?.campaign).toMatchObject({ id: 111 });
+    expect(first.sources).toEqual(["l1"]);
+    await d.settle();
+    // 无 latest/内容键/Cache API、DB={}（D1 不可用）→ 回填失败：L1 与旧 latest 都保持删除。
+    expect(caches.store.has(l1SnapshotUrl("61"))).toBe(false);
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(false);
+    expect(loader).not.toHaveBeenCalled(); // 后台回填不走测试 loader；DB={} 使 D1 回源失败
+
+    // 下一击走权威路径：不服务旧快照，loader 返回新配置。
+    const second = tracked();
+    const fresh = await readLiveClickConfigCached(env, "61", "replica", loader, second.onSource, undefined, d.defer);
+    expect(fresh?.campaign).toMatchObject({ id: 222 });
+    expect(second.sources).toEqual(["d1"]);
+    expect(loader).toHaveBeenCalledTimes(1);
+    await d.settle();
+  });
+
+  it("重验换代回填时 L1 写入失败 → 不落旧快照；memo 回填新配置，下一击仍 0ms", async () => {
+    const { kv, env } = makeEnv();
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "tOLD",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    await kv.cache.put(
+      liveConfigLatestKey("61"),
+      JSON.stringify({ version: "vA", token: "tNEW", config: cfg({ campaign: { id: 222 } as never }) }),
+    );
+    const loader = vi.fn(async () => cfg());
+    const d = deferCollector();
+    caches.api.put.mockRejectedValueOnce(new Error("cache put down"));
+
+    const first = tracked();
+    const stale = await readLiveClickConfigCached(env, "61", "replica", loader, first.onSource, undefined, d.defer);
+    expect(stale?.campaign).toMatchObject({ id: 111 });
+    expect(first.sources).toEqual(["l1"]);
+    await d.settle();
+
+    // 旧 L1 已删；新 L1 写入被 Cache API 拒绝（writeCacheJson 静默）→ L1 保持删除，不落旧值。
+    expect(caches.store.has(l1SnapshotUrl("61"))).toBe(false);
+    // 新配置已进 liveConfigMemo，且 fresh latest 被保留。
+    expect(kv.store.has(liveConfigLatestKey("61"))).toBe(true);
+    kv.getMock.mockClear();
+    const second = tracked();
+    const fresh = await readLiveClickConfigCached(env, "61", "replica", loader, second.onSource, undefined, d.defer);
+    expect(fresh?.campaign).toMatchObject({ id: 222 });
+    expect(second.sources).toEqual(["memo"]);
+    expect(kv.getMock).not.toHaveBeenCalled();
+    await d.settle();
+  });
+
+  it("重验回填后选择器 SWR 语义不变：宽限期内 0ms 返回旧选择器并后台刷新", async () => {
+    const { kv, env } = makeEnv({ CONFIG_SELECTOR_MEMO_MS: "5000", CONFIG_SELECTOR_SWR_SEC: "30" });
+    const caches = fakeCaches();
+    await kv.cache.put(liveConfigVersionKey, "vA");
+    await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
+    await seedSnapshot(caches, "61", {
+      version: "vA",
+      token: "tOLD",
+      config: cfg({ campaign: { id: 111 } as never }),
+    });
+    await kv.cache.put("livecfg:v2:vA:tNEW:61", JSON.stringify(cfg({ campaign: { id: 222 } as never })));
+    const d = deferCollector();
+    const t0 = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      await readLiveClickConfigCached(
+        env,
+        "61",
+        "replica",
+        vi.fn(async () => cfg()),
+        undefined,
+        undefined,
+        d.defer,
+      );
+      await d.settle(); // 重验回填完成：memos=vA/tNEW，L1/memo=新配置
+      const snapshot = parseL1Snapshot(await caches.store.get(l1SnapshotUrl("61"))!.json(), asConfig);
+      expect(snapshot?.token).toBe("tNEW");
+
+      // 进入选择器 SWR 宽限期（>5s 且 ≤35s）：权威值已变，但应 0ms 返回旧值并后台刷新。
+      nowSpy.mockReturnValue(t0 + 10_000);
+      await kv.cache.put(liveConfigVersionKey, "vB");
+      await kv.cache.put(liveConfigEpochKey("61"), "tNEWER");
+      const tasks: Promise<unknown>[] = [];
+      const defer = (p: Promise<unknown>) => void tasks.push(p);
+      expect(await readLiveConfigVersion(env, defer)).toBe("vA");
+      expect(await readCampaignEpoch(env, "61", defer)).toEqual({ status: "known", token: "tNEW" });
+      expect(tasks).toHaveLength(2);
+      await Promise.allSettled(tasks);
+      expect(await readLiveConfigVersion(env)).toBe("vB");
+      expect(await readCampaignEpoch(env, "61")).toEqual({ status: "known", token: "tNEWER" });
     } finally {
       nowSpy.mockRestore();
     }

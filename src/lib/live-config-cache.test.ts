@@ -560,6 +560,19 @@ describe("#445 targeted invalidation", () => {
     expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
   });
 
+  it("targeted `campaigns` entity clears only that campaign without a global version bump", async () => {
+    const { kv, env } = makeEnv({ DB: dbWithCampaigns([]) });
+    await seedVersion(kv, "v1");
+    await kv.cache.put(liveConfigCacheKey("v1", "A"), "{}");
+    await kv.cache.put(liveConfigCacheKey("v1", "B"), "{}");
+    const { invalidateConfigForEntity } = await import("./live-config-cache");
+    await invalidateConfigForEntity(env, "campaigns", "A");
+    expect(kv.store.has(liveConfigCacheKey("v1", "A"))).toBe(false);
+    expect(kv.store.has(liveConfigCacheKey("v1", "B"))).toBe(true);
+    // 关键：bundle 发布等单 campaign 失效不得走保守全局 bump（否则全站缓存键集体换代）。
+    expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
+  });
+
   it("falls back to a global bump when the affected set cannot be determined", async () => {
     const { kv, env } = makeEnv({ DB: {} });
     await seedVersion(kv, "v1");
@@ -1696,5 +1709,108 @@ describe("#1187 D1 F1 权威直读不携带选择器边缘缓存（有意裸读�
     expect(await readLiveConfigVersion(env)).toBe("vA");
     const call = kv.getMock.mock.calls.find(([k]) => String(k) === liveConfigVersionKey);
     expect(call?.[1]).toEqual({ cacheTtl: 30 });
+  });
+});
+
+// #1511 评论追加：bumpLiveConfigVersion 结构化日志（caller/reason 仅白名单稳定枚举，不带 raw 错误/token/参数），
+// 用于核实生产是否存在 Cron/offer-sync 等隐性全局 bump；invocation 调用点需把 caller 透传到回退 bump。
+describe("bumpLiveConfigVersion 结构化日志（caller/reason）", () => {
+  it("成功 bump 记录 caller/reason，且不泄露 token/KV 键", async () => {
+    const { kv, env } = makeEnv();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await bumpLiveConfigVersion(env, { caller: "archive", reason: "retention_purge" });
+      expect(log).toHaveBeenCalledTimes(1);
+      const entry = log.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(entry).toEqual({ event: "livecfg_cache_version_bump", caller: "archive", reason: "retention_purge" });
+      const raw = JSON.stringify(entry);
+      expect(raw).not.toContain(kv.store.get(liveConfigVersionKey) ?? "__no_version__");
+      expect(raw).not.toContain(liveConfigVersionKey);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("KV 绑定缺失 → failed 日志带 caller/reason", async () => {
+    const env = { DB: {} } as unknown as Env;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await bumpLiveConfigVersion(env, { caller: "settings", reason: "settings_bots" });
+      expect(log).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map((c) => c[0])).toEqual([
+        { event: "livecfg_cache_version_bump_failed", caller: "settings", reason: "settings_bots" },
+      ]);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it("KV put 抛错 → failed 日志带 caller/reason，不含原始错误/token", async () => {
+    const { kv, env } = makeEnv();
+    kv.putMock.mockRejectedValueOnce(new Error("secret-raw-db-error token-123"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await bumpLiveConfigVersion(env, { caller: "offer_sync", reason: "targeted-overflow" });
+      const entries = warn.mock.calls.map((c) => c[0]);
+      expect(entries).toEqual([
+        { event: "livecfg_cache_version_bump_failed", caller: "offer_sync", reason: "targeted-overflow" },
+      ]);
+      expect(JSON.stringify(entries)).not.toMatch(/secret-raw-db-error|token-123/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("未登记/原始值一律归一为 unknown（caller/reason 只允许稳定枚举）", async () => {
+    const { env } = makeEnv();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await bumpLiveConfigVersion(env, {
+        caller: "raw-id-7?secret=1",
+        reason: "raw error: secret-raw-db-error",
+      });
+      const entry = log.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(entry).toEqual({ event: "livecfg_cache_version_bump", caller: "unknown", reason: "unknown" });
+      expect(JSON.stringify(entry)).not.toMatch(/raw-id|secret|raw error/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("invalidation 调用点透传 caller：global 开关与 conservative fallback", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { invalidateConfigForEntity } = await import("./live-config-cache");
+      // 1) CLICK_CACHE_INVALIDATION=global：caller 透传 + reason=global_switch
+      const g = makeEnv({ DB: {}, CLICK_CACHE_INVALIDATION: "global" });
+      await invalidateConfigForEntity(g.env, "offers", "7", "offer_sync");
+      expect(log.mock.calls[0]?.[0]).toEqual({
+        event: "livecfg_cache_version_bump",
+        caller: "offer_sync",
+        reason: "global_switch",
+      });
+
+      // 2) 分类失败保守回退：caller 透传 + reason=稳定 stage（与 livecfg_invalidation_incomplete 同源）
+      log.mockClear();
+      warn.mockClear();
+      const f = makeEnv({ DB: {} });
+      await invalidateConfigForEntity(f.env, "offers", "7", "admin");
+      const fallbackStage = (warn.mock.calls[0]?.[0] as { stage?: string } | undefined)?.stage;
+      expect(fallbackStage).toBeTruthy();
+      expect(log.mock.calls[0]?.[0]).toEqual({
+        event: "livecfg_cache_version_bump",
+        caller: "admin",
+        reason: fallbackStage,
+      });
+      expect(warn.mock.calls.map((c) => c[0])).toEqual([
+        { event: "livecfg_invalidation_incomplete", stage: fallbackStage },
+      ]);
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
