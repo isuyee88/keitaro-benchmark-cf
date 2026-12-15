@@ -137,7 +137,7 @@ export default function ExportedReports() {
         <>
           <button
             type="button"
-            className="tc-link mr-4"
+            className="tc-link tc-row-link mr-4"
             data-testid={`exports-download-${row.id}`}
             disabled={download.isPending && download.variables?.id === row.id}
             onClick={() => download.mutate(row)}
@@ -148,7 +148,7 @@ export default function ExportedReports() {
           </button>
           <button
             type="button"
-            className="tc-link text-[var(--tc-neg)]"
+            className="tc-link tc-row-link text-[var(--tc-neg)]"
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
             onClick={() => setPendingDelete(row)}
@@ -165,7 +165,7 @@ export default function ExportedReports() {
       <header className="mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("report.exported.heading")}</h1>
         <form
-          className="flex flex-1 flex-wrap items-center gap-2"
+          className="tc-export-form flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
@@ -179,10 +179,10 @@ export default function ExportedReports() {
             aria-label={t("report.exported.searchLabel")}
             maxLength={200}
             placeholder={t("report.exported.searchPlaceholder")}
-            className="tc-input h-[30px] w-full text-xs sm:w-56"
+            className="tc-input w-full sm:w-56"
             defaultValue={search}
           />
-          <button type="submit" className="tc-btn h-[30px]" disabled={q.isFetching}>
+          <button type="submit" className="tc-btn" disabled={q.isFetching}>
             {t("report.exported.search")}
           </button>
           <button

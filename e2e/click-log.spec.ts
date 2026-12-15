@@ -815,3 +815,67 @@ test("log column resize handles anchor to their own header edge", async ({ page 
   await page.mouse.up();
   await expect.poll(async () => (await th.boundingBox())!.width).toBeGreaterThan(before + 40);
 });
+
+// #1541：1280 桌面（侧栏展开，内容宽 1008）页头保持单行；768 折叠快捷筛选且不横向溢出。
+test("#1541 desktop 1280 toolbar stays one row with sidebar open", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("click-table")).toBeVisible();
+  await expect(page.getByTestId("app-sidebar")).toBeVisible();
+  for (const id of [
+    "filters",
+    "clicks-search",
+    "log-quick-date",
+    "quick-filter-campaign",
+    "quick-filter-offer",
+    "quick-filter-country",
+    "column-picker",
+  ]) {
+    await expect(page.getByTestId(id), id).toBeVisible();
+  }
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector("section > header") as HTMLElement;
+    const kids = [...header.children].map((child) => child.getBoundingClientRect());
+    const quick = document.querySelector('[data-testid="quick-filter-campaign"]') as HTMLElement;
+    return {
+      height: header.getBoundingClientRect().height,
+      topSpread: Math.max(...kids.map((rect) => rect.top)) - Math.min(...kids.map((rect) => rect.top)),
+      quickHeight: quick.getBoundingClientRect().height,
+      docWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  });
+  expect(layout.height).toBeLessThan(60);
+  expect(layout.topSpread).toBeLessThan(10);
+  // Mantine Select xs=30px 低于项目 36px 下限，日志快捷筛选抬到 sm（36px）。
+  expect(layout.quickHeight).toBeGreaterThanOrEqual(36);
+  expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
+});
+
+test("#1541 tablet 768 collapses quick filters into two rows without horizontal overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("click-table")).toBeVisible();
+  for (const id of ["filters", "clicks-search", "log-quick-date", "column-picker"]) {
+    await expect(page.getByTestId(id), id).toBeVisible();
+  }
+  await expect(page.getByTestId("quick-filter-campaign")).toBeHidden();
+  await expect(page.getByTestId("quick-filter-offer")).toBeHidden();
+  await expect(page.getByTestId("quick-filter-country")).toBeHidden();
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector("section > header") as HTMLElement;
+    return {
+      height: header.getBoundingClientRect().height,
+      docWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  });
+  // 预期两行（h1+Filters+DateRange+Search 一行，右侧刷新/列设置一行），不折成三行以上。
+  expect(layout.height).toBeGreaterThan(60);
+  expect(layout.height).toBeLessThanOrEqual(96);
+  expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
+});

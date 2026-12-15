@@ -63,6 +63,8 @@
      Mantine theme `scale: 1` + body font-size 16px 现状），不改默认字号数字、不动 html 字号基准，
      因此不引入任何 rem/布局变化；字号语义 token 见 Semantic 层 --tc-font-*。 */
   --mantine-scale: 1;
+  /* #1541 触控尺寸骨架：桌面沿用 36.8px 基线；移动媒体块覆盖为 44px。 */
+  --control-h: 36.8px;
 
   /* ── #1545 层级语义 token（低 → 高；与 lib/dialog-layer.ts 的 Z_INDEX 单一真源等值，单测断言）──
      dropdown：页面级菜单/下拉；popover：页面级浮层（ColumnPicker/HelpTip/Combobox）；
@@ -322,7 +324,8 @@ textarea {
 /* —— M6.2 报表控件：统一 36.8px 高，与参考基线一致 —— */
 .tc-btn {
   display: inline-flex;
-  height: 36.8px;
+  height: var(--control-h);
+  min-height: var(--control-h);
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -393,12 +396,16 @@ textarea {
   filter: brightness(0.96);
 }
 .tc-icon-btn {
-  width: 36.8px;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
   padding: 0;
 }
 .tc-input,
 .tc-select {
-  height: 36.8px;
+  height: var(--control-h);
+  min-height: var(--control-h);
   border: 1px solid var(--tc-border);
   border-radius: 6px;
   background: var(--tc-surface);
@@ -408,6 +415,8 @@ textarea {
 }
 .tc-select {
   padding-right: 30px;
+  /* 覆盖组件内联 minHeight:32（FilterDialog 日期触发按钮）；移动端随 --control-h 升到 44px。 */
+  min-height: var(--control-h) !important;
 }
 .tc-seg {
   display: inline-flex;
@@ -417,7 +426,7 @@ textarea {
   border-radius: 6px;
 }
 .tc-seg > button {
-  min-height: 34.8px;
+  min-height: 36.8px;
   padding: 6px 14px;
   border: 0;
   border-right: 1px solid var(--tc-border);
@@ -521,6 +530,9 @@ textarea {
   all: unset;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   cursor: grab;
   touch-action: none;
 }
@@ -531,18 +543,28 @@ textarea {
   outline: 2px solid var(--tc-focus-ring);
   outline-offset: 2px;
 }
-/* #26：列宽拖拽柄。放在 th 右缘，覆盖 6px 命中区，不占布局宽度。 */
+/* #26 / #1541：列宽拖拽柄。保留 6px 视觉热区，但透明命中盒扩到 24×24，居中压在 th 右缘不占布局宽度。 */
 .tc-col-resize {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: -12px;
   z-index: 1;
-  width: 6px;
+  width: 24px;
   height: 100%;
   cursor: col-resize;
   touch-action: none;
 }
-.tc-col-resize:hover {
+.tc-col-resize::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 6px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+}
+.tc-col-resize:hover::before {
   /* #56：accent 35% 透明，color-mix 与 rgba(34,164,212,0.35) 数值等价（premultiplied），随主题换 accent。 */
   background: color-mix(in srgb, var(--tc-accent) 35%, transparent);
 }
@@ -697,6 +719,7 @@ textarea {
 }
 
 .tc-report-table .tc-col-resize {
+  /* 报表网格末列紧贴视口右缘：命中盒向内收，避免 24px 透明区越界撑出文档宽度。 */
   right: 0;
   z-index: 5;
 }
@@ -705,6 +728,309 @@ textarea {
 .tc-report-scroll {
   max-height: calc(100vh - 220px);
   overflow: auto;
+}
+
+/* ══ #1541 移动端触控热区与响应式布局 ══
+   非分层 .tc-* 是控件尺寸的单一来源：桌面保持紧凑（项目 36px 下限，参考基线 36.8px），
+   窄屏 (<640px) 与粗指针统一 44px 命中区。组件里不再叠加会被静默覆盖的 h-[30px]/text-xs。 */
+.tc-entity-search-input {
+  width: 200px;
+}
+.tc-entity-filter-input {
+  width: 130px;
+}
+.tc-entity-filter-input--mid {
+  width: 190px;
+}
+.tc-entity-filter-input--wide {
+  width: 220px;
+}
+.tc-entity-date-btn {
+  max-width: 100%;
+}
+.tc-entity-date-btn .mantine-Button-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-entity-date-label {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-log-search {
+  flex: 1 1 120px;
+  min-width: 96px;
+  max-width: 176px;
+}
+.tc-log-date-btn {
+  max-width: 160px;
+  min-width: 0;
+}
+.tc-log-quick-root {
+  min-width: 0;
+}
+@media (min-width: 64em) {
+  /* 1280 桌面：日期 + 三个快捷筛选作为可收缩整体占位，页头保持单行；<1024 折叠进 Filters。 */
+  .tc-log-quick-root {
+    flex: 1 1 470px;
+    max-width: 640px;
+  }
+}
+.tc-quick-select {
+  flex: 1 1 120px;
+  min-width: 96px;
+  max-width: 160px;
+}
+.tc-quick-select-sm {
+  flex-basis: 100px;
+  min-width: 84px;
+  max-width: 130px;
+}
+.tc-row-link {
+  display: inline-flex;
+  align-items: center;
+}
+.tc-export-form {
+  flex: 1 1 auto;
+}
+.tc-column-picker-move {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+/* 表头内联握柄保持原视觉尺寸：桌面整行/整表头可拖，不挤占窄列的排序图标与标题。 */
+.tc-col-drag .tc-col-drag-handle {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 实体列表页：桌面紧凑但抬到项目 36px 下限（Mantine xs 的 18–30px 命中区不足）。 */
+.tc-mantine-page .mantine-Button-root {
+  min-height: 36px;
+}
+.tc-mantine-page .mantine-ActionIcon-root {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+.tc-mantine-page .mantine-Input-input {
+  min-height: 36px;
+}
+/* 日志/导出页脚共享分页器：桌面 36px，移动端 44px（由下方媒体块覆盖）。 */
+.tc-pager .mantine-ActionIcon-root {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+.tc-pager .mantine-Button-root {
+  min-height: 36px;
+}
+.tc-pager .mantine-Input-input {
+  min-height: 36px;
+}
+.tc-pagination {
+  --pagination-control-size: 36px;
+}
+
+@media (max-width: 40em), (pointer: coarse) {
+  /* 主交互控件命中区 ≥44px（目标 44，最低不低于项目 36 / WCAG 2.2 AA 24）：
+     通过 --control-h 统一抬高既有 .tc-* 规则（含内联 minHeight 的日期按钮）。 */
+  :root {
+    --control-h: 44px;
+  }
+  .tc-seg > button {
+    min-height: 44px;
+  }
+  .tc-topbar button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tc-drag-handle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* 触摸端不提供 24px 列宽拖拽，避免与横向滚动争抢手势；列重排走 44px 握柄/按钮。 */
+  .tc-col-resize {
+    display: none;
+  }
+  /* 触摸端表头/列面板不挂拖拽握柄：列重排改走列选择面板内的左右移按钮（列面板始终可达）。 */
+  .tc-col-drag .tc-col-drag-handle,
+  .tc-log-table .tc-drag-handle,
+  .tc-report-table .tc-drag-handle,
+  .tc-column-picker-row > .tc-drag-handle,
+  .tc-entity-column-grip {
+    display: none;
+  }
+  .tc-column-picker-move {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .mantine-Button-root {
+    min-height: 44px;
+  }
+  .mantine-ActionIcon-root {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .mantine-Input-input {
+    min-height: 44px;
+  }
+  .mantine-Input-input:not(.mantine-Textarea-input) {
+    height: 44px;
+  }
+  .mantine-Pagination-control {
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tc-pagination {
+    --pagination-control-size: 44px;
+  }
+  .tc-mantine-page .mantine-Button-root {
+    min-height: 44px;
+  }
+  .tc-mantine-page .mantine-ActionIcon-root {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tc-mantine-page .mantine-Input-input {
+    min-height: 44px;
+  }
+  .tc-pager .mantine-ActionIcon-root {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tc-pager .mantine-Button-root {
+    min-height: 44px;
+  }
+  .tc-pager .mantine-Input-input {
+    min-height: 44px;
+  }
+  .mantine-Checkbox-root {
+    --checkbox-size: 24px !important;
+  }
+  .mantine-Checkbox-body {
+    min-height: 44px;
+    align-items: center;
+  }
+  .mantine-Checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* 列表：行/表头为触控留出 44px 命中区；选择列整格可点（44px 由 selectionTrigger="cell" 提供）。 */
+  .tc-mantine-table {
+    --mantine-datatable-selection-cell-width: 48px;
+  }
+  .tc-mantine-table thead th {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+  .tc-mantine-table tbody td {
+    height: 48px;
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
+  }
+  .tc-mantine-table .mantine-datatable-row-selector-cell,
+  .tc-mantine-table .mantine-datatable-header-selector-cell {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .tc-log-table thead th {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+  .tc-log-table tbody td {
+    height: 44px;
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
+  }
+  .tc-log-table .tc-log-sort {
+    min-height: 44px;
+  }
+  .tc-table th,
+  .tc-table td {
+    height: 44px;
+  }
+  .tc-report-table th button[type="button"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* 日志/导出页头：搜索整行、工具栏可收缩；1280 单行、768 折叠为预期行数。 */
+  .tc-log-toolbar {
+    min-width: 0;
+  }
+  .tc-log-search {
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 120px;
+    max-width: none;
+  }
+  .tc-log-date-btn {
+    max-width: 100%;
+  }
+  .tc-export-form {
+    flex: 1 1 100%;
+  }
+  /* 实体列表：工具组独占一行、日期长标签截断、搜索/筛选 100% 宽。 */
+  .tc-entity-tools {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .tc-entity-search,
+  .tc-entity-filter {
+    width: 100%;
+  }
+  .tc-entity-search-input,
+  .tc-entity-filter-input {
+    width: 100%;
+  }
+  .tc-entity-date-btn {
+    max-width: 100%;
+  }
+  .tc-entity-date-label {
+    max-width: 46vw;
+  }
+  .tc-column-picker-row {
+    min-height: 44px;
+  }
+  .tc-column-picker-row > label {
+    min-height: 44px;
+    align-items: center;
+  }
+  .tc-column-picker-select-all {
+    min-height: 44px;
+  }
+  .tc-check-hit {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+  }
+  .tc-row-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  [data-testid="flows-filter-favourite"] label {
+    min-height: 44px;
+  }
+  [data-testid="flows-filter-favourite"] input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
 }
 
 /* —— GPU 合成层微动效与骨架屏（对照 ui-ux-pro-max motion.csv，严格只动 transform/opacity/background-position） —— */

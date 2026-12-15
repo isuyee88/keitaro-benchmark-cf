@@ -323,14 +323,9 @@ function ClickLogView({
 
   return (
     <section>
-      <header className="mb-3 flex flex-wrap items-center gap-2">
+      <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
-        <button
-          type="button"
-          className="tc-btn h-[30px] shrink-0 px-2.5 text-xs"
-          onClick={() => setFiltersOpen(true)}
-          data-testid="filters"
-        >
+        <button type="button" className="tc-btn shrink-0" onClick={() => setFiltersOpen(true)} data-testid="filters">
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
@@ -340,12 +335,12 @@ function ClickLogView({
           aria-label={t("logs.searchClicksAria", { defaultValue: "Search clicks by ID" })}
           data-testid="clicks-search"
           placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
-          className="tc-input h-[30px] w-full text-xs sm:w-44"
+          className="tc-input tc-log-search"
           value={searchInput}
           maxLength={MAX_LOG_SEARCH_LENGTH}
           onChange={(e) => setSearchInput(e.target.value)}
         />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
             aria-label={t("logs.refresh", { defaultValue: "Refresh" })}

@@ -26,7 +26,7 @@ export default function FlowFavouriteButton({
     <span className="inline-flex items-center gap-1">
       <button
         type="button"
-        className="tc-icon-btn inline-flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--tc-active)]"
+        className="tc-icon-btn inline-flex items-center justify-center rounded hover:bg-[var(--tc-active)]"
         aria-label={`${action} ${flowName ?? flowId}`}
         aria-pressed={isFavourite}
         title={action}

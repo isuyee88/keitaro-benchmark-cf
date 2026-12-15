@@ -60,10 +60,10 @@ function DesktopQuickSelects({
   const thirdData = thirdQuickData(scope, t);
 
   return (
-    <div className="hidden items-center gap-2 md:flex">
+    <div className="hidden min-w-0 flex-1 items-center gap-2 lg:flex">
       <Select
-        size="xs"
-        w={160}
+        size="sm"
+        className="tc-quick-select"
         clearable
         searchable
         aria-label={t("logs.quick.campaignAria", { defaultValue: "Quick filter campaign" })}
@@ -79,8 +79,8 @@ function DesktopQuickSelects({
         onChange={(val) => onApply(upsertEqualsFilter(filters, "campaignId", val), dateRange)}
       />
       <Select
-        size="xs"
-        w={160}
+        size="sm"
+        className="tc-quick-select"
         clearable
         searchable
         aria-label={t("logs.quick.offerAria", { defaultValue: "Quick filter offer" })}
@@ -96,8 +96,8 @@ function DesktopQuickSelects({
         onChange={(val) => onApply(upsertEqualsFilter(filters, "offerId", val), dateRange)}
       />
       <Select
-        size="xs"
-        w={130}
+        size="sm"
+        className="tc-quick-select tc-quick-select-sm"
         clearable
         searchable={scope === "clicks"}
         aria-label={
@@ -138,14 +138,15 @@ export default function LogQuickFilterBar({
   const dateRangeLabel = t("common.dateRange", { defaultValue: "Date range" });
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="tc-log-quick-root flex min-w-0 flex-wrap items-center gap-2">
       <div className="relative">
         <button
           type="button"
           data-testid="log-quick-date"
           aria-label={t("logs.quick.dateAria", { text: triggerText, defaultValue: `Date range: ${triggerText}` })}
+          title={triggerText}
           aria-expanded={dateOpen}
-          className="tc-select flex h-[30px] max-w-[200px] items-center justify-between gap-2 px-2.5 text-left text-xs"
+          className="tc-select tc-log-date-btn flex items-center justify-between gap-2 text-left"
           onClick={() => setDateOpen((v) => !v)}
         >
           <span className="truncate">{triggerText}</span>
