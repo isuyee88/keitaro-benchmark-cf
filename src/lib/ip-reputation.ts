@@ -24,6 +24,13 @@ export interface ClassifyIpInput {
   /** 信任名单判定（由调用方按 bots 设置计算；settings.useTrustedLists=false 时忽略）。 */
   trustedIp?: boolean;
   trustedAsn?: boolean;
+  /**
+   * ASN 先行名单（由 Flagship/KV 解析后传入）。
+   * 提供时优先用本名单判定 hosting/vpn，替代读 reader.asn（KV 路径），
+   * 但**桶仍照常读**——ASN 命中不等同于覆盖更严重标签，最终结果由最严重者胜出。
+   * null/undefined = 不启用先行（回到 reader.asn 现状）。
+   */
+  asnLists?: { hosting: number[]; vpn: number[]; generation: string } | null;
 }
 
 function asnNumber(value: number | string | null | undefined): number | null {
@@ -66,13 +73,23 @@ function collectEntryHits(
   return hits;
 }
 
-/** ASN 集合命中：hosting + vpn 两源并发读取，单源失败忽略。 */
-async function collectAsnHits(reader: ClassifyIpInput["reader"], asn: number | null): Promise<IpReputationHit[]> {
+/**
+ * ASN 集合命中：优先用调用方传入的 asnLists（Flagship 先行名单），否则回退 reader.asn
+ * （hosting + vpn 两源并发读取，单源失败忽略）。
+ */
+async function collectAsnHits(input: ClassifyIpInput, asn: number | null): Promise<IpReputationHit[]> {
   if (asn === null) return [];
-  const [hosting, vpn] = await Promise.all([
-    reader.asn("hosting").catch(() => null),
-    reader.asn("vpn").catch(() => null),
-  ]);
+  let hosting: number[] | null;
+  let vpn: number[] | null;
+  if (input.asnLists) {
+    hosting = input.asnLists.hosting;
+    vpn = input.asnLists.vpn;
+  } else {
+    [hosting, vpn] = await Promise.all([
+      input.reader.asn("hosting").catch(() => null),
+      input.reader.asn("vpn").catch(() => null),
+    ]);
+  }
   const hits: IpReputationHit[] = [];
   if (vpn?.includes(asn)) hits.push({ class: "vpn", reason: "vpn:asn", source: "iplogs-vpn-asns" });
   if (hosting?.includes(asn)) hits.push({ class: "hosting", reason: "dc:asn", source: "iplogs-datacenter-asns" });
@@ -80,7 +97,8 @@ async function collectAsnHits(reader: ClassifyIpInput["reader"], asn: number | n
 }
 
 /**
- * 分类一个 IP。顺序：信任 → 索引命中（桶内逐条）→ ASN 集合。
+ * 分类一个 IP。顺序：信任 → 索引命中（桶内逐条）→ ASN 集合（asnLists 优先，否则 reader.asn）。
+ * ASN 命中不跳过桶读：桶更严重标签（tor/abuse）优先于 ASN hosting/vpn，避免 ASN 先行吞掉覆盖。
  * 任何读取异常或非法 IP 都返回 unclassified，且 proxy=false、score=0。
  */
 export async function classifyIp(input: ClassifyIpInput): Promise<IpReputation> {
@@ -91,7 +109,7 @@ export async function classifyIp(input: ClassifyIpInput): Promise<IpReputation> 
   const entries = await fetchIndexEntries(input.reader, normalized);
   if (!entries) return emptyIpReputation();
   const hits = collectEntryHits(entries, normalized);
-  hits.push(...(await collectAsnHits(input.reader, asnNumber(input.asn))));
+  hits.push(...(await collectAsnHits(input, asnNumber(input.asn))));
   return summarizeIpReputation(hits, input.settings);
 }
 

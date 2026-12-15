@@ -4,6 +4,14 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  // #IPDB-Flat（方案 C）：Workers Caching 分层缓存（lower→upper tier 默认开启）。
+  // 只有 IpdbSnapshot entrypoint 开缓存；default 点击入口关闭（避免每次 302 多一次缓存查询）。
+  // cross_version_cache：部署不重置快照缓存（数据新鲜度由快照 TTL/SWR/重建控制，周更）。
+  "cache": { "enabled": true, "cross_version_cache": true },
+  "exports": {
+    "default": { "type": "worker", "cache": { "enabled": false } },
+    "IpdbSnapshot": { "type": "worker", "cache": { "enabled": true } },
+  },
   "upload_source_maps": true,
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "observability": {
@@ -54,8 +62,11 @@
     "CLICK_ID_FORMAT": "unified",
     // #719 配置单一化（2026-12-03 用户决策）：点击热路径边缘缓存的唯一 TTL 开关（秒）。
     // 路由配置/Landing HTML（live-config-cache.ts）与 Offer 容量判定（offer-capacity-cache.ts）
-    // 共用这一个值——不再各自维护独立变量/单位。3600s=60 分钟。
-    "CLICK_CONFIG_CACHE_TTL": "3600",
+    // 共用这一个值——不再各自维护独立变量/单位。300s=5 分钟（与生产 Flagship runtime-tunables
+    // configCacheTtlSeconds=300 对齐；Flagship 优先，env 仅作兜底，避免 Flagship 失效时陈旧上界突增 12 倍）。
+    // 版本化内容键的写入过期由 contentWriteTtlSeconds（≥ 读取 cacheTtl）决定，不受此值缩短；此处主要约束
+    // Cache API 内容写 TTL 与容量缓存（无主动失效）等基础 TTL。
+    "CLICK_CONFIG_CACHE_TTL": "300",
     // 可调运行时缓存与 Cron 阈值（均可在 Cloudflare Workers 控制台「设置 → 变量和机密」直接覆盖）：
     "CONFIG_SELECTOR_MEMO_MS": "5000",
     // 选择器 SWR 宽限期（秒）：默认 30，允许 0..300；0=关闭即严格同步回源（一键回滚）。
@@ -110,6 +121,20 @@
     "IPDB_ASN_MISSING_TTL_SEC": "15",
     // IPDB 分桶 Cache API 边缘缓存 TTL（秒）：默认 86400（24 小时），允许 60..604800；代际键不可变，长缓存不引入陈旧。
     "IPDB_BUCKET_CACHE_TTL_SEC": "86400",
+    // IPDB 桶读取模式（#IP-Rep-Opt / #IPDB-Flat）：flat=扁平 CIDR 快照主路，未命中回退 D1 就近副本→KV；
+    // d1=D1 读复制就近副本→KV；kv=仅 KV（现状，一键回退）。默认 flat；改此变量无需重发。
+    "CLICK_IPDB_READ_MODE": "flat",
+    // IPDB 周更：重建闸门 168h；可接受陈旧窗口=周（快照 max-age 24h + SWR 7d；L0 SWR 7d）。
+    "IPDB_REBUILD_INTERVAL_HOURS": "168",
+    "IPDB_FLAT_L0_TTL_SEC": "3600",
+    "IPDB_FLAT_L0_SWR_SEC": "604800",
+    "IPDB_FLAT_CACHE_MAX_AGE_SEC": "86400",
+    "IPDB_FLAT_CACHE_SWR_SEC": "604800",
+    // bot_enforce IPDB 同步预算 env 兜底（Flagship runtime-tunables.botIpdbSyncBudgetMs 优先，热值 80）。
+    // 冷 isolate 首次点击若 Flagship tunables 尚未 preload 完成，getRuntimeTunablesSync() 为 null；
+    // 这里给 80ms 兜底，避免回落默认 0（strict）导致冷 colo 首击重新长时间同步等待 IPDB（2026-12-15 AE ATL 1503ms 样本）。
+    // 回滚：Flagship 设 0 即 strict（热 isolate）；彻底 strict 需同时把此 env 改 0 并部署。
+    "BOT_IPDB_SYNC_BUDGET_MS": "80",
     "SLOW_REQUEST_LOG_MS": "1000",
     "CLOSED_CLICKS_CACHE_TTL": "3600",
     // #1191 D5：高增长 D1 表保留审计天数（可在 Workers 控制台直接覆盖，默认 30/90/180/365 天）。
@@ -262,7 +287,10 @@
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
       "OUTBOUND_SUBID_MODE": "short",
       "CLICK_ID_FORMAT": "unified",
-      "CLICK_CONFIG_CACHE_TTL": "3600",
+      "CLICK_CONFIG_CACHE_TTL": "300",
+      "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
+      "BOT_IPDB_SYNC_BUDGET_MS": "80",
+      "CLICK_IPDB_READ_MODE": "flat",
     },
     "flagship": [
       {

@@ -211,7 +211,7 @@ async function applyOfferPlan(
   for (const id of state.touchedIds.slice(0, 50)) {
     try {
       await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, { id }, env.DB);
-      await invalidateConfigForEntity(env, "offers", id);
+      await invalidateConfigForEntity(env, "offers", id, "offer_sync");
     } catch {
       /* 单条缓存刷新失败不阻断其余 */
     }

@@ -29,7 +29,7 @@ export default {
     // 缓存命中率恒为 0（与生产稳态不符，perf gate 因此恒红）。
     // 这里显式播种一次版本 token，使门禁测的是生产等价稳态。仅 fixture 环境可用。
     if (url.pathname === "/__fixture/seed-livecfg-version" && request.method === "POST") {
-      await bumpLiveConfigVersion(env);
+      await bumpLiveConfigVersion(env, { caller: "dev_fixture", reason: "fixture_reset" });
       return Response.json({ ok: true, version: await readLiveConfigVersion(env) });
     }
     if (url.pathname === "/__fixture/outbound-check") {

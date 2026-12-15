@@ -95,6 +95,7 @@ import {
 import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { canRead, canWrite, sessionIdentity, useMe } from "../lib/use-me";
+import { queryKeys } from "../lib/query-keys";
 import { readSourcePostbackScope } from "../../../shared/postback-statuses";
 import S2sPostbacksEditor from "../components/S2sPostbacksEditor";
 import { useHelp } from "../components/HelpPanel";
@@ -1001,7 +1002,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const offersIdentity = name === "offers" ? sessionIdentity() : undefined;
 
   const q = useQuery({
-    queryKey: ["entity", name, id, ...(offersIdentity ? [offersIdentity] : [])],
+    queryKey: queryKeys.entities.detail(name, id!, offersIdentity),
     queryFn: () => {
       if (name === "offers" && (!offersReadable || offersIdentity !== sessionIdentity()))
         throw new Error("offers read permission required");

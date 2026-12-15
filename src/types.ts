@@ -104,6 +104,18 @@ export interface Env {
   IPDB_ASN_MISSING_TTL_MS?: string;
   /** #1187：IP 声誉分桶 Cache API 边缘缓存 TTL（秒，默认 86400 = 24 小时，允许 60..604800）。 */
   IPDB_BUCKET_CACHE_TTL_SEC?: string;
+  /** #IPDB-Flat / #IP-Rep-Opt：IPDB 读取主路：flat（扁平快照，默认；未命中回退 D1→KV）| d1 | kv。 */
+  CLICK_IPDB_READ_MODE?: string;
+  /** 周更重建闸门（小时，默认 168=7 天；meta 缺失或超窗才重建；手动重建不受限）。 */
+  IPDB_REBUILD_INTERVAL_HOURS?: string;
+  /** 扁平快照 L0 isolate memo TTL（秒，默认 3600）。 */
+  IPDB_FLAT_L0_TTL_SEC?: string;
+  /** 扁平快照 L0 SWR 窗口（秒，默认 604800=7 天；过期先回旧值后台刷新）。 */
+  IPDB_FLAT_L0_SWR_SEC?: string;
+  /** 扁平快照 Workers Caching max-age（秒，默认 86400=24 小时）。 */
+  IPDB_FLAT_CACHE_MAX_AGE_SEC?: string;
+  /** 扁平快照 Workers Caching stale-while-revalidate 窗口（秒，默认 604800=7 天）。 */
+  IPDB_FLAT_CACHE_SWR_SEC?: string;
   /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
   SLOW_REQUEST_LOG_MS?: string;
   /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
@@ -136,6 +148,8 @@ export interface Env {
   D1_USAGE_TOKEN?: string;
   /** #446：Bot 强制判定 kill switch。设为 off 时无视设置里的 enforce 档，立即回到影子期。 */
   BOT_ENFORCEMENT?: string;
+  /** bot_enforce 冷 colo IPDB 同步等待预算（ms，默认 0=strict；允许 0..1000）。Flagship `botIpdbSyncBudgetMs` 优先。 */
+  BOT_IPDB_SYNC_BUDGET_MS?: string;
   /** #445：配置缓存失效策略。默认 targeted（只清受影响 Campaign）；设为 global 回退全局版本 bump。 */
   CLICK_CACHE_INVALIDATION?: string;
   /** #455：访客级 DO 分片作用域。默认 colo（唯一性/绑定留在入口 colo，避免跨洲往返）；

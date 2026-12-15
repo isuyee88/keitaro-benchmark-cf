@@ -13,5 +13,14 @@ export class DurableObject {
     this.env = env;
   }
 }
-export default { DurableObject };
-export const CloudflareWorkersModule = { DurableObject };
+/** 仅测试用：WorkerEntrypoint 基类（生产走 workerd；单测只验证 fetch 逻辑）。 */
+export class WorkerEntrypoint {
+  protected ctx: unknown;
+  protected env: unknown;
+  constructor(ctx: unknown, env: unknown) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+}
+export default { DurableObject, WorkerEntrypoint };
+export const CloudflareWorkersModule = { DurableObject, WorkerEntrypoint };
