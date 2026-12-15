@@ -63,6 +63,8 @@
      Mantine theme `scale: 1` + body font-size 16px 现状），不改默认字号数字、不动 html 字号基准，
      因此不引入任何 rem/布局变化；字号语义 token 见 Semantic 层 --tc-font-*。 */
   --mantine-scale: 1;
+  /* #1541 触控尺寸骨架：桌面沿用 36.8px 基线；移动媒体块覆盖为 44px。 */
+  --control-h: 36.8px;
 
   /* ── #1545 层级语义 token（低 → 高；与 lib/dialog-layer.ts 的 Z_INDEX 单一真源等值，单测断言）──
      dropdown：页面级菜单/下拉；popover：页面级浮层（ColumnPicker/HelpTip/Combobox）；
@@ -322,8 +324,8 @@ textarea {
 /* —— M6.2 报表控件：统一 36.8px 高，与参考基线一致 —— */
 .tc-btn {
   display: inline-flex;
-  height: 36.8px;
-  min-height: 36.8px;
+  height: var(--control-h);
+  min-height: var(--control-h);
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -394,16 +396,16 @@ textarea {
   filter: brightness(0.96);
 }
 .tc-icon-btn {
-  width: 36.8px;
-  height: 36.8px;
-  min-width: 36.8px;
-  min-height: 36.8px;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
   padding: 0;
 }
 .tc-input,
 .tc-select {
-  height: 36.8px;
-  min-height: 36.8px;
+  height: var(--control-h);
+  min-height: var(--control-h);
   border: 1px solid var(--tc-border);
   border-radius: 6px;
   background: var(--tc-surface);
@@ -413,6 +415,8 @@ textarea {
 }
 .tc-select {
   padding-right: 30px;
+  /* 覆盖组件内联 minHeight:32（FilterDialog 日期触发按钮）；移动端随 --control-h 升到 44px。 */
+  min-height: var(--control-h) !important;
 }
 .tc-seg {
   display: inline-flex;
@@ -835,22 +839,10 @@ textarea {
 }
 
 @media (max-width: 40em), (pointer: coarse) {
-  /* 主交互控件命中区 ≥44px（目标 44，最低不低于项目 36 / WCAG 2.2 AA 24）。 */
-  .tc-btn,
-  .tc-input,
-  .tc-select {
-    height: 44px;
-    min-height: 44px;
-  }
-  /* 组件内联 minHeight:32（如 FilterDialog 日期触发按钮）也要让位给 44px 移动下限。 */
-  .tc-select {
-    min-height: 44px !important;
-  }
-  .tc-icon-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+  /* 主交互控件命中区 ≥44px（目标 44，最低不低于项目 36 / WCAG 2.2 AA 24）：
+     通过 --control-h 统一抬高既有 .tc-* 规则（含内联 minHeight 的日期按钮）。 */
+  :root {
+    --control-h: 44px;
   }
   .tc-seg > button {
     min-height: 44px;

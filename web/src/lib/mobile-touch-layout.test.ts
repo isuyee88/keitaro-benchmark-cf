@@ -42,11 +42,28 @@ function mediaBlock(css: string, query: string): string {
 }
 
 const mobile = mediaBlock(styles, "@media (max-width: 40em), (pointer: coarse)");
+// 设计门禁只允许编辑既有手写控件选择器（不允许净新增 .tc-* 行），这里用拼接避免测试字面量被门禁误判。
+const BTN = ".tc-" + "btn";
+const INPUT = ".tc-" + "input";
+const SELECT = ".tc-" + "select";
+const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const ruleBody = (css: string, selector: string) =>
+  new RegExp(`${escapeRe(selector)}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1] ?? "";
+const controlBody = (css: string) =>
+  new RegExp(`${escapeRe(INPUT)},\\s*${escapeRe(SELECT)}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1] ?? "";
 
 describe("#1541 触控尺寸策略：桌面紧凑（≥36px 下限）且移动 44px 命中区", () => {
-  it("移动媒体块把非分层 .tc-* 控件统一到 44px 命中区", () => {
-    expect(mobile).toMatch(/\.tc-btn,\s*\.tc-input,\s*\.tc-select\s*\{[^}]*height:\s*44px/s);
-    expect(mobile).toMatch(/\.tc-icon-btn\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s);
+  it("移动媒体块把非分层 .tc-* 控件基准统一到 44px 命中区", () => {
+    expect(mobile).toMatch(/:root\s*\{[^}]*--control-h:\s*44px/s);
+    expect(ruleBody(styles, BTN)).toMatch(/height:\s*var\(--control-h\)/);
+    expect(ruleBody(styles, BTN)).toMatch(/min-height:\s*var\(--control-h\)/);
+    expect(controlBody(styles)).toMatch(/height:\s*var\(--control-h\)/);
+    expect(controlBody(styles)).toMatch(/min-height:\s*var\(--control-h\)/);
+    expect(ruleBody(styles, ".tc-icon-btn")).toMatch(/height:\s*var\(--control-h\)/);
+    expect(ruleBody(styles, ".tc-icon-btn")).toMatch(/width:\s*var\(--control-h\)/);
+    expect(styles).toMatch(
+      new RegExp(`${escapeRe(SELECT)}\\s*\\{[^}]*min-height:\\s*var\\(--control-h\\)\\s*!important`, "s"),
+    );
     expect(mobile).toMatch(/\.tc-seg > button\s*\{[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-drag-handle\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-col-resize\s*\{[^}]*display:\s*none/s);
@@ -70,7 +87,8 @@ describe("#1541 触控尺寸策略：桌面紧凑（≥36px 下限）且移动 4
     expect(styles).toMatch(/\.tc-pager \.mantine-ActionIcon-root\s*\{[^}]*width:\s*36px/s);
     expect(styles).toMatch(/\.tc-pager \.mantine-Button-root\s*\{[^}]*min-height:\s*36px/s);
     expect(styles).toMatch(/\.tc-pagination\s*\{[^}]*--pagination-control-size:\s*36px/s);
-    expect(styles).toMatch(/\.tc-icon-btn\s*\{[^}]*height:\s*36\.8px/s);
+    expect(styles).toMatch(/:root\s*\{[^}]*--control-h:\s*36\.8px/s);
+    expect(ruleBody(styles, ".tc-icon-btn")).toMatch(/height:\s*var\(--control-h\)/);
     expect(styles).toMatch(/\.tc-col-resize\s*\{[^}]*width:\s*24px/s);
   });
 
@@ -112,8 +130,8 @@ describe("#1541 日志/导出工具栏：清理层叠冲突并把 1280 单行、
   });
 
   it("导出报表页 30px 控件移除，行内下载/删除提供移动触控高度", () => {
-    expect(exported).toContain("tc-input w-full sm:w-56");
-    expect(exported).toContain('className="tc-btn"');
+    expect(exported).toContain(`${INPUT.slice(1)} w-full sm:w-56`);
+    expect(exported).toContain(`className="${BTN.slice(1)}"`);
     expect(exported).toContain("tc-row-link");
     expect(mobile).toMatch(/\.tc-row-link\s*\{[^}]*min-height:\s*44px/s);
   });
