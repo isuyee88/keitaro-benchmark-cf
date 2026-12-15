@@ -171,7 +171,13 @@ test.describe("#1540 F-FORM-03 非法历史 JSON 不静默清空", () => {
     await page.goto("/sources/s1");
     await expect(page.getByTestId("object-editor")).toBeVisible();
     await expect(page.getByTestId("rows-parameter-repair")).toBeVisible();
-    await expect(page.getByLabel("Parameter rows JSON (repair)")).toHaveValue("{broken");
+    const repairInput = page.getByLabel("Parameter rows JSON (repair)");
+    await expect(repairInput).toHaveValue("{broken");
+    // #1540/F-CROSS-14：repair 错误与修复输入框程序化关联。
+    await expect(repairInput).toHaveAttribute("aria-invalid", "true");
+    const repairDescribedBy = await repairInput.getAttribute("aria-describedby");
+    expect(repairDescribedBy).toBeTruthy();
+    await expect(page.locator(`[id="${repairDescribedBy}"]`)).toContainText("could not be read as JSON");
     // 编辑其他字段 → 原文保持（不会被空数组覆盖）。
     await page.getByTestId("field-sources-name").fill("Source Renamed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -200,7 +206,11 @@ test.describe("#1540 F-FORM-03 非法历史 JSON 不静默清空", () => {
     await expect(page.getByTestId("campaign-editor")).toBeVisible();
     await page.getByRole("button", { name: "Lists", exact: true }).first().click();
     await expect(page.getByTestId("campaign-lists-repair")).toBeVisible();
-    await expect(page.getByLabel("Blacklist JSON (repair)")).toHaveValue("not-json");
+    const blacklistRepair = page.getByLabel("Blacklist JSON (repair)");
+    await expect(blacklistRepair).toHaveValue("not-json");
+    await expect(blacklistRepair).toHaveAttribute("aria-invalid", "true");
+    await expect(blacklistRepair).toHaveAttribute("aria-describedby", "campaign-lists-repair-error");
+    await expect(page.locator("#campaign-lists-repair-error")).toContainText("Saved list JSON could not be read");
     await page.getByLabel("Blacklist JSON (repair)").fill('[{"type":"ip","value":"1.2.3.0/24"}]');
     await expect(page.getByTestId("campaign-lists-repair")).toHaveCount(0);
     await expect(page.getByTestId("blacklist-section")).toBeVisible();

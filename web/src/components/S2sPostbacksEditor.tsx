@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button, NativeSelect, Textarea, TextInput } from "@mantine/core";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
 import { parseS2sEntries, type S2sEntry } from "../lib/entity-editor-json";
@@ -37,6 +37,7 @@ export default function S2sPostbacksEditor({
   onChange: (next: string) => void;
 }) {
   const parsed = parseS2sEntries(value);
+  const repairErrorId = useId();
   const [rows, setRows] = useState<S2sEntry[]>(() => (parsed.ok ? parsed.rows : []));
   const [expanded, setExpanded] = useState<number[]>([]);
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -55,11 +56,13 @@ export default function S2sPostbacksEditor({
       <div className="space-y-3" data-testid="rows-s2s-postback">
         <S2sCallbackUrl />
         <div className="space-y-2" data-testid="rows-s2s-postback-repair">
-          <p role="alert" className="text-sm text-[var(--tc-danger)]">
+          <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
             S2S postbacks could not be read as JSON. Repair the original text below; it has not been cleared.
           </p>
           <Textarea
             aria-label={`${label} JSON (repair)`}
+            aria-invalid
+            aria-describedby={repairErrorId}
             autosize
             minRows={4}
             styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}

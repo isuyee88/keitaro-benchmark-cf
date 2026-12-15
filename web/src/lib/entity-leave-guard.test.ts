@@ -5,6 +5,7 @@ import {
   beforeUnloadPrompt,
   createBeforeUnloadGuard,
   DEFAULT_LEAVE_MESSAGE,
+  inlineFlowDraftDirty,
   leaveGuardCount,
   registerEditTreeGuard,
   shouldBlockNavigation,
@@ -139,6 +140,106 @@ describe("useUnsavedChangesGuard 纯函数部分（#1546）", () => {
     const noWindow = createBeforeUnloadGuard();
     expect(() => noWindow.setActive(true)).not.toThrow();
     expect(() => noWindow.dispose()).not.toThrow();
+  });
+
+  it("createBeforeUnloadGuard 支持编辑树的实时脏判定：草稿/保存状态变化即时生效", () => {
+    const target = fakeBeforeUnloadTarget();
+    let dirty = false;
+    const guard = createBeforeUnloadGuard({ target, isActiveNow: () => dirty });
+    // 干净：刷新/关标签不提示。
+    const cleanEvent = fakeEvent();
+    target.dispatch(cleanEvent);
+    expect(cleanEvent.preventDefault).not.toHaveBeenCalled();
+    // 编辑树（父表单/内嵌 Flow/Create Flow 草稿）任一 dirty：beforeunload 立即生效（无需重新挂监听）。
+    dirty = true;
+    expect(guard.isActive()).toBe(true);
+    const dirtyEvent = fakeEvent();
+    target.dispatch(dirtyEvent);
+    expect(dirtyEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(dirtyEvent.returnValue).toBe(DEFAULT_LEAVE_MESSAGE);
+    // 保存/删除成功后 clean：同一个监听不再提示。
+    dirty = false;
+    expect(guard.isActive()).toBe(false);
+    const savedEvent = fakeEvent();
+    target.dispatch(savedEvent);
+    expect(savedEvent.preventDefault).not.toHaveBeenCalled();
+    guard.dispose();
+    expect(target.listeners.size).toBe(0);
+  });
+});
+
+describe("Create Flow 内联草稿脏判定（F-MODAL-03）", () => {
+  const baselineForm = {
+    name: "",
+    state: "active",
+    landing_offer_mode: "paired",
+    is_default: 0,
+    offer_id: "",
+    landing_id: "",
+    position: 0,
+    collect_clicks: 1,
+    schema_type: "redirect",
+    offer_selection: "before_click",
+    direct_url: "",
+    action_type: "",
+    action_payload: "",
+    filters: "",
+    monitoring: 0,
+    notes: "",
+  };
+  const draft = () => ({
+    flowForm: { ...baselineForm } as Record<string, unknown>,
+    baselineForm: baselineForm as Record<string, unknown>,
+    newFlowRows: [] as unknown[],
+    newLandingPool: [] as unknown[],
+    newOfferPool: [] as unknown[],
+    monitoringDrafts: [] as unknown[],
+    newFlowMode: "landings",
+  });
+
+  it("空草稿/仅 UI 态变化不算 dirty", () => {
+    expect(inlineFlowDraftDirty(draft())).toBe(false);
+  });
+
+  it("form 字段、rows、landing/offer 池、monitoring 草稿或分配模式任一变化均算 dirty", () => {
+    const named = draft();
+    named.flowForm.name = "Draft Flow";
+    expect(inlineFlowDraftDirty(named)).toBe(true);
+
+    const withRows = draft();
+    withRows.newFlowRows = [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }];
+    expect(inlineFlowDraftDirty(withRows)).toBe(true);
+
+    const withLandingPool = draft();
+    withLandingPool.newLandingPool = [{ landing_id: "l1", weight: 100, position: 0 }];
+    expect(inlineFlowDraftDirty(withLandingPool)).toBe(true);
+
+    const withOfferPool = draft();
+    withOfferPool.newOfferPool = [{ offer_id: "o1", weight: 100, position: 0 }];
+    expect(inlineFlowDraftDirty(withOfferPool)).toBe(true);
+
+    const withMonitoring = draft();
+    withMonitoring.monitoringDrafts = [{ key: "k1", form: {} }];
+    expect(inlineFlowDraftDirty(withMonitoring)).toBe(true);
+
+    const independent = draft();
+    independent.newFlowMode = "independent";
+    expect(inlineFlowDraftDirty(independent)).toBe(true);
+  });
+
+  it("Create Flow 草稿并入编辑树守卫后：离开 Campaign 被拦截，同页变化不拦截", () => {
+    let inlineDirty = false;
+    const unregister = registerEditTreeGuard({
+      isDirty: () => inlineDirty,
+      stillEditing: (next) => next.pathname === "/campaigns/1",
+    });
+    expect(shouldBlockNavigation({ pathname: "/campaigns", search: "" })).toBe(false);
+    inlineDirty = true;
+    expect(anyLeaveDirty()).toBe(true);
+    expect(shouldBlockNavigation({ pathname: "/campaigns", search: "" })).toBe(true);
+    expect(shouldBlockNavigation({ pathname: "/campaigns/1", search: "" })).toBe(false);
+    unregister();
+    expect(shouldBlockNavigation({ pathname: "/campaigns", search: "" })).toBe(false);
   });
 });
 

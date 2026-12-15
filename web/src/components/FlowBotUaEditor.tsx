@@ -3,7 +3,7 @@
  *
  * 独立表格，添加、编辑、删除和启停 Flow 级 UA 字面规则。
  */
-import { useState, useEffect } from "react";
+import { useId, useState, useEffect } from "react";
 import { Button, Textarea } from "@mantine/core";
 
 import { parseBotUaPatterns, type BotUaPattern } from "../lib/entity-editor-json";
@@ -16,6 +16,7 @@ interface FlowBotUaEditorProps {
 
 export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEditorProps) {
   const parsed = parseBotUaPatterns(value);
+  const repairErrorId = useId();
   const [patterns, setPatterns] = useState<BotUaPattern[]>([]);
 
   // value 变化时解析并更新 patterns。
@@ -72,11 +73,13 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
           role="alert"
           data-testid="flow-bot-ua-repair"
         >
-          <p className="text-sm text-[var(--tc-neg)]">
+          <p id={repairErrorId} className="text-sm text-[var(--tc-neg)]">
             Saved Bot UA patterns could not be read as JSON. Repair the original text below; it has not been cleared.
           </p>
           <Textarea
             aria-label="Bot UA patterns JSON (repair)"
+            aria-invalid
+            aria-describedby={repairErrorId}
             autosize
             minRows={4}
             styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}

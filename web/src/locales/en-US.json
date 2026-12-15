@@ -1358,5 +1358,12 @@
   "appearance.variant": "Theme Variant",
   "appearance.variantHint": "Primary color applies to links, focus rings, and selection highlights; chart series colors use fixed palettes per theme.",
   "appearance.primaryColor": "Primary Color",
-  "appearance.localStorageHint": "Takes effect immediately and persists in browser (localStorage), not written to server settings."
+  "appearance.localStorageHint": "Takes effect immediately and persists in browser (localStorage), not written to server settings.",
+  "editor.leave.title": "Unsaved changes",
+  "editor.leave.message": "Discard unsaved changes?",
+  "editor.leave.discard": "Discard changes",
+  "editor.leave.cancel": "Keep editing",
+  "editor.createFlow.discardTitle": "Discard Flow draft?",
+  "editor.createFlow.discardMessage": "The Flow you are creating has not been applied. Discard this draft?",
+  "editor.createFlow.discardConfirm": "Discard draft"
 }

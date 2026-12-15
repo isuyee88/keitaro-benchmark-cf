@@ -1,4 +1,4 @@
-import { useRef, useState, type FocusEvent } from "react";
+import { useId, useRef, useState, type FocusEvent } from "react";
 import { Textarea } from "@mantine/core";
 
 import { parseRowEntries, type RowEntry } from "../lib/entity-editor-json";
@@ -31,6 +31,7 @@ export function RowsEditor({
   macros?: string[];
 }) {
   const parsed = parseRowEntries(value);
+  const repairErrorId = useId();
   // 本地保留空行，避免“点 Add 后尚未命名就被序列化过滤掉”。
   const [rows, setRows] = useState<RowEntry[]>(() => (parsed.ok ? parsed.rows : []));
   // #84：props 变化重置行——渲染期重置模式（React 官方推荐，替代 effect 内 setState）。
@@ -69,11 +70,13 @@ export function RowsEditor({
   if (!parsed.ok)
     return (
       <div className="space-y-2" data-testid={`rows-${label.toLowerCase().replace(/\s+/g, "-")}-repair`}>
-        <p role="alert" className="text-sm text-[var(--tc-danger)]">
+        <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
           {label} rows could not be read as JSON. Repair the original text below; it has not been cleared.
         </p>
         <Textarea
           aria-label={`${label} rows JSON (repair)`}
+          aria-invalid
+          aria-describedby={repairErrorId}
           autosize
           minRows={4}
           styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}

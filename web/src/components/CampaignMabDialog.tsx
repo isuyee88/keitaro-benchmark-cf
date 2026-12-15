@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { Modal } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { apiFetch } from "../lib/api";
+import { useEscapeLayer } from "../lib/dialog-layer";
 import ConfirmDialog from "./ConfirmDialog";
 
 export interface MabOfferRow {
@@ -103,20 +104,20 @@ function MabDialogBody({
   );
 }
 
-export default function CampaignMabDialog({ campaignId }: { campaignId: string | undefined }) {
-  const qc = useQueryClient();
+/** #1540/F-MODAL-02：MAB 弹窗打开态 + dialog-layer Escape 栈——Esc 只关最上层弹窗，不冒泡离开 Campaign。 */
+function useMabOpenState(onOpenChange?: (open: boolean) => void) {
   const [open, setOpen] = useState(false);
-  // #1546：一键应用会立即改写 Flow offer 池权重（影响线上流量分配）——先确认并展示影响面。
-  const [pendingApply, setPendingApply] = useState(false);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+  useEscapeLayer(() => changeOpen(false), open);
+  return { open, changeOpen };
+}
 
-  const preview = useQuery<MabResponse, Error>({
-    queryKey: ["campaign", campaignId, "mab-weights"],
-    queryFn: () => apiFetch<MabResponse>(`/api/admin/campaigns/${encodeURIComponent(campaignId!)}/mab-weights`),
-    enabled: open && Boolean(campaignId),
-    staleTime: 30_000,
-  });
-
-  const apply = useMutation<MabResponse, Error, void>({
+function useMabApply(campaignId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation<MabResponse, Error, void>({
     mutationFn: () =>
       apiFetch<MabResponse>(`/api/admin/campaigns/${encodeURIComponent(campaignId!)}/mab-weights`, {
         method: "POST",
@@ -133,6 +134,27 @@ export default function CampaignMabDialog({ campaignId }: { campaignId: string |
       notifications.show({ title: "应用失败", message: e.message, color: "red" });
     },
   });
+}
+
+export default function CampaignMabDialog({
+  campaignId,
+  onOpenChange,
+}: {
+  campaignId: string | undefined;
+  /** 打开态同步给父级 Campaign 编辑器，使其 Escape 兜底不抢走弹窗（F-MODAL-02）。 */
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const { open, changeOpen } = useMabOpenState(onOpenChange);
+  // #1546：一键应用会立即改写 Flow offer 池权重（影响线上流量分配）——先确认并展示影响面。
+  const [pendingApply, setPendingApply] = useState(false);
+  const preview = useQuery<MabResponse, Error>({
+    queryKey: ["campaign", campaignId, "mab-weights"],
+    queryFn: () => apiFetch<MabResponse>(`/api/admin/campaigns/${encodeURIComponent(campaignId!)}/mab-weights`),
+    enabled: open && Boolean(campaignId),
+    staleTime: 30_000,
+  });
+
+  const apply = useMabApply(campaignId);
 
   return (
     <>
@@ -141,14 +163,16 @@ export default function CampaignMabDialog({ campaignId }: { campaignId: string |
         className="tc-btn text-xs"
         disabled={!campaignId}
         title="多 Offer 智能调权：按近 7 天 EPC 分配流量权重"
-        onClick={() => setOpen(true)}
+        onClick={() => changeOpen(true)}
         data-testid="campaign-mab-open"
       >
         MAB 调权
       </button>
       <Modal
         opened={open}
-        onClose={() => setOpen(false)}
+        onClose={() => changeOpen(false)}
+        // Esc 由 dialog-layer 栈顶独占，关闭 Mantine 内置 capture 监听，避免双重关闭/事件继续冒泡。
+        closeOnEscape={false}
         title={`MAB 智能调权 · Campaign #${campaignId ?? ""}`}
         centered
         size={720}
@@ -157,7 +181,7 @@ export default function CampaignMabDialog({ campaignId }: { campaignId: string |
         <MabDialogBody
           preview={preview}
           applying={apply.isPending}
-          onClose={() => setOpen(false)}
+          onClose={() => changeOpen(false)}
           onApply={() => setPendingApply(true)}
         />
       </Modal>
