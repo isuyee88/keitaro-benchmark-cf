@@ -134,7 +134,7 @@ export default function DateRange({
       onClose={onClose}
       width={isNarrow ? "auto" : 680}
       position="bottom-end"
-      withinPortal
+      withinPortal={typeof document !== "undefined"}
       zIndex={400}
       middlewares={{ flip: true, shift: { padding: 8 } }}
       trapFocus
