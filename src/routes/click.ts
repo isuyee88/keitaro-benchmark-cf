@@ -1545,6 +1545,9 @@ export async function executeClick(
     campaignCfg: CampaignConfig | null,
     flows: FlowConfig[],
     tokenOffer: OfferRecord | null,
+    // #1510：bundle 代次应绑定到本次 Campaign 自己的 config 读取（入口=configReads；
+    // transfer 目标=该目标自己的 reads）；undefined=沿用入口 configReads。
+    bundleEpoch?: string | null,
     depth = 0,
     capped: ReadonlySet<string> = new Set(),
   ): Promise<{
@@ -1561,11 +1564,12 @@ export async function executeClick(
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
     // 走 0-D1/0-AE 纯核 click-kernel 裁决（跳过复杂多轨兼容分支），同时保留后续容灾与退还语义。
+    // #1510：liveConfig 已在 config 阶段就绪；L0 miss 时本地编译 bundle（<1ms），不再在 select-flow 内等冷 KV。
     if (!boundFlow && !capped.size && !payload.flowId) {
       const canary = await trySelectFlowWithClickKernelFromKv({
         env,
         kv: env.DOMAIN_CONFIG_CACHE,
-        epoch: resolveBundleEpochFromConfigReads(configReads),
+        epoch: bundleEpoch === undefined ? resolveBundleEpochFromConfigReads(configReads) : bundleEpoch,
         campaignId: payload.campaignId,
         clickId,
         liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
@@ -1764,6 +1768,7 @@ export async function executeClick(
           campaignCfg,
           flows,
           tokenOffer,
+          bundleEpoch,
           depth + 1,
           new Set([...capped, selectedFlow.flowId]),
         );
@@ -1880,6 +1885,7 @@ export async function executeClick(
               campaignCfg,
               flows,
               tokenOffer,
+              resolveBundleEpochFromConfigReads(reads),
             ),
           );
         },

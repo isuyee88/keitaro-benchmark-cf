@@ -155,4 +155,94 @@ describe("click-kernel-store (single-key compiled bundle KV + L0 memo + canary g
       shouldUseClickKernelCanary({ CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "*" }, "camp-any"),
     ).toBe(true);
   });
+
+  it("fills L0 from the local compile fallback on miss and never touches KV (#1510)", async () => {
+    const kv = makeMemoryKv();
+    const compiled = makeBundle("camp-cold", "ep-cold");
+    const compile = vi.fn(() => compiled);
+
+    const first = await readClickKernelBundleCached(kv, "ep-cold", "camp-cold", { compile });
+    expect(first.source).toBe("compiled");
+    expect(first.bundle?.campaignId).toBe("camp-cold");
+    expect(first.bundle?.epoch).toBe("ep-cold");
+    expect(compile).toHaveBeenCalledTimes(1);
+    expect(kv.get).not.toHaveBeenCalled();
+
+    // 编译结果已回填 L0：后续点击直接 memo，不再编译也不读 KV。
+    const second = await readClickKernelBundleCached(kv, "ep-cold", "camp-cold", { compile });
+    expect(second.source).toBe("memo");
+    expect(second.bundle?.epoch).toBe("ep-cold");
+    expect(compile).toHaveBeenCalledTimes(1);
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it("prefers an already-seeded L0 memo over local compile", async () => {
+    const kv = makeMemoryKv();
+    const bundle = makeBundle("camp-seeded", "ep-seeded");
+    await publishClickKernelBundle(kv, bundle, 300);
+    const compile = vi.fn(() => makeBundle("camp-seeded", "other-epoch"));
+
+    const res = await readClickKernelBundleCached(kv, "ep-seeded", "camp-seeded", { compile });
+    expect(res.source).toBe("memo");
+    expect(res.bundle?.epoch).toBe("ep-seeded");
+    expect(compile).not.toHaveBeenCalled();
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it("falls back to KV when compile returns null, throws, or yields a mismatched bundle", async () => {
+    const bundle = makeBundle("camp-fb", "ep-fb");
+    const cases: Array<() => ClickKernelBundle | null> = [
+      () => null,
+      () => {
+        throw new Error("compile boom");
+      },
+      () => makeBundle("camp-fb", "wrong-epoch"),
+      () => makeBundle("wrong-camp", "ep-fb"),
+    ];
+    for (const compile of cases) {
+      resetClickKernelBundleL0();
+      const kv = makeMemoryKv();
+      kv.store.set(clickKernelBundleKey("ep-fb", "camp-fb"), JSON.stringify(bundle));
+      const res = await readClickKernelBundleCached(kv, "ep-fb", "camp-fb", { compile });
+      expect(res.source).toBe("kv");
+      expect(res.bundle?.epoch).toBe("ep-fb");
+      expect(kv.get).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("keeps per-epoch compile results isolated when the config epoch changes", async () => {
+    const kv = makeMemoryKv();
+    const compile = vi.fn((epoch: string) => makeBundle("camp-ep", epoch));
+    const first = await readClickKernelBundleCached(kv, "ep-1", "camp-ep", { compile: () => compile("ep-1") });
+    expect(first.source).toBe("compiled");
+    expect(first.bundle?.epoch).toBe("ep-1");
+
+    const next = await readClickKernelBundleCached(kv, "ep-2", "camp-ep", { compile: () => compile("ep-2") });
+    expect(next.source).toBe("compiled");
+    expect(next.bundle?.epoch).toBe("ep-2");
+    expect(compile).toHaveBeenCalledTimes(2);
+    expect(kv.get).not.toHaveBeenCalled();
+
+    const firstAgain = await readClickKernelBundleCached(kv, "ep-1", "camp-ep", { compile: () => compile("ep-1") });
+    expect(firstAgain.source).toBe("memo");
+    expect(firstAgain.bundle?.epoch).toBe("ep-1");
+    expect(compile).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns miss without poisoning L0 when compile and KV both fail", async () => {
+    const kv = makeMemoryKv();
+    const compile = vi.fn(() => {
+      throw new Error("compile boom");
+    });
+    const res = await readClickKernelBundleCached(kv, "ep-miss", "camp-miss", { compile });
+    expect(res).toEqual({ source: "miss", bundle: null });
+    expect(compile).toHaveBeenCalledTimes(1);
+    expect(kv.get).toHaveBeenCalledTimes(1);
+
+    // 未命中不缓存空值：下一次仍重新编译/回源。
+    const retry = await readClickKernelBundleCached(kv, "ep-miss", "camp-miss", { compile });
+    expect(retry).toEqual({ source: "miss", bundle: null });
+    expect(compile).toHaveBeenCalledTimes(2);
+    expect(kv.get).toHaveBeenCalledTimes(2);
+  });
 });
