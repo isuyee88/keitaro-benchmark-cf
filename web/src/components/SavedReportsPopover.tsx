@@ -103,6 +103,83 @@ function useSavedReportsState(opened: boolean) {
   return { listQ, saveM, deleteM, errorMsg };
 }
 
+function SavedReportsDropdownContent({
+  name,
+  setName,
+  canSave,
+  saving,
+  errorMsg,
+  listQ,
+  deleting,
+  onSave,
+  onApply,
+  onRequestDelete,
+}: {
+  name: string;
+  setName: (v: string) => void;
+  canSave: boolean;
+  saving: boolean;
+  errorMsg: string | null;
+  listQ: ReturnType<typeof useSavedReportsState>["listQ"];
+  deleting: boolean;
+  onSave: () => void;
+  onApply: (preset: SavedReportPreset) => void;
+  onRequestDelete: (preset: SavedReportPreset) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap="xs">
+      <Text size="sm" fw={600}>
+        {t("report.create.savedReportsOnPanel")}
+      </Text>
+      <Group gap="xs" wrap="nowrap">
+        <TextInput
+          size="xs"
+          style={{ flex: 1 }}
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === "Enter" && onSave()}
+          placeholder={t("common.name", { defaultValue: "Report name" })}
+          data-testid="saved-report-name-input"
+          maxLength={80}
+        />
+        <Button
+          size="xs"
+          onClick={onSave}
+          disabled={!canSave || !name.trim() || saving}
+          data-testid="saved-report-save-btn"
+        >
+          {t("common.save", { defaultValue: "Save" })}
+        </Button>
+      </Group>
+      {errorMsg && (
+        <Text size="xs" c="red">
+          {errorMsg}
+        </Text>
+      )}
+      {listQ.isError ? (
+        <Group justify="space-between" gap="xs">
+          <Text size="xs" c="red">
+            {(listQ.error as Error).message}
+          </Text>
+          <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
+            Retry
+          </Button>
+        </Group>
+      ) : (
+        <PresetList
+          presets={listQ.data ?? []}
+          loading={listQ.isLoading}
+          deleting={deleting}
+          emptyLabel={t("common.empty", { defaultValue: "No saved reports" })}
+          onSelect={onApply}
+          onDelete={onRequestDelete}
+        />
+      )}
+    </Stack>
+  );
+}
+
 export default function SavedReportsPopover({
   currentConfig,
   canSave,
@@ -150,58 +227,21 @@ export default function SavedReportsPopover({
           </button>
         </Popover.Target>
         <Popover.Dropdown style={{ maxWidth: "calc(100vw - 24px)" }}>
-          <Stack gap="xs">
-            <Text size="sm" fw={600}>
-              {t("report.create.savedReportsOnPanel")}
-            </Text>
-            <Group gap="xs" wrap="nowrap">
-              <TextInput
-                size="xs"
-                style={{ flex: 1 }}
-                value={name}
-                onChange={(e) => setName(e.currentTarget.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSave()}
-                placeholder={t("common.name", { defaultValue: "Report name" })}
-                data-testid="saved-report-name-input"
-                maxLength={80}
-              />
-              <Button
-                size="xs"
-                onClick={handleSave}
-                disabled={!canSave || !name.trim() || saveM.isPending}
-                data-testid="saved-report-save-btn"
-              >
-                {t("common.save", { defaultValue: "Save" })}
-              </Button>
-            </Group>
-            {errorMsg && (
-              <Text size="xs" c="red">
-                {errorMsg}
-              </Text>
-            )}
-            {listQ.isError ? (
-              <Group justify="space-between" gap="xs">
-                <Text size="xs" c="red">
-                  {(listQ.error as Error).message}
-                </Text>
-                <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
-                  Retry
-                </Button>
-              </Group>
-            ) : (
-              <PresetList
-                presets={listQ.data ?? []}
-                loading={listQ.isLoading}
-                deleting={deleteM.isPending}
-                emptyLabel={t("common.empty", { defaultValue: "No saved reports" })}
-                onSelect={(preset) => {
-                  onApply(preset);
-                  setOpened(false);
-                }}
-                onDelete={(preset) => setPendingDelete(preset)}
-              />
-            )}
-          </Stack>
+          <SavedReportsDropdownContent
+            name={name}
+            setName={setName}
+            canSave={canSave}
+            saving={saveM.isPending}
+            errorMsg={errorMsg}
+            listQ={listQ}
+            deleting={deleteM.isPending}
+            onSave={handleSave}
+            onApply={(preset) => {
+              onApply(preset);
+              setOpened(false);
+            }}
+            onRequestDelete={setPendingDelete}
+          />
         </Popover.Dropdown>
       </Popover>
       <ConfirmDialog

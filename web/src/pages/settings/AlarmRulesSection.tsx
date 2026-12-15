@@ -139,6 +139,64 @@ function RuleCreateForm({
   );
 }
 
+function AlarmRulesList({
+  rules,
+  isLoading,
+  isError,
+  errorMessage,
+  removing,
+  onRetry,
+  onRequestDelete,
+}: {
+  rules: AlarmRuleDto[];
+  isLoading: boolean;
+  isError: boolean;
+  errorMessage?: string;
+  removing: boolean;
+  onRetry: () => void;
+  onRequestDelete: (id: string) => void;
+}) {
+  if (isLoading) return <p className="text-xs text-[var(--tc-muted)]">Loading alarm rules…</p>;
+  if (isError) {
+    return (
+      <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
+        <span>Failed to load alarm rules: {errorMessage}</span>
+        <Button size="xs" variant="default" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (rules.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>;
+  return (
+    <div className="overflow-x-auto">
+      <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
+        <Table.Tbody>
+          {rules.map((r) => (
+            <Table.Tr key={r.id}>
+              <Table.Td>
+                <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
+                {Math.round(r.cooldownMs / 60_000)}m cooldown
+              </Table.Td>
+              <Table.Td w={90} style={{ textAlign: "right" }}>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={removing}
+                  onClick={() => onRequestDelete(r.id)}
+                  data-testid={`alarm-rule-delete-${r.id}`}
+                >
+                  Delete
+                </Button>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
+  );
+}
+
 export default function AlarmRulesSection() {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +229,6 @@ export default function AlarmRulesSection() {
       setError(e.message);
     },
   });
-  const rules = query.data?.rules ?? [];
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="alarm-rules-section">
@@ -191,44 +248,15 @@ export default function AlarmRulesSection() {
           {error}
         </p>
       )}
-      {query.isLoading ? (
-        <p className="text-xs text-[var(--tc-muted)]">Loading alarm rules…</p>
-      ) : query.isError ? (
-        <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
-          <span>Failed to load alarm rules: {(query.error as Error).message}</span>
-          <Button size="xs" variant="default" onClick={() => void query.refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : rules.length === 0 ? (
-        <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
-            <Table.Tbody>
-              {rules.map((r) => (
-                <Table.Tr key={r.id}>
-                  <Table.Td>
-                    <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
-                    {Math.round(r.cooldownMs / 60_000)}m cooldown
-                  </Table.Td>
-                  <Table.Td w={90} style={{ textAlign: "right" }}>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      disabled={remove.isPending}
-                      onClick={() => setPendingDeleteId(r.id)}
-                      data-testid={`alarm-rule-delete-${r.id}`}
-                    >
-                      Delete
-                    </Button>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </div>
-      )}
+      <AlarmRulesList
+        rules={query.data?.rules ?? []}
+        isLoading={query.isLoading}
+        isError={query.isError}
+        errorMessage={query.error ? (query.error as Error).message : undefined}
+        removing={remove.isPending}
+        onRetry={() => void query.refetch()}
+        onRequestDelete={setPendingDeleteId}
+      />
       <ConfirmDialog
         open={pendingDeleteId !== null}
         title="Delete alarm rule"

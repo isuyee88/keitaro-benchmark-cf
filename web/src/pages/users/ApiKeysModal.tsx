@@ -128,6 +128,47 @@ function CreateKeyForm({
   );
 }
 
+function KeyRow({
+  apiKey,
+  revoking,
+  onRequestRevoke,
+}: {
+  apiKey: ApiKey;
+  revoking: boolean;
+  onRequestRevoke: (key: ApiKey) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li className="flex items-center justify-between gap-3 py-2 text-sm">
+      <div className="min-w-0">
+        <div className="font-medium">{apiKey.name}</div>
+        <div className="text-xs text-[var(--tc-muted)]">
+          {apiKey.keyPrefix} · {new Date(apiKey.createdAt).toLocaleString()}
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span
+          className={`text-xs ${apiKey.status === "active" ? "text-[var(--tc-pos)]" : "text-[var(--tc-muted)]"}`}
+          data-testid={`api-key-status-${apiKey.id}`}
+        >
+          {apiKey.status === "active" ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
+        </span>
+        {apiKey.status === "active" && (
+          <button
+            type="button"
+            className="tc-btn tc-btn-danger"
+            disabled={revoking}
+            onClick={() => onRequestRevoke(apiKey)}
+            data-testid={`api-key-revoke-${apiKey.id}`}
+          >
+            {revoking ? "…" : t("users.apiKeys.revoke", "Revoke")}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
 function KeyList({
   userId,
   keys,
@@ -174,33 +215,7 @@ function KeyList({
           <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.none", "No API keys")}</li>
         )}
         {keys.map((key) => (
-          <li key={key.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0">
-              <div className="font-medium">{key.name}</div>
-              <div className="text-xs text-[var(--tc-muted)]">
-                {key.keyPrefix} · {new Date(key.createdAt).toLocaleString()}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-xs ${key.status === "active" ? "text-[var(--tc-pos)]" : "text-[var(--tc-muted)]"}`}
-                data-testid={`api-key-status-${key.id}`}
-              >
-                {key.status === "active" ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
-              </span>
-              {key.status === "active" && (
-                <button
-                  type="button"
-                  className="tc-btn tc-btn-danger"
-                  disabled={revoking === key.id}
-                  onClick={() => setPendingRevoke(key)}
-                  data-testid={`api-key-revoke-${key.id}`}
-                >
-                  {revoking === key.id ? "…" : t("users.apiKeys.revoke", "Revoke")}
-                </button>
-              )}
-            </div>
-          </li>
+          <KeyRow key={key.id} apiKey={key} revoking={revoking === key.id} onRequestRevoke={setPendingRevoke} />
         ))}
       </ul>
       <ConfirmDialog
