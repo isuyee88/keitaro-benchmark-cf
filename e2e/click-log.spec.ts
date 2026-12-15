@@ -613,9 +613,14 @@ test("sorting a selected column preserves the historical custom date window", as
   const filters = page.getByRole("dialog", { name: "Filters", exact: true });
   await filters.getByRole("button", { name: "Date range", exact: true }).click();
   const dates = page.getByRole("dialog", { name: "Date range", exact: true });
+  // #1544：日期浮层经 Portal 挂到 body（FilterDialog 的 Modal 滚动容器不裁剪），
+  // 精确时间输入恢复后 Apply custom range 生效并把焦点归还触发按钮。
+  await expect.poll(() => dates.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
   await dates.getByLabel("Custom start time").fill("2026-11-03T08:00");
   await dates.getByLabel("Custom end time").fill("2026-11-04T08:00");
   await dates.getByRole("button", { name: "Apply custom range" }).click();
+  await expect(dates).toHaveCount(0);
+  await expect(filters.getByRole("button", { name: "Date range", exact: true })).toBeFocused();
   await filters.getByRole("button", { name: "Apply", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
 
