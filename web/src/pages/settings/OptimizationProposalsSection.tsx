@@ -22,33 +22,60 @@ function ProposalsList({
   onDecide,
 }: {
   items: ProposalItem[];
+function ProposalsList({
+  items,
+  isLoading,
+  isError,
+  errorMessage,
+  busy,
+  onRetry,
+  onDecide,
+}: {
+  items: ProposalItem[];
+  isLoading: boolean;
+  isError: boolean;
+  errorMessage?: string;
   busy: boolean;
+  onRetry: () => void;
   onDecide: (id: string, decision: "approved" | "rejected") => void;
 }) {
+  if (isLoading) return <p className="text-xs text-[var(--tc-muted)]">Loading optimization proposals…</p>;
+  if (isError) {
+    return (
+      <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
+        <span>Failed to load proposals: {errorMessage}</span>
+        <Button size="xs" variant="default" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
   if (items.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No pending optimization proposals.</p>;
   return (
-    <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
-      <Table.Tbody>
-        {items.map((p) => (
-          <Table.Tr key={p.id}>
-            <Table.Td>
-              <strong className="uppercase">{p.action}</strong> · Campaign #{p.campaignId} · {p.targetType}{" "}
-              <code className="font-mono">{p.targetId}</code> — {p.reason}
-            </Table.Td>
-            <Table.Td w={170} style={{ textAlign: "right" }}>
-              <Group gap={4} justify="flex-end" wrap="nowrap">
-                <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
-                  Approve
-                </Button>
-                <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
-                  Reject
-                </Button>
-              </Group>
-            </Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+    <div className="overflow-x-auto">
+      <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
+        <Table.Tbody>
+          {items.map((p) => (
+            <Table.Tr key={p.id}>
+              <Table.Td>
+                <strong className="uppercase">{p.action}</strong> · Campaign #{p.campaignId} · {p.targetType}{" "}
+                <code className="font-mono">{p.targetId}</code> — {p.reason}
+              </Table.Td>
+              <Table.Td w={170} style={{ textAlign: "right" }}>
+                <Group gap={4} justify="flex-end" wrap="nowrap">
+                  <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
+                    Approve
+                  </Button>
+                  <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
+                    Reject
+                  </Button>
+                </Group>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
   );
 }
 
@@ -110,7 +137,11 @@ export default function OptimizationProposalsSection() {
       )}
       <ProposalsList
         items={listQuery.data?.items ?? []}
+        isLoading={listQuery.isLoading}
+        isError={listQuery.isError}
+        errorMessage={listQuery.error ? (listQuery.error as Error).message : undefined}
         busy={decide.isPending}
+        onRetry={() => void listQuery.refetch()}
         onDecide={(id, decision) => decide.mutate({ id, decision })}
       />
     </section>

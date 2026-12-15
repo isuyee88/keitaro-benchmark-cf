@@ -16,32 +16,34 @@ function fmtTime(iso: string): string {
 /** #1148：审计只读列表用共享 Mantine Table（替代手写 ul），testid/文案与 e2e 契约不变。 */
 function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
   return (
-    <Table data-testid="settings-audit-list" horizontalSpacing="sm">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Time</Table.Th>
-          <Table.Th>Field</Table.Th>
-          <Table.Th>Actor</Table.Th>
-          <Table.Th />
-          <Table.Th>Changed fields</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {rows.map((r) => (
-          <Table.Tr key={r.id}>
-            <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">{fmtTime(r.changedAt)}</Table.Td>
-            <Table.Td className="font-medium">{r.key}</Table.Td>
-            <Table.Td>{r.actor}</Table.Td>
-            <Table.Td>
-              {r.firstSave && <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">First save</span>}
-            </Table.Td>
-            <Table.Td className="text-[var(--tc-muted)]">
-              {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
-            </Table.Td>
+    <div className="overflow-x-auto">
+      <Table data-testid="settings-audit-list" horizontalSpacing="sm">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Time</Table.Th>
+            <Table.Th>Field</Table.Th>
+            <Table.Th>Actor</Table.Th>
+            <Table.Th />
+            <Table.Th>Changed fields</Table.Th>
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((r) => (
+            <Table.Tr key={r.id}>
+              <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">{fmtTime(r.changedAt)}</Table.Td>
+              <Table.Td className="font-medium">{r.key}</Table.Td>
+              <Table.Td>{r.actor}</Table.Td>
+              <Table.Td>
+                {r.firstSave && <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">First save</span>}
+              </Table.Td>
+              <Table.Td className="text-[var(--tc-muted)]">
+                {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
   );
 }
 
@@ -94,7 +96,7 @@ export default function SettingsAudit() {
 
   const rows = q.data.rows;
   return (
-    <SettingsShell title="Settings audit" pageId="audit">
+    <SettingsShell title="Settings audit" pageId="audit" wide>
       <p className="mb-4 text-sm text-[var(--tc-muted)]">
         Shows the most recently recorded settings changes (latest 25). Only field names are shown; values are not
         exposed.

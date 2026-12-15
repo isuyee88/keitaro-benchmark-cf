@@ -129,7 +129,7 @@ export default function SystemSettings({
         <CheckLine checked={draft.statsEnabled} onChange={(v) => set("statsEnabled", v)}>
           Enable statistics
         </CheckLine>
-        <div className="mt-2 grid grid-cols-[155px_1fr] items-start">
+        <div className="mt-2 grid grid-cols-1 items-start gap-1 sm:grid-cols-[155px_1fr] sm:gap-0">
           <label htmlFor="settings-stats-retention" className="pt-[9px] text-sm">
             Statistics data retention
           </label>

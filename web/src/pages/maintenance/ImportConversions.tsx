@@ -337,8 +337,8 @@ export default function ImportConversions() {
 
   return (
     <section data-testid="maintenance-import">
-      <header className="mb-4 flex items-center gap-4">
-        <h1 className="page-title mb-0">Import conversions</h1>
+      <header className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="page-title !mb-0">Import conversions</h1>
         <a
           className="tc-link"
           href="#"
@@ -442,7 +442,11 @@ export default function ImportConversions() {
           accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
           className="sr-only"
           data-testid="import-file"
-          onChange={(e) => void onFile(e.target.files?.[0])}
+          onChange={(e) => {
+            const selected = e.target.files?.[0];
+            e.target.value = "";
+            void onFile(selected);
+          }}
         />
         <button type="button" className="tc-btn" onClick={() => fileRef.current?.click()}>
           Choose CSV / TSV
@@ -468,6 +472,7 @@ export default function ImportConversions() {
               setDry(null);
               resetDryOnly();
               setPasteText("");
+              if (fileRef.current) fileRef.current.value = "";
             }}
           >
             Clear
@@ -486,10 +491,10 @@ export default function ImportConversions() {
 
       {file && (
         <>
-          <div className="mb-6 grid max-w-4xl grid-cols-2 gap-3" data-testid="import-mapping">
+          <div className="mb-6 grid max-w-4xl grid-cols-1 gap-3 md:grid-cols-2" data-testid="import-mapping">
             {IMPORT_FIELDS.map((f) => (
-              <label key={f.key} className="flex items-center gap-3 text-sm">
-                <span className="w-[130px] shrink-0 text-[var(--tc-muted)]">
+              <label key={f.key} className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">
+                <span className="text-[var(--tc-muted)] sm:w-[130px] sm:shrink-0">
                   {f.label}
                   {f.required && <span className="text-[var(--tc-danger-accent)]"> *</span>}
                 </span>

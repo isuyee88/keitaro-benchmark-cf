@@ -195,7 +195,7 @@ export default function CustomMetrics({
             <fieldset className="space-y-2">
               <legend className="block text-sm">Highlighting</legend>
               {draft.highlighting.map((rule, i) => (
-                <div key={i} className="flex items-center gap-2" data-testid={`highlight-rule-${i}`}>
+                <div key={i} className="flex flex-wrap items-center gap-2" data-testid={`highlight-rule-${i}`}>
                   <select
                     className="tc-select w-[70px]"
                     aria-label={`Rule ${i + 1} operator`}

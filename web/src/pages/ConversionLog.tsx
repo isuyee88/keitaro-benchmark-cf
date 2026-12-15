@@ -15,8 +15,10 @@ import { conversionDetails } from "../lib/log-details";
 import { useLogDetails } from "../lib/use-log-details";
 import { useLogQuery } from "../lib/use-log-query";
 import { useDisplayTimezone } from "../lib/display-timezone";
+import { useDisplayCurrency } from "../lib/display-currency";
 import { parseConversionCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
+import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
 import { queryKeys } from "../lib/query-keys";
 import FilterDialog from "../components/FilterDialog";
@@ -80,8 +82,9 @@ function ConversionLogView({
   urlCols: string[] | null;
   onColsChange: (cols: string[] | null) => void;
 }) {
-  // #1148：订阅展示时区（同 ClickLog）。
+  // #1148：订阅展示时区与币种（同 ClickLog）。
   useDisplayTimezone();
+  useDisplayCurrency();
   const { t } = useTranslation();
   const [savedColumns] = useState(loadConversionColumns);
   const columnSource = urlCols?.join(",") ?? "";
@@ -146,7 +149,7 @@ function ConversionLogView({
   const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
-    JSON.stringify([since, until, filters, pageSize, page, cursor, log.revision]),
+    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, log.revision]),
     Boolean(log.error || query.error || query.isFetching || !log.ready),
   );
   const visibleColumns = useMemo(
@@ -251,26 +254,33 @@ function ConversionLogView({
     onSortChange(sort?.key === key ? { key, dir: sort.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" });
   };
 
-  const logWidths: Record<string, number> = {
-    createdAt: 168,
-    conversionId: 130,
-    clickId: 120,
-    ip: 320,
-    userAgent: 220,
-  };
   const logColumns: MantineLogColumn<(typeof rows)[number]>[] = visibleColumns.map((column) => ({
     key: column.key,
     label: column.label,
-    width: logWidths[column.key] ?? 140,
+    width: estimateAutoColumnWidth(column.key, column.label, rows, (row) => String(column.value(row))),
+    align: ["revenue", "payout", "cost", "profit", "revenueAccount", "payoutAccount"].includes(column.key)
+      ? "right"
+      : "left",
     sortable: CONVERSION_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
     render: (row) => {
+      const text = String(column.value(row));
       const entity = logEntityForColumn(column.key);
       if (!column.missing && entity) {
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
-        return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
+        return (
+          <span className="block max-w-[280px] truncate" title={text}>
+            <EntityRefLink entity={entity} id={id} label={text} />
+          </span>
+        );
       }
-      return column.missing ? <span title="Not stored for this conversion">—</span> : String(column.value(row));
+      return column.missing ? (
+        <span title="Not stored for this conversion">—</span>
+      ) : (
+        <span className="block max-w-[280px] truncate" title={text.length > 24 ? text : undefined}>
+          {text}
+        </span>
+      );
     },
   }));
 

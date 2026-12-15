@@ -729,11 +729,7 @@ export default function Dashboard() {
           Loading metrics…
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <div style={{ minWidth: Math.min(preferences.metrics.length * 92, 640) }}>
-            <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
-          </div>
-        </div>
+        <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
       )}
       {compare !== "off" && compareSummaryState.isError && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
