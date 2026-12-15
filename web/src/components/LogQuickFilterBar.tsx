@@ -1,13 +1,14 @@
 // 日志页工具栏快捷过滤区（DateRange Presets/日历直出 + 桌面端 Mantine 9 Select 3 维快捷筛选），与 FilterDialog 共享 filters / dateRange 状态。
 // #1148：Campaign/Offer 改为远程搜索（服务端 q=），替换 listAllEntities 全量目录拉取。
 // #1549：工具栏文案/aria 全部走 i18n；自定义区间标签按 UTC+8 日界显示（与 DateRange 输入口径一致）。
-import { useState } from "react";
-import { Select } from "@mantine/core";
+import { useContext, useState } from "react";
+import { Select, type SelectProps } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { FilterRule } from "../../../shared/table-filters";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
 import { isoToDateTimeLocal } from "../lib/calendar";
 import { rangeLabel } from "../lib/report";
+import { DialogDepth, dropdownZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import { Icon } from "./icons";
 
@@ -41,6 +42,22 @@ function thirdQuickData(scope: "clicks" | "conversions", t: ReturnType<typeof us
       ];
 }
 
+/** #1545：受控 dropdown 入栈的 Mantine Select；展开时由栈顶独占 Escape，只收起下拉。 */
+function StackedSelect({ depth, ...props }: SelectProps & { depth: number }) {
+  const [open, setOpen] = useState(false);
+  useEscapeLayer(() => setOpen(false), open);
+  return (
+    <Select
+      {...props}
+      size="sm"
+      dropdownOpened={open}
+      onDropdownOpen={() => setOpen(true)}
+      onDropdownClose={() => setOpen(false)}
+      comboboxProps={{ zIndex: dropdownZIndex(depth) }}
+    />
+  );
+}
+
 function DesktopQuickSelects({
   scope,
   filters,
@@ -53,6 +70,7 @@ function DesktopQuickSelects({
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
 }) {
   const { t } = useTranslation();
+  const depth = useContext(DialogDepth);
   const campaigns = useRemoteEntityOptions("campaigns", currentEqualsValue(filters, "campaignId"));
   const offers = useRemoteEntityOptions("offers", currentEqualsValue(filters, "offerId"));
 
@@ -61,15 +79,14 @@ function DesktopQuickSelects({
 
   return (
     <div className="hidden min-w-0 flex-1 items-center gap-2 lg:flex">
-      <Select
-        size="sm"
+      <StackedSelect
+        depth={depth}
         className="tc-quick-select"
         clearable
         searchable
         aria-label={t("logs.quick.campaignAria", { defaultValue: "Quick filter campaign" })}
         data-testid="quick-filter-campaign"
         placeholder={t("logs.quick.allCampaigns", { defaultValue: "All Campaigns" })}
-        comboboxProps={{ zIndex: 350 }}
         data={campaigns.options}
         searchValue={campaigns.search}
         onSearchChange={campaigns.setSearch}
@@ -78,15 +95,14 @@ function DesktopQuickSelects({
         value={currentEqualsValue(filters, "campaignId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "campaignId", val), dateRange)}
       />
-      <Select
-        size="sm"
+      <StackedSelect
+        depth={depth}
         className="tc-quick-select"
         clearable
         searchable
         aria-label={t("logs.quick.offerAria", { defaultValue: "Quick filter offer" })}
         data-testid="quick-filter-offer"
         placeholder={t("logs.quick.allOffers", { defaultValue: "All Offers" })}
-        comboboxProps={{ zIndex: 350 }}
         data={offers.options}
         searchValue={offers.search}
         onSearchChange={offers.setSearch}
@@ -95,8 +111,8 @@ function DesktopQuickSelects({
         value={currentEqualsValue(filters, "offerId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "offerId", val), dateRange)}
       />
-      <Select
-        size="sm"
+      <StackedSelect
+        depth={depth}
         className="tc-quick-select tc-quick-select-sm"
         clearable
         searchable={scope === "clicks"}
@@ -111,7 +127,6 @@ function DesktopQuickSelects({
             ? t("logs.quick.allCountries", { defaultValue: "All Countries" })
             : t("logs.quick.allStatuses", { defaultValue: "All Statuses" })
         }
-        comboboxProps={{ zIndex: 350 }}
         data={thirdData}
         value={currentEqualsValue(filters, thirdField)}
         onChange={(val) => onApply(upsertEqualsFilter(filters, thirdField, val), dateRange)}

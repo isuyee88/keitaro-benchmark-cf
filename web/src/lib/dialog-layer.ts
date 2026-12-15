@@ -36,6 +36,14 @@ export function popupZIndex(dialogDepth: number): number {
 export function dropdownZIndex(dialogDepth: number): number {
   return dialogDepth > 0 ? Z_INDEX.modalPopover + dialogDepth * Z_INDEX_STEP : Z_INDEX.dropdown;
 }
+
+/** 浮层关闭意图：进行中（mutation/save pending）→ 忽略；有未保存草稿 → 需确认；否则直接关闭。 */
+export type CloseIntent = "ignore" | "confirm" | "close";
+export function closeIntent(blocked: boolean, dirty = false): CloseIntent {
+  if (blocked) return "ignore";
+  return dirty ? "confirm" : "close";
+}
+
 /**
  * 一个栈条目。两类消费者共用同一个「弹层栈」：
  * - dialog：有自身容器，独占 Escape 与焦点（Tab 循环、焦点回收）；

@@ -2,11 +2,13 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Modal from "./Modal";
+import ConfirmDialog from "./ConfirmDialog";
 import TcDataTable from "./TcDataTable";
 import { listEntitiesPage, type EntityRow } from "../lib/entities";
 import { attachFlowToCampaigns } from "../lib/flow-associations";
 import { flowCampaignIds } from "../lib/flow-membership";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { closeIntent } from "../lib/dialog-layer";
 
 /**
  * Attach existing shared Flows to the Campaign open in the editor.
@@ -35,6 +37,7 @@ export default function FlowAttachDialog({
   const [selected, setSelected] = useState<string[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<{ attached: number; skipped: number } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const flowsQ = useQuery({
     queryKey: ["entities", "flows", "attach-picker", query, favouritesOnly],
@@ -97,8 +100,43 @@ export default function FlowAttachDialog({
     onError: (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
   });
 
+  const requestClose = () => {
+    const intent = closeIntent(attach.isPending, chosen.length > 0);
+    if (intent === "ignore") return;
+    if (intent === "confirm") {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <Modal title="Attach Flow" onClose={onClose}>
+    <Modal
+      title="Attach Flow"
+      onClose={requestClose}
+      closeDisabled={attach.isPending}
+      footer={
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-auto text-sm text-[var(--tc-muted)]">{chosen.length} selected</span>
+          <button type="button" className="tc-btn" onClick={requestClose} disabled={attach.isPending}>
+            {result ? "Done" : "Cancel"}
+          </button>
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary"
+            data-testid="flow-attach-submit"
+            disabled={chosen.length === 0 || attach.isPending}
+            onClick={() => {
+              setResult(null);
+              setFailure(null);
+              attach.mutate(chosen);
+            }}
+          >
+            {attach.isPending ? "Attaching…" : "Attach selected"}
+          </button>
+        </div>
+      }
+    >
       <div className="space-y-4">
         <p className="text-sm text-[var(--tc-muted)]">
           Shared Flows can be routed by several Campaigns. Attaching one links the same Flow to {campaignName}; editing
@@ -218,27 +256,20 @@ export default function FlowAttachDialog({
             {failure}
           </p>
         )}
-
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--tc-border)] pt-4">
-          <span className="mr-auto text-sm text-[var(--tc-muted)]">{chosen.length} selected</span>
-          <button type="button" className="tc-btn" onClick={onClose} disabled={attach.isPending}>
-            {result ? "Done" : "Cancel"}
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            data-testid="flow-attach-submit"
-            disabled={chosen.length === 0 || attach.isPending}
-            onClick={() => {
-              setResult(null);
-              setFailure(null);
-              attach.mutate(chosen);
-            }}
-          >
-            {attach.isPending ? "Attaching…" : "Attach selected"}
-          </button>
-        </div>
       </div>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard selected flows?"
+        message={`${chosen.length} selected Flow${chosen.length === 1 ? "" : "s"} will not be attached. Close without attaching them?`}
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        tone="danger"
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+      />
     </Modal>
   );
 }

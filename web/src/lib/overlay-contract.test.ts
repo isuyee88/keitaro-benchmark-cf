@@ -187,4 +187,97 @@ describe("#1545 z-index 语义 token 替换散落硬编码", () => {
     expect(page).toContain("Z_INDEX.popover");
     expect(page).not.toContain("zIndex={350}");
   });
+
+  it("RelationSelect 下拉使用 --z-popover/--z-modal-popover token 而非 360 字面量", () => {
+    const source = read("../components/RelationSelect.tsx");
+    expect(source).toContain("popupZIndex(depth)");
+    expect(source).toContain("DialogDepth");
+    expect(source).not.toContain("zIndex={360}");
+    expect(source).toContain("useEscapeLayer");
+  });
+
+  it("DateRange 浮层使用 popupZIndex 而非手写 300 + (depth + 1) * 10 公式", () => {
+    const source = read("../components/DateRange.tsx");
+    expect(source).toContain("popupZIndex(depth)");
+    expect(source).not.toMatch(/300\s*\+\s*\(depth\s*\+\s*1\)\s*\*\s*10/);
+    expect(source).toContain("withinPortal");
+    expect(source).toContain("useEscapeLayer");
+  });
+
+  it("LogQuickFilterBar 三个 Select 使用 dropdownZIndex token 并注册 Esc 栈（不再写死 350）", () => {
+    const source = read("../components/LogQuickFilterBar.tsx");
+    expect(source).toContain("dropdownZIndex");
+    expect(source).toContain("useEscapeLayer");
+    expect(source).toContain("DialogDepth");
+    expect(source).not.toContain("zIndex: 350");
+    // 三个快捷筛选都必须受控 dropdownOpened，才能被 Esc 栈顶正确关闭。
+    expect((source.match(/<StackedSelect/g) ?? []).length).toBe(3);
+    expect(source).toContain("dropdownOpened={open}");
+  });
+});
+
+describe("#1545 Modal footer 常驻 + 关闭守卫（F-MODAL-05/08/09）", () => {
+  it("Modal：footer 插槽固定在滚动体之外，支持 closeDisabled 阻止 Esc/X/遮罩关闭", () => {
+    const modal = read("../components/Modal.tsx");
+    expect(modal).toContain("closeDisabled");
+    expect(modal).toContain('data-testid="modal-footer"');
+    expect(modal).toContain('data-testid="modal-body"');
+    expect(modal).toContain("closeOnClickOutside={!closeDisabled}");
+    expect(modal).toContain('overflowY: "auto"');
+    expect(modal).toContain('flexDirection: "column"');
+    expect(modal).not.toContain('maxHeight: "calc(100dvh - 11rem)"');
+  });
+
+  it("FlowAttachDialog：操作区移入 footer、pending 阻止关闭、选中草稿关闭前确认、失败可重试", () => {
+    const source = read("../components/FlowAttachDialog.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={attach.isPending}");
+    expect(source).toContain("flow-attach-submit");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("ConfirmDialog");
+    expect(source).toContain("flowsQ.refetch()");
+  });
+
+  it("BlackWhiteListsModal：操作区移入 footer、pending 阻止关闭/切换、草稿关闭确认、加载失败 Retry", () => {
+    const source = read("../components/BlackWhiteListsModal.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={saving}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("ConfirmDialog");
+    expect(source).toContain("campaigns.refetch()");
+    expect(source).toContain("Retry campaigns");
+  });
+
+  it("SimulateTrafficModal：操作区移入 footer，模拟进行中阻止 Esc/X/遮罩关闭", () => {
+    const source = read("../components/SimulateTrafficModal.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={run.isPending}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("simulate-result");
+  });
+
+  it("FlowFavouriteInsert：操作区移入 footer，submitting ref 与 closeDisabled 双重守卫", () => {
+    const source = read("../components/FlowFavouriteInsert.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={insert.isPending}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("submitting.current");
+  });
+
+  it("RelationSelect 内联 Create 弹窗：操作区移入 footer 且 pending 时保持原关闭守卫", () => {
+    const source = read("../components/RelationSelect.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={create.isPending}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("dismissCreate");
+  });
+
+  it("LandingSimulatorDrawer：模拟进行中不关闭，失败保留输入并给 Retry", () => {
+    const source = read("../components/LandingSimulatorDrawer.tsx");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("Retry");
+    expect(source).toContain('role="alert"');
+    expect(source).toContain("useEscapeLayer");
+    expect(source).toContain("closeOnEscape={false}");
+  });
 });
