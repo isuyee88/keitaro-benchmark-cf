@@ -1,10 +1,13 @@
 // SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
 // 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
+// #1546：统一接入页面级未保存离开保护（切换设置子页 = 路由导航时确认；刷新/关标签触发 beforeunload）。
 import type { ReactNode } from "react";
 import { Checkbox, NumberInput, Radio } from "@mantine/core";
 
 import { Icon } from "../../components/icons";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { useHelp } from "../../components/HelpPanel";
+import { useUnsavedChangesGuard } from "../../lib/entity-leave-guard";
 import type { HelpTopic } from "../../lib/help";
 
 export function SettingsShell({
@@ -20,6 +23,7 @@ export function SettingsShell({
   onSave,
   footer,
   wide = false,
+  unsavedMessage,
 }: {
   title: string;
   pageId?: string;
@@ -35,8 +39,12 @@ export function SettingsShell({
   footer?: ReactNode;
   /** 表格页（Custom metrics / Conversion types / Geo DBs）占满内容区；表单页保持 588px。 */
   wide?: boolean;
+  /** #1546：覆盖「放弃未保存设置」确认文案（默认英文，与设置页既有文案一致）。 */
+  unsavedMessage?: string;
 }) {
   const helpApi = useHelp();
+  // dirty 由各设置子页派生（draft !== initial）；保存成功后 dirty 转 false，两个离开出口立即静默。
+  const leaveGuard = useUnsavedChangesGuard({ dirty, message: unsavedMessage });
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
       <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 lg:flex-nowrap">
@@ -79,6 +87,7 @@ export function SettingsShell({
 
       <div className={wide ? "max-w-none" : "max-w-[588px]"}>{children}</div>
       {footer}
+      <ConfirmDialog {...leaveGuard.confirmProps} />
     </section>
   );
 }

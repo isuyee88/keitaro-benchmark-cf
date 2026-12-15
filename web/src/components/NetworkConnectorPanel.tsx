@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
-import { StoredCredentialBadge, SyncPolicySelectors, type ConnectorCredentialMeta } from "./ConnectorSyncPolicyFields";
+import {
+  ConnectorActionToolbar,
+  ConnectorCredentialClearDialog,
+  ConnectorFeedback,
+  ConnectorLoadState,
+  NetworkConnectorAuthFields,
+  type ConnectorCredentialMeta,
+  type NetworkConnectorAuthForm,
+} from "./ConnectorSyncPolicyFields";
 
 interface ConnectorConfig {
   kind: "generic_csv" | "generic_json";
@@ -38,18 +46,8 @@ interface BalanceResult {
   updatedAt?: string;
 }
 
-interface FormState {
-  kind: "generic_csv" | "generic_json";
-  baseUrl: string;
-  apiToken: string;
-  offersUrl: string;
-  conversionsUrl: string;
-  balanceUrl: string;
-  itemsPath: string;
-  syncMode: "manual" | "scheduled";
-  syncIntervalMinutes: number;
-  updatePolicy: "upsert" | "create_only" | "preview_only";
-}
+// #1546：与共享字段组件共用同一表单形状，避免各面板维护一份漂移的字段类型。
+type FormState = NetworkConnectorAuthForm;
 
 const EMPTY_FORM: FormState = {
   kind: "generic_json",
@@ -81,65 +79,6 @@ function buildSavePayload(form: FormState, clearCredential = false): Record<stri
     ...opt,
     ...(clearCredential ? { clearCredential: true } : form.apiToken.trim() ? { apiToken: form.apiToken.trim() } : {}),
   };
-}
-
-const NETWORK_POLICY_OPTIONS = [
-  { value: "upsert" as const, label: "Upsert (Create + Update)" },
-  { value: "create_only" as const, label: "Create only (Keep existing edits)" },
-  { value: "preview_only" as const, label: "Preview only" },
-];
-
-function NetworkAuthAndPolicy({
-  form,
-  cred,
-  onChange,
-  onClear,
-  busy,
-}: {
-  form: FormState;
-  cred?: ConnectorCredentialMeta;
-  onChange: (patch: Partial<FormState>) => void;
-  onClear: () => void;
-  busy: boolean;
-}) {
-  return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        API Base URL (optional)
-        <input
-          type="url"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder="https://api.network.example"
-          value={form.baseUrl}
-          onChange={(e) => onChange({ baseUrl: e.target.value })}
-        />
-      </label>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        <span className="flex items-center justify-between">
-          <span>API Token (Encrypted in D1)</span>
-          <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
-        </span>
-        <input
-          type="password"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder={cred?.hasStoredCredential ? `Keep stored (${cred.hint})` : "Bearer API Token"}
-          value={form.apiToken}
-          onChange={(e) => onChange({ apiToken: e.target.value })}
-          data-testid="connector-api-token"
-        />
-      </label>
-      <SyncPolicySelectors
-        syncMode={form.syncMode}
-        syncIntervalMinutes={form.syncIntervalMinutes}
-        updatePolicy={form.updatePolicy}
-        policyLabel="Offer Update Policy"
-        policyOptions={NETWORK_POLICY_OPTIONS}
-        onChangeMode={(syncMode) => onChange({ syncMode })}
-        onChangeInterval={(syncIntervalMinutes) => onChange({ syncIntervalMinutes })}
-        onChangePolicy={(updatePolicy) => onChange({ updatePolicy })}
-      />
-    </div>
-  );
 }
 
 function ConnectorFields({ form, onChange }: { form: FormState; onChange: (patch: Partial<FormState>) => void }) {
@@ -269,18 +208,32 @@ function useConnectorActions(
   return { save, sync, balance, busy: save.isPending || sync.isPending || balance.isPending };
 }
 
-function ConnectorToolbar({
+function NetworkConnectorContent({
   form,
+  credential,
+  connector,
   busy,
   saving,
+  notice,
+  error,
+  syncResult,
+  onPatch,
+  onClearCredential,
   onSave,
   onPreview,
   onApply,
   onBalance,
 }: {
   form: FormState;
+  credential?: ConnectorCredentialMeta;
+  connector: ConnectorConfig | null | undefined;
   busy: boolean;
   saving: boolean;
+  notice: string | null;
+  error: string | null;
+  syncResult: SyncOfferResult | null;
+  onPatch: (patch: Partial<FormState>) => void;
+  onClearCredential: () => void;
   onSave: () => void;
   onPreview: () => void;
   onApply: () => void;
@@ -291,46 +244,46 @@ function ConnectorToolbar({
   );
   const hasOffers = Boolean(form.offersUrl.trim());
   return (
-    <div className="flex flex-wrap items-center gap-2 pt-1">
-      <button
-        type="button"
-        className="tc-btn tc-btn-primary"
-        disabled={busy || !hasAnyUrl}
-        onClick={onSave}
-        data-testid="connector-save"
-      >
-        {saving ? "Saving…" : "Save Connector"}
-      </button>
-      <button
-        type="button"
-        className="tc-btn"
-        disabled={busy || !hasOffers}
-        onClick={onPreview}
-        data-testid="connector-preview-offers"
-      >
-        Preview Offer Sync
-      </button>
-      <button
-        type="button"
-        className="tc-btn"
-        disabled={busy || !hasOffers}
-        onClick={onApply}
-        data-testid="connector-apply-offers"
-      >
-        Sync &amp; Apply Offers
-      </button>
-      {form.kind === "generic_json" && form.balanceUrl.trim() && (
-        <button
-          type="button"
-          className="tc-btn"
-          disabled={busy}
-          onClick={onBalance}
-          data-testid="connector-fetch-balance"
-        >
-          Check Balance
-        </button>
-      )}
-    </div>
+    <>
+      <NetworkConnectorAuthFields
+        form={form}
+        cred={credential}
+        onChange={onPatch}
+        onClear={onClearCredential}
+        busy={busy}
+      />
+      <ConnectorFields form={form} onChange={onPatch} />
+      <ConnectorActionToolbar
+        busy={busy}
+        saving={saving}
+        save={{ label: "Save Connector", onClick: onSave, testId: "connector-save", disabled: !hasAnyUrl }}
+        preview={{
+          label: "Preview Offer Sync",
+          onClick: onPreview,
+          testId: "connector-preview-offers",
+          disabled: !hasOffers,
+        }}
+        apply={{
+          label: "Sync & Apply Offers",
+          onClick: onApply,
+          testId: "connector-apply-offers",
+          disabled: !hasOffers,
+        }}
+        balance={
+          form.kind === "generic_json" && form.balanceUrl.trim()
+            ? { label: "Check Balance", onClick: onBalance, testId: "connector-fetch-balance" }
+            : undefined
+        }
+      />
+      <ConnectorFeedback notice={notice} error={error} testIdPrefix="network-connector">
+        {connector?.lastSyncedAt && (
+          <p className="text-xs text-[var(--tc-text-muted)]">
+            Last sync: {connector.lastSyncedAt} · {connector.lastSyncSummary ?? "ok"}
+          </p>
+        )}
+        {syncResult && <SyncSummary result={syncResult} />}
+      </ConnectorFeedback>
+    </>
   );
 }
 
@@ -340,6 +293,8 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
   const [error, setError] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<SyncOfferResult | null>(null);
   const [balanceResult, setBalanceResult] = useState<BalanceResult | null>(null);
+  // #1546：Clear 是不可逆的凭据删除——先确认影响，取消不发 PUT。
+  const [pendingClear, setPendingClear] = useState(false);
 
   const cfgQuery = useQuery({
     queryKey: ["network-connector", networkId],
@@ -362,6 +317,11 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
     setBalanceResult,
     () => setDraft(null),
   );
+  const loadError = cfgQuery.isError ? (cfgQuery.error as Error).message : null;
+  const confirmClear = () => {
+    setPendingClear(false);
+    save.mutate(true);
+  };
 
   return (
     <section
@@ -376,35 +336,38 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
           </span>
         )}
       </div>
-      <NetworkAuthAndPolicy
-        form={form}
-        cred={cfgQuery.data?.credential}
-        onChange={(patch) => setDraft({ ...form, ...patch })}
-        onClear={() => save.mutate(true)}
-        busy={busy}
-      />
-      <ConnectorFields form={form} onChange={(patch) => setDraft({ ...form, ...patch })} />
-      <ConnectorToolbar
-        form={form}
-        busy={busy}
-        saving={save.isPending}
-        onSave={() => save.mutate(false)}
-        onPreview={() => sync.mutate(false)}
-        onApply={() => sync.mutate(true)}
-        onBalance={() => balance.mutate()}
-      />
-      {cfgQuery.data?.connector?.lastSyncedAt && (
-        <p className="text-xs text-[var(--tc-text-muted)]">
-          Last sync: {cfgQuery.data.connector.lastSyncedAt} · {cfgQuery.data.connector.lastSyncSummary ?? "ok"}
-        </p>
+      {cfgQuery.isPending || loadError ? (
+        <ConnectorLoadState
+          pending={cfgQuery.isPending}
+          error={loadError}
+          onRetry={() => void cfgQuery.refetch()}
+          testIdPrefix="network-connector"
+        />
+      ) : (
+        <NetworkConnectorContent
+          form={form}
+          credential={cfgQuery.data?.credential}
+          connector={cfgQuery.data?.connector}
+          busy={busy}
+          saving={save.isPending}
+          notice={notice}
+          error={error}
+          syncResult={syncResult}
+          onPatch={(patch) => setDraft({ ...form, ...patch })}
+          onClearCredential={() => setPendingClear(true)}
+          onSave={() => save.mutate(false)}
+          onPreview={() => sync.mutate(false)}
+          onApply={() => sync.mutate(true)}
+          onBalance={() => balance.mutate()}
+        />
       )}
-      {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-[var(--tc-neg)]">
-          {error}
-        </p>
-      )}
-      {syncResult && <SyncSummary result={syncResult} />}
+      <ConnectorCredentialClearDialog
+        open={pendingClear}
+        busy={save.isPending}
+        message="Clear the stored API token for this network? The connector will stop authenticating until a new token is saved. Feed URLs, sync mode and update policy are kept."
+        onCancel={() => setPendingClear(false)}
+        onConfirm={confirmClear}
+      />
     </section>
   );
 }

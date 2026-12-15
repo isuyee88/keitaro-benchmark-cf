@@ -33,6 +33,10 @@ interface MonitoringEvent {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const formatTime = (value: string) => value.slice(0, 19).replace("T", " ") + " UTC";
 const HISTORY_LIMIT = 20;
+// #1546：只有纯只读检查（do_nothing）可以「Run now」直接执行；其余 action 都会改变外部状态
+// （disable_flow / replace_direct_url / grab_from_page / webhook 等），必须先确认目标与动作。
+const READ_ONLY_MONITORING_ACTIONS = new Set(["do_nothing"]);
+const requiresRunConfirmation = (actionType: string) => !READ_ONLY_MONITORING_ACTIONS.has(actionType);
 
 export default function FlowMonitoringPanel({
   flowId,
@@ -53,6 +57,7 @@ export default function FlowMonitoringPanel({
   const [taskForm, setTaskForm] = useState<TaskForm | null>(null);
   const [editing, setEditing] = useState<{ id: number; revision?: string } | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [pendingRun, setPendingRun] = useState<MonitoringTask | null>(null);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<MonitoringRun | null>(null);
   const [offset, setOffset] = useState(0);
@@ -233,7 +238,10 @@ export default function FlowMonitoringPanel({
                   className="tc-btn"
                   data-testid={`monitoring-run-${task.id}`}
                   disabled={runTask.isPending || deleteTask.isPending}
-                  onClick={() => runTask.mutate(task)}
+                  onClick={() => {
+                    if (requiresRunConfirmation(task.action_type)) setPendingRun(task);
+                    else runTask.mutate(task);
+                  }}
                 >
                   Run now
                 </button>
@@ -413,6 +421,29 @@ export default function FlowMonitoringPanel({
           const id = pendingDeleteId;
           setPendingDeleteId(null);
           deleteTask.mutate(id);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingRun !== null}
+        title="Run monitoring task now"
+        message={
+          pendingRun
+            ? `Run task #${pendingRun.id} now? Target: ${
+                pendingRun.target_type === "url" ? pendingRun.target_value : `Offer #${pendingRun.target_value}`
+              } · Condition: ${monitoringConditionLabel(pendingRun.condition_type)}${
+                pendingRun.condition_value ? ` "${pendingRun.condition_value}"` : ""
+              } → Action: ${monitoringActionLabel(pendingRun.action_type)}. This applies the action immediately and can change live traffic.`
+            : ""
+        }
+        confirmLabel="Run now"
+        tone="danger"
+        busy={runTask.isPending}
+        onCancel={() => setPendingRun(null)}
+        onConfirm={() => {
+          if (!pendingRun) return;
+          const task = pendingRun;
+          setPendingRun(null);
+          runTask.mutate(task);
         }}
       />
     </div>
