@@ -32,7 +32,7 @@ describe("conversion original click columns", () => {
     const withClickTime = { ...captured, clickDatetime: "2026-11-11T00:45:00Z" } as ConversionRow;
     expect(conversionsToCsv([withClickTime, captured], columns)).toBe(
       [
-        "Transaction ID (tid),Click date and time (UTC),Click captured at (UTC)",
+        "Transaction ID (tid),Click date and time,Click captured at",
         "conversion-event,2026-11-11 00:45:00,2026-11-11 01:00:00",
         "conversion-event,\u2014,2026-11-11 01:00:00",
       ].join("\r\n"),

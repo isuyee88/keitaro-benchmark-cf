@@ -15,8 +15,14 @@ import DimensionValue from "../components/DimensionValue";
 import EntityRefLink from "../components/EntityRefLink";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { logEntityForColumn } from "../lib/entity-link";
-import { useLogQuery } from "../lib/use-log-query";
-import { parseClickCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
+import { useLogQuery, useLogSearchInput } from "../lib/use-log-query";
+import {
+  MAX_LOG_SEARCH_LENGTH,
+  parseClickCursor,
+  readLogLocation,
+  resetLogObservation,
+  writeLogLocation,
+} from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
@@ -99,18 +105,13 @@ function ClickLogView({
   }
   const visible = columnState.visible;
   const log = useLogQuery<ClickCursor>("clicks", parseClickCursor, Boolean(sort), visible);
-  const { filters, dateRange, pageSize, page, cursor, since, until } = log;
+  const { filters, dateRange, pageSize, page, cursor, since, until, search } = log;
+  const [searchInput, setSearchInput] = useLogSearchInput(log.search, log.applySearch);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const columns = useTableColumnOrder("click-table", ALL_COLUMN_KEYS, visible);
   const [widths, setWidths] = useState<Record<string, number>>(() =>
     readStorageJson<Record<string, number>>("log.widths.clicks.v1", {}),
   );
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
   useEffect(() => {
     writeStorageJson("log.widths.clicks.v1", widths);
   }, [widths]);
@@ -119,7 +120,7 @@ function ClickLogView({
     // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
     queryKey: [
       ...queryKeys.logs.clicks({ since, until, filters, pageSize, cursor, page, sort, revision: log.revision }),
-      debouncedSearch,
+      search,
     ],
     queryFn: () =>
       fetchClicks({
@@ -127,7 +128,7 @@ function ClickLogView({
         untilIso: until,
         ...(sort ? { sort: sort.key, order: sort.dir, offset: page * pageSize } : { cursor }),
         filters,
-        idSearch: debouncedSearch || undefined,
+        idSearch: search || undefined,
         limit: pageSize,
       }),
     retry: false,
@@ -140,7 +141,7 @@ function ClickLogView({
   const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
-    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, log.revision]),
+    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, search, log.revision]),
     Boolean(log.error || query.error || query.isFetching || !log.ready),
   );
   const visibleColumns = useMemo(
@@ -177,6 +178,7 @@ function ClickLogView({
         sinceIso: since,
         untilIso: until,
         filters,
+        idSearch: search || undefined,
         ...(sort ? { sort: sort.key, order: sort.dir } : {}),
       });
       downloadRowsCsvAndRecord(
@@ -196,8 +198,15 @@ function ClickLogView({
     setExporting(true);
     setExportNote(null);
     try {
-      await downloadServerClicksExport(format, { sinceIso: since, untilIso: until, filters });
-      notify(`Server ${format.toUpperCase()} export downloaded.`);
+      await downloadServerClicksExport(format, {
+        sinceIso: since,
+        untilIso: until,
+        filters,
+        idSearch: search || undefined,
+      });
+      notify(
+        `Server ${format.toUpperCase()} export downloaded (fixed columns, default date order; not added to export history).`,
+      );
     } catch (e) {
       notify(`Export failed: ${(e as Error).message}`);
     } finally {
@@ -217,22 +226,26 @@ function ClickLogView({
     if (!sort && !nextCursor) return;
     void qc
       .prefetchQuery({
-        queryKey: queryKeys.logs.clicks({
-          since,
-          until,
-          filters,
-          pageSize,
-          cursor: sort ? cursor : nextCursor,
-          page: page + 1,
-          sort,
-          revision: log.revision,
-        }),
+        queryKey: [
+          ...queryKeys.logs.clicks({
+            since,
+            until,
+            filters,
+            pageSize,
+            cursor: sort ? cursor : nextCursor,
+            page: page + 1,
+            sort,
+            revision: log.revision,
+          }),
+          search,
+        ],
         queryFn: () =>
           fetchClicks({
             sinceIso: since,
             untilIso: until,
             ...(sort ? { sort: sort.key, order: sort.dir, offset: (page + 1) * pageSize } : { cursor: nextCursor }),
             filters,
+            idSearch: search || undefined,
             limit: pageSize,
           }),
         staleTime: 25_000,
@@ -312,7 +325,7 @@ function ClickLogView({
           placeholder="Search ID…"
           className="tc-input h-[30px] w-full text-xs sm:w-44"
           value={searchInput}
-          maxLength={128}
+          maxLength={MAX_LOG_SEARCH_LENGTH}
           onChange={(e) => setSearchInput(e.target.value)}
         />
         <div className="ml-auto flex items-center gap-2">
@@ -379,9 +392,32 @@ function ClickLogView({
             label: (row) => "View click details " + row.clickId,
           }}
           loading={query.isFetching}
-          emptyText={query.isLoading || query.isFetching ? "Loading…" : hasError ? "" : "No clicks"}
+          emptyText={
+            query.isLoading || query.isFetching
+              ? "Loading…"
+              : hasError
+                ? ""
+                : search || filters.length > 0
+                  ? "No clicks match the current query"
+                  : "No clicks"
+          }
         />
       </div>
+
+      {!hasError && !query.isLoading && !query.isFetching && rows.length === 0 && (search || filters.length > 0) && (
+        <Group gap="xs" mt="sm" data-testid="log-empty-actions">
+          {search && (
+            <Button variant="subtle" size="xs" data-testid="clear-search" onClick={() => log.applySearch("")}>
+              Clear search
+            </Button>
+          )}
+          {filters.length > 0 && (
+            <Button variant="subtle" size="xs" data-testid="clear-filters" onClick={() => log.apply([], dateRange)}>
+              Clear filters
+            </Button>
+          )}
+        </Group>
+      )}
 
       <MantinePager
         pageSize={pageSize}
@@ -402,6 +438,7 @@ function ClickLogView({
               variant="subtle"
               size="xs"
               data-testid="export-server-csv"
+              title="Every matching click with fixed server columns and default date order; not added to export history."
               disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
               onClick={() => void exportServerStream("csv")}
             >
@@ -411,6 +448,7 @@ function ClickLogView({
               variant="subtle"
               size="xs"
               data-testid="export-server-html"
+              title="Every matching click with fixed server columns and default date order; not added to export history."
               disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
               onClick={() => void exportServerStream("html")}
             >

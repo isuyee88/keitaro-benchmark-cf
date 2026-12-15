@@ -12,6 +12,7 @@ import {
 import { listEntitiesPage } from "../lib/entities";
 import { RANGES } from "../lib/report";
 import { formatCustomRange } from "../lib/calendar";
+import { defaultRangeForScope } from "../lib/log-query";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import Modal from "./Modal";
 
@@ -177,7 +178,10 @@ export default function FilterDialog({
     value.map((rule, id) => ({ id, rule: { ...rule, values: [...rule.values] } })),
   );
   const [nextId, setNextId] = useState(value.length);
-  const [dateDraft, setDateDraft] = useState(dateRange);
+  // #1538: a log dialog without an explicit draft still starts from the shared scope default.
+  const [dateDraft, setDateDraft] = useState(
+    () => dateRange ?? (scope === "report" ? undefined : defaultRangeForScope(scope)),
+  );
   const [dateOpen, setDateOpen] = useState(false);
   const fields = FILTER_FIELDS[scope];
   let error = "";
@@ -203,7 +207,8 @@ export default function FilterDialog({
             className="mr-auto min-h-[44px] px-1 text-sm text-[var(--tc-link)] sm:min-h-0"
             onClick={() => {
               setRows([]);
-              if (dateRange) setDateDraft({ kind: "preset", key: "24h" });
+              // #1538: "Reset filters" only clears filters; it must never shorten the user's
+              // current date window (conversions default to 7d while clicks default to 24h).
               setDateOpen(false);
             }}
           >
