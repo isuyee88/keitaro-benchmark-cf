@@ -14,6 +14,7 @@ import {
   type SavedReportPreset,
 } from "../lib/report";
 import { Icon } from "./icons";
+import ConfirmDialog from "./ConfirmDialog";
 
 function PresetList({
   presets,
@@ -28,7 +29,7 @@ function PresetList({
   deleting: boolean;
   emptyLabel: string;
   onSelect: (preset: SavedReportPreset) => void;
-  onDelete: (id: string) => void;
+  onDelete: (preset: SavedReportPreset) => void;
 }) {
   if (loading) {
     return (
@@ -61,15 +62,15 @@ function PresetList({
             </Text>
           </Button>
           <ActionIcon
-            size="xs"
+            size="sm"
             variant="subtle"
             color="red"
             aria-label={`Delete ${preset.name}`}
-            onClick={() => onDelete(preset.id)}
+            onClick={() => onDelete(preset)}
             disabled={deleting}
             data-testid={`saved-report-delete-${preset.name}`}
           >
-            <Icon name="close" width={12} height={12} />
+            <Icon name="close" width={14} height={14} />
           </ActionIcon>
         </Group>
       ))}
@@ -114,6 +115,7 @@ export default function SavedReportsPopover({
   const { t } = useTranslation();
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<SavedReportPreset | null>(null);
   const { listQ, saveM, deleteM, errorMsg } = useSavedReportsState(opened);
 
   const handleSave = () => {
@@ -123,63 +125,100 @@ export default function SavedReportsPopover({
   };
 
   return (
-    <Popover opened={opened} onChange={setOpened} position="bottom-end" width={320} withArrow shadow="md">
-      <Popover.Target>
-        <button
-          type="button"
-          className="tc-btn tc-icon-btn"
-          data-testid="saved-reports-trigger"
-          title={t("report.create.savedReportsOnPanel")}
-          aria-label={t("report.create.savedReportsOnPanel")}
-          aria-expanded={opened}
-          onClick={() => setOpened((v) => !v)}
-        >
-          <Icon name="columns" width={18} height={18} className="mx-auto" />
-        </button>
-      </Popover.Target>
-      <Popover.Dropdown>
-        <Stack gap="xs">
-          <Text size="sm" fw={600}>
-            {t("report.create.savedReportsOnPanel")}
-          </Text>
-          <Group gap="xs" wrap="nowrap">
-            <TextInput
-              size="xs"
-              style={{ flex: 1 }}
-              value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleSave()}
-              placeholder={t("common.name", { defaultValue: "Report name" })}
-              data-testid="saved-report-name-input"
-              maxLength={80}
-            />
-            <Button
-              size="xs"
-              onClick={handleSave}
-              disabled={!canSave || !name.trim() || saveM.isPending}
-              data-testid="saved-report-save-btn"
-            >
-              {t("common.save", { defaultValue: "Save" })}
-            </Button>
-          </Group>
-          {errorMsg && (
-            <Text size="xs" c="red">
-              {errorMsg}
+    <>
+      <Popover
+        opened={opened}
+        onChange={setOpened}
+        position="bottom-start"
+        width={320}
+        withinPortal
+        middlewares={{ flip: true, shift: { padding: 12 } }}
+        withArrow
+        shadow="md"
+      >
+        <Popover.Target>
+          <button
+            type="button"
+            className="tc-btn tc-icon-btn"
+            data-testid="saved-reports-trigger"
+            title={t("report.create.savedReportsOnPanel")}
+            aria-label={t("report.create.savedReportsOnPanel")}
+            aria-expanded={opened}
+            onClick={() => setOpened((v) => !v)}
+          >
+            <Icon name="columns" width={18} height={18} className="mx-auto" />
+          </button>
+        </Popover.Target>
+        <Popover.Dropdown style={{ maxWidth: "calc(100vw - 24px)" }}>
+          <Stack gap="xs">
+            <Text size="sm" fw={600}>
+              {t("report.create.savedReportsOnPanel")}
             </Text>
-          )}
-          <PresetList
-            presets={listQ.data ?? []}
-            loading={listQ.isLoading}
-            deleting={deleteM.isPending}
-            emptyLabel={t("common.empty", { defaultValue: "No saved reports" })}
-            onSelect={(preset) => {
-              onApply(preset);
-              setOpened(false);
-            }}
-            onDelete={(id) => deleteM.mutate(id)}
-          />
-        </Stack>
-      </Popover.Dropdown>
-    </Popover>
+            <Group gap="xs" wrap="nowrap">
+              <TextInput
+                size="xs"
+                style={{ flex: 1 }}
+                value={name}
+                onChange={(e) => setName(e.currentTarget.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleSave()}
+                placeholder={t("common.name", { defaultValue: "Report name" })}
+                data-testid="saved-report-name-input"
+                maxLength={80}
+              />
+              <Button
+                size="xs"
+                onClick={handleSave}
+                disabled={!canSave || !name.trim() || saveM.isPending}
+                data-testid="saved-report-save-btn"
+              >
+                {t("common.save", { defaultValue: "Save" })}
+              </Button>
+            </Group>
+            {errorMsg && (
+              <Text size="xs" c="red">
+                {errorMsg}
+              </Text>
+            )}
+            {listQ.isError ? (
+              <Group justify="space-between" gap="xs">
+                <Text size="xs" c="red">
+                  {(listQ.error as Error).message}
+                </Text>
+                <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
+                  Retry
+                </Button>
+              </Group>
+            ) : (
+              <PresetList
+                presets={listQ.data ?? []}
+                loading={listQ.isLoading}
+                deleting={deleteM.isPending}
+                emptyLabel={t("common.empty", { defaultValue: "No saved reports" })}
+                onSelect={(preset) => {
+                  onApply(preset);
+                  setOpened(false);
+                }}
+                onDelete={(preset) => setPendingDelete(preset)}
+              />
+            )}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete saved report"
+        message={pendingDelete ? `Delete saved report "${pendingDelete.name}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={deleteM.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const id = pendingDelete.id;
+          setPendingDelete(null);
+          deleteM.mutate(id);
+        }}
+      />
+    </>
   );
 }

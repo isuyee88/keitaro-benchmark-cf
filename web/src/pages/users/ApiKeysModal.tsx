@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib/users";
 
 export default function ApiKeysModal({
@@ -36,6 +37,7 @@ export default function ApiKeysModal({
           loading={keys.isLoading}
           error={keys.isError ? (keys.error as Error).message : null}
           keys={keys.data ?? []}
+          onError={setError}
           onChanged={refresh}
         />
         <div className="mt-3 flex justify-end">
@@ -60,6 +62,7 @@ function CreateKeyForm({
   const { t } = useTranslation();
   const [name, setName] = useState("");
   const [createdRaw, setCreatedRaw] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const lastRaw = useRef<string | null>(null);
 
   const create = useMutation({
@@ -67,11 +70,20 @@ function CreateKeyForm({
       const out = await createApiKey(userId, name.trim());
       lastRaw.current = out.raw;
       setName("");
+      setCopied(false);
       onCreated();
     },
     onSuccess: () => setCreatedRaw(lastRaw.current),
     onError: (e) => onError((e as Error).message),
   });
+
+  const copyRaw = () => {
+    if (!createdRaw) return;
+    void navigator.clipboard?.writeText(createdRaw).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    });
+  };
 
   return (
     <div className="mb-4">
@@ -81,9 +93,14 @@ function CreateKeyForm({
             {t("users.apiKeys.createdOnce", "Store this key now — shown only once:")}
           </p>
           <code className="mt-1 block break-all text-[var(--tc-link)]">{createdRaw}</code>
-          <button type="button" className="tc-link mt-2" onClick={() => setCreatedRaw(null)}>
-            {t("users.apiKeys.dismiss", "Dismiss")}
-          </button>
+          <div className="mt-2 flex items-center gap-3">
+            <button type="button" className="tc-btn" onClick={copyRaw}>
+              {copied ? t("users.apiKeys.copied", "Copied") : t("users.apiKeys.copy", "Copy")}
+            </button>
+            <button type="button" className="tc-link" onClick={() => setCreatedRaw(null)}>
+              {t("users.apiKeys.dismiss", "Dismiss")}
+            </button>
+          </div>
         </div>
       )}
       <div className="flex gap-2">
@@ -116,65 +133,95 @@ function KeyList({
   keys,
   loading,
   error,
+  onError,
   onChanged,
 }: {
   userId: number;
   keys: ApiKey[];
   loading: boolean;
   error: string | null;
+  onError: (message: string | null) => void;
   onChanged: () => void;
 }) {
   const { t } = useTranslation();
   const [revoking, setRevoking] = useState<number | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<ApiKey | null>(null);
 
   const revoke = useMutation({
     mutationFn: async (keyId: number) => {
       setRevoking(keyId);
+      onError(null);
       await revokeApiKey(userId, keyId);
     },
     onSuccess: () => {
       setRevoking(null);
+      setPendingRevoke(null);
       onChanged();
     },
-    onError: () => setRevoking(null),
+    onError: (e) => {
+      setRevoking(null);
+      setPendingRevoke(null);
+      onError((e as Error).message);
+    },
   });
 
   return (
-    <ul className="divide-y divide-[var(--tc-border)]" data-testid="api-key-list">
-      {loading && <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.loading", "Loading…")}</li>}
-      {error && <li className="py-3 text-sm text-[var(--tc-neg)]">{error}</li>}
-      {keys.length === 0 && (
-        <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.none", "No API keys")}</li>
-      )}
-      {keys.map((key) => (
-        <li key={key.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-          <div className="min-w-0">
-            <div className="font-medium">{key.name}</div>
-            <div className="text-xs text-[var(--tc-muted)]">
-              {key.keyPrefix} · {new Date(key.createdAt).toLocaleString()}
+    <>
+      <ul className="divide-y divide-[var(--tc-border)]" data-testid="api-key-list">
+        {loading && <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.loading", "Loading…")}</li>}
+        {error && <li className="py-3 text-sm text-[var(--tc-neg)]">{error}</li>}
+        {!loading && !error && keys.length === 0 && (
+          <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.none", "No API keys")}</li>
+        )}
+        {keys.map((key) => (
+          <li key={key.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <div className="min-w-0">
+              <div className="font-medium">{key.name}</div>
+              <div className="text-xs text-[var(--tc-muted)]">
+                {key.keyPrefix} · {new Date(key.createdAt).toLocaleString()}
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`text-xs ${key.status === "active" ? "text-[var(--tc-pos)]" : "text-[var(--tc-muted)]"}`}
-              data-testid={`api-key-status-${key.id}`}
-            >
-              {key.status === "active" ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
-            </span>
-            {key.status === "active" && (
-              <button
-                type="button"
-                className="tc-btn tc-btn-danger"
-                disabled={revoking === key.id}
-                onClick={() => revoke.mutate(key.id)}
-                data-testid={`api-key-revoke-${key.id}`}
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-xs ${key.status === "active" ? "text-[var(--tc-pos)]" : "text-[var(--tc-muted)]"}`}
+                data-testid={`api-key-status-${key.id}`}
               >
-                {revoking === key.id ? "…" : t("users.apiKeys.revoke", "Revoke")}
-              </button>
-            )}
-          </div>
-        </li>
-      ))}
-    </ul>
+                {key.status === "active" ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
+              </span>
+              {key.status === "active" && (
+                <button
+                  type="button"
+                  className="tc-btn tc-btn-danger"
+                  disabled={revoking === key.id}
+                  onClick={() => setPendingRevoke(key)}
+                  data-testid={`api-key-revoke-${key.id}`}
+                >
+                  {revoking === key.id ? "…" : t("users.apiKeys.revoke", "Revoke")}
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title={t("users.apiKeys.revokeTitle", "Revoke API key")}
+        message={
+          pendingRevoke
+            ? t(
+                "users.apiKeys.revokeConfirm",
+                `Revoke API key "${pendingRevoke.name}" (${pendingRevoke.keyPrefix})? Integrations using this key will immediately stop working.`,
+              )
+            : ""
+        }
+        confirmLabel={t("users.apiKeys.revoke", "Revoke")}
+        tone="danger"
+        busy={revoking !== null}
+        onCancel={() => setPendingRevoke(null)}
+        onConfirm={() => {
+          if (pendingRevoke) revoke.mutate(pendingRevoke.id);
+        }}
+      />
+    </>
   );
 }

@@ -57,7 +57,7 @@ export default function SettingsPage() {
   if (!VALID.includes(section as Section)) return <Navigate to="/settings/main" replace />;
   if (isAudit) return <SettingsAudit />;
 
-  const save = async (key: SettingsKey, value: unknown) => {
+  const save = async (key: SettingsKey, value: unknown): Promise<boolean> => {
     setSavingKey(key);
     setError(null);
     try {
@@ -71,8 +71,10 @@ export default function SettingsPage() {
       await qc.invalidateQueries({ queryKey: ["settings"] });
       if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
       setSavedKey(key);
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setSavingKey(null);
     }
@@ -141,7 +143,7 @@ export default function SettingsPage() {
       return (
         <CustomMetrics
           initial={s.custom_metrics.items}
-          persist={(items) => void save("custom_metrics", { items })}
+          persist={(items) => save("custom_metrics", { items })}
           {...common}
         />
       );
@@ -149,7 +151,7 @@ export default function SettingsPage() {
       return (
         <ConversionTypes
           initial={s.conversion_types.items}
-          persist={(items) => void save("conversion_types", { items })}
+          persist={(items) => save("conversion_types", { items })}
           {...common}
         />
       );
@@ -158,9 +160,9 @@ export default function SettingsPage() {
         <GeoDbs
           initial={s.ip_dbs}
           reputation={s.ip_reputation}
-          onSave={(v, reputation) => {
-            void save("ip_dbs", v);
-            void save("ip_reputation", reputation);
+          onSave={async (v, reputation) => {
+            const ok = await save("ip_dbs", v);
+            if (ok) await save("ip_reputation", reputation);
           }}
           saving={savingKey !== null}
           saved={savedKey === "ip_dbs" || savedKey === "ip_reputation"}

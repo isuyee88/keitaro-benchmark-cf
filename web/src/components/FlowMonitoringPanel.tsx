@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import MonitoringTaskFields from "./MonitoringTaskFields";
+import ConfirmDialog from "./ConfirmDialog";
 import TcDataTable from "./TcDataTable";
 import { EMPTY_TASK_FORM, taskToForm, type MonitoringTaskForm as TaskForm } from "../lib/monitoring-task-form";
 import type { FlowMonitoringTasks, MonitoringTask } from "../lib/flow-monitoring";
@@ -51,6 +52,7 @@ export default function FlowMonitoringPanel({
   const client = useQueryClient();
   const [taskForm, setTaskForm] = useState<TaskForm | null>(null);
   const [editing, setEditing] = useState<{ id: number; revision?: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string } | null>(null);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<MonitoringRun | null>(null);
   const [offset, setOffset] = useState(0);
@@ -253,7 +255,7 @@ export default function FlowMonitoringPanel({
                   className="tc-btn tc-btn-danger"
                   data-testid={`monitoring-delete-${task.id}`}
                   disabled={deleteTask.isPending || runTask.isPending}
-                  onClick={() => deleteTask.mutate(task.id)}
+                  onClick={() => setPendingDelete({ id: task.id, name: task.name })}
                 >
                   Delete
                 </button>
@@ -398,6 +400,21 @@ export default function FlowMonitoringPanel({
           </button>
         </div>
       </section>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete monitoring task"
+        message={pendingDelete ? `Delete monitoring task "${pendingDelete.name}"?` : ""}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={deleteTask.isPending}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          const id = pendingDelete.id;
+          setPendingDelete(null);
+          deleteTask.mutate(id);
+        }}
+      />
     </div>
   );
 }

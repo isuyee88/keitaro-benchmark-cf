@@ -7,12 +7,14 @@ import {
   type CampaignClickApiStatus,
 } from "../lib/campaign-click-api";
 import { Icon } from "./icons";
+import ConfirmDialog from "./ConfirmDialog";
 
 const statusKey = (campaignId: string) => ["campaign-click-api", campaignId] as const;
 
 export default function CampaignClickApi({ campaignId }: { campaignId: string | null }) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<CampaignClickApiAction | null>(null);
+  const [confirmAction, setConfirmAction] = useState<CampaignClickApiAction | null>(null);
   const [newToken, setNewToken] = useState("");
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
@@ -116,7 +118,10 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
               type="button"
               className="tc-btn tc-btn-primary"
               disabled={actionsDisabled || busy}
-              onClick={() => void runAction("rotate")}
+              onClick={() => {
+                if (status?.has_token) setConfirmAction("rotate");
+                else void runAction("rotate");
+              }}
             >
               {pending === "rotate" ? "Generating…" : status?.has_token ? "Rotate token" : "Generate token"}
             </button>
@@ -124,7 +129,7 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
               type="button"
               className="tc-btn"
               disabled={actionsDisabled || !status?.enabled}
-              onClick={() => void runAction("disable")}
+              onClick={() => setConfirmAction("disable")}
             >
               Disable Click API
             </button>
@@ -132,7 +137,7 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
               type="button"
               className="tc-btn"
               disabled={actionsDisabled || !status?.has_token}
-              onClick={() => void runAction("revoke")}
+              onClick={() => setConfirmAction("revoke")}
             >
               Revoke token
             </button>
@@ -211,6 +216,33 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
           {error}
         </p>
       )}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction === "rotate"
+            ? "Rotate Click API token"
+            : confirmAction === "disable"
+              ? "Disable Click API"
+              : "Revoke Click API token"
+        }
+        message={
+          confirmAction === "rotate"
+            ? "Rotating replaces the current Click API token immediately. External callers using the old token will fail."
+            : confirmAction === "disable"
+              ? "Disable Click API for this campaign? Incoming Click API requests will be rejected."
+              : "Revoke the Click API token? External integrations using this credential will immediately stop working."
+        }
+        confirmLabel={confirmAction === "rotate" ? "Rotate" : confirmAction === "disable" ? "Disable" : "Revoke"}
+        tone="danger"
+        busy={pending !== null}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          const action = confirmAction;
+          setConfirmAction(null);
+          void runAction(action);
+        }}
+      />
     </section>
   );
 }

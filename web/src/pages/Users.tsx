@@ -8,6 +8,7 @@ import type { DataTableColumn } from "mantine-datatable";
 
 import TcDataTable from "../components/TcDataTable";
 import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useMe } from "../lib/use-me";
 import {
   AUTH_OBJECTS,
@@ -38,14 +39,27 @@ export default function Users() {
   const isAdmin = meLoaded && me?.role === "administrator";
   const [editor, setEditor] = useState<EditorState>(null);
   const [apiKeyModal, setApiKeyModal] = useState<ApiKeyModalState>(null);
+  const [pendingArchive, setPendingArchive] = useState<User | null>(null);
+  const [archivingId, setArchivingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] });
 
   const archive = useMutation({
-    mutationFn: (id: number) => archiveUser(id),
-    onSuccess: refresh,
-    onError: (e) => setError((e as Error).message),
+    mutationFn: async (id: number) => {
+      setArchivingId(id);
+      await archiveUser(id);
+    },
+    onSuccess: () => {
+      setArchivingId(null);
+      setPendingArchive(null);
+      void refresh();
+    },
+    onError: (e) => {
+      setArchivingId(null);
+      setPendingArchive(null);
+      setError((e as Error).message);
+    },
   });
 
   const rows: TableRow[] = [];
@@ -198,13 +212,14 @@ export default function Users() {
                         <button
                           type="button"
                           className="tc-btn tc-btn-danger"
+                          disabled={archivingId === row.user.id}
                           onClick={() => {
                             if (archive.isPending) return;
                             setError(null);
-                            archive.mutate(row.user.id);
+                            setPendingArchive(row.user);
                           }}
                         >
-                          {archive.isPending ? "…" : "Archive"}
+                          {archivingId === row.user.id ? "…" : "Archive"}
                         </button>
                       )}
                     </div>
@@ -222,15 +237,12 @@ export default function Users() {
           user={editor.user}
           isAdmin={isAdmin}
           onClose={() => setEditor(null)}
-          onSave={(payload) => {
+          onSave={async (payload) => {
             setError(null);
-            const action = editor.user ? updateUser(editor.user.id, payload) : createUser(payload);
-            action
-              .then(() => {
-                setEditor(null);
-                refresh();
-              })
-              .catch((e: unknown) => setError((e as Error).message));
+            if (editor.user) await updateUser(editor.user.id, payload);
+            else await createUser(payload);
+            setEditor(null);
+            await refresh();
           }}
         />
       )}
@@ -242,6 +254,22 @@ export default function Users() {
           onClose={() => setApiKeyModal(null)}
         />
       )}
+      <ConfirmDialog
+        open={pendingArchive !== null}
+        title="Archive user"
+        message={
+          pendingArchive
+            ? `Archive user "${pendingArchive.username}"? They will immediately lose access to the platform.`
+            : ""
+        }
+        confirmLabel="Archive"
+        tone="danger"
+        busy={archive.isPending}
+        onCancel={() => setPendingArchive(null)}
+        onConfirm={() => {
+          if (pendingArchive) archive.mutate(pendingArchive.id);
+        }}
+      />
     </section>
   );
 }
@@ -264,13 +292,19 @@ function EditorModal({
   user: User | null;
   isAdmin: boolean;
   onClose: () => void;
-  onSave: (payload: { username: string; password?: string; role: User["role"]; permissions: PermissionMap }) => void;
+  onSave: (payload: {
+    username: string;
+    password?: string;
+    role: User["role"];
+    permissions: PermissionMap;
+  }) => Promise<void>;
 }) {
   const [username, setUsername] = useState(user?.username ?? "");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<User["role"]>(user?.role ?? (firstUser ? "administrator" : "member"));
   const [permissions, setPermissions] = useState<PermissionMap>(structuredClone(user?.permissions ?? {}));
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   if (!isAdmin) return null;
 
@@ -287,18 +321,33 @@ function EditorModal({
     });
   };
 
-  const submit = () => {
+  const submit = async () => {
+    if (submitting) return;
     if (!username.trim()) return setFormError("Username required");
-    if (isNew && password.length < 8) return setFormError("Password required (min 8 chars)");
-    onSave({ username: username.trim(), ...(password ? { password } : {}), role, permissions });
+    if ((isNew || password.length > 0) && password.length < 8) {
+      return setFormError("Password required (min 8 chars)");
+    }
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      await onSave({ username: username.trim(), ...(password ? { password } : {}), role, permissions });
+    } catch (e: unknown) {
+      setFormError((e as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <Modal title={isNew ? "New user" : `Edit ${user?.username}`} width={800} onClose={onClose}>
       <div data-testid="user-editor">
-        {formError && <p className="mb-2 text-sm text-[var(--tc-neg)]">{formError}</p>}
+        {formError && (
+          <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
+            {formError}
+          </p>
+        )}
 
-        <fieldset className="mb-4 grid grid-cols-2 gap-3">
+        <fieldset className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <legend className="text-xs text-[var(--tc-muted)]">Account (Account)</legend>
           <label className="block text-sm">
             <span className="text-[var(--tc-muted)]">Username</span>
@@ -380,8 +429,14 @@ function EditorModal({
           <button type="button" className="tc-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="tc-btn tc-btn-primary" onClick={submit} data-testid="user-save">
-            Save
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary"
+            disabled={submitting}
+            onClick={() => void submit()}
+            data-testid="user-save"
+          >
+            {submitting ? "Saving…" : "Save"}
           </button>
         </div>
       </div>
