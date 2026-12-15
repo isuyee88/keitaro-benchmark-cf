@@ -233,7 +233,7 @@ export default function Trends() {
     data: report,
     error,
     isLoading,
-    refetch,
+    refetch: refetchReport,
     isFetching,
   } = useQuery<TrendsReport>({
     // 语义键保持既有字面量（trends-toolbar-layout 静态哨兵），#498 维度分组把 groupDim 并入有效键，
@@ -266,6 +266,14 @@ export default function Trends() {
           },
     retry: false,
   });
+  // #1537：相对时间窗（今天/最近 N 天等）刷新时推进到当前时刻；自定义区间边界固定，直接重取。
+  const refetch = () => {
+    const now = Date.now();
+    const next = rangeBounds(dateValue, now);
+    if (next.since === since && next.until === until) return refetchReport();
+    setNowMs(now);
+    return Promise.resolve();
+  };
 
   const trendRows = groupDim && report?.kind === "dim" ? report.rows : null;
   const plainRows = !groupDim && report?.kind === "plain" ? report.rows : null;
@@ -458,21 +466,7 @@ export default function Trends() {
           <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
             Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
           </button>
-          <button
-            type="button"
-            aria-label={t("_4")}
-            className="tc-btn tc-icon-btn"
-            onClick={() => {
-              // 相对时间窗（今天/最近 N 天等）刷新时推进到当前时刻；自定义区间边界固定，直接重取。
-              const now = Date.now();
-              const next = rangeBounds(dateValue, now);
-              if (next.since === since && next.until === until) {
-                void refetch();
-              } else {
-                setNowMs(now);
-              }
-            }}
-          >
+          <button type="button" aria-label={t("_4")} className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
             <Icon
               name="refresh"
               width={18}
