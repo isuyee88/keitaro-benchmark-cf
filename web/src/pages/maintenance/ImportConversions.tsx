@@ -36,6 +36,7 @@ import {
 
 import TcDataTable from "../../components/TcDataTable";
 import { useHelp } from "../../components/HelpPanel";
+import { formatNumber } from "../../lib/display-format";
 
 interface CsvFile {
   name: string;
@@ -173,7 +174,7 @@ export default function ImportConversions() {
         return;
       }
       if (parsed.data.length > MAX_DATA_ROWS) {
-        reject(`Too many rows (${parsed.data.length}); max ${MAX_DATA_ROWS.toLocaleString()} per file.`);
+        reject(`Too many rows (${parsed.data.length}); max ${formatNumber(MAX_DATA_ROWS)} per file.`);
         return;
       }
       const nextFile = { name: f.name, headers: parsed.headers, data: parsed.data };
@@ -304,7 +305,7 @@ export default function ImportConversions() {
         return;
       }
       if (parsed.data.length > MAX_DATA_ROWS) {
-        setError(`Too many rows (${parsed.data.length}); max ${MAX_DATA_ROWS.toLocaleString()} per paste.`);
+        setError(`Too many rows (${parsed.data.length}); max ${formatNumber(MAX_DATA_ROWS)} per paste.`);
         return;
       }
       applyTextInput(parsed.headerless ? "Pasted rows (no header)" : "Pasted rows", parsed);

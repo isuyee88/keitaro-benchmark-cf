@@ -253,9 +253,11 @@ describe("#1543 组件消费 AA token（源码回归守卫，e2e 另有真实渲
     expect(source).not.toContain("text-[var(--tc-danger)]");
   });
 
-  it("ColumnPicker「not captured」使用 muted token 且字号 ≥12px", () => {
+  it("ColumnPicker「not captured」使用 muted token、字号 ≥12px 且走 i18n 文案", () => {
     const source = read("web/src/components/ColumnPicker.tsx");
-    expect(source).toContain('text-xs text-[var(--tc-text-muted)]">not captured');
+    expect(source).toContain('className="text-xs text-[var(--tc-text-muted)]"');
+    // #1549：文案由硬编码英文改为语义 key（en 渲染值仍为 not captured）。
+    expect(source).toContain('t("columnPicker.notCaptured"');
     expect(source).not.toContain("text-[10px]");
   });
 

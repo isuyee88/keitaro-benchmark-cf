@@ -1,4 +1,5 @@
 import type { Bucket, TimeSeriesPoint } from "./report";
+import { formatNumber } from "./display-format";
 import { bucketLabel, fmtMetricMoney, fmtPct } from "./report";
 import { fillChartBuckets } from "./chart-series";
 import { CHART_CHROME, CHART_SERIES } from "./chart-palette";
@@ -78,7 +79,7 @@ export function formatGroupMetricValue(metric: SeriesKey, value: unknown): strin
   if (metric === "revenue") return fmtMetricMoney(v, "revenue");
   if (metric === "profit") return fmtMetricMoney(v, "profit");
   if (metric === "roi") return fmtPct(v);
-  return v.toLocaleString(undefined, { maximumFractionDigits: 20 });
+  return formatNumber(v, { maximumFractionDigits: 20 });
 }
 
 export function formatChartSeriesValue(

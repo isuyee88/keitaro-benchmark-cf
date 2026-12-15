@@ -30,11 +30,18 @@ export function fitCsvToByteLimit<T>(
   return { rows: fitted, csv: build(fitted), trimmed: true };
 }
 
-export function csvExportNote(rowCount: number, limited: boolean): string {
-  if (limited) {
-    return `Exported ${rowCount.toLocaleString()} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
+/** #1549: exported-row counts follow the active UI locale; callers pass `currentFormatLocale()`. */
+export function csvExportNote(rowCount: number, limited: boolean, locale = "en-US"): string {
+  let count: string;
+  try {
+    count = new Intl.NumberFormat(locale).format(rowCount);
+  } catch {
+    count = String(rowCount);
   }
-  return `Exported ${rowCount.toLocaleString()} matching row(s).`;
+  if (limited) {
+    return `Exported ${count} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
+  }
+  return `Exported ${count} matching row(s).`;
 }
 
 export type CsvDelimiter = "," | ";" | "\t";

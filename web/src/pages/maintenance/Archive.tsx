@@ -1,10 +1,12 @@
 // Archive.tsx —— Maintenance → Archive（F7 #7）。
 // 归档 = DELETE 软删除；本页列出归档行，支持 Restore / Delete permanently / Delete all archive。
 // 保留期读取 Settings → System 的 archiveRetentionDays，服务端在每次打开时清理过期行。
+// #1549：全量 i18n；归档时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
 import { useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import type { EntityName } from "../../lib/entities";
 import type { DataTableColumn } from "mantine-datatable";
@@ -15,17 +17,19 @@ import { useHelp } from "../../components/HelpPanel";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { archiveQueryParams, parseArchiveTab, type ArchiveTab } from "../../lib/maintenance-url";
 import { nextTabIndex } from "../../lib/tab-navigation";
+import { formatDateTime } from "../../lib/display-format";
+import { useDisplayTimezone } from "../../lib/display-timezone";
 
-const TABS: Array<{ key: EntityName | "users"; label: string }> = [
-  { key: "campaigns", label: "Campaigns" },
-  { key: "flows", label: "Flows" },
-  { key: "offers", label: "Offers" },
-  { key: "landings", label: "Landing Pages" },
-  { key: "sources", label: "Traffic Sources" },
-  { key: "networks", label: "Affiliate Networks" },
-  { key: "groups", label: "Groups" },
-  { key: "domains", label: "Domains" },
-  { key: "users", label: "Users" },
+const TABS: Array<{ key: EntityName | "users"; label: string; labelKey: string }> = [
+  { key: "campaigns", label: "Campaigns", labelKey: "shell.nav.Campaigns" },
+  { key: "flows", label: "Flows", labelKey: "shell.nav.Flows" },
+  { key: "offers", label: "Offers", labelKey: "shell.nav.Offers" },
+  { key: "landings", label: "Landing Pages", labelKey: "shell.nav.Landing Pages" },
+  { key: "sources", label: "Traffic Sources", labelKey: "shell.nav.Traffic Sources" },
+  { key: "networks", label: "Affiliate Networks", labelKey: "shell.nav.Affiliate Networks" },
+  { key: "groups", label: "Groups", labelKey: "ui.Groups" },
+  { key: "domains", label: "Domains", labelKey: "shell.nav.Domains" },
+  { key: "users", label: "Users", labelKey: "shell.nav.Users" },
 ];
 
 function rowLabel(row: ArchivedRow): string {
@@ -37,12 +41,14 @@ function rowLabel(row: ArchivedRow): string {
 }
 
 function when(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return formatDateTime(iso) || iso;
 }
 
 export default function Archive() {
+  const { t } = useTranslation();
   const help = useHelp();
+  // 展示时区变化时重渲染（异步加载 / 设置更新后时间列不再停留在 UTC）。
+  useDisplayTimezone();
   // #1547：Tab 入 URL（?tab=offers），刷新/分享/后退恢复；Tab 语义与方向键符合 WAI-ARIA tabs。
   const [params, setParams] = useSearchParams();
   const tab: ArchiveTab = parseArchiveTab(params);
@@ -82,6 +88,7 @@ export default function Archive() {
   const rows = tab === "users" ? [] : (q.data?.rows ?? []);
   const busy = restore.isPending || purge.isPending || purgeAll.isPending;
   const isUsers = tab === "users";
+  const tabText = (item: (typeof TABS)[number]) => t(item.labelKey, { defaultValue: item.label });
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const currentIndex = TABS.findIndex((item) => item.key === tab);
     const nextIndex = nextTabIndex(event.key, currentIndex, TABS.length);
@@ -94,7 +101,7 @@ export default function Archive() {
   return (
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
-        <h1 className="page-title mb-0">Archive</h1>
+        <h1 className="page-title mb-0">{t("maintenance.archive.title", { defaultValue: "Archive" })}</h1>
         <a
           className="tc-link inline-flex items-center gap-1"
           href="#"
@@ -103,7 +110,7 @@ export default function Archive() {
             help.open("archive");
           }}
         >
-          How to work with archive?
+          {t("maintenance.archive.help", { defaultValue: "How to work with archive?" })}
         </a>
         <button
           type="button"
@@ -111,53 +118,70 @@ export default function Archive() {
           data-testid="archive-delete-all"
           hidden={isUsers}
           disabled={busy || total === 0}
-          title={total === 0 ? "The archive is empty" : "Permanently delete every archived object"}
+          title={
+            total === 0
+              ? t("maintenance.archive.emptyTitle", { defaultValue: "The archive is empty" })
+              : t("maintenance.archive.deleteAllHint", { defaultValue: "Permanently delete every archived object" })
+          }
           onClick={() => setConfirmState({ kind: "all" })}
         >
-          {purgeAll.isPending ? "Deleting…" : "Delete all archive"}
+          {purgeAll.isPending
+            ? t("maintenance.archive.deleting", { defaultValue: "Deleting…" })
+            : t("maintenance.archive.deleteAll", { defaultValue: "Delete all archive" })}
         </button>
       </header>
 
       <p className="mb-4 rounded-md bg-[var(--tc-warning-bg)] px-4 py-3 text-sm text-[var(--tc-warning-text)]">
-        Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not
-        participate in click routing.
+        {t("maintenance.archive.intro", {
+          defaultValue:
+            "Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not participate in click routing.",
+        })}
         {q.data && !isUsers && (
           <span data-testid="archive-retention">
             {" "}
             {q.data.retentionDays === null
-              ? "Retention: settings unreadable; automatic cleanup skipped."
+              ? t("maintenance.archive.retentionUnreadable", {
+                  defaultValue: "Retention: settings unreadable; automatic cleanup skipped.",
+                })
               : q.data.retentionDays === 0
-                ? "Retention: keep all archived objects (Settings → System)."
-                : `Retention: ${q.data.retentionDays} day(s) (Settings → System); expired rows are removed when this page opens.`}
+                ? t("maintenance.archive.retentionKeepAll", {
+                    defaultValue: "Retention: keep all archived objects (Settings → System).",
+                  })
+                : t("maintenance.archive.retentionDays", {
+                    days: q.data.retentionDays,
+                    defaultValue: `Retention: ${q.data.retentionDays} day(s) (Settings → System); expired rows are removed when this page opens.`,
+                  })}
           </span>
         )}
       </p>
 
       <div
         role="tablist"
-        aria-label="Archive object types"
+        aria-label={t("maintenance.archive.tablist", { defaultValue: "Archive object types" })}
         onKeyDown={onTabKeyDown}
         className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm"
       >
-        {TABS.map((t) => (
+        {TABS.map((item) => (
           <button
-            key={t.key}
-            id={`archive-tab-${t.key}`}
+            key={item.key}
+            id={`archive-tab-${item.key}`}
             type="button"
             role="tab"
-            aria-selected={tab === t.key}
+            aria-selected={tab === item.key}
             aria-controls="archive-panel"
-            tabIndex={tab === t.key ? 0 : -1}
-            data-testid={`archive-tab-${t.key}`}
-            onClick={() => setTab(t.key)}
+            tabIndex={tab === item.key ? 0 : -1}
+            data-testid={`archive-tab-${item.key}`}
+            onClick={() => setTab(item.key)}
             className={`-mb-px border-b-2 px-1 pb-2 ${
-              tab === t.key
+              tab === item.key
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
-            {t.label}
-            {t.key !== "users" && counts?.[t.key] ? <span className="ml-1 text-xs">({counts[t.key]})</span> : null}
+            {tabText(item)}
+            {item.key !== "users" && counts?.[item.key] ? (
+              <span className="ml-1 text-xs">({counts[item.key]})</span>
+            ) : null}
           </button>
         ))}
       </div>
@@ -165,12 +189,14 @@ export default function Archive() {
       <div role="tabpanel" id="archive-panel" aria-labelledby={`archive-tab-${tab}`}>
         {tab === "users" ? (
           <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]">
-            Users cannot be archived: this deployment has a single environment-configured admin. Multi-user access
-            control is not available yet.
+            {t("maintenance.archive.usersUnavailable", {
+              defaultValue:
+                "Users cannot be archived: this deployment has a single environment-configured admin. Multi-user access control is not available yet.",
+            })}
           </p>
         ) : q.isLoading ? (
           <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-loading">
-            Loading…
+            {t("common.loading", { defaultValue: "Loading…" })}
           </p>
         ) : q.error ? (
           <div
@@ -178,14 +204,22 @@ export default function Archive() {
             data-testid="archive-error"
             className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] px-3 py-2 text-sm text-[var(--tc-danger)]"
           >
-            <span>Failed to load the archive: {(q.error as Error).message}</span>
+            <span>
+              {t("maintenance.archive.loadFailed", {
+                message: (q.error as Error).message,
+                defaultValue: `Failed to load the archive: ${(q.error as Error).message}`,
+              })}
+            </span>
             <Button variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
-              Retry
+              {t("common.retry", { defaultValue: "Retry" })}
             </Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-empty">
-            The {TABS.find((t) => t.key === tab)?.label} archive is empty.
+            {t("maintenance.archive.empty", {
+              type: tabText(TABS.find((item) => item.key === tab)!),
+              defaultValue: `The ${TABS.find((item) => item.key === tab)?.label} archive is empty.`,
+            })}
           </p>
         ) : (
           <TcDataTable
@@ -200,7 +234,7 @@ export default function Archive() {
               [
                 {
                   accessor: "object",
-                  title: "Object",
+                  title: t("maintenance.archive.colObject", { defaultValue: "Object" }),
                   // #676：保留 per-row testid，e2e（settings.spec / parity·object-line）依赖 archive-row-<id>。
                   render: (row) => (
                     <span data-testid={`archive-row-${row.id}`}>
@@ -209,10 +243,18 @@ export default function Archive() {
                     </span>
                   ),
                 },
-                { accessor: "archived_at", title: "Archived at", render: (row) => when(row.archived_at) },
+                {
+                  accessor: "archived_at",
+                  title: t("maintenance.archive.colArchivedAt", { defaultValue: "Archived at" }),
+                  render: (row) => (
+                    <time dateTime={row.archived_at} title={row.archived_at} className="whitespace-nowrap">
+                      {when(row.archived_at)}
+                    </time>
+                  ),
+                },
                 {
                   accessor: "__actions",
-                  title: "Actions",
+                  title: t("maintenance.archive.colActions", { defaultValue: "Actions" }),
                   textAlign: "right",
                   render: (row) => (
                     <span className="flex justify-end gap-4">
@@ -223,7 +265,7 @@ export default function Archive() {
                         disabled={busy}
                         onClick={() => restore.mutate(row)}
                       >
-                        Restore
+                        {t("maintenance.archive.restore", { defaultValue: "Restore" })}
                       </button>
                       <button
                         type="button"
@@ -232,7 +274,7 @@ export default function Archive() {
                         disabled={busy}
                         onClick={() => setConfirmState({ kind: "row", row })}
                       >
-                        Delete permanently
+                        {t("maintenance.archive.purge", { defaultValue: "Delete permanently" })}
                       </button>
                     </span>
                   ),
@@ -250,15 +292,25 @@ export default function Archive() {
       ) : null}
       <ConfirmDialog
         open={confirmState !== null}
-        title={confirmState?.kind === "all" ? "Delete all archive" : "Delete permanently"}
+        title={
+          confirmState?.kind === "all"
+            ? t("maintenance.archive.deleteAll", { defaultValue: "Delete all archive" })
+            : t("maintenance.archive.purge", { defaultValue: "Delete permanently" })
+        }
         message={
           confirmState?.kind === "all"
-            ? `Permanently delete all ${total} archived object(s)? This cannot be undone.`
+            ? t("maintenance.archive.deleteAllConfirm", {
+                total,
+                defaultValue: `Permanently delete all ${total} archived object(s)? This cannot be undone.`,
+              })
             : confirmState
-              ? `Permanently delete "${rowLabel(confirmState.row)}"? This cannot be undone.`
+              ? t("maintenance.archive.purgeConfirm", {
+                  name: rowLabel(confirmState.row),
+                  defaultValue: `Permanently delete "${rowLabel(confirmState.row)}"? This cannot be undone.`,
+                })
               : ""
         }
-        confirmLabel="Delete"
+        confirmLabel={t("maintenance.archive.confirmDelete", { defaultValue: "Delete" })}
         tone="danger"
         busy={busy}
         onCancel={() => setConfirmState(null)}

@@ -3,7 +3,6 @@ import { ActionIcon, Button, Group, Pagination, Select, Text } from "@mantine/co
 
 import { Icon } from "./icons";
 import { createPrefetchHandlers } from "../lib/prefetch";
-import { L } from "../lib/ui-label";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -25,7 +24,7 @@ export default function MantinePager({
   onPrefetchNext,
   onExport,
   exportDisabled,
-  exportLabel = "Export",
+  exportLabel,
   page,
   onPage,
   testId = "pagination",
@@ -66,21 +65,22 @@ export default function MantinePager({
   exportExtra?: ReactNode;
   zeroRange?: string;
 }) {
-  useTranslation();
+  const { t } = useTranslation();
   const separator = rangeSeparator === "spaced" ? " - " : rangeSeparator === "en" ? "–" : total != null ? " - " : "–";
+  const ofLabel = t("common.of", { defaultValue: "of" });
   const rangeText =
     total != null
       ? total === 0
         ? (zeroRange ?? "")
-        : `${from}${separator}${to} of ${total}`
+        : `${from}${separator}${to} ${ofLabel} ${total}`
       : to > 0
         ? `${from}${separator}${to}`
         : "";
   const pages = total != null ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const cursor = total == null || !page || !onPage;
-  const previous = prevLabel ?? L("Previous page");
-  const following = nextLabel ?? L("Next page");
-  const sizeLabel = pageSizeLabel ?? L("Items per page");
+  const previous = prevLabel ?? t("common.previousPage", { defaultValue: "Previous page" });
+  const following = nextLabel ?? t("common.nextPage", { defaultValue: "Next page" });
+  const sizeLabel = pageSizeLabel ?? t("common.itemsPerPage", { defaultValue: "Items per page" });
 
   return (
     <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
@@ -116,9 +116,9 @@ export default function MantinePager({
           size="sm"
           getControlProps={(control) =>
             control === "first"
-              ? { "aria-label": "First page" }
+              ? { "aria-label": t("common.firstPage", { defaultValue: "First page" }) }
               : control === "last"
-                ? { "aria-label": "Last page" }
+                ? { "aria-label": t("common.lastPage", { defaultValue: "Last page" }) }
                 : control === "previous"
                   ? {
                       "aria-label": previous,
@@ -147,7 +147,7 @@ export default function MantinePager({
         <Group gap="xs" ml="auto" wrap="wrap">
           {exportExtra}
           <Button variant="default" size="xs" data-testid="export" disabled={exportDisabled} onClick={onExport}>
-            {L(exportLabel)}
+            {exportLabel ?? t("common.export", { defaultValue: "Export" })}
           </Button>
         </Group>
       )}

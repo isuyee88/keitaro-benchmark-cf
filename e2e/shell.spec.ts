@@ -5,9 +5,9 @@ import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi, seedLo
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
 const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
-  { path: "/", heading: "Dashboard" },
-  { path: "/trends", heading: "Trends" },
-  { path: "/reports/trends", heading: "Trends" },
+  { path: "/", heading: "仪表盘" },
+  { path: "/trends", heading: "趋势" },
+  { path: "/reports/trends", heading: "趋势" },
   { path: "/reports/create", heading: "Report" },
   { path: "/reports/clicks", heading: "点击日志" },
   { path: "/reports/conversions", heading: "转化日志" },
@@ -28,19 +28,19 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "object-editor" },
   { path: "/users", heading: "用户" },
   { path: "/integrations", heading: "集成" },
-  { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
-  { path: "/settings", heading: "Main settings" },
-  { path: "/settings/main", heading: "Main settings" },
+  { path: "/integrations/google-ads", heading: "如何集成 Google Ads？" },
+  { path: "/settings", heading: "常规设置" },
+  { path: "/settings/main", heading: "常规设置" },
   { path: "/settings/bots", heading: "Bot 名单" },
-  { path: "/settings/system", heading: "System settings" },
+  { path: "/settings/system", heading: "系统设置" },
   { path: "/settings/privacy", heading: "Privacy" },
-  { path: "/settings/branding", heading: "Branding" },
+  { path: "/settings/branding", heading: "品牌" },
   { path: "/settings/custom-metrics", heading: "Custom metrics" },
   { path: "/settings/conversion-types", heading: "转化类型" },
   { path: "/settings/geo-dbs", heading: "Geo & IP DBs" },
   { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
   { path: "/maintenance/logs", heading: "Logs" },
-  { path: "/maintenance/archive", heading: "Archive" },
+  { path: "/maintenance/archive", heading: "归档" },
   { path: "/login", heading: "管理员登录" },
   { path: "/no-such-page", heading: "页面不存在" },
 ];
@@ -234,7 +234,7 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   const header = page.locator("header").first();
   const sidebar = page.getByLabel("主导航");
   const main = page.locator("main");
-  const title = page.getByRole("heading", { name: "Dashboard", exact: true });
+  const title = page.getByRole("heading", { name: "仪表盘", exact: true });
   const dashboard = sidebar.getByRole("link", { name: "仪表盘", exact: true });
 
   const h = await header.boundingBox();

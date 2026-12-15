@@ -10,6 +10,7 @@ import type { FilterRule } from "../../../shared/table-filters";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
 import i18n from "./i18n";
 import { getDisplayTimezone } from "./display-timezone";
+import { formatDateTime, formatNumber } from "./display-format";
 
 // 与 src/lib/report.ts 的 DIMS 保持一致（后端白名单的镜像）。
 export type Dim =
@@ -847,10 +848,15 @@ const WEEKDAY_LABEL: Record<string, string> = {
 
 /** 桶标签：服务端已按 reportTimezone 产出本地日历桶键（YYYY-MM-DD HH:MM:SS / YYYY-MM-01 / 1..7），直接切片渲染。 */
 export function bucketLabel(bucket: string, kind: Bucket): string {
-  if (kind === "weekday") return WEEKDAY_LABEL[bucket] ?? bucket;
+  if (kind === "weekday") return i18n.t(`report.weekday.${bucket}`, { defaultValue: WEEKDAY_LABEL[bucket] ?? bucket });
   if (kind === "month") return bucket.slice(0, 7);
   if (kind === "hour") return bucket.slice(11, 16);
   return bucket.slice(0, 10);
+}
+
+/** #1549: localized label for a RANGES preset (`report.range.<key>`), falling back to the source label. */
+export function rangeLabel(key: string, fallback = ""): string {
+  return i18n.t(`report.range.${key}`, { defaultValue: fallback || key });
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -886,34 +892,14 @@ export function fmtPct(v: number): string {
 }
 
 export function fmtInt(v: number): string {
-  return Math.round(v || 0).toLocaleString();
+  return formatNumber(Math.round(v || 0));
 }
 
 /** 参考明细表的时间格式："YYYY-MM-DD HH:mm:ss"。时区以 Settings -> Main reportTimezone 为唯一真相源（缺省 UTC）。 */
 export function fmtDateTime(v: string, zone = getDisplayTimezone()): string {
   const iso = logTimestampUtc(v);
   if (!iso) return "";
-  const instant = Date.parse(iso);
-  if (!Number.isFinite(instant)) return "";
-  try {
-    const parts = new Intl.DateTimeFormat("en", {
-      timeZone: zone,
-      hour12: false,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    }).formatToParts(new Date(instant));
-    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-    // Intl 对 <1000 年返回非补零形式（如 "99"），补零到 4 位以对齐原 ISO 切片的 4 位年份语义。
-    const year = part("year").padStart(4, "0");
-    return `${year}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
-  } catch {
-    return iso.slice(0, 19).replace("T", " ");
-  }
+  return formatDateTime(iso, { zone });
 }
 
 /** Networks deliberately report by current D1 offer membership, including archived offers. */

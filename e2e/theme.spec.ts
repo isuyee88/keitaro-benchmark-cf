@@ -250,7 +250,7 @@ test("暗色档 axe 扫描 Dashboard 无 critical", async ({ page }) => {
   await stubApi(page);
   await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 
   const results = await new AxeBuilder({ page }).analyze();
   const critical = results.violations.filter((v) => v.impact === "critical");

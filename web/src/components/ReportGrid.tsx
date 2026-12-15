@@ -247,7 +247,9 @@ export default function ReportGrid<T>({
                         type="button"
                         className="tc-drag-handle"
                         aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
-                        title="Drag header to reorder; Alt+← / Alt+→"
+                        title={t("common.dragHeaderToReorder", {
+                          defaultValue: "Drag header to reorder; Alt+← / Alt+→",
+                        })}
                         data-drag-key={c.key}
                         {...reorder.handleProps(c.key)}
                       >
@@ -277,7 +279,9 @@ export default function ReportGrid<T>({
                         delete next[c.key];
                         applyWidths(next);
                       }}
-                      title="Drag to resize · Double-click to auto-fit"
+                      title={t("common.dragToResize", {
+                        defaultValue: "Drag to resize · Double-click to auto-fit",
+                      })}
                       onKeyDown={(e) => {
                         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
                         e.preventDefault();

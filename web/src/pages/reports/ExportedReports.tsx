@@ -14,14 +14,13 @@ import MantinePager from "../../components/MantinePager";
 import { Icon } from "../../components/icons";
 import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 import { deleteExport, fetchExportContent, formatBytes, listExportsPage, type ExportRecord } from "../../lib/exports";
-
-function when(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
+import { formatDateTime } from "../../lib/display-format";
+import { utcOffsetLabel, useDisplayTimezone } from "../../lib/display-timezone";
 
 export default function ExportedReports() {
   const { t } = useTranslation();
+  const displayTimezone = useDisplayTimezone();
+  const zoneLabel = utcOffsetLabel(displayTimezone) ?? displayTimezone;
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const rawPage = Number(params.get("page") ?? 1);
@@ -121,7 +120,12 @@ export default function ExportedReports() {
       title: t("report.exported.colCreatedAt"),
       width: 220,
       sortable: false,
-      render: (row) => when(row.created_at),
+      // #1549 / F-DASH-26: same Settings → Main display timezone as reports/logs; raw ISO in tooltip.
+      render: (row) => (
+        <time dateTime={row.created_at} title={row.created_at} className="whitespace-nowrap">
+          {formatDateTime(row.created_at) || row.created_at}
+        </time>
+      ),
     },
     {
       accessor: "actions",
@@ -208,6 +212,12 @@ export default function ExportedReports() {
           </button>
         </form>
       </header>
+      <p className="mb-3 text-xs text-[var(--tc-muted)]" data-testid="exports-timezone-note">
+        {t("report.exported.timezoneNote", {
+          zone: zoneLabel,
+          defaultValue: `Times are shown in ${zoneLabel}.`,
+        })}
+      </p>
 
       <QueryErrorNotice scope="report" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
 

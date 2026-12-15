@@ -1,39 +1,51 @@
 // SettingsAudit.tsx —— Settings → Audit（#613）：最近 25 条设置变更只读视图。
 // 数据来自服务端 view 投影（白名单顶层字段名、无值）；读失败展示错误 + Retry，绝不伪装空列表。
+// #1549：全量 i18n + 时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button, Table } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { fetchSettingsAudit, type SettingsAuditEntry } from "../../lib/settings";
 import { formatSettingsError } from "../../lib/settings-retry";
+import { formatDateTime } from "../../lib/display-format";
+import { utcOffsetLabel, useDisplayTimezone } from "../../lib/display-timezone";
 import { SettingsShell } from "./SettingsShell";
 
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return formatDateTime(iso) || iso;
 }
 
 /** #1148：审计只读列表用共享 Mantine Table（替代手写 ul），testid/文案与 e2e 契约不变。 */
 function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
+  const { t } = useTranslation();
   return (
     <Table data-testid="settings-audit-list" horizontalSpacing="sm">
       <Table.Thead>
         <Table.Tr>
-          <Table.Th>Time</Table.Th>
-          <Table.Th>Field</Table.Th>
-          <Table.Th>Actor</Table.Th>
+          <Table.Th>{t("settings.audit.colTime", { defaultValue: "Time" })}</Table.Th>
+          <Table.Th>{t("settings.audit.colField", { defaultValue: "Field" })}</Table.Th>
+          <Table.Th>{t("settings.audit.colActor", { defaultValue: "Actor" })}</Table.Th>
           <Table.Th />
-          <Table.Th>Changed fields</Table.Th>
+          <Table.Th>{t("settings.audit.colChangedFields", { defaultValue: "Changed fields" })}</Table.Th>
         </Table.Tr>
       </Table.Thead>
       <Table.Tbody>
         {rows.map((r) => (
           <Table.Tr key={r.id}>
-            <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">{fmtTime(r.changedAt)}</Table.Td>
+            <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">
+              <time dateTime={r.changedAt} title={r.changedAt}>
+                {fmtTime(r.changedAt)}
+              </time>
+            </Table.Td>
             <Table.Td className="font-medium">{r.key}</Table.Td>
             <Table.Td>{r.actor}</Table.Td>
             <Table.Td>
-              {r.firstSave && <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">First save</span>}
+              {r.firstSave && (
+                <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">
+                  {t("settings.audit.firstSave", { defaultValue: "First save" })}
+                </span>
+              )}
             </Table.Td>
             <Table.Td className="text-[var(--tc-muted)]">
               {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
@@ -46,7 +58,10 @@ function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
 }
 
 export default function SettingsAudit() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
+  const displayTimezone = useDisplayTimezone();
+  const zoneLabel = utcOffsetLabel(displayTimezone) ?? displayTimezone;
   const [retryTick, setRetryTick] = useState(0);
   // #613 P1（同标签身份切换缓存隔离，security 复核确认）：本审计读沿用全局 QueryClient，
   // 登出→无 settings:read 成员登录后不得复用前管理员的缓存身份标记（actor/时间/key/字段名/firstSave）。
@@ -71,21 +86,23 @@ export default function SettingsAudit() {
 
   if (q.isLoading) {
     return (
-      <SettingsShell title="Settings audit">
-        <p className="text-sm text-[var(--tc-muted)]">Loading…</p>
+      <SettingsShell title={t("settings.audit.title", { defaultValue: "Settings audit" })}>
+        <p className="text-sm text-[var(--tc-muted)]">{t("common.loading", { defaultValue: "Loading…" })}</p>
       </SettingsShell>
     );
   }
 
   if (q.error || !q.data) {
     return (
-      <SettingsShell title="Settings audit">
+      <SettingsShell title={t("settings.audit.title", { defaultValue: "Settings audit" })}>
         <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          {q.error ? formatSettingsError(q.error) : "Failed to load settings audit."}
+          {q.error
+            ? formatSettingsError(q.error)
+            : t("settings.audit.loadFailed", { defaultValue: "Failed to load settings audit." })}
         </p>
         <div className="mt-3">
           <Button variant="default" onClick={() => setRetryTick((n) => n + 1)}>
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </Button>
         </div>
       </SettingsShell>
@@ -94,14 +111,22 @@ export default function SettingsAudit() {
 
   const rows = q.data.rows;
   return (
-    <SettingsShell title="Settings audit" pageId="audit">
+    <SettingsShell title={t("settings.audit.title", { defaultValue: "Settings audit" })} pageId="audit">
       <p className="mb-4 text-sm text-[var(--tc-muted)]">
-        Shows the most recently recorded settings changes (latest 25). Only field names are shown; values are not
-        exposed.
+        {t("settings.audit.intro", {
+          defaultValue:
+            "Shows the most recently recorded settings changes (latest 25). Only field names are shown; values are not exposed.",
+        })}
+      </p>
+      <p className="mb-4 text-xs text-[var(--tc-text-muted)]" data-testid="settings-audit-timezone">
+        {t("common.timezoneNote", {
+          zone: zoneLabel,
+          defaultValue: `Times are shown in ${zoneLabel}.`,
+        })}
       </p>
       {rows.length === 0 ? (
         <p data-testid="settings-audit-empty" className="text-sm text-[var(--tc-muted)]">
-          No settings changes recorded yet.
+          {t("settings.audit.empty", { defaultValue: "No settings changes recorded yet." })}
         </p>
       ) : (
         <AuditRows rows={rows} />

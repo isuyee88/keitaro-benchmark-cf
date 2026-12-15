@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
-import { mockEntityFallbackLists, mockNotificationsApi } from "./helpers";
+import { mockEntityFallbackLists, mockNotificationsApi, seedLocale } from "./helpers";
 
 // M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
 // 后端 SQL/游标语义由 src/routes/clicks.test.ts 覆盖；此处用路由拦截喂确定性 fixture。
@@ -79,6 +79,7 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
 /** 按 (before, before_id)/country 过滤、#35 sort/order/offset 服务端排序，并模拟 limit+1 截断，
  * 与端点两种分页语义一致。 */
 async function mockClicks(page: Page, opts: MockOpts = {}) {
+  await seedLocale(page);
   await mockNotificationsApi(page);
   await mockEntityFallbackLists(page);
   const pageSize = opts.pageSize ?? 50;
@@ -162,7 +163,7 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("heading", { name: "点击日志", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
   expect(await headerLabels(page)).toEqual([
     "Click UUID",
     "Date and time",
@@ -425,15 +426,15 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toBeVisible();
 
   await page.getByTestId("column-picker").click();
   await page.getByTestId("col-toggle-country").uncheck();
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toHaveCount(0);
   expect(await headerLabels(page)).toHaveLength(18);
 
   expect(errors).toEqual([]);
@@ -580,7 +581,7 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   expect(requests[0].searchParams.get("sort")).toBeNull();
 
   // Date and time 升序：sort=ts&order=asc 进请求，服务端排序后首行最旧（c5）
-  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Date and time" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5");
   const asc = requests[requests.length - 1];
   expect(asc.searchParams.get("sort")).toBe("ts");
@@ -588,19 +589,19 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   expect(asc.searchParams.get("offset")).toBe("0");
 
   // 再点切倒序：服务端返回最新在前（c1）
-  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Date and time" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c1");
   expect(requests[requests.length - 1].searchParams.get("order")).toBe("desc");
 
   // 切换排序列：sort 换键并重置页码（offset 回 0）
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5"); // DE 最小
   const byCountry = requests[requests.length - 1];
   expect(byCountry.searchParams.get("sort")).toBe("country");
   expect(byCountry.searchParams.get("order")).toBe("asc");
 
   // 未采集列无排序按钮（无值可排）
-  await expect(page.getByRole("button", { name: "按 IP 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by IP" })).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -632,7 +633,7 @@ test("sorting a selected column preserves the historical custom date window", as
     ["Cost", "cost"],
     ["Date and time", "ts"],
   ] as const) {
-    await page.getByRole("button", { name: `按 ${label} 排序`, exact: true }).click();
+    await page.getByRole("button", { name: `Sort by ${label}`, exact: true }).click();
     await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe(key);
     expect(requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-03T00:00:00.000Z");
     expect(requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
@@ -653,7 +654,7 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   expect(requests[1].searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
 
   // 此时点排序：必须重置回第 1 页（offset=0），而不是把旧页码套在新排序上
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => requests.some((url) => url.searchParams.get("sort") === "country")).toBe(true);
   const sortReq = [...requests].reverse().find((url) => url.searchParams.get("sort") === "country")!;
@@ -677,7 +678,7 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   const requests: URL[] = [];
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
-  await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
+  await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   const previous = requests.at(-1)!.searchParams.get("until_iso")!;
@@ -693,7 +694,7 @@ test("changing page size or filters preserves the selected sort while resetting 
   const requests: URL[] = [];
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
-  await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
+  await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await page.getByRole("combobox", { name: /每页条数|Items per page/ }).click();

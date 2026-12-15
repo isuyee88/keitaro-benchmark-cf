@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   DASHBOARD_PANEL_COLUMN_OPTIONS,
   DASHBOARD_PANEL_OPTIONS,
@@ -6,6 +7,7 @@ import {
   defaultDashboardPreferences,
   type DashboardPreferences as Preferences,
 } from "../lib/dashboard-state";
+import { L } from "../lib/ui-label";
 import { DASHBOARD_KPIS } from "./KpiCards";
 import Modal from "./Modal";
 
@@ -57,19 +59,20 @@ export default function DashboardPreferences({
   onApply: (preferences: Preferences) => boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState(value);
   return (
     <Modal
-      title="Dashboard settings"
+      title={t("dashboard.preferences.title", { defaultValue: "Dashboard settings" })}
       width={800}
       onClose={onClose}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button type="button" className="tc-btn mr-auto" onClick={() => setDraft(defaultDashboardPreferences())}>
-            Restore to default
+            {t("common.resetToDefault", { defaultValue: "Restore to default" })}
           </button>
           <button type="button" className="tc-btn" onClick={onClose}>
-            Cancel
+            {t("common.cancel", { defaultValue: "Cancel" })}
           </button>
           <button
             type="button"
@@ -78,36 +81,39 @@ export default function DashboardPreferences({
               if (onApply(draft)) onClose();
             }}
           >
-            Apply
+            {t("common.apply", { defaultValue: "Apply" })}
           </button>
         </div>
       }
     >
       <div className="space-y-5">
         <PreferenceSection
-          title="Metrics"
+          title={t("dashboard.preferences.metrics", { defaultValue: "Metrics" })}
           options={DASHBOARD_KPIS.map((metric) => ({
             key: metric.key as Preferences["metrics"][number],
-            label: metric.label,
+            label: t(`kpi.${metric.key}`, { defaultValue: metric.label }),
           }))}
           selected={draft.metrics}
           onChange={(metrics) => setDraft((current) => ({ ...current, metrics }))}
         />
         <PreferenceSection
-          title="Top Blocks / Entities"
-          options={DASHBOARD_PANEL_OPTIONS}
+          title={t("dashboard.preferences.panels", { defaultValue: "Top Blocks / Entities" })}
+          options={DASHBOARD_PANEL_OPTIONS.map((option) => ({ key: option.key, label: L(option.label) }))}
           selected={draft.panels}
           onChange={(panels) => setDraft((current) => ({ ...current, panels }))}
         />
         <PreferenceSection
-          title="Top Blocks / Columns"
-          options={DASHBOARD_PANEL_COLUMN_OPTIONS}
+          title={t("dashboard.preferences.panelColumns", { defaultValue: "Top Blocks / Columns" })}
+          options={DASHBOARD_PANEL_COLUMN_OPTIONS.map((option) => ({
+            key: option.key,
+            label: L(option.label),
+          }))}
           selected={draft.panelColumns}
           onChange={(panelColumns) => setDraft((current) => ({ ...current, panelColumns }))}
         />
         <PreferenceSection
-          title="Recent Clicks"
-          options={DASHBOARD_RECENT_COLUMN_OPTIONS}
+          title={t("dashboard.preferences.recent", { defaultValue: "Recent Clicks" })}
+          options={DASHBOARD_RECENT_COLUMN_OPTIONS.map((option) => ({ key: option.key, label: L(option.label) }))}
           selected={draft.recentColumns}
           onChange={(recentColumns) => setDraft((current) => ({ ...current, recentColumns }))}
         />

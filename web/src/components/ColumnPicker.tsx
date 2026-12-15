@@ -26,7 +26,7 @@ export default function ColumnPicker<K extends string>({
   onChange,
   onReorder,
   onReset,
-  label = "列设置",
+  label,
   align = "end",
 }: {
   columns: Array<PickerColumn<K>>;
@@ -39,6 +39,7 @@ export default function ColumnPicker<K extends string>({
   align?: "start" | "end";
 }) {
   const { t } = useTranslation();
+  const resolvedLabel = label ?? t("common.columnSettings", { defaultValue: "Column settings" });
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -95,7 +96,7 @@ export default function ColumnPicker<K extends string>({
         <ActionIcon
           variant="default"
           size="input-sm"
-          aria-label={label}
+          aria-label={resolvedLabel}
           data-testid="column-picker"
           onClick={() => {
             if (open) close();
@@ -114,16 +115,16 @@ export default function ColumnPicker<K extends string>({
         onPointerDownCapture={onPanelPointerDownCapture}
       >
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-sm font-medium">Columns selector</span>
+          <span className="text-sm font-medium">{t("columnPicker.title", { defaultValue: "Columns selector" })}</span>
           <Button type="button" size="xs" variant="subtle" onClick={onReset}>
-            Reset
+            {t("columnPicker.reset", { defaultValue: "Reset" })}
           </Button>
         </div>
         <input
           type="search"
-          aria-label="Search columns"
+          aria-label={t("columnPicker.searchLabel", { defaultValue: "Search columns" })}
           data-testid="column-search"
-          placeholder="Search..."
+          placeholder={t("columnPicker.searchPlaceholder", { defaultValue: "Search..." })}
           className="tc-input mb-2 w-full"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -143,11 +144,15 @@ export default function ColumnPicker<K extends string>({
                 );
               }}
             />
-            Select All
+            {t("columnPicker.selectAll", { defaultValue: "Select All" })}
           </label>
         )}
         <div className="max-h-72 space-y-1 overflow-y-auto" data-testid="column-order-list" data-column-order-group>
-          {filtered.length === 0 && <p className="text-sm text-[var(--tc-text-muted)]">No matching columns</p>}
+          {filtered.length === 0 && (
+            <p className="text-sm text-[var(--tc-text-muted)]">
+              {t("columnPicker.noMatch", { defaultValue: "No matching columns" })}
+            </p>
+          )}
           {filtered.map((c) => (
             <div
               key={c.key}
@@ -164,14 +169,21 @@ export default function ColumnPicker<K extends string>({
                   onChange={() => onToggle(c.key)}
                 />
                 <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
-                {c.missing && <span className="text-xs text-[var(--tc-text-muted)]">not captured</span>}
+                {c.missing && (
+                  <span
+                    className="text-xs text-[var(--tc-text-muted)]"
+                    title={t("columnPicker.notCapturedHint", { defaultValue: "Not collected by this log source" })}
+                  >
+                    {t("columnPicker.notCaptured", { defaultValue: "not captured" })}
+                  </span>
+                )}
               </label>
               {visible.includes(c.key) && (onReorder || onChange) && (
                 <button
                   type="button"
                   className="tc-drag-handle"
-                  aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
-                  title="Drag to reorder; Alt+↑ / Alt+↓"
+                  aria-label={t("ui.column.reorder", { label: c.label, defaultValue: "Reorder {{label}}" })}
+                  title={t("columnPicker.reorderHint", { defaultValue: "Drag to reorder; Alt+↑ / Alt+↓" })}
                   {...reorder.handleProps(c.key)}
                 >
                   <DragHandle />

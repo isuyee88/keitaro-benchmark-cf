@@ -1,4 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page, "en-US");
+});
 import AxeBuilder from "@axe-core/playwright";
 
 const CURRENT_SINCE = "2026-11-10T16:00:00.000Z";

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { pinReportTimezone } from "./helpers";
+import { pinReportTimezone, seedLocale } from "./helpers";
 import type { ClickRow } from "../web/src/lib/clicks";
 import type { ConversionRow } from "../web/src/lib/conversions";
 
@@ -66,6 +66,7 @@ async function mock(
   options: { error?: boolean; delay?: Promise<void>; empty?: boolean; timezone?: string } = {},
 ) {
   const requests: URL[] = [];
+  await seedLocale(page);
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/bootstrap")
       return route.fulfill({
@@ -172,7 +173,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     const trigger = table(page, kind).getByRole("button", { name: /View .* details/ });
     await trigger.focus();
     await trigger.press("Enter");
-    await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     const copies = page.getByRole("dialog").getByRole("button", { name: /^Copy / });
     expect(await copies.count()).toBeGreaterThanOrEqual(3);
     for (const copy of await copies.all()) {
@@ -185,7 +186,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await summary.press("Enter");
     await expect(field(page, "osVersion")).toBeVisible();
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(summary).toBeFocused();
     const bounds = await page.getByRole("dialog").boundingBox();
@@ -332,7 +333,7 @@ for (const kind of ["clicks", "conversions"] as const) {
         "?since=2025-12-01T00:00:00.000Z&until=2026-02-01T00:00:00.000Z&filters=" +
         encodeURIComponent(filters),
     );
-    if (kind === "clicks") await page.getByRole("button", { name: "按 Date and time 排序", exact: true }).click();
+    if (kind === "clicks") await page.getByRole("button", { name: "Sort by Date and time", exact: true }).click();
     await page.getByRole("button", { name: /下一页|Next page/ }).click();
     await expect(page.getByTestId("page-range")).toHaveText("26–26");
     const url = page.url();
@@ -355,7 +356,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     expect(requests.length).toBe(count);
     await trigger.press("Space");
     await expect(page.getByRole("dialog")).toBeVisible();
-    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await table(page, kind).locator("tbody tr td").last().click();
     await expect(page.getByRole("dialog")).toBeVisible();
   });

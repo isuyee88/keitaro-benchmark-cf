@@ -1,5 +1,7 @@
 // MainSettings.tsx —— Settings → Main（对齐参考 2026-11-04 实测）。
+// #1549：全部可见文案走 i18n（en-US 值与既有英文契约一致，e2e settings.spec 仍为英文锚点）。
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Icon } from "../../components/icons";
 import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
@@ -44,6 +46,7 @@ export default function MainSettings({
   saved: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<MainValue>(initial);
   const [aliasesOpen, setAliasesOpen] = useState(false);
 
@@ -59,8 +62,8 @@ export default function MainSettings({
 
   return (
     <SettingsShell
-      title="Main settings"
-      help="How to work with settings?"
+      title={t("settings.main.title", { defaultValue: "Main settings" })}
+      help={t("settings.main.help", { defaultValue: "How to work with settings?" })}
       helpTopic="settings"
       dirty={dirty}
       saving={saving}
@@ -68,7 +71,10 @@ export default function MainSettings({
       error={error}
       onSave={() => onSave(draft)}
     >
-      <SettingsRow label="URL path for landings" htmlFor="settings-landing-path">
+      <SettingsRow
+        label={t("settings.main.urlPath", { defaultValue: "URL path for landings" })}
+        htmlFor="settings-landing-path"
+      >
         <div className="flex h-[36.8px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)]">
           <span className="grid w-[43px] place-items-center rounded-l-md border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
             /
@@ -82,7 +88,7 @@ export default function MainSettings({
         </div>
       </SettingsRow>
 
-      <SettingsRow label="Currency" htmlFor="settings-currency">
+      <SettingsRow label={t("settings.main.currency", { defaultValue: "Currency" })} htmlFor="settings-currency">
         <div className="flex flex-wrap items-start gap-3">
           <div className="flex w-[156px] flex-col gap-2">
             {/* #43：白名单外合法币种（服务端 ^[A-Z]{3}$ 无白名单）不能回落到 USD——
@@ -103,14 +109,14 @@ export default function MainSettings({
                   {c}
                 </option>
               ))}
-              <option value="OTHER">Other…</option>
+              <option value="OTHER">{t("settings.main.other", { defaultValue: "Other…" })}</option>
             </select>
             {!CURRENCIES.includes(draft.currency) && (
               <input
                 id="settings-currency-custom"
-                aria-label="Custom currency (ISO-4217)"
+                aria-label={t("settings.main.customCurrencyAria", { defaultValue: "Custom currency (ISO-4217)" })}
                 className="tc-input w-[156px]"
-                placeholder="ISO-4217, e.g. CHF"
+                placeholder={t("settings.main.customCurrencyPlaceholder", { defaultValue: "ISO-4217, e.g. CHF" })}
                 maxLength={3}
                 value={draft.currency}
                 onChange={(e) => set("currency", e.target.value.toUpperCase())}
@@ -118,7 +124,9 @@ export default function MainSettings({
             )}
           </div>
           <label className="flex items-center gap-2 text-sm text-[var(--tc-text)]" htmlFor="settings-money-decimals">
-            <span className="text-xs text-[var(--tc-muted)]">Decimals</span>
+            <span className="text-xs text-[var(--tc-muted)]">
+              {t("settings.main.decimals", { defaultValue: "Decimals" })}
+            </span>
             <select
               id="settings-money-decimals"
               data-testid="settings-money-decimals"
@@ -137,7 +145,10 @@ export default function MainSettings({
       </SettingsRow>
 
       {/* Q1.1/#947/#942：报表时区（服务端 IANA 校验 #1002 已就绪；可搜索 Combobox）。 */}
-      <SettingsRow label="Report timezone" htmlFor="settings-report-timezone">
+      <SettingsRow
+        label={t("settings.main.reportTimezone", { defaultValue: "Report timezone" })}
+        htmlFor="settings-report-timezone"
+      >
         <div className="flex flex-col gap-2">
           <TimezoneSelect
             id="settings-report-timezone"
@@ -147,74 +158,102 @@ export default function MainSettings({
             testId="settings-report-timezone"
           />
           <p className="text-xs text-[var(--tc-muted)]" data-testid="settings-report-timezone-note">
-            {`当前时区偏移：${utcOffsetLabel(draft.reportTimezone) ?? "未知"}`}
+            {t("settings.main.offset", {
+              offset: utcOffsetLabel(draft.reportTimezone) ?? t("settings.main.unknown", { defaultValue: "unknown" }),
+              defaultValue: `Current UTC offset: ${utcOffsetLabel(draft.reportTimezone) ?? "unknown"}`,
+            })}
           </p>
           {!IANA_LIST.includes(draft.reportTimezone) && (
             <p className="text-xs text-[var(--tc-danger)]" data-testid="settings-report-timezone-invalid">
-              当前值为非 IANA 时区（历史旧值），请重新选择。
+              {t("settings.main.invalidZone", {
+                defaultValue: "The current value is not a valid IANA timezone (legacy value); please select again.",
+              })}
             </p>
           )}
           <p className="text-xs text-[var(--tc-muted)]" data-testid="settings-report-timezone-caveat">
-            自定义时间区间（报表页自选起止）目前仍按 UTC+8
-            计算，待下一子项修复；本项时区仅作用于「今天/昨天」等相对日界。
+            {t("settings.main.zoneCaveat", {
+              defaultValue:
+                "Custom date ranges (start/end times picked on report pages) are still computed in UTC+8 and will be fixed in a follow-up; this timezone currently applies only to relative day boundaries such as Today/Yesterday.",
+            })}
           </p>
         </div>
       </SettingsRow>
 
-      <SettingsRow label="S2S postback timeout" htmlFor="settings-s2s-timeout">
+      <SettingsRow
+        label={t("settings.main.s2sTimeout", { defaultValue: "S2S postback timeout" })}
+        htmlFor="settings-s2s-timeout"
+      >
         <UnitInput
           id="settings-s2s-timeout"
           value={draft.s2sTimeoutSeconds}
           onChange={(v) => set("s2sTimeoutSeconds", v)}
-          unit="seconds"
+          unit={t("settings.main.unitSeconds", { defaultValue: "seconds" })}
           min={1}
           max={600}
         />
       </SettingsRow>
 
       {/* #444 归因窗口：超窗回传不予归因（422）。默认 10080 分钟 = 7 天。 */}
-      <SettingsRow label="Attribution window" htmlFor="settings-attribution-window">
+      <SettingsRow
+        label={t("settings.main.attributionWindow", { defaultValue: "Attribution window" })}
+        htmlFor="settings-attribution-window"
+      >
         <UnitInput
           id="settings-attribution-window"
           value={draft.attributionWindowMinutes}
           onChange={(v) => set("attributionWindowMinutes", v)}
-          unit="minutes"
+          unit={t("settings.main.unitMinutes", { defaultValue: "minutes" })}
           min={1}
           max={43200}
         />
       </SettingsRow>
 
-      <SettingsRow label="Redirection middleware" htmlFor="settings-redirection-middleware">
+      <SettingsRow
+        label={t("settings.main.middleware", { defaultValue: "Redirection middleware" })}
+        htmlFor="settings-redirection-middleware"
+      >
         <div className="flex flex-col gap-2">
           <input
             id="settings-redirection-middleware"
             data-testid="settings-redirection-middleware"
             className="tc-input w-full"
-            placeholder="https://domain.com/go.html?url={target} 或留空关闭"
+            placeholder={t("settings.main.middlewarePlaceholder", {
+              defaultValue: "https://domain.com/go.html?url={target} or leave empty to disable",
+            })}
             value={draft.redirectionMiddlewareUrl ?? ""}
             onChange={(e) => set("redirectionMiddlewareUrl", e.target.value)}
           />
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-muted)]">
-            <span>包含 {`{target}`} 占位符；留空关闭时自动回退 Without referrer。</span>
+            <span>
+              {t("settings.main.middlewareHint", {
+                defaultValue: "Contains the {target} placeholder; when empty it falls back to Without referrer.",
+              })}
+            </span>
             <button
               type="button"
               className="tc-link text-xs"
               data-testid="settings-redirection-middleware-hosted"
               onClick={() => set("redirectionMiddlewareUrl", `${window.location.origin}/lp-go?url={target}`)}
             >
-              填入托管中间页 (/lp-go)
+              {t("settings.main.middlewareHosted", { defaultValue: "Fill hosted intermediate page (/lp-go)" })}
             </button>
           </div>
         </div>
       </SettingsRow>
 
-      <SettingsRow label="Middleware allowed hosts" htmlFor="settings-middleware-allowed-hosts">
+      <SettingsRow
+        label={t("settings.main.allowedHosts", { defaultValue: "Middleware allowed hosts" })}
+        htmlFor="settings-middleware-allowed-hosts"
+      >
         <div className="flex flex-col gap-1.5">
           <input
             id="settings-middleware-allowed-hosts"
             data-testid="settings-middleware-allowed-hosts"
             className="tc-input w-full"
-            placeholder="可选，逗号分隔，如 offer.example.com, *.partner.com（留空则仅校验 HTTPS）"
+            placeholder={t("settings.main.allowedHostsPlaceholder", {
+              defaultValue:
+                "Optional, comma-separated, e.g. offer.example.com, *.partner.com (leave empty to validate HTTPS only)",
+            })}
             value={draft.middlewareAllowedHosts ?? ""}
             onChange={(e) => set("middlewareAllowedHosts", e.target.value)}
           />
@@ -223,23 +262,25 @@ export default function MainSettings({
 
       <CheckCard>
         <CheckLine checked={draft.autosave} onChange={(v) => set("autosave", v)}>
-          Enable campaign autosave
+          {t("settings.main.autosave", { defaultValue: "Enable campaign autosave" })}
         </CheckLine>
         <CheckLine checked={draft.adminByIp} onChange={(v) => set("adminByIp", v)}>
-          Admin Dashboard accessible by IP
+          {t("settings.main.adminByIp", { defaultValue: "Admin Dashboard accessible by IP" })}
         </CheckLine>
         <CheckLine checked={draft.trackingCookies} onChange={(v) => set("trackingCookies", v)}>
-          Enable tracking cookies
+          {t("settings.main.trackingCookies", { defaultValue: "Enable tracking cookies" })}
         </CheckLine>
         <CheckLine checked={draft.phpLandings} onChange={(v) => set("phpLandings", v)}>
-          Allow PHP in local landing pages
+          {t("settings.main.phpLandings", { defaultValue: "Allow PHP in local landing pages" })}
         </CheckLine>
         <CheckLine
           checked={draft.ignorePrefetch}
           onChange={(v) => set("ignorePrefetch", v)}
-          hint="Prefetch is a special request type when no real visit is performed."
+          hint={t("settings.main.prefetchHint", {
+            defaultValue: "Prefetch is a special request type when no real visit is performed.",
+          })}
         >
-          Ignore prefetch requests
+          {t("settings.main.ignorePrefetch", { defaultValue: "Ignore prefetch requests" })}
         </CheckLine>
       </CheckCard>
 
@@ -250,7 +291,9 @@ export default function MainSettings({
           onClick={() => setAliasesOpen((v) => !v)}
           className="flex h-[49px] w-full items-center px-4 text-left text-sm text-[var(--tc-text)]"
         >
-          <span className="flex-1">Global aliases for parameters</span>
+          <span className="flex-1">
+            {t("settings.main.aliases", { defaultValue: "Global aliases for parameters" })}
+          </span>
           <Icon
             name="chevron"
             width={16}
@@ -261,8 +304,10 @@ export default function MainSettings({
         {aliasesOpen && (
           <div className="px-4 pb-4 pt-1">
             <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
-              Comma-separated inbound parameter names mapped onto the tracker&apos;s slots. 17 slots: 7 shared fields +
-              sub_id_1…sub_id_10.
+              {t("settings.main.aliasesHint", {
+                defaultValue:
+                  "Comma-separated inbound parameter names mapped onto the tracker's slots. 17 slots: 7 shared fields + sub_id_1…sub_id_10.",
+              })}
             </p>
             <div className="space-y-2">
               {ALIAS_KEYS.map((key) => (
@@ -287,8 +332,10 @@ export default function MainSettings({
           实际生效：currency / aliases / s2sTimeoutSeconds / trackingCookies / attributionWindow / reportTimezone。
           仅保存未接线：landingPath、autosave、adminByIp、phpLandings、ignorePrefetch（src 全仓无消费者）。 */}
       <p className="mt-2 text-xs text-[var(--tc-text-muted)]" data-testid="settings-runtime-note">
-        Landing path, campaign autosave, dashboard IP access, PHP in local landings and prefetch filtering are saved but
-        not applied yet.
+        {t("settings.main.runtimeNote", {
+          defaultValue:
+            "Landing path, campaign autosave, dashboard IP access, PHP in local landings and prefetch filtering are saved but not applied yet.",
+        })}
       </p>
     </SettingsShell>
   );

@@ -272,12 +272,12 @@ function EntityNameActions({
   return (
     <Group gap={2} wrap="nowrap" className="tc-name-actions">
       {allowCopyLink && (
-        <Tooltip label={copyError ?? (active ? (copied ? "已复制" : "复制链接") : "对象未激活，无法签发链接")}>
+        <Tooltip label={copyError ?? (active ? (copied ? L("Copied") : L("Copy link")) : L("Copy link disabled"))}>
           <ActionIcon
             size={narrow ? "md" : "sm"}
             variant="subtle"
             color={copyError ? "red" : "gray"}
-            aria-label={`复制链接 ${id}`}
+            aria-label={i18n.t("entity.copyLinkAria", { id, defaultValue: `Copy link ${id}` })}
             data-testid={`row-link-${id}`}
             disabled={!active}
             onClick={() => void copyLink()}
@@ -287,14 +287,14 @@ function EntityNameActions({
         </Tooltip>
       )}
       {reportDim && (
-        <Tooltip label="查看报表">
+        <Tooltip label={L("View report")}>
           <ActionIcon
             size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
             component={Link}
             to={`/reports/create?dim=${reportDim}&value=${encodeURIComponent(id)}`}
-            aria-label={`报表 ${id}`}
+            aria-label={i18n.t("entity.reportAria", { id, defaultValue: `Report ${id}` })}
             data-testid={`row-report-${id}`}
           >
             <Icon name="reports" width={15} height={15} />
@@ -302,12 +302,18 @@ function EntityNameActions({
         </Tooltip>
       )}
       {allowDuplicate && (
-        <Tooltip label={duplicateBusy ? "复制中…" : `复制 ${entityLabel}`}>
+        <Tooltip
+          label={
+            duplicateBusy
+              ? L("Duplicating…")
+              : i18n.t("entity.duplicateTooltip", { label: entityLabel, defaultValue: `Duplicate ${entityLabel}` })
+          }
+        >
           <ActionIcon
             size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
-            aria-label={`复制 ${id}`}
+            aria-label={i18n.t("entity.duplicateAria", { id, defaultValue: `Duplicate ${id}` })}
             data-testid={`row-duplicate-${id}`}
             loading={duplicateBusy}
             onClick={() => onDuplicate(row)}
@@ -2387,7 +2393,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               </Button>
               {dateOpen && (
                 <DateRange
-                  ariaLabel="时间范围"
+                  ariaLabel={i18n.t("common.timeRange", { defaultValue: "Time range" })}
                   value={dateValue}
                   onChange={(value) => {
                     if (value.kind === "custom") {
@@ -2514,7 +2520,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                                   label: L(column.label),
                                   defaultValue: `调整列序 ${L(column.label)}`,
                                 })}
-                                title="Drag to reorder; Alt+↑ / Alt+↓"
+                                title={L("Drag to reorder; Alt+↑ / Alt+↓")}
                                 data-testid={`${name}-column-grip-${column.key}`}
                                 {...pickerReorder.handleProps(column.key)}
                               >
@@ -2550,7 +2556,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                     <Button
                       size="xs"
                       variant="subtle"
-                      aria-label="Reset"
+                      aria-label={L("Reset")}
                       data-testid={`${name}-columns-reset`}
                       onClick={resetColumns}
                     >
@@ -2620,7 +2626,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             };
             const options =
               filter.key === "state"
-                ? (filter.options ?? []).map((option) => ({ value: option, label: option }))
+                ? (filter.options ?? []).map((option) => ({
+                    value: option,
+                    label: i18n.t(`state.${option}`, { defaultValue: option }),
+                  }))
                 : filter.key === "group"
                   ? (groupsQ.data ?? []).map((row) => ({ value: String(row.name), label: String(row.name) }))
                   : filter.key === "source"
@@ -2698,13 +2707,13 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       )}
       <QueryErrorNotice scope="list" error={listQ.error} fetching={listQ.isFetching} onRetry={() => listQ.refetch()} />
       {duplicateError && (
-        <Alert color="red" title="Duplicate failed" withCloseButton onClose={() => setDuplicateError(null)}>
+        <Alert color="red" title={L("Duplicate failed")} withCloseButton onClose={() => setDuplicateError(null)}>
           {duplicateError}
         </Alert>
       )}
       {/* #544：CSV 导入预览 / 结果（dry-run 后确认；失败逐行原因）。 */}
       {importError && (
-        <Alert color="red" title="Import failed" withCloseButton onClose={() => setImportError(null)}>
+        <Alert color="red" title={L("Import failed")} withCloseButton onClose={() => setImportError(null)}>
           {importError}
         </Alert>
       )}
@@ -2847,9 +2856,9 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           {supportsReplaceDomain && writable && (
             <>
               <input
-                aria-label="Replace with domain"
+                aria-label={L("Replace with domain")}
                 className="tc-input w-[200px]"
-                placeholder="new-domain.com"
+                placeholder={L("new-domain.com")}
                 data-testid={`${name}-bulk-replace-domain-input`}
                 value={replaceDomain}
                 disabled={bulkBusy || unknownUnresolved || replaceUnresolved !== null}
@@ -3212,12 +3221,24 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           withControls
           getControlProps={(control) =>
             control === "first"
-              ? { "aria-label": "First page", ...createPrefetchHandlers(() => prefetchPage(0)) }
+              ? {
+                  "aria-label": i18n.t("common.firstPage", { defaultValue: "First page" }),
+                  ...createPrefetchHandlers(() => prefetchPage(0)),
+                }
               : control === "last"
-                ? { "aria-label": "Last page", ...createPrefetchHandlers(() => prefetchPage(Math.max(0, pages - 1))) }
+                ? {
+                    "aria-label": i18n.t("common.lastPage", { defaultValue: "Last page" }),
+                    ...createPrefetchHandlers(() => prefetchPage(Math.max(0, pages - 1))),
+                  }
                 : control === "previous"
-                  ? { "aria-label": "Previous page", ...createPrefetchHandlers(() => prefetchPage(page - 1)) }
-                  : { "aria-label": "Next page", ...createPrefetchHandlers(() => prefetchPage(page + 1)) }
+                  ? {
+                      "aria-label": i18n.t("common.previousPage", { defaultValue: "Previous page" }),
+                      ...createPrefetchHandlers(() => prefetchPage(page - 1)),
+                    }
+                  : {
+                      "aria-label": i18n.t("common.nextPage", { defaultValue: "Next page" }),
+                      ...createPrefetchHandlers(() => prefetchPage(page + 1)),
+                    }
           }
         />
         {total > 0 && (

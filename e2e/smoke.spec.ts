@@ -93,7 +93,7 @@ test("shell renders and /api/health succeeds", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Traffic Console" }).first()).toBeVisible();
   await page.getByRole("button", { name: "账户", exact: true }).click();
-  await expect(page.getByTestId("health-status")).toHaveText("ok");
+  await expect(page.getByTestId("health-status")).toHaveText("正常");
 
   expect(errors).toEqual([]);
   expect(warnings).toEqual([]);
@@ -106,5 +106,5 @@ test("deep link falls back to SPA index.html", async ({ page }) => {
   await mockStats(page);
   const res = await page.goto("/reports/trends");
   expect(res?.status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "趋势" })).toBeVisible();
 });

@@ -1,6 +1,7 @@
 // AppearanceSettings.tsx —— Settings → Appearance：主题档位（#58）+ accent 主色系（#59）。
 // 纯客户端偏好（localStorage tc-theme / tc-accent，同 Branding 不走服务端 settings）；主题与顶栏
 // ThemeToggle 经 tc-theme-change 事件互相同步；accent 经 tc-accent-change 广播（本页即时回显）。
+// #1549：_44/_45/_46/localstorage_43 改为语义 key（appearance.variant/variantHint/primaryColor/localStorageHint）。
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +23,45 @@ const PRESETS: readonly ThemeMode[] = ["auto", "light", "soft", "dark", "dark-hc
 // 本页不再保存第二份 accent 色值。
 const ACCENTS: readonly AccentKey[] = ["blue", "green", "violet"];
 
+function ThemePresetOptions({ mode, onChange }: { mode: ThemeMode; onChange: (mode: ThemeMode) => void }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {PRESETS.map((preset) => (
+        <div key={preset} className="mb-3">
+          <RadioLine name="tc-theme-mode" value={preset} current={mode} onChange={(v) => onChange(v as ThemeMode)}>
+            {t(`shell.theme.${preset}`)}
+          </RadioLine>
+          <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${preset}`)}</p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function AccentOptions({ accent, onChange }: { accent: AccentKey; onChange: (accent: AccentKey) => void }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {ACCENTS.map((accentKey) => (
+        <div key={accentKey} className="mb-3">
+          <RadioLine name="tc-accent-key" value={accentKey} current={accent} onChange={(v) => onChange(v as AccentKey)}>
+            <span className="inline-flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-block h-3 w-3 rounded-full"
+                style={{ backgroundColor: ACCENT_VALUES[accentKey].light.accent }}
+              />
+              {t(`appearance.accent.${accentKey}`)}
+            </span>
+          </RadioLine>
+          <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${accentKey}`)}</p>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export default function AppearanceSettings() {
   const { t } = useTranslation();
   const [mode, setMode] = useState<ThemeMode>(loadThemeMode);
@@ -41,6 +81,15 @@ export default function AppearanceSettings() {
     };
   }, []);
 
+  const applyTheme = (next: ThemeMode) => {
+    setThemeMode(next);
+    setMode(next);
+  };
+  const applyAccent = (next: AccentKey) => {
+    setAccent(next);
+    setAccentState(next);
+  };
+
   return (
     <SettingsShell
       pageId="appearance"
@@ -48,53 +97,36 @@ export default function AppearanceSettings() {
       help={t("appearance.theme")}
       helpTopic="appearance"
     >
-      <SettingsRow responsive label={t("appearance.theme")} hint={t("localstorage_43")}>
-        <div role="radiogroup" aria-label={t("_44")} data-testid="appearance-theme-group">
-          {PRESETS.map((preset) => (
-            <div key={preset} className="mb-3">
-              <RadioLine
-                name="tc-theme-mode"
-                value={preset}
-                current={mode}
-                onChange={(v) => {
-                  const m = v as ThemeMode;
-                  setThemeMode(m);
-                  setMode(m);
-                }}
-              >
-                {t(`shell.theme.${preset}`)}
-              </RadioLine>
-              <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${preset}`)}</p>
-            </div>
-          ))}
+      <SettingsRow
+        responsive
+        label={t("appearance.theme")}
+        hint={t("appearance.localStorageHint", {
+          defaultValue:
+            "Takes effect immediately and persists in browser (localStorage), not written to server settings.",
+        })}
+      >
+        <div
+          role="radiogroup"
+          aria-label={t("appearance.variant", { defaultValue: "Theme Variant" })}
+          data-testid="appearance-theme-group"
+        >
+          <ThemePresetOptions mode={mode} onChange={applyTheme} />
         </div>
       </SettingsRow>
-      <SettingsRow responsive label={t("_46")} hint={t("_45")}>
-        <div role="radiogroup" aria-label={t("_46")} data-testid="appearance-accent-group">
-          {ACCENTS.map((accentKey) => (
-            <div key={accentKey} className="mb-3">
-              <RadioLine
-                name="tc-accent-key"
-                value={accentKey}
-                current={accent}
-                onChange={(v) => {
-                  const k = v as AccentKey;
-                  setAccent(k);
-                  setAccentState(k);
-                }}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-3 w-3 rounded-full"
-                    style={{ backgroundColor: ACCENT_VALUES[accentKey].light.accent }}
-                  />
-                  {t(`appearance.accent.${accentKey}`)}
-                </span>
-              </RadioLine>
-              <p className="ml-6 text-xs text-[var(--tc-text-muted)]">{t(`appearance.hint.${accentKey}`)}</p>
-            </div>
-          ))}
+      <SettingsRow
+        responsive
+        label={t("appearance.primaryColor", { defaultValue: "Primary Color" })}
+        hint={t("appearance.variantHint", {
+          defaultValue:
+            "Primary color applies to links, focus rings, and selection highlights; chart series colors use fixed palettes per theme.",
+        })}
+      >
+        <div
+          role="radiogroup"
+          aria-label={t("appearance.primaryColor", { defaultValue: "Primary Color" })}
+          data-testid="appearance-accent-group"
+        >
+          <AccentOptions accent={accent} onChange={applyAccent} />
         </div>
       </SettingsRow>
     </SettingsShell>

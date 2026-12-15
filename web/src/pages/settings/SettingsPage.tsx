@@ -79,7 +79,8 @@ export default function SettingsPage() {
     }
   };
 
-  if (q.isLoading) return <p className="text-sm text-[var(--tc-muted)]">Loading…</p>;
+  if (q.isLoading)
+    return <p className="text-sm text-[var(--tc-muted)]">{t("settings.page.loading", { defaultValue: "Loading…" })}</p>;
   if (q.error) {
     return (
       <section>
@@ -89,9 +90,13 @@ export default function SettingsPage() {
         </p>
         <div className="mt-3 flex items-center gap-3">
           <button type="button" className="tc-btn" onClick={() => void q.refetch()} disabled={q.isFetching}>
-            Retry
+            {t("settings.page.retry", { defaultValue: "Retry" })}
           </button>
-          {q.isFetching && <span className="text-sm text-[var(--tc-muted)]">自动重试中…</span>}
+          {q.isFetching && (
+            <span className="text-sm text-[var(--tc-muted)]">
+              {t("settings.page.retrying", { defaultValue: "Retrying…" })}
+            </span>
+          )}
         </div>
       </section>
     );
@@ -134,7 +139,7 @@ export default function SettingsPage() {
           <OptimizationProposalsSection />
           <div className="mb-6 text-sm">
             <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
-              View recent settings changes
+              {t("settings.system.viewAudit", { defaultValue: "View recent settings changes" })}
             </Link>
           </div>
         </>
@@ -184,7 +189,10 @@ export default function SettingsPage() {
                 current.section === section
                   ? {
                       ...current,
-                      error: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
+                      error: t("settings.page.ipReputationPartial", {
+                        error: rep.error ?? t("settings.main.unknown", { defaultValue: "unknown" }),
+                        defaultValue: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
+                      }),
                     }
                   : current,
               );

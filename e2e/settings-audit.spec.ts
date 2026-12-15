@@ -1,7 +1,7 @@
 // settings-audit.spec.ts —— #613 设置审计只读视图（本地桩；敏感值不入 DOM；读失败不伪装空）。
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, seedLocale } from "./helpers";
 
 type AuditStub = { status: number; rows: Array<Record<string, unknown>> | null };
 
@@ -46,6 +46,7 @@ function installAuditStub(page: Page, stub: AuditStub) {
 }
 
 async function open(page: Page, path: string, stub: AuditStub): Promise<() => number> {
+  await seedLocale(page);
   let counts = 0;
   await page.route("**/api/admin/auth/me**", (route) =>
     route.fulfill({

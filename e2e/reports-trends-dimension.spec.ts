@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockEntityApi } from "./helpers";
+import { mockBrandingApi, mockEntityApi, seedLocale } from "./helpers";
 
 // #498 Trends 维度分组：?dim= 与 ?bucket= 同时出现时按「维度值 × 时间桶」出对比序列。
 // 与 reports.spec.ts 同款路由拦截喂固定 fixture；后端加权口径由单测覆盖。
@@ -110,6 +110,7 @@ const DIM_COUNTRY = [
 ];
 
 async function mockReport(page: Page, onOverRequest?: (url: URL) => void) {
+  await seedLocale(page);
   await mockEntityApi(page);
   await mockBrandingApi(page);
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
@@ -194,7 +195,7 @@ test("grouping filters the chart to one selected metric and revenue stays select
   await mockReport(page);
   await page.goto("/reports/trends");
   await page.getByTestId("trends-group-dim").selectOption("campaignId");
-  const metrics = page.getByRole("group", { name: "对比指标" });
+  const metrics = page.getByRole("group", { name: "Compare metrics" });
   await expect(metrics.getByRole("button", { name: "Revenue" })).toBeVisible();
   await metrics.getByRole("button", { name: "Revenue" }).click();
   await expect(metrics.getByRole("button", { name: "Revenue" })).toHaveAttribute("aria-pressed", "true");
@@ -207,7 +208,7 @@ test("click-only dimensions show the conversion notice and only click metrics in
   await page.getByTestId("trends-group-dim").selectOption("country");
   await expect(page.getByTestId("trends-table")).toContainText("US");
   await expect(page.getByText("Conversion and financial metrics are unavailable")).toBeVisible();
-  const metrics = page.getByRole("group", { name: "对比指标" });
+  const metrics = page.getByRole("group", { name: "Compare metrics" });
   await expect(metrics.getByRole("button", { name: "Revenue" })).toHaveCount(0);
   await expect(metrics.getByRole("button", { name: "Clicks" })).toBeVisible();
   await expect(page.getByTestId("dashboard-chart")).toContainText("US");

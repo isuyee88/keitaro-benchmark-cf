@@ -48,7 +48,7 @@ for (const path of [
       await expect(checkbox).toBeChecked({ checked: !wasChecked });
       await checkbox.click();
     }
-    await panel.getByRole("button", { name: "Reset", exact: true }).click();
+    await panel.getByRole("button", { name: /^(Reset|重置)$/ }).click();
     await page.getByTestId("column-picker").click();
     await expect(panel).not.toBeVisible();
   });

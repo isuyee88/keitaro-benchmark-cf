@@ -1,10 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
 // #141 余项：ClickLog 排序入 URL——切换排序 → URL sort/order 更新 → reload 恢复同排序
 // 并原样透传给 API → 后退恢复上一排序；与筛选（filters 键）共存；非法白名单外键忽略。
 // 断言质量参照 report-url-state.spec：URL 状态 + 发给 API 的请求参数双向核对。
 
 async function mockClicks(page: Page) {
+  await seedLocale(page);
   const requests: URL[] = [];
   await page.route("**/api/admin/clicks**", async (route) => {
     requests.push(new URL(route.request().url()));
@@ -21,14 +24,14 @@ test("click log sort travels through URL and survives reload and back", async ({
   expect(requests[0].searchParams.get("sort")).toBeNull();
 
   // 升序：URL 与请求同时出现 sort=country&order=asc。
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("country");
   await expect.poll(() => new URL(page.url()).searchParams.get("order")).toBe("asc");
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("country");
   await expect.poll(() => requests.at(-1)?.searchParams.get("order")).toBe("asc");
 
   // 切倒序：URL 与请求同改为 desc。
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("order")).toBe("desc");
   await expect.poll(() => requests.at(-1)?.searchParams.get("order")).toBe("desc");
 
@@ -90,6 +93,7 @@ test("non-whitelisted or malformed sort params are ignored, not forwarded", asyn
 
 // #141-B：ConversionLog 服务端排序——同一 URL 契约（sort/order），reload 恢复并透传 API。
 test("conversion log sort travels through URL and survives reload", async ({ page }) => {
+  await seedLocale(page);
   const requests: URL[] = [];
   await page.route("**/api/admin/conversions**", async (route) => {
     requests.push(new URL(route.request().url()));
@@ -126,7 +130,7 @@ test("conversion log sort travels through URL and survives reload", async ({ pag
   expect(requests[0].searchParams.get("sort")).toBeNull();
 
   // Revenue 升序：URL 与请求同时出现 sort=revenue&order=asc。
-  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Revenue" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
   await expect.poll(() => new URL(page.url()).searchParams.get("order")).toBe("asc");
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("revenue");

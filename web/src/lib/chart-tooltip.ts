@@ -1,4 +1,5 @@
 import { fmtMetricMoney, fmtPct } from "./report";
+import { formatNumber } from "./display-format";
 
 /**
  * 同屏成本精度（A07/#498）：Trends 表格与图表 tooltip 共用同一小数位，
@@ -25,5 +26,5 @@ export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Reco
   if (metric === "profit") return fmtMetricMoney(value, "profit");
   if (metric === "roi" || metric === "cr") return fmtPct(value);
   // Sampling can produce fractional count estimates; fmtInt would discard those values.
-  return value.toLocaleString(undefined, { maximumFractionDigits: 20 });
+  return formatNumber(value, { maximumFractionDigits: 20 });
 }

@@ -55,7 +55,7 @@ export default function Login() {
           className="max-h-12 self-start object-contain"
         />
       )}
-      <h1 className="page-title">{t("_7")}</h1>
+      <h1 className="page-title">{t("login.title", { defaultValue: "Admin Login" })}</h1>
       <p className="text-sm text-[var(--tc-muted)]">{t("login.description")}</p>
       <form
         onSubmit={onSubmit}
@@ -64,12 +64,12 @@ export default function Login() {
       >
         <div className="space-y-1 text-sm">
           <label htmlFor="login-username" className="block font-medium text-[var(--tc-text)]">
-            {t("_8")}
+            {t("login.username", { defaultValue: "Username" })}
           </label>
           <input
             id="login-username"
             name="username"
-            aria-label={t("_8")}
+            aria-label={t("login.username", { defaultValue: "Username" })}
             aria-invalid={fieldError || undefined}
             aria-describedby={error ? "login-error" : undefined}
             autoComplete="username"
@@ -85,13 +85,13 @@ export default function Login() {
         </div>
         <div className="space-y-1 text-sm">
           <label htmlFor="login-password" className="block font-medium text-[var(--tc-text)]">
-            {t("_9")}
+            {t("login.password", { defaultValue: "Password" })}
           </label>
           <div className="relative">
             <input
               id="login-password"
               name="password"
-              aria-label={t("_9")}
+              aria-label={t("login.password", { defaultValue: "Password" })}
               aria-invalid={fieldError || undefined}
               aria-describedby={error ? "login-error" : undefined}
               type={showPassword ? "text" : "password"}
@@ -128,7 +128,7 @@ export default function Login() {
           </p>
         )}
         <button type="submit" disabled={busy} className="tc-btn tc-btn-primary w-full font-medium disabled:opacity-50">
-          {busy ? t("_11") : t("_12")}
+          {busy ? t("login.submitting", { defaultValue: "Signing in…" }) : t("login.submit", { defaultValue: "Login" })}
         </button>
       </form>
       {/* 未登录时 `/` 会被路由守卫送回登录页，属于死链；仅已有会话时展示返回入口。 */}

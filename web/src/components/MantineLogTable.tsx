@@ -144,7 +144,7 @@ export default function MantineLogTable<T>({
             type="button"
             className="tc-drag-handle"
             aria-label={t("ui.column.reorder", { label: column.label, defaultValue: `调整列序 ${column.label}` })}
-            title="Drag header to reorder; Alt+← / Alt+→"
+            title={t("common.dragHeaderToReorder", { defaultValue: "Drag header to reorder; Alt+← / Alt+→" })}
             {...reorder.handleProps(column.key)}
           >
             <DragHandle />
@@ -169,7 +169,7 @@ export default function MantineLogTable<T>({
                 onWidthsChange(next);
                 setWidthVersion((current) => current + 1);
               }}
-              title="Drag to resize · Double-click to auto-fit"
+              title={t("common.dragToResize", { defaultValue: "Drag to resize · Double-click to auto-fit" })}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault();

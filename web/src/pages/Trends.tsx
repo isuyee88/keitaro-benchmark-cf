@@ -30,6 +30,7 @@ import {
   fmtPct,
   presetRange,
   RANGES,
+  rangeLabel,
   type Bucket,
   type ConversionTimeBasis,
   type Dim,
@@ -289,6 +290,7 @@ export default function Trends() {
     ...metric,
     render: (row: TrendMetricRow) => displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row)),
   }));
+  const dimText = (dim: Dim): string => t(`report.dim.${dim}`, { defaultValue: DIM_LABEL[dim] });
 
   // #498 分组模式：图表按维度值名称（实体维度 → 标签）聚成对比序列，供 DashboardChart 分组渲染。
   const groupSeries = useMemo(() => {
@@ -382,7 +384,7 @@ export default function Trends() {
       ? [
           {
             key: "dimValue",
-            label: DIM_LABEL[groupDim],
+            label: dimText(groupDim),
             render: (row: TrendRow) =>
               trendDimensionLabel(groupDim, (row as TrendDimensionPoint).dimValue ?? "", labels),
             sortValue: (row: TrendRow) =>
@@ -392,13 +394,13 @@ export default function Trends() {
       : []),
     {
       key: "day",
-      label: "Day",
+      label: t("trends.day", { defaultValue: "Day" }),
       render: (row: TrendRow) => bucketLabel(row.bucket, conf.bucket),
       sortValue: (row: TrendRow) => row.bucket,
     },
     ...shown.map((m) => ({
       key: m.key,
-      label: m.label,
+      label: t(`trends.metric.${m.key}`, { defaultValue: m.label }),
       align: "right" as const,
       render: m.render,
       // #1148 排序：趋势指标按原始数值排序（空/缺省归 null 沉底）。
@@ -415,8 +417,12 @@ export default function Trends() {
       {/* #609/B02：工具栏与标题同排；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
             内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
       <header className="mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="page-title !mb-0 mr-2 shrink-0">Trends</h1>
-        <div className="tc-seg max-sm:w-full max-sm:flex-wrap" role="group" aria-label={t("_2")}>
+        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("trends.title", { defaultValue: "Trends" })}</h1>
+        <div
+          className="tc-seg max-sm:w-full max-sm:flex-wrap"
+          role="group"
+          aria-label={t("trends.granularity", { defaultValue: "Time granularity" })}
+        >
           {SEGMENTS.map((s) => (
             <button
               key={s.key}
@@ -428,7 +434,7 @@ export default function Trends() {
                 changePage(0);
               }}
             >
-              {s.key}
+              {t(`trends.segment.${s.key.toLowerCase()}`, { defaultValue: s.key })}
             </button>
           ))}
         </div>
@@ -437,12 +443,16 @@ export default function Trends() {
             const dateText =
               dateValue.kind === "custom"
                 ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                : (RANGES.find((range) => range.key === dateValue.key)?.label ?? "");
+                : rangeLabel(dateValue.key, RANGES.find((range) => range.key === dateValue.key)?.label ?? "");
             return (
               <div className="relative">
                 <button
                   type="button"
-                  aria-label={dateText ? `${t("_3")}: ${dateText}` : t("_3")}
+                  aria-label={
+                    dateText
+                      ? `${t("trends.timeRange", { defaultValue: "Time range" })}: ${dateText}`
+                      : t("trends.timeRange", { defaultValue: "Time range" })
+                  }
                   className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
                   aria-expanded={dateOpen}
                   onClick={() => setDateOpen((open) => !open)}
@@ -452,6 +462,7 @@ export default function Trends() {
                 </button>
                 {dateOpen && (
                   <DateRange
+                    ariaLabel={t("trends.timeRange", { defaultValue: "Time range" })}
                     value={dateValue}
                     onChange={(value) => {
                       setNowMs(Date.now());
@@ -464,9 +475,15 @@ export default function Trends() {
             );
           })()}
           <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
-            Filters{Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
+            {t("trends.filters", { defaultValue: "Filters" })}
+            {Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
           </button>
-          <button type="button" aria-label={t("_4")} className="tc-btn tc-icon-btn" onClick={() => void refetch()}>
+          <button
+            type="button"
+            aria-label={t("trends.refresh", { defaultValue: "Refresh" })}
+            className="tc-btn tc-icon-btn"
+            onClick={() => void refetch()}
+          >
             <Icon
               name="refresh"
               width={18}
@@ -475,7 +492,10 @@ export default function Trends() {
             />
           </button>
           <ColumnPicker
-            columns={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+            columns={METRICS.map((m) => ({
+              key: m.key,
+              label: t(`trends.metric.${m.key}`, { defaultValue: m.label }),
+            }))}
             visible={visibleKeys}
             onChange={changeColumns}
             onReorder={columns.reorder}
@@ -493,9 +513,9 @@ export default function Trends() {
       {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
       <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">
         <label className="flex items-center gap-2 text-sm text-[var(--tc-muted)]">
-          Group by
+          {t("trends.groupBy", { defaultValue: "Group by" })}
           <select
-            aria-label="Group by"
+            aria-label={t("trends.groupBy", { defaultValue: "Group by" })}
             data-testid="trends-group-dim"
             className="tc-select"
             value={groupDim ?? ""}
@@ -504,16 +524,20 @@ export default function Trends() {
               updateQuery({ dim: value ? value : null });
             }}
           >
-            <option value="">No grouping</option>
+            <option value="">{t("trends.noGrouping", { defaultValue: "No grouping" })}</option>
             {DIMS.map((dim) => (
               <option key={dim} value={dim}>
-                {DIM_LABEL[dim]}
+                {dimText(dim)}
               </option>
             ))}
           </select>
         </label>
         {groupDim && (
-          <div className="tc-seg" role="group" aria-label="对比指标">
+          <div
+            className="tc-seg"
+            role="group"
+            aria-label={t("trends.compareMetrics", { defaultValue: "Compare metrics" })}
+          >
             {groupMetricOptions.map((m) => (
               <button
                 key={m.key}
@@ -522,12 +546,17 @@ export default function Trends() {
                 aria-pressed={safeGroupMetric === m.key}
                 onClick={() => setGroupMetric(m.key)}
               >
-                {m.label}
+                {t(`trends.metric.${m.key}`, { defaultValue: m.label })}
               </button>
             ))}
           </div>
         )}
-        <div className="tc-seg" role="group" aria-label="Time basis" data-testid="trends-time-basis">
+        <div
+          className="tc-seg"
+          role="group"
+          aria-label={t("trends.timeBasis", { defaultValue: "Time basis" })}
+          data-testid="trends-time-basis"
+        >
           {(
             [
               { key: "conversion", label: "Conversion time" },
@@ -543,7 +572,9 @@ export default function Trends() {
                 changePage(0);
               }}
             >
-              {opt.label}
+              {opt.key === "conversion"
+                ? t("trends.conversionTime", { defaultValue: "Conversion time" })
+                : t("trends.clickTime", { defaultValue: "Click time" })}
             </button>
           ))}
         </div>
@@ -579,7 +610,10 @@ export default function Trends() {
       )}
       {(report?.currencies?.length ?? 0) > 1 && (
         <p role="status" data-testid="trends-currency-mixed" className="mt-2 text-xs text-[var(--tc-muted)]">
-          多币种混算：{report!.currencies!.join(" / ")}（未换汇，金额按原币相加）
+          {t("trends.currencyMixed", {
+            currencies: report!.currencies!.join(" / "),
+            defaultValue: `Mixed currencies: ${report!.currencies!.join(" / ")} (not converted; amounts are added in their original currencies)`,
+          })}
         </p>
       )}
       {/* #662 R2：请求窗口早于 AE 90 天保留 → 全局/分组时序统计只含最近一段，须明示截断。 */}
@@ -600,7 +634,11 @@ export default function Trends() {
             groupSeries={groupSeries}
             groupMetricKey={safeGroupMetric}
             // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
-            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
+            seriesLabels={{
+              revenue: t("trends.metric.revenue", { defaultValue: "Revenue" }),
+              profit: t("trends.metric.profit", { defaultValue: "Profit/Loss (all)" }),
+              roi: t("trends.metric.roi", { defaultValue: "ROI (all)" }),
+            }}
           />
         ) : (
           <DashboardChart
@@ -611,14 +649,18 @@ export default function Trends() {
             height={250}
             conversionsAvailable={conversionsAvailable}
             // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
-            seriesLabels={{ revenue: "Revenue", profit: "Profit/Loss (all)", roi: "ROI (all)" }}
+            seriesLabels={{
+              revenue: t("trends.metric.revenue", { defaultValue: "Revenue" }),
+              profit: t("trends.metric.profit", { defaultValue: "Profit/Loss (all)" }),
+              roi: t("trends.metric.roi", { defaultValue: "ROI (all)" }),
+            }}
           />
         )}
       </div>
 
       <div className="mt-[25px]">
         {isLoading ? (
-          <p className="py-6 text-sm text-[var(--tc-muted)]">Loading…</p>
+          <p className="py-6 text-sm text-[var(--tc-muted)]">{t("trends.loading", { defaultValue: "Loading…" })}</p>
         ) : (
           <ReportGrid
             rows={data}

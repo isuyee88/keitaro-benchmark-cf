@@ -4,7 +4,7 @@
 // 沿用 settings.spec.ts 的 auth stub 与 mockSettingsApi（default system.archiveRetentionDays=60）。
 import { expect, test, type Page } from "@playwright/test";
 
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, seedLocale } from "./helpers";
 
 async function openSystemWithEffective(
   page: Page,
@@ -29,6 +29,7 @@ async function openSystemWithEffective(
   const state = await mockSettingsApi(page);
   // 注入只读 effective 元数据：表单默认 60 / 运行时实际 1（或 null=禁用）。
   state.data.settingsEffective = { system: { archiveRetentionDays: effective } };
+  await seedLocale(page);
   await page.goto("/settings/system");
   return { archiveRequests: () => archiveCount };
 }
@@ -66,6 +67,7 @@ async function openSystem(page: Page): Promise<{ archiveRequests: () => number }
     }),
   );
   await mockSettingsApi(page);
+  await seedLocale(page);
   await page.goto("/settings/system");
   return { archiveRequests: () => archiveCount };
 }

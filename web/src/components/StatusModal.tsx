@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { apiFetch } from "../lib/api";
+import { formatNumber } from "../lib/display-format";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
 
@@ -128,13 +129,13 @@ function StatusSummary({
       <Line label="Environment" value={data.runtime.environment} />
       <Line label="DB schema" value={data.runtime.schema} />
       <Line label="Server time" value={data.runtime.now} />
-      <Line label="Clicks (rolled)" value={data.counters.clicksRolled.toLocaleString()} />
-      <Line label="Unique clicks (rolled)" value={data.counters.uniquesRolled.toLocaleString()} />
+      <Line label="Clicks (rolled)" value={formatNumber(data.counters.clicksRolled)} />
+      <Line label="Unique clicks (rolled)" value={formatNumber(data.counters.uniquesRolled)} />
       <Line
         label="Clicks (AE, 24h)"
-        value={data.counters.aeClicks24h == null ? "unreachable" : data.counters.aeClicks24h.toLocaleString()}
+        value={data.counters.aeClicks24h == null ? "unreachable" : formatNumber(data.counters.aeClicks24h)}
       />
-      <Line label="Conversions" value={data.counters.conversions.toLocaleString()} />
+      <Line label="Conversions" value={formatNumber(data.counters.conversions)} />
       <Line label="Approved / Rejected" value={`${data.counters.approved} / ${data.counters.rejected}`} />
       <Line label="Latest conversion" value={data.counters.latestConversionAt ?? "—"} />
       <Line label="Rollup runs" value={`${data.counters.rollupOkRuns} OK / ${data.counters.rollupRuns} total`} />

@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page, "en-US");
+});
+
 const SINCE = "2026-11-11T01:15:00.000Z";
 const UNTIL = "2026-11-12T02:45:00.000Z";
 const IP = "2001:db8:1234:5678:9abc:def0:1234:5678";
@@ -224,7 +230,7 @@ test("Dashboard restores a shared exact scope and sends it to every data section
   const api = await dashboardApi(page);
   await page.goto(exactUrl());
   await expect(page.getByLabel("Campaigns", { exact: true })).toHaveValue("22");
-  await expect(page.getByLabel("对比区间长度", { exact: true })).toHaveValue("3");
+  await expect(page.getByLabel("Compare Factor", { exact: true })).toHaveValue("3");
   await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid");
   await expect.poll(() => api.requests.filter((u) => u.pathname === "/api/dashboard/bootstrap").length).toBe(1);
   const comparisonSince = new Date(Date.parse(SINCE) - (Date.parse(UNTIL) - Date.parse(SINCE)) * 3).toISOString();
@@ -246,7 +252,7 @@ test("Campaign and comparison edits survive refresh and browser back/forward", a
   const api = await dashboardApi(page);
   await page.goto(exactUrl("&tag=one&tag=two"));
   const campaigns = page.getByLabel("Campaigns", { exact: true });
-  const factor = page.getByLabel("对比区间长度", { exact: true });
+  const factor = page.getByLabel("Compare Factor", { exact: true });
   await expect(campaigns).toHaveValue("22");
   await campaigns.selectOption("23");
   await expect(page).toHaveURL(/campaign=23/);
@@ -274,12 +280,12 @@ test("Rapid Campaign and comparison edits merge with the already committed URL",
   const api = await dashboardApi(page);
   await page.goto(exactUrl("&tag=one&tag=two"));
   const campaigns = page.getByLabel("Campaigns", { exact: true });
-  const factor = page.getByLabel("对比区间长度", { exact: true });
+  const factor = page.getByLabel("Compare Factor", { exact: true });
   await expect(campaigns.getByRole("option", { name: "Campaign B", exact: true })).toHaveCount(1);
   // Both changes run in one browser task, before the Router transition renders new handlers.
   const steps = await page.evaluate(() => {
     const campaigns = document.querySelector<HTMLSelectElement>('select[aria-label="Campaigns"]')!;
-    const factor = document.querySelector<HTMLSelectElement>('select[aria-label="对比区间长度"]')!;
+    const factor = document.querySelector<HTMLSelectElement>('select[aria-label="Compare Factor"]')!;
     campaigns.value = "23";
     campaigns.dispatchEvent(new Event("change", { bubbles: true }));
     const afterCampaign = location.search;
@@ -333,7 +339,7 @@ test("Rapid Campaign then Refresh never requests the previous scope", async ({ p
       const campaigns = document.querySelector<HTMLSelectElement>('select[aria-label="Campaigns"]')!;
       campaigns.value = "23";
       campaigns.dispatchEvent(new Event("change", { bubbles: true }));
-      document.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click();
+      document.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
       return new URLSearchParams(location.search).get("campaign");
     });
     expect(committedCampaign).toBe("23");
@@ -355,7 +361,7 @@ test("Preferences use draft Apply/Cancel, persist all four sections, and restore
 }) => {
   const api = await dashboardApi(page);
   await page.goto(exactUrl());
-  const open = () => page.getByLabel("仪表盘设置", { exact: true }).click();
+  const open = () => page.getByLabel("Dashboard Settings", { exact: true }).click();
   await open();
   const dialog = page.getByRole("dialog", { name: "Dashboard settings", exact: true });
   const metrics = dialog.getByRole("group", { name: "Metrics", exact: true });
@@ -368,7 +374,7 @@ test("Preferences use draft Apply/Cancel, persist all four sections, and restore
   await expect(page.getByTestId("kpi-clicks")).toBeVisible();
   await expect(page.getByTestId("panel-country")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByLabel("仪表盘设置", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Dashboard Settings", { exact: true })).toBeFocused();
   await open();
   await expect(metrics.getByRole("checkbox", { name: "Clicks", exact: true })).toBeChecked();
   await metrics.getByRole("checkbox", { name: "Clicks", exact: true }).uncheck();
@@ -474,7 +480,7 @@ test("Storage failure is visible and settings remain keyboard accessible at mobi
   });
   const api = await dashboardApi(page);
   await page.goto(exactUrl());
-  const trigger = page.getByLabel("仪表盘设置", { exact: true });
+  const trigger = page.getByLabel("Dashboard Settings", { exact: true });
   await trigger.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Dashboard settings", exact: true });
@@ -513,7 +519,7 @@ test("Hidden desktop tooltip does not overflow the mobile Dashboard and can reop
   await expect(tooltip).toBeHidden();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const sidebar = page.getByLabel("切换侧栏", { exact: true });
+  const sidebar = page.getByLabel("Toggle sidebar", { exact: true });
   if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await chart.locator("svg").boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(390);

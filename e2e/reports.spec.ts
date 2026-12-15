@@ -102,6 +102,7 @@ const SUMMARY = {
 };
 
 async function mockReport(page: Page) {
+  await seedLocale(page);
   await mockEntityApi(page);
   await mockBrandingApi(page);
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
@@ -349,43 +350,43 @@ test("#47/#53 range 入 URL：预设选择生效、刷新保持、非法值回�
   await mockReport(page);
   await page.goto("/");
   // #53：触发按钮 → 弹层预设按钮（DateRange 组件替代裸 select）。
-  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Date Range" }).click();
   await page.getByRole("button", { name: "This week" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("this_week");
 
-  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Date Range" }).click();
   await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Last 7 days");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("Last 7 days");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
 
   // 非法值回退默认并被规范化掉。
   await page.goto("/?range=bogus");
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
 
   // #120：custom 区间入 URL（since/until YYYY-MM-DD）——刷新/分享链接可还原。
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  const customDialog = page.getByRole("dialog", { name: "时间范围" });
+  await page.getByRole("button", { name: "Date Range" }).click();
+  const customDialog = page.getByRole("dialog", { name: "Date Range" });
   await customDialog.getByRole("button", { name: "2026-11-02" }).click();
   await customDialog.getByRole("button", { name: "2026-11-05" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-02");
   await expect.poll(() => new URL(page.url()).searchParams.get("until")).toBe("2026-11-05");
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→"); // custom 显示 since → until
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("→"); // custom 显示 since → until
   await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe("2026-11-02");
 
   // 直接打开分享链接（只带 since/until，无 range）同样还原 custom。
   await page.goto("/?since=2026-11-01&until=2026-11-03");
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("→");
 
   // 非法 custom 参数回退默认并被规范化掉（对齐 #47 非法值语义）。
   await page.goto("/?since=bogus&until=2026-11-05");
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).search).toBe("");
 });
 
@@ -394,42 +395,42 @@ test("#53 DateRange 三路径：选预设 / 手选起止 / 取消", async ({ pag
 
   // 路径 1：选预设 → 按钮显示预设 label + 弹层关闭。
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
+  await page.getByRole("button", { name: "Date Range" }).click();
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toBeVisible();
   await page.getByRole("button", { name: "Yesterday" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Yesterday");
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("Yesterday");
 
   // 路径 2：手选起止 → 按钮显示 since → until，custom 不写 range。
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await page.getByRole("button", { name: "Date Range" }).click();
+  const dialog = page.getByRole("dialog", { name: "Date Range" });
   // 今天 = 本地 2026-11-06：选过去天 11-02（起点）/ 11-05（终点），未来天被禁选。
   await dialog.getByRole("button", { name: "2026-11-02" }).click(); // 起点
   await dialog.getByRole("button", { name: "2026-11-05" }).click(); // 终点
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("→");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBeNull();
 
   // 路径 3：取消 → 值不变、弹层关闭。
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  await page.getByRole("dialog", { name: "时间范围" }).getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("Today");
+  await page.getByRole("button", { name: "Date Range" }).click();
+  await page.getByRole("dialog", { name: "Date Range" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("Today");
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBeNull();
 
   // #119 双向 toggle：弹层开启时再点触发按钮 → 应关闭（此前 mousedown 先 onClose、
   // click toggle 重开，弹层永远关不掉）。
-  await page.getByRole("button", { name: "时间范围" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
-  await page.getByRole("button", { name: "时间范围" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Date Range" }).click();
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toBeVisible();
+  await page.getByRole("button", { name: "Date Range" }).click();
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toHaveCount(0);
   // 再点一次 → 重新打开（toggle 双向都要活着）。
-  await page.getByRole("button", { name: "时间范围" }).click();
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toBeVisible();
+  await page.getByRole("button", { name: "Date Range" }).click();
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "时间范围" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Date Range" })).toHaveCount(0);
 });
 
 test("#229 custom date-time range reaches Dashboard KPIs, chart, and recent clicks", async ({ page }) => {
@@ -440,8 +441,8 @@ test("#229 custom date-time range reaches Dashboard KPIs, chart, and recent clic
     if (url.pathname.startsWith("/api/")) requests.push(url);
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await page.getByRole("button", { name: "Date Range" }).click();
+  const dialog = page.getByRole("dialog", { name: "Date Range" });
   await dialog.getByLabel("Custom start time").fill("2026-11-09T09:30");
   await dialog.getByLabel("Custom end time").fill("2026-11-09T10:30");
   await dialog.getByRole("button", { name: "Apply custom range" }).click();
@@ -467,7 +468,7 @@ test("#229 custom date-time range reaches Dashboard KPIs, chart, and recent clic
     .toBe(true);
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "时间范围" })).toContainText("→");
+  await expect(page.getByRole("button", { name: "Date Range" })).toContainText("→");
   await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe(since);
 });
 
@@ -479,8 +480,8 @@ test("#229 Trends keeps aggregation granularity separate from its custom time ra
     if (url.pathname === "/api/report/over") requests.push(url);
   });
   await page.goto("/trends");
-  await page.getByRole("button", { name: "时间范围" }).click();
-  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  await page.getByRole("button", { name: "Time range" }).click();
+  const dialog = page.getByRole("dialog", { name: "Time range" });
   await dialog.getByLabel("Custom start time").fill("2026-11-09T09:30");
   await dialog.getByLabel("Custom end time").fill("2026-11-09T10:30");
   await dialog.getByRole("button", { name: "Apply custom range" }).click();
@@ -507,11 +508,11 @@ test("Dashboard refetches comparison series when the selected window changes", a
     if (url.pathname === "/api/report/over" && url.searchParams.has("bucket")) requests.push(url);
   });
   await page.goto("/");
-  await page.getByLabel("对比区间").selectOption("custom");
+  await page.getByLabel("Compare Range").selectOption("custom");
 
   const selectRange = async (since: string, until: string) => {
-    await page.getByRole("button", { name: "时间范围" }).click();
-    const dialog = page.getByRole("dialog", { name: "时间范围" });
+    await page.getByRole("button", { name: "Date Range" }).click();
+    const dialog = page.getByRole("dialog", { name: "Date Range" });
     await dialog.getByLabel("Custom start time").fill(since);
     await dialog.getByLabel("Custom end time").fill(until);
     await dialog.getByRole("button", { name: "Apply custom range" }).click();
@@ -541,7 +542,7 @@ test("relative date presets send an exact bounded reporting window", async ({ pa
     if (url.pathname === "/api/report/over" && url.searchParams.get("dim") === "campaignId") requests.push(url);
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Date Range" }).click();
   const initialCount = requests.length;
   await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect.poll(() => requests.slice(initialCount).some((url) => url.searchParams.has("until_iso"))).toBe(true);
@@ -555,9 +556,9 @@ test("#229 DateRange remains usable on a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await mockReport(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "时间范围" }).click();
+  await page.getByRole("button", { name: "Date Range" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "时间范围" });
+  const dialog = page.getByRole("dialog", { name: "Date Range" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("Custom start time")).toBeVisible();
   const box = await dialog.boundingBox();
@@ -1184,7 +1185,7 @@ test("#51 对比区间：KPI 差值 ▲▼ + 图表虚线叠加 + URL 恢复", a
 
   // 开对比（Previous period）：clicks 160 vs 100 = +60% ▲；revenue 12.5 vs 10 = +25% ▲；
   // cost 0.423 vs 0.5 = -15.4% ▼；conversions 5 vs 4 = +25% ▲。
-  await page.getByRole("combobox", { name: "对比区间" }).selectOption("prev");
+  await page.getByRole("combobox", { name: "Compare Range" }).selectOption("prev");
   await expect(page.getByTestId("kpi-delta-clicks")).toHaveText("▲ 60%");
   await expect(page.getByTestId("kpi-delta-conversions")).toHaveText("▲ 25%");
   await expect(page.getByTestId("kpi-delta-revenue")).toHaveText("▲ 25%");

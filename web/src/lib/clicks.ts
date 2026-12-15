@@ -413,7 +413,9 @@ export function saveVisibleColumns(cols: ClickColumnKey[]): void {
   }
 }
 
-/** 导出与表头一致的 CSV：列集合由调用方传入（= 当前可见列）。 */
+/** 导出与表头一致的 CSV：列集合由调用方传入（= 当前可见列）。
+ * #1549 CSV 表头策略：始终使用 `column.label` 的规范英文源文案（与屏幕本地化标签解耦，服务端固定列导出同口径），
+ * 因此导出调用方必须传入原始 CLICK_COLUMNS 而非本地化后的显示列；见 log-labels.test.ts。 */
 export function clicksToCsv(rows: ClickRow[], columns: ClickColumn[]): string {
   const head = columns.map((c) => csvCell(c.label)).join(",");
   const body = rows.map((r) => columns.map((c) => csvCell(c.value(r))).join(","));

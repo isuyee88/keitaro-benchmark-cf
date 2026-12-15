@@ -276,7 +276,7 @@ test("changing conversion sort on a later cursor page resets pagination", async 
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
   await expect.poll(() => requests.at(-1)?.searchParams.has("before")).toBe(true);
 
-  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Revenue" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
   await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
   await expect.poll(() => new URL(page.url()).searchParams.has("cursors")).toBe(false);
@@ -297,7 +297,7 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await mockConversions(page, { rows: PAGED_ROWS, requests });
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Revenue" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
 
   await page.getByRole("button", { name: /下一页|Next page/ }).click();

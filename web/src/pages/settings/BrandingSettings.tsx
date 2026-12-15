@@ -1,8 +1,10 @@
 // BrandingSettings.tsx —— Settings → Branding：Logo/Favicon 上传、预览、清除（F7 #6）。
 // 资产存 KV（见 src/lib/branding.ts 选型说明）；服务端按魔数校验，前端只做提前提示。
+// #1549：全量 i18n；更新时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { assetSrc, type BrandingKind } from "../../lib/branding";
 import {
@@ -12,6 +14,8 @@ import {
   fileError,
   uploadBranding,
 } from "../../lib/branding-admin";
+import { formatDateTime } from "../../lib/display-format";
+import { useDisplayTimezone } from "../../lib/display-timezone";
 import { SettingsRow, SettingsShell } from "./SettingsShell";
 import ConfirmDialog from "../../components/ConfirmDialog";
 
@@ -20,18 +24,25 @@ const ACCEPT: Record<BrandingKind, string> = {
   favicon: ".png,.svg,.ico,image/png,image/svg+xml,image/x-icon",
 };
 
-const HINT: Record<BrandingKind, string> = {
-  logo: ".png, .svg (recommended 51x17px, max 512 KB)",
-  favicon: ".ico, .png, .svg (recommended 16x16px, max 512 KB)",
-};
-
 export default function BrandingSettings() {
+  const { t } = useTranslation();
+  useDisplayTimezone();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["branding-admin"], queryFn: fetchBrandingAdmin, retry: false });
   const logoInput = useRef<HTMLInputElement>(null);
   const faviconInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<{ kind: BrandingKind; message: string } | null>(null);
   const [confirmKind, setConfirmKind] = useState<BrandingKind | null>(null);
+  const kindText = (kind: BrandingKind) =>
+    kind === "logo"
+      ? t("settings.branding.kindLogo", { defaultValue: "logo" })
+      : t("settings.branding.kindFavicon", { defaultValue: "favicon" });
+  const hintText: Record<BrandingKind, string> = {
+    logo: t("settings.branding.hintLogo", { defaultValue: ".png, .svg (recommended 51x17px, max 512 KB)" }),
+    favicon: t("settings.branding.hintFavicon", {
+      defaultValue: ".ico, .png, .svg (recommended 16x16px, max 512 KB)",
+    }),
+  };
 
   const invalidate = () =>
     Promise.all([
@@ -76,6 +87,7 @@ export default function BrandingSettings() {
     const busy = upload.isPending && upload.variables?.kind === kind;
     const removing = remove.isPending && remove.variables === kind;
     const input = kind === "logo" ? logoInput : faviconInput;
+    const kindLabel = kindText(kind);
     return (
       <SettingsRow label={label}>
         <div className="space-y-2">
@@ -98,7 +110,9 @@ export default function BrandingSettings() {
               disabled={pending || q.isLoading}
               onClick={() => input.current?.click()}
             >
-              {busy ? "Uploading…" : "Choose file"}
+              {busy
+                ? t("settings.branding.uploading", { defaultValue: "Uploading…" })
+                : t("settings.branding.chooseFile", { defaultValue: "Choose file" })}
             </button>
             {asset && (
               <button
@@ -108,7 +122,9 @@ export default function BrandingSettings() {
                 disabled={pending}
                 onClick={() => setConfirmKind(kind)}
               >
-                {removing ? "Removing…" : "Remove"}
+                {removing
+                  ? t("settings.branding.removing", { defaultValue: "Removing…" })
+                  : t("settings.branding.remove", { defaultValue: "Remove" })}
               </button>
             )}
           </div>
@@ -116,22 +132,25 @@ export default function BrandingSettings() {
             <div className="flex flex-wrap items-end gap-3 lg:flex-nowrap">
               <img
                 src={assetSrc(asset)}
-                alt={`Current ${kind}`}
+                alt={t("settings.branding.current", { kind: kindLabel, defaultValue: `Current ${kindLabel}` })}
                 data-testid={`branding-${kind}-preview`}
                 className={
                   kind === "logo" ? "max-h-12 max-w-[min(100%,220px)] object-contain" : "h-8 w-8 object-contain"
                 }
               />
               <span className="min-w-0 break-words text-xs text-[var(--tc-muted)]">
-                {asset.mime} · {(asset.size / 1024).toFixed(1)} KB · {new Date(asset.updatedAt).toLocaleString()}
+                {asset.mime} · {(asset.size / 1024).toFixed(1)} KB ·{" "}
+                <time dateTime={asset.updatedAt} title={asset.updatedAt}>
+                  {formatDateTime(asset.updatedAt) || asset.updatedAt}
+                </time>
               </span>
             </div>
           ) : (
             <p className="text-xs text-[var(--tc-text-muted)]" data-testid={`branding-${kind}-empty`}>
-              No {kind} uploaded.
+              {t("settings.branding.empty", { kind: kindLabel, defaultValue: `No ${kindLabel} uploaded.` })}
             </p>
           )}
-          <p className="text-xs text-[var(--tc-text-muted)]">{HINT[kind]}</p>
+          <p className="text-xs text-[var(--tc-text-muted)]">{hintText[kind]}</p>
           {error?.kind === kind && (
             <p role="alert" data-testid={`branding-${kind}-error`} className="text-sm text-[var(--tc-danger)]">
               {error.message}
@@ -143,10 +162,12 @@ export default function BrandingSettings() {
   };
 
   return (
-    <SettingsShell title="Branding">
+    <SettingsShell title={t("settings.branding.title", { defaultValue: "Branding" })}>
       {q.isLoading ? (
         <div role="status" aria-busy="true" data-testid="branding-loading" className="space-y-4">
-          <span className="sr-only">Loading branding assets…</span>
+          <span className="sr-only">
+            {t("settings.branding.loading", { defaultValue: "Loading branding assets…" })}
+          </span>
           {[0, 1].map((row) => (
             <div key={row} className="space-y-2">
               <div className="h-4 w-28 animate-pulse rounded bg-[var(--tc-surface-muted)]" />
@@ -160,26 +181,47 @@ export default function BrandingSettings() {
           data-testid="branding-load-error"
           className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] px-3 py-2 text-sm text-[var(--tc-danger)]"
         >
-          <span>Failed to load branding assets: {(q.error as Error).message}</span>
+          <span>
+            {t("settings.branding.loadFailed", {
+              message: (q.error as Error).message,
+              defaultValue: `Failed to load branding assets: ${(q.error as Error).message}`,
+            })}
+          </span>
           <Button variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </Button>
         </div>
       ) : (
         <>
-          {row("logo", "Your logo")}
-          {row("favicon", "Favicon")}
+          {row("logo", t("settings.branding.logo", { defaultValue: "Your logo" }))}
+          {row("favicon", t("settings.branding.favicon", { defaultValue: "Favicon" }))}
           <p className="text-xs text-[var(--tc-text-muted)]">
-            Uploads are validated server-side by file signature (PNG / ICO / SVG, max{" "}
-            {Math.floor(BRANDING_MAX_BYTES / 1024)} KB) and used by the shell, login page and browser tab immediately.
+            {t("settings.branding.note", {
+              maxKb: Math.floor(BRANDING_MAX_BYTES / 1024),
+              defaultValue: `Uploads are validated server-side by file signature (PNG / ICO / SVG, max ${Math.floor(BRANDING_MAX_BYTES / 1024)} KB) and used by the shell, login page and browser tab immediately.`,
+            })}
           </p>
         </>
       )}
       <ConfirmDialog
         open={confirmKind !== null}
-        title={confirmKind ? `Remove ${confirmKind}` : "Remove"}
-        message={confirmKind ? `Remove the current ${confirmKind}?` : ""}
-        confirmLabel="Remove"
+        title={
+          confirmKind
+            ? t("settings.branding.removeTitle", {
+                kind: kindText(confirmKind),
+                defaultValue: `Remove ${kindText(confirmKind)}`,
+              })
+            : t("settings.branding.remove", { defaultValue: "Remove" })
+        }
+        message={
+          confirmKind
+            ? t("settings.branding.removeConfirm", {
+                kind: kindText(confirmKind),
+                defaultValue: `Remove the current ${kindText(confirmKind)}?`,
+              })
+            : ""
+        }
+        confirmLabel={t("settings.branding.remove", { defaultValue: "Remove" })}
         tone="danger"
         busy={remove.isPending}
         onCancel={() => setConfirmKind(null)}
