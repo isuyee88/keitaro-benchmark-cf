@@ -737,7 +737,11 @@ describe("POST /api/postback 回传（M4 真写）", () => {
       const env = envOver({ DB: makeDb([{ meta: { changes: 1 } }]) });
       const res = await postBody({ clickId: clickToken, conversionId: "conv-bad", ...bad }, env);
       expect(res.status, JSON.stringify(bad)).toBe(200);
-      expect(await res.json(), JSON.stringify(bad)).toMatchObject({ ok: false, status: 400 });
+      expect(await res.json(), JSON.stringify(bad)).toMatchObject({
+        ok: false,
+        status: 200,
+        logical_status: 400,
+      });
       expect(
         ((env as any).DB.__calls ?? []).filter((c: any) => !String(c?.sql ?? "").includes("admin_logs")).length,
       ).toBe(0);
@@ -787,9 +791,10 @@ describe("#49 状态机流转校验（postback 写库前）", () => {
     const env = envWithExisting({ conversion_type: "trash" }, 0);
     const res = await postBody({ clickId: clickToken, conversionId: "conv-t2", status: "sale" }, env);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; status: number; error: string };
+    const body = (await res.json()) as { ok: boolean; status: number; logical_status: number; error: string };
     expect(body.ok).toBe(false);
-    expect(body.status).toBe(400);
+    expect(body.status).toBe(200);
+    expect(body.logical_status).toBe(400);
     expect(body.error).toContain("illegal conversion status transition: trash -> sale");
     // The D1 batch runs the conditional upsert but does not change the persisted row.
     expect(
@@ -946,7 +951,7 @@ describe("#666 A2 每 Network 回传密钥", () => {
       const env = await envNet({ mode });
       const res = await post("wrong", env);
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ ok: false, status: 401 });
+      expect(await res.json()).toMatchObject({ ok: false, status: 200, logical_status: 401 });
     }
   });
 
@@ -962,7 +967,12 @@ describe("#666 A2 每 Network 回传密钥", () => {
     const env = await envNet();
     const res = await post(null, env);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: false, status: 401, error: "missing postback key" });
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      status: 200,
+      logical_status: 401,
+      error: "missing postback key",
+    });
   });
 });
 
@@ -1039,7 +1049,7 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
       env,
     );
     expect(missingKeyRes.status).toBe(200);
-    expect(await missingKeyRes.json()).toMatchObject({ ok: false, status: 401 });
+    expect(await missingKeyRes.json()).toMatchObject({ ok: false, status: 200, logical_status: 401 });
 
     const keys = limit.mock.calls.map(([arg]) => arg.key as string);
     expect(keys).toEqual([`postback:${hashA}:${sameIp}`, `postback:${hashB}:${sameIp}`, `postback:anon:${sameIp}`]);
@@ -1058,7 +1068,12 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
       blockedEnv,
     );
     expect(blockedMissingKeyRes.status).toBe(200);
-    expect(await blockedMissingKeyRes.json()).toMatchObject({ ok: false, status: 429, error: "rate limited" });
+    expect(await blockedMissingKeyRes.json()).toMatchObject({
+      ok: false,
+      status: 200,
+      logical_status: 429,
+      error: "rate limited",
+    });
   });
 
   it("限流触发 → 429 统一信封 + Retry-After，不落库", async () => {
@@ -1074,9 +1089,10 @@ describe("POST /api/postback rate-limit（api-plan §4.2 mock 层单测）", () 
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("Retry-After")).toBe("60");
-    const body = (await res.json()) as { ok: boolean; status: number; error: string };
+    const body = (await res.json()) as { ok: boolean; status: number; logical_status: number; error: string };
     expect(body.ok).toBe(false);
-    expect(body.status).toBe(429);
+    expect(body.status).toBe(200);
+    expect(body.logical_status).toBe(429);
     expect(body.error).toBe("rate limited");
     // 限流短路：不进入鉴权/写转化（仅允许写 admin_logs 审计）
     expect(
@@ -1110,7 +1126,7 @@ it.each([{}, [], true])("rejects invalid revenue types instead of silently dropp
   const token = await ct3.sign(makePayload(), SECRET);
   const res = await postBody({ clickId: token, conversionId: "invalid-money", revenue }, envOver());
   expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ ok: false, status: 400 });
+  expect(await res.json()).toMatchObject({ ok: false, status: 200, logical_status: 400 });
 });
 
 describe("postback HTTP 200 compatibility & complete inbound admin_logs", () => {
@@ -1123,18 +1139,33 @@ describe("postback HTTP 200 compatibility & complete inbound admin_logs", () => 
       // 1. Missing key (affiliate verification ping)
       const r1 = await app.request("/api/postback?subid=test-sub&payout=1", { method: "GET" }, env);
       expect(r1.status).toBe(200);
-      expect(await r1.json()).toMatchObject({ ok: false, status: 401, error: "missing postback key" });
+      expect(await r1.json()).toMatchObject({
+        ok: false,
+        status: 200,
+        logical_status: 401,
+        error: "missing postback key",
+      });
 
       // 2. Wrong key via query (secret must be redacted in admin_logs.url)
       const r2 = await app.request("/api/postback?key=super-secret-wrong&subid=test-sub", { method: "GET" }, env);
       expect(r2.status).toBe(200);
-      expect(await r2.json()).toMatchObject({ ok: false, status: 401, error: "invalid postback key" });
+      expect(await r2.json()).toMatchObject({
+        ok: false,
+        status: 200,
+        logical_status: 401,
+        error: "invalid postback key",
+      });
 
       // 3. Valid key, missing subid
       const validKey = env.POSTBACK_KEY;
       const r3 = await app.request(`/api/postback?key=${validKey}&status=sale`, { method: "GET" }, env);
       expect(r3.status).toBe(200);
-      expect(await r3.json()).toMatchObject({ ok: false, status: 400, error: "missing clickId" });
+      expect(await r3.json()).toMatchObject({
+        ok: false,
+        status: 200,
+        logical_status: 400,
+        error: "missing clickId",
+      });
 
       // 4. Valid conversion accepted
       const token = await ct3.sign(makePayload(), SECRET);
@@ -1194,7 +1225,12 @@ it("returns 409 for a tid replay with different signed click attribution", async
   const other = await ct3.sign({ ...first, clickId: "another-click" }, SECRET);
   const response = await postBody({ clickId: other, conversionId: "immutable-tid", status: "sale", revenue: 99 }, env);
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ ok: false, status: 409, error: "conversion attribution conflict" });
+  expect(await response.json()).toMatchObject({
+    ok: false,
+    status: 200,
+    logical_status: 409,
+    error: "conversion attribution conflict",
+  });
   expect(
     (await db.prepare("SELECT revenue FROM conversions WHERE conversion_id='immutable-tid'").first()).revenue,
   ).toBe(10);
@@ -1800,7 +1836,8 @@ describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
       expect(resAConflict.status).toBe(200);
       expect(await resAConflict.json()).toMatchObject({
         ok: false,
-        status: 409,
+        status: 200,
+        logical_status: 409,
         error: "conversion attribution conflict",
       });
     } finally {
