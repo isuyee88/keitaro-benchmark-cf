@@ -68,8 +68,12 @@ export async function readKvText(
   return res.status === "hit" ? res.value : null;
 }
 
-export async function readKvJson<T>(kv: KvLike | undefined | null, key: string): Promise<T | null> {
-  const raw = await readKvText(kv, key);
+export async function readKvJson<T>(
+  kv: KvLike | undefined | null,
+  key: string,
+  options?: { cacheTtl?: number },
+): Promise<T | null> {
+  const raw = await readKvText(kv, key, options);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as T;

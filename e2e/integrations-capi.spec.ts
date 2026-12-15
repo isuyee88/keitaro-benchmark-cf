@@ -38,7 +38,7 @@ async function mockAuth(page: Page) {
   );
 }
 
-async function mockCapiApi(page: Page, state: CapiMockState) {
+async function mockCapiApi(page: Page, state: CapiMockState, options: { failPut?: boolean } = {}) {
   await page.route("**/api/admin/integrations/capi**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -56,6 +56,14 @@ async function mockCapiApi(page: Page, state: CapiMockState) {
       return;
     }
     if (request.method() === "PUT") {
+      if (options.failPut) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, status: 500, error: "save failed" }),
+        });
+        return;
+      }
       const body = request.postDataJSON() as {
         platform: "facebook" | "tiktok";
         enabled: boolean;
@@ -177,4 +185,33 @@ test("#542 启用 + 发送测试事件 + 同步最近转化（真实 POST 载荷
   // 同步 → 载荷 platform=facebook + 结果提示
   await page.getByTestId("capi-facebook-dispatch").click();
   await expect(page.getByTestId("integration-facebook-conversion")).toContainText(/已处理 3|Processed 3/);
+});
+
+test("#542 状态加载失败：显示错误提示并禁用表单", async ({ page }) => {
+  await mockAuth(page);
+  await page.route("**/api/admin/integrations/capi**", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, status: 500, error: "status unavailable" }),
+    }),
+  );
+  await page.goto("/integrations");
+  await expect(page.getByRole("alert")).toContainText(/集成状态加载失败|Failed to load integration status/);
+  await expect(page.getByTestId("capi-facebook-source")).toBeDisabled();
+  await expect(page.getByTestId("capi-facebook-save")).toBeDisabled();
+});
+
+test("#542 保存失败：保留草稿并显示操作失败", async ({ page }) => {
+  const state = defaultState();
+  await mockAuth(page);
+  await mockCapiApi(page, state, { failPut: true });
+  await page.goto("/integrations");
+  await page.getByTestId("capi-facebook-source").fill("pixel-fail");
+  await page.getByTestId("capi-facebook-save").click();
+  await expect(page.getByTestId("integration-facebook-conversion").getByRole("alert")).toContainText(
+    /操作失败|Operation failed/,
+  );
+  await expect(page.getByTestId("capi-facebook-source")).toHaveValue("pixel-fail");
+  await expect(page.getByTestId("capi-status-facebook")).toHaveText(/未启用|Disabled/);
 });

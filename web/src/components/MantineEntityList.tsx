@@ -40,12 +40,13 @@ import FlowFavouriteFilter from "../components/FlowFavouriteFilter";
 import { apiFetch, ApiError } from "../lib/api";
 import { csvCell } from "../lib/csv";
 import {
-  loadMantineColumnState,
   nextStateAfterMove,
   nextVisibleAfterToggle,
   saveMantineColumnState,
   type MantineColumnState,
 } from "../lib/mantine-column-state";
+import { defaultVisibleEntityKeys, entityColumnStorageKey, loadEntityColumnState } from "../lib/entity-columns";
+import { queryKeys } from "../lib/query-keys";
 import { reorderVisibleSlots } from "../lib/column-order";
 import { ENTITY_UI, type ListColumn } from "../lib/entity-ui";
 import { entityConfig, getEntity, type EntityName, type BulkDeliveryReference } from "../lib/entities";
@@ -127,17 +128,6 @@ const REPORT_DIM: Partial<Record<EntityName, Dim>> = {
 };
 const EXPORT_MAX_ROWS = 5000;
 const EXPORT_PAGE_SIZE = 250;
-
-const columnStorageKey = (name: EntityName) => `entity.columns.${name}.v1`;
-const defaultVisibleKeys = (name: EntityName) => {
-  const keys = ENTITY_UI[name].columns.filter((column) => column.defaultVisible !== false).map((column) => column.key);
-  const nameIdx = keys.indexOf("name");
-  if (nameIdx > 0) {
-    keys.splice(nameIdx, 1);
-    keys.unshift("name");
-  }
-  return keys;
-};
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 48em)").matches);
@@ -293,7 +283,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     name === "sources" || name === "networks" || name === "campaigns" || name === "offers" || name === "landings";
   // 汇总能力 ≠ 服务端排序能力：metrics 排序白名单仍只覆盖 sources/networks（其余实体服务端不接受 metric sort）。
   const metricSortable = name === "sources" || name === "networks";
-  const fallbackVisible = defaultVisibleKeys(name);
   const sortableKeys = useMemo(
     () =>
       new Set<string>([
@@ -364,17 +353,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   // 惰性 useState 保证只构造一次且身份稳定，不在 render 期访问 ref。
   const [selectionEpoch] = useState<SelectionEpoch>(() => makeSelectionEpoch());
   useEffect(() => () => selectionEpoch.bump(), [selectionEpoch]);
-  const [initialColumnState] = useState(() =>
-    loadMantineColumnState(
-      localStorage,
-      columnStorageKey(name),
-      ui.columns.map((column) => column.key),
-      fallbackVisible,
-    ),
-  );
+  const [initialColumnState] = useState(() => loadEntityColumnState(name));
   const [columnOrder, setColumnOrder] = useState<string[]>(() => {
     const order = [...initialColumnState.order];
-    const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+    const hasCustomOrder = Boolean(localStorage.getItem(entityColumnStorageKey(name)));
     if (!hasCustomOrder) {
       const nameIdx = order.indexOf("name");
       if (nameIdx > 0) {
@@ -386,7 +368,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   });
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() => {
     const baseOrder = (() => {
-      const hasCustomOrder = Boolean(localStorage.getItem(columnStorageKey(name)));
+      const hasCustomOrder = Boolean(localStorage.getItem(entityColumnStorageKey(name)));
       if (hasCustomOrder) return initialColumnState.order;
       const order = [...initialColumnState.order];
       const nameIdx = order.indexOf("name");
@@ -482,7 +464,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
   // Persist visibility/order immediately; width drags also converge through this effect.
   useEffect(() => {
-    saveMantineColumnState(localStorage, columnStorageKey(name), { order: columnOrder, visible: visibleKeys, widths });
+    saveMantineColumnState(localStorage, entityColumnStorageKey(name), {
+      order: columnOrder,
+      visible: visibleKeys,
+      widths,
+    });
   }, [name, columnOrder, visibleKeys, widths]);
 
   const { since, until } = useMemo(() => rangeBounds(dateValue), [dateValue]);
@@ -566,29 +552,24 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
   // #539：queryKey 经 useMemo 以原子依赖稳定（query 与精准失效复用同一 key，避免对象身份抖动导致 effect 无休止重跑）。
   const listQueryKey = useMemo(
     () =>
-      [
-        "entities",
-        name,
-        "mantine",
-        {
-          search: listFilters.search,
-          state: listFilters.state,
-          group: listFilters.group,
-          source: listFilters.source,
-          network: listFilters.network,
-          landing: listFilters.landing,
-          clicks: listFilters.clicks,
-          favourite: listFilters.favourite,
-          sort,
-          order,
-          sinceIso: sortOptions.sinceIso,
-          untilIso: sortOptions.untilIso,
-          page,
-          pageSize,
-          ...(name === "campaigns" ? { flowCounts: flowsColumnVisible } : {}),
-          ...(listIdentity ? { identity: listIdentity } : {}),
-        },
-      ] as const,
+      queryKeys.entities.list(name, {
+        search: listFilters.search,
+        state: listFilters.state,
+        group: listFilters.group,
+        source: listFilters.source,
+        network: listFilters.network,
+        landing: listFilters.landing,
+        clicks: listFilters.clicks,
+        favourite: listFilters.favourite,
+        sort,
+        order,
+        sinceIso: sortOptions.sinceIso,
+        untilIso: sortOptions.untilIso,
+        page,
+        pageSize,
+        ...(name === "campaigns" ? { flowCounts: flowsColumnVisible } : {}),
+        ...(listIdentity ? { identity: listIdentity } : {}),
+      }),
     [
       name,
       listFilters.search,
@@ -907,7 +888,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       }
       return order;
     });
-    setVisibleKeys(fallbackVisible);
+    setVisibleKeys(defaultVisibleEntityKeys(name));
     setWidths({});
   };
 

@@ -78,7 +78,7 @@ async function syncCampaign(env: Env, campaignId: string): Promise<void> {
   } catch {
     /* The publication queue retries; association writes still succeed. */
   }
-  await invalidateLiveClickConfig(env, campaignId);
+  await invalidateLiveClickConfig(env, campaignId, "flow_favourites");
 }
 
 flowFavourites.get("/:id/attach", async (c) => {

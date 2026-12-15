@@ -3,37 +3,23 @@
 // 真实配置/出站回传：读取 /api/admin/integrations/capi 状态，内联保存/测试事件/同步。
 // 第三方品牌只以文字出现，不使用其 logo/商标素材。密钥只能走 env secret，页面只显示
 // “已配置/未配置”，不显示、不提交任何令牌值。
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { apiFetch } from "../lib/api";
-
-type CapiPlatform = "facebook" | "tiktok" | "google";
-
-interface CapiPlatformView {
-  enabled: boolean;
-  sourceId: string;
-  eventName: string;
-  testEventCode: string;
-  cursor?: string;
-}
-
-interface CapiLogView {
-  id: number;
-  created_at: string;
-  status: number | null;
-  error: string | null;
-  latency_ms: number | null;
-  metadata: string | null;
-}
-
-interface CapiStatusResponse {
-  ok: true;
-  config: Record<CapiPlatform, CapiPlatformView>;
-  tokens: Record<CapiPlatform, boolean>;
-  logs: CapiLogView[];
-}
+import { queryKeys } from "../lib/query-keys";
+import {
+  dispatchCapiPlatform,
+  emptyCapiDraft,
+  fetchCapiStatus,
+  normalizeCapiStatus,
+  saveCapiPlatform,
+  testCapiPlatform,
+  type CapiPlatform,
+  type CapiPlatformView,
+  type CapiStatusResponse,
+} from "../lib/integrations-capi";
 
 interface StaticCard {
   kind: "static";
@@ -114,19 +100,25 @@ const CARDS: Card[] = [
   },
 ];
 
-function emptyDraft(): Record<CapiPlatform, CapiPlatformView> {
-  return {
-    facebook: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
-    tiktok: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
-    google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
-  };
-}
-
 export default function Integrations() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<Pick<CapiStatusResponse, "tokens" | "logs"> | null>(null);
-  const [config, setConfig] = useState<Record<CapiPlatform, CapiPlatformView>>(emptyDraft);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const statusQuery = useQuery({
+    queryKey: queryKeys.integrations.capiStatus(),
+    queryFn: ({ signal }) => fetchCapiStatus(signal),
+    retry: false,
+    staleTime: 0,
+  });
+  const status = statusQuery.data;
+  const serverConfig = status?.config ?? emptyCapiDraft();
+  const [draft, setDraft] = useState<Partial<Record<CapiPlatform, CapiPlatformView>>>({});
+  const config: Record<CapiPlatform, CapiPlatformView> = {
+    facebook: draft.facebook ?? serverConfig.facebook,
+    tiktok: draft.tiktok ?? serverConfig.tiktok,
+    google: draft.google ?? serverConfig.google,
+  };
+  const loading = status === undefined || statusQuery.isFetching;
+  const loadError = statusQuery.isError ? t("integrations.capi.loadError") : null;
   const [busy, setBusy] = useState<Partial<Record<CapiPlatform, "saving" | "testing" | "syncing">>>({});
   const [notice, setNotice] = useState<Record<CapiPlatform, { text: string; error?: boolean } | null>>({
     facebook: null,
@@ -134,33 +126,32 @@ export default function Integrations() {
     google: null,
   });
 
-  const loadStatus = useCallback(async () => {
-    try {
-      const data = await apiFetch<CapiStatusResponse>("/api/admin/integrations/capi");
-      setStatus({ tokens: data.tokens, logs: data.logs });
-      setConfig({
-        facebook: { ...data.config.facebook },
-        tiktok: { ...data.config.tiktok },
-        google: data.config.google
-          ? { ...data.config.google }
-          : { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
+  const saveMutation = useMutation({
+    mutationFn: ({ platform, view }: { platform: CapiPlatform; view: CapiPlatformView }) =>
+      saveCapiPlatform(platform, view),
+    onSuccess: (response, { platform }) => {
+      qc.setQueryData<CapiStatusResponse>(queryKeys.integrations.capiStatus(), (previous) =>
+        normalizeCapiStatus(response, previous, platform),
+      );
+      setDraft((prev) => {
+        const next = { ...prev };
+        delete next[platform];
+        return next;
       });
-      setLoadError(null);
-    } catch {
-      setLoadError(t("integrations.capi.loadError"));
-    }
-  }, [t]);
-
-  useEffect(() => {
-    // 延时到 effect 同步体之外（set-state-in-effect 规则），避免级联渲染。
-    const timer = setTimeout(() => {
-      void loadStatus();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [loadStatus]);
+    },
+  });
+  const testMutation = useMutation({
+    mutationFn: (platform: CapiPlatform) => testCapiPlatform(platform),
+  });
+  const syncMutation = useMutation({
+    mutationFn: (platform: CapiPlatform) => dispatchCapiPlatform(platform),
+  });
 
   const patchConfig = (platform: CapiPlatform, patch: Partial<CapiPlatformView>) =>
-    setConfig((prev) => ({ ...prev, [platform]: { ...prev[platform], ...patch } }));
+    setDraft((prev) => ({
+      ...prev,
+      [platform]: { ...(prev[platform] ?? serverConfig[platform]), ...patch },
+    }));
 
   const runWithBusy = async (
     platform: CapiPlatform,
@@ -181,52 +172,19 @@ export default function Integrations() {
 
   const savePlatform = (platform: CapiPlatform) =>
     runWithBusy(platform, "saving", async () => {
-      const draft = config[platform];
-      const response = await apiFetch<CapiStatusResponse>("/api/admin/integrations/capi", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          platform,
-          enabled: draft.enabled,
-          sourceId: draft.sourceId,
-          eventName: draft.eventName,
-          testEventCode: draft.testEventCode,
-        }),
-      });
-      setStatus({ tokens: response.tokens, logs: response.logs ?? [] });
-      setConfig({
-        facebook: { ...response.config.facebook },
-        tiktok: { ...response.config.tiktok },
-        google: response.config.google
-          ? { ...response.config.google }
-          : { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
-      });
+      await saveMutation.mutateAsync({ platform, view: config[platform] });
       return { text: t("integrations.capi.saveOk") };
     });
 
   const testPlatform = (platform: CapiPlatform) =>
     runWithBusy(platform, "testing", async () => {
-      const response = await apiFetch<{ ok: true; status: number; eventId: string }>(
-        "/api/admin/integrations/capi/test",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ platform }),
-        },
-      );
+      const response = await testMutation.mutateAsync(platform);
       return { text: `${t("integrations.capi.testOk")} (${response.eventId})` };
     });
 
   const syncPlatform = (platform: CapiPlatform) =>
     runWithBusy(platform, "syncing", async () => {
-      const response = await apiFetch<{
-        ok: true;
-        summaries: Array<{ platform: CapiPlatform; conversions: number; delivered: boolean }>;
-      }>("/api/admin/integrations/capi/dispatch", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ platform }),
-      });
+      const response = await syncMutation.mutateAsync(platform);
       const summary = response.summaries.find((s) => s.platform === platform);
       return {
         text: summary
@@ -278,7 +236,7 @@ export default function Integrations() {
               key={card.slug}
               card={card}
               config={config[card.platform]}
-              loading={status === null}
+              loading={loading}
               tokenConfigured={status?.tokens[card.platform] ?? false}
               busy={busy[card.platform]}
               notice={notice[card.platform]}

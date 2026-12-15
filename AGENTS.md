@@ -38,7 +38,7 @@
 | `shared/` | 前后端共享契约（过滤器、字段、导出格式） | 改这里会同时影响 web 与 worker |
 | `migrations/` | D1 迁移链（80 条，expand-only） | 只加不删；不可回滚 |
 | `web/` | 管理端 SPA（React 19 / Mantine 9） | 与 worker 类型通过 `shared/` 对齐 |
-| `e2e/` | Playwright 用例（**当前无 CI 执行，见 §9**） | UI 改动须本地跑并贴结果 |
+| `e2e/` | Playwright 用例（独立异步 `e2e-report.yml`，非阻塞参考；见 §9） | UI 改动优先本地跑并贴结果 |
 | `ops/scripts/` · `ops/runbook/` | 运维脚本与运行手册 | 发布门禁实现在 `ops/run.mjs` |
 | `docs/` | 设计、契约、证据、评审 | 新增须入 [`docs/README.md`](docs/README.md) |
 
@@ -57,7 +57,7 @@
 | 类型检查 | `npm run typecheck` | **exit 0**（双 tsc + qa receiver） |
 | 单元 / 契约 | `npm run test` | **exit 0** |
 | ops 自测 | `npm run test:ops` | **exit 0** |
-| E2E | `npm run test:e2e` | **exit 0**（需先起服务；CI 不跑，见 §9） |
+| E2E | `npm run test:e2e` | **exit 0**（需先起服务；CI 异步 `e2e-report` 仅参考、不阻塞，见 §9） |
 | 环境自检 | `npm run doctor:cloudflare` | exit 0 |
 | 交付 | §4 | — |
 
@@ -97,6 +97,7 @@
 
 - ③ 的本地失败会推事件到 `127.0.0.1:8788/local` 并 `exit 1`，不污染远端。
 - CI 门禁映射的唯一实现是 `ops/scripts/dev/delivery-gates.mjs`；**改门禁必须同时改它**。
+- **E2E 非阻塞（2026-12-15 用户决策）**：e2e 已迁至独立异步 workflow `e2e-report.yml`（Playwright core 4×shard），只产出 PR comment / job summary / 失败 artifacts；**不参与 ci-summary、合并、deploy 门禁**，失败仅作报告跟进。合并/部署只看 `quality / ops / unit / qa / cloudflare`；`merge-when-ready` 只等阻塞门禁。
 - 发布只允许**本机**执行；Git common-dir 排他锁跨 worktree 生效，残留锁不自动抢占。
 
 ---
@@ -108,7 +109,7 @@
 - [ ] 改动与需求逐条对应，无未声明范围扩张
 - [ ] `npm run lint` / `typecheck` / `test` 本地 exit 0（贴退出码）
 - [ ] 新行为有测试，且**先红后绿**（能说出反例）
-- [ ] 涉及 UI 的：本地跑过相关 Playwright 用例并贴结果
+- [ ] 涉及 UI 的：本地跑过相关 Playwright 用例并贴结果（CI 异步 `e2e-report` 仅参考，不阻塞；失败按报告跟进）
 - [ ] 非作者评审通过
 - [ ] 没有留下"以后再说"的静默缺口（要么修，要么开 Issue 并写明）
 
@@ -187,7 +188,7 @@
 
 | 项 | 文档声称 | 代码事实 | 状态 |
 |---|---|---|---|
-| **CI 执行 e2e** | `ci.yml` 跑 Playwright | 三个 workflow 均无 `playwright test`；`e2e/` 111 spec / **719 断言零执行**；`delivery-gates.mjs:17` 却把 `e2e` 列为非阻塞 gate | 🔴 待修 [#1195](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1195) |
+| **CI 执行 e2e** | 早期 `ci.yml` 不跑 Playwright | 历史事实（#1185/#1195）；2026-12-15 用户决策后 e2e 迁至独立异步 `e2e-report.yml`（Playwright core 4×shard，非阻塞参考；不参与 ci-summary/合并/部署，失败只报告） | 🟢 已改（异步参考） |
 | **自动部署门禁** | `deploy prod --yes` strict 通过 | `deploy.yml:163` 硬编码 `--bypass` | 🔴 待修 [#1196](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1196) |
 | **302 P95** | 隐含已达标 | 无达标证据（AE d7 p95 ≈ 403ms，冷击 ≈ 728ms） | 🟡 目标有效，见 [#1187](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1187) |
 | **Keitaro 语义差异表** | 视为事实 | 15 处已过时或说反（最严重：缺 `status` 实际被记成 `approved`+`sale`） | 🔴 见 [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185) §6 |

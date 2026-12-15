@@ -218,7 +218,7 @@ export async function handleEntityPatch(c: Context<{ Bindings: Env }>, adapters:
     outcome: res.outcome,
     onCommitted: async () => {
       if (c.env.DOMAIN_CONFIG_CACHE) {
-        await invalidateConfigForEntity(c.env, validated.type, validated.id).catch(() => {});
+        await invalidateConfigForEntity(c.env, validated.type, validated.id, "v1").catch(() => {});
       }
     },
   });

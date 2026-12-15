@@ -20,6 +20,7 @@ import { parseClickCursor, readLogLocation, resetLogObservation, writeLogLocatio
 import { orderedColumns } from "../lib/column-order";
 import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
+import { queryKeys } from "../lib/query-keys";
 import FilterDialog from "../components/FilterDialog";
 import MantineLogTable, { type MantineLogColumn } from "../components/MantineLogTable";
 import MantinePager from "../components/MantinePager";
@@ -110,7 +111,7 @@ function ClickLogView({
 
   const query = useQuery({
     // #35：sort 属于请求契约的一部分——变化必须换缓存键并重置分页（游标只对旧排序有效）。
-    queryKey: ["clicks", since, until, filters, pageSize, cursor, page, sort, log.revision],
+    queryKey: queryKeys.logs.clicks({ since, until, filters, pageSize, cursor, page, sort, revision: log.revision }),
     queryFn: () =>
       fetchClicks({
         sinceIso: since,
@@ -206,7 +207,16 @@ function ClickLogView({
     if (!sort && !nextCursor) return;
     void qc
       .prefetchQuery({
-        queryKey: ["clicks", since, until, filters, pageSize, sort ? cursor : nextCursor, page + 1, sort, log.revision],
+        queryKey: queryKeys.logs.clicks({
+          since,
+          until,
+          filters,
+          pageSize,
+          cursor: sort ? cursor : nextCursor,
+          page: page + 1,
+          sort,
+          revision: log.revision,
+        }),
         queryFn: () =>
           fetchClicks({
             sinceIso: since,

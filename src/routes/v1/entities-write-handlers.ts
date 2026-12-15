@@ -200,7 +200,7 @@ export async function handleEntityDelete(c: Context<{ Bindings: Env }>, adapters
     outcome: res.outcome,
     onCommitted: async () => {
       if (c.env.DOMAIN_CONFIG_CACHE) {
-        await invalidateConfigForEntity(c.env, v.type, v.id).catch(() => {});
+        await invalidateConfigForEntity(c.env, v.type, v.id, "v1").catch(() => {});
       }
     },
   });
@@ -275,7 +275,7 @@ export async function handleRevisionRollback(c: Context<{ Bindings: Env }>, adap
     outcome: res.outcome,
     onCommitted: async () => {
       if (c.env.DOMAIN_CONFIG_CACHE) {
-        await invalidateConfigForEntity(c.env, res.entityType, res.entityId).catch(() => {});
+        await invalidateConfigForEntity(c.env, res.entityType, res.entityId, "v1").catch(() => {});
       }
     },
   });

@@ -142,6 +142,91 @@ describe("classifyIp", () => {
     expect(result.score).toBe(45);
   });
 
+  it("ASN 命中 hosting 名单时仍读桶（防漏更严重标签），结果以最严重者胜", async () => {
+    let v4Calls = 0;
+    const invokedReader: IpIndexReader = {
+      v4: async () => {
+        v4Calls += 1;
+        return [];
+      },
+      v6: async () => null,
+      asn: async () => [],
+    };
+    const result = await classifyIp({
+      ip: "203.0.113.77",
+      asn: 16509,
+      settings,
+      reader: invokedReader,
+      asnLists: { generation: "g-1", hosting: [16509], vpn: [] },
+    });
+    // 桶空 + ASN 命中 hosting → hosting，且仍读桶（不吞更严重标签依赖读桶）
+    expect(result).toMatchObject({ ipClass: "hosting", score: 40 });
+    expect(result.reasons).toEqual(["dc:asn"]);
+    expect(v4Calls).toBe(1);
+  });
+
+  it("ASN 名单未命中时仍读桶（不丢 IP 级覆盖）", async () => {
+    const result = await classifyIp({
+      ip: "1.2.3.4",
+      asn: 99999,
+      settings,
+      reader: reader({ v4: { "1": [abuseEntry] } }),
+      asnLists: { generation: "g-1", hosting: [16509], vpn: [] },
+    });
+    expect(result).toMatchObject({ ipClass: "abuse", proxy: false, score: 70 });
+  });
+
+  it("ASN 命中 vpn 名单但桶有更优先 tor 时，以更优先者胜（不吞标签）", async () => {
+    const result = await classifyIp({
+      ip: "171.25.193.25",
+      asn: 9009,
+      settings,
+      reader: reader({ v4: { "171": [torEntry] } }),
+      asnLists: { generation: "g-1", hosting: [], vpn: [9009] },
+    });
+    expect(result.ipClass).toBe("tor");
+    expect(result.reasons).toEqual(["tor:exit", "vpn:asn"]);
+    expect(result.proxy).toBe(true); // vpn 命中算代理
+  });
+
+  it("ASN 命中的 hosting 不会压过桶内 abuse 标签", async () => {
+    const result = await classifyIp({
+      ip: "1.2.3.4",
+      asn: 16509,
+      settings,
+      reader: reader({ v4: { "1": [abuseEntry] } }),
+      asnLists: { generation: "g-1", hosting: [16509], vpn: [] },
+    });
+    expect(result.ipClass).toBe("abuse");
+    expect(result.reasons).toEqual(["abuse:firehol", "dc:asn"]);
+  });
+
+  it("asnLists 为空（null 或缺省）时行为与现状一致（不启用先行）", async () => {
+    let v4Calls = 0;
+    let asnCalls = 0;
+    const invokedReader: IpIndexReader = {
+      v4: async () => {
+        v4Calls += 1;
+        return [awsEntry];
+      },
+      v6: async () => null,
+      asn: async () => {
+        asnCalls += 1;
+        return [];
+      },
+    };
+    const result = await classifyIp({
+      ip: "3.5.140.1",
+      asn: 16509,
+      settings,
+      reader: invokedReader,
+      asnLists: null,
+    });
+    expect(result).toMatchObject({ ipClass: "hosting", score: 40 });
+    expect(v4Calls).toBe(1); // 仍走桶
+    expect(asnCalls).toBe(2); // hosting + vpn 两源仍读 reader.asn
+  });
+
   it("matches IPv6 buckets", async () => {
     const v6Entry = entry("26001f00600000000000000000000000", 40, "hosting", "dc:aws", AWS);
     const result = await classifyIp({

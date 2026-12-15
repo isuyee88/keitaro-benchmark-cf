@@ -39,6 +39,8 @@ export const runtimeTunablesSchema = z.object({
   flowClickCountTtlMs: z.number().int().positive().max(60_000).optional(),
   /** 统一 L0（isolate memo）TTL（毫秒）。 */
   l0TtlMs: z.number().int().positive().max(60_000).optional(),
+  /** bot_enforce 冷 colo IPDB 同步等待预算（毫秒，0=strict 严格等待；允许 0..1000）。 */
+  botIpdbSyncBudgetMs: z.number().int().min(0).max(1_000).optional(),
 });
 // 不用 .strict()：Dashboard 手工编辑可能多敲一个键，未知键应被忽略（已知键仍逐个校验），
 // 而不是让整份调参失效回退 env——「改一个错键拖垮全部」违背免部署调参的初衷。

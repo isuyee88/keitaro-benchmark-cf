@@ -36,3 +36,20 @@ export interface S2SLogPage {
   nextCursor: number | null;
   summary: Record<string, number>;
 }
+
+/** S2S 日志筛选器的共享空值；页面初始状态与悬停预取默认键只从这里取值。 */
+export interface S2SLogFilter {
+  since: string;
+  until: string;
+  entity_type: string;
+  entity_id: string;
+  state: string;
+}
+
+export const EMPTY_S2S_LOG_FILTER: S2SLogFilter = {
+  since: "",
+  until: "",
+  entity_type: "",
+  entity_id: "",
+  state: "",
+};
