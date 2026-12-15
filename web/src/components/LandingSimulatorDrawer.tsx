@@ -1,9 +1,10 @@
 // LandingSimulatorDrawer.tsx —— 着陆页「模拟访问（Traffic Simulator）」轻量抽屉：
 // 输入国家、UA/设备、SubID1，直接调用 POST /api/admin/landings/:id/simulate 预览命中的 Flow 规则与 A/B 变体。
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Modal } from "@mantine/core";
 import { apiFetch } from "../lib/api";
+import { DialogDepth, layerZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 interface SimResult {
   matchedRuleName: string | null;
@@ -55,6 +56,12 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
   const [country, setCountry] = useState("PH");
   const [ua, setUa] = useState("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile");
   const [subId1, setSubId1] = useState("190609624");
+  // #1545：裸 Mantine Modal 默认的 capture 级 Esc 会被整页编辑器的 dialog-layer 抢先关掉编辑器；
+  // 这里把 Simulator 注册为更高的栈层（Esc 只关抽屉、不离开 Landing 编辑页），并关闭 Mantine 自带的
+  // Esc 监听避免双重处理。层级走 --z-modal 语义 token（叠加所在 DialogDepth）。
+  const depth = useContext(DialogDepth) + 1;
+  const close = () => setOpen(false);
+  useEscapeLayer(close, open);
 
   const sim = useMutation<{ ok: boolean; simulation: SimResult }, Error, void>({
     mutationFn: () =>
@@ -71,10 +78,12 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
       </button>
       <Modal
         opened={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title="Traffic Simulator (Dry Run)"
         centered
         size={560}
+        zIndex={layerZIndex(depth)}
+        closeOnEscape={false}
         transitionProps={{ transition: "pop", duration: 180 }}
       >
         <div className="space-y-3 text-sm">

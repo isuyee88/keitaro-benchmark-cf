@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { Button, Checkbox, Group, Menu, Skeleton, Stack } from "@mantine/core";
 import {
   DataTable,
@@ -8,6 +8,7 @@ import {
   type DataTableSortStatus,
 } from "mantine-datatable";
 import { L } from "../lib/ui-label";
+import { DialogDepth, dropdownZIndex } from "../lib/dialog-layer";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
 
@@ -148,6 +149,15 @@ function decorateColumns<T>(
 }
 
 /** #1148「自定义列」菜单：勾选切换列可见性（经 useDataTableColumns 持久化），独立组件保持 TcDataTable ≤80 行。 */
+/**
+ * #1545 F-COMP-01：列可见性勾选项规则。`useDataTableColumns` 把列的 `toggleable` 原样带出，
+ * 未显式声明时为 undefined；此前菜单按 truthy 过滤导致只剩 “Reset columns”。
+ * 这里把“未声明”视为可切换，仅显式 `toggleable: false` 的内部列不出现在菜单里。
+ */
+export function columnToggleOptions(columnsToggle: DataTableColumnToggle[]): DataTableColumnToggle[] {
+  return columnsToggle.filter((toggle) => toggle.toggleable !== false);
+}
+
 function ColumnToggleMenu({
   columnsToggle,
   setColumnsToggle,
@@ -161,33 +171,44 @@ function ColumnToggleMenu({
   columnTitles: Map<string, string>;
   testId?: string;
 }) {
+  const depth = useContext(DialogDepth);
   return (
     <Group justify="flex-end" mb={6}>
-      <Menu shadow="md" width={260} position="bottom-end" withinPortal={false}>
+      {/* #1545：withinPortal 避免菜单在表格横向滚动容器内被裁剪；限高 + 内部滚动兜底 375/390 视口。 */}
+      <Menu
+        shadow="md"
+        width={260}
+        position="bottom-end"
+        withinPortal
+        closeOnItemClick={false}
+        zIndex={dropdownZIndex(depth)}
+      >
         <Menu.Target>
           <Button size="xs" variant="default" data-testid={`${testId ?? "datatable"}-columns-toggle`}>
             {L("Columns")}
           </Button>
         </Menu.Target>
-        <Menu.Dropdown p="xs">
+        <Menu.Dropdown
+          p="xs"
+          data-testid={`${testId ?? "datatable"}-columns-menu`}
+          style={{ maxHeight: "min(60dvh, calc(100dvh - 96px))", overflowY: "auto", overscrollBehavior: "contain" }}
+        >
           <Stack gap={6}>
-            {columnsToggle
-              .filter((toggle) => toggle.toggleable)
-              .map((toggle) => (
-                <Checkbox
-                  key={toggle.accessor}
-                  label={columnTitles.get(toggle.accessor) ?? toggle.accessor}
-                  checked={toggle.toggled}
-                  data-testid={`column-toggle-${toggle.accessor}`}
-                  onChange={(event) =>
-                    setColumnsToggle(
-                      columnsToggle.map((item) =>
-                        item.accessor === toggle.accessor ? { ...item, toggled: event.currentTarget.checked } : item,
-                      ),
-                    )
-                  }
-                />
-              ))}
+            {columnToggleOptions(columnsToggle).map((toggle) => (
+              <Checkbox
+                key={toggle.accessor}
+                label={columnTitles.get(toggle.accessor) ?? toggle.accessor}
+                checked={toggle.toggled}
+                data-testid={`column-toggle-${toggle.accessor}`}
+                onChange={(event) =>
+                  setColumnsToggle(
+                    columnsToggle.map((item) =>
+                      item.accessor === toggle.accessor ? { ...item, toggled: event.currentTarget.checked } : item,
+                    ),
+                  )
+                }
+              />
+            ))}
             <Button
               size="xs"
               variant="subtle"

@@ -2,7 +2,7 @@
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Box, Modal as MantineModal } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
+import { DialogDepth, layerZIndex, useDialogLayer } from "../lib/dialog-layer";
 
 function ModalLayer({ children, footer, onClose }: { children: ReactNode; footer?: ReactNode; onClose: () => void }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -59,9 +59,11 @@ export default function Modal({
       title={title}
       size={width}
       centered
-      zIndex={300 + depth * 10}
+      zIndex={layerZIndex(depth)}
       lockScroll={depth === 1}
-      closeOnEscape
+      // #1545：Esc 统一由 dialog-layer 栈顶独占（ModalLayer 的 useDialogLayer），
+      // 关闭 Mantine 自带 capture listener，避免它早于栈注册时抢关外层/嵌套浮层。
+      closeOnEscape={false}
       trapFocus
       returnFocus
       closeButtonProps={{ "aria-label": t("_24") }}
