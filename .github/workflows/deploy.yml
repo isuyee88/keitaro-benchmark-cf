@@ -5,9 +5,10 @@ name: deploy
 # strict 的本机 preflight/stage/business 归档及 reader floor 由本机发布路径校验。bypass 收据不能作为 strict reader floor。
 # GitHub runner 的 remote 模式未能生成所需的 D1 业务证据，因此本工作流不生成本机 strict 收据。
 #
-# 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（e2e/perf/codex）conclusion=failure，
-#   使自动部署不触发 → hotfix 合入后长时间不自动上线。故部署门禁与 merge 的 --early 对齐：
-#   只认「阻塞门禁」绿 —— ci failure 但唯一失败的是 flaky 非阻塞时仍部署（由 deploy-gate 步骤裁决）。
+# 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（perf/codex；e2e 已于 2026-12-15 迁出主 ci
+#   到独立异步 e2e-report.yml）conclusion=failure，使自动部署不触发 → hotfix 合入后长时间不自动上线。
+#   故部署门禁只认「阻塞门禁」绿 —— ci failure 但唯一失败的是 flaky 非阻塞时仍部署（由 deploy-gate 步骤裁决）。
+# e2e 不再位于 ci workflow，也不阻塞合并/部署；异步 e2e-report 结果只作报告参考。
 #
 # 必备仓库 secrets（Settings → Secrets and variables → Actions）：
 #   CLOUDFLARE_API_TOKEN   —— 需 D1 Edit / Workers Scripts Edit / Workers KV Storage Edit /
@@ -44,7 +45,8 @@ jobs:
   deploy:
     # 自动触发接受「ci 在 main 上 completed」；阻塞裁决由 deploy-gate 步骤执行。
     # cancelled 兜底（2026-12-08 事故）：main 上 ci 偶发被 cancelled 时也要进入 gate，
-    # 只要阻塞门禁（quality/ops/unit/qa/cloudflare）全绿（被取消的仅是非阻塞 e2e/perf/codex）就照常部署。
+    # 只要阻塞门禁（quality/ops/unit/qa/cloudflare）全绿（被取消的仅是非阻塞 perf/codex）就照常部署；
+    # e2e 已迁出主 ci（独立异步 e2e-report.yml），不参与本 workflow_run 触发/门禁。
     # 手动触发无条件。
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -72,8 +74,8 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      # 部署门禁与 merge 的 --early 一致：ci failure/cancelled 但失败/被取消的仅是明确「非阻塞」job
-      # （e2e 分片、或显示名带 `(non-blocking)`）时仍允许部署；若有任何一个阻塞任务失败/被取消
+      # 部署门禁只认阻塞门禁：ci failure/cancelled 但失败/被取消的仅是明确「非阻塞」job
+      # （历史 e2e 分片、perf、或显示名带 `(non-blocking)`；e2e 现已迁出主 ci）时仍允许部署；若有任何一个阻塞任务失败/被取消
       # → 退出 1 跳过部署（不发布）。
       # 性能门禁统一定为非阻塞（与 ops/scripts/dev/delivery-gates.mjs 的 `perf` ∈ NON_BLOCKING 收敛）：
       # `perf gate (302 P95 <200ms ...)` 与 `perf telemetry (... non-blocking)` 都属于性能质量项，
@@ -99,7 +101,7 @@ jobs:
             echo "::error::ci 有阻塞任务失败或被取消（$blocking）——跳过自动部署（仅 flaky 非阻塞失败/取消才会自动上线）。"
             exit 1
           fi
-          echo "所有失败/取消均为明确非阻塞（e2e 分片 / 名字带 non-blocking），继续部署。"
+          echo "所有失败/取消均为明确非阻塞（历史 e2e 分片 / perf / 名字带 non-blocking），继续部署。"
 
       # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
       # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。

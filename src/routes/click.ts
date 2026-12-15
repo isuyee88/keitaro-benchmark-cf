@@ -19,6 +19,7 @@ import {
   type LiveConfigCacheSource,
   type ObserveConfigCache,
 } from "../lib/live-config-cache";
+import { createD1RoutingConfigAdapter } from "../lib/routing-config-port";
 import { hotPathSession, hotPathReadMode } from "../lib/hot-path-session";
 import { buildOfferRedirectUrl } from "../lib/click-url";
 import { createOfferResponseAsync } from "../lib/click-response";
@@ -33,10 +34,20 @@ import {
 export { flowMatches, resolveClickCost, resolvePrivacyCollectionAllowed };
 import { networkOfferOutboundParams } from "../lib/network-offer-parameters";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../lib/offer-capacity-cache";
-import { clickStateModeOverride, flowCapExhaustedMemoMs, shouldCaptureRawClickContext } from "../lib/env-tuning";
+import {
+  botIpdbSyncBudgetMs,
+  clickStateModeOverride,
+  flowCapExhaustedMemoMs,
+  shouldCaptureRawClickContext,
+} from "../lib/env-tuning";
 import { classifyCampaignClickTier } from "../lib/click-state-tier";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../lib/click-kernel-shadow";
-import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../lib/click-kernel-canary";
+import {
+  createFlagshipProvider,
+  resolveBundleEpochFromConfigReads,
+  trySelectFlowWithClickKernelFromKv,
+} from "../lib/click-kernel-canary";
+import { resolveIpAsnLists } from "../lib/flagship-ip-lists";
 import { preloadRuntimeTunables, getRuntimeTunablesDebug } from "../lib/runtime-tunables";
 import { rewriteLandingCta } from "../lib/landing-cta";
 import { loadFlowRuntimeVersion } from "../lib/runtime-versions";
@@ -133,6 +144,12 @@ import {
   type ObserveIpdbRead,
 } from "../lib/ip-reputation-lookup";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../shared/ip-reputation";
+import {
+  ipdbFlatReadEnabled,
+  loadFlatIpSnapshot,
+  type FlatSnapshotExports,
+  type FlatSnapshotLoadResult,
+} from "../lib/ipdb-flat-cache";
 import { tlsLiteV1 } from "../lib/tls-lite";
 import type { BotSettings } from "../lib/settings";
 // Workers 运行时内建全局 performance（web 标准），无需 node:perf_hooks。
@@ -326,6 +343,15 @@ export async function executeClick(
   } catch {
     hasExecutionCtx = false;
   }
+  // Workers Caching loopback：ctx.exports.IpdbSnapshot（per-entrypoint cache，见 wrangler exports/cache）。
+  const workerExports = (() => {
+    try {
+      // ExecutionContext.exports 才是 ctx.exports 命名入口对象；直接传 ExecutionContext 会拿不到 IpdbSnapshot。
+      return (c.executionCtx as unknown as { exports?: FlatSnapshotExports } | undefined)?.exports ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   // Attribution persistence must never sit on the 302 path: a cold `click-attr:v1` shard can take
   // hundreds of ms. Keep the write alive after the response instead of awaiting it.
   const defer: DeferTask = (task) => {
@@ -343,9 +369,13 @@ export async function executeClick(
   const elapsedMs = () => Math.max(0, Math.round(performance.now() - t0));
   let ipdbWaitMs = 0;
   let ipdbSettledAt: number | undefined;
+  let ipdbFlatSource: string | undefined;
+  let ipdbFlatMs = 0;
+  let ipdbFlatStatus: string | undefined;
   let carrierWaitMs = 0;
   let carrierSettledAt: number | undefined;
-  let ipdbWaitMode: "disabled" | "background" | "routing" | "bot_enforce" | "routing_and_bot" | "execution" =
+  let ipdbWaitMode:
+    "disabled" | "background" | "routing" | "bot_enforce" | "bot_enforce_budget" | "routing_and_bot" | "execution" =
     "disabled";
   let cfgSrc: LiveConfigCacheSource = "d1";
   const transferConfigSources: LiveConfigCacheSource[] = [];
@@ -402,6 +432,8 @@ export async function executeClick(
       config_loaded_ms: configLoadedMs,
       ipdb_wait_ms: ipdbWaitMs,
       ipdb_wait_mode: ipdbWaitMode,
+      ...(ipdbFlatSource ? { ipdb_flat_src: ipdbFlatSource, ipdb_flat_ms: ipdbFlatMs } : {}),
+      ...(ipdbFlatStatus ? { ipdb_flat_status: ipdbFlatStatus } : {}),
       carrier_wait_ms: carrierWaitMs,
       route_ready_ms: routeReadyMs,
       isolate_first_click: isolateFirstClick,
@@ -541,32 +573,61 @@ export async function executeClick(
   // Settings and Source mappings share that live read; KV fallback is restricted to no-DB legacy tests.
   if (!env.DB && ["prod", "staging"].includes(env.ENVIRONMENT))
     return c.json({ ok: false, status: 503, error: "Live routing storage unavailable" }, 503);
-  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 桶 + ASN 查找，与 live-config 完全并行，
+  // Step 1 → Step 2（t0 并发）：拿到 cf.request 的 IP/ASN 后立刻启动 IP 信誉读取，与 live-config 完全并行，
   // 绝不串行等待；已知 ipReputation 关闭时跳过以保持 0 KV。
+  // #IPDB-Flat（方案 C）：flat 模式在 t0 预取扁平快照（L0 SWR → Workers Caching → KV）；分桶预取仅在 d1/kv 模式。
+  const flatModeCandidate = Boolean(env.IP_DB_CACHE) && ipdbFlatReadEnabled(env);
+  // 记录扁平快照加载来源/耗时（Server-Timing + AE performance.ipdb_flat_src/ms），便于线上区分
+  // Workers Caching(命中/上层) / KV 兜底 / L0 memo，验证分层缓存与 SWR 是否真正生效。
+  const trackFlatLoad = (
+    promise: Promise<FlatSnapshotLoadResult | null> | null,
+  ): Promise<FlatSnapshotLoadResult["snapshot"] | null> | null => {
+    if (!promise) return null;
+    const started = performance.now();
+    return promise
+      .then((loaded) => {
+        ipdbFlatSource = loaded?.source ?? "miss";
+        ipdbFlatStatus = loaded?.cacheStatus;
+        ipdbFlatMs = Math.max(0, Math.round(performance.now() - started));
+        collectClickSpan(c, `ipdb-flat:${ipdbFlatSource}${ipdbFlatStatus ? `:${ipdbFlatStatus}` : ""}`, ipdbFlatMs);
+        return loaded?.snapshot ?? null;
+      })
+      .catch(() => {
+        ipdbFlatSource = "miss";
+        return null;
+      });
+  };
   const t0IpPrefetch =
-    env.IP_DB_CACHE && lastKnownIpReputationEnabled !== false
+    env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb)
+      : null;
+  const t0FlatPrefetch =
+    flatModeCandidate && lastKnownIpReputationEnabled !== false
+      ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   const liveConfigsByCampaign = new Map<string, LiveConfig>();
   let live: LiveConfig = null;
   // #379：路由配置走边缘缓存（memo → Cache API → KV → D1），热点击零 D1 读。
   // cfgSrc（memo|cache|kv|d1）进 Server-Timing 供线上统计命中率/回源率，不新增 KV 写。
   try {
-    if (env.DB)
-      live = await timed(timingOn, c, "d1-live-config", () =>
-        readLiveClickConfigCached(
-          env,
-          entryPayload.campaignId,
-          hotPathReadMode(env.CLICK_READ_MODE),
-          undefined,
-          (s) => {
+    if (env.DB) {
+      // 经 RoutingConfigPort（B09）读取：入口不再直接选择数据源；cfgSrc 契约原样保留。
+      const cfgRead = await timed(timingOn, c, "d1-live-config", () =>
+        createD1RoutingConfigAdapter(env, {
+          readMode: hotPathReadMode(env.CLICK_READ_MODE),
+          onSource: (s) => {
             cfgSrc = s;
           },
           cacheBase,
           defer,
-          observeConfig(configReads),
-        ),
+          observe: observeConfig(configReads),
+        }).load(entryPayload.campaignId),
       );
+      if (cfgRead.source === "none" && cfgRead.reason !== "binding_missing") {
+        return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
+      }
+      if (cfgRead.source === "d1-live-config") live = cfgRead.live;
+    }
   } catch {
     return c.json({ ok: false, status: 503, error: "Live routing configuration unavailable" }, 503);
   }
@@ -616,20 +677,30 @@ export async function executeClick(
         flow.state === "active" &&
         Boolean(flow.filters && (flow.filters.includes("ip_class") || flow.filters.includes("proxy"))),
     );
-  const ipPrefetch = ipReputationSettings.enabled
-    ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+  const flatMode = ipReputationSettings.enabled && flatModeCandidate;
+  const flatSnapshotPromise = flatMode
+    ? (t0FlatPrefetch ?? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer)))
     : null;
+  const ipPrefetch =
+    ipReputationSettings.enabled && !flatMode
+      ? (t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, observeIpdb))
+      : null;
   const rawIpdbTask: Promise<IpReputation | null> = ipReputationSettings.enabled
-    ? timed(timingOn, c, "ipdb", () =>
-        classifyClickIp(env, {
+    ? timed(timingOn, c, "ipdb", async () => {
+        return classifyClickIp(env, {
           ip,
           asn: (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
           settings: ipReputationSettings,
           bots: runtime.bots,
           cacheBase,
           prefetched: ipPrefetch,
-        }),
-      ).catch(() => null)
+          flat: flatSnapshotPromise,
+          // ASN 名单惰性求值：flat 主路用快照内 ASN（不再 await Flagship，省冷 colo ~50ms）；
+          // 仅 flat 未命中回退分桶/D1/KV 时才求值 Flagship `ipdb-asn-lists`（不可用/超时回落 KV）。
+          resolveAsnLists: async () => (await resolveIpAsnLists({ provider: createFlagshipProvider(env.FLAGS) })).lists,
+          observe: observeIpdb,
+        });
+      }).catch(() => null)
     : Promise.resolve(null);
   ipReputationSettled = !ipReputationSettings.enabled;
   pendingRawIpdbTask = rawIpdbTask;
@@ -643,31 +714,60 @@ export async function executeClick(
   const waitsForRouting = !ipReputationSettings.observeOnly && entryHasIpClassConsumer;
   const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
   const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
-  const needsSyncIpReputation = waitsForExecution || waitsForRouting || waitsForBot;
+  // bot_enforce 冷 colo IPDB 预算降级：仅当存在 executionCtx（可异步补写 AE/DO）、无 routing/execution
+  // 等强同步消费者、且预算 >0 时启用。默认 0 = strict（完全保持现状：同步等 IPDB，行为与测试不变）。
+  const botBudgetMs = botIpdbSyncBudgetMs(env);
+  const botBudgeted = waitsForBot && botBudgetMs > 0 && !waitsForRouting && !waitsForExecution;
+  const needsSyncIpReputation = waitsForExecution || waitsForRouting || (waitsForBot && !botBudgeted);
   if (ipReputationSettings.enabled) {
     if (waitsForRouting && waitsForBot) ipdbWaitMode = "routing_and_bot";
     else if (waitsForRouting) ipdbWaitMode = "routing";
-    else if (waitsForBot) ipdbWaitMode = "bot_enforce";
+    else if (waitsForBot) ipdbWaitMode = botBudgeted ? "bot_enforce_budget" : "bot_enforce";
     else ipdbWaitMode = waitsForExecution ? "execution" : "background";
   }
   needsSyncIpReputationForClick = needsSyncIpReputation;
-  const ipdbTask: Promise<IpReputation | null> =
-    !ipReputationSettings.enabled || needsSyncIpReputation ? rawIpdbTask : Promise.resolve(settledIpReputation);
+  // 预算模式下 rawIpdbTask 继续飞行（.then 照旧写 settledIpReputation/ipdbSettledAt），这里只等最多
+  // botBudgetMs；超时返回 null → evaluateBotEvidence/enforceBotDecision 用便宜证据（无 ipReputationHosting）
+  // 判定并继续 302，完整 IPDB 由 writeClick/captureContext 在 waitUntil 里异步补齐 AE/DO。
+  const ipdbBudgetStartedAt = botBudgeted && ipReputationSettings.enabled ? performance.now() : undefined;
+  let ipdbBudgetTimedOut = false;
+  let ipdbBudgetWaitedAt: number | undefined;
+  let ipdbBudgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const ipdbTask: Promise<IpReputation | null> = !ipReputationSettings.enabled
+    ? Promise.resolve(null)
+    : botBudgeted
+      ? Promise.race([
+          rawIpdbTask.then((rep) => rep ?? null),
+          new Promise<null>((resolve) => {
+            ipdbBudgetTimer = setTimeout(() => {
+              ipdbBudgetTimedOut = true;
+              ipdbBudgetWaitedAt = performance.now();
+              resolve(null);
+            }, botBudgetMs);
+          }),
+        ]).finally(() => {
+          if (ipdbBudgetTimer !== undefined) clearTimeout(ipdbBudgetTimer);
+        })
+      : needsSyncIpReputation
+        ? rawIpdbTask
+        : Promise.resolve(settledIpReputation);
   // 只有 Flow 实际配置了 operator 过滤器（或测试无 executionCtx）才阻塞等移动运营商；否则后台随 waitUntil 富化日志。
   const entryUsesOperatorFilter = entryFlows.some(
     (flow) => flow.state === "active" && Boolean(flow.filters && flow.filters.includes("operator")),
   );
-  const rawMobileCarrierTask: Promise<string | null> =
-    entryUsesOperatorFilter || ipReputationSettings.enabled
-      ? lookupMobileCarrier(
-          env,
-          (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
-          ipPrefetch,
-          observeIpdb,
-        ).catch(() => null)
-      : Promise.resolve(null);
+  // #IPDB-Flat（方案 C）：carrier/ASN 与 CIDR 分离；flat 主路下 carrier 仅在 operator 过滤需要时读取，
+  // 不把额外 gen+carrier KV 读带回点击热路径（仍可由异步/管理路径单独刷新）。
+  const wantsCarrier = entryUsesOperatorFilter || (!flatMode && ipReputationSettings.enabled);
+  const rawMobileCarrierTask: Promise<string | null> = wantsCarrier
+    ? lookupMobileCarrier(
+        env,
+        (input.cf as Record<string, unknown> | undefined)?.asn as number | string | undefined,
+        ipPrefetch,
+        observeIpdb,
+      ).catch(() => null)
+    : Promise.resolve(null);
   pendingRawMobileCarrierTask = rawMobileCarrierTask;
-  if (entryUsesOperatorFilter || ipReputationSettings.enabled) {
+  if (wantsCarrier) {
     void rawMobileCarrierTask.then((carrier) => {
       carrierSettledAt = performance.now();
       settledMobileCarrier = carrier;
@@ -862,9 +962,17 @@ export async function executeClick(
   }
 
   const ipdbWaitStart =
-    ipReputationSettings.enabled && needsSyncIpReputation && !ipReputationSettled ? performance.now() : undefined;
+    ipReputationSettings.enabled && (needsSyncIpReputation || botBudgeted) && !ipReputationSettled
+      ? performance.now()
+      : undefined;
   const [ipReputation, resolvedDeliveryControls] = await Promise.all([ipdbTask, entryDeliveryTask]);
-  if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
+  if (botBudgeted && ipdbBudgetTimedOut) {
+    // 预算超时：rawIpdbTask 仍在飞行；记录实际预算等待（race 启动→计时器触发）保证 AE 可观测。
+    ipdbWaitMs = Math.max(
+      0,
+      Math.round((ipdbBudgetWaitedAt ?? performance.now()) - (ipdbBudgetStartedAt ?? performance.now())),
+    );
+  } else if (ipdbWaitStart !== undefined && ipdbSettledAt !== undefined) {
     ipdbWaitMs = Math.max(0, Math.round(ipdbSettledAt - ipdbWaitStart));
   }
   if (deliveryControlsError) {
@@ -1437,6 +1545,9 @@ export async function executeClick(
     campaignCfg: CampaignConfig | null,
     flows: FlowConfig[],
     tokenOffer: OfferRecord | null,
+    // #1510：bundle 代次应绑定到本次 Campaign 自己的 config 读取（入口=configReads；
+    // transfer 目标=该目标自己的 reads）；undefined=沿用入口 configReads。
+    bundleEpoch?: string | null,
     depth = 0,
     capped: ReadonlySet<string> = new Set(),
   ): Promise<{
@@ -1448,15 +1559,17 @@ export async function executeClick(
     selectedFlow: FlowConfig | undefined;
     capReservationId: string | null;
     historyAllowed: boolean;
+    kernelRoute: { flagSource: "flagship" | "fallback"; bundleSource: "memo" | "kv" | "compiled" } | null;
   }> => {
     const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
     // Phase 3 灰度接管：仅当 CLICK_KERNEL_MODE=canary 且命中 CLICK_KERNEL_CANARY_CAMPAIGNS 时，
     // 走 0-D1/0-AE 纯核 click-kernel 裁决（跳过复杂多轨兼容分支），同时保留后续容灾与退还语义。
+    // #1510：liveConfig 已在 config 阶段就绪；L0 miss 时本地编译 bundle（<1ms），不再在 select-flow 内等冷 KV。
     if (!boundFlow && !capped.size && !payload.flowId) {
       const canary = await trySelectFlowWithClickKernelFromKv({
         env,
         kv: env.DOMAIN_CONFIG_CACHE,
-        epoch: resolveBundleEpochFromConfigReads(configReads),
+        epoch: bundleEpoch === undefined ? resolveBundleEpochFromConfigReads(configReads) : bundleEpoch,
         campaignId: payload.campaignId,
         clickId,
         liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? live,
@@ -1480,6 +1593,7 @@ export async function executeClick(
           selectedFlow: canary.selectedFlow,
           capReservationId: null,
           historyAllowed: canary.selectedFlow?.collectClicks !== false,
+          kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
         };
       }
     }
@@ -1654,6 +1768,7 @@ export async function executeClick(
           campaignCfg,
           flows,
           tokenOffer,
+          bundleEpoch,
           depth + 1,
           new Set([...capped, selectedFlow.flowId]),
         );
@@ -1663,7 +1778,17 @@ export async function executeClick(
     }
     const historyAllowed =
       selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow));
-    return { payload, campaignCfg, flows, tokenOffer, boundFlow, selectedFlow, capReservationId, historyAllowed };
+    return {
+      payload,
+      campaignCfg,
+      flows,
+      tokenOffer,
+      boundFlow,
+      selectedFlow,
+      capReservationId,
+      historyAllowed,
+      kernelRoute: null,
+    };
   };
   type Selection = Awaited<ReturnType<typeof selectFlow>>;
   let parents: readonly Selection[] = [];
@@ -1677,6 +1802,7 @@ export async function executeClick(
   };
   let routingStorageUnavailable = false;
   let terminal: Selection;
+  let entryKernelRoute: Selection["kernelRoute"];
   // 转走链上的每个父 flow 名额在「转走决定」落定后即对称退还：父 flow 只把点击转走、绝不落地，
   // 其预留不应占上限（无论终端成败）。同步 await 保证退还先于失败判定/响应，紧接的点击即见空余名额。
   const releaseTransferredReservations = async (): Promise<void> => {
@@ -1689,6 +1815,7 @@ export async function executeClick(
     const first = await timed(timingOn, c, "select-flow", () =>
       selectFlow(entryPayload, entryCampaignCfg, entryFlows, entryTokenOffer),
     );
+    entryKernelRoute = first.kernelRoute;
     mark("pre-transfers");
     const traversal = await timed(timingOn, c, "transfers", () =>
       followCampaignTransfers(
@@ -1758,6 +1885,7 @@ export async function executeClick(
               campaignCfg,
               flows,
               tokenOffer,
+              resolveBundleEpochFromConfigReads(reads),
             ),
           );
         },
@@ -1790,7 +1918,13 @@ export async function executeClick(
     });
     return c.json({ ok: false, status }, status);
   }
-  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow } = terminal;
+  const { payload, campaignCfg, tokenOffer, boundFlow, selectedFlow, kernelRoute } = terminal;
+  // A/B 可观测：把本次内核裁决的来源（flagship/fallback、memo/kv/compiled）写入 AE context，
+  // 否则 kernel 命中路径无法按变体/来源拆分指标。非 kernel 路径展开为空对象，不改变既有 AE 结构。
+  const kernelRouteContextOf = (route: Selection["kernelRoute"]): Record<string, string> =>
+    route ? { kernelFlagSource: route.flagSource, kernelBundleSource: route.bundleSource } : {};
+  // terminal 自身命中 kernel 用自身；否则回落到入口内核裁决（canary 选出的 send_to_campaign 转走链）。
+  const kernelRouteContext = kernelRouteContextOf(kernelRoute ?? entryKernelRoute);
   // #664 H4：终端 flow 名额退还收拢到单一 try/finally（默认未交付即退还，只有实际交付前才置 true）。
   const releaseTerminalReservation = () =>
     releaseFlowCap(payload.campaignId, selectedFlow?.flowId ?? "", terminal.capReservationId);
@@ -2041,6 +2175,7 @@ export async function executeClick(
         if (parent.selectedFlow?.collectClicks === false) continue;
         writeClick({
           ...collection,
+          context: { ...collection.context, ...kernelRouteContextOf(parent.kernelRoute) },
           campaignId: parent.payload.campaignId,
           clickId,
           offerId: "",
@@ -2197,6 +2332,7 @@ export async function executeClick(
             ...collection,
             context: {
               ...collection.context,
+              ...kernelRouteContext,
               outboundAction: result.landingId ? "landing" : "redirect",
               ...(result.url ? { destinationUrl: result.url.slice(0, 512) } : {}),
             },
@@ -2382,6 +2518,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: "direct_redirect",
             offerUrl: schemaTarget.directUrl.slice(0, 512),
             destinationUrl: targetUrl.slice(0, 512),
@@ -2496,6 +2633,7 @@ export async function executeClick(
           ...collection,
           context: {
             ...collection.context,
+            ...kernelRouteContext,
             outboundAction: actionType,
           },
           campaignId: payload.campaignId,
@@ -2797,6 +2935,7 @@ export async function executeClick(
         // 同时记录 cfgSrc / capSrc，供 AE SQL 统计全局热路径缓存达成率。
         context: {
           ...collection.context,
+          ...kernelRouteContext,
           outboundAction: landingHtml
             ? "landing"
             : !offer.redirectType || offer.redirectType === "302"

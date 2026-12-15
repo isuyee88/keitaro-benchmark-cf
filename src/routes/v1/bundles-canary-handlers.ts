@@ -3,9 +3,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Env } from "../../types";
 import { compileBundleFromLiveConfig } from "../../lib/click-kernel-canary";
 import { clickKernelBundleKey, parseCanaryCampaignIds, publishClickKernelBundle } from "../../lib/click-kernel-store";
-import { contentKvCacheTtlSeconds } from "../../lib/env-tuning";
 import { loadLiveClickConfig } from "../../lib/live-click-config";
-import { invalidateConfigForEntity, liveConfigCacheTtlSeconds } from "../../lib/live-config-cache";
+import { contentWriteTtlSeconds, invalidateConfigForEntity } from "../../lib/live-config-cache";
 import { v1Err, v1Ok } from "../../lib/v1-contracts";
 import type { V1Adapters } from "../../lib/v1-ports";
 import { readRuntimeConfigState } from "../../lib/v1-runtime-config";
@@ -150,9 +149,11 @@ export async function handleBundlePublish(c: Context<{ Bindings: Env }>, adapter
     outcome: res.outcome,
     onCommitted: async () => {
       if (c.env.DOMAIN_CONFIG_CACHE) {
-        const ttl = Math.max(liveConfigCacheTtlSeconds(c.env), contentKvCacheTtlSeconds(c.env));
+        const ttl = contentWriteTtlSeconds(c.env);
         await publishClickKernelBundle(c.env.DOMAIN_CONFIG_CACHE, res.bundle, ttl).catch(() => false);
-        await invalidateConfigForEntity(c.env, "campaign", campaignId).catch(() => {});
+        // `campaigns` 是 affectedCampaignIds 支持的定向实体；旧值单数 "campaign" 会落入
+        // entity-unsupported → 保守全局 bump，使每次 bundle 发布都清空全站版本（#1511 评论核实）。
+        await invalidateConfigForEntity(c.env, "campaigns", campaignId, "v1").catch(() => {});
       }
     },
   });

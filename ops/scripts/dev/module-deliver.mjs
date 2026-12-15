@@ -17,6 +17,7 @@
  *   node ops/scripts/dev/module-deliver.mjs pr      --dir <path> --branch <b> --title <t> --body <file>
  *   node ops/scripts/dev/module-deliver.mjs ci      --pr <n> [--wait <sec>]
  *   node ops/scripts/dev/module-deliver.mjs merge   --pr <n> [--force-nonblocking]
+ *   node ops/scripts/dev/module-deliver.mjs issue   --title <t> [--body <file>] [--labels a,b]
  *
  * 退出码：0 成功；1 失败；2 前置不满足（如阻塞门禁红）。
  */
@@ -28,6 +29,7 @@ import { resolve } from "node:path";
 import { appendEvent } from "./agent-inbox.mjs";
 import { REQUIRED_GATES, autoMergeStrategy, classifyChecks, requiredReady } from "./delivery-gates.mjs";
 import { buildGhEnv } from "./net-env.mjs";
+import { appendSessionRoute, currentSessionId } from "./session-routes.mjs";
 
 /** 跨平台同步等待：Windows 没有可靠的 `sleep`，用 Atomics.wait。 */
 function sleepSync(ms) {
@@ -256,6 +258,10 @@ function pr() {
     process.exit(1);
   }
   console.log(`[ok] PR ${url}`);
+  // 会话路由：记录 PR → 发起会话（bridge 按 pr/sha/branch 精确回传 CI/部署结果）。
+  const prNum = Number((/\/pull\/(\d+)/.exec(url) || [])[1]);
+  const headSha = run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim();
+  if (prNum) appendSessionRoute(dir, { kind: "pr", branch, pr: prNum, sha: headSha, title });
 }
 
 /** 5) CI 判定：只把 4 个阻塞门禁当门禁；e2e/perf/codex 为已知非阻塞。 */
@@ -306,6 +312,20 @@ function ci() {
 }
 
 /** 6) 合并（仅在无阻塞失败时；若分支落后 main 则先 update-branch 保证 head tree 与 main 一致）。 */
+function recordMergedRoute(prNum) {
+  const r = runGh(
+    ["pr", "view", String(prNum), "--repo", "isuyee88/keitaro-benchmark-cf", "--json", "mergeCommit"],
+    REPO,
+    { allowFail: true, quiet: true },
+  );
+  try {
+    const oid = JSON.parse(r.out)?.mergeCommit?.oid;
+    if (oid) appendSessionRoute(REPO, { kind: "merged", pr: Number(prNum), mergeSha: oid });
+  } catch {
+    /* routing record is best-effort */
+  }
+}
+
 function merge() {
   const prNum = arg("pr");
   if (!prNum) throw new Error("merge 需要 --pr");
@@ -332,15 +352,16 @@ function merge() {
   }
   runGh(["pr", "merge", prNum, "--repo", "isuyee88/keitaro-benchmark-cf", "--merge", "--delete-branch=false"], REPO);
   console.log(`[ok] PR #${prNum} merged`);
+  recordMergedRoute(prNum);
 }
 
 /**
  * 7) merge-when-ready —— 交付的「阻塞门禁绿→直接合并」兜底。
  * GitHub 在「非 required 检查 red」时也会拒绝 arm auto-merge（enablePullRequestAutoMerge unstable）。
- * 本命令轮询直到 4 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且不再运行，然后直接合并；
- * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（与仓库「e2e 非阻塞」契约一致）。
+ * 本命令轮询直到 5 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且无阻塞 running，然后直接合并；
+ * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（e2e 已迁至独立异步 e2e-report.yml，只作参考）。
  * 用法：module-deliver.mjs merge-when-ready --pr <n> [--wait <秒，默认 1200>] [--early]
- *   --early：lint/unit/cloudflare 阻塞门禁全绿且无阻塞 running 即合并，不等慢速非阻塞 e2e 结束（治 flaky e2e 卡合并）。
+ *   --early：历史兼容参数；现默认即只等阻塞门禁（不再等非阻塞 e2e）。
  */
 function mergeWhenReady() {
   const prNum = arg("pr");
@@ -378,11 +399,11 @@ function mergeWhenReady() {
       notifyLocalWebhook({ stage: "merge-when-ready", pr: Number(prNum), ok: false, error: message });
       process.exit(2);
     }
-    // --early：required 全绿即合并，不等非阻塞 e2e；默认要求所有 check 都结束。
-    if (earlyReady || (ready && !running.length)) {
+    // 只等阻塞门禁：required 全绿且无 blocking running 即合并；非阻塞 e2e/perf/codex 失败或仍在跑不阻塞。
+    if (earlyReady || ready) {
       console.log(
         `[merge-when-ready] ok 阻塞门禁全绿` +
-          (early && earlyReady ? "（--early 提前合并，不等非阻塞 e2e）" : "") +
+          (early ? "（--early，历史兼容）" : "") +
           (state.nonBlockingFail.length
             ? `（非阻塞失败：${state.nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
             : ""),
@@ -421,13 +442,14 @@ function mergeWhenReady() {
  */
 function notifyLocalWebhook(payload) {
   // 先写耐久收件箱：receiver 不在时也不丢事件；HTTP 只是“唤醒”通道。
+  const routedPayload = { ...payload, sessionId: payload.sessionId ?? currentSessionId() };
   try {
     appendEvent(
       {
         source: "local",
         project: "track",
         kind: payload.stage ?? "local",
-        ...payload,
+        ...routedPayload,
         at: new Date().toISOString(),
       },
       REPO,
@@ -449,7 +471,7 @@ function notifyLocalWebhook(payload) {
     process.execPath,
     [
       "-e",
-      `fetch(${JSON.stringify(url)},{method:"POST",headers:{"content-type":"application/json","x-local-token":${JSON.stringify(secret)}},body:${JSON.stringify(JSON.stringify(payload))}}).catch(()=>{})`,
+      `fetch(${JSON.stringify(url)},{method:"POST",headers:{"content-type":"application/json","x-local-token":${JSON.stringify(secret)}},body:${JSON.stringify(JSON.stringify(routedPayload))}}).catch(()=>{})`,
     ],
     { cwd: REPO, encoding: "utf8", timeout: 4000, stdio: "ignore" },
   );
@@ -521,6 +543,7 @@ function autopilot() {
     dir,
     branch,
     title,
+    sessionId: currentSessionId(),
     sha: run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || null,
     steps: {},
     pr: null,
@@ -608,6 +631,7 @@ function autopilot() {
   // 事件里的 sha 必须是**已推送的 head**（提交发生在 autopilot 启动之后），否则回传的是旧 commit。
   receipt.sha = run("git", ["rev-parse", "HEAD"], dir, { allowFail: true }).out.trim() || receipt.sha;
   console.log(`[autopilot] PR #${receipt.pr}`);
+  appendSessionRoute(dir, { kind: "autopilot", branch, pr: receipt.pr, sha: receipt.sha, title });
 
   // 5) 零等待异步模式：能安全 arm auto-merge 就 arm，否则后台等 required 全绿再合并
   if (noWait) {
@@ -683,6 +707,34 @@ function autopilot() {
   ok(wantMerge ? "merged" : "pr-ready");
 }
 
+/**
+ * 8) 创建 GitHub Issue —— Issue 是工作状态唯一来源；供 click-slow-report --issue 等工具复用。
+ *    用法：module-deliver.mjs issue --title <t> [--body <file>] [--labels a,b]
+ */
+function issue() {
+  const title = arg("title");
+  const body = arg("body");
+  const labels = arg("labels");
+  if (!title) throw new Error("issue 需要 --title（可选 --body <file> --labels a,b）");
+  const repo = "isuyee88/keitaro-benchmark-cf";
+  const ghArgs = ["issue", "create", "--repo", repo, "--title", title];
+  if (body) ghArgs.push("--body-file", body);
+  for (const label of labels
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    ghArgs.push("--label", label);
+  }
+  const r = runGh(ghArgs, REPO, { allowFail: true });
+  if (r.code !== 0) {
+    console.error(`[FAIL] 创建 Issue 失败\n${r.out.slice(-800)}`);
+    process.exit(1);
+  }
+  const url = /https:\/\/github\.com\/[^\s]+\/issues\/\d+/.exec(r.out)?.[0] ?? r.out.trim();
+  console.log(url);
+  return url;
+}
+
 /** 追加一行 JSONL 收据：供下一轮或外部 watcher 以「拉」方式获知结果，无需公网 webhook。 */
 function writeReceipt(path, receipt) {
   try {
@@ -693,7 +745,7 @@ function writeReceipt(path, receipt) {
 }
 
 const cmd = process.argv[2];
-const table = { setup, verify, baseline, pr, ci, merge, "merge-when-ready": mergeWhenReady, autopilot };
+const table = { setup, verify, baseline, pr, ci, merge, "merge-when-ready": mergeWhenReady, autopilot, issue };
 if (!table[cmd]) {
   console.error(`用法: node ops/scripts/dev/module-deliver.mjs <${Object.keys(table).join("|")}> [--flags]`);
   process.exit(1);

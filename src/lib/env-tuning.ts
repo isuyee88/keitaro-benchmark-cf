@@ -7,6 +7,7 @@
  */
 import type { Env } from "../types";
 import { getRuntimeTunablesSync } from "./runtime-tunables";
+import { CACHE_L0_TTL_MS } from "./tiered-cache";
 
 export function parseEnvInt(raw: string | number | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
@@ -253,6 +254,16 @@ export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TT
   if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
   return parseEnvInt(env?.FLOW_CLICK_COUNT_TTL_MS, 5_000, 1_000, 60_000);
 }
+
+/**
+ * 22. L0（isolate memo）TTL：Flagship `l0TtlMs` 优先，缺省 CACHE_L0_TTL_MS（15s），夹在 1s..60s。
+ * 当前用于 click-kernel 编译快照的 L0；key 含 epoch，调长只延长旧代次在 isolate 内的复用，不引入可见陈旧。
+ */
+export function l0MemoTtlMs(): number {
+  const tuned = getRuntimeTunablesSync()?.l0TtlMs;
+  if (tuned !== undefined) return Math.max(1_000, Math.min(60_000, tuned));
+  return CACHE_L0_TTL_MS;
+}
 /**
  * IP 声誉代际指针缓存 TTL（秒），默认 86400s（24 小时），允许 5..604800s；
  * 未设 IPDB_GENERATION_TTL_SEC 时，兼容读取旧毫秒变量 IPDB_GENERATION_TTL_MS / 1000。
@@ -311,9 +322,41 @@ export function ipdbBucketCacheTtlSeconds(env?: Partial<Pick<Env, "IPDB_BUCKET_C
   if (tuned !== undefined) return tuned;
   return parseEnvInt(env?.IPDB_BUCKET_CACHE_TTL_SEC, 86_400, 60, 604_800);
 }
+
+/**
+ * IPDB 桶读取模式（#IP-Rep-Opt）：
+ *  - `flat`（默认）：扁平 CIDR 快照主路；主路未命中回退 D1 就近副本 → KV；
+ *  - `d1`：D1 读复制就近副本 → KV；
+ *  - `kv`：仅走 KV（现状，一键回退）。
+ */
+export type IpdbReadMode = "flat" | "d1" | "kv";
+export function clickIpdbReadMode(env?: Partial<Pick<Env, "CLICK_IPDB_READ_MODE">>): IpdbReadMode {
+  const raw = String(env?.CLICK_IPDB_READ_MODE ?? "flat")
+    .trim()
+    .toLowerCase();
+  if (raw === "kv") return "kv";
+  if (raw === "d1") return "d1";
+  return "flat";
+}
+
 /** #D-C：慢请求日志阈值（ms，默认 1000，允许 100..10000）。 */
 export function slowRequestLogMs(env?: Partial<Pick<Env, "SLOW_REQUEST_LOG_MS">>): number {
   return parseEnvInt(env?.SLOW_REQUEST_LOG_MS, 1_000, 100, 10_000);
+}
+/**
+ * bot_enforce 冷 colo IPDB 同步等待预算（ms）：默认 0=strict（行为与现状一致，不降级判定）。
+ * Flagship `botIpdbSyncBudgetMs`（0..1000 的 number）优先；否则读 env `BOT_IPDB_SYNC_BUDGET_MS`，
+ * 有限数值夹到 0..1000，非数字回落默认 0。设为 >0 时仅 bot_enforce 且无 routing/execution 等待的点击
+ * 最多等该预算，超时用便宜证据继续 302，IPDB 结果由 waitUntil 异步补齐 AE/DO。
+ */
+export function botIpdbSyncBudgetMs(env?: Partial<Pick<Env, "BOT_IPDB_SYNC_BUDGET_MS">>): number {
+  const tuned = getRuntimeTunablesSync()?.botIpdbSyncBudgetMs;
+  if (typeof tuned === "number" && Number.isFinite(tuned) && tuned >= 0 && tuned <= 1_000) return Math.round(tuned);
+  const raw = env?.BOT_IPDB_SYNC_BUDGET_MS;
+  if (raw === undefined || raw === null || raw === "") return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1_000, Math.round(n)));
 }
 /** #D-C：已封口历史点击列表缓存 TTL（秒，默认 3600，允许 60..86400）。 */
 export function closedClicksCacheTtlSeconds(env?: Partial<Pick<Env, "CLOSED_CLICKS_CACHE_TTL">>): number {

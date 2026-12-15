@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   backfillConversionIntervalMinutes,
+  botIpdbSyncBudgetMs,
   capacityHighWatermarkTtlMs,
+  clickIpdbReadMode,
   clickRawContextMode,
   closedClicksCacheTtlSeconds,
   configPrewarmActiveWindowHours,
@@ -138,6 +140,28 @@ describe("D-C first-batch cache TTL env vars", () => {
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "604800" })).toBe(604_800);
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "30" })).toBe(86_400);
     expect(ipdbBucketCacheTtlSeconds({ IPDB_BUCKET_CACHE_TTL_SEC: "bad" })).toBe(86_400);
+  });
+  it("botIpdbSyncBudgetMs defaults 0 (strict), accepts 1..1000, clamps finite env values, ignores junk", () => {
+    expect(botIpdbSyncBudgetMs()).toBe(0);
+    expect(botIpdbSyncBudgetMs({})).toBe(0);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "0" })).toBe(0);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "80" })).toBe(80);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "1000" })).toBe(1_000);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "2000" })).toBe(1_000); // clamp 上界
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "-5" })).toBe(0); // clamp 下界
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "80.4" })).toBe(80); // 取整
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "bad" })).toBe(0);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "" })).toBe(0);
+  });
+  it("clickIpdbReadMode defaults to flat and accepts flat|d1|kv (unknown values fall back to flat)", () => {
+    expect(clickIpdbReadMode()).toBe("flat");
+    expect(clickIpdbReadMode({})).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "flat" })).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "d1" })).toBe("d1");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: " KV " })).toBe("kv");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "D1" })).toBe("d1");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "unknown" })).toBe("flat");
+    expect(clickIpdbReadMode({ CLICK_IPDB_READ_MODE: "" })).toBe("flat");
   });
   it("configSelectorSwrSeconds defaults 30, allows 0..300 (0 disables SWR)", () => {
     expect(configSelectorSwrSeconds()).toBe(30);

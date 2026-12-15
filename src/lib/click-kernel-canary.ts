@@ -4,6 +4,8 @@
  * 契约：
  * - 仅当 `CLICK_KERNEL_MODE=canary` 且当前 Campaign 命中 `CLICK_KERNEL_CANARY_CAMPAIGNS` 白名单时接管选流；
  * - 同步执行零 D1/KV/AE 读写：将已缓存 `LiveConfig` 投影为单键 `ClickKernelBundle`，交由 `evaluateClickKernel` 纯核裁决；
+ * - #1510：liveConfig 已加载时 L0 miss 直接本地编译 bundle（实测 c59 0.55ms / c61 0.11ms），不再为 ~1KB
+ *   预编译快照付冷 colo 160–240ms 的跨区 KV 读；KV 单键快照仅作 liveConfig 不可用/编译失败时的回退；
  * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
  */
 import {
@@ -23,12 +25,14 @@ import {
   parseCanaryCampaignIds,
   readClickKernelBundleCached,
   shouldUseClickKernelCanary,
+  type BundleReadOptions,
   type ClickKernelCanaryEnv,
 } from "./click-kernel-store";
 import type { FlowConfig } from "./flow-config";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
 import type { KvLike } from "../infra/cache";
+import { contentKvCacheTtlSeconds, l0MemoTtlMs } from "./env-tuning";
 
 export function resolveBundleEpochFromConfigReads(
   reads: Partial<Record<string, { state?: string; token?: string | null }>> | undefined,
@@ -43,16 +47,19 @@ export async function readCanaryBundleFromKv(
   kv: KvLike | null | undefined,
   campaignId: string,
   epoch?: string | null,
-): Promise<{ source: "memo" | "kv" | "miss"; bundle: ClickKernelBundle | null }> {
+  options?: BundleReadOptions,
+): Promise<{ source: "memo" | "kv" | "compiled" | "miss"; bundle: ClickKernelBundle | null }> {
   const targetEpoch = epoch?.trim();
   if (!targetEpoch) return { source: "miss", bundle: null };
-  return readClickKernelBundleCached(kv, targetEpoch, campaignId);
+  return readClickKernelBundleCached(kv, targetEpoch, campaignId, options);
 }
 
 export interface ClickKernelCanaryExecEnv extends ClickKernelCanaryEnv {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
   /** 覆盖聚合 flag 键名（默认 `click-kernel-routing`），无需改代码即可指向真实 flag。 */
   CLICK_KERNEL_FLAG_KEY?: string;
+  /** 内容键 KV 读 cacheTtl（秒）；作为 kernel 快照 KV 读的边缘缓存 TTL。 */
+  CLICK_CONFIG_KV_CACHE_TTL_SEC?: string;
   FLAGS?: FlagshipBindingLike;
 }
 
@@ -87,19 +94,70 @@ export function createFlagshipProvider(binding: FlagshipBindingLike | undefined)
   };
 }
 
-export async function resolveRuntimeClickKernelFlags(opts: {
+/** kernel 路由 flag 求值的 isolate memo 窗口（与 runtime-tunables 的 5s memo 一致）。 */
+const KERNEL_FLAGS_MEMO_MS = 5_000;
+/** 有界 memo/单飞容量：不同 campaign/host/country 组合偶发并发时不无限增长。 */
+const KERNEL_FLAGS_MEMO_MAX_ENTRIES = 64;
+
+interface ResolvedClickKernelFlagsResult {
+  source: "flagship" | "fallback";
+  flags: ClickKernelRuntimeFlags;
+}
+
+let kernelFlagsGeneration = 0;
+const kernelFlagsMemo = new Map<string, { at: number; value: ResolvedClickKernelFlagsResult }>();
+const kernelFlagsInFlight = new Map<string, Promise<ResolvedClickKernelFlagsResult>>();
+const flagsBindingIds = new WeakMap<object, number>();
+let nextFlagsBindingId = 0;
+
+/** 测试隔离用：清空 memo 与单飞；代次 +1 使在途求值结果不再回填。 */
+export function resetClickKernelFlagsMemo(): void {
+  kernelFlagsGeneration += 1;
+  kernelFlagsMemo.clear();
+  kernelFlagsInFlight.clear();
+}
+
+export interface ClickKernelFlagsInput {
   env: ClickKernelCanaryExecEnv | undefined;
   campaignId: string;
   host?: string;
   country?: string;
-}): Promise<{ source: "flagship" | "fallback"; flags: ClickKernelRuntimeFlags }> {
+  /** Flagship 求值超时（ms）；超时回退 env flags，后台在途求值完成后仍会回填 memo。 */
+  flagTimeoutMs?: number;
+}
+
+/**
+ * 冷 isolate 首次 Flagship `getObjectDetails` 会初始化 binding（生产实测 ~170–200ms），
+ * 若在 select-flow 内 await 会把首击拖到 ~200ms；c59 的 canary 判定对 env fallback 与 Flagship
+ * 当前值一致，因此设置短超时：超时先用 env fallback 完成选流，真实 Flagship 结果落地后回填 memo。
+ */
+export const KERNEL_FLAGS_TIMEOUT_MS = 25;
+
+function flagsBindingId(binding: FlagshipBindingLike | undefined): number {
+  if (!binding || typeof binding !== "object") return 0;
+  let id = flagsBindingIds.get(binding);
+  if (id === undefined) {
+    nextFlagsBindingId += 1;
+    id = nextFlagsBindingId;
+    flagsBindingIds.set(binding, id);
+  }
+  return id;
+}
+
+function kernelFlagsMemoKey(opts: ClickKernelFlagsInput): string {
+  return [
+    flagsBindingId(opts.env?.FLAGS),
+    (opts.env?.CLICK_KERNEL_FLAG_KEY ?? "").trim() || "click-kernel-routing",
+    opts.campaignId,
+    opts.host ?? "",
+    opts.country ?? "",
+  ].join("|");
+}
+
+function resolveUncachedKernelFlags(opts: ClickKernelFlagsInput): Promise<ResolvedClickKernelFlagsResult> {
   return resolveClickKernelFlags({
     provider: createFlagshipProvider(opts.env?.FLAGS),
-    envFallback: {
-      mode: normalizeKernelMode(opts.env?.CLICK_KERNEL_MODE),
-      canaryCampaignIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
-      blockedOfferIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
-    },
+    envFallback: fallbackKernelFlags(opts.env),
     flagKey: opts.env?.CLICK_KERNEL_FLAG_KEY,
     context: {
       campaignId: opts.campaignId,
@@ -107,6 +165,69 @@ export async function resolveRuntimeClickKernelFlags(opts: {
       ...(opts.country ? { country: opts.country } : {}),
     },
   });
+}
+
+function fallbackKernelFlags(env: ClickKernelCanaryExecEnv | undefined): ClickKernelRuntimeFlags {
+  return {
+    mode: normalizeKernelMode(env?.CLICK_KERNEL_MODE),
+    canaryCampaignIds: parseCanaryCampaignIds(env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
+    blockedOfferIds: parseCanaryCampaignIds(env?.CLICK_KERNEL_BLOCKED_OFFERS),
+  };
+}
+
+function fallbackKernelFlagsResult(opts: ClickKernelFlagsInput): ResolvedClickKernelFlagsResult {
+  return { source: "fallback", flags: fallbackKernelFlags(opts.env) };
+}
+
+function withFlagsTimeout(
+  task: Promise<ResolvedClickKernelFlagsResult>,
+  timeoutMs: number,
+  fallback: ResolvedClickKernelFlagsResult,
+): Promise<ResolvedClickKernelFlagsResult> {
+  if (!(timeoutMs > 0)) return task;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    task,
+    new Promise<ResolvedClickKernelFlagsResult>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+export async function resolveRuntimeClickKernelFlags(
+  opts: ClickKernelFlagsInput,
+): Promise<ResolvedClickKernelFlagsResult> {
+  const key = kernelFlagsMemoKey(opts);
+  const now = Date.now();
+  const memo = kernelFlagsMemo.get(key);
+  if (memo && now - memo.at <= KERNEL_FLAGS_MEMO_MS) return memo.value;
+  const timeoutMs = opts.flagTimeoutMs ?? KERNEL_FLAGS_TIMEOUT_MS;
+  const fallback = fallbackKernelFlagsResult(opts);
+  const inFlight = kernelFlagsInFlight.get(key);
+  if (inFlight) return withFlagsTimeout(inFlight, timeoutMs, fallback);
+  const generation = kernelFlagsGeneration;
+  const task = resolveUncachedKernelFlags(opts)
+    .then((resolved) => {
+      // 只缓存真实 Flagship 命中（昂贵路径）；fallback 由 env 兜底，廉价且应随 env 变化立即生效。
+      // reset 后才落定的在途结果不回填（代次守卫），避免测试隔离被迟到回填污染。
+      if (generation === kernelFlagsGeneration && resolved.source === "flagship") {
+        kernelFlagsMemo.set(key, { at: now, value: resolved });
+        while (kernelFlagsMemo.size > KERNEL_FLAGS_MEMO_MAX_ENTRIES) {
+          const oldest = kernelFlagsMemo.keys().next().value;
+          if (oldest === undefined) break;
+          kernelFlagsMemo.delete(oldest);
+        }
+      }
+      return resolved;
+    })
+    .finally(() => {
+      if (kernelFlagsInFlight.get(key) === task) kernelFlagsInFlight.delete(key);
+    });
+  kernelFlagsInFlight.set(key, task);
+  // 超时只影响本次调用（回退 env）；真实 Flagship 结果仍在后台完成并回填 memo（代次守卫不变）。
+  return withFlagsTimeout(task, timeoutMs, fallback);
 }
 
 export interface TrySelectCanaryInput {
@@ -234,7 +355,19 @@ export async function trySelectFlowWithClickKernelFromKv(
     flags.mode === "canary" &&
     (flags.canaryCampaignIds.includes("*") || flags.canaryCampaignIds.includes(opts.campaignId));
   if (!enabled) return null;
-  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch).catch(() => ({
+  const targetEpoch = opts.epoch?.trim();
+  const live = opts.liveConfig;
+  // #1510 根因：冷 isolate 首次 canary 点击在 select-flow 内 await 跨区 KV 读 bundle:v1:<epoch>:<campaignId>
+  // （实测 160–242ms，而 bundle 仅 ~1KB）；同节点热 isolate 走 L0 memo 仅 ~5ms。
+  // liveConfig 已在 config 阶段加载完成且与 epoch 同代，同一纯编译函数 compileBundleFromLiveConfig
+  // 实测 <1ms → L0 miss 时直接本地编译并回填 L0（source="compiled"），KV 仅作回退。
+  const compile =
+    live?.campaign && targetEpoch ? () => compileBundleFromLiveConfig(opts.campaignId, targetEpoch, live) : undefined;
+  const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch, {
+    cacheTtlSeconds: contentKvCacheTtlSeconds(opts.env),
+    l0TtlMs: l0MemoTtlMs(),
+    ...(compile ? { compile } : {}),
+  }).catch(() => ({
     source: "miss" as const,
     bundle: null,
   }));

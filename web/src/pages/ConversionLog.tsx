@@ -18,6 +18,7 @@ import { useDisplayTimezone } from "../lib/display-timezone";
 import { parseConversionCursor, readLogLocation, resetLogObservation, writeLogLocation } from "../lib/log-query";
 import { orderedColumns } from "../lib/column-order";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
+import { queryKeys } from "../lib/query-keys";
 import FilterDialog from "../components/FilterDialog";
 import MantineLogTable, { type MantineLogColumn } from "../components/MantineLogTable";
 import MantinePager from "../components/MantinePager";
@@ -114,7 +115,17 @@ function ConversionLogView({
 
   const query = useQuery({
     // #141-B：sort 属请求契约——变化换缓存键并重置分页（游标只对默认 created_at 排序有效）。
-    queryKey: ["conversions", since, until, filters, pageSize, cursor, page, sort, contextSnapshotIso, log.revision],
+    queryKey: queryKeys.logs.conversions({
+      since,
+      until,
+      filters,
+      pageSize,
+      cursor,
+      page,
+      sort,
+      contextSnapshotIso,
+      revision: log.revision,
+    }),
     queryFn: () =>
       fetchConversions({
         sinceIso: since,
@@ -192,18 +203,17 @@ function ConversionLogView({
     const nextCursor = sort ? undefined : { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
     void qc
       .prefetchQuery({
-        queryKey: [
-          "conversions",
+        queryKey: queryKeys.logs.conversions({
           since,
           until,
           filters,
           pageSize,
-          sort ? cursor : nextCursor,
-          page + 1,
+          cursor: sort ? cursor : nextCursor,
+          page: page + 1,
           sort,
           contextSnapshotIso,
-          log.revision,
-        ],
+          revision: log.revision,
+        }),
         queryFn: () =>
           fetchConversions({
             sinceIso: since,

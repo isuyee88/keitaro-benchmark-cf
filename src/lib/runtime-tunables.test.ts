@@ -8,11 +8,13 @@ import {
 } from "./runtime-tunables";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 import {
+  botIpdbSyncBudgetMs,
   capacityHighWatermarkTtlMs,
   configSelectorMemoMs,
   contentKvCacheTtlSeconds,
   flowClickCountTtlMs,
   ipdbBucketCacheTtlSeconds,
+  l0MemoTtlMs,
   selectorEdgeCacheTtlSeconds,
 } from "./env-tuning";
 import { type FlagshipBindingLike } from "../core/click-kernel/flags";
@@ -52,6 +54,8 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
         contentKvCacheTtlSeconds: 120,
         selectorEdgeTtlSeconds: 60,
         flowClickCountTtlMs: 9_000,
+        l0TtlMs: 12_000,
+        botIpdbSyncBudgetMs: 80,
       },
       reason: "static",
     }));
@@ -68,11 +72,16 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
     expect(contentKvCacheTtlSeconds({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "2592000" } as never)).toBe(120);
     expect(selectorEdgeCacheTtlSeconds({ CONFIG_SELECTOR_EDGE_TTL_SEC: "0" } as never)).toBe(60);
     expect(flowClickCountTtlMs({ FLOW_CLICK_COUNT_TTL_MS: "5000" } as never)).toBe(9_000);
+    expect(l0MemoTtlMs()).toBe(12_000);
+    // bot_enforce IPDB 预算：Flagship 优先于 env（env 设 0=strict 也被覆盖）。
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "0" } as never)).toBe(80);
 
     // memo 过期 → env 兜底（行为与今天完全一致）。
     vi.setSystemTime(1_000 + 5_001);
     expect(getRuntimeTunablesSync()).toBeNull();
     expect(liveConfigCacheTtlSeconds({ CLICK_CONFIG_CACHE_TTL: "300" } as never)).toBe(300);
+    expect(l0MemoTtlMs()).toBe(15_000);
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "0" } as never)).toBe(0);
     resetRuntimeTunables();
   });
 
@@ -82,6 +91,25 @@ describe("runtime-tunables（Flagship 免部署调参，env 兜底）", () => {
       await readRuntimeTunables(bindingWith(bad as unknown as FlagshipBindingLike["getObjectDetails"])),
     ).toBeNull();
     expect(runtimeTunablesSchema.safeParse({ configCacheTtlSeconds: 42 }).success).toBe(true);
+  });
+
+  it("botIpdbSyncBudgetMs schema：缺省合法（strict），int 0..1000，越界/小数/非数字拒绝", () => {
+    expect(runtimeTunablesSchema.safeParse({}).success).toBe(true);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: 0 }).success).toBe(true);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: 80 }).success).toBe(true);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: 1000 }).success).toBe(true);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: -1 }).success).toBe(false);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: 1001 }).success).toBe(false);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: 80.5 }).success).toBe(false);
+    expect(runtimeTunablesSchema.safeParse({ botIpdbSyncBudgetMs: "80" }).success).toBe(false);
+  });
+
+  it("botIpdbSyncBudgetMs 越界的 Flagship 值整体 fail-open 为 null（回落 env 默认 strict）", async () => {
+    const bad = vi.fn(async () => ({ flagKey: "runtime-tunables", value: { botIpdbSyncBudgetMs: 1001 } }));
+    expect(
+      await readRuntimeTunables(bindingWith(bad as unknown as FlagshipBindingLike["getObjectDetails"])),
+    ).toBeNull();
+    expect(botIpdbSyncBudgetMs({ BOT_IPDB_SYNC_BUDGET_MS: "0" } as never)).toBe(0);
   });
 
   it("preload 后台预热：defer 收到任务，memo 落定后同步 getter 生效", async () => {

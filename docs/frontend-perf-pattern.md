@@ -33,21 +33,20 @@
 
 | 路由 | 页面 useQuery key（首屏默认） | 预取 key | 命中 |
 |---|---|---|---|
-| `/` Dashboard | `["dash","campaigns"]`（无参数） | 同左 | ✅ 完全确定性 |
-| `/` Dashboard | `["dash","summary",since,until,""]`、`["dash","recent",since,until,""]` | 同左（同 5 分钟桶） | ✅ 默认 24h 窗口桶化，悬停/点击落同桶即命中 |
-| `/reports/clicks` | `["clicks",since,until,[],25,undefined,0,null,revision]` | `["clicks",since,until,[],25,undefined,0,null]` | 🟡 确定性前缀逐字一致；尾部 `revision` 为每挂载随机值，无法预知 |
-| `/reports/conversions` | `["conversions",since,until,[],25,undefined,0,null,ctxSnapshot,revision]` | `["conversions",since,until,[],25,undefined,0,null]` | 🟡 同上（还含 `contextSnapshotIso`） |
-| `/maintenance/logs` | `["rollup-status","maintenance",revision,0,undefined,"",""]` 等 | 同形（随机 revision 占位） | 🟡 预热 API；revision 中段嵌入无法命中缓存 |
+| `/` Dashboard | `["dash","bootstrap",since,until,"","hour",dims,needSummary,needRecent,null]` | 同左（共用 `dashboardBootstrapQueryKey`；是否带 campaigns 由缓存决定） | ✅ 完全确定性 |
+| `/reports/clicks` | `queryKeys.logs.clicks({... , revision})` | 无数据预取（只预加载 chunk） | — 悬停无法预知挂载 revision；不得为凑命中删除 revision |
+| `/reports/conversions` | `queryKeys.logs.conversions({... , contextSnapshotIso, revision})` | 无数据预取（只预加载 chunk） | — 同上 |
+| `/maintenance/logs` | `queryKeys.logs.maintenance.*(window.revision, ...)` 等 | 无数据预取（只预加载 chunk） | — 每挂载随机 snapshot/revision 无法预知 |
 | `/maintenance/s2s-logs` | `["s2s-logs","queue",{空筛选},null]` | 同左 | ✅ 完全确定性 |
 | `/trends` | `["trends","day",since,undefined,{}]` | 同左 | ✅ |
-| `/campaigns|offers|…` | `["entities",name,"mantine",{…运行时状态}]` | `["prefetch-entity-list",entity]` | ⛔ 保持原样（见 §3） |
+| `/campaigns|offers|…` | `["entities",name,"mantine",{…状态}]`（`queryKeys.entities.list`） | 同左（默认首屏参数 + 当前会话身份 + 同一列可见性） | ✅ 无查询串的普通路径；带查询串深链只预加载 chunk（见 §4） |
 
 > `since/until` 的取值函数必须与页面一致，否则连确定性前缀都对不上：
 > - 日志页（clicks/conversions）走 [`use-log-query.ts`](../web/src/lib/use-log-query.ts) 的
 >   `logRangeBounds`（**非桶化**，毫秒精度）。
 > - Dashboard 走 [`DateRange.tsx`](../web/src/components/DateRange.tsx) 的 `rangeBounds`
 >   （小时窗口**桶化到 5 分钟**）。
-> - 预取实现集中在 `prefetch.ts` 的 `*DefaultQueryKey*` 纯函数，页面与测试共用，防止失配回归。
+> - FE-P0a 已收口键（entities.list/detail、logs、maintenance、dashboard.bootstrap、session.me）统一从 [`query-keys.ts`](../web/src/lib/query-keys.ts) 工厂取得；其余页面键在 FE-P0b/P1 继续迁入。
 
 ## 3. Dashboard / 日志为什么慢，和这次的清理
 
@@ -65,31 +64,33 @@
 
 ### 本次对齐（不改页面取数逻辑）
 
-- 收敛 `*DefaultQueryKey*` 纯函数并让 `prefetchRouteData` 与测试共用，逐位对齐到页面默认首屏 key。
-- 补齐 Dashboard 数据预取：`["dash","campaigns"]`（确定性命中，让 bootstrap 跳过 campaigns 子请求）、
-  `["dash","summary",…]`、`["dash","recent",…]`（5 分钟桶内命中）。
-- 补齐 `/maintenance/logs` 与 `/maintenance/s2s-logs` 的 chunk loader 条目 + prefetchRouteData 分支。
-- 测试新增「聚类 key 匹配断言」：页面 key 的确定性前缀 === 预取 key。
+- FE-P0a 已收口键收敛到 `query-keys.ts` 工厂，页面与 `prefetchRouteData` 共用同一构造规则。
+- Dashboard 预取复用 bootstrap queryKey，由 bootstrap 的 `includeCampaigns` 决定是否补 campaigns。
+- 日志类（clicks / conversions / maintenance）不再写无法命中的孤儿数据键，只预加载 chunk；s2s 保留确定性数据预取。
+- 实体列表从 `["prefetch-entity-list", entity]` 改为与页面默认首屏完全一致的键（见 §4）。
 
 ### 已知边界（诚实的不可命中项）
 
-日志类（clicks/conversions/maintenance System）queryKey 尾部含 **每挂载随机** 的 `revision`
+日志类（clicks/conversions/maintenance System）的 queryKey 含 **每挂载随机** 的 `revision`
 （以及 conversions 的 `contextSnapshotIso`、maintenance 的 `window.revision`）。
-这些值在悬停时无法预知，**不改页面取数逻辑**的前提下无法让预取精确命中同一缓存条目——
-预取对它们的作用退化为「提前触发 API、缩短进入后的首字等待」，确定性前缀的逐字对齐
-保证一旦 key 语义简化即可立即命中。这是有意的取舍，不是遗留缺口。
+这些值在悬停时无法预知；为了不写入无人消费的孤儿键，悬停只做 chunk 预载，不做数据预取。
+`revision` 保留，用于刷新时强制重新观察，不能用删除它来伪造命中率。
 
-## 4. 实体列表（offers 等）为何维持原预取
+## 4. 实体列表默认首屏键对齐
 
-`MantineEntityList` 的 `listQueryKey`（`["entities",name,"mantine",{…}]`）深度依赖
-URL 筛选、默认排序/方向、`sortOptions.sinceIso/untilIso` 与 `listIdentity`（offer/campaign 会话级）
-等运行时状态，悬停时无法静态复现 → 强对齐会变成「写入一个页面永远不会读的孤儿 key」
-甚至预取到错的筛选结果。Offer 等列表当前数据量小、响应快（用户确认够快），故：
-- 保留原 `["prefetch-entity-list",entity]` 预取（不删预取能力）；
-- 不做与 `listQueryKey` 的强对齐，等后续把列表默认首屏 key 的推导下沉为共享纯函数后再统一。
+`MantineEntityList` 的 `listQueryKey` 改由 `queryKeys.entities.list` 生成；悬停预取对无查询串的
+普通路径使用 `defaultEntityListQueryParams`，与页面首屏默认值同源：空筛选、`created_at` desc、
+第 0 页、`ENTITY_UI[name].defaultPageSize ?? 25`。Campaigns 的 `flowCounts` 与页面读取同一份
+`localStorage` 列状态（`entity-columns.ts`），Offers/Campaigns 都携带当前 `sessionIdentity()`；
+queryFn 也传同样的 `includeCapacity` / `includeFlowCounts` / sort / order，保证预取结果就是页面要的结果。
+
+带查询串的深链（如 `/campaigns?state=active`）悬停时无法可靠复现页面筛选状态，只预加载 chunk，
+不写错误筛选结果；原 `["prefetch-entity-list", entity]` 孤儿键已移除。
 
 ## 5. 相关文件
 
-- 引擎与对齐：`web/src/lib/prefetch.ts`（`prefetchRouteData` / `*DefaultQueryKey*`）
+- 引擎与对齐：`web/src/lib/prefetch.ts`（`prefetchRouteData`）
+- 键工厂：`web/src/lib/query-keys.ts`
+- 实体列表默认键与列可见性：`web/src/lib/entity-list-query.ts` · `web/src/lib/entity-columns.ts`
 - 聚类 key 测试：`web/src/lib/prefetch.test.ts`
 - 页面侧取值范围：`web/src/lib/use-log-query.ts` · `web/src/lib/log-query.ts` · `web/src/components/DateRange.tsx`

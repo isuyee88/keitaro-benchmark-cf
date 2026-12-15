@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
-import { serializeBucket } from "../lib/ip-reputation-index";
+import { resetFlatSnapshotMemo } from "../lib/ipdb-flat-cache";
+import { buildIpIndex, serializeBucket } from "../lib/ip-reputation-index";
+import { buildFlatSnapshot, serializeFlatSnapshot } from "../lib/ip-reputation-flat";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
+import type { FlagshipBindingLike } from "../core/click-kernel/flags";
 
 const SECRET = "ip-reputation-test";
 const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
@@ -28,6 +31,8 @@ function indexKv(gen = "t1"): { get: ReturnType<typeof vi.fn> } {
     [`ipdb:idx:${gen}:v4:3`]: serializeBucket([
       { n: "3.5.140.0", b: 22, c: "hosting", r: "dc:aws", s: "aws-ip-ranges" },
     ]),
+    [`ipdb:idx:${gen}:asn:hosting`]: JSON.stringify([16509]),
+    [`ipdb:idx:${gen}:asn:vpn`]: JSON.stringify([9009]),
   };
   return { get: vi.fn(async (key: string) => values[key] ?? null) };
 }
@@ -40,6 +45,8 @@ async function hit(options: {
   ipDb?: { get: ReturnType<typeof vi.fn> } | null;
   cf?: Record<string, unknown>;
   executionCtx?: ExecutionContext;
+  env?: Record<string, unknown>;
+  flags?: FlagshipBindingLike;
 }) {
   const DB = await createTestD1();
   await DB.batch([
@@ -93,6 +100,8 @@ async function hit(options: {
       : options.ipDb === null
         ? {}
         : { IP_DB_CACHE: options.ipDb }),
+    ...(options.env ?? {}),
+    ...(options.flags ? { FLAGS: options.flags } : {}),
   };
   const token = await createCt3().sign(
     {
@@ -123,7 +132,13 @@ async function hit(options: {
 beforeEach(() => {
   vi.restoreAllMocks();
   resetIpReputationGenerationMemo();
+  resetFlatSnapshotMemo();
 });
+
+function flagshipFor(value: unknown): FlagshipBindingLike {
+  const getObjectDetails = vi.fn(async () => ({ flagKey: "ipdb-asn-lists", value, reason: "static" }));
+  return { getObjectDetails } as unknown as FlagshipBindingLike;
+}
 
 describe("IP reputation at the real click boundary", () => {
   it("marks a Mullvad IP as vpn/proxy and keeps the click flowing", async () => {
@@ -149,11 +164,74 @@ describe("IP reputation at the real click boundary", () => {
     expect(ctx).toMatchObject({ ip_class: "hosting", ip_proxy: true, ip_score: 40, ip_reason: ["dc:aws"] });
   });
 
+  it("#IPDB-Flat（方案 C）：flat 模式下点击走内存扁平快照，不读分桶 KV", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-click-flat", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const get = vi.fn(async (key: string) => (key === "ipdb:flat:v3" ? raw : null));
+    const result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat" },
+    });
+    expect(result.host).toBe("matched.example");
+    const point = result.write.mock.calls[0][0];
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
+    // 只允许读取固定扁平快照键；不得回退读 gen/meta/桶。
+    expect(get.mock.calls.map(([k]) => String(k)).filter((k) => k.startsWith("ipdb:idx:"))).toEqual([]);
+    expect(get.mock.calls.map(([k]) => String(k))).toContain("ipdb:flat:v3");
+  });
+
   it("writes clean for an unknown IP", async () => {
     const result = await hit({ ip: "203.0.113.77" });
     const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "clean", ip_proxy: false, ip_score: 0 });
     expect(ctx.ip_reason).toBeUndefined();
+  });
+
+  it("uses Flagship ASN lists when generation matches the active index (bucket empty → hosting)", async () => {
+    const result = await hit({
+      ip: "198.51.100.10",
+      cf: { country: "US", asn: 64500, asOrganization: "Test Hosting ASN" },
+      flags: flagshipFor({ generation: "t1", hosting: [64500], vpn: [] }),
+    });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({
+      ip_class: "hosting",
+      ip_proxy: true,
+      ip_score: 40,
+      ip_reason: ["dc:asn"],
+      ip_src: ["iplogs-datacenter-asns"],
+    });
+  });
+
+  it("ignores Flagship ASN lists when generation is stale (falls back to KV asn lists)", async () => {
+    const result = await hit({
+      ip: "198.51.100.10",
+      cf: { country: "US", asn: 64500, asOrganization: "Test Hosting ASN" },
+      flags: flagshipFor({ generation: "stale-gen", hosting: [64500], vpn: [] }),
+    });
+    // 旧代际名单被忽略；KV 名单只含 16509，64500 未命中且桶为空 → clean（而不是被旧名单误判 hosting）
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "clean", ip_proxy: false, ip_score: 0 });
+  });
+
+  it("stale Flagship ASN lists fall back to the KV asn lists (KV hosting ASN still classified)", async () => {
+    const result = await hit({
+      ip: "198.51.100.11",
+      cf: { country: "US", asn: 16509, asOrganization: "Amazon" },
+      flags: flagshipFor({ generation: "stale-gen", hosting: [64500], vpn: [] }),
+    });
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({
+      ip_class: "hosting",
+      ip_proxy: true,
+      ip_score: 40,
+      ip_reason: ["dc:asn"],
+      ip_src: ["iplogs-datacenter-asns"],
+    });
   });
 
   it("does not classify when the feature is disabled", async () => {
@@ -278,5 +356,55 @@ describe("IP reputation at the real click boundary", () => {
     expect(point.doubles[8]).toBe(80);
     const ctx = JSON.parse(point.blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true, ip_score: 80, ip_reason: ["vpn:mullvad"] });
+  });
+
+  it("#IPDB-Flat：经 ctx.exports.IpdbSnapshot loopback 走缓存入口，不直读 KV 快照", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-loopback", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const fetchMock = vi.fn(
+      async (_request: Request) =>
+        new Response(raw, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+            "cf-cache-status": "HIT",
+          },
+        }),
+    );
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (task: Promise<unknown>) => deferred.push(task),
+      passThroughOnException: () => {},
+      exports: { IpdbSnapshot: { fetch: fetchMock } },
+    } as unknown as ExecutionContext;
+    const get = vi.fn(async () => null);
+    const getObjectDetails = vi.fn(async (_key: string, _defaultValue?: unknown, _context?: unknown) => ({
+      flagKey: "ipdb-asn-lists",
+      value: { generation: "gen-loopback", hosting: [64500], vpn: [] },
+      reason: "static",
+    }));
+    const result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat" },
+      flags: { getObjectDetails } as unknown as FlagshipBindingLike,
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = fetchMock.mock.calls[0][0];
+    expect(new URL(request.url).pathname).toBe("/__ipdb/flat");
+    // 入口命中后不再直读 KV（包括 ipdb:flat:v3 / gen / 桶 / ASN / carrier）。
+    expect(get).not.toHaveBeenCalled();
+    // flat 主路用快照内 ASN，不再等待 Flagship ASN flag（冷 colo 省 ~50ms）。
+    expect(getObjectDetails.mock.calls.filter(([key]) => key === "ipdb-asn-lists")).toEqual([]);
+    expect(result.response.headers.get("server-timing") ?? "").toContain("ipdb-flat:cache:HIT");
+    await Promise.all(deferred);
+    const point = result.write.mock.calls[0][0];
+    const ctx = JSON.parse(point.blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
   });
 });
