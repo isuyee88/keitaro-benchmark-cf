@@ -117,12 +117,21 @@ export function resetClickKernelFlagsMemo(): void {
   kernelFlagsInFlight.clear();
 }
 
-interface ClickKernelFlagsInput {
+export interface ClickKernelFlagsInput {
   env: ClickKernelCanaryExecEnv | undefined;
   campaignId: string;
   host?: string;
   country?: string;
+  /** Flagship 求值超时（ms）；超时回退 env flags，后台在途求值完成后仍会回填 memo。 */
+  flagTimeoutMs?: number;
 }
+
+/**
+ * 冷 isolate 首次 Flagship `getObjectDetails` 会初始化 binding（生产实测 ~170–200ms），
+ * 若在 select-flow 内 await 会把首击拖到 ~200ms；c59 的 canary 判定对 env fallback 与 Flagship
+ * 当前值一致，因此设置短超时：超时先用 env fallback 完成选流，真实 Flagship 结果落地后回填 memo。
+ */
+export const KERNEL_FLAGS_TIMEOUT_MS = 25;
 
 function flagsBindingId(binding: FlagshipBindingLike | undefined): number {
   if (!binding || typeof binding !== "object") return 0;
@@ -148,17 +157,42 @@ function kernelFlagsMemoKey(opts: ClickKernelFlagsInput): string {
 function resolveUncachedKernelFlags(opts: ClickKernelFlagsInput): Promise<ResolvedClickKernelFlagsResult> {
   return resolveClickKernelFlags({
     provider: createFlagshipProvider(opts.env?.FLAGS),
-    envFallback: {
-      mode: normalizeKernelMode(opts.env?.CLICK_KERNEL_MODE),
-      canaryCampaignIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
-      blockedOfferIds: parseCanaryCampaignIds(opts.env?.CLICK_KERNEL_BLOCKED_OFFERS),
-    },
+    envFallback: fallbackKernelFlags(opts.env),
     flagKey: opts.env?.CLICK_KERNEL_FLAG_KEY,
     context: {
       campaignId: opts.campaignId,
       ...(opts.host ? { host: opts.host } : {}),
       ...(opts.country ? { country: opts.country } : {}),
     },
+  });
+}
+
+function fallbackKernelFlags(env: ClickKernelCanaryExecEnv | undefined): ClickKernelRuntimeFlags {
+  return {
+    mode: normalizeKernelMode(env?.CLICK_KERNEL_MODE),
+    canaryCampaignIds: parseCanaryCampaignIds(env?.CLICK_KERNEL_CANARY_CAMPAIGNS),
+    blockedOfferIds: parseCanaryCampaignIds(env?.CLICK_KERNEL_BLOCKED_OFFERS),
+  };
+}
+
+function fallbackKernelFlagsResult(opts: ClickKernelFlagsInput): ResolvedClickKernelFlagsResult {
+  return { source: "fallback", flags: fallbackKernelFlags(opts.env) };
+}
+
+function withFlagsTimeout(
+  task: Promise<ResolvedClickKernelFlagsResult>,
+  timeoutMs: number,
+  fallback: ResolvedClickKernelFlagsResult,
+): Promise<ResolvedClickKernelFlagsResult> {
+  if (!(timeoutMs > 0)) return task;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    task,
+    new Promise<ResolvedClickKernelFlagsResult>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
   });
 }
 
@@ -169,8 +203,10 @@ export async function resolveRuntimeClickKernelFlags(
   const now = Date.now();
   const memo = kernelFlagsMemo.get(key);
   if (memo && now - memo.at <= KERNEL_FLAGS_MEMO_MS) return memo.value;
+  const timeoutMs = opts.flagTimeoutMs ?? KERNEL_FLAGS_TIMEOUT_MS;
+  const fallback = fallbackKernelFlagsResult(opts);
   const inFlight = kernelFlagsInFlight.get(key);
-  if (inFlight) return inFlight;
+  if (inFlight) return withFlagsTimeout(inFlight, timeoutMs, fallback);
   const generation = kernelFlagsGeneration;
   const task = resolveUncachedKernelFlags(opts)
     .then((resolved) => {
@@ -190,7 +226,8 @@ export async function resolveRuntimeClickKernelFlags(
       if (kernelFlagsInFlight.get(key) === task) kernelFlagsInFlight.delete(key);
     });
   kernelFlagsInFlight.set(key, task);
-  return task;
+  // 超时只影响本次调用（回退 env）；真实 Flagship 结果仍在后台完成并回填 memo（代次守卫不变）。
+  return withFlagsTimeout(task, timeoutMs, fallback);
 }
 
 export interface TrySelectCanaryInput {
