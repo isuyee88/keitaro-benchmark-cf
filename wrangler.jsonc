@@ -130,6 +130,11 @@
     "IPDB_FLAT_L0_SWR_SEC": "604800",
     "IPDB_FLAT_CACHE_MAX_AGE_SEC": "86400",
     "IPDB_FLAT_CACHE_SWR_SEC": "604800",
+    // bot_enforce IPDB 同步预算 env 兜底（Flagship runtime-tunables.botIpdbSyncBudgetMs 优先，热值 80）。
+    // 冷 isolate 首次点击若 Flagship tunables 尚未 preload 完成，getRuntimeTunablesSync() 为 null；
+    // 这里给 80ms 兜底，避免回落默认 0（strict）导致冷 colo 首击重新长时间同步等待 IPDB（2026-12-15 AE ATL 1503ms 样本）。
+    // 回滚：Flagship 设 0 即 strict（热 isolate）；彻底 strict 需同时把此 env 改 0 并部署。
+    "BOT_IPDB_SYNC_BUDGET_MS": "80",
     "SLOW_REQUEST_LOG_MS": "1000",
     "CLOSED_CLICKS_CACHE_TTL": "3600",
     // #1191 D5：高增长 D1 表保留审计天数（可在 Workers 控制台直接覆盖，默认 30/90/180/365 天）。
@@ -284,6 +289,7 @@
       "CLICK_ID_FORMAT": "unified",
       "CLICK_CONFIG_CACHE_TTL": "300",
       "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
+      "BOT_IPDB_SYNC_BUDGET_MS": "80",
       "CLICK_IPDB_READ_MODE": "flat",
     },
     "flagship": [
