@@ -11,9 +11,11 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Button, Group, Popover, Stack, Text } from "@mantine/core";
 import { DatePicker } from "@mantine/dates";
+import { useMediaQuery } from "@mantine/hooks";
 
 import { RANGES, dayKeyRange, startOfLocalDay, type RangeKey } from "../lib/report";
 import { TZ_OFFSET_MS } from "../lib/calendar";
+import { useEscapeLayer } from "../lib/dialog-layer";
 
 export interface CustomRange {
   sinceIso: string;
@@ -72,6 +74,10 @@ export default function DateRange({
   const [pick, setPick] = useState<[string | null, string | null]>([null, null]);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [targetStyle, setTargetStyle] = useState<CSSProperties | null>(null);
+  const isNarrow = useMediaQuery("(max-width: 48em)");
+
+  // 注册到弹层栈最顶层：在 FilterDialog 等弹窗内按 Esc 时仅关闭日期面板，不误关外层筛选弹窗。
+  useEscapeLayer(onClose, true);
 
   const triggerSelector = `button[aria-expanded][aria-label^="${ariaLabel}"]`;
 
@@ -126,9 +132,11 @@ export default function DateRange({
       opened
       onChange={onClose}
       onClose={onClose}
-      width={680}
+      width={isNarrow ? "auto" : 680}
       position="bottom-end"
-      withinPortal={false}
+      withinPortal
+      zIndex={400}
+      middlewares={{ flip: true, shift: { padding: 8 } }}
       trapFocus
       shadow="lg"
     >
@@ -137,7 +145,11 @@ export default function DateRange({
         <span ref={anchorRef} aria-hidden tabIndex={-1} style={targetStyle ?? { display: "none" }} />
       </Popover.Target>
       {/* role="dialog" + aria-label：保持 #47 e2e 锚点（getByRole("dialog", { name: ariaLabel })）。 */}
-      <Popover.Dropdown role="dialog" aria-label={ariaLabel}>
+      <Popover.Dropdown
+        role="dialog"
+        aria-label={ariaLabel}
+        style={{ maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100dvh - 16px)", overflowY: "auto" }}
+      >
         <Stack gap="xs" p="xs">
           {/* 快捷预设（today/yesterday/7d/30d 及其余历史预设）：立即应用 + 关闭，接口与 #47 语义不变。 */}
           <Group gap={6} wrap="wrap">
@@ -155,11 +167,11 @@ export default function DateRange({
               </Button>
             ))}
           </Group>
-          {/* 自定义起止（UTC+8 日界）：Mantine 负责任的键盘可达日历（单元格为 button，Esc/方向键可操作）。 */}
+          {/* 自定义起止（UTC+8 日界）：窄屏自动降级单月历，避免 375/390px 横向溢出。 */}
           <DatePicker
             type="range"
             allowSingleDateInRange
-            numberOfColumns={2}
+            numberOfColumns={isNarrow ? 1 : 2}
             maxDate={todayYmd}
             value={pick}
             onChange={([start, end]) => {

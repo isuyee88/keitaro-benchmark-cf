@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Popover } from "@mantine/core";
 import { Icon } from "./icons";
 import DragHandle from "./DragHandle";
 import { orderedColumns } from "../lib/column-order";
 import { useColumnReorder } from "../lib/use-column-reorder";
+import { useEscapeLayer } from "../lib/dialog-layer";
 
 export interface PickerColumn<K extends string> {
   key: K;
@@ -11,7 +13,7 @@ export interface PickerColumn<K extends string> {
   missing?: boolean;
 }
 
-/** 列显隐设置（齿轮）。用 details 保持键盘可达；点选即时生效并持久化。 */
+/** 列显隐设置（齿轮）。走 Mantine Popover（Portal + 外点关闭 + Esc + 碰撞翻转），点选即时生效并持久化。 */
 export default function ColumnPicker<K extends string>({
   columns,
   visible,
@@ -34,61 +36,39 @@ export default function ColumnPicker<K extends string>({
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
-  const [panelLeft, setPanelLeft] = useState<number>();
-  const anchorRef = useRef<HTMLDetailsElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const anchor = anchorRef.current;
-    const panel = panelRef.current;
-    if (!anchor || !panel) return;
-    const position = () => {
-      const bounds = anchor.getBoundingClientRect();
-      const width = panel.offsetWidth;
-      const desired = align === "start" ? bounds.left : bounds.right - width;
-      // Toolbar wrapping can put either alignment beside a viewport edge.
-      const left = Math.max(16, Math.min(desired, document.documentElement.clientWidth - width - 16));
-      setPanelLeft(left - bounds.left);
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(anchor);
-    observer.observe(panel);
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-    };
-  }, [open, align]);
+  useEscapeLayer(() => setOpen(false), open);
   const selected = orderedColumns(columns, visible);
   const ordered = [...selected, ...columns.filter((column) => !visible.includes(column.key))];
   const filtered = ordered.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   return (
-    <details
-      ref={anchorRef}
-      className="relative"
-      /* #447：受控 open——非受控时父层重渲染（如窄视口关侧栏后全选列）会把面板关掉，
-         用户刚点的选择随即看不见了。 */
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+    <Popover
+      opened={open}
+      onChange={setOpen}
+      position={align === "start" ? "bottom-start" : "bottom-end"}
+      withinPortal
+      zIndex={350}
+      middlewares={{ flip: true, shift: { padding: 12 } }}
+      shadow="lg"
     >
-      <summary
-        aria-label={label}
-        className="tc-btn tc-icon-btn block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
-        data-testid="column-picker"
-      >
-        <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
-      </summary>
-      <div
+      <Popover.Target>
+        <button
+          type="button"
+          aria-label={label}
+          aria-expanded={open}
+          className="tc-btn tc-icon-btn block cursor-pointer"
+          data-testid="column-picker"
+          onClick={() => setOpen((current) => !current)}
+        >
+          <Icon name="gear" width={18} height={18} className="mx-auto text-[var(--tc-text-muted)]" />
+        </button>
+      </Popover.Target>
+      <Popover.Dropdown
         /* #474：面板自身的稳定 testid——结构化定位（.. > div）会随状态变化匹配到别的 div。 */
         data-testid="column-picker-panel"
-        ref={panelRef}
-        style={panelLeft === undefined ? undefined : { left: panelLeft, right: "auto" }}
-        className={`absolute ${align === "start" ? "left-0" : "right-0"} top-10 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3 shadow-lg`}
+        p="sm"
+        className="w-80 max-w-[calc(100vw-2rem)] border border-[var(--tc-border)] bg-[var(--tc-surface)]"
       >
         <div className="mb-2 flex items-center justify-between">
           <span className="text-sm font-medium">Columns selector</span>
@@ -157,7 +137,7 @@ export default function ColumnPicker<K extends string>({
             </div>
           ))}
         </div>
-      </div>
-    </details>
+      </Popover.Dropdown>
+    </Popover>
   );
 }

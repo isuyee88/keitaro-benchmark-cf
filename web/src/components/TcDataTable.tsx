@@ -163,13 +163,13 @@ function ColumnToggleMenu({
 }) {
   return (
     <Group justify="flex-end" mb={6}>
-      <Menu shadow="md" width={260} position="bottom-end" withinPortal={false}>
+      <Menu shadow="md" width={260} position="bottom-end" withinPortal zIndex={350}>
         <Menu.Target>
           <Button size="xs" variant="default" data-testid={`${testId ?? "datatable"}-columns-toggle`}>
             {L("Columns")}
           </Button>
         </Menu.Target>
-        <Menu.Dropdown p="xs">
+        <Menu.Dropdown p="xs" mah={320} style={{ overflowY: "auto" }}>
           <Stack gap={6}>
             {columnsToggle
               .filter((toggle) => toggle.toggleable)
