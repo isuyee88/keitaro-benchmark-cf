@@ -78,6 +78,26 @@ test("requiredReady：docs-only PR 的 SKIPPED / NEUTRAL 视为通过", () => {
   );
 });
 
+test("requiredReady：独立异步 e2e-report（运行中/失败）不阻塞合并", () => {
+  const base = [
+    check("lint + typecheck", "SUCCESS"),
+    check("unit (vitest)", "SUCCESS"),
+    check("unit (qa receiver)", "SUCCESS"),
+    check("ops release-gate self-tests", "SUCCESS"),
+    check("cloudflare-ops + bundle", "SUCCESS"),
+  ];
+  // e2e 已迁至独立异步 workflow：无论 running 还是 failure，都不进入 requiredReady。
+  assert.equal(requiredReady([...base, check("e2e (playwright, shard 1/4)", "IN_PROGRESS")]), true);
+  assert.equal(requiredReady([...base, check("e2e report (non-blocking reference)", "SUCCESS")]), true);
+  const failed = classifyChecks([...base, check("e2e (playwright, shard 2/4)", "FAILURE")]);
+  assert.equal(failed.blockingFail.length, 0);
+  assert.deepEqual(
+    failed.nonBlockingFail.map((row) => row.gate),
+    ["e2e"],
+  );
+  assert.equal(requiredReady([...base, check("e2e (playwright, shard 2/4)", "FAILURE")]), true);
+});
+
 test("autoMergeStrategy：未受保护的 main 不允许 arm auto-merge", () => {
   assert.equal(autoMergeStrategy({ protected: true, autoMergeRequested: true }), "arm-auto-merge");
   assert.equal(autoMergeStrategy({ protected: false, autoMergeRequested: true }), "wait-required-gates");

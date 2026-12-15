@@ -1,0 +1,114 @@
+name: e2e-report
+
+# 异步 E2E 报告（2026-12-15 用户决策）：
+# - 端到端测试耗时长、flaky，且不是合并/发布阻塞门禁；主 ci.yml 不再包含 e2e，ci-summary / PR 合并 /
+#   deploy.yml 都不等待本 workflow。
+# - 本 workflow 独立异步运行 Playwright core（4 shard）；无论成功/失败只产出报告（job summary +
+#   PR comment + 失败 artifacts），不阻塞后续合并与部署。结果仅作参考。
+# - 如需本地阻塞验收：`npm run test:e2e`（需先起服务）。
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-report-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  e2e:
+    name: e2e (playwright, shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # 分片理由（2026-12-10 实测）：单 job 跑全量 992 条 test 在 2 worker 下超过 30 分钟被 cancelled；
+    # 4 shard 并行，每片约 1/4 用例量。本 workflow 独立、非阻塞，失败不会影响合并/部署。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      # 配置单一真源：e2e 用 `npm run preview` 起同源 Worker，需要 ADMIN_* / CLICK_TOKEN_SECRET* /
+      # POSTBACK_KEY 存在；真实 `.dev.vars` 被 gitignore（CI 无此文件）。必须在 `npm run build` 之前
+      # 物化 `.dev.vars` 并初始化本地 D1 schema，避免预览服务器环境性假红。
+      - name: Provision dev vars and local D1 schema for the preview server
+        run: |
+          cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+          npx wrangler d1 migrations apply DB --local
+      - name: Build
+        run: npm run build
+      - name: Run Playwright suite (project=core, shard ${{ matrix.shard }}/4)
+        run: npx playwright test --project=core --shard=${{ matrix.shard }}/4
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-shard-${{ matrix.shard }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    name: e2e report (non-blocking reference)
+    needs: [e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish e2e report (summary + optional PR comment)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "## E2E Report（异步参考，非阻塞）"
+            echo ""
+            echo "- 结果：**${E2E_RESULT}**"
+            echo "- 范围：Playwright core project，4 shard"
+            echo "- 说明：本 workflow 独立于 ci / 合并 / 部署；失败不会阻塞后续流程，仅作参考。"
+            echo "- Run：${run_url}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "${PR_NUMBER}" ] && [ "${PR_IS_SAME_REPO}" = "true" ]; then
+            gh pr comment "${PR_NUMBER}" --body "$(cat <<EOF
+          <!-- e2e-report -->
+          ### E2E 异步报告（仅参考，不阻塞合并/发布）
+
+          - 结果：**${E2E_RESULT}**
+          - Run：${run_url}
+          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-shard-*\` / \`test-results\`）。
+          EOF
+          )" || echo "::warning::PR comment failed (non-blocking)"
+          fi

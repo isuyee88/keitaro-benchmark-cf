@@ -11,13 +11,13 @@
 - 一部分是**核心业务正确性**（归因、转化、缓存一致性、路由、契约）——将来该当**门禁**；
 - 一部分是**外围 UI / 视觉 / 交互 / 主题 / 存档**——价值真实但脆弱、易受环境与基线漂移影响，**不应拖累 CI 收敛**。
 
-因此把 e2e 拆成 Playwright 两个 project：**core**（CI 只跑它，未来可转阻塞门禁）+ **peripheral**（非阻塞、按需）。当前 CI 保持 `continue-on-error`、仍**非阻塞**——本拆分只改分类与执行范围，**不改变阻塞策略本身**。
+因此把 e2e 拆成 Playwright 两个 project：**core**（异步报告运行）+ **peripheral**（按需）。2026-12-15 用户决策后，e2e 已**完全移出主 `ci.yml` 阻塞链路**，改由独立异步 workflow `e2e-report.yml` 执行：结果只产出 PR comment / job summary / 失败 artifacts，**不阻塞合并/部署**，仅作参考；peripheral 仍不进 CI。
 
 ## 分类定义
 
 | 类别 | 内容 | 执行策略 | 说明 |
 |---|---|---|---|
-| **core** | 核心业务正确性（详见下节白名单） | CI 主流程 `npx playwright test --project=core --shard=X/4` | 未来若连续绿，可转阻塞门禁候选（须同步 `delivery-gates.mjs` REQUIRED_GATES 与 ci-summary 阻塞循环） |
+| **core** | 核心业务正确性（详见下节白名单） | 独立异步 `e2e-report.yml`：`npx playwright test --project=core --shard=X/4`（4 shard） | **非阻塞参考**；失败只发报告，不参与 ci-summary/合并/部署 |
 | **peripheral** | 其余全部：a11y / theme / vision(parity) / shell / campaigns / flows / reports / trends / dashboard / entity / flow 交互、settings、i18n 等 | 不进 CI 主流程；本地 / nightly 按需 `npx playwright test --project=peripheral` | 价值真实，但属外围/视觉，按需跑 |
 | **存档** | `_capture-*.spec.ts`（m62/m63/m64 等截图/存档类）、`prod-review.spec.ts` 等 | 属 peripheral 之内，默认不阻塞 | 归入外围，不单独建 project |
 
@@ -71,11 +71,11 @@ npx playwright test --list --project=core
 npx playwright test --list --project=peripheral
 ```
 
-CI 配置单一真源在 `.github/workflows/ci.yml` 的 `e2e` job（4 shard、`--project=core`、`continue-on-error: true`）。
+异步 e2e 配置单一真源在 `.github/workflows/e2e-report.yml`（4 shard、`--project=core`；失败 artifacts + PR comment + job summary；非阻塞）。
 
 ## 纪律边界
 
 - ✅ 本拆分只做**分类与执行范围**；不删任何 spec、不改 `src/web`。
-- ✅ 保持 `continue-on-error` 与**非阻塞**灰度；不把 core 擅自转成阻塞。
+- ✅ 2026-12-15 用户决策：e2e 独立异步运行、**永不作阻塞门禁**；失败仅发报告（PR comment / summary / artifacts），不阻塞合并与部署。
 - ✅ peripheral 留在 `playwright.config.ts` 中供本地/nightly 手动跑，不与 CI 冲突。
-- ❌ 若未来要把 core 转阻塞：必须**同时**改 `ops/scripts/dev/delivery-gates.mjs` 的 `REQUIRED_GATES` 与 `ci-summary` 阻塞循环，并遵守 AGENTS.md §9「文档→代码回核」纪律。
+- ❌ 若未来用户明确要求把 core 转阻塞：必须**同时**改 `ops/scripts/dev/delivery-gates.mjs` 的 `REQUIRED_GATES`、`.github/workflows/ci.yml` 与 `e2e-report.yml` 触发/依赖，并遵守 AGENTS.md §9「文档→代码回核」纪律。
