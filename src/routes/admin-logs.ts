@@ -76,45 +76,71 @@ function buildSystemLogQuery(opts: {
   };
 }
 
-adminLogs.get("/system", async (c) => {
-  c.header("Cache-Control", "no-store");
+type ParsedSystemLogParams =
+  | {
+      ok: true;
+      limit: number;
+      level?: "ok" | "error";
+      category?: string;
+      action?: string;
+      q?: string;
+      until: string;
+      before?: string;
+    }
+  | { ok: false; error: string };
+
+function parseOptionalToken(
+  raw: string | undefined,
+  name: string,
+): { ok: true; value?: string } | { ok: false; error: string } {
+  const trimmed = raw?.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  return VALID_TOKEN_RE.test(trimmed) ? { ok: true, value: trimmed } : { ok: false, error: `bad ${name}` };
+}
+
+function parseSystemLogRequest(c: {
+  req: { query(name: string): string | undefined; queries(name: string): string[] | undefined };
+}): ParsedSystemLogParams {
   const limit = Number(c.req.query("limit") ?? 100);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-    return c.json({ ok: false, error: "bad limit, 1..200 required" }, 400);
+    return { ok: false, error: "bad limit, 1..200 required" };
   }
   const rawLevel = c.req.query("level");
   if (rawLevel !== undefined && rawLevel !== "ok" && rawLevel !== "error") {
-    return c.json({ ok: false, error: "bad level, ok|error required" }, 400);
+    return { ok: false, error: "bad level, ok|error required" };
   }
-  const rawCategory = c.req.query("category")?.trim();
-  if (rawCategory !== undefined && rawCategory !== "" && !VALID_TOKEN_RE.test(rawCategory)) {
-    return c.json({ ok: false, error: "bad category" }, 400);
-  }
-  const rawAction = c.req.query("action")?.trim();
-  if (rawAction !== undefined && rawAction !== "" && !VALID_TOKEN_RE.test(rawAction)) {
-    return c.json({ ok: false, error: "bad action" }, 400);
-  }
-  let q: string | undefined;
+  const category = parseOptionalToken(c.req.query("category"), "category");
+  if (!category.ok) return category;
+  const action = parseOptionalToken(c.req.query("action"), "action");
+  if (!action.ok) return action;
   try {
-    q = parseLogSearch(c.req.queries("q"));
+    const q = parseLogSearch(c.req.queries("q"));
+    return {
+      ok: true,
+      limit,
+      level: rawLevel,
+      category: category.value,
+      action: action.value,
+      q,
+      until: c.req.query("until_iso") ?? new Date().toISOString(),
+      before: c.req.query("before"),
+    };
   } catch (error) {
-    return c.json({ ok: false, error: (error as Error).message }, 400);
+    return { ok: false, error: (error as Error).message };
   }
-  const query = buildSystemLogQuery({
-    until: c.req.query("until_iso") ?? new Date().toISOString(),
-    before: c.req.query("before"),
-    category: rawCategory || undefined,
-    action: rawAction || undefined,
-    level: rawLevel,
-    q,
-    limit,
-  });
+}
+
+adminLogs.get("/system", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = parseSystemLogRequest(c);
+  if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+  const query = buildSystemLogQuery(parsed);
   try {
     const [rows, categoryRows] = await Promise.all([
       queryAll<SystemAdminLogRow>(c.env.DB, query.sql, query.params),
       queryAll<{ category: string }>(c.env.DB, "SELECT DISTINCT category FROM admin_logs ORDER BY category ASC"),
     ]);
-    const logs = rows.slice(0, limit).map((r) => ({
+    const logs = rows.slice(0, parsed.limit).map((r) => ({
       id: r.id,
       category: r.category,
       entityType: r.entity_type,
@@ -131,7 +157,7 @@ adminLogs.get("/system", async (c) => {
       ok: true,
       logs,
       categories: categoryRows.map((r) => r.category),
-      next_before: rows.length > limit ? (logs.at(-1)?.createdAt ?? null) : null,
+      next_before: rows.length > parsed.limit ? (logs.at(-1)?.createdAt ?? null) : null,
     });
   } catch {
     return c.json({ ok: false, status: 502, error: "System logs unavailable" }, 502);
