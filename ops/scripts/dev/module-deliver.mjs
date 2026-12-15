@@ -358,10 +358,10 @@ function merge() {
 /**
  * 7) merge-when-ready —— 交付的「阻塞门禁绿→直接合并」兜底。
  * GitHub 在「非 required 检查 red」时也会拒绝 arm auto-merge（enablePullRequestAutoMerge unstable）。
- * 本命令轮询直到 4 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且不再运行，然后直接合并；
- * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（与仓库「e2e 非阻塞」契约一致）。
+ * 本命令轮询直到 5 个阻塞门禁（quality/unit/ops/qa/cloudflare）全部绿且无阻塞 running，然后直接合并；
+ * 非阻塞（e2e/perf/codex）失败或仍在跑不影响合并（e2e 已迁至独立异步 e2e-report.yml，只作参考）。
  * 用法：module-deliver.mjs merge-when-ready --pr <n> [--wait <秒，默认 1200>] [--early]
- *   --early：lint/unit/cloudflare 阻塞门禁全绿且无阻塞 running 即合并，不等慢速非阻塞 e2e 结束（治 flaky e2e 卡合并）。
+ *   --early：历史兼容参数；现默认即只等阻塞门禁（不再等非阻塞 e2e）。
  */
 function mergeWhenReady() {
   const prNum = arg("pr");
@@ -399,11 +399,11 @@ function mergeWhenReady() {
       notifyLocalWebhook({ stage: "merge-when-ready", pr: Number(prNum), ok: false, error: message });
       process.exit(2);
     }
-    // --early：required 全绿即合并，不等非阻塞 e2e；默认要求所有 check 都结束。
-    if (earlyReady || (ready && !running.length)) {
+    // 只等阻塞门禁：required 全绿且无 blocking running 即合并；非阻塞 e2e/perf/codex 失败或仍在跑不阻塞。
+    if (earlyReady || ready) {
       console.log(
         `[merge-when-ready] ok 阻塞门禁全绿` +
-          (early && earlyReady ? "（--early 提前合并，不等非阻塞 e2e）" : "") +
+          (early ? "（--early，历史兼容）" : "") +
           (state.nonBlockingFail.length
             ? `（非阻塞失败：${state.nonBlockingFail.map((c) => c.name).join(", ")}，仍按契约合并）`
             : ""),
