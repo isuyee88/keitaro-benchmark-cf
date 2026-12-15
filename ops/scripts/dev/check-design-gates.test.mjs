@@ -75,6 +75,32 @@ test("同形非违规 token 不误伤（tc-icon-btn / 普通 fixed 定位）", (
   assert.equal(out.length, 0);
 });
 
+test("改写既有 tc-* 控制行（删除同 token）不按净新增拦截", () => {
+  const diff = [
+    "diff --git a/web/src/pages/Foo.tsx b/web/src/pages/Foo.tsx",
+    "--- a/web/src/pages/Foo.tsx",
+    "+++ b/web/src/pages/Foo.tsx",
+    "@@ -10,1 +10,1 @@",
+    '-      <button className="tc-btn" onClick={save}>保存</button>',
+    '+      <button className="tc-btn min-h-[44px] sm:min-h-0" onClick={save}>保存</button>',
+  ].join("\n");
+  assert.equal(scanAddedLines(diff).length, 0);
+});
+
+test("同一文件净新增第二个手写控件仍被拦截", () => {
+  const diff = [
+    "diff --git a/web/src/pages/Foo.tsx b/web/src/pages/Foo.tsx",
+    "--- a/web/src/pages/Foo.tsx",
+    "+++ b/web/src/pages/Foo.tsx",
+    "@@ -10,1 +10,3 @@",
+    '-      <button className="tc-btn">旧</button>',
+    '+      <button className="tc-btn">旧</button>',
+    '+      <button className="tc-btn">新</button>',
+  ].join("\n");
+  const out = scanAddedLines(diff);
+  assert.equal(out.length, 1);
+});
+
 test("跨 hunk / 多文件都能正确归位行号与文件名", () => {
   const multi = [
     "diff --git a/web/src/a.tsx b/web/src/a.tsx",
