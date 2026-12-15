@@ -69,7 +69,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
 
   return (
     <div className="space-y-4" data-testid="flow-bot-ua-editor">
-      <div className="text-sm text-gray-400">
+      <div className="text-sm text-[var(--tc-muted)]">
         <p className="mb-2">
           Mark matching User-Agents as bots in this Flow’s reporting. This does not change routing or click cost.
         </p>
@@ -81,7 +81,10 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
       </div>
 
       {parseError && (
-        <div className="rounded bg-red-500/10 p-3 text-sm text-red-400" role="alert">
+        <div
+          className="rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]"
+          role="alert"
+        >
           Failed to parse existing patterns: {parseError}
         </div>
       )}
@@ -91,9 +94,9 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
           <div
             key={idx}
             data-testid={`bot-ua-row-${idx}`}
-            className="flex items-start gap-2 rounded border border-gray-700 bg-gray-800/50 p-3"
+            className="flex flex-col gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:flex-row sm:items-start"
           >
-            <div className="flex items-center">
+            <div className="flex items-center pt-1">
               <input
                 type="checkbox"
                 checked={pat.enabled}
@@ -126,7 +129,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
             <button
               type="button"
               onClick={() => removePattern(idx)}
-              className="tc-btn-sm text-red-400 hover:text-red-300"
+              className="tc-btn tc-btn-danger shrink-0 self-start"
               aria-label={`Remove pattern ${idx + 1}`}
             >
               Remove
@@ -140,7 +143,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
       </button>
 
       {patterns.length > 0 && (
-        <div className="rounded bg-blue-500/10 p-3 text-sm text-blue-300">
+        <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-sm text-[var(--tc-text)]">
           {patterns.filter((p) => p.enabled).length} enabled pattern(s),{" "}
           {patterns.length - patterns.filter((p) => p.enabled).length} disabled.
         </div>

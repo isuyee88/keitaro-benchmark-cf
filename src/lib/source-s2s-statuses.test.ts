@@ -93,8 +93,8 @@ describe("Source S2S status scope", () => {
         "INSERT INTO sources(id,name,s2s_postback,s2s_statuses) VALUES(7,'Source','https://source.example/pb?status={status}','[\"sale\"]')",
       );
       const rows = [
-        { conversionId: "allowed", clickId: "a", sourceId: "7", status: "approved" },
-        { conversionId: "filtered", clickId: "b", sourceId: "7", status: "lead" },
+        { conversionId: "allowed", clickId: "a", sourceId: "7", status: "approved", revenue: 5 },
+        { conversionId: "filtered", clickId: "b", sourceId: "7", status: "lead", revenue: 5 },
       ];
       // Isolate Source scope behavior: the separate Conversion Type switch must allow these statuses.
       const enabledTypes = conversionTypesSchema.parse({}).items.map((type) => ({ ...type, sendPostback: true }));

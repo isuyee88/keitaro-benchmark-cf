@@ -100,7 +100,7 @@ function MetricCard({ m }: { m: RumMetricSummary }) {
           <span className="text-[var(--tc-muted)]">
             达标率（{m.good}/{m.n}）
           </span>
-          <span className="ml-2 font-medium text-[var(--tc-success)]">{pct(m.goodRatio)}</span>
+          <span className="ml-2 font-medium text-[var(--tc-pos)]">{pct(m.goodRatio)}</span>
         </div>
       ) : (
         <div className="mt-3 border-t border-[var(--tc-border)] pt-2 text-xs text-[var(--tc-muted)]">
@@ -127,11 +127,11 @@ function TopPaths({ list }: { list: RumPathStat[] }) {
       <h2 className="mb-2 text-sm font-semibold text-[var(--tc-text)]">LCP by path（top）</h2>
       <ul className="divide-y divide-[var(--tc-border)] overflow-hidden rounded-md border border-[var(--tc-border)]">
         {list.map((p) => (
-          <li key={p.path} className="flex items-center gap-3 px-3 py-2 text-sm">
+          <li key={p.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
             <code className="min-w-0 flex-1 truncate text-[var(--tc-text)]">{p.path}</code>
             <span className="text-xs text-[var(--tc-muted)]">n={p.n}</span>
-            <span className="w-20 text-right text-[var(--tc-text)]">p90 {fmt(p.p90, "ms")}</span>
-            <span className="w-16 text-right text-[var(--tc-success)]">{pct(p.goodRatio)}</span>
+            <span className="text-right text-[var(--tc-text)] sm:w-20">p90 {fmt(p.p90, "ms")}</span>
+            <span className="text-right text-[var(--tc-pos)] sm:w-16">{pct(p.goodRatio)}</span>
           </li>
         ))}
       </ul>

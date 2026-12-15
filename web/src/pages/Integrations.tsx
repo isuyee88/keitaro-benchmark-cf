@@ -49,7 +49,7 @@ const CARDS: Card[] = [
     slug: "google-ads",
     name: "Google Ads / GA4",
     tiles: ["G"],
-    tone: "text-[#4285F4]",
+    tone: "text-[#1D4ED8] dark:text-[#60A5FA]",
     description: "Sending conversions to Google Enhanced Conversions / GA4 Measurement Protocol",
   },
   {
@@ -68,7 +68,7 @@ const CARDS: Card[] = [
     slug: "facebook-cost",
     name: "Facebook",
     tiles: ["F"],
-    tone: "text-[#1877F2]",
+    tone: "text-[#1D4ED8] dark:text-[#60A5FA]",
     description: "Setting up integration to receive ad campaign costs from Facebook via API",
   },
   {
@@ -77,7 +77,7 @@ const CARDS: Card[] = [
     slug: "facebook-conversion",
     name: "Facebook",
     tiles: ["F"],
-    tone: "text-[#1877F2]",
+    tone: "text-[#1D4ED8] dark:text-[#60A5FA]",
     description: "Sending conversions to Facebook via the Conversions API",
   },
   {
@@ -95,7 +95,7 @@ const CARDS: Card[] = [
     slug: "namecheap",
     name: "Namecheap",
     tiles: ["N"],
-    tone: "text-[#DE3723]",
+    tone: "text-[#B91C1C] dark:text-[#F87171]",
     description: "Affordable domain registrar",
   },
 ];
@@ -370,7 +370,7 @@ function CapiCardShell({
       )}
 
       <p
-        className={`text-xs ${tokenConfigured ? "text-[var(--tc-success)]" : "text-[var(--tc-neg)]"}`}
+        className={`text-xs ${tokenConfigured ? "text-[var(--tc-pos)]" : "text-[var(--tc-neg)]"}`}
         data-testid={`capi-token-${card.platform}`}
       >
         {tokenConfigured ? t("integrations.capi.tokenConfigured") : t("integrations.capi.tokenMissing")}
@@ -409,7 +409,7 @@ function CapiCardShell({
       {notice && (
         <p
           role={notice.error ? "alert" : "status"}
-          className={`text-xs ${notice.error ? "text-[var(--tc-neg)]" : "text-[var(--tc-success)]"}`}
+          className={`text-xs ${notice.error ? "text-[var(--tc-neg)]" : "text-[var(--tc-pos)]"}`}
         >
           {notice.text}
         </p>
