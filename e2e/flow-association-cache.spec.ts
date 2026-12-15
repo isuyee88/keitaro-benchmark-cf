@@ -10,7 +10,6 @@ async function cacheApi(page: Page, options: { shared?: boolean; rejectSecond?: 
   const detailReads: number[] = [];
   const writes: Row[] = [];
   const attachCalls: string[] = [];
-  const confirmations: string[] = [];
   const row = (): Row => ({
     id: "10",
     name: "Alpha Shared",
@@ -39,10 +38,6 @@ async function cacheApi(page: Page, options: { shared?: boolean; rejectSecond?: 
   await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
   await mockSettingsApi(page);
   await mockCampaignClickApiMetadata(page);
-  page.on("dialog", (dialog) => {
-    confirmations.push(dialog.message());
-    void dialog.accept();
-  });
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
       return route.fulfill({
@@ -116,7 +111,19 @@ async function cacheApi(page: Page, options: { shared?: boolean; rejectSecond?: 
     }
     return json({ ok: true, rows: [], total: 0, limit: 100, offset: 0, settings: {}, logo: null, favicon: null });
   });
-  return { detailReads, writes, attachCalls, confirmations };
+  return { detailReads, writes, attachCalls };
+}
+
+function sharedFlowConfirmation(page: Page) {
+  return page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "Update shared Flow", exact: true }),
+  });
+}
+
+function flowSaveResponse(page: Page) {
+  return page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/admin/flows/10" && response.request().method() === "PUT",
+  );
 }
 
 async function navigateCampaign(page: Page, id: string) {
@@ -129,9 +136,11 @@ async function navigateCampaign(page: Page, id: string) {
 test("cache P2 attach retires the previously opened Flow detail before confirming and saving", async ({ page }) => {
   const api = await cacheApi(page);
   await page.goto("/campaigns/1?flow=10");
-  const editor = page.getByRole("dialog", { name: "Flow #10", exact: true });
+  const editor = page.getByTestId("fullpage-entity-editor").filter({
+    has: page.getByRole("heading", { name: "Flow #10", exact: true }),
+  });
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
-  await editor.getByRole("button", { name: "Close", exact: true }).click();
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
   await navigateCampaign(page, "2");
   await page.getByTestId("campaign-flow-attach").click();
   await page.getByTestId("flow-attach-select-10").check();
@@ -140,31 +149,49 @@ test("cache P2 attach retires the previously opened Flow detail before confirmin
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByTestId("campaign-flow-edit-10").click();
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
-  await expect
-    .poll(() => api.confirmations)
-    .toContain("This Flow is used by 2 Campaigns; changes apply to all of them.");
-  await expect(editor).toBeHidden();
   expect(api.detailReads).toEqual([1, 2]);
-  expect(api.writes[0]).toMatchObject({ schema_revision: "schema-2", runtime_revision: "runtime-2" });
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  const confirmation = sharedFlowConfirmation(page);
+  await expect(confirmation).toContainText("This Flow is used by 2 Campaigns; changes apply to all of them.");
+  expect(api.writes).toHaveLength(0);
+  const response = flowSaveResponse(page);
+  await confirmation.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  expect(api.writes).toMatchObject([{ schema_revision: "schema-2", runtime_revision: "runtime-2" }]);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
+  await expect(editor).toBeHidden();
 });
 
 test("cache P2 detach retires detail before reopening the remaining Campaign", async ({ page }) => {
   const api = await cacheApi(page, { shared: true });
   await page.goto("/campaigns/2?flow=10");
-  const editor = page.getByRole("dialog", { name: "Flow #10", exact: true });
+  const editor = page.getByTestId("fullpage-entity-editor").filter({
+    has: page.getByRole("heading", { name: "Flow #10", exact: true }),
+  });
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
-  await editor.getByRole("button", { name: "Close", exact: true }).click();
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
   await page.getByTestId("campaign-flow-detach-10").click();
+  const detach = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("heading", { name: "Detach flow", exact: true }) });
+  await expect(detach).toContainText('Detach flow "Alpha Shared" from this Campaign?');
+  await detach.getByRole("button", { name: "Detach", exact: true }).click();
   await expect(page.getByTestId("campaign-flow-row-10")).toHaveCount(0);
   await navigateCampaign(page, "1");
   await page.getByTestId("campaign-flow-edit-10").click();
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
-  await editor.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(editor).toBeHidden();
   expect(api.detailReads).toEqual([1, 2]);
-  expect(api.confirmations.filter((message) => message.includes("used by"))).toEqual([]);
-  expect(api.writes[0]).toMatchObject({ schema_revision: "schema-2" });
+  const response = flowSaveResponse(page);
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(sharedFlowConfirmation(page)).toBeHidden();
+  await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
+  expect(api.writes).toMatchObject([{ schema_revision: "schema-2" }]);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "← Back", exact: true }).click();
+  await expect(editor).toBeHidden();
 });
 
 test("cache P2 partial attach preserves completed results and refreshes picker and Campaign", async ({ page }) => {

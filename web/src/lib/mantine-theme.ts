@@ -30,7 +30,22 @@ export const MANTINE_THEME = createTheme({
     Anchor: Anchor.extend({ defaultProps: { underline: "hover" } }),
     // 状态徽标统一圆角（StatusBadge 渲染器）。
     Badge: Badge.extend({ defaultProps: { radius: "sm" } }),
-    Button: Button.extend({ defaultProps: { size: "sm", radius: "sm" } }),
+    Button: Button.extend({
+      defaultProps: { size: "sm", radius: "sm" },
+      // Entity actions retain semantic colors; existing filled buttons still follow the user's accent.
+      vars: (_theme, props) =>
+        !props.color && props.variant === "action-primary"
+          ? {
+              root: {
+                "--button-bg": "var(--tc-primary)",
+                "--button-hover": "color-mix(in srgb, var(--tc-primary) 96%, black)",
+                "--button-color": "var(--tc-on-success)",
+                "--button-hover-color": "var(--tc-on-success)",
+                "--button-bd": "1px solid var(--tc-primary)",
+              },
+            }
+          : { root: {} },
+    }),
     Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
     TextInput: TextInput.extend({ defaultProps: { size: "sm", radius: "sm" } }),
     SegmentedControl: SegmentedControl.extend({ defaultProps: { size: "xs", radius: "sm" } }),
