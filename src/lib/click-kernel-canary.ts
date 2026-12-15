@@ -4,6 +4,8 @@
  * 契约：
  * - 仅当 `CLICK_KERNEL_MODE=canary` 且当前 Campaign 命中 `CLICK_KERNEL_CANARY_CAMPAIGNS` 白名单时接管选流；
  * - 同步执行零 D1/KV/AE 读写：将已缓存 `LiveConfig` 投影为单键 `ClickKernelBundle`，交由 `evaluateClickKernel` 纯核裁决；
+ * - #1510：liveConfig 已加载时 L0 miss 直接本地编译 bundle（实测 c59 0.55ms / c61 0.11ms），不再为 ~1KB
+ *   预编译快照付冷 colo 160–240ms 的跨区 KV 读；KV 单键快照仅作 liveConfig 不可用/编译失败时的回退；
  * - 支持紧急熔断列表 `CLICK_KERNEL_BLOCKED_OFFERS`（命中即 fail-closed 返回 `not_found`，0 超投）。
  */
 import {
@@ -46,7 +48,7 @@ export async function readCanaryBundleFromKv(
   campaignId: string,
   epoch?: string | null,
   options?: BundleReadOptions,
-): Promise<{ source: "memo" | "kv" | "miss"; bundle: ClickKernelBundle | null }> {
+): Promise<{ source: "memo" | "kv" | "compiled" | "miss"; bundle: ClickKernelBundle | null }> {
   const targetEpoch = epoch?.trim();
   if (!targetEpoch) return { source: "miss", bundle: null };
   return readClickKernelBundleCached(kv, targetEpoch, campaignId, options);
@@ -316,9 +318,18 @@ export async function trySelectFlowWithClickKernelFromKv(
     flags.mode === "canary" &&
     (flags.canaryCampaignIds.includes("*") || flags.canaryCampaignIds.includes(opts.campaignId));
   if (!enabled) return null;
+  const targetEpoch = opts.epoch?.trim();
+  const live = opts.liveConfig;
+  // #1510 根因：冷 isolate 首次 canary 点击在 select-flow 内 await 跨区 KV 读 bundle:v1:<epoch>:<campaignId>
+  // （实测 160–242ms，而 bundle 仅 ~1KB）；同节点热 isolate 走 L0 memo 仅 ~5ms。
+  // liveConfig 已在 config 阶段加载完成且与 epoch 同代，同一纯编译函数 compileBundleFromLiveConfig
+  // 实测 <1ms → L0 miss 时直接本地编译并回填 L0（source="compiled"），KV 仅作回退。
+  const compile =
+    live?.campaign && targetEpoch ? () => compileBundleFromLiveConfig(opts.campaignId, targetEpoch, live) : undefined;
   const cached = await readCanaryBundleFromKv(opts.kv, opts.campaignId, opts.epoch, {
     cacheTtlSeconds: contentKvCacheTtlSeconds(opts.env),
     l0TtlMs: l0MemoTtlMs(),
+    ...(compile ? { compile } : {}),
   }).catch(() => ({
     source: "miss" as const,
     bundle: null,

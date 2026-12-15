@@ -7,11 +7,13 @@ import {
   trySelectFlowWithClickKernel,
   trySelectFlowWithClickKernelFromKv,
 } from "./click-kernel-canary";
+import { resetClickKernelBundleL0 } from "./click-kernel-store";
 import type { LiveConfig } from "./live-config-cache";
 import type { FlagshipBindingLike } from "../core/click-kernel";
 
 afterEach(() => {
   resetClickKernelFlagsMemo();
+  resetClickKernelBundleL0();
 });
 
 function deferredFlag() {
@@ -456,5 +458,251 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     const next = await resolveRuntimeClickKernelFlags({ env, campaignId: "59", host: "h", country: "US" });
     expect(next.source).toBe("flagship");
     expect(getObjectDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("compiles the bundle locally from liveConfig on a cold isolate without paying a KV read (#1510)", async () => {
+    const live = makeLiveConfig()!;
+    const kv = {
+      get: vi.fn(async () => {
+        throw new Error("cold select-flow must not read the kernel bundle from KV when liveConfig is ready");
+      }),
+      put: vi.fn(async () => {}),
+      delete: vi.fn(async () => {}),
+    };
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const base = {
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "v2:ep2",
+      campaignId: "59",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    };
+
+    // 反例：旧实现在 L0 miss 时会先 await 跨区 KV（冷 colo 160–240ms）；
+    // 现实现应在 liveConfig 可用时本地编译并直接裁决。
+    const cold = await trySelectFlowWithClickKernelFromKv({ ...base, clickId: "clk-cold-compile" });
+    expect(cold?.handled).toBe(true);
+    expect(cold?.bundleSource).toBe("compiled");
+    expect(cold?.selectedFlow?.flowId).toBe("flow-us");
+    expect(kv.get).not.toHaveBeenCalled();
+
+    // 同 isolate 后续点击：编译结果回填 L0 → memo（0 KV、0 重编译）。
+    const warm = await trySelectFlowWithClickKernelFromKv({ ...base, clickId: "clk-cold-compile-2" });
+    expect(warm?.handled).toBe(true);
+    expect(warm?.bundleSource).toBe("memo");
+    expect(warm?.selectedFlow?.flowId).toBe("flow-us");
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it("recompiles when the config epoch changes and never serves a stale bundle across epochs", async () => {
+    const live = makeLiveConfig()!;
+    const kv = {
+      get: vi.fn(async () => null),
+      put: vi.fn(async () => {}),
+      delete: vi.fn(async () => {}),
+    };
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const base = {
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      campaignId: "59",
+      input: inputUs,
+    };
+
+    const first = await trySelectFlowWithClickKernelFromKv({
+      ...base,
+      epoch: "v2:ep1",
+      clickId: "clk-epoch-1",
+      liveConfig: live,
+      flows: live.flows,
+    });
+    expect(first?.bundleSource).toBe("compiled");
+    expect(first?.selectedFlow?.flowId).toBe("flow-us");
+
+    // 编辑后 US flow 被移除，只剩默认 flow；新 epoch 必须重新编译，不能复用旧代 L0。
+    const edited = {
+      ...live,
+      flows: live.flows.filter((flow) => flow.flowId !== "flow-us"),
+    } as NonNullable<LiveConfig>;
+    const next = await trySelectFlowWithClickKernelFromKv({
+      ...base,
+      epoch: "v2:ep2",
+      clickId: "clk-epoch-2",
+      liveConfig: edited,
+      flows: edited.flows,
+    });
+    expect(next?.bundleSource).toBe("compiled");
+    expect(next?.selectedFlow?.flowId).toBe("flow-default");
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the KV bundle when liveConfig is unavailable and keeps kv/memo/miss semantics", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle } = await import("./click-kernel-store");
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: vi.fn(async (k: string) => store.get(k) ?? null),
+      put: vi.fn(async (k: string, v: string) => {
+        store.set(k, v);
+      }),
+      delete: vi.fn(async (k: string) => {
+        store.delete(k);
+      }),
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v2:ep2",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+    resetClickKernelBundleL0();
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const base = {
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      campaignId: "59",
+      clickId: "clk-live-missing",
+      liveConfig: null,
+      input: inputUs,
+      flows: live.flows,
+    };
+
+    const fromKv = await trySelectFlowWithClickKernelFromKv({ ...base, epoch: "v2:ep2" });
+    expect(fromKv?.handled).toBe(true);
+    expect(fromKv?.bundleSource).toBe("kv");
+    expect(fromKv?.selectedFlow?.flowId).toBe("flow-us");
+
+    const fromMemo = await trySelectFlowWithClickKernelFromKv({
+      ...base,
+      epoch: "v2:ep2",
+      clickId: "clk-live-missing-2",
+    });
+    expect(fromMemo?.bundleSource).toBe("memo");
+
+    // liveConfig 不可用且 KV miss → 无快照可编译 → 返回 null（回落旧选流路径）。
+    const missing = await trySelectFlowWithClickKernelFromKv({
+      ...base,
+      epoch: "v9:ep9",
+      clickId: "clk-live-missing-3",
+    });
+    expect(missing).toBeNull();
+  });
+
+  it("falls back to the KV bundle when local compilation cannot produce a valid bundle", async () => {
+    const { compileClickKernelBundle } = await import("../core/click-kernel");
+    const { publishClickKernelBundle } = await import("./click-kernel-store");
+    resetClickKernelBundleL0();
+    const store = new Map<string, string>();
+    const kv = {
+      get: vi.fn(async (k: string) => store.get(k) ?? null),
+      put: vi.fn(async (k: string, v: string) => {
+        store.set(k, v);
+      }),
+      delete: vi.fn(async (k: string) => {
+        store.delete(k);
+      }),
+    };
+    const live = makeLiveConfig()!;
+    const bundle = compileClickKernelBundle({
+      campaignId: "59",
+      epoch: "v2:ep2",
+      state: "active",
+      flowRotation: "weighted",
+      defaultOfferId: "offer-default",
+      defaultSourceId: "src-1",
+      flows: live.flows,
+      offers: [
+        {
+          offerId: "offer-us",
+          url: "https://merchant.example/us?subid={subid}",
+          status: "active",
+          redirectType: "302",
+          capped: false,
+        },
+      ],
+    });
+    await publishClickKernelBundle(kv, bundle, 300);
+    resetClickKernelBundleL0();
+
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    // isDefault=9 违反 bundle schema → 本地编译失败，必须回退既有 KV 单键读取。
+    const broken = {
+      ...live,
+      flows: [{ ...live.flows[0], isDefault: 9 }],
+    } as unknown as LiveConfig;
+    const res = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+      kv,
+      epoch: "v2:ep2",
+      campaignId: "59",
+      clickId: "clk-compile-broken",
+      liveConfig: broken,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(res?.handled).toBe(true);
+    expect(res?.bundleSource).toBe("kv");
+    expect(res?.selectedFlow?.flowId).toBe("flow-us");
+    expect(kv.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not compile or read KV when the canary gate is closed", async () => {
+    const live = makeLiveConfig()!;
+    const kv = {
+      get: vi.fn(async () => null),
+      put: vi.fn(async () => {}),
+      delete: vi.fn(async () => {}),
+    };
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+    const res = await trySelectFlowWithClickKernelFromKv({
+      env: { CLICK_KERNEL_MODE: "off" },
+      kv,
+      epoch: "v2:ep2",
+      campaignId: "59",
+      clickId: "clk-gate-closed",
+      liveConfig: live,
+      input: inputUs,
+      flows: live.flows,
+    });
+    expect(res).toBeNull();
+    expect(kv.get).not.toHaveBeenCalled();
   });
 });

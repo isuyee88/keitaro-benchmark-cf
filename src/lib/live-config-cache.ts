@@ -229,6 +229,17 @@ function memoSet(memoKey: string, config: LiveConfig): void {
   }
 }
 
+/** 无副作用的内容 memo 探测（不记录 observe / 不删除过期条目）；仅用于 0-I/O 快路径命中判定。
+ *  stale=true 表示仍在 SWR 宽限期内——调用方须保持既有「0ms 旧值 + 后台刷新」语义，不经快照路径。 */
+function memoPeek(memoKey: string, ttlMs: number, swrMs: number): { config: LiveConfig; stale: boolean } | null {
+  const entry = liveConfigMemo.get(memoKey);
+  if (!entry) return null;
+  const age = Date.now() - entry.savedAt;
+  if (age <= ttlMs) return { config: entry.config, stale: false };
+  if (swrMs > 0 && age <= ttlMs + swrMs) return { config: entry.config, stale: true };
+  return null;
+}
+
 /** 形状校验：只认完整的路由图；半成品/空对象视为无效 → 回源 D1。 */
 function isLiveConfig(value: unknown): value is LiveConfig {
   if (!value || typeof value !== "object") return false;
@@ -723,9 +734,16 @@ function seedL1Snapshot(
 }
 
 /**
- * 读 live-config：L1 快照（冷 isolate 快路径）→ 版本 memo → config memo → Cache API → KV(仅 miss) → D1。
- * 版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
+ * 读 live-config：L1 快照（冷 isolate 快路径）→ 单键 KV latest（L1 miss）→ 版本/代次选择器 → config memo
+ * → Cache API → KV(仅 miss) → D1。版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
  * onSource 回报本次来源（memo|l1|cache|kv|d1），供线上统计命中率/回源率；不新增 KV 写。
+ *
+ * #1511：L1/latest 快路径不再以 `!memoVersionValid` 为前提。同一 isolate 里任意点击（常是另一 Campaign
+ * 的 L1 命中）都会播种全局 versionMemo；旧逻辑据此跳过本 Campaign 的 L1 与单键 latest，退回权威路径
+ * 先串行读 epoch KV（TPE/PHX 实测 118–328ms），再读 Cache API/内容 KV（2–305ms）——既让本可 L1 命中的
+ * 点击付 1–2 轮跨区 KV（cfg-src 记成 kv），也让内容 memo 已有效的点击仍付 epoch KV（cfg-src=memo 但
+ * configMs 74–208ms）。现在只要没有「与快照冲突的新鲜选择器」，就先吃 colo-local 快照 / 单键 latest；
+ * 陈旧窗口仍由快照内选择器 + 节流后台重验（CONFIG_SELECTOR_MEMO_MS）兜底，不新增额外陈旧窗口。
  */
 export async function readLiveClickConfigCached(
   env: Env,
@@ -738,18 +756,67 @@ export async function readLiveClickConfigCached(
   observe?: ObserveConfigCache,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
-  // #perf：若全局 version memo 仍有效，先查进程内 config memo（0 KV 往返）；
-  // 若 version memo 也未命中（冷 isolate），并发读取 version 与 campaign epoch，省去一次串行 KV 往返（~40-50ms）。
   const revisionAtRead = epochRevision;
   const selectorMs = configSelectorMemoMs(env);
-  const memoVersionValid = versionMemo !== null && Date.now() - versionMemo.at <= selectorMs;
-  // #perf-L1：冷 isolate 的 colo-local 快照快路径——1 次 Cache API 读拿到「配置 + 选择器」，
-  // 彻底跳过跨区 KV 选择器往返（实测 ~180ms）。命中即后台重验（见 scheduleL1Revalidation）。
-  if (!memoVersionValid && defer && configL1SnapshotEnabled(env)) {
+  const swrMs = configSelectorSwrSeconds(env) * 1000;
+  const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
+  const now = Date.now();
+  const memoVersionValid = versionMemo !== null && now - versionMemo.at <= selectorMs;
+  const cachedEpoch = epochMemo.get(campaignId);
+  const epochFresh = cachedEpoch !== undefined && now - cachedEpoch.at <= selectorMs;
+  // 0-I/O 判定：epoch memo 在 SWR 窗口内且调用方有 defer 时，readCampaignEpoch 0ms 返回旧值并后台刷新。
+  const epochUsableWithoutKv =
+    cachedEpoch !== undefined && (epochFresh || (defer !== undefined && now - cachedEpoch.at <= selectorMs + swrMs));
+  const observeVersion: ObserveSelector | undefined = observe && ((...args) => observe("version", ...args));
+  const observeEpoch: ObserveSelector | undefined = observe && ((...args) => observe("epoch", ...args));
+  /**
+   * 快照可选条件：仅当 isolate 内仍有「新鲜」选择器且与快照冲突时拒绝（回权威路径纠正），
+   * 避免拿旧快照覆盖刚读到的权威选择器；无新鲜选择器信息时按 L1 契约服务并触发后台重验。
+   * versionMemo.value === null 表示最近一次权威版本读取失败：不吃旧快照，回权威路径（D1 兜底）。
+   */
+  const snapshotSelectorAllows = (snap: LiveConfigL1Snapshot<LiveConfig>): boolean => {
+    if (memoVersionValid) {
+      if (versionMemo!.value === null) return false;
+      if (snap.version !== versionMemo!.value) return false;
+    }
+    if (epochFresh && cachedEpoch!.token !== snap.token) return false;
+    return true;
+  };
+
+  // 0) 0-I/O 内容 memo 命中：version memo 新鲜且 epoch memo 无需 await KV 即可解析时直接查内容 memo。
+  //    旧实现在 version memo 命中、epoch memo 过期后会先 await 一次跨区 epoch KV 才查 memo
+  //    （生产实测 74–208ms，cfg-src 仍是 memo）；该场景现在改由下方 L1/latest 快路径先兜底。
+  let skipSnapshotFastPath = false;
+  if (memoVersionValid && versionMemo!.value !== null && epochUsableWithoutKv) {
+    const epochResult = await readCampaignEpoch(env, campaignId, defer, observeEpoch);
+    if (epochResult.status === "known" && epochRevision === revisionAtRead) {
+      observeVersion?.("memo", versionMemo!.value, 0);
+      const { memoKey } = epochScopedNames(versionMemo!.value, epochResult.token, campaignId);
+      const memo = memoPeek(memoKey, ttlMs, swrMs);
+      if (memo && !memo.stale) {
+        observe?.("memo", "hit");
+        onSource?.("memo");
+        recordCacheOutcome("live-config", "hit", "memo");
+        return memo.config;
+      }
+      // 内容 memo 已过期但仍在 SWR 宽限期内：保持既有「0ms 旧值 + 后台刷新」语义（由权威路径的
+      // memoGet 处理），不要为 L1/latest 快路径多付一次跨区 KV 或改变 SWR 行为。
+      if (memo?.stale) skipSnapshotFastPath = true;
+    }
+  }
+
+  // 1)/2) 冷 colo / 冷 Campaign 快路径：不依赖全局 version memo 是否已被其他 Campaign 播种。
+  //       L1（1 次 Cache API 读，命中 0 KV）→ 单键 latest KV（1 次 KV 读）→ 权威路径。
+  //       L1 命中即后台重验（serveL1Snapshot → scheduleL1Revalidation）；latest 命中会补写本 colo L1。
+  //       注意：若本 isolate 刚做过权威 version 读取且拿到 null（KV 不可用/缺失，versionMemo.value===null），
+  //       L1 读仍会记录 stale 观测但不使用，且不再白读单键 latest KV（后续仍走权威/D1 路径）。
+  const versionUnavailableFresh = memoVersionValid && versionMemo!.value === null;
+  if (!skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const started = observe ? performance.now() : 0;
     const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
-    observe?.("l1", snapshot ? "hit" : "miss", undefined, performance.now() - started);
-    if (snapshot) {
+    const snapshotUsable = snapshot !== null && epochRevision === revisionAtRead && snapshotSelectorAllows(snapshot);
+    observe?.("l1", snapshotUsable ? "hit" : snapshot ? "stale" : "miss", undefined, performance.now() - started);
+    if (snapshotUsable && snapshot) {
       observe?.("version", "l1", snapshot.version);
       observe?.("epoch", "l1", snapshot.token);
       return serveL1Snapshot(env, campaignId, cacheBase, snapshot, onSource, defer, "l1");
@@ -757,13 +824,14 @@ export async function readLiveClickConfigCached(
     // Phase 3 单键冷读：L1 Cache API miss 时先用 1 次 KV 读稳定单键 livecfg:v2:latest:<campaignId>，
     // 跳过「2 次选择器 KV + 1 次内容 KV」的两轮串行跨洋往返；命中即后台重验并补写本 colo L1。
     const cache = kv(env);
-    if (cache && typeof cache.get === "function") {
+    if (!versionUnavailableFresh && cache && typeof cache.get === "function") {
       const kvStarted = observe ? performance.now() : 0;
       try {
         const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
         const kvSnap = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
-        observe?.("kv", kvSnap ? "hit" : "miss", undefined, performance.now() - kvStarted);
-        if (kvSnap) {
+        const kvUsable = kvSnap !== null && epochRevision === revisionAtRead && snapshotSelectorAllows(kvSnap);
+        observe?.("kv", kvUsable ? "hit" : kvSnap ? "stale" : "miss", undefined, performance.now() - kvStarted);
+        if (kvUsable && kvSnap) {
           observe?.("version", "kv", kvSnap.version);
           observe?.("epoch", "kv", kvSnap.token);
           return serveL1Snapshot(env, campaignId, cacheBase, kvSnap, onSource, defer, "kv");
@@ -773,8 +841,8 @@ export async function readLiveClickConfigCached(
       }
     }
   }
-  const observeVersion: ObserveSelector | undefined = observe && ((...args) => observe("version", ...args));
-  const observeEpoch: ObserveSelector | undefined = observe && ((...args) => observe("epoch", ...args));
+
+  // 3) 权威路径：选择器（memo / SWR / KV）→ 内容 memo → Cache API → KV → D1。
   let version: string | null;
   let prefetchedEpoch: { status: "known"; token: string | null } | { status: "unavailable" } | null = null;
   if (memoVersionValid) {
@@ -796,7 +864,6 @@ export async function readLiveClickConfigCached(
 
   // #630-B1：await 前捕获本 isolate 的代次修订；保存后修订前进时以保存后状态为准（不回写旧代次）。
   // 内容 memo 采用 epoch 分片键 + env TTL：命中即零 KV/D1；编辑会改 epoch → 键变 → miss → 重读。
-  const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
   let epoch = prefetchedEpoch ?? (await readCampaignEpoch(env, campaignId, defer, observeEpoch));
   if (epoch.status === "unavailable") {
     onSource?.("d1");
@@ -881,7 +948,6 @@ export async function readLiveClickConfigCached(
     recordCacheOutcome("live-config", "miss", "d1");
     return config;
   };
-  const swrMs = configSelectorSwrSeconds(env) * 1000;
   const memo = memoGet(memoKey, ttlMs, swrMs, observe);
   if (memo) {
     // onSource 契约保持既有枚举（memo|cache|kv|d1）；SWR 分支用 telemetry source 区分。
