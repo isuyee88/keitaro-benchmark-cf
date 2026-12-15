@@ -2,12 +2,22 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { parseBotUaPatterns, parseLandingRoutingResult, parseRowEntries, parseS2sEntries } from "./entity-editor-json";
+import { editorSubmitBlocked } from "./entity-editor-submit";
+import { parseRules, parseRulesResult } from "./lists";
+
 // 实体编辑模块（#610/#612/#621/#615）静态回归：仓库 vitest 为 node 环境（无 DOM），
 // 几何/交互由 e2e 承担；本文件守卫源码关键结构与既有契约，防后续改动误删。
 
 const editor = readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8");
 const entityModal = readFileSync(fileURLToPath(new URL("../components/EntityModal.tsx", import.meta.url)), "utf8");
 const rowEditor = readFileSync(fileURLToPath(new URL("../components/RowFieldEditor.tsx", import.meta.url)), "utf8");
+const s2sEditor = readFileSync(fileURLToPath(new URL("../components/S2sPostbacksEditor.tsx", import.meta.url)), "utf8");
+const botUaEditor = readFileSync(fileURLToPath(new URL("../components/FlowBotUaEditor.tsx", import.meta.url)), "utf8");
+const landingRouting = readFileSync(
+  fileURLToPath(new URL("../components/LandingRoutingPanel.tsx", import.meta.url)),
+  "utf8",
+);
 const api = readFileSync(fileURLToPath(new URL("../lib/api.ts", import.meta.url)), "utf8");
 const entities = readFileSync(fileURLToPath(new URL("../lib/entities.ts", import.meta.url)), "utf8");
 const guard = readFileSync(fileURLToPath(new URL("../lib/entity-leave-guard.ts", import.meta.url)), "utf8");
@@ -24,7 +34,7 @@ describe("#610 实体弹窗短视口布局", () => {
     // #881 Phase2：页面只负责接线——两处浮层都走 EntityModal，不再手写 MantineModal.Root。
     expect(editor.match(/<EntityModal\b/g)).toHaveLength(2);
     expect(editor).not.toContain("MantineModal.Root");
-    expect(editor).toMatch(/data-testid="entity-form"\s+className="flex min-h-0 flex-1 flex-col overflow-hidden"/);
+    expect(editor).toContain('pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"');
     expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
     expect(editor).not.toContain("max-h-[55vh]");
   });
@@ -81,7 +91,7 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("stillSame && succeededIds.has(row.id)");
     expect(editor).toContain("if (batchBusy) return;");
     expect(editor).toContain('String(formRef.current.hostname ?? "").trim() === primary');
-    expect(editor).toContain("batchBusy ||");
+    expect(editor).toContain("batchBusy,");
     expect(editor).toContain('{ id: crypto.randomUUID(), value: "" }');
     expect(editor).toContain("x.id === row.id");
     // 不按 index/成功 hostname 集合充当身份。
@@ -186,3 +196,170 @@ describe("常用宏一键追加（RowsEditor macros）", () => {
     expect(rowEditor).toContain("onBlur={keepRowFocus}");
   });
 });
+
+describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
+  it("F-EDITOR-03：编辑体 key 含实体名 + 记录 id (+ Offer 会话身份)，id 变化整棵重建", () => {
+    expect(editor).toContain(
+      'const identityKey = `${props.name}:${props.recordId ?? routeId ?? "new"}:${offersIdentity}`;',
+    );
+    expect(editor).toContain("const { id: routeId } = useParams();");
+    expect(editor).toContain("<EntityEditorBody key={identityKey} {...props} />");
+    expect(editor).not.toContain('key={props.name === "offers" ? sessionIdentity() : "entity"}');
+  });
+
+  it("F-EDITOR-01：Landing 分支三态——加载/查询失败 Retry/成功；失败不渲染可提交表单", () => {
+    const start = editor.indexOf('if (ui.editor === "landing")');
+    const end = editor.indexOf('if (ui.editor === "campaign")');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const landing = editor.slice(start, end);
+    expect(landing).toContain("detailError");
+    expect(landing).toMatch(/seenQData === null \? \([\s\S]*?\) : q\.isError \? \(/);
+    // 失败/未加载由同一 saveDisabled 门阻断提交（含 detailBlocked）。
+    expect(editor).toContain("detailBlocked,");
+  });
+
+  it("F-FORM-01：Save disabled 与 onSubmit/提交入口共用纯函数门，同步防重", () => {
+    expect(editor).toContain("editorSubmitBlocked({");
+    expect(editor).toContain("if (saveDisabled || saveGate.current) return;");
+    expect(editor).toContain("saveGate.current = true;");
+    expect(editor).toContain("onSettled: () => {");
+    expect(editor).toContain("saveGate.current = false;");
+    // 三处表单 onSubmit 都不再只查 selectorCatalogBlocked。
+    expect((editor.match(/if \(saveDisabled\) return;/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(editor).toContain("disabled={saveDisabled}");
+    expect(editor).not.toContain("if (!selectorCatalogBlocked) submit();");
+    expect(editor).not.toContain("if (!selectorCatalogBlocked) void submit();");
+    expect(editor).not.toContain("if (!selectorCatalogBlocked) save.mutate();");
+  });
+
+  it("F-FORM-01：editorSubmitBlocked 逐维阻断（pending/校验/详情/选择器/权限/名单/必填名/创建/批量）", () => {
+    expect(editorSubmitBlocked({ savePending: false })).toBe(false);
+    const blocked: Array<Parameters<typeof editorSubmitBlocked>[0]> = [
+      { savePending: true },
+      { savePending: false, batchBusy: true },
+      { savePending: false, domainsBatchEmpty: true },
+      { savePending: false, creationPending: true },
+      { savePending: false, creationLocked: true },
+      { savePending: false, validationError: "invalid" },
+      { savePending: false, detailBlocked: true },
+      { savePending: false, selectorCatalogBlocked: true },
+      { savePending: false, offersBlocked: true },
+      { savePending: false, listsInvalid: true },
+      { savePending: false, missingRequiredName: true },
+    ];
+    for (const state of blocked) expect(editorSubmitBlocked(state)).toBe(true);
+    expect(editorSubmitBlocked({ savePending: false, validationError: "" })).toBe(false);
+  });
+
+  it("F-MODAL-04：整页编辑器操作栏固化（sticky header + page 对象粘底 footer / 流式 form）", () => {
+    expect((editor.match(/sticky top-\[44px\] z-10/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(editor).toContain("sticky bottom-0 z-10");
+    // page 对象：form 改为流式布局让 form 内粘底 footer 相对视口生效；modal 回退保留 flex 填充。
+    expect(editor).toContain('pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"');
+    expect(editor).toContain('{footer(isNew ? ui.submitLabel : "Save")}');
+    expect(editor).toContain("const pageLayout = PAGE_EDITOR_ENTITIES.has(name);");
+  });
+
+  it("F-EDITOR-04：当前 Tab 写入 URL（?tab=），刷新/后退恢复且保留 ?flow", () => {
+    expect(editor).toContain('useState(() => tabFromUrl(searchParams.get("tab")))');
+    expect(editor).toContain('params.set("tab", next)');
+    expect(editor).toContain('params.delete("tab")');
+    expect(editor).toContain("onClick={() => changeTab(t)}");
+    // 无 Tab 的实体（landings/sources/...）不写 tab 参数：changeTab 仅由 tabs UI/内联动作调用。
+    expect(editor).toContain("const editorTabs = ui.tabs;");
+  });
+
+  it("F-FORM-03：非法历史 JSON 保留原文并进入 repair 态，不在首次编辑时静默清空", () => {
+    expect(rowEditor).toContain("parseRowEntries");
+    expect(rowEditor).toContain("rows could not be read as JSON");
+    expect(rowEditor).toContain("it has not been cleared");
+    expect(s2sEditor).toContain("parseS2sEntries");
+    expect(s2sEditor).toContain("S2S postbacks could not be read as JSON");
+    expect(botUaEditor).toContain("parseBotUaPatterns");
+    expect(botUaEditor).toContain("Saved Bot UA patterns could not be read as JSON");
+    expect(landingRouting).toContain("parseLandingRoutingResult");
+    expect(landingRouting).toContain("Saved routing JSON could not be read");
+    // Campaign Lists 的 repair 在 EntityEditor 内完成（CampaignLists.tsx 由 #1539 并行修改，避免冲突）。
+    expect(editor).toContain("parseRulesResult");
+    expect(editor).toContain("campaign-lists-repair");
+    expect(editor).toContain("Saved list JSON could not be read");
+    expect(editor).toContain("(listsMalformed || campaignListsInvalid");
+  });
+});
+
+describe("#1540 历史 JSON 往返契约（纯函数）", () => {
+  it("parseRowEntries：空/数组/对象兼容；损坏或不可还原形态返回原文 repair", () => {
+    expect(parseRowEntries("")).toEqual({ ok: true, rows: [] });
+    expect(parseRowEntries('[{"name":"a","value":"b"}]')).toEqual({ ok: true, rows: [{ name: "a", value: "b" }] });
+    expect(parseRowEntries('{"a":"b"}')).toEqual({ ok: true, rows: [{ name: "a", value: "b" }] });
+    expect(parseRowEntries("{broken")).toEqual({ ok: false, raw: "{broken" });
+    expect(parseRowEntries('"scalar"')).toEqual({ ok: false, raw: '"scalar"' });
+    expect(parseRowEntries('[{"name":"a","value":"b"}, 1]')).toEqual({
+      ok: false,
+      raw: '[{"name":"a","value":"b"}, 1]',
+    });
+  });
+
+  it("parseS2sEntries：非数组/损坏/非对象项返回 repair；合法数组规范化 method/statuses/params", () => {
+    expect(parseS2sEntries("")).toEqual({ ok: true, rows: [] });
+    expect(parseS2sEntries("{broken")).toEqual({ ok: false, raw: "{broken" });
+    expect(parseS2sEntries('{"name":"x"}')).toEqual({ ok: false, raw: '{"name":"x"}' });
+    expect(parseS2sEntries("[1]")).toEqual({ ok: false, raw: "[1]" });
+    const rows = parseS2sEntries(
+      '[{"name":"post","value":"https://x.example","method":"POST","statuses":["sale"],"params":[{"name":"subid","value":"{subid}"}]}]',
+    );
+    expect(rows.ok && rows.rows).toEqual([
+      {
+        name: "post",
+        value: "https://x.example",
+        method: "POST",
+        statuses: ["sale"],
+        params: [{ name: "subid", value: "{subid}" }],
+      },
+    ]);
+  });
+
+  it("parseBotUaPatterns：null/空串=无模式；损坏/非数组 repair；合法数组保留行内未知键", () => {
+    expect(parseBotUaPatterns(null)).toEqual({ ok: true, patterns: [] });
+    expect(parseBotUaPatterns("")).toEqual({ ok: true, patterns: [] });
+    expect(parseBotUaPatterns("{broken")).toEqual({ ok: false, raw: "{broken" });
+    expect(parseBotUaPatterns('{"pattern":"x"}')).toEqual({ ok: false, raw: '{"pattern":"x"}' });
+    const parsed = parseBotUaPatterns('[{"pattern":"qa","enabled":true,"comment":"","future":1}]');
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect((parsed.patterns[0] as BotUaPatternWithExtras).future).toBe(1);
+  });
+
+  it("parseLandingRoutingResult：合法空数组 vs 损坏原文；schema 失败返回 repair", () => {
+    expect(parseLandingRoutingResult("")).toEqual({ ok: true, rules: [] });
+    expect(parseLandingRoutingResult("[]")).toEqual({ ok: true, rules: [] });
+    expect(parseLandingRoutingResult("{broken")).toEqual({ ok: false, raw: "{broken" });
+    expect(parseLandingRoutingResult("{}")).toEqual({ ok: false, raw: "{}" });
+    const valid = JSON.stringify([
+      {
+        id: "r1",
+        name: "Rule",
+        enabled: true,
+        filters: "",
+        variants: [{ id: "v1", name: "A", weight: 100, type: "local" }],
+      },
+    ]);
+    const parsed = parseLandingRoutingResult(valid);
+    expect(parsed.ok && parsed.rules).toHaveLength(1);
+    // 修复后（合法 JSON）可继续编辑；写回使用同一 schema 序列化。
+    expect(parsed.ok && JSON.stringify(parsed.rules[0])).toContain('"variants"');
+  });
+
+  it("parseRulesResult：损坏/非数组/未知类型 repair 原文；合法规则与宽松 parseRules 一致", () => {
+    expect(parseRulesResult("")).toEqual({ ok: true, rules: [] });
+    const good = '[{"type":"ip","value":"1.2.3.0/24"}]';
+    expect(parseRulesResult(good)).toEqual({ ok: true, rules: [{ type: "ip", value: "1.2.3.0/24" }] });
+    expect(parseRules(good)).toEqual([{ type: "ip", value: "1.2.3.0/24" }]);
+    expect(parseRulesResult("not-json")).toMatchObject({ ok: false, raw: "not-json" });
+    expect(parseRulesResult("{}")).toMatchObject({ ok: false, raw: "{}" });
+    expect(parseRulesResult('[{"type":"domain","value":"x"}]')).toMatchObject({ ok: false });
+  });
+});
+
+// 行内未知键必须原样回写（读回宽松 → 写回保留），防止 schema 归一化丢字段。
+type BotUaPatternWithExtras = { pattern: string; enabled: boolean; comment: string; future?: number };

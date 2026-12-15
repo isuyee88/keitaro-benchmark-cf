@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { mockSettingsApi, pickRelation } from "./helpers";
 
 // UI contract fixtures only; real D1/CAS behavior is covered by backend integration tests.
+// #1540/F-TEST-01：编辑保存后停留当前整页编辑器（#1148 E3），且当前 Tab 在 ?tab= 中——URL 断言随之更新。
 type Row = Record<string, unknown>;
 async function draftApi(page: Page, independent = false) {
   const store: Record<string, Row[]> = {
@@ -14,6 +15,9 @@ async function draftApi(page: Page, independent = false) {
         campaign_id: "c1",
         state: "inactive",
         schema_revision: "current-revision",
+        // 真实 GET /flows/:id 带 campaign_count；缺失会让编辑器弹出「无法确认共享影响」确认框，
+        // 后续 Save 只关弹窗不发 PUT（#1540 F-FORM-01 复核时发现并补齐 fixture）。
+        campaign_count: 1,
         landing_offer_mode: independent ? "independent" : "paired",
         schema_rows: independent ? [] : [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
         landing_pool: independent ? [{ landing_id: "l1", weight: 35, position: 1 }] : [],
@@ -96,7 +100,7 @@ test("#242 standalone independent draft saves and reopens both pools with CAS", 
   );
   await addPools(page);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     state: "inactive",
     landing_offer_mode: "independent",
@@ -128,7 +132,7 @@ test("independent After Click and active state save and reopen in the shared edi
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await page.getByLabel("Status", { exact: true }).selectOption("active");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     state: "active",
     offer_selection: "after_click",
@@ -187,7 +191,7 @@ test("#242 stale revision feedback retains unsaved pool changes", async ({ page 
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("17");
   expect(writes).toHaveLength(1);
   expect(writes[0].schema_revision).toBe("current-revision");
-  await expect(page).toHaveURL(/\/flows\/f1$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
 });
 
 test("#242 incomplete schema blocks saving and explicit reload recovers complete pools", async ({ page }) => {
@@ -247,7 +251,7 @@ test("#242 v2 import/export keeps both pools and destination CAS without source 
   expect(output.flow).not.toHaveProperty("id");
   expect(output.flow).not.toHaveProperty("schema_revision");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0].schema_revision).toBe("current-revision");
   expect(writes[0]).not.toHaveProperty("id");
 });
@@ -273,7 +277,7 @@ test("#242 v1 import keeps paired correlation and explicitly clears independent 
   await expect(page.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
   await expect(page.getByLabel("Row 1 landing")).toHaveValue("Landing one");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     landing_offer_mode: "paired",
     schema_revision: "current-revision",
@@ -290,7 +294,7 @@ test("#242 choosing Direct URL explicitly clears both independent pools", async 
   await page.getByRole("radio", { name: "Direct URL", exact: true }).check();
   await page.getByTestId("flow-direct-url").fill("https://safe.example/path");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     landing_offer_mode: "paired",
     landing_pool: [],
