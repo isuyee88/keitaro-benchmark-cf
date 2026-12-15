@@ -3,8 +3,9 @@ name: e2e-report
 # 异步 E2E 报告（2026-12-15 用户决策）：
 # - 端到端测试耗时长、flaky，且不是合并/发布阻塞门禁；主 ci.yml 不再包含 e2e，ci-summary / PR 合并 /
 #   deploy.yml 都不等待本 workflow。
-# - 本 workflow 独立异步运行 Playwright core（4 shard）；无论成功/失败只产出报告（job summary +
-#   PR comment + 失败 artifacts），不阻塞后续合并与部署。结果仅作参考。
+# - 本 workflow 独立异步运行 Playwright core（4 shard）与 audit（a11y/contrast/theme/mobile/keyboard/
+#   i18n/overlay/design-system 等审计资产）；无论成功/失败只产出报告（job summary + PR comment +
+#   失败 artifacts），不阻塞后续合并与部署。结果仅作参考。
 # - 如需本地阻塞验收：`npm run test:e2e`（需先起服务）。
 on:
   pull_request:
@@ -77,9 +78,52 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  audit:
+    name: e2e audit (playwright, non-blocking reference)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # #1550：跨页面审计资产（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等）
+    # 进入独立异步报告；仍按 2026-12-15 用户决策保持非阻塞，不影响合并/部署。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Provision dev vars and local D1 schema for the preview server
+        run: |
+          cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+          npx wrangler d1 migrations apply DB --local
+      - name: Build
+        run: npm run build
+      - name: Run Playwright audit suite (project=audit)
+        run: npx playwright test --project=audit --workers=2
+      - name: Upload Playwright audit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-audit
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   report:
     name: e2e report (non-blocking reference)
-    needs: [e2e]
+    needs: [e2e, audit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -88,6 +132,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
@@ -97,6 +142,7 @@ jobs:
             echo ""
             echo "- 结果：**${E2E_RESULT}**"
             echo "- 范围：Playwright core project，4 shard"
+            echo "- 审计结果：**${AUDIT_RESULT}**（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等 audit project，非阻塞参考）"
             echo "- 说明：本 workflow 独立于 ci / 合并 / 部署；失败不会阻塞后续流程，仅作参考。"
             echo "- Run：${run_url}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -109,8 +155,9 @@ jobs:
           ### E2E 异步报告（仅参考，不阻塞合并/发布）
 
           - 结果：**${E2E_RESULT}**
+          - 审计结果：**${AUDIT_RESULT}**（audit project）
           - Run：${run_url}
-          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-shard-*\` / \`test-results\`）。
+          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-shard-*\` / \`playwright-report-audit\` / \`test-results\`）。
           EOF
           )" || echo "::warning::PR comment failed (non-blocking)"
           fi

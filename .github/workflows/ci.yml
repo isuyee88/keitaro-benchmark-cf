@@ -67,8 +67,14 @@ jobs:
     name: lint + typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # 设计/UX 静态门禁需要可解析的 base；浅克隆会让 resolveBase 失败并 fail-open。
+      # checkout 用完整历史，并显式给出 PR 的 base 引用。
+      DESIGN_GATE_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-workspace
       - run: npm run lint
       - run: npm run typecheck

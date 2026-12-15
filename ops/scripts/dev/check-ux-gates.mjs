@@ -163,6 +163,12 @@ export function toSlashRel(path) {
 function main() {
   const base = resolveBase(process.argv.slice(2));
   if (!base) {
+    if (process.env.CI === "true" || process.env.CI === "1") {
+      console.error(
+        "[ux-gates] CI 环境无法解析 base 引用 —— 拒绝 fail-open。请 checkout 完整历史或传入 --base / DESIGN_GATE_BASE。",
+      );
+      return 2;
+    }
     console.warn("[ux-gates] 无法解析 base 引用（浅克隆或无 origin/main）——跳过新增差异检查，不误伤 lint。");
     return 0;
   }

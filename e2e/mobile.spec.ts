@@ -12,26 +12,22 @@ test.describe("Mobile viewport (375×667)", () => {
     await mockEntityApi(page);
   });
 
-  // TODO: SSR/hydration 时 window.innerWidth 未同步 viewport
-  test.skip("sidebar hidden by default, toggle shows it", async ({ page }) => {
+  test("sidebar hidden by default, toggle shows it", async ({ page }) => {
     await page.goto("/");
-    const sidebar = page.locator("aside");
+    const sidebar = page.getByTestId("app-sidebar");
+    const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
 
-    // 检查 sidebar 的 transform 而不是 visibility（-translate-x-full 时元素仍在 DOM）
-    let transform = await sidebar.evaluate((el) => window.getComputedStyle(el).transform);
-    expect(transform).toContain("matrix"); // 有 transform 表示隐藏
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(sidebar).not.toHaveAttribute("inert", "");
+    await expect(sidebar).toHaveClass(/translate-x-0/);
 
-    // 点击菜单按钮显示侧栏
-    await page.click('[aria-label="切换侧栏"]');
-    await page.waitForTimeout(300); // 等待动画
-    transform = await sidebar.evaluate((el) => window.getComputedStyle(el).transform);
-    expect(transform).toBe("none"); // 无 transform 表示显示
-
-    // 再次点击关闭
-    await page.click('[aria-label="切换侧栏"]');
-    await page.waitForTimeout(300);
-    transform = await sidebar.evaluate((el) => window.getComputedStyle(el).transform);
-    expect(transform).toContain("matrix"); // 恢复隐藏
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(sidebar).toHaveClass(/-translate-x-full/);
   });
 
   test("global search opens on mobile", async ({ page }) => {
@@ -41,19 +37,13 @@ test.describe("Mobile viewport (375×667)", () => {
     await expect(page.getByRole("textbox", { name: "全局搜索" })).toBeFocused();
   });
 
-  // TODO: 表格响应式策略待定（横滚 vs 隐藏列 vs 卡片视图）
-  test.skip("campaign list table should allow horizontal scroll", async ({ page }) => {
+  test("campaign list renders on mobile without page overflow", async ({ page }) => {
     await page.goto("/campaigns");
-    // 等待列表加载（ObjectList 渲染 table）
-    await page.waitForSelector('[data-testid="object-list-campaigns"]', { timeout: 10000 });
-    const table = page.locator("table");
+    await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
+    const table = page.getByTestId("campaigns-table");
     await expect(table).toBeVisible();
-
-    const scrollWidth = await table.evaluate((el) => el.scrollWidth);
-    const clientWidth = await table.evaluate((el) => el.clientWidth);
-
-    // 表格内容宽度应大于容器宽度（允许横滚）
-    expect(scrollWidth).toBeGreaterThan(clientWidth);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 
   test("modal should be readable on mobile", async ({ page }) => {
@@ -121,7 +111,10 @@ test.describe("Tablet viewport (768×1024)", () => {
 
   test("search visible on tablet", async ({ page }) => {
     await page.goto("/");
-    const search = page.locator('[role="search"]');
-    await expect(search).toBeVisible();
+    const trigger = page.getByRole("button", { name: "打开搜索", exact: true });
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    await expect(page.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "全局搜索" })).toBeFocused();
   });
 });
