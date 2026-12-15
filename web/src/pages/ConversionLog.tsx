@@ -308,12 +308,7 @@ function ConversionLogView({
     <section>
       <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
-        <button
-          type="button"
-          className="tc-btn shrink-0"
-          onClick={() => setFiltersOpen(true)}
-          data-testid="filters"
-        >
+        <button type="button" className="tc-btn shrink-0" onClick={() => setFiltersOpen(true)} data-testid="filters">
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
