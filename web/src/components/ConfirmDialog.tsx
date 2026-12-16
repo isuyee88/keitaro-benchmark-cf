@@ -30,7 +30,7 @@ export default function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <Modal title={title} width={500} onClose={onCancel}>
+    <Modal title={title} width={500} closeDisabled={busy} onClose={onCancel}>
       <Text size="sm" lh={1.6} style={{ color: "var(--tc-text)" }}>
         {message}
       </Text>

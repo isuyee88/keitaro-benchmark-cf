@@ -398,3 +398,36 @@ describe("#1545 残余：Users / ApiKeysModal footer、守卫与重试", () => {
     expect(read("../pages/users/use-created-key.ts")).toContain("keyAtRisk");
   });
 });
+
+describe("#1618 Track 3 interaction & overlay contracts", () => {
+  it("ConfirmDialog：passes closeDisabled={busy} to shared Modal", () => {
+    const source = read("../components/ConfirmDialog.tsx");
+    expect(source).toContain("closeDisabled={busy}");
+  });
+
+  it("CreateReport：chip Popover uses useEscapeLayer + closeOnEscape={false} instead of raw document keydown", () => {
+    const source = read("../pages/CreateReport.tsx");
+    expect(source).toContain("useEscapeLayer");
+    expect(source).toContain("closeOnEscape={false}");
+    expect(source).not.toContain('document.addEventListener("keydown"');
+  });
+
+  it("LandingRoutingPanel：uses StackedSelect and ConfirmDialog for rule deletion", () => {
+    const source = read("../components/LandingRoutingPanel.tsx");
+    expect(source).toContain("StackedSelect");
+    expect(source).not.toContain("zIndex: 350");
+    expect(source).toContain("ConfirmDialog");
+  });
+
+  it("ColumnPicker：sets indeterminate state on Select All checkbox", () => {
+    const source = read("../components/ColumnPicker.tsx");
+    expect(source).toContain(".indeterminate =");
+  });
+
+  it("SettingsShell：uses semantic button for settings-help", () => {
+    const source = read("../pages/settings/SettingsShell.tsx");
+    expect(source).toContain('type="button"');
+    expect(source).toContain('data-testid="settings-help"');
+    expect(source).not.toContain('href="#"');
+  });
+});
