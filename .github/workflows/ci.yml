@@ -258,7 +258,15 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
       - name: Render CI Summary & enforce blocking gates
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
@@ -294,11 +302,13 @@ jobs:
             fi
           done
 
-      - name: Notify Cloudflare CI Origin Router
+      - name: Notify Cloudflare CI Origin Router & Agent Diagnostics
         if: always()
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
           WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          WORKFLOW_NAME: ci
           Q_RES: ${{ needs.quality.result }}
           U_RES: ${{ needs.unit.result }}
           O_RES: ${{ needs.ops-gate.result }}
@@ -308,39 +318,12 @@ jobs:
           HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          node -e '
-            const crypto = require("node:crypto");
-            const secret = (process.env.WEBHOOK_SECRET || "").trim();
-            if (!secret) { console.log("CI_ORIGIN_WEBHOOK_SECRET not set; skipping."); process.exit(0); }
-            const gates = [process.env.Q_RES, process.env.U_RES, process.env.O_RES, process.env.QA_RES, process.env.CF_RES];
-            const ok = gates.every((r) => r === "success" || r === "skipped");
-            const prNum = Number(process.env.PR_NUM);
-            const payload = JSON.stringify({
-              action: "completed",
-              repository: { full_name: process.env.GITHUB_REPOSITORY },
-              workflow_run: {
-                id: Number(process.env.GITHUB_RUN_ID || Date.now()),
-                run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1),
-                name: process.env.GITHUB_WORKFLOW || "CI",
-                conclusion: ok ? "success" : "failure",
-                head_branch: process.env.HEAD_BRANCH,
-                head_sha: process.env.HEAD_SHA,
-                html_url: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-                pull_requests: Number.isFinite(prNum) && prNum > 0 ? [{ number: prNum }] : [],
-              },
-            });
-            const sig = "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
-            fetch(process.env.WEBHOOK_URL, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "X-GitHub-Event": "workflow_run",
-                "X-Hub-Signature-256": sig,
-              },
-              body: payload,
-            }).then(async (r) => {
-              console.log("ci-origin-router status:", r.status, await r.text());
-            }).catch((e) => {
-              console.warn("ci-origin-router notify failed:", e.message);
-            });
-          '
+          CONCLUSION="success"
+          for res in "$Q_RES" "$U_RES" "$O_RES" "$QA_RES" "$CF_RES"; do
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              CONCLUSION="failure"
+              break
+            fi
+          done
+          export CONCLUSION
+          node .github/scripts/ci-agent-dispatch.mjs
