@@ -25,8 +25,8 @@
 }
 
 .tc-log-sort-mark {
-  font-size: 9px;
-  color: var(--tc-muted);
+  font-size: 12px;
+  color: var(--tc-text-muted);
 }
 
 .tc-log-table .tc-col-resize {

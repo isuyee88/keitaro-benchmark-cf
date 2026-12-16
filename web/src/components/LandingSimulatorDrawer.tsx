@@ -48,7 +48,7 @@ function SimResultCard({ result }: { result: SimResult }) {
         </div>
       )}
       {result.htmlPreview && (
-        <pre className="max-h-36 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 font-mono text-[11px]">
+        <pre className="max-h-36 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 font-mono text-xs">
           {result.htmlPreview}
         </pre>
       )}

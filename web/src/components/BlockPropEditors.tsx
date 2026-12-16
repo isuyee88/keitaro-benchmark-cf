@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useContext } from "react";
 import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import type { ModularBlock } from "../../../shared/landing-modular";
 import { ComparisonTableEditor, SocialProofEditor, TopListEditor, VersusBoxEditor } from "./BlockListEditors";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 
 const LazyRichMediaEditor = lazy(() => import("./RichMediaEditor"));
 
@@ -296,6 +297,7 @@ function ComplianceFooterEditor({
       <Select
         size="sm"
         label="Compliance Region Preset"
+        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)) }}
         value={strProp(props, "presetRegion", "us_ftc")}
         data={[
           { value: "us_ftc", label: "US · FTC Affiliate Disclosure" },

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Badge, Button, PasswordInput, Select, Switch, TextInput } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 
 interface NetworkSyncState {
   ok: boolean;
@@ -77,6 +78,7 @@ function NetworkSyncFields(props: {
       <Select
         size="xs"
         label="同步适配器"
+        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)) }}
         data={[
           { value: "none", label: "关闭" },
           { value: "partnerboost", label: "PartnerBoost" },

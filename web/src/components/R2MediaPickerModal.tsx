@@ -97,7 +97,7 @@ function MediaLibraryGrid({
               </Button>
               <ActionIcon
                 type="button"
-                size="sm"
+                size="md"
                 variant="subtle"
                 color="red"
                 loading={deletingKey === item.key}
