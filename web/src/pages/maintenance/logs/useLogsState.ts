@@ -257,45 +257,14 @@ function useLogsUrlSync() {
   return { ...urlState, query, window, setWindow, updateLogsUrl, switchTab, onTabKeyDown };
 }
 
-export function useLogsState() {
-  const { t } = useTranslation();
-  const logLabel = useMemo<LogLabelResolver>(
-    () => (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
-    [t],
-  );
-  const {
-    tab,
-    q: search,
-    level,
-    category,
-    action,
-    query,
-    window,
-    setWindow,
-    updateLogsUrl,
-    switchTab,
-    onTabKeyDown,
-  } = useLogsUrlSync();
-  const [selectedDetail, setSelectedDetail] = useState<SystemAdminLog | null>(null);
-
-  const cursor = window.cursors[window.page];
-  const untilIso = new Date(window.snapshot).toISOString();
-  const sinceIso = new Date(window.snapshot - 7 * 24 * 3600_000).toISOString();
-  const pageSize = 100;
-  const q = useLogsQueries({
-    tab,
-    revision: window.revision,
-    page: window.page,
-    cursor,
-    sinceIso,
-    untilIso,
-    query,
-    level,
-    category,
-    action,
-    pageSize,
-  });
-
+function useLogsDerivedAndActions(opts: {
+  tab: ReturnType<typeof useLogsUrlSync>["tab"];
+  q: ReturnType<typeof useLogsQueries>;
+  t: ReturnType<typeof useTranslation>["t"];
+  logLabel: LogLabelResolver;
+  setWindow: ReturnType<typeof useLogsUrlSync>["setWindow"];
+}) {
+  const { tab, q, t, logLabel, setWindow } = opts;
   const availableCategories = useMemo(() => {
     const merged = new Set<string>(KNOWN_SYSTEM_CATEGORIES);
     for (const c of q.systemAdminLogs.data?.categories ?? []) merged.add(c);
@@ -357,6 +326,51 @@ export function useLogsState() {
       void activeState.active?.refetch();
     }
   };
+
+  return { availableCategories, rows, summary, showSummary, activeState, reload, next, prevPage, retryActive };
+}
+
+export function useLogsState() {
+  const { t } = useTranslation();
+  const logLabel = useMemo<LogLabelResolver>(
+    () => (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
+    [t],
+  );
+  const {
+    tab,
+    q: search,
+    level,
+    category,
+    action,
+    query,
+    window,
+    setWindow,
+    updateLogsUrl,
+    switchTab,
+    onTabKeyDown,
+  } = useLogsUrlSync();
+  const [selectedDetail, setSelectedDetail] = useState<SystemAdminLog | null>(null);
+
+  const cursor = window.cursors[window.page];
+  const untilIso = new Date(window.snapshot).toISOString();
+  const sinceIso = new Date(window.snapshot - 7 * 24 * 3600_000).toISOString();
+  const pageSize = 100;
+  const q = useLogsQueries({
+    tab,
+    revision: window.revision,
+    page: window.page,
+    cursor,
+    sinceIso,
+    untilIso,
+    query,
+    level,
+    category,
+    action,
+    pageSize,
+  });
+
+  const { availableCategories, rows, summary, showSummary, activeState, reload, next, prevPage, retryActive } =
+    useLogsDerivedAndActions({ tab, q, t, logLabel, setWindow });
 
   return {
     t,
