@@ -707,6 +707,8 @@ test("changing page size or filters preserves the selected sort while resetting 
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
   await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("clickId");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
   await page.getByRole("combobox", { name: /每页条数|Items per page/ }).click();
