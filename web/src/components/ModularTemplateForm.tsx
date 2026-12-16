@@ -227,7 +227,9 @@ export default function ModularTemplateForm({
     <Paper withBorder p="md" radius="md" className="bg-[var(--tc-bg)]" data-testid="modular-template-form">
       <Stack gap="sm">
         <Text fw={600} size="sm">
-          {t("landingModular.sectionTitle", { defaultValue: "Pages Static Skeleton + Modular Content (Top N / Rich Media)" })}
+          {t("landingModular.sectionTitle", {
+            defaultValue: "Pages Static Skeleton + Modular Content (Top N / Rich Media)",
+          })}
         </Text>
         <TextInput
           size="sm"
@@ -241,7 +243,13 @@ export default function ModularTemplateForm({
           <Text size="xs" fw={500} mb={4}>
             {t("landingModular.richBody", { defaultValue: "Rich Body Content (data-slot='rich.body')" })}
           </Text>
-          <Suspense fallback={<Text size="xs" c="dimmed">Loading rich editor...</Text>}>
+          <Suspense
+            fallback={
+              <Text size="xs" c="dimmed">
+                Loading rich editor...
+              </Text>
+            }
+          >
             <LazyRichMediaEditor
               value={parsed.richBodyHtml}
               onChange={(nextHtml) => commit({ ...parsed, richBodyHtml: nextHtml })}
@@ -250,7 +258,9 @@ export default function ModularTemplateForm({
         </div>
         <ModularListSection
           items={parsed.items ?? []}
-          onAdd={() => commit({ ...parsed, items: [...(parsed.items ?? []), emptyItem((parsed.items?.length ?? 0) + 1)] })}
+          onAdd={() =>
+            commit({ ...parsed, items: [...(parsed.items ?? []), emptyItem((parsed.items?.length ?? 0) + 1)] })
+          }
           onUpdate={updateItem}
           onRemove={(idx) => commit({ ...parsed, items: (parsed.items ?? []).filter((_, i) => i !== idx) })}
         />

@@ -104,7 +104,13 @@ function R2MediaModalActions({
         className="hidden"
         onChange={(e) => onUploadFile(e.currentTarget.files?.[0] ?? null)}
       />
-      <Button type="button" size="sm" loading={uploading} onClick={() => fileRef.current?.click()} data-testid="r2-media-upload-btn">
+      <Button
+        type="button"
+        size="sm"
+        loading={uploading}
+        onClick={() => fileRef.current?.click()}
+        data-testid="r2-media-upload-btn"
+      >
         {t("landingModular.uploadImage", { defaultValue: "Upload Image to R2" })}
       </Button>
       <Button type="button" size="sm" variant="default" loading={loading} onClick={onRefresh}>
@@ -218,7 +224,12 @@ function RichEditorToolbar({
         <Button type="button" size="sm" variant="default" onClick={() => onInsert("<p><strong>Bold text</strong></p>")}>
           B
         </Button>
-        <Button type="button" size="sm" variant="default" onClick={() => onInsert("<ul><li>Benefit 1</li><li>Benefit 2</li></ul>")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="default"
+          onClick={() => onInsert("<ul><li>Benefit 1</li><li>Benefit 2</li></ul>")}
+        >
           List
         </Button>
         <Button
@@ -244,13 +255,7 @@ function RichEditorToolbar({
   );
 }
 
-export default function RichMediaEditor({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (nextHtml: string) => void;
-}) {
+export default function RichMediaEditor({ value, onChange }: { value: string; onChange: (nextHtml: string) => void }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<string | null>("source");
   const [mediaOpen, setMediaOpen] = useState(false);
@@ -286,7 +291,10 @@ export default function RichMediaEditor({
           </Tabs.Panel>
           <Tabs.Panel value="preview" pt="xs">
             <Paper withBorder p="sm" radius="sm" className="min-h-[120px] bg-[var(--tc-bg)]">
-              <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }} />
+              <div
+                className="prose prose-sm max-w-none"
+                dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }}
+              />
             </Paper>
           </Tabs.Panel>
         </Tabs>
