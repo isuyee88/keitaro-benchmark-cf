@@ -1,4 +1,4 @@
-// cost-ledger.ts —— #135 成本回写账本存储（migration 0054；#1193 F11 起 cpv 写 migration 0087 的 v2 表）。
+// cost-ledger.ts —— #135 成本回写账本存储（migration 0054；#1193 F11 起 cpv 写 migration 0088 的 v2 表）。
 // 幂等键 = basis_fingerprint（costWritebackFingerprint），PRIMARY KEY 即 UNIQUE：
 // 同 scope 同口径重复写入天然被去重（INSERT OR IGNORE → inserted=false，不重复累加）。
 // 与 cost-writeback.ts / admin_logs.entity_id 严格同一指纹契约，不建第二套。
