@@ -18,6 +18,7 @@ import type { ChartSeriesKey } from "../lib/chart-model";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { fetchTimeSeriesReportPage, reportFiltersToRules, reportRulesToFilters, type Bucket } from "../lib/report";
 import { fetchTrendDimensionReport, type TrendDimensionPoint } from "../lib/report-dimension";
+import { summarizeTrendRows } from "../lib/trends-summary";
 import {
   GROUP_DEFAULT_METRIC,
   GROUP_LIMIT,
@@ -33,6 +34,7 @@ import { TrendsDateTrigger } from "./trends/TrendsDateTrigger";
 import { TrendsFooter } from "./trends/TrendsFooter";
 import { TrendsNotices } from "./trends/TrendsNotices";
 import { TrendsSecondaryBar } from "./trends/TrendsSecondaryBar";
+import { TrendsSummary } from "./trends/TrendsSummary";
 import { buildGroupSeries } from "./trends/trendsHelpers";
 import { useTrendsColumns } from "./trends/useTrendsColumns";
 import { useTrendsUrlState } from "./trends/useTrendsUrlState";
@@ -131,6 +133,8 @@ export default function Trends() {
   const safePage = Math.min(page, maxPageIndex);
   const conversionsAvailable =
     hasConversionMetrics(groupDim ? [groupDim] : [], filters) && report?.conversionMetricsAvailable !== false;
+  const summary = summarizeTrendRows(data, { conversionsAvailable });
+  const showSummary = !error && !isLoading && data.length > 0;
   const colState = useTrendsColumns({ groupDim, bucket: conf.bucket, labels, conversionsAvailable });
   const groupSeries = useMemo(() => buildGroupSeries(groupDim, trendRows, labels), [groupDim, trendRows, labels]);
   const groupMetricOptions = conversionsAvailable
@@ -257,6 +261,7 @@ export default function Trends() {
         coverageTruncated={report?.coverageTruncated}
         coverageRetentionDays={report?.coverageRetentionDays}
       />
+      {showSummary && <TrendsSummary summary={summary} grouped={groupDim !== null} />}
       <TrendsChartSection
         groupDim={groupDim}
         since={since}
