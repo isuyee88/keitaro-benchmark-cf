@@ -4,113 +4,15 @@
 // 错误并可手动选中；创建/撤销错误 role=alert、成功清旧错误；名称输入补可访问标签并忽略 IME
 // 组合输入期间的 Enter（避免中文输入法选词误创建）。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib/users";
 import { formatDateTime } from "../../lib/display-format";
-
-/** 未复制 key 时的离开意图：关闭整个弹层 or 丢弃明文块（都需确认）。 */
-type LeaveIntent = "close" | "dismiss" | null;
-
-interface CreatedKeyState {
-  createdRaw: string | null;
-  hasCopied: boolean;
-  copyError: string | null;
-  pendingLeave: LeaveIntent;
-  copyRaw: () => Promise<void>;
-  requestClose: () => void;
-  requestDismiss: () => void;
-  onCreated: (raw: string) => void;
-  cancelLeave: () => void;
-  confirmLeave: () => void;
-}
-
-/** #1546：一次性明文 key 的状态机——未复制（!hasCopied）前拦截关闭/丢弃并二次确认。 */
-function useCreatedKey(onClose: () => void): CreatedKeyState {
-  const { t } = useTranslation();
-  const [createdRaw, setCreatedRaw] = useState<string | null>(null);
-  const [hasCopied, setHasCopied] = useState(false);
-  const [copyError, setCopyError] = useState<string | null>(null);
-  const [pendingLeave, setPendingLeave] = useState<LeaveIntent>(null);
-  const keyAtRisk = createdRaw !== null && !hasCopied;
-
-  const clearKey = () => {
-    setCreatedRaw(null);
-    setHasCopied(false);
-    setCopyError(null);
-  };
-
-  const copyRaw = async () => {
-    if (!createdRaw) return;
-    setCopyError(null);
-    try {
-      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function")
-        throw new Error(t("users.apiKeys.clipboardUnavailable", "Clipboard access is unavailable in this browser."));
-      await navigator.clipboard.writeText(createdRaw);
-      setHasCopied(true);
-    } catch (failure) {
-      setCopyError(
-        failure instanceof Error && failure.message ? failure.message : t("users.apiKeys.copyFailed", "Copy failed."),
-      );
-      // 剪贴板失败时自动选中明文，用户可 Ctrl/Cmd+C 手动复制（不静默丢 key）。
-      const element =
-        typeof document !== "undefined" ? document.querySelector<HTMLElement>('[data-testid="api-key-raw"]') : null;
-      const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
-      if (element && selection && typeof document.createRange === "function") {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-    }
-  };
-
-  const requestClose = () => {
-    if (keyAtRisk) {
-      setPendingLeave("close");
-      return;
-    }
-    clearKey();
-    onClose();
-  };
-
-  const requestDismiss = () => {
-    if (keyAtRisk) {
-      setPendingLeave("dismiss");
-      return;
-    }
-    clearKey();
-  };
-
-  const onCreated = (raw: string) => {
-    setCreatedRaw(raw);
-    setHasCopied(false);
-    setCopyError(null);
-  };
-
-  const confirmLeave = () => {
-    const intent = pendingLeave;
-    setPendingLeave(null);
-    if (intent === "close") onClose();
-    clearKey();
-  };
-
-  return {
-    createdRaw,
-    hasCopied,
-    copyError,
-    pendingLeave,
-    copyRaw,
-    requestClose,
-    requestDismiss,
-    onCreated,
-    cancelLeave: () => setPendingLeave(null),
-    confirmLeave,
-  };
-}
+import { useCreatedKey, type CreatedKeyState } from "./use-created-key";
 
 export default function ApiKeysModal({
   userId,
@@ -126,6 +28,8 @@ export default function ApiKeysModal({
   const keys = useQuery({ queryKey: ["users", userId, "api-keys"], queryFn: () => fetchApiKeys(userId), retry: false });
   const [error, setError] = useState<string | null>(null);
   const created = useCreatedKey(onClose);
+  // #1545：创建进行中禁止关闭（避免隐藏进行中的一次性明文结果）；未复制明的确认由 useCreatedKey 负责。
+  const [creating, setCreating] = useState(false);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["users", userId, "api-keys"] });
@@ -134,7 +38,13 @@ export default function ApiKeysModal({
 
   return (
     <>
-      <Modal title={`${t("users.apiKeys.title", "API keys")} — ${username}`} width={800} onClose={created.requestClose}>
+      <Modal
+        title={`${t("users.apiKeys.title", "API keys")} — ${username}`}
+        width={800}
+        onClose={created.requestClose}
+        closeDisabled={creating}
+        footer={<ApiKeysFooter onClose={created.requestClose} disabled={creating} />}
+      >
         <ApiKeysDialogContent
           userId={userId}
           error={error}
@@ -142,9 +52,11 @@ export default function ApiKeysModal({
           keys={keys.data ?? []}
           keysLoading={keys.isLoading}
           keysError={keys.isError ? (keys.error as Error).message : null}
+          onRetryKeys={() => void keys.refetch()}
+          retryingKeys={keys.isFetching}
+          onCreatingChange={setCreating}
           onError={setError}
           onChanged={refresh}
-          onClose={created.requestClose}
         />
       </Modal>
       <ConfirmDialog
@@ -175,6 +87,17 @@ export default function ApiKeysModal({
   );
 }
 
+function ApiKeysFooter({ onClose, disabled }: { onClose: () => void; disabled: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex justify-end">
+      <button type="button" className="tc-btn" onClick={onClose} disabled={disabled} data-testid="api-keys-close">
+        {t("users.apiKeys.close", "Close")}
+      </button>
+    </div>
+  );
+}
+
 function ApiKeysDialogContent({
   userId,
   error,
@@ -182,9 +105,11 @@ function ApiKeysDialogContent({
   keys,
   keysLoading,
   keysError,
+  onRetryKeys,
+  retryingKeys,
+  onCreatingChange,
   onError,
   onChanged,
-  onClose,
 }: {
   userId: number;
   error: string | null;
@@ -192,11 +117,12 @@ function ApiKeysDialogContent({
   keys: ApiKey[];
   keysLoading: boolean;
   keysError: string | null;
+  onRetryKeys: () => void;
+  retryingKeys: boolean;
+  onCreatingChange: (busy: boolean) => void;
   onError: (message: string | null) => void;
   onChanged: () => void;
-  onClose: () => void;
 }) {
-  const { t } = useTranslation();
   return (
     <div data-testid="api-keys-modal">
       {error && (
@@ -204,32 +130,10 @@ function ApiKeysDialogContent({
           {error}
         </p>
       )}
-      {created.createdRaw && (
-        <div className="mb-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-sm">
-          <p className="text-[var(--tc-muted)]">
-            {t("users.apiKeys.createdOnce", "Store this key now — shown only once:")}
-          </p>
-          <code data-testid="api-key-raw" className="mt-1 block select-all break-all text-[var(--tc-link)]">
-            {created.createdRaw}
-          </code>
-          <div className="mt-2 flex items-center gap-3">
-            <button type="button" className="tc-btn" onClick={created.copyRaw} data-testid="api-key-copy">
-              {created.hasCopied ? t("users.apiKeys.copied", "Copied") : t("users.apiKeys.copy", "Copy")}
-            </button>
-            <button type="button" className="tc-link" onClick={created.requestDismiss} data-testid="api-key-dismiss">
-              {t("users.apiKeys.dismiss", "Dismiss")}
-            </button>
-          </div>
-          {created.copyError && (
-            <p role="alert" data-testid="api-key-copy-error" className="mt-2 text-xs text-[var(--tc-neg)]">
-              {created.copyError}{" "}
-              {t("users.apiKeys.copyManual", "The key above is selected — press Ctrl/Cmd+C to copy it manually.")}
-            </p>
-          )}
-        </div>
-      )}
+      {created.createdRaw && <CreatedKeyPanel created={created} />}
       <CreateKeyForm
         userId={userId}
+        onPendingChange={onCreatingChange}
         onError={onError}
         onCreated={(raw) => {
           created.onCreated(raw);
@@ -243,24 +147,52 @@ function ApiKeysDialogContent({
         loading={keysLoading}
         error={keysError}
         keys={keys}
+        onRetry={onRetryKeys}
+        retrying={retryingKeys}
         onError={onError}
         onChanged={onChanged}
       />
-      <div className="mt-3 flex justify-end">
-        <button type="button" className="tc-btn" onClick={onClose} data-testid="api-keys-close">
-          {t("users.apiKeys.close", "Close")}
+    </div>
+  );
+}
+
+/** #468/#1546：一次性明文块（仅展示一次；复制失败可见错误并自动选中明文）。 */
+function CreatedKeyPanel({ created }: { created: CreatedKeyState }) {
+  const { t } = useTranslation();
+  return (
+    <div className="mb-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-sm">
+      <p className="text-[var(--tc-muted)]">
+        {t("users.apiKeys.createdOnce", "Store this key now — shown only once:")}
+      </p>
+      <code data-testid="api-key-raw" className="mt-1 block select-all break-all text-[var(--tc-link)]">
+        {created.createdRaw}
+      </code>
+      <div className="mt-2 flex items-center gap-3">
+        <button type="button" className="tc-btn" onClick={created.copyRaw} data-testid="api-key-copy">
+          {created.hasCopied ? t("users.apiKeys.copied", "Copied") : t("users.apiKeys.copy", "Copy")}
+        </button>
+        <button type="button" className="tc-link" onClick={created.requestDismiss} data-testid="api-key-dismiss">
+          {t("users.apiKeys.dismiss", "Dismiss")}
         </button>
       </div>
+      {created.copyError && (
+        <p role="alert" data-testid="api-key-copy-error" className="mt-2 text-xs text-[var(--tc-neg)]">
+          {created.copyError}{" "}
+          {t("users.apiKeys.copyManual", "The key above is selected — press Ctrl/Cmd+C to copy it manually.")}
+        </p>
+      )}
     </div>
   );
 }
 
 function CreateKeyForm({
   userId,
+  onPendingChange,
   onError,
   onCreated,
 }: {
   userId: number;
+  onPendingChange: (busy: boolean) => void;
   onError: (message: string | null) => void;
   onCreated: (raw: string) => void;
 }) {
@@ -277,6 +209,10 @@ function CreateKeyForm({
     },
     onError: (e) => onError((e as Error).message),
   });
+  // layout effect：busy 与 mutation pending 同帧对齐，避免关闭守卫在响应返回后残留一帧。
+  useLayoutEffect(() => {
+    onPendingChange(create.isPending);
+  }, [create.isPending, onPendingChange]);
 
   const submit = () => {
     if (name.trim() && !create.isPending) create.mutate();
@@ -361,6 +297,8 @@ function KeyList({
   keys,
   loading,
   error,
+  onRetry,
+  retrying,
   onError,
   onChanged,
 }: {
@@ -368,6 +306,8 @@ function KeyList({
   keys: ApiKey[];
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
+  retrying: boolean;
   onError: (message: string | null) => void;
   onChanged: () => void;
 }) {
@@ -393,19 +333,16 @@ function KeyList({
       onError((e as Error).message);
     },
   });
-
   return (
     <>
       <ul className="divide-y divide-[var(--tc-border)]" data-testid="api-key-list">
-        {loading && <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.loading", "Loading…")}</li>}
-        {error && (
-          <li role="alert" className="py-3 text-sm text-[var(--tc-neg)]">
-            {error}
-          </li>
-        )}
-        {!loading && !error && keys.length === 0 && (
-          <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.none", "No API keys")}</li>
-        )}
+        <KeyListNotice
+          loading={loading}
+          error={error}
+          retrying={retrying}
+          onRetry={onRetry}
+          hasKeys={keys.length > 0}
+        />
         {keys.map((key) => (
           <KeyRow key={key.id} apiKey={key} revoking={revoking === key.id} onRequestRevoke={setPendingRevoke} />
         ))}
@@ -428,4 +365,34 @@ function KeyList({
       />
     </>
   );
+}
+
+/** #1545：列表加载/空态/失败重试；失败时给出可点击 Retry（不再静默空列表）。 */
+function KeyListNotice({
+  loading,
+  error,
+  retrying,
+  onRetry,
+  hasKeys,
+}: {
+  loading: boolean;
+  error: string | null;
+  retrying: boolean;
+  onRetry: () => void;
+  hasKeys: boolean;
+}) {
+  const { t } = useTranslation();
+  if (loading) return <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.loading", "Loading…")}</li>;
+  if (error) {
+    return (
+      <li role="alert" className="py-3 text-sm text-[var(--tc-neg)]">
+        <p>{error}</p>
+        <Button size="xs" variant="default" mt={6} onClick={onRetry} loading={retrying} data-testid="api-keys-retry">
+          {t("common.retry", { defaultValue: "Retry" })}
+        </Button>
+      </li>
+    );
+  }
+  if (hasKeys) return null;
+  return <li className="py-3 text-sm text-[var(--tc-muted)]">{t("users.apiKeys.none", "No API keys")}</li>;
 }

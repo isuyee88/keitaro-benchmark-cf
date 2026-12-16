@@ -178,3 +178,29 @@ test("F-MODAL-02 MAB 弹窗：Esc 只关闭弹窗不离开 Campaign；脏表单�
   await expect(leaveConfirm).toBeHidden();
   await expect(page).toHaveURL(/\/campaigns\/1$/);
 });
+
+// #1545 残余：MAB 弹窗操作区移入 Modal footer；预览失败可见并给出 Retry。
+test("MAB 弹窗：footer 常驻操作区；预览失败可重试", async ({ page }) => {
+  await campaignFlowApi(page);
+  let fail = true;
+  await page.route("**/api/admin/campaigns/1/mab-weights", (route) =>
+    fail
+      ? route.fulfill({ status: 503, json: { ok: false, error: "mab weights temporarily unavailable" } })
+      : route.fulfill({ json: { ok: true, flows: 0, offers: 0, byFlow: [] } }),
+  );
+  await page.goto("/campaigns/1");
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+  await page.getByTestId("campaign-mab-open").click();
+  const mab = page.getByRole("dialog", { name: /MAB 智能调权/ });
+  await expect(mab).toBeVisible();
+  const footer = mab.getByTestId("modal-footer");
+  await expect(footer).toBeVisible();
+  await expect(footer.getByTestId("campaign-mab-apply")).toBeDisabled();
+  await expect(footer.getByRole("button", { name: /Cancel|取消/ })).toBeVisible();
+
+  await expect(mab.getByRole("alert")).toContainText("mab weights temporarily unavailable", { timeout: 20_000 });
+  fail = false;
+  await mab.getByRole("button", { name: /Retry|重试/ }).click();
+  await expect(mab.getByRole("alert")).toHaveCount(0);
+  await expect(footer.getByTestId("campaign-mab-apply")).toBeDisabled();
+});

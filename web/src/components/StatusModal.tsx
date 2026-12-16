@@ -1,6 +1,7 @@
 // StatusModal.tsx —— Maintenance → Status（参考为 800px 居中弹层）。
 // 数据来自 /api/admin/system/status；Workers 无磁盘/CPU/内存指标，故只展示真实可得的计数与组件状态。
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { apiFetch } from "../lib/api";
@@ -209,9 +210,12 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
     <Modal title={t("shell.nav.Status")} onClose={onClose}>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
       {q.error && (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
-        </p>
+        <div role="alert" className="space-y-2 text-sm text-[var(--tc-neg)]">
+          <p>Load failed: {(q.error as Error).message}</p>
+          <Button size="xs" variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
+            Retry
+          </Button>
+        </div>
       )}
       {q.data && <StatusSummary data={q.data} freshness={freshness.data} cockpit={cockpit.data} />}
     </Modal>

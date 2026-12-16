@@ -342,11 +342,12 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
     expect(editor).toContain("disabled={flowCloseBlocked}");
   });
 
-  it("F-MODAL-02：MAB 弹窗注册 Escape 层并关闭 Mantine 内置 Esc；Campaign 层排除 MAB 打开态", () => {
+  it("F-MODAL-02：MAB 弹窗改走共享 Modal dialog 栈（Esc 栈顶独占）；Campaign 层排除 MAB 打开态", () => {
     expect(editor).toContain("onOpenChange={setMabOpen}");
     expect(editor).toContain("const [mabOpen, setMabOpen] = useState(false);");
-    expect(mabDialog).toContain("useEscapeLayer(");
-    expect(mabDialog).toContain("closeOnEscape={false}");
+    expect(mabDialog).toContain('from "./Modal"');
+    expect(mabDialog).not.toMatch(/import\s*\{\s*Modal\s*\}\s*from\s*"@mantine\/core"/);
+    expect(mabDialog).toContain("closeDisabled={apply.isPending}");
     expect(mabDialog).toContain("onOpenChange");
   });
 
