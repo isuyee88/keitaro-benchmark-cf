@@ -21,6 +21,7 @@ async function mockDashboardClock(page: Page) {
     if (path === "/api/runtime/custom-metrics") return route.fulfill({ json: { ok: true, items: [] } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { ok: true, currency: "USD" } });
     if (path === "/api/branding") return route.fulfill({ json: { ok: true, branding: {} } });
+    if (path === "/api/rum") return route.fulfill({ status: 204, body: "" });
     if (path === "/api/admin/bootstrap")
       return route.fulfill({
         json: {

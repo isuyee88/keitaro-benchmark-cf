@@ -1,0 +1,641 @@
+[
+  {
+    "number": 881,
+    "title": "design(ui+arch): 十大交互与布局设计理念全仓审查及改进实施计划（Token分层/Mantine资产收敛/AI意图/边缘首屏）",
+    "labels": ["enhancement", "p1"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 2026-12-16 05:31:57Z】owner 2026-12-14 11:41Z 建议关闭；#1185 c10 历史清理计划列入；接管 #1195 F9/F10（前端架构/可访问性）与 #1536（2026-12-15 前端评审，子项 #1537–#1550）；落地 PR #1244 design gate、#1246 Token 三层、#1263 spotlight、#1264 边缘首屏、#1265 DateRange。复核：Draft PR #1288 仍 Refs #881（RelationSelect），建议改指 #1195/#1536 或关闭，否则引用悬空。",
+    "supersededBy": ["#1185", "#1195", "#1536"],
+    "blockedBy": []
+  },
+  {
+    "number": 926,
+    "title": "[p1][Q7] 联盟 Connector 产品化：UI + apply 直落 + 凭据加密 + 定时同步 + 首批真实适配器",
+    "labels": ["enhancement", "p1", "area/objects", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "L",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:02Z】owner 2026-12-14 11:41Z；锚点 #1193 F2（原生适配器覆盖）/F6（模板库去敏入库）/F10（凭据与出站安全），并 F3/F4/F7 覆盖定时同步状态/游标/幂等；落地 #1210（overlay 键对齐）、#1227（P1-o/p/q）、#1242（模板库 seed+CPV）；#1193 仍 open。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 927,
+    "title": "[p1][Q8] MaxConv 迁移导入器：源 / campaign / offer / 域名 / postback 只读导入",
+    "labels": ["enhancement", "p1", "area/objects", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:06Z】owner 2026-12-14 11:41Z；关闭评论称并入 #1193 F2/F6。复核锚点不足：F6 仅涉 MaxConv 派生模板库去敏，#1193 全文无「MaxConv 只读导入/迁移导入器」条目；无实现 PR；#1185 §三 P2/P3 未列导入器。风险：191 源/685 campaign 的迁移导入能力可能失去显式跟踪。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": [
+      "#1193 未显式纳入 MaxConv 只读导入器（F2/F6 仅覆盖适配器覆盖与模板库），建议在 #1193 补 checklist 或保留 reopen 条件"
+    ]
+  },
+  {
+    "number": 928,
+    "title": "[p0][Q2] 流量源成本自动同步：TrafficSourceConnector + Trillion / ActiveRevenue",
+    "labels": ["enhancement", "p0", "area/reports", "area/objects", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:13Z】owner 2026-12-14；#1185 P0-3 + #1193 F1；落地 #1210（fbe0f2df overlay 键对齐+账本口径统一）、#1227；#1193 F2 渠道覆盖仍 open。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 931,
+    "title": "[p2] 报表维度扩展：ISP / 城市 / 连接类型 / 语言 / 关键词 + subId6-10 + 历史段 sub_id",
+    "labels": ["enhancement", "p2", "area/reports", "source:review"],
+    "category": "A",
+    "impact": "P2",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:18Z】owner 2026-12-14 称归入 #1185 三节归并清单与 D3/D5；复核：#1185 §三 P2/P3 归并清单无维度扩展项，D3 #1189 已 CLOSED（2026-12-10），#1191 D5 仅存储/保留；无实现 PR。建议在 #1185 补一行或 reopen。",
+    "supersededBy": ["#1185", "#1191"],
+    "blockedBy": [
+      "#1185 §三 P2/P3 与 #1191 未列报表维度扩展（ISP/城市/语言/keyword/subId6-10/历史段）；D3 #1189 已于 2026-12-10 CLOSED"
+    ]
+  },
+  {
+    "number": 935,
+    "title": "[p1][Q6] 报表「发现→动作」闭环：异常信号 + 行内动作",
+    "labels": ["enhancement", "p1", "area/reports", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:21Z】owner 2026-12-14；锚点 #1190 F2（优化执行器）/F4（告警只能通知不能动作）/F6（MAB）；已落地 #1120（38a0bf21 ReportRowActions Mantine 9 + 暂停确认）；行内动作 UI 残余归 #1195/#1536 前端体系。",
+    "supersededBy": ["#1185", "#1190", "#1195"],
+    "blockedBy": []
+  },
+  {
+    "number": 936,
+    "title": "[p2][Q10] 成本模型补 CPV（Trillion $CPV）与多币种汇率（USD/CAD）",
+    "labels": ["enhancement", "p2", "area/reports", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P2",
+    "effort": "S",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:25Z】owner 2026-12-14；锚点 #1188 F3（多币种）+ #1193 F11（cpv CHECK 冲突）；落地 #1234（fx_rates expand-only 0081 + 双写换算）、#1242（CPV 边界）；#1188 仍 open 但 F3 已落地。",
+    "supersededBy": ["#1185", "#1188", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 949,
+    "title": "[p0] Q2.0 外部数据源只读探活：Trillion / ActiveRevenue / Impact / MyLead / PartnerBoost / MaxConv / Zeropark / Google Ads",
+    "labels": ["enhancement", "p0", "area/objects", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "S",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:31Z】owner 2026-12-14；锚点 #1193 未验证项/接入验证 + #1185 未验证项#14；落地 #1119 external-api-probe.mjs（Trillion/PropellerAds/MaxConv 拼写兼容/AR/Google Ads 缺凭据分类，零写/零回显）。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 950,
+    "title": "[p0] Q2.1 成本只读适配器：Trillion（campaign / traffic-source 维度日花费）",
+    "labels": ["enhancement", "p0", "area/reports", "area/objects", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:36Z】owner 2026-12-14；锚点 #1193 F1/F2/F11；Trillion adapter 已存在（src/modules/sources/connector/adapters/trillion.ts）；#1210 修复 overlay 生效；#1193 F2 仍缺 Google/Meta/Taboola。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 951,
+    "title": "[p0] Q2.2 成本只读适配器：ActiveRevenue（XmlClickReports + token 生命周期）",
+    "labels": ["enhancement", "p0", "area/reports", "area/objects", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:39Z】owner 2026-12-14；锚点 #1193 F1/F2/F10；AR adapter 已存在（src/modules/sources/connector/adapters/activerevenue.ts）；F10 仍记录 AR 凭据放 GET 查询串（activerevenue.ts:73），归 #1193 F10 继续治理。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": []
+  },
+  {
+    "number": 952,
+    "title": "[p1] Q2.3 成本口径落到点击维度 + 报表来源标注 + 与平台后台误差验收",
+    "labels": ["enhancement", "p1", "area/reports", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:44Z】owner 2026-12-14 称归 #1185 P0-3 与 #1193 F1/F8；复核：F1=campaignId overlay 映射+账本口径，F8=账本无界增长；点击维度摊分与来源标注未见显式条目，无实现 PR。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": [
+      "#1193 F1 为 campaign 级 overlay 映射，未显式覆盖 zone/sub_id 点击维度摊分/来源标注/<2% 误差验收；建议在 #1193 补项"
+    ]
+  },
+  {
+    "number": 974,
+    "title": "[p0][S1] 管理端读放大：消灭全表 COUNT（D1 行读 -5x / 管理端 p95 -5x）",
+    "labels": ["enhancement", "p0", "area/reports", "area/objects", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:48Z】owner 2026-12-14；锚点 #1191 F8（D1 读放大归因/门禁）+ #1197 F1（按金额排序重写 5x 门禁）；落地 #1112（entity_counts_snapshot + system/status 改读快照，消灭 7×COUNT）。",
+    "supersededBy": ["#1185", "#1191", "#1197"],
+    "blockedBy": []
+  },
+  {
+    "number": 976,
+    "title": "[p1][S3] 点击热路径零同步 KV/D1 I/O（承接 #664 H1/H2，KV 读 -5x）",
+    "labels": ["enhancement", "p1", "area/click-path", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:51Z】owner 2026-12-14；锚点 #1187 F1/F3/F6/F8 + #1185 P1-a/P1-c；落地 #1114（容量缓存 waitUntil 回填 PoP Cache API）、#1222（M3 v2 去 first-primary + limit_clicks 5s 缓存/≤60ms 降级）、#1239（SWR）；#1187 仍 open 将剩余 P2/P3 合并跟踪。",
+    "supersededBy": ["#1185", "#1187"],
+    "blockedBy": []
+  },
+  {
+    "number": 977,
+    "title": "[p1][S4] 报表查询 5x：rollup 优先 + 缓存键稳定化 + SWR（AE SQL -5x）",
+    "labels": ["enhancement", "p1", "area/reports", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:32:55Z】owner 2026-12-14；落地 #1115（reportTtlForWindow REPORT_CACHE_TTL/RANGE_* env）；复核代码 stats-range.ts 已有 D1 click_stats_hourly 历史段（>90 天），但「报表优先读 rollup」与 SWR 仍未显式追踪；建议在 #1191 补项。",
+    "supersededBy": ["#1185", "#1191"],
+    "blockedBy": [
+      "#1185 P1-f/P1-g 分别覆盖时间桶与 /api/report/range 接线，#1191 F2/F4 覆盖 rollup 写放大与对账窗口；rollup 优先 + 缓存键稳定化 + SWR 未见逐项锚点"
+    ]
+  },
+  {
+    "number": 978,
+    "title": "[p1][S7] DO 双写改单写（行写 -2x）+ alarm 合并 + 陈旧 DO namespace 盘点（删除需授权）",
+    "labels": ["p1", "debt", "ops", "source:review", "known-issue"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:00Z】owner 2026-12-14；主体已落地 #1116（SEEN_WRITE_MODE=sqlite 单写 + cap 分片；代码 src/lib/uniqueness.ts:19 确认）；#1191 未验证项#6 记录 118 个历史 DO namespace（删除需授权）；#1197 覆盖 DO alarm 固定成本核算；alarm 合并（惰性回收+每日 sweep）在 UniqueSqlCore.ts:184-203 仍为周期 alarm，未见独立后续项。",
+    "supersededBy": ["#1185", "#1191", "#1197"],
+    "blockedBy": ["alarm 合并未见显式追踪；118 个陈旧 DO namespace 删除需用户书面授权（#1191 未验证项#6）"]
+  },
+  {
+    "number": 980,
+    "title": "交互下拉化 P0: 选项注册表骨架 + 报表时区/Flow filter values",
+    "labels": ["p0", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:03Z】owner 2026-12-14；实现 PR #1002/#1028/#1030/#1031/#1113（option registry + FlowFiltersEditor control 分派 + NFKC 往返）；reportTimezone 已入主干（#1185 §6 纠错、#1226 P1-f stats:v7）；残余时间桶基准归 #1185 P1-f、组件收敛归 #1195 F9/#1536。",
+    "supersededBy": ["#1185", "#1190", "#1195"],
+    "blockedBy": []
+  },
+  {
+    "number": 985,
+    "title": "提案表 + 飞书交互审批通道",
+    "labels": ["p1", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:07Z】owner 2026-12-14；锚点 #1190 F2/F4 + #1196 F6；落地 #1118（/api/callbacks/feishu/proposal 独立 FEISHU_CALLBACK_SECRET HMAC + 5min 窗 + CAS 幂等 + 审计）；优化执行器/告警投递仍归 #1190 F2、#1196 F6。",
+    "supersededBy": ["#1185", "#1190", "#1196"],
+    "blockedBy": []
+  },
+  {
+    "number": 987,
+    "title": "优化引擎 P0（只提案不执行：止损/扩量建议）",
+    "labels": ["p1", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:11Z】owner 2026-12-14；锚点 #1185 P1-m + #1190 F2/F6；落地 #1062/#1077（提案/apply 相关）；执行器+cron 调度仍 open（#1190 F2）。",
+    "supersededBy": ["#1185", "#1190"],
+    "blockedBy": []
+  },
+  {
+    "number": 988,
+    "title": "Campaign 创建最小闭环（暂停态+读回+人工放行）",
+    "labels": ["p2", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:15Z】owner 2026-12-14 称归 #1193 F2/F10；复核：F2=适配器覆盖，F10=凭据/出站安全，均不覆盖「暂停态创建→读回→人工放行」；#1185/#1193 全文无 #988 引用，无实现 PR。建议在 #1193 补项或 reopen。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": [
+      "#1193 F2/F10 未覆盖 Campaign 暂停态创建/读回/人工放行；该 issue 无任何 epic 交叉引用与实现 PR；需要产品/架构明确是否放弃或转入 #1193"
+    ]
+  },
+  {
+    "number": 989,
+    "title": "AR 外部执行器（ActiveRevenue 不进 Worker）",
+    "labels": ["p1", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "L",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:18Z】owner 2026-12-14 称并入 #1185/#1193；复核：AR 外部执行器（TLS 跳过/页面会话→本机 CDP/隧道）与「是否接受 AR 不进 Worker」拍板点未在 #1193 findings 中出现；无实现 PR。",
+    "supersededBy": ["#1185", "#1193"],
+    "blockedBy": ["AR 是否不进 Worker 属用户拍板项；#1193 F2/F10 只覆盖适配器/安全，未承载外部执行器架构决策"]
+  },
+  {
+    "number": 1033,
+    "title": "[p0] 点击状态分档与零 I/O 契约（edge / tracked / exact）",
+    "labels": ["p0", "debt", "area/click-path", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P0",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:22Z】owner 2026-12-14；落地 #1065（classifyCampaignClickTier）+ #1070（cookie-only 判重）+ #1111（campaigns.state_policy 迁移 0073、CLICK_STATE_MODE 回滚、edge 零 DO I/O、Proxy 断言）；代码 migrations/0073_campaign_state_policy.sql 与 src/lib/env-tuning.ts:368 可核；后续热路径归 #1187 F1/F2/F3。",
+    "supersededBy": ["#1185", "#1187", "#1190"],
+    "blockedBy": []
+  },
+  {
+    "number": 1034,
+    "title": "[p1] Rollup 新鲜度 SLO：水位线、>3h 回填、页面新鲜度",
+    "labels": ["p1", "ops", "area/reports", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:25Z】owner 2026-12-14；落地 #1115（cron.ts:463 computeRollupFreshness 水位线告警）+ #1252（I3 窗口 1→7 天/超期不记 pass）+ #1228（rollup 增量 upsert）；残余 as-of/回填归 #1185 P1-ab/P1-ad、#1196 F5。",
+    "supersededBy": ["#1185", "#1191", "#1196"],
+    "blockedBy": []
+  },
+  {
+    "number": 1035,
+    "title": "[p1] 成本/性能驾驶舱：每 Campaign 状态成本、命中率、302 P95、预算告警",
+    "labels": ["enhancement", "p1", "area/reports", "status/partial", "source:review"],
+    "category": "A",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:29Z】owner 2026-12-14；落地 #1117（/api/admin/system/status/cockpit + StatusModal 档位/命中率）；成本按金额/固定变动与预算护栏归 #1197 F1/F2/F3/F7/F10，告警投递归 #1196 F6。",
+    "supersededBy": ["#1185", "#1197", "#1196"],
+    "blockedBy": []
+  },
+  {
+    "number": 1094,
+    "title": "[p2] CI: PR 触发 run 偶发整片红（multi-job infra flake，merge-run 全绿）",
+    "labels": ["p2", "status/partial", "area/ci", "known-issue"],
+    "category": "A",
+    "impact": "P2",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:32Z】owner 2026-12-14；缓解 #1120（38a0bf21 retries=1）+ #1095/#1104；#1515（bbd09f66）E2E 已迁异步非阻塞；最近 25 次 ci.yml run 未见多 job 同红形态（最近失败为单 PR lint/design-gate），属未复现；但接管锚点 #1196 F2-F4 与本单根因不同，建议在 #1196 加一项「PR-run flake 观察」。",
+    "supersededBy": ["#1185", "#1196"],
+    "blockedBy": [
+      "#1196 F2/F3/F4 覆盖 E2E 执行/门禁子串/ops 覆盖，不覆盖 runner resource flake；建议保留「一周 PR-run 全绿率」观察项"
+    ]
+  },
+  {
+    "number": 1148,
+    "title": "[Architecture Overhaul] 全仓瘦身 60% + 302 P95<150ms + Lighthouse>90 + 额度降 3x 重构方案",
+    "labels": [],
+    "category": "C",
+    "impact": "P0",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】#1149-#1284 等 60+ PR 已合并（#1149 删 100 文件、#1170-#1184 UI、#1199-#1242 各模块）；#1287（150ms 探针阈值）open、#1288 Draft；#1148 评论记录三张力：行数目标冲突、150 vs 200ms、Lighthouse 未测；本报告核对未能取得真实多地域 P95/已登录 Lighthouse 证据。",
+    "supersededBy": [],
+    "blockedBy": [
+      "302 P95<150ms 与 Lighthouse>90 缺真实环境证据",
+      "60% 瘦身 vs 不丢功能 的指标冲突待拍板",
+      "Open PR #1287 未合、#1288 Draft"
+    ]
+  },
+  {
+    "number": 1185,
+    "title": "【总报告】跟踪平台全面评审 2026-12-10 · 7×P0 + 38×P1 · 四波实施路线",
+    "labels": ["debt", "area/parity", "source:review", "epic"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】父 epic；#1185 c10 历史清理计划已完成 25 单关闭；c11 四波执行记录；子项 #1187-#1198 全部 open；波 1 资金口径/门禁部分已落地（#1205/#1226/#1228/#1234/#1237 等）。",
+    "supersededBy": [],
+    "blockedBy": [
+      "子 epic #1187-#1198 与 #1148 未闭环",
+      "多 PR/跨模块串行（src/cron.ts、retention.ts、wrangler.jsonc）"
+    ]
+  },
+  {
+    "number": 1187,
+    "title": "【D1】点击热路径与重定向性能 · 3×P1 / 4×P2 / 1×P3",
+    "labels": ["p1", "area/click-path", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1222（v2 去 first-primary + limit_clicks 5s/≤60ms）、#1236（IPDB 24h+Server-Timing）、#1239（SWR）、#1247（docs 口径）、#1249（容量超发 AE）、#1254（版本代次短 TTL）、#1505；owner 2026-12-10 状态评论明确 F1 已闭合、F2/F4-F8 未闭合；count_unavailable 已入 flow-filter-telemetry（#1235），flow_cap_unavailable 未接告警。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F2 剩余：flow_cap_unavailable 仍 console.warn（click.ts:1502），新鲜度展示未见",
+      "F4-F8 P2/P3 未闭合",
+      "真实多地域 P95 证据不可本机取证"
+    ]
+  },
+  {
+    "number": 1188,
+    "title": "【D2】转化回传 S2S 与归因 · 1×P0 / 6×P1 / 4×P2 / 1×P3",
+    "labels": ["p0", "area/click-path", "source:review"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】F1 #1205（f4a749dd）、F2 #1234、F3 #1234/#1237、F4 #1205、F6/F7 #1231、F8 #1262（129d1848）、F10 #1237；生产事件：2026-12-10 02:22Z–12-15 05:03Z 70 条缺 status 转化被 ignore（owner 12-15 评论），#1517/#1518 修复回传 200+全量日志；F11 未实现。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F11 postback IP 白名单/HMAC 未实现（仅共享/Network 密钥，src/routes/postback.ts:317）",
+      "F9 部分更新覆盖 0/USD 未验证",
+      "F12 语义文档纠偏与多币种长期口径"
+    ]
+  },
+  {
+    "number": 1190,
+    "title": "【D4】Flow 路由过滤分流与智能优化 · 3×P1 / 4×P2 / 1×P3",
+    "labels": ["p1", "area/objects", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1229（告警投递/5min/capHit+提案 apply CAS）、#1235（regex+不可用限频告警）、#1259（能力探针/telemetry）；owner 2026-12-10 完成度核对：F2 执行器/cron、F1、F6/F7 未闭合；12-14 M9 计划仍待执行。",
+    "supersededBy": [],
+    "blockedBy": ["F2 优化执行器/定时调度未完成（需 cron 串行 + 产品拍板自动停投边界）", "F1 结构位移/F6/F7 未闭合"]
+  },
+  {
+    "number": 1191,
+    "title": "【D5】数据模型存储与保留容量 · 4×P1 / 4×P2 / 1×P3",
+    "labels": ["p1", "debt", "ops", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1221（retention 只读审计）、#1228（rollup 增量 upsert+health 深检）、#1241（cron 降频/预热过滤/retention dry-run）、#1242（retention env）、#1252（I3 7 天窗口）；owner 2026-12-10 核对：F1 白名单/受控清理/R2、F3、F4 同表自比、F6-F9 未闭合。",
+    "supersededBy": [],
+    "blockedBy": ["F1 保留清理执行需用户授权（AGENTS.md §6）", "F3 R2 备份、F4 I1/I3/AE 采样、F6-F9 未闭合"]
+  },
+  {
+    "number": 1192,
+    "title": "【D6】安全鉴权权限与多租户 · 6×P1 / 4×P2",
+    "labels": ["p1", "area/auth", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1232（权限段全覆盖+POSTBACK_KEY 脱敏+GPC）、#1238（审计闭环+CONNECTOR_VAULT_KEY）、#1261（external_api_keys+只读 /api/v1/overview）；owner 2026-12-10：F3/F4/F6/F7-F10 剩余；F4 已最小化落地。",
+    "supersededBy": [],
+    "blockedBy": ["F3 多租户/团队/代理商为产品级决策（SaaS 化）", "F6-F10 权限/认证加固未闭合"]
+  },
+  {
+    "number": 1193,
+    "title": "【D7】集成连接器与流量源联盟网络 · 1×P0 / 4×P1 / 6×P2",
+    "labels": ["p0", "area/settings", "source:review"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1210（cost overlay 真正生效）、#1227（P1-o 本地暂停保护/P1-p 游标/P1-q payout）、#1242（模板库 seed+CPV 边界）；owner 2026-12-10 核对：F2 无 Google/Meta/Taboola 适配器、F7/P9/P10 未动、F8 账本无清理；源适配器当前仅 3 个（trillion/activerevenue/propellerads），网络适配器 2 个（generic-csv/json）。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F2 外部成本适配器需 Google Ads/Meta/Taboola 凭据与产品接入",
+      "F7/F8/F10 未闭合；F10 代码仍见 AR 凭据放 GET 查询串 activerevenue.ts:73",
+      "F11 CPV 已由 #1242 修，但历史账本清理未定"
+    ]
+  },
+  {
+    "number": 1194,
+    "title": "【D8】落地页 CTA 与站点托管 · 1×P0 / 4×P1 / 4×P2",
+    "labels": ["p0", "area/objects", "source:review"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】P0 F1 已由 290b6bac 修复（直访 CTA 可归因，不再吐 {offer}）并 #1209 合并；#1233（宏扩展+隐私/Bot 门控）；owner 2026-12-10：F2/F5/F6/F7/F8/F9 未处理。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F5 LP Builder 为产品级投入，需单独立项/决策",
+      "F2 routing_rules 主线接入、F6 R2/版本、F8 死字段、F9 capture epoch 未闭合"
+    ]
+  },
+  {
+    "number": 1195,
+    "title": "【D9】管理端 UX 前端架构 i18n 与 CWV · 3×P1 / 6×P2 / 1×P3",
+    "labels": ["p1", "area/parity", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1250（i18n 抽取）、#1257（RUM 采集）、#1276（e2e core/peripheral 拆分）、#1280（RUM/CWV 概览）、#1230（a11y 对比度）；owner 2026-12-10：F2 CWV/Lighthouse 证据链仍不成立；2026-12-15 前端评审已将 UI 发现转入 #1536/#1537-#1550。",
+    "supersededBy": [],
+    "blockedBy": ["F2 CWV/Lighthouse 门禁仍不可判定", "前端范围已由 #1536 系列继续，需避免双头", "F4/F5/F6/F8 未闭合"]
+  },
+  {
+    "number": 1196,
+    "title": "【D10】运维可观测性与发布门禁与 SLO · 1×P0 / 7×P1 / 3×P2",
+    "labels": ["p0", "ops", "area/ci", "source:review"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】已落地 #1245/#1272（F3 门禁结构化/perf 非阻塞）、#1255（ops-guard 非阻塞）、#1258（/api/admin/slo）、#1256（证据归档）、#1267（假成功识别）、#1274/#1275/#1279/#1283（方案 C/重试）；owner 12-11 明确真实剩余 F1步骤2/F5/F6/F7/F10；12-15 记录 deploy upload 瞬态失败；test:ops 当前 25 文件白名单（package.json）。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F4 test:ops 为静态白名单（package.json 25 文件），全量 glob 接线在办（本轮 task-4）",
+      "F1 自动部署仍记录 evidenceMode=bypass（deploy.yml:3-29，方案 C 为用户 2026-12-11 决策，与 AGENTS.md §9 待修口径冲突需对齐）",
+      "F5 status page/SLA/burn-rate、F6/F7 告警/健康探针未闭合"
+    ]
+  },
+  {
+    "number": 1197,
+    "title": "【D11】成本 FinOps 与容量经济性 · 5×P1 / 4×P2 / 1×P3",
+    "labels": ["p1", "debt", "ops", "source:review"],
+    "category": "C",
+    "impact": "P1",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】#1241（cron 降频/预热过滤/retention dry-run）、#1253（cf-usage-pricing 固定/变动拆分+按金额排序）；owner 2026-12-10：F1/F3 未完成；#1196 F5/F6 关联告警。",
+    "supersededBy": [],
+    "blockedBy": ["F1 按金额排序/重写 5x 门禁、F3 预算/花费护栏未完成；需成本基线与产品阈值"]
+  },
+  {
+    "number": 1198,
+    "title": "【D12】隐私合规与数据治理 · 2×P0 / 3×P1 / 4×P2",
+    "labels": ["p0", "source:review", "risk"],
+    "category": "C",
+    "impact": "P0",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】#1221（P0-6 IP 匿名化/哈希+P0-7 DSAR+retention 只读审计）、#1232（GPC/DNT 同意门控）、#1260（retention 读侧过期过滤）；owner 2026-12-10：F4 cron 删除/读侧过期、F5 字段级 PII/跨租户脱敏未完成（读侧已部分 #1260）。",
+    "supersededBy": [],
+    "blockedBy": [
+      "F4 retention 删除执行需用户单独授权（AGENTS.md §6）",
+      "F5 字段级 PII/按客户隔离依赖 #1192 F3 多租户产品决策"
+    ]
+  },
+  {
+    "number": 1506,
+    "title": "feat(mcp): 自建 Tracker 业务 MCP 化与 Cloudflare Zero Trust MCP Portal 接入方案（只读为主 + 写操作飞书审批）",
+    "labels": ["enhancement", "p1"],
+    "category": "D",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】owner 2026-12-14 23:08/23:11 与 12-15 00:23 评论给出 Portal 配置清单与 Phase 0–3 施工方案；无实现 PR；#1506 时间线 0 个 cross-ref。",
+    "supersededBy": [],
+    "blockedBy": [
+      "未启动；Phase 0 安全前置与 #1192 F1/F2 重叠（已由 #1232 部分落地）",
+      "独立 MCP 网关/Zero Trust Portal 配置与飞书审批需外部环境与安全设计",
+      "多阶段 PR（Phase 0–3）"
+    ]
+  },
+  {
+    "number": 1509,
+    "title": "feat(ci): 多 Agent 差异化投递、条件跳过与异步非阻塞 E2E 追报 CI 方案（防假成功）",
+    "labels": ["enhancement", "p1"],
+    "category": "D",
+    "impact": "P1",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】#1515（bbd09f66）E2E 独立异步 e2e-report.yml + #1516（56bb7a67）报告评论 --repo 已合并；#1494/#1498 closed；e2e-report 存量红由 #1578/#1580 清理；剩余见 body 1-4 项目前未实现。",
+    "supersededBy": [],
+    "blockedBy": [
+      "多 Agent 差异化投递/webhook HMAC/条件跳过/5 态状态机未实现（.github/ops 无 repository_dispatch/webhook_only/pr-test-report 命中）",
+      "PR 自动测试报告生成器 #1494 已 closed 未合并"
+    ]
+  },
+  {
+    "number": 1526,
+    "title": "refactor(ui): 弹窗、浮层、Tab 与设置页布局合理性审查及原子化改进计划（附 FigJam 看板）",
+    "labels": ["enhancement", "p1", "area/parity"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "E",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 COMPLETED 2026-12-16 05:55:37Z】PR #1577（795ad322）于 05:55:36Z 合并并声明 Closes #1526；#1528（4e678ab4，Step1）先合；#1530/#1529 仍 open/CONFLICTING，建议关闭 stale PR 避免重复合入。",
+    "supersededBy": [],
+    "blockedBy": ["stale PR #1530/#1529 仍 CONFLICTING（内容已被 #1545–#1549 覆盖），建议关闭"]
+  },
+  {
+    "number": 1535,
+    "title": "refactor(ui): 前端交互、布局、触控热区与弹层选型评审发现及 Top 5 修复清单（post #1528/#1534）",
+    "labels": ["p0", "area/parity", "source:review"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 NOT_PLANNED 05:33:37Z】owner 2026-12-15 12:07Z 明示「剩余有效项已落入 #1537–#1550，建议确认后关闭」；#1536 旧 issue 核实表逐条纠偏（window.confirm/EntityModal Esc/ReportGrid aria-sort 不成立）；子项已由 #1536 系列承接。",
+    "supersededBy": ["#1536"],
+    "blockedBy": []
+  },
+  {
+    "number": 1536,
+    "title": "【总报告】管理端前端逐页面/逐元素/逐交互全面评审（2026-12-15）· 桌面/移动/明暗主题/浮层",
+    "labels": ["p1", "area/parity", "status/partial", "source:review", "epic"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】2026-12-16 04:15Z owner 状态：已关闭 #1538-#1541/#1543/#1544/#1546-#1548/#1550；#1537/#1542 于 05:25Z completed 关闭；仍 open #1545/#1549；#1570-#1573 合并；#1576（acf03e08）合并；#1577 未合。",
+    "supersededBy": [],
+    "blockedBy": ["#1545 残余浮层", "#1549 待 owner 核对关闭", "#1526/#1577 冲突待解"]
+  },
+  {
+    "number": 1537,
+    "title": "fix(ui): 报表页数据与查询状态正确性（Trends CSV / CreateReport 日期与选择 / ReportGrid 排序）",
+    "labels": ["p1", "area/reports", "status/partial", "source:review", "status/claimed"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 COMPLETED 2026-12-16 05:25:17Z】owner 完成核对：P1 #1552（8a41e916）、P2/P3 #1575（1aa89f2a）全部落地；F-DASH-08 已在 main；代码核对 report-grid-resize/QueryErrorNotice/data-filter-state。",
+    "supersededBy": [],
+    "blockedBy": ["完成核对由 owner 于 2026-12-16 05:25Z 完成"]
+  },
+  {
+    "number": 1542,
+    "title": "fix(a11y): 无障碍与键盘/表格/表单语义修复（全站）",
+    "labels": ["accessibility", "p1", "area/parity", "status/partial", "source:review"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "M",
+    "action": "带证据关闭",
+    "evidence": "【已关闭 COMPLETED 2026-12-16 05:25:22Z】owner 完成核对：P1/P2 由 #1563（49295c01）、#1573（ae622f0d）、#1572（d294a0b9）、#1557/#1570/#1576 覆盖；table-header-semantics.ts 存在。",
+    "supersededBy": [],
+    "blockedBy": ["完成核对由 owner 于 2026-12-16 05:25Z 完成"]
+  },
+  {
+    "number": 1545,
+    "title": "fix(ui): 浮层/弹层/Portal/焦点栈/层级收敛（Modal / Popover / 下拉 / 抽屉）",
+    "labels": ["p1", "area/parity", "status/partial", "source:review"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "M",
+    "action": "保留跟进",
+    "evidence": "【open】#1566（9db23954）+ #1573（ae622f0d）+ #1574（297b6e8d）已合并主体；#1574 body 明确遗留：TrendsQuickFilters combobox zIndex/Esc、SavedReportsPopover、其他 Mantine Select（MantineEntityList/MantinePager/AlarmRulesSection）、PostbackModal/StatusModal/CampaignMabDialog/HelpPanel/Users footer/关闭守卫、SimulateTrafficModal 草稿确认；另有 peripheral e2e 漂移。",
+    "supersededBy": [],
+    "blockedBy": ["残余项分散且部分文件被并行 PR 占用（见 #1574 遗留清单）"]
+  },
+  {
+    "number": 1549,
+    "title": "fix(i18n): i18n 与日期/时区格式化统一（全站）",
+    "labels": ["p1", "area/parity", "status/partial", "source:review"],
+    "category": "B",
+    "impact": "P1",
+    "effort": "S",
+    "action": "带证据关闭",
+    "evidence": "【open 但可收尾】#1570（0d6af102）第一批 + #1576（acf03e08，2026-12-16 05:22Z）第二/三批已合并；#1576 自述 locale 2148 key、键集/占位 100% 对齐、全仓无 t(_N) 调用；建议 owner 按 #1537/#1542 同口径核对后 completed 关闭。",
+    "supersededBy": [],
+    "blockedBy": ["owner 尚未完成关闭核对（#1537/#1542 已由 owner 核对关闭；#1549 尚未）"]
+  },
+  {
+    "number": 1554,
+    "title": "[Tracker Automation] 基于前端行为遥测与 ROI 漏斗的媒体位（Site ID）自动止损规则引擎",
+    "labels": ["enhancement", "area/click-path", "p3", "future-plan"],
+    "category": "D",
+    "impact": "P3",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】labels p3/future-plan；无评论/PR/交叉引用；方案依赖 /t/e 行为上报+Queues+飞书审批。",
+    "supersededBy": [],
+    "blockedBy": ["future-plan 未启动；依赖 #1561 Phase 2 前端行为探针 + ROI 漏斗", "产品决策"]
+  },
+  {
+    "number": 1555,
+    "title": "[Landing Page] EmDash 原生/信息流高转化 Top N 编辑软文体着陆页与行为探针",
+    "labels": ["enhancement", "area/objects", "p3", "future-plan"],
+    "category": "D",
+    "impact": "P3",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】labels p3/future-plan；无评论/PR；与 #1561 Phase 2/3 与 EmDash 落地页编辑相关。",
+    "supersededBy": [],
+    "blockedBy": ["future-plan 未启动；依赖 #1561 Phase 2 lp_behavior_v1 探针", "产品决策（模板/编辑软文）"]
+  },
+  {
+    "number": 1561,
+    "title": "feat(analytics): Web性能（CF原生RUM+点击边缘耗时）与着陆页访问行为（RUM_AE v2双轨采集及报表整合）",
+    "labels": ["enhancement"],
+    "category": "D",
+    "impact": "P1",
+    "effort": "L",
+    "action": "保留跟进",
+    "evidence": "【open】Phase 1 由 #1579（f334886b，2026-12-16 02:48Z）合并：migrations/0085_rum_vitals_hourly.sql、cf-rum-sync/attribution、Trends/Reports/EntityLists/Dashboard 接入；owner 2026-12-15 22:44Z 补 AE 槽位合规说明；Phase 2/3 待做；open PR #1558（daily US RUM Feishu report）相关。",
+    "supersededBy": [],
+    "blockedBy": [
+      "Phase 2 RUM_AE v2 lp_behavior_v1 探针 + Phase 3 lp_behavior_hourly/飞书清洗未实现",
+      "Phase 1 生产验证未完成（仅 PR 合并）"
+    ]
+  }
+]

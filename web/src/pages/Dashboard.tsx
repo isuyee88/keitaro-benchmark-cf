@@ -22,7 +22,6 @@ import {
   DASHBOARD_PANEL_COLUMN_OPTIONS,
   DASHBOARD_PANEL_OPTIONS,
   DASHBOARD_PREFS_KEY,
-  dashboardBootstrapQueryKey,
   dashboardPanelMetricValue,
   dashboardQueryParams,
   parseDashboardPreferences,
@@ -33,6 +32,8 @@ import {
   type DashboardPreferences as Preferences,
   type DashboardQueryState,
 } from "../lib/dashboard-state";
+import { dashboardStandalonePlan, resolveBootstrapSection } from "../lib/dashboard-query-policy";
+import { queryKeys } from "../lib/query-keys";
 import {
   RANGES,
   fetchDimensionReport,
@@ -213,7 +214,7 @@ function DashboardPanel({
   const shouldFetchStandalone =
     selectedColumns.length > 0 && !bootstrapPending && (fallbackEnabled || (!bootstrapError && !bootstrapSection));
   const q = useQuery({
-    queryKey: ["dash", "panel", dim, since, until, campaignId],
+    queryKey: queryKeys.dashboard.panel(dim, since, until, campaignId),
     queryFn: () =>
       fetchDimensionReport(dim, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
@@ -258,49 +259,13 @@ function DashboardPanel({
   );
 }
 
-interface ResolvedSection<T> {
-  isPending: boolean;
-  isError: boolean;
-  error: Error | null;
-  data?: T;
-}
-
-function resolveBootstrapSection<T>(
-  enabled: boolean,
-  useStandalone: boolean,
-  bootstrapPending: boolean,
-  bootstrapError: Error | null,
-  bootstrapSection: BootstrapSection<T> | undefined,
-  standalone: { isPending: boolean; isError: boolean; error: unknown; data?: T },
-): ResolvedSection<T> {
-  if (!enabled) return { isPending: false, isError: false, error: null };
-  if (useStandalone) {
-    return {
-      isPending: standalone.isPending,
-      isError: standalone.isError,
-      error:
-        standalone.error instanceof Error
-          ? standalone.error
-          : standalone.error
-            ? new Error(String(standalone.error))
-            : null,
-      data: standalone.data,
-    };
-  }
-  if (bootstrapPending) return { isPending: true, isError: false, error: null };
-  if (bootstrapError) return { isPending: false, isError: true, error: bootstrapError };
-  if (!bootstrapSection) return { isPending: true, isError: false, error: null };
-  if (!bootstrapSection.ok) return { isPending: false, isError: true, error: new Error(bootstrapSection.error) };
-  return { isPending: false, isError: false, error: null, data: bootstrapSection.data };
-}
-
 export default function Dashboard() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   // #1537 follow-up / F-DASH-23：Dashboard 下所有查询（bootstrap/standalone 区块/面板/对比/最近点击）
   // 共享 ["dash"] 前缀。任一在途时显示 spin / aria-busy；仅在用户主动 Refresh 后到本轮
   // 请求结束前禁用按钮，避免重复触发，同时不阻断其它查询在途时的手动刷新（如快速切换 Campaign 后立即刷新）。
-  const dashFetching = useIsFetching({ queryKey: ["dash"] }) > 0;
+  const dashFetching = useIsFetching({ queryKey: queryKeys.dashboard.all() }) > 0;
   const [chartMetric, setChartMetric] = useState<ChartSeriesKey | "all">("all");
   const [refreshPending, setRefreshPending] = useState(false);
   const refreshSawFetch = useRef(false);
@@ -425,7 +390,7 @@ export default function Dashboard() {
   const activeRetries = retryFlags.scope === bootstrapScopeKey ? retryFlags : { scope: bootstrapScopeKey };
 
   const bootstrapQuery = useQuery({
-    queryKey: dashboardBootstrapQueryKey({
+    queryKey: queryKeys.dashboard.bootstrap({
       since,
       until,
       campaignId,
@@ -445,7 +410,7 @@ export default function Dashboard() {
         includeSummary: needSummary,
         includeRecent: needRecent,
         recentLimit: 10,
-        includeCampaigns: !qc.getQueryData(["dash", "campaigns"]),
+        includeCampaigns: !qc.getQueryData(queryKeys.dashboard.campaigns()),
         compareSinceIso,
         signal,
       }),
@@ -456,30 +421,39 @@ export default function Dashboard() {
   const fallbackEnabled = bootstrapQuery.data?.supported === false;
   const bootstrapError = bootstrapQuery.isError ? (bootstrapQuery.error as Error) : null;
   const campaignsTruncated = Boolean(bootstrapData?.campaigns?.ok && bootstrapData.campaigns.data.truncated);
-
-  useEffect(() => {
-    if (bootstrapData?.campaigns?.ok && !bootstrapData.campaigns.data.truncated) {
-      qc.setQueryData(["dash", "campaigns"], bootstrapData.campaigns.data.rows);
-    }
-  }, [bootstrapData, qc]);
-
-  const useStandaloneCompareSummary =
-    !!compareSinceIso &&
-    !bootstrapQuery.isPending &&
-    (fallbackEnabled || (!bootstrapError && !bootstrapData?.compareSummary));
+  const bootstrapCampaignRows =
+    bootstrapData?.campaigns?.ok && !bootstrapData.campaigns.data.truncated
+      ? bootstrapData.campaigns.data.rows
+      : undefined;
+  const cachedCampaigns = qc.getQueryData<CampaignOption[]>(queryKeys.dashboard.campaigns());
+  const standalonePlan = dashboardStandalonePlan({
+    bootstrapPending: bootstrapQuery.isPending,
+    bootstrapError,
+    fallbackEnabled,
+    needSummary,
+    needRecent,
+    compareSinceIso,
+    campaignsTruncated,
+    hasBootstrapSummary: Boolean(bootstrapData?.summary),
+    hasBootstrapCompareSummary: Boolean(bootstrapData?.compareSummary),
+    hasBootstrapSeries: Boolean(bootstrapData?.series),
+    hasBootstrapCompareSeries: Boolean(bootstrapData?.compareSeries),
+    hasBootstrapRecent: Boolean(bootstrapData?.recent),
+    hasBootstrapCampaigns: Boolean(bootstrapData?.campaigns),
+    cachedCampaigns: Boolean(cachedCampaigns),
+    retries: activeRetries,
+  });
+  const useStandaloneCompareSummary = standalonePlan.compareSummary;
   const compareSummaryQuery = useQuery({
-    queryKey: ["dash", "summary", compareSinceIso, since, campaignId],
+    queryKey: queryKeys.dashboard.summary(compareSinceIso ?? "", since, campaignId),
     queryFn: () => fetchSummary(compareSinceIso!, { untilIso: since, campaignId: campaignId || undefined }),
     retry: false,
     enabled: useStandaloneCompareSummary,
   });
 
-  const useStandaloneCompareSeries =
-    !!compareSinceIso &&
-    !bootstrapQuery.isPending &&
-    (fallbackEnabled || (!bootstrapError && !bootstrapData?.compareSeries));
+  const useStandaloneCompareSeries = standalonePlan.compareSeries;
   const compareSeriesQuery = useQuery({
-    queryKey: ["dash", "compare-series", bucket, compareSinceIso, since, campaignId],
+    queryKey: queryKeys.dashboard.compareSeries(bucket, compareSinceIso ?? "", since, campaignId),
     queryFn: () =>
       fetchTimeSeriesReport(bucket, compareSinceIso!, {
         metrics: true,
@@ -490,45 +464,39 @@ export default function Dashboard() {
     enabled: useStandaloneCompareSeries,
   });
 
-  const cachedCampaigns = qc.getQueryData<CampaignOption[]>(["dash", "campaigns"]);
-  const useStandaloneCampaigns =
-    Boolean(activeRetries.campaigns) ||
-    fallbackEnabled ||
-    campaignsTruncated ||
-    (!bootstrapQuery.isPending && !bootstrapError && !bootstrapData?.campaigns && !cachedCampaigns);
+  const useStandaloneCampaigns = standalonePlan.campaigns;
   const campaignsQuery = useQuery({
-    queryKey: ["dash", "campaigns"],
-    queryFn: () => listAllEntities("campaigns"),
+    queryKey: queryKeys.dashboard.campaigns(),
+    queryFn: async () =>
+      (await listAllEntities("campaigns")).map((row) => ({
+        id: String(row.id),
+        name: String(row.name ?? row.id),
+      })),
+    initialData: bootstrapCampaignRows,
     retry: false,
     enabled: useStandaloneCampaigns,
   });
 
-  const useStandaloneSummary =
-    needSummary &&
-    (Boolean(activeRetries.summary) ||
-      (!bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.summary))));
+  const useStandaloneSummary = standalonePlan.summary;
   const summaryQuery = useQuery({
-    queryKey: ["dash", "summary", since, until, campaignId],
+    queryKey: queryKeys.dashboard.summary(since, until, campaignId),
     queryFn: () => fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
     retry: false,
     enabled: useStandaloneSummary,
   });
 
-  const useStandaloneSeries =
-    Boolean(activeRetries.series) ||
-    (!bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.series)));
+  const useStandaloneSeries = standalonePlan.series;
   const seriesQuery = useQuery({
-    queryKey: ["dash", "series", bucket, since, until, campaignId],
+    queryKey: queryKeys.dashboard.series(bucket, since, until, campaignId),
     queryFn: () =>
       fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
     enabled: useStandaloneSeries,
   });
 
-  const useStandaloneRecent =
-    needRecent && !bootstrapQuery.isPending && (fallbackEnabled || (!bootstrapError && !bootstrapData?.recent));
+  const useStandaloneRecent = standalonePlan.recent;
   const recentQuery = useQuery({
-    queryKey: ["dash", "recent", since, until, campaignId],
+    queryKey: queryKeys.dashboard.recent(since, until, campaignId),
     queryFn: () => fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
     retry: false,
     enabled: useStandaloneRecent,
@@ -583,7 +551,7 @@ export default function Dashboard() {
     recentQuery,
   );
   const campaignOptions: CampaignOption[] = useStandaloneCampaigns
-    ? (campaignsQuery.data ?? []).map((row) => ({ id: String(row.id), name: String(row.name ?? row.id) }))
+    ? (campaignsQuery.data ?? [])
     : bootstrapData?.campaigns?.ok && !bootstrapData.campaigns.data.truncated
       ? bootstrapData.campaigns.data.rows
       : (cachedCampaigns ?? []);
@@ -639,7 +607,7 @@ export default function Dashboard() {
     const nextBounds = rangeBounds(dateValue, nextNow);
     if (nextBounds.since === since && nextBounds.until === until) {
       setRetryFlags({ scope: bootstrapScopeKey });
-      void qc.invalidateQueries({ queryKey: ["dash"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
     } else {
       setManualClock({ snapshot: querySnapshot, now: nextNow });
     }

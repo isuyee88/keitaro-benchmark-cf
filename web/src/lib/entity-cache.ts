@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { EntityName } from "./entities";
+import { queryKeys } from "./query-keys";
 
 /** Call only after a confirmed write; mutation responses may omit Flow schema children. */
 export async function refreshEntityCache(client: QueryClient, name?: EntityName, ids: readonly string[] = []) {
@@ -40,7 +41,9 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
     ...statKeys.map((queryKey) => client.invalidateQueries({ queryKey })),
     client.invalidateQueries({ queryKey: ["archive"] }),
     ...optionCatalogs.map((queryKey) => client.invalidateQueries({ queryKey })),
-    ...(affectsAll || name === "campaigns" ? [client.invalidateQueries({ queryKey: ["dash", "campaigns"] })] : []),
+    ...(affectsAll || name === "campaigns"
+      ? [client.invalidateQueries({ queryKey: queryKeys.dashboard.campaigns() })]
+      : []),
     ...(affectsAll || name === "campaigns" || name === "sources" || name === "domains"
       ? [client.invalidateQueries({ queryKey: ["campaign"] })]
       : []),
