@@ -2,7 +2,7 @@
 // 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
 // #1546：统一接入页面级未保存离开保护（切换设置子页 = 路由导航时确认；刷新/关标签触发 beforeunload）。
 import type { ReactNode } from "react";
-import { Checkbox, NumberInput, Radio } from "@mantine/core";
+import { Button, Checkbox, NumberInput, Radio } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../../components/icons";
@@ -54,15 +54,15 @@ function ShellActions({
     <>
       {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{savedLabel}</span>}
       {onSave && (
-        <button
+        <Button
           type="button"
-          className="tc-btn tc-btn-primary min-w-[61px]"
+          className="min-w-[61px]"
           onClick={onSave}
           disabled={saving || !dirty}
           data-testid="settings-save"
         >
           {saving ? savingLabel : saveLabel}
-        </button>
+        </Button>
       )}
     </>
   );
