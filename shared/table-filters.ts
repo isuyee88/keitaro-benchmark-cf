@@ -154,7 +154,12 @@ export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
     bool("isUnique", "Unique"),
     bool("attributed", "Attributed"),
   ],
-  report: [...ENTITIES.filter((f) => f.key !== "affiliateNetworkId"), ...CLICK_DIMENSIONS].map((f) => ({
+  report: [
+    ...ENTITIES.filter((f) => f.key !== "affiliateNetworkId"),
+    ...CLICK_DIMENSIONS,
+    field("rumHost", "RUM Host"),
+    field("rumPath", "RUM Path"),
+  ].map((f) => ({
     ...f,
     // #170：报表维度支持等值/非等值与集合（IN/NOT IN）；contains 与聚合 HAVING 另设计。
     operators: ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"],

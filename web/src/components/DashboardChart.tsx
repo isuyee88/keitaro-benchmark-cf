@@ -19,9 +19,9 @@ import {
   formatChartSeriesValue,
   type ChartDataRow,
   type ChartSeriesDescriptor,
+  type ChartSeriesKey,
   type DashboardChartModel,
   type GroupSeriesInput,
-  type SeriesKey,
 } from "../lib/chart-model";
 
 interface PlotBounds {
@@ -172,7 +172,7 @@ function ChartTooltip({
   row: ChartDataRow;
   series: ChartSeriesDescriptor[];
   groupMode: boolean;
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
   activeX: number;
   svgWidth: number;
   containerWidth: number;
@@ -270,6 +270,7 @@ export default function DashboardChart({
   seriesLabels,
   groupSeries,
   groupMetricKey,
+  selectedMetric,
 }: {
   points: TimeSeriesPoint[];
   bucket: Bucket;
@@ -282,11 +283,13 @@ export default function DashboardChart({
   compareSinceIso?: string;
   compareUntilIso?: string;
   /** 图例口径覆盖（#498）：Trends 传 all 口径与表头一致；Dashboard 不传保持 confirmed 默认。 */
-  seriesLabels?: Partial<Record<SeriesKey, string>>;
+  seriesLabels?: Partial<Record<ChartSeriesKey, string>>;
   /** #498 维度分组对比：每条 = 一个维度值的时间序列（name 为图例/提示框显示名）。 */
   groupSeries?: GroupSeriesInput[];
   /** #498 分组模式下要对比的单个指标（必须是 SERIES 键）。 */
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
+  /** 可选单指标过滤（如 Web 性能指标 `ttfbP75` / `lcpP75` 等；默认 `"all"` 展示 7 核心指标）。 */
+  selectedMetric?: ChartSeriesKey | "all";
 }) {
   useDisplayCurrency();
   useDisplayTimezone();
@@ -323,6 +326,7 @@ export default function DashboardChart({
         seriesLabels,
         groupSeries,
         groupMetricKey,
+        selectedMetric,
       }),
     [
       points,
@@ -337,6 +341,7 @@ export default function DashboardChart({
       seriesLabels,
       groupSeries,
       groupMetricKey,
+      selectedMetric,
     ],
   );
 

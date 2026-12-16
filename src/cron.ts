@@ -33,6 +33,7 @@ import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
 import { runCapiAutoDispatch } from "./lib/capi";
+import { syncCfRumVitals } from "./lib/cf-rum-sync";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -523,6 +524,29 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     console.log(
       JSON.stringify({
         event: "domain-check",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+
+  // Cloudflare Web Analytics (RUM) 小时同步：回看最近 N 个完整小时，隔离超时与失败。
+  try {
+    const rumHours = recentCompleteHours(nowMs, rollupLookbackHours(env));
+    const rum = await runWithTimeout(syncCfRumVitals(env, rumHours), cronTaskTimeoutMs(env), "cf-rum-sync");
+    console.log(
+      JSON.stringify({
+        event: "cf-rum-sync",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        hours: rumHours,
+        ...rum,
+      }),
+    );
+  } catch (e) {
+    console.warn(
+      JSON.stringify({
+        event: "cf-rum-sync",
         cron: controller.cron,
         error: e instanceof Error ? e.message : String(e),
       }),

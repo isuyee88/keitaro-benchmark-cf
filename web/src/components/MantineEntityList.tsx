@@ -2218,11 +2218,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         );
       }
       if (column.metric) {
-        const text = statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, stats.get(String(row.id)));
-        if (column.metric === "revenue" || column.metric === "profit" || column.metric === "roi") {
-          const value = stats.get(String(row.id))?.[column.metric];
-          // #676：正 profit/roi 走 tc-prof（绿字+喷涂底+左缘），负值 tc-neg，revenue 沿用 tc-pos/tc-neg。
-          const tone = metricTone(column.metric, value);
+        const statsRow = stats.get(String(row.id));
+        const text = statsQ.isLoading || statsQ.error ? "—" : metricText(column.metric, statsRow);
+        const rawValue = statsRow && column.metric !== "botShare" ? statsRow[column.metric] : undefined;
+        const tone = metricTone(column.metric, rawValue);
+        if (tone) {
           return <span className={tone}>{text}</span>;
         }
         return text;

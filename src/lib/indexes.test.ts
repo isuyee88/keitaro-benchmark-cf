@@ -64,9 +64,48 @@ describe("对象列表索引", () => {
 });
 
 describe("schema_version", () => {
-  it("迁移链最终 schema_version == 1.70.0（0084 ip_index_d1）", () => {
+  it("迁移链最终 schema_version == 1.71.0（0085 rum_vitals_hourly）", () => {
     const row = db.raw.prepare("SELECT value FROM app_meta WHERE key='schema_version'").get() as { value: string };
-    expect(row.value).toBe("1.70.0");
+    expect(row.value).toBe("1.71.0");
+    // 0085：CF RUM 与 Phase 2 探针小时物化表（expand-only 新表）。
+    const rumTable = db.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rum_vitals_hourly'")
+      .get();
+    expect(rumTable).toBeTruthy();
+    const rumCols = (db.raw.prepare("PRAGMA table_info(rum_vitals_hourly)").all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    );
+    expect(rumCols).toEqual([
+      "hour_utc",
+      "source_kind",
+      "request_host",
+      "request_path",
+      "campaign_id",
+      "landing_id",
+      "country",
+      "device",
+      "browser",
+      "samples",
+      "ttfb_p50_ms",
+      "ttfb_p75_ms",
+      "lcp_p75_ms",
+      "cls_p75",
+      "inp_p75_ms",
+      "fcp_p75_ms",
+      "updated_at",
+    ]);
+    const rumIndexes = (
+      db.raw
+        .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='rum_vitals_hourly'")
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(rumIndexes).toEqual(
+      expect.arrayContaining([
+        "idx_rum_vitals_hour_campaign",
+        "idx_rum_vitals_hour_landing",
+        "idx_rum_vitals_hour_host",
+      ]),
+    );
     // 0084：IP 信誉索引 D1 窄表（PK = generation+family+bucket，expand-only 新表）。
     const ipBuckets = db.raw
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ip_index_buckets'")

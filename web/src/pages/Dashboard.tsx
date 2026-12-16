@@ -50,6 +50,17 @@ import { L } from "../lib/ui-label";
 import { fetchSummary } from "../lib/stats";
 import { summaryDeltas } from "../lib/comparison";
 import { DASHBOARD_PANEL_VISIBLE_ROWS, dashboardPanelTotals } from "../lib/report-dashboard-panel";
+import type { ChartSeriesKey } from "../lib/chart-model";
+import { gradeCwvMetric, rumGradeClass } from "../lib/rum-grade";
+
+const DASHBOARD_WEB_PERF_CHART_METRICS = [
+  { key: "ttbAvg", label: "Worker avg (ms)" },
+  { key: "ttfbP75", label: "TTFB P75 (ms)" },
+  { key: "lcpP75", label: "LCP P75 (ms)" },
+  { key: "clsP75", label: "CLS P75" },
+  { key: "inpP75", label: "INP P75 (ms)" },
+  { key: "fcpP75", label: "FCP P75 (ms)" },
+] as const;
 
 const RECENT_CLICK_UUID = CLICK_COLUMNS.find((column) => column.key === "clickId")!;
 const RECENT_CLICK_IP = CLICK_COLUMNS.find((column) => column.key === "ip")!;
@@ -290,6 +301,7 @@ export default function Dashboard() {
   // 共享 ["dash"] 前缀。任一在途时显示 spin / aria-busy；仅在用户主动 Refresh 后到本轮
   // 请求结束前禁用按钮，避免重复触发，同时不阻断其它查询在途时的手动刷新（如快速切换 Campaign 后立即刷新）。
   const dashFetching = useIsFetching({ queryKey: ["dash"] }) > 0;
+  const [chartMetric, setChartMetric] = useState<ChartSeriesKey | "all">("all");
   const [refreshPending, setRefreshPending] = useState(false);
   const refreshSawFetch = useRef(false);
   useEffect(() => {
@@ -784,8 +796,68 @@ export default function Dashboard() {
           {t("dashboard.loadingMetrics", { defaultValue: "Loading metrics…" })}
         </p>
       ) : (
-        /* #1541：移动端不再强制 640px 内滚——KpiCards 自身 flex-wrap，320/375/390 全部 KPI 直接可见。 */
-        <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
+        <>
+          {/* #1541：移动端不再强制 640px 内滚——KpiCards 自身 flex-wrap，320/375/390 全部 KPI 直接可见。 */}
+          <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={deltas} />
+          <div
+            data-testid="dashboard-web-perf-strip"
+            className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 py-2 text-xs"
+          >
+            <span className="font-medium text-[var(--tc-muted)]">
+              {t("dashboard.webPerf.title", { defaultValue: "Web Performance" })}
+            </span>
+            <span className="inline-flex items-center gap-1.5" data-testid="web-perf-ttbAvg">
+              <span className="text-[var(--tc-muted)]">
+                {t("dashboard.webPerf.ttbAvg", { defaultValue: "TTB Avg" })}
+              </span>
+              <span className="font-medium tabular-nums">
+                {summaryState.data.ttbAvg == null ? "—" : `${fmtInt(summaryState.data.ttbAvg)} ms`}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5" data-testid="web-perf-ttfbP75">
+              <span className="text-[var(--tc-muted)]">
+                {t("dashboard.webPerf.ttfbP75", { defaultValue: "TTFB P75" })}
+              </span>
+              <span
+                className={`font-medium tabular-nums ${
+                  summaryState.data.ttfbP75 == null
+                    ? ""
+                    : rumGradeClass(gradeCwvMetric("ttfbP75", summaryState.data.ttfbP75))
+                }`}
+              >
+                {summaryState.data.ttfbP75 == null ? "—" : `${fmtInt(summaryState.data.ttfbP75)} ms`}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5" data-testid="web-perf-lcpP75">
+              <span className="text-[var(--tc-muted)]">
+                {t("dashboard.webPerf.lcpP75", { defaultValue: "LCP P75" })}
+              </span>
+              <span
+                className={`font-medium tabular-nums ${
+                  summaryState.data.lcpP75 == null
+                    ? ""
+                    : rumGradeClass(gradeCwvMetric("lcpP75", summaryState.data.lcpP75))
+                }`}
+              >
+                {summaryState.data.lcpP75 == null ? "—" : `${fmtInt(summaryState.data.lcpP75)} ms`}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5" data-testid="web-perf-clsP75">
+              <span className="text-[var(--tc-muted)]">
+                {t("dashboard.webPerf.clsP75", { defaultValue: "CLS P75" })}
+              </span>
+              <span
+                className={`font-medium tabular-nums ${
+                  summaryState.data.clsP75 == null
+                    ? ""
+                    : rumGradeClass(gradeCwvMetric("clsP75", summaryState.data.clsP75))
+                }`}
+              >
+                {summaryState.data.clsP75 == null ? "—" : summaryState.data.clsP75.toFixed(3)}
+              </span>
+            </span>
+          </div>
+        </>
       )}
       {compare !== "off" && compareSummaryState.isError && (
         <div data-testid="dashboard-comparison-summary-error">
@@ -813,19 +885,43 @@ export default function Dashboard() {
             {t("dashboard.loadingChart", { defaultValue: "Loading chart…" })}
           </p>
         ) : (
-          <DashboardChart
-            points={points}
-            bucket={bucket}
-            sinceIso={since}
-            untilIso={until}
-            compareSinceIso={compareSinceIso ?? undefined}
-            compareUntilIso={since}
-            comparePoints={
-              compare === "off" || compareSeriesState.isPending || compareSeriesState.isError
-                ? undefined
-                : comparePoints
-            }
-          />
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+              <label className="flex items-center gap-2 text-xs text-[var(--tc-muted)]">
+                {t("dashboard.chartMetric", { defaultValue: "Chart metric" })}
+                <select
+                  aria-label={t("dashboard.chartMetric", { defaultValue: "Chart metric" })}
+                  data-testid="dashboard-chart-metric"
+                  className="h-[36px] min-h-[36px] rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 text-sm text-[var(--tc-text)]"
+                  value={chartMetric}
+                  onChange={(e) => setChartMetric(e.target.value as ChartSeriesKey | "all")}
+                >
+                  <option value="all">
+                    {t("dashboard.chartMetricOverview", { defaultValue: "Overview (all KPIs)" })}
+                  </option>
+                  {DASHBOARD_WEB_PERF_CHART_METRICS.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {t(`trends.metric.${m.key}`, { defaultValue: m.label })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <DashboardChart
+              points={points}
+              bucket={bucket}
+              sinceIso={since}
+              untilIso={until}
+              selectedMetric={chartMetric}
+              compareSinceIso={compareSinceIso ?? undefined}
+              compareUntilIso={since}
+              comparePoints={
+                compare === "off" || compareSeriesState.isPending || compareSeriesState.isError
+                  ? undefined
+                  : comparePoints
+              }
+            />
+          </div>
         )}
         {compare !== "off" && compareSeriesState.error && (
           <div data-testid="dashboard-comparison-series-error">
