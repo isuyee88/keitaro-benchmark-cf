@@ -28,6 +28,8 @@ export type IconName =
   | "refresh"
   | "gear"
   | "columns"
+  // #1641：Saved reports 触发器（收藏/保存语义），与列选择器的 columns 区分。
+  | "bookmark"
   | "download"
   | "copy"
   | "external"
@@ -208,6 +210,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M9 4v16M15 4v16" />
     </>
   ),
+  bookmark: <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z" />,
   download: (
     <>
       <path d="M12 4v11" />

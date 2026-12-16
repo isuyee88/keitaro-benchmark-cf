@@ -72,7 +72,7 @@ function EntityHeaderLeftActions({
           <Button
             component={Link}
             to={`${config.path}/new`}
-            size="xs"
+            size="sm"
             variant="filled"
             style={{
               background: "var(--tc-primary)",

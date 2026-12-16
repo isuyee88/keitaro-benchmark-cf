@@ -313,6 +313,8 @@ export function useCreateReportState() {
     setExportNote,
     t,
   });
+  // Reset only filters; applied dims/time basis and the URL date window stay untouched (#1538).
+  const resetFilters = () => applyFilters({});
 
   return {
     t,
@@ -328,6 +330,7 @@ export function useCreateReportState() {
     hasAeOnlyDraft,
     create,
     applyFilters,
+    resetFilters,
     applySavedPreset,
     ...selection,
     exportCsv,

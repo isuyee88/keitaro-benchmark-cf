@@ -5,7 +5,7 @@
 import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Table, UnstyledButton } from "@mantine/core";
+import { Button, Table, UnstyledButton } from "@mantine/core";
 
 import DragHandle from "./DragHandle";
 import {
@@ -96,6 +96,7 @@ export default function ReportGrid<T>({
   testId,
   handle = true,
   totalsRow,
+  emptyAction,
   onWidthsChange,
   selectedOrder,
   onColumnOrderChange,
@@ -112,6 +113,8 @@ export default function ReportGrid<T>({
   /** Show a keyboard-accessible column-order handle as well as full-header dragging. */
   handle?: boolean;
   totalsRow?: TotalsRow;
+  /** Optional action rendered in the settled-empty row (e.g. reset filters). */
+  emptyAction?: { label: string; onClick: () => void; testId?: string };
   /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
   /** Selector-managed keys keep their relative order; structural columns can still move. */
@@ -337,6 +340,18 @@ export default function ReportGrid<T>({
             <tr>
               <td colSpan={columns.length} className="h-10 text-center text-[var(--tc-text-muted)]">
                 {emptyText}
+                {emptyAction && (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="ml-2"
+                    data-testid={emptyAction.testId}
+                    onClick={emptyAction.onClick}
+                  >
+                    {emptyAction.label}
+                  </Button>
+                )}
               </td>
             </tr>
           )}
