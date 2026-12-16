@@ -867,7 +867,7 @@ export default function CreateReport() {
                   }
                 >
                   {t(chip.i18nKey)}
-                  <span aria-hidden="true" className="text-[10px] text-[var(--tc-muted)]">
+                  <span aria-hidden="true" className="text-xs text-[var(--tc-muted)]">
                     ▾
                   </span>
                 </button>

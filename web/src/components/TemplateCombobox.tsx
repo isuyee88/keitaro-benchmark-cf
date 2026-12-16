@@ -151,7 +151,7 @@ export default function TemplateCombobox({
                 }`}
               >
                 <span className={o.legacy ? "text-[var(--tc-text-muted)]" : undefined}>{o.label}</span>
-                {o.hint && <span className="shrink-0 font-mono text-[11px] text-[var(--tc-text-muted)]">{o.hint}</span>}
+                {o.hint && <span className="shrink-0 font-mono text-[13px] text-[var(--tc-text-muted)]">{o.hint}</span>}
               </Combobox.Option>
             ))}
           </Combobox.Options>

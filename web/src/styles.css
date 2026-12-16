@@ -352,8 +352,9 @@ textarea {
   transform: translateY(0) scale(0.98);
 }
 .tc-btn:disabled {
-  color: var(--tc-border-strong);
+  color: var(--tc-text-muted);
   background: var(--tc-active);
+  opacity: 0.65;
   cursor: not-allowed;
 }
 .tc-btn-primary {
@@ -495,7 +496,7 @@ textarea {
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after,
 .tc-table th[aria-sort="descending"] .tc-th-sort::after {
-  font-size: 9px;
+  font-size: 11px;
   color: var(--tc-muted);
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after {
@@ -597,9 +598,8 @@ textarea {
   --mantine-datatable-row-border-color: var(--tc-divider);
   --mantine-datatable-row-color: var(--tc-text);
   --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
-  --mantine-datatable-pagination-active-background-color: var(--tc-accent);
-  /* #1148：激活页文字取 --tc-text-invert（:root 恒为白，四档均无覆盖 → 渲染值与原字面量逐字相等）。 */
-  --mantine-datatable-pagination-active-text-color: var(--tc-text-invert);
+  --mantine-datatable-pagination-active-background-color: var(--tc-primary);
+  --mantine-datatable-pagination-active-text-color: var(--tc-on-success);
   border-radius: 4px;
 }
 
@@ -835,6 +835,8 @@ textarea {
 }
 .tc-pagination {
   --pagination-control-size: 36px;
+  --pagination-active-bg: var(--tc-primary);
+  --pagination-active-color: var(--tc-on-success);
 }
 
 @media (max-width: 40em), (pointer: coarse) {
@@ -930,6 +932,9 @@ textarea {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+  .mantine-DatePicker-day {
+    --day-size: 44px;
   }
   /* 列表：行/表头为触控留出 44px 命中区；选择列整格可点（44px 由 selectionTrigger="cell" 提供）。 */
   .tc-mantine-table {

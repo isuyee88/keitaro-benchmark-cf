@@ -31,7 +31,7 @@ export const DASHBOARD_KPIS: KpiDef[] = [
 function KpiMixedNote({ currencies }: { currencies: string[] }) {
   const { t } = useTranslation();
   return (
-    <p className="mt-1 text-[11px] text-[var(--tc-text-muted)]" data-testid="kpi-currency-mixed">
+    <p className="mt-1 text-[13px] leading-[1.45] text-[var(--tc-text-muted)]" data-testid="kpi-currency-mixed">
       {t("dashboard.currencyMixedDetail", {
         currencies: currencies.join(" / "),
         defaultValue: `Mixed currencies: ${currencies.join(" / ")} (not converted; amounts are added in their original currencies; see summary.currencyBreakdown for per-currency totals)`,
@@ -109,7 +109,7 @@ export default function KpiCards({
                 </span>
                 {text && (
                   <span
-                    className="mt-0.5 text-center text-[11px] leading-[13px] tabular-nums text-[var(--tc-muted)]"
+                    className="mt-0.5 text-center text-[13px] leading-[1.4] tabular-nums text-[var(--tc-muted)]"
                     data-testid={`kpi-delta-${k.key}`}
                   >
                     {text}

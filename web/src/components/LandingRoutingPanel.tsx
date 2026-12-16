@@ -1,10 +1,11 @@
 // LandingRoutingPanel.tsx —— 着陆页内置「Flow 条件分流 + A/B Test 变体池」编辑面板。
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { Select, Textarea, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import FlowFiltersEditor from "./FlowFiltersEditor";
@@ -128,13 +129,14 @@ function VariantOfferOverrideBar({
   offerOptions: Array<{ value: string; label: string }>;
   onChange: (next: LandingVariant) => void;
 }) {
+  const depth = useContext(DialogDepth);
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Select
         size="xs"
         style={{ width: 220 }}
         placeholder="跟随 Campaign 默认 Offer"
-        comboboxProps={{ zIndex: 350 }}
+        comboboxProps={{ zIndex: popupZIndex(depth) }}
         data={[
           { value: "", label: "跟随 Campaign 默认" },
           { value: "__none__", label: "无 Offer (禁用)" },

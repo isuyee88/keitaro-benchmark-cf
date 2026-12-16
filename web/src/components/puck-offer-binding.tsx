@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Accordion, Badge, Group, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { parseOfferMetadata, type OfferMetadata } from "../../../shared/offer-metadata";
 
 export type OfferBindingMode = "dynamic" | "snapshot";
@@ -87,6 +88,7 @@ export function OfferBindingControl({
   const current: OfferBindingValue =
     value && typeof value === "object" ? (value as OfferBindingValue) : { mode: "dynamic" };
   const mode: OfferBindingMode = current.mode === "snapshot" ? "snapshot" : "dynamic";
+  const depth = useContext(DialogDepth);
   const [selectedMeta, setSelectedMeta] = useState<OfferMetadata | undefined>(undefined);
 
   const offersQ = useQuery({
@@ -125,7 +127,7 @@ export function OfferBindingControl({
         searchable
         clearable
         placeholder="选择要绑定的 Offer"
-        comboboxProps={{ zIndex: 350, width: 320 }}
+        comboboxProps={{ zIndex: popupZIndex(depth), width: "min(320px, calc(100vw - 24px))" }}
         data={offers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
         value={current.offerId ?? null}
         onChange={(id) => applyOffer(id, mode)}
