@@ -1,31 +1,15 @@
+import { parseModularContent, sanitizeRichHtml, type ModularContent } from "../../shared/landing-modular";
 import {
-  parseModularContent,
-  sanitizeRichHtml,
-  type ModularContent,
-  type ModularListItem,
-} from "../../shared/landing-modular";
+  escapeHtmlText,
+  isSafeDisplayUrl,
+  renderFloatingParts,
+  renderModularBlocksHtml,
+  renderTopListItems,
+  renderTrackingPixelsHtml,
+  resolveTrackingUrl,
+} from "./landing-blocks-renderer";
+import { buildBuiltInThemeSkeleton } from "./landing-themes-css";
 import { injectTargetIntoMiddlewareHtml } from "./redirection-middleware";
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-function isSafeDisplayUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/lp/media/") || trimmed.startsWith("{target}")) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
 
 export function isAllowedTemplateUrl(raw: string): boolean {
   try {
@@ -48,31 +32,6 @@ export function isAllowedTemplateUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function renderTopNListItemsHtml(items: readonly ModularListItem[], checkedTargetUrl: string): string {
-  if (!items.length) return "";
-  return items
-    .map((item) => {
-      const rank = Math.max(1, Math.min(100, item.rank));
-      const title = escapeHtml(item.title);
-      const badge = item.badge ? `<span class="tc-slot-badge">${escapeHtml(item.badge)}</span>` : "";
-      const rating = item.rating ? `<span class="tc-slot-rating">${escapeHtml(item.rating)}</span>` : "";
-      const img =
-        item.image && isSafeDisplayUrl(item.image)
-          ? `<img class="tc-slot-img" src="${escapeHtml(item.image)}" alt="${title}" loading="lazy" />`
-          : "";
-      const summary = item.summary ? `<p class="tc-slot-summary">${escapeHtml(item.summary)}</p>` : "";
-      const pros =
-        item.pros && item.pros.length
-          ? `<ul class="tc-slot-pros">${item.pros.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`
-          : "";
-      const rawCta = item.ctaUrl && isSafeDisplayUrl(item.ctaUrl) ? item.ctaUrl : "{target}";
-      const resolvedCta = rawCta.replaceAll("{target}", checkedTargetUrl);
-      const ctaText = escapeHtml(item.ctaText || "Learn More");
-      return `<article class="tc-slot-card" data-rank="${rank}"><div class="tc-slot-head"><span class="tc-slot-rank">#${rank}</span><h2 class="tc-slot-title">${title}</h2>${badge}${rating}</div>${img}${summary}${pros}<a class="tc-slot-cta" href="${escapeHtml(resolvedCta)}" rel="noreferrer noopener">${ctaText}</a></article>`;
-    })
-    .join("");
 }
 
 /**
@@ -102,31 +61,59 @@ function buildSlotValueMap(
   content: ModularContent,
   checkedTargetUrl: string,
 ): Record<string, { html: string; textOnly?: boolean; attrUrl?: string }> {
-  const safeHeroCta =
-    content.ctaUrl && isSafeDisplayUrl(content.ctaUrl)
-      ? content.ctaUrl.replaceAll("{target}", checkedTargetUrl)
-      : checkedTargetUrl;
+  const subIds = content.tracking?.subIdParams ?? {};
+  const safeHeroCta = resolveTrackingUrl(content.ctaUrl, checkedTargetUrl, subIds, "hero");
+  const floating = renderFloatingParts(content.floating, checkedTargetUrl, subIds);
+  const blocksHtml =
+    content.blocks && content.blocks.length > 0
+      ? renderModularBlocksHtml(content.blocks, checkedTargetUrl, subIds)
+      : "";
 
   const map: Record<string, { html: string; textOnly?: boolean; attrUrl?: string }> = {
-    "hero.title": { html: escapeHtml(content.title || ""), textOnly: true },
-    "hero.subtitle": { html: escapeHtml(content.subtitle || ""), textOnly: true },
-    "hero.badge": { html: escapeHtml(content.badge || ""), textOnly: true },
-    "hero.cta": { html: escapeHtml(content.ctaText || "Continue"), attrUrl: safeHeroCta },
+    "hero.title": { html: escapeHtmlText(content.title || ""), textOnly: true },
+    "hero.subtitle": { html: escapeHtmlText(content.subtitle || ""), textOnly: true },
+    "hero.badge": { html: escapeHtmlText(content.badge || ""), textOnly: true },
+    "hero.cta": { html: escapeHtmlText(content.ctaText || "Continue"), attrUrl: safeHeroCta },
     "rich.body": { html: sanitizeRichHtml(content.richBodyHtml || "") },
-    "items.list": { html: renderTopNListItemsHtml(content.items || [], checkedTargetUrl) },
-    disclaimer: { html: escapeHtml(content.disclaimer || ""), textOnly: true },
+    "items.list": { html: renderTopListItems(content.items || [], checkedTargetUrl, subIds) },
+    disclaimer: { html: escapeHtmlText(content.disclaimer || ""), textOnly: true },
+    blocks: { html: blocksHtml },
+    "floating.top": { html: floating.topHtml },
+    "floating.bottom": { html: floating.bottomHtml },
   };
   if (content.heroImage && isSafeDisplayUrl(content.heroImage)) {
     map["hero.image"] = {
-      html: `<img src="${escapeHtml(content.heroImage)}" alt="${escapeHtml(content.title || "Hero")}" />`,
+      html: `<img src="${escapeHtmlText(content.heroImage)}" alt="${escapeHtmlText(content.title || "Hero")}" />`,
       attrUrl: content.heroImage,
     };
   }
   return map;
 }
 
+function injectTrackingPixels(html: string, content: ModularContent): string {
+  const pixelHtml = renderTrackingPixelsHtml(content.tracking);
+  if (!pixelHtml) return html;
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${pixelHtml}</head>`);
+  }
+  if (/<\/body>/i.test(html)) {
+    return html.replace(/<\/body>/i, `${pixelHtml}</body>`);
+  }
+  return `${html}${pixelHtml}`;
+}
+
+export async function assembleBuiltInModularLandingHtml(
+  rawContent: unknown,
+  checkedTargetUrl: string,
+): Promise<string | null> {
+  const content = parseModularContent(rawContent);
+  if (!content) return null;
+  const skeleton = buildBuiltInThemeSkeleton(content.theme, content.title || "Landing Page");
+  return assembleModularLandingHtml(skeleton, content, checkedTargetUrl);
+}
+
 /**
- * 使用 Cloudflare `HTMLRewriter`（Workers 运行时）将模块化内容注入静态 Pages 骨架的 `data-slot` 占位符；
+ * 使用 Cloudflare `HTMLRewriter`（Workers 运行时）将模块化内容注入静态 Pages 骨架（或内置主题骨架）的 `data-slot` 占位符；
  * 在 Node/Vitest 单元测试无 `HTMLRewriter` 全局对象时，自动回落等价的确定性 `data-slot` 替换器。
  */
 export async function assembleModularLandingHtml(
@@ -168,22 +155,21 @@ export async function assembleModularLandingHtml(
     const out = await rewriter
       .transform(new Response(skeletonHtml, { headers: { "Content-Type": "text/html" } }))
       .text();
-    return injectTargetIntoMiddlewareHtml(out, checkedTargetUrl);
+    return injectTargetIntoMiddlewareHtml(injectTrackingPixels(out, content), checkedTargetUrl);
   }
 
-  // Node/Vitest fallback: deterministic attribute-aware replacement for <tag ... data-slot="name">...</tag>
   let assembled = skeletonHtml;
   for (const [slotName, entry] of Object.entries(slotMap)) {
     const escapedSlot = slotName.replaceAll(".", "\\.");
     if (slotName === "hero.image" && entry.attrUrl) {
       const imgPattern = new RegExp(`(<img\\b[^>]*\\bdata-slot=["']${escapedSlot}["'][^>]*)(>)`, "gi");
-      assembled = assembled.replace(imgPattern, `$1 src="${escapeHtml(entry.attrUrl)}"$2`);
+      assembled = assembled.replace(imgPattern, `$1 src="${escapeHtmlText(entry.attrUrl)}"$2`);
     }
     if (slotName === "hero.cta" && entry.attrUrl) {
       const aPattern = new RegExp(`(<a\\b[^>]*\\bdata-slot=["']${escapedSlot}["'][^>]*)(>)([\\s\\S]*?)(<\\/a>)`, "gi");
       assembled = assembled.replace(
         aPattern,
-        `$1 href="${escapeHtml(entry.attrUrl)}" rel="noreferrer noopener"$2${entry.html}$4`,
+        `$1 href="${escapeHtmlText(entry.attrUrl)}" rel="noreferrer noopener"$2${entry.html}$4`,
       );
       continue;
     }
@@ -195,5 +181,5 @@ export async function assembleModularLandingHtml(
       assembled = assembled.replace(blockPattern, `$1${entry.html}$4`);
     }
   }
-  return injectTargetIntoMiddlewareHtml(assembled, checkedTargetUrl);
+  return injectTargetIntoMiddlewareHtml(injectTrackingPixels(assembled, content), checkedTargetUrl);
 }

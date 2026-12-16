@@ -21,7 +21,11 @@ import {
 import { normalizeClickInput } from "../lib/click-input";
 import { computeVisitorCode } from "../lib/click-flow-select";
 import type { MiddlewareRoutingRule } from "../../shared/middleware-routing";
-import { assembleModularLandingHtml, fetchTemplateSkeleton } from "../lib/landing-template-assembler";
+import {
+  assembleBuiltInModularLandingHtml,
+  assembleModularLandingHtml,
+  fetchTemplateSkeleton,
+} from "../lib/landing-template-assembler";
 import { validateMiddlewareTarget } from "../lib/redirection-middleware";
 import { queryAll, queryOne } from "../infra/db";
 import { readThroughKvJson } from "../infra/cache";
@@ -288,6 +292,10 @@ async function resolveMiddlewareLandingHtml(
     if (skeleton) {
       return assembleModularLandingHtml(skeleton, row.modular_content_json, checkedTargetUrl);
     }
+  }
+  if (row.modular_content_json) {
+    const builtIn = await assembleBuiltInModularLandingHtml(row.modular_content_json, checkedTargetUrl);
+    if (builtIn) return builtIn;
   }
   return row.html ?? null;
 }

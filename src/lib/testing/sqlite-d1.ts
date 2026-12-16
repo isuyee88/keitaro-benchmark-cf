@@ -107,6 +107,7 @@ const MIGRATIONS = [
   "0084_ip_index_d1.sql",
   "0085_rum_vitals_hourly.sql",
   "0086_landing_modular_content.sql",
+  "0087_landing_templates.sql",
 ];
 
 interface SqliteStatement {

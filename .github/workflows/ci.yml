@@ -258,7 +258,15 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
       - name: Render CI Summary & enforce blocking gates
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
@@ -293,3 +301,29 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Notify Cloudflare CI Origin Router & Agent Diagnostics
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
+          WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          WORKFLOW_NAME: ci
+          Q_RES: ${{ needs.quality.result }}
+          U_RES: ${{ needs.unit.result }}
+          O_RES: ${{ needs.ops-gate.result }}
+          QA_RES: ${{ needs.qa.result }}
+          CF_RES: ${{ needs.cloudflare.result }}
+          PR_NUM: ${{ github.event.pull_request.number || '' }}
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          CONCLUSION="success"
+          for res in "$Q_RES" "$U_RES" "$O_RES" "$QA_RES" "$CF_RES"; do
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              CONCLUSION="failure"
+              break
+            fi
+          done
+          export CONCLUSION
+          node .github/scripts/ci-agent-dispatch.mjs
