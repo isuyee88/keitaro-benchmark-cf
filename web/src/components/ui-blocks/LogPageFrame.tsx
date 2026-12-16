@@ -1,13 +1,18 @@
-import React from 'react';
-import { DataViewGuard, LogToolbarHeader } from './LogViewShell';
+/**
+ * @module web/src/components/ui-blocks/LogPageFrame
+ * Issue #1641 Steps 3–5: composition of {@link LogToolbarHeader} and {@link DataViewGuard} for
+ * ClickLog / ConversionLog. Keeps page wiring small while sharing the same view-state contract.
+ */
+import type { ReactNode } from "react";
+import { DataViewGuard, LogToolbarHeader } from "./LogViewShell";
 
+/** Props for {@link LogPageFrame}. */
 export interface LogPageFrameProps<T extends { id: string | number }> {
-  title: string;
+  title: ReactNode;
   subtitle?: string;
-  createLabel?: string;
-  onCreate?: () => void;
-  columnPickerSlot?: React.ReactNode;
-  extraActionsSlot?: React.ReactNode;
+  actions?: ReactNode;
+  toolbarChildren?: ReactNode;
+  toolbarClassName?: string;
   isLoading: boolean;
   error: unknown;
   items: ReadonlyArray<T>;
@@ -15,24 +20,26 @@ export interface LogPageFrameProps<T extends { id: string | number }> {
   onReconcileSelectedId?: (nextSelectedId: string | number | null) => void;
   filterSignature?: string;
   onResetPage?: () => void;
+  errorTitle?: string;
   errorMessage?: string;
-  emptyMessage?: string;
+  retryLabel?: string;
   onRetry?: () => void;
+  emptyTitle?: string;
+  emptyMessage?: string;
+  resetFiltersLabel?: string;
   onResetFilters?: () => void;
-  children: React.ReactNode;
+  errorTestId?: string;
+  emptyTestId?: string;
+  children: ReactNode;
 }
 
-/**
- * Issue #1641 组合容器：将 LogToolbarHeader 与 DataViewGuard 封装为 ClickLog / ConversionLog
- * 可直接复用的统一页面框架，避免在各个日志页重复拼装工具栏与视图守卫逻辑。
- */
+/** Renders the shared log page header and view-state guard around page content. */
 export function LogPageFrame<T extends { id: string | number }>({
   title,
   subtitle,
-  createLabel,
-  onCreate,
-  columnPickerSlot,
-  extraActionsSlot,
+  actions,
+  toolbarChildren,
+  toolbarClassName,
   isLoading,
   error,
   items,
@@ -40,22 +47,23 @@ export function LogPageFrame<T extends { id: string | number }>({
   onReconcileSelectedId,
   filterSignature,
   onResetPage,
+  errorTitle,
   errorMessage,
-  emptyMessage,
+  retryLabel,
   onRetry,
+  emptyTitle,
+  emptyMessage,
+  resetFiltersLabel,
   onResetFilters,
+  errorTestId,
+  emptyTestId,
   children,
 }: LogPageFrameProps<T>) {
   return (
-    <section className="tc-log-page-frame" data-testid="ui1641-log-page-frame">
-      <LogToolbarHeader
-        title={title}
-        subtitle={subtitle}
-        createLabel={createLabel}
-        onCreate={onCreate}
-        columnPickerSlot={columnPickerSlot}
-        extraActionsSlot={extraActionsSlot}
-      />
+    <section className="min-w-0" data-testid="ui1641-log-page-frame">
+      <LogToolbarHeader title={title} subtitle={subtitle} actions={actions} className={toolbarClassName}>
+        {toolbarChildren}
+      </LogToolbarHeader>
       <DataViewGuard
         isLoading={isLoading}
         error={error}
@@ -64,10 +72,16 @@ export function LogPageFrame<T extends { id: string | number }>({
         onReconcileSelectedId={onReconcileSelectedId}
         filterSignature={filterSignature}
         onResetPage={onResetPage}
+        errorTitle={errorTitle}
         errorMessage={errorMessage}
-        emptyMessage={emptyMessage}
+        retryLabel={retryLabel}
         onRetry={onRetry}
+        emptyTitle={emptyTitle}
+        emptyMessage={emptyMessage}
+        resetFiltersLabel={resetFiltersLabel}
         onResetFilters={onResetFilters}
+        errorTestId={errorTestId}
+        emptyTestId={emptyTestId}
       >
         {children}
       </DataViewGuard>

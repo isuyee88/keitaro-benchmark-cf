@@ -1,31 +1,41 @@
 /**
- * Issue #1641 Step 1：Mantine UI 隔离层与主题基线导出点。
- * 用于承载从 mantinedev/ui.mantine.dev 移植并对齐当前 Mantine v9 主题令牌的区块与契约。
+ * @module web/src/components/ui-blocks
+ * Issue #1641 Step 1: Mantine 9 UI blocks isolation layer and shared style/theme baseline.
+ *
+ * External `ui.mantine.dev`-style blocks live under this directory, separate from business
+ * containers, so each block can be audited against the repository's `--tc-*` tokens and
+ * interaction contracts. Overlay stacking / Escape ownership remains owned by
+ * `web/src/lib/dialog-layer.ts` (single source of truth, #1545).
  */
 
-export type UiOverlayKind = 'inline' | 'collapse' | 'popover' | 'menu' | 'drawer' | 'modal';
-
+/** Cross-page style baseline enforced by the #1641 audit (toolbar, column control, create action). */
 export interface StyleConsistencyContract {
-  /** 工具栏主操作与自定义列控件对齐基准 */
-  toolbarAlign: 'end';
-  /** 自定义列控件统一图标标识 */
-  columnPickerIcon: 'columns';
-  /** 创建/新增按钮统一尺寸基准 */
-  createButtonSize: 'sm';
+  /** Toolbar actions and custom-column controls align to the end of the row. */
+  toolbarAlign: "end";
+  /** Custom-column controls use the shared `columns` icon, not a page-specific gear. */
+  columnPickerIcon: "columns";
+  /** Create/Add/New primary actions share the Mantine `sm` size baseline. */
+  createButtonSize: "sm";
 }
 
 export const UI_1641_BASELINE_CONTRACT: StyleConsistencyContract = {
-  toolbarAlign: 'end',
-  columnPickerIcon: 'columns',
-  createButtonSize: 'sm',
+  toolbarAlign: "end",
+  columnPickerIcon: "columns",
+  createButtonSize: "sm",
 };
 
-export function resolveUi1641OverlayPriority(kinds: ReadonlyArray<UiOverlayKind>): UiOverlayKind | null {
-  if (kinds.includes('modal')) return 'modal';
-  if (kinds.includes('drawer')) return 'drawer';
-  if (kinds.includes('menu')) return 'menu';
-  if (kinds.includes('popover')) return 'popover';
-  if (kinds.includes('collapse')) return 'collapse';
-  if (kinds.includes('inline')) return 'inline';
-  return null;
-}
+/**
+ * Semantic `--tc-*` tokens every ui-block consumes. The theme-contract test asserts these exist
+ * in `web/src/styles.css` for both light and dark themes (WCAG contrast is covered separately).
+ */
+export const UI_1641_REQUIRED_THEME_TOKENS = [
+  "--tc-surface",
+  "--tc-text",
+  "--tc-text-muted",
+  "--tc-border",
+  "--tc-primary",
+  "--tc-danger-bg",
+  "--tc-danger-border",
+  "--tc-pos",
+  "--tc-neg",
+] as const;
