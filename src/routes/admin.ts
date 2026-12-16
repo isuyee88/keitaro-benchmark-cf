@@ -77,7 +77,7 @@ import {
 import { sortWorkbenchIds, workbenchMetricSort } from "../lib/entity-metric-sort";
 import { readWorkbenchIds, readWorkbenchMetrics, workbenchReadError, workbenchWindow } from "../lib/report-object";
 import { validateOfferImportRow, OFFER_IMPORT_MAX_ROWS } from "../lib/offer-import";
-import { registerLandingZipRoutes } from "../modules/landings/routes";
+import { registerLandingMediaRoutes, registerLandingZipRoutes } from "../modules/landings/routes";
 import { registerNetworkRoutes } from "../modules/networks/routes";
 import { registerSourceConnectorRoutes } from "../modules/sources/connector/routes";
 import { isUniqueError } from "../modules/shared/db-util";
@@ -1419,7 +1419,10 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
   }
 
   // F7 #20：Landing ZIP 上传，域专属路由在 src/modules/landings/routes.ts。
-  if (name === "landings") registerLandingZipRoutes(r);
+  if (name === "landings") {
+    registerLandingZipRoutes(r);
+    registerLandingMediaRoutes(r);
+  }
 
   // #50 Domains 健康监控：手动探测端点（cron 批量探测之外的运营触发口）。
   // 健康三列由探测写入、不进 domainSchema 白名单（PUT 全量替换不清空健康列）；

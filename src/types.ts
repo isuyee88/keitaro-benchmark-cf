@@ -7,6 +7,7 @@ import type {
   DurableObjectNamespace,
   RateLimit,
   Fetcher,
+  R2Bucket,
 } from "@cloudflare/workers-types";
 import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
@@ -39,6 +40,7 @@ export interface Env {
   /** #953 指标告警：飞书 webhook（可变 var/secret；未设置则告警 cron 为 no-op）。 */
   FEISHU_WEBHOOK_URL?: string;
   LANDING_PAGE_CACHE: KVNamespace;
+  LANDING_MEDIA?: R2Bucket;
   /** Geo & IP DBs：最新原始文件（ipdb:raw:<id>）与运行锁（ipdb:lock）。 */
   IP_DB_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;

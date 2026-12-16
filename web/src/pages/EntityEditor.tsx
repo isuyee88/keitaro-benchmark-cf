@@ -2,7 +2,7 @@
 // 全部对象实体均为整页编辑器（保留左侧导航）；campaigns 为整页分栏（左 tabs 表单 400px + 右 Flows 面板）。
 // offers/landings/flows 各自走 editor==="fullpage" / "landing" 分支提前 return。
 // 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActionIcon, Button, NativeSelect, TextInput, Textarea } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -111,6 +111,7 @@ import HelpTip from "../components/HelpTip";
 import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
 import LandingRoutingPanel from "../components/LandingRoutingPanel";
+const ModularTemplateForm = lazy(() => import("../components/ModularTemplateForm"));
 import LandingSimulatorDrawer from "../components/LandingSimulatorDrawer";
 import CampaignMabDialog from "../components/CampaignMabDialog";
 import i18n from "../lib/i18n";
@@ -2833,6 +2834,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   基础配置与默认着陆页
                 </h2>
                 {formBody(tabKeys)}
+                {form.type === "local" && (
+                  <Suspense fallback={<p className="text-xs text-[var(--tc-muted)]">Loading modular editor…</p>}>
+                    <ModularTemplateForm
+                      templateUrl={String(form.template_url ?? "")}
+                      modularContentJson={String(form.modular_content_json ?? "")}
+                      onChangeTemplateUrl={(next: string) => setForm((s) => ({ ...s, template_url: next }))}
+                      onChangeModularContentJson={(next: string) =>
+                        setForm((s) => ({ ...s, modular_content_json: next }))
+                      }
+                    />
+                  </Suspense>
+                )}
                 {form.type === "local" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
                 {form.type === "redirect" && <ExternalLandingOfferLink />}
                 {!isNew && landingRefsQ.data && landingRefsQ.data.references.length > 0 && (

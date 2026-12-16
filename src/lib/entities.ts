@@ -1,3 +1,4 @@
+import { MODULAR_LANDING_MAX_BYTES, modularContentSchema } from "../../shared/landing-modular";
 // entities.ts —— 7 个管理对象的 schema + SQL 构造器（单一真源）。
 // 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
@@ -628,6 +629,38 @@ export const landingSchema = z
           return false;
         }
       }, "Invalid landing routing_rules"),
+    template_url: z
+      .string()
+      .trim()
+      .max(1000)
+      .transform((v) => (v === "" ? null : v))
+      .refine((v) => {
+        if (v == null) return true;
+        try {
+          return new URL(v).protocol === "https:";
+        } catch {
+          return false;
+        }
+      }, "template_url must be a valid https:// URL")
+      .nullable()
+      .default(null),
+    modular_content_json: z
+      .union([z.string(), modularContentSchema])
+      .nullable()
+      .default(null)
+      .transform((value) => {
+        if (value == null || value === "") return null;
+        return typeof value === "string" ? value : JSON.stringify(value);
+      })
+      .refine((value) => {
+        if (value == null) return true;
+        if (new TextEncoder().encode(value).length > MODULAR_LANDING_MAX_BYTES) return false;
+        try {
+          return modularContentSchema.safeParse(JSON.parse(value)).success;
+        } catch {
+          return false;
+        }
+      }, "Invalid modular_content_json"),
   })
   .superRefine((value, ctx) => {
     if (value.type === "redirect" || value.type === "preload") {
@@ -862,6 +895,8 @@ export const ENTITIES = {
       "domain_id",
       "alias",
       "routing_rules",
+      "template_url",
+      "modular_content_json",
     ],
   },
   sources: {
