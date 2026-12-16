@@ -1,17 +1,5 @@
-import { useState } from "react";
-import {
-  Badge,
-  Button,
-  Group,
-  NumberInput,
-  Paper,
-  Select,
-  Stack,
-  Switch,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { useContext, useState } from "react";
+import { Badge, Button, Group, NumberInput, Paper, Select, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import {
   parseOfferMetadata,
   parseOfferProbeStatus,
@@ -23,6 +11,7 @@ import {
   type OfferProbeStatus,
 } from "../../../shared/offer-metadata";
 import { getToken } from "../lib/auth";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { R2MediaPickerModal } from "./R2MediaPickerModal";
 
 export interface OfferSpecsPanelProps {
@@ -50,6 +39,7 @@ function OfferPolicyCard({
   OfferSpecsPanelProps,
   "outboundMode" | "onOutboundModeChange" | "hideReferer" | "onHideRefererChange" | "onDeadLink" | "onDeadLinkChange"
 >) {
+  const depth = useContext(DialogDepth);
   return (
     <Paper withBorder p="md" radius="sm">
       <Stack gap="sm">
@@ -60,6 +50,7 @@ function OfferPolicyCard({
           <Select
             label="出站模式 (Outbound Mode)"
             description="直跳模式由着陆页轻量 JS 附带 click_id UUID 并异步 sendBeacon 打点，减少一次跳转延迟"
+            comboboxProps={{ zIndex: popupZIndex(depth) }}
             data={[
               { value: "direct", label: "直跳 + UUID 异步打点 (Direct, 推荐)" },
               { value: "redirect_302", label: "服务端 302 跳转 (Legacy 302)" },
@@ -71,6 +62,7 @@ function OfferPolicyCard({
           <Select
             label="死链探测异常动作 (Dead-link Policy)"
             description="新建/改链或手动探测失败时的处理动作（异常必发飞书告警）"
+            comboboxProps={{ zIndex: popupZIndex(depth) }}
             data={[
               { value: "pause_and_fallback", label: "自动暂停并切换备选 Offer + 飞书告警" },
               { value: "alert_only", label: "仅发送飞书告警（保持在跑）" },

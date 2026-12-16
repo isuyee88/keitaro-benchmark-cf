@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import type { Data } from "@puckeditor/core";
 import { Badge, Button, Drawer, Group, Paper, Select, Stack, Tabs, Text, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import {
 } from "../../../shared/landing-modular";
 import { BUILTIN_LANDING_PRESETS, createDefaultBlock, THEME_CATALOG } from "../../../shared/landing-presets";
 import { getToken } from "../lib/auth";
+import { DialogDepth, layerZIndex, popupZIndex } from "../lib/dialog-layer";
 import { modularContentToPuckData, puckDataToModularContent } from "../lib/puck-landing-adapter";
 import {
   FloatingSettingsSection,
@@ -112,6 +113,7 @@ function TemplatesTabPanel({
   onChangeTemplateUrl: (url: string) => void;
   onOpenSaveModal: () => void;
 }) {
+  const depth = useContext(DialogDepth);
   return (
     <Stack gap="sm">
       <Select
@@ -119,6 +121,7 @@ function TemplatesTabPanel({
         label="一键套用预设 / 已存模板"
         placeholder="选择渠道模板预设..."
         data={presetOptions}
+        comboboxProps={{ zIndex: popupZIndex(depth) }}
         onChange={onApplyPreset}
         searchable
         clearable
@@ -127,6 +130,7 @@ function TemplatesTabPanel({
         size="sm"
         label="视觉风格皮肤 (Theme Skin)"
         value={theme}
+        comboboxProps={{ zIndex: popupZIndex(depth) }}
         data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
         onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
       />
@@ -171,15 +175,18 @@ function ModularSettingsDrawer({
   onCommit: (next: ModularContent) => void;
   onOpenSaveModal: () => void;
 }) {
+  const depth = useContext(DialogDepth) + 1;
   return (
     <Drawer
       opened={opened}
       onClose={onClose}
       position="right"
       size="lg"
+      zIndex={layerZIndex(depth)}
       title="模板预设 · 皮肤 · 浮动块与追踪"
       data-testid="modular-settings-drawer"
     >
+      <DialogDepth.Provider value={depth}>
       <Tabs value={tab} onChange={onTabChange}>
         <Tabs.List mb="sm">
           <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
@@ -210,6 +217,7 @@ function ModularSettingsDrawer({
           />
         </Tabs.Panel>
       </Tabs>
+      </DialogDepth.Provider>
     </Drawer>
   );
 }
