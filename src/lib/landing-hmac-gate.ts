@@ -249,13 +249,23 @@ export async function verifyLandingSessionCookie(
   }
 }
 
+function isSafeHttpRedirectUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const { protocol } = new URL(raw);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function buildGateBlockResponse(policy: LandingGatePolicy): Response {
   const headers = {
     "Cache-Control": "private, no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   };
-  if (policy.gate_block_action === "redirect" && policy.gate_fallback_url) {
+  if (policy.gate_block_action === "redirect" && isSafeHttpRedirectUrl(policy.gate_fallback_url)) {
     return new Response(null, { status: 302, headers: { ...headers, Location: policy.gate_fallback_url } });
   }
   if (policy.gate_block_action === "safe_html" && policy.gate_safe_html) {
