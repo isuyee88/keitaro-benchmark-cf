@@ -289,6 +289,27 @@ test("Campaign and comparison edits survive refresh and browser back/forward", a
   expect(api.unexpected).toEqual([]);
 });
 
+test("Bootstrap campaigns are cached for the next scope and not requested twice", async ({ page }) => {
+  const api = await dashboardApi(page);
+  await page.goto(exactUrl());
+  const campaigns = page.getByLabel("Campaigns", { exact: true });
+  await expect(campaigns.getByRole("option", { name: "Campaign B", exact: true })).toHaveCount(1);
+  const first = api.requests.find((url) => url.pathname === "/api/dashboard/bootstrap")!;
+  expect(first.searchParams.get("include_campaigns")).toBe("1");
+
+  const before = api.requests.length;
+  await campaigns.selectOption("23");
+  await expect(campaigns).toHaveValue("23");
+  // 即便第二次 bootstrap 因缓存命中而省略 campaigns，下拉仍须保留非当前 Campaign。
+  await expect(campaigns.getByRole("option", { name: "Campaign A", exact: true })).toHaveCount(1);
+  await expect
+    .poll(() => api.requests.slice(before).filter((url) => url.pathname === "/api/dashboard/bootstrap").length)
+    .toBe(1);
+  const second = api.requests.slice(before).find((url) => url.pathname === "/api/dashboard/bootstrap")!;
+  expect(second.searchParams.get("include_campaigns")).toBe("0");
+  expect(api.unexpected).toEqual([]);
+});
+
 test("Rapid Campaign and comparison edits merge with the already committed URL", async ({ page }) => {
   const api = await dashboardApi(page);
   await page.goto(exactUrl("&tag=one&tag=two"));
