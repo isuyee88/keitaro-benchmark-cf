@@ -437,7 +437,8 @@ async function fillCapacitySingleflight(
       return value;
     });
     inFlight.set(keys.memoKey, p);
-    p.finally(() => inFlight.delete(keys.memoKey));
+    // #1187 F6：.finally() 派生的 Promise 必须自行吞掉 rejection，避免 D1 回源失败时 unhandled rejection。
+    void p.finally(() => inFlight.delete(keys.memoKey)).catch(() => undefined);
     fillPromise = p;
   }
   return fillPromise;

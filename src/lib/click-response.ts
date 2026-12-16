@@ -130,7 +130,60 @@ function createFormSubmitResponse(targetUrl: string): Response {
   );
 }
 
-type FetchLike = (input: string, init?: { redirect?: "follow" | "manual" | "error" }) => Promise<Response>;
+const UPSTREAM_FETCH_TIMEOUT_MS = 5_000;
+/** #1187 F7：REMOTE 只接受下一跳 URL；CURL 代理页面内容设 512 KiB 上限，避免无界 body 撑爆 Worker。 */
+const REMOTE_BODY_MAX_BYTES = 4096;
+const CURL_BODY_MAX_BYTES = 512 * 1024;
+const textEncoder = new TextEncoder();
+
+type FetchLike = (
+  input: string,
+  init?: { redirect?: "follow" | "manual" | "error"; signal?: AbortSignal },
+) => Promise<Response>;
+
+/** 上游抓取的有界超时信号；调用方必须在 finally 中 dispose 以清理计时器。 */
+function upstreamTimeout(): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPSTREAM_FETCH_TIMEOUT_MS);
+  return { signal: controller.signal, dispose: () => clearTimeout(timer) };
+}
+
+/**
+ * 有界读取上游响应体（#1187 F7）：先看 content-length 快速拒绝，再流式累计字节数；
+ * 超限时取消读取并返回 null——绝不把无界 body 完整读入内存。
+ */
+async function readUpstreamText(response: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    return textEncoder.encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } catch {
+    return null;
+  }
+}
 
 /** REMOTE/CURL 的完整服务端语义（Keitaro redirects.html 原文），点击主链已接线（#108）：
  * - remote：请求 targetUrl，取响应体（trim 后）作为下一跳 URL，302 过去；
@@ -139,15 +192,17 @@ type FetchLike = (input: string, init?: { redirect?: "follow" | "manual" | "erro
  * 响应体经 text() 读入——上游 content-length 超 4KB 的 REMOTE 响应视为无效（防大包拖垮 Worker）。 */
 async function resolveRemoteOfferResponse(targetUrl: string, fetchImpl: FetchLike): Promise<Response> {
   let nextUrl: string | null = null;
+  const { signal, dispose } = upstreamTimeout();
   try {
-    const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
-    const length = Number(upstream.headers.get("content-length") ?? "0");
-    const text = (await upstream.text()).trim();
-    if (!text || text.length > 4096 || (Number.isFinite(length) && length > 4096)) throw new Error("bad remote body");
+    const upstream = await fetchImpl(targetUrl, { redirect: "manual", signal });
+    const text = (await readUpstreamText(upstream, REMOTE_BODY_MAX_BYTES))?.trim() ?? "";
+    if (!text || text.length > 4096) throw new Error("bad remote body");
     if (!isPublicHttpUrl(text)) throw new Error("bad remote url");
     nextUrl = new URL(text).toString();
   } catch {
     // 回落：直跳原目标（已通过公网校验）
+  } finally {
+    dispose();
   }
   return new Response(null, {
     status: 302,
@@ -156,10 +211,12 @@ async function resolveRemoteOfferResponse(targetUrl: string, fetchImpl: FetchLik
 }
 
 async function proxyCurlOfferResponse(targetUrl: string, fetchImpl: FetchLike): Promise<Response> {
+  const { signal, dispose } = upstreamTimeout();
   try {
-    const upstream = await fetchImpl(targetUrl, { redirect: "manual" });
+    const upstream = await fetchImpl(targetUrl, { redirect: "manual", signal });
     if (!upstream.ok) return notFoundResponse();
-    const body = await upstream.text();
+    const body = await readUpstreamText(upstream, CURL_BODY_MAX_BYTES);
+    if (body === null) return notFoundResponse();
     return new Response(body, {
       status: 200,
       headers: {
@@ -170,6 +227,8 @@ async function proxyCurlOfferResponse(targetUrl: string, fetchImpl: FetchLike): 
     });
   } catch {
     return notFoundResponse();
+  } finally {
+    dispose();
   }
 }
 
