@@ -11,7 +11,7 @@ import { useBlocker } from "react-router";
 import TcDataTable from "../components/TcDataTable";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { DialogDepth } from "../lib/dialog-layer";
+import { DialogDepth, closeIntent } from "../lib/dialog-layer";
 import { useMe } from "../lib/use-me";
 import { normalizePermissions, permissionMapEqual, togglePermission } from "../lib/user-permissions";
 import {
@@ -439,9 +439,13 @@ function EditorModal({
     setPermissions((cur) => togglePermission(cur, object, action));
 
   const requestClose = () => {
-    if (submitting) return;
-    if (dirty) setConfirmDiscard(true);
-    else onClose();
+    const intent = closeIntent(submitting, dirty);
+    if (intent === "ignore") return;
+    if (intent === "confirm") {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
   };
 
   const submit = async () => {
@@ -471,6 +475,23 @@ function EditorModal({
       }
       width={800}
       onClose={requestClose}
+      closeDisabled={submitting}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" className="tc-btn" onClick={requestClose} disabled={submitting}>
+            {t("common.cancel", { defaultValue: "Cancel" })}
+          </button>
+          <button
+            type="button"
+            className="tc-btn tc-btn-primary"
+            disabled={submitting}
+            onClick={() => void submit()}
+            data-testid="user-save"
+          >
+            {submitting ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
+          </button>
+        </div>
+      }
     >
       <div data-testid="user-editor">
         {formError && (
@@ -607,20 +628,6 @@ function EditorModal({
           )}
         </fieldset>
 
-        <div className="flex justify-end gap-2">
-          <button type="button" className="tc-btn" onClick={requestClose} disabled={submitting}>
-            {t("common.cancel", { defaultValue: "Cancel" })}
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            disabled={submitting}
-            onClick={() => void submit()}
-            data-testid="user-save"
-          >
-            {submitting ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
-          </button>
-        </div>
         <ConfirmDialog
           open={confirmDiscard}
           title={t("users.editor.discardTitle", { defaultValue: "Discard unsaved changes?" })}

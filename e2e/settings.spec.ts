@@ -488,14 +488,15 @@ test("Users 编辑：未保存关闭需确认，可选择继续编辑", async ({
   const editor = page.getByTestId("user-editor");
   await editor.getByTestId("user-username").fill("member2");
 
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  // #1545：编辑器操作区移入 Modal footer（常驻滚动体外），按钮仍在弹窗内、文案/testid 不变。
+  await page.getByTestId("modal-footer").getByRole("button", { name: "Cancel", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Discard unsaved changes?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Keep editing" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(editor).toBeVisible();
 
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByTestId("modal-footer").getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(editor).toHaveCount(0);

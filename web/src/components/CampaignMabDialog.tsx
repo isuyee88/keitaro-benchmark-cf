@@ -2,11 +2,11 @@
 // 读取近 7d 每 Offer 点击/转化收入 → 贝叶斯平滑 EPC 推荐权重 → 一键应用到各 Flow offer 池。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Modal } from "@mantine/core";
+import { Button } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
-import { useEscapeLayer } from "../lib/dialog-layer";
+import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
 
 export interface MabOfferRow {
@@ -64,55 +64,37 @@ function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
   );
 }
 
-function MabDialogBody({
-  preview,
-  applying,
-  onClose,
-  onApply,
-}: {
-  preview: UseQueryResult<MabResponse, Error>;
-  applying: boolean;
-  onClose: () => void;
-  onApply: () => void;
-}) {
+function MabDialogBody({ preview }: { preview: UseQueryResult<MabResponse, Error> }) {
   const { t } = useTranslation();
   return (
     <div className="space-y-3 text-sm">
       <p className="text-xs text-[var(--tc-text-muted)]">{t("mab.description")}</p>
       {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">{t("mab.loading")}</p>}
-      {preview.isError && <p className="text-xs text-[var(--tc-neg)]">{preview.error.message}</p>}
+      {preview.isError && (
+        <div role="alert" className="space-y-2 text-xs text-[var(--tc-neg)]">
+          <p>{preview.error.message}</p>
+          <Button size="xs" variant="default" onClick={() => void preview.refetch()} loading={preview.isFetching}>
+            {t("common.retry", { defaultValue: "Retry" })}
+          </Button>
+        </div>
+      )}
       {preview.data && preview.data.byFlow.length === 0 && (
         <p className="text-xs text-[var(--tc-muted)]">{t("mab.empty")}</p>
       )}
       {preview.data?.byFlow.map((flow) => (
         <MabFlowCard key={flow.flowId} flow={flow} />
       ))}
-      <div className="flex justify-end gap-2">
-        <button type="button" className="tc-btn" onClick={onClose}>
-          {t("common.cancel")}
-        </button>
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary"
-          disabled={applying || !preview.data?.byFlow.length}
-          onClick={onApply}
-          data-testid="campaign-mab-apply"
-        >
-          {applying ? t("mab.applying") : t("mab.applyRecommended")}
-        </button>
-      </div>
     </div>
   );
 }
 
-/** #1540/F-MODAL-02：MAB 弹窗打开态 + dialog-layer Escape 栈——Esc 只关最上层弹窗，不冒泡离开 Campaign。 */
+/** #1540/F-MODAL-02：MAB 弹窗打开态同步给父级 Campaign 编辑器；Esc 由共享 Modal 的 dialog 栈顶独占。 */
 function useMabOpenState(onOpenChange?: (open: boolean) => void) {
   const [open, setOpen] = useState(false);
   const changeOpen = (next: boolean) => {
     setOpen(next);
     onOpenChange?.(next);
   };
-  useEscapeLayer(() => changeOpen(false), open);
   return { open, changeOpen };
 }
 
@@ -175,40 +157,49 @@ export default function CampaignMabDialog({
       >
         {t("mab.open")}
       </button>
-      <Modal
-        opened={open}
-        onClose={() => changeOpen(false)}
-        // Esc 由 dialog-layer 栈顶独占，关闭 Mantine 内置 capture 监听，避免双重关闭/事件继续冒泡。
-        closeOnEscape={false}
-        title={t("mab.dialogTitle", { id: campaignId ?? "" })}
-        centered
-        size={720}
-        transitionProps={{ transition: "pop", duration: 180 }}
-      >
-        <MabDialogBody
-          preview={preview}
-          applying={apply.isPending}
+      {open && (
+        <Modal
+          title={t("mab.dialogTitle", { id: campaignId ?? "" })}
           onClose={() => changeOpen(false)}
-          onApply={() => setPendingApply(true)}
-        />
-      </Modal>
-      <ConfirmDialog
-        open={pendingApply}
-        title={t("mab.confirmTitle")}
-        message={
-          preview.data
-            ? t("mab.confirmMessage", { flows: preview.data.flows, offers: preview.data.offers })
-            : t("mab.confirmMessageFallback")
-        }
-        confirmLabel={t("mab.confirmLabel")}
-        tone="danger"
-        busy={apply.isPending}
-        onCancel={() => setPendingApply(false)}
-        onConfirm={() => {
-          setPendingApply(false);
-          apply.mutate();
-        }}
-      />
+          closeDisabled={apply.isPending}
+          width={720}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" className="tc-btn" onClick={() => changeOpen(false)} disabled={apply.isPending}>
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary"
+                disabled={apply.isPending || !preview.data?.byFlow.length}
+                onClick={() => setPendingApply(true)}
+                data-testid="campaign-mab-apply"
+              >
+                {apply.isPending ? t("mab.applying") : t("mab.applyRecommended")}
+              </button>
+            </div>
+          }
+        >
+          <MabDialogBody preview={preview} />
+          <ConfirmDialog
+            open={pendingApply}
+            title={t("mab.confirmTitle")}
+            message={
+              preview.data
+                ? t("mab.confirmMessage", { flows: preview.data.flows, offers: preview.data.offers })
+                : t("mab.confirmMessageFallback")
+            }
+            confirmLabel={t("mab.confirmLabel")}
+            tone="danger"
+            busy={apply.isPending}
+            onCancel={() => setPendingApply(false)}
+            onConfirm={() => {
+              setPendingApply(false);
+              apply.mutate();
+            }}
+          />
+        </Modal>
+      )}
     </>
   );
 }

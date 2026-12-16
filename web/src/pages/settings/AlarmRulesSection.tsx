@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Group, NumberInput, Select, Table, TextInput } from "@mantine/core";
+import { Button, Group, NumberInput, Table, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import StackedSelect from "../../components/StackedSelect";
 import { apiFetch } from "../../lib/api";
 import { validateAlarmRuleDraft } from "../../lib/alarm-rule-form";
 
@@ -57,7 +58,7 @@ function ChannelCooldownField({
   const { t } = useTranslation();
   return (
     <Group gap="xs" align="flex-start" wrap="wrap">
-      <Select
+      <StackedSelect
         label={t("settings.alarms.channel", { defaultValue: "Channel" })}
         size="xs"
         w={120}
@@ -115,7 +116,7 @@ function RuleCreateForm({
         onChange={(e) => setId(e.currentTarget.value)}
         error={validation.errors.id}
       />
-      <Select
+      <StackedSelect
         label={t("settings.alarms.metric", { defaultValue: "Metric" })}
         size="xs"
         data-testid="alarm-rule-metric"

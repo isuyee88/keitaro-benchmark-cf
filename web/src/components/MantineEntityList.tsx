@@ -26,7 +26,6 @@ import {
   NumberInput,
   Pagination,
   Popover,
-  Select,
   Stack,
   Text,
   TextInput,
@@ -41,6 +40,7 @@ import DateRange, { rangeBounds, type DateRangeValue } from "../components/DateR
 import { useHelp } from "../components/HelpPanel";
 import { Icon } from "../components/icons";
 import DragHandle from "../components/DragHandle";
+import StackedSelect from "./StackedSelect";
 import { useColumnReorder } from "../lib/use-column-reorder";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { applyTableHeaderSemantics } from "../lib/table-header-semantics";
@@ -2799,7 +2799,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                   : "";
             return (
               <div key={filter.key} data-testid={`${name}-filter-${filter.key}`} className="tc-entity-filter">
-                <Select
+                <StackedSelect
                   size="xs"
                   className={`tc-entity-filter-input ${widthClass}`.trim()}
                   aria-label={L(filter.label)}
@@ -3033,7 +3033,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           {supportsGroup && writable && (
             <>
               <div data-testid={`${name}-bulk-assign-group`}>
-                <Select
+                <StackedSelect
                   placeholder={L("Assign to group...")}
                   data={(groupsQ.data ?? []).map((row) => ({
                     value: String(row.name),
@@ -3353,7 +3353,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid={`${name}-pagination`}>
         <Group gap="xs" align="center" wrap="wrap">
           <div data-testid={`${name}-page-size`}>
-            <Select
+            <StackedSelect
               size="xs"
               aria-label={L("Rows")}
               data={PAGE_SIZE_OPTIONS.map(String)}

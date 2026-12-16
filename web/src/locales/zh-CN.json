@@ -2094,6 +2094,8 @@
   "postback.getTemplate": "GET 请求模板",
   "postback.postTemplate": "JSON POST 请求模板",
   "postback.clipboardUnavailable": "剪贴板不可用；请手动选择并复制。",
+  "postback.discardTitle": "放弃未保存的更改？",
+  "postback.discardMessage": "你有未保存的回传别名更改。确认放弃并关闭？",
   "rowField.repair": "{{label}} 行无法按 JSON 读取。请在下方修复原始文本；内容尚未清空。",
   "rowField.repairAria": "{{label}} 行 JSON（修复）",
   "rowField.nameAria": "{{label}} 名称 {{n}}",
