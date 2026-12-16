@@ -6,7 +6,9 @@ if (!("crypto" in globalThis)) {
 }
 import type { Env } from "../types";
 import { app } from "../app";
+import { ENTITIES } from "./entities";
 import {
+  buildGateBlockResponse,
   consumeGateJti,
   evaluateLandingGate,
   isPrefetchOrHeadRequest,
@@ -201,5 +203,59 @@ describe("Phase 3: landing-hmac-gate", () => {
     // 验证 mintLandingSessionCookie 默认带有 HttpOnly
     const rawCookie = await mintLandingSessionCookie(env, { landingId: "42", ttlSec: 300 });
     expect(rawCookie).toContain("HttpOnly");
+  });
+
+  it("POST /lp-gate/enter 触发 RUM_RATE_LIMITER 限流时返回 429", async () => {
+    const env = {
+      ...TEST_ENV,
+      RUM_RATE_LIMITER: { limit: async () => ({ success: false }) } as unknown as RateLimit,
+    } as Env;
+    const res = await app.request(
+      "https://brand-lp.example/lp-gate/enter",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "cf-connecting-ip": "1.2.3.4" },
+        body: new URLSearchParams({ _lp_gate: "x", _lp_next: "https://brand-lp.example/promo" }).toString(),
+      },
+      env,
+    );
+    expect(res.status).toBe(429);
+  });
+
+  it("gate_fallback_url 仅允许 http:/https: 协议，拒绝 javascript:/data:/ftp:", () => {
+    const base = {
+      name: "Gated LP",
+      type: "local",
+      html: "<p>hi</p>",
+      gate_enabled: 1,
+      gate_mode: "hmac_cookie",
+      gate_block_action: "redirect",
+    };
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "https://safe.example/out" }).success).toBe(
+      true,
+    );
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "http://safe.example/out" }).success).toBe(
+      true,
+    );
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "" }).success).toBe(true);
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: null }).success).toBe(true);
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "javascript:alert(1)" }).success).toBe(
+      false,
+    );
+    expect(
+      ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "data:text/html,<h1>x</h1>" }).success,
+    ).toBe(false);
+    expect(ENTITIES.landings.schema.safeParse({ ...base, gate_fallback_url: "ftp://files.example/a" }).success).toBe(
+      false,
+    );
+
+    const blocked = buildGateBlockResponse({
+      landingId: "42",
+      gate_enabled: 1,
+      gate_mode: "hmac_cookie",
+      gate_block_action: "redirect",
+      gate_fallback_url: "javascript:alert(1)",
+    });
+    expect(blocked.status).toBe(403);
   });
 });

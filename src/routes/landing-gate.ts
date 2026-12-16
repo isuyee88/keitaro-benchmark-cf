@@ -46,7 +46,21 @@ async function readGateBody(request: Request): Promise<{ token: string; next: st
 
 export const landingGate = new Hono<{ Bindings: Env }>();
 
+async function isGateEnterAllowed(env: Env, ip: string | undefined): Promise<boolean> {
+  if (!env.RUM_RATE_LIMITER || typeof env.RUM_RATE_LIMITER.limit !== "function") return true;
+  try {
+    const key = `lp-gate:${ip?.trim() || "anon"}`.slice(0, 128);
+    const outcome = await env.RUM_RATE_LIMITER.limit({ key });
+    return outcome.success === true;
+  } catch {
+    return true;
+  }
+}
+
 landingGate.post("/enter", async (c) => {
+  if (!(await isGateEnterAllowed(c.env, c.req.header("cf-connecting-ip")))) {
+    return c.json({ ok: false, status: 429, error: "rate_limited" }, 429);
+  }
   if (isPrefetchOrHeadRequest(c.req.raw)) {
     return c.text("Prefetch not allowed", 403);
   }

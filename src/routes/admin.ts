@@ -55,6 +55,7 @@ import {
   createCloudflareSecurityReader,
 } from "../lib/domain-orchestration";
 import { loadDomainForCf } from "../lib/domain-orchestration";
+import { invalidateKvKey } from "../infra/cache";
 import { invalidateHostPolicyCache } from "../lib/host-policy";
 import { adminReadMode, adminReadSession } from "../lib/hot-path-session";
 import { invalidateConfigForEntities, invalidateConfigForEntity } from "../lib/live-config-cache";
@@ -165,6 +166,7 @@ async function syncOfferCache(
     if (name === "offers") {
       await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row, c.env.DB);
       await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, String(row.id));
+      await invalidateKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
@@ -177,7 +179,9 @@ async function syncOfferCache(
         typeof row.routing_rules === "string" ? row.routing_rules : null,
       );
       await syncLandingOfferRefs(c.env.DB, String(row.id), offerRefs, "html");
-      if (c.env.LANDING_PAGE_CACHE) await c.env.LANDING_PAGE_CACHE.delete(compiledLandingKey(String(row.id)));
+      await invalidateKvKey(c.env.LANDING_PAGE_CACHE, compiledLandingKey(String(row.id)));
+      await invalidateKvKey(c.env.LANDING_PAGE_CACHE, `middleware:landing:${String(row.id)}:v1`);
+      await invalidateKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     console.warn("[runtime] snapshot publication deferred", { entity: name, id: String(row.id) });
@@ -751,6 +755,7 @@ async function archiveEntityObject(
     try {
       await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, id);
+      await invalidateKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } catch {
       console.warn("[runtime] archive publication deferred", { entity: name, id });
     }
@@ -776,6 +781,9 @@ async function archiveEntityObject(
       // guard 只拦活跃引用；inactive 引用的 campaign 也需要拿到去版本化的新快照，
       // 否则陈旧快照无收敛兜底（repair cron 的 flows kind 只修缺失键）。
       await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id, c.env);
+      await invalidateKvKey(c.env.LANDING_PAGE_CACHE, compiledLandingKey(id));
+      await invalidateKvKey(c.env.LANDING_PAGE_CACHE, `middleware:landing:${id}:v1`);
+      await invalidateKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } catch {
       console.warn("[runtime] archive publication deferred", { entity: name, id });
     }
