@@ -1,12 +1,13 @@
 /**
  * @module web/src/pages/maintenance/logs/LogsModals
- * Clean log modal and system log detail modal for Maintenance → Logs.
+ * Clean log modal and system log detail drawer for Maintenance → Logs.
  */
 import type { ReactNode } from "react";
 import { Button, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import Modal from "../../../components/Modal";
+import TcDetailDrawer from "../../../components/TcDetailDrawer";
 import { formatDateTime } from "../../../lib/display-format";
 import { deriveSystemLogView, type LogLabelResolver } from "../../../lib/system-log-meta";
 import { formatMetadataJson, type LogRow, type SystemAdminLog } from "./types";
@@ -173,16 +174,15 @@ export function LogDetailModal({ detail, logLabel, onClose }: LogDetailModalProp
   if (!detail) return null;
 
   return (
-    <Modal
+    <TcDetailDrawer
       title={t("maintenance.logs.detailTitle", {
         id: detail.id,
         category: detail.category,
         defaultValue: `Log #${detail.id} · ${detail.category}`,
       })}
-      width={800}
       onClose={onClose}
     >
       <LogDetailFields detail={detail} logLabel={logLabel} />
-    </Modal>
+    </TcDetailDrawer>
   );
 }

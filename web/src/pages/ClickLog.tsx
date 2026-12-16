@@ -18,6 +18,7 @@ import { logCellText, logColumnLabel } from "../lib/log-columns";
 import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import EntityRefLink from "../components/EntityRefLink";
+import LogTextCell from "../components/LogTextCell";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { logEntityForColumn } from "../lib/entity-link";
 import { useLogQuery, useLogSearchInput } from "../lib/use-log-query";
@@ -316,9 +317,7 @@ function ClickLogView({
           <DimensionValue kind={dimensionKindForColumn(column.key)!} value={shown} />
         </span>
       ) : (
-        <span className="block max-w-[280px] truncate" title={text.length > 24 ? text : undefined}>
-          {shown}
-        </span>
+        <LogTextCell text={text} display={shown} />
       );
     },
   }));
