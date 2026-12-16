@@ -5,9 +5,11 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { createEntity } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
 
 interface CfZoneItem {
   id: string;
@@ -148,9 +150,10 @@ function InventoryColumns({
 
 /** Cloudflare 账户域名盘点与一键导入面板（嵌入 Domains 列表页顶部）。 */
 export default function CloudflareDomainsPanel() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [data, setData] = useState<CfInventoryResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: "load" } | { kind: "import" } | null>(null);
   const [importingHost, setImportingHost] = useState<string | null>(null);
 
   const load = useMutation<CfInventoryResponse, Error, void>({
@@ -159,7 +162,7 @@ export default function CloudflareDomainsPanel() {
       setError(null);
       setData(res);
     },
-    onError: (e) => setError(e.message),
+    onError: () => setError({ kind: "load" }),
   });
 
   const importHost = async (hostname: string) => {
@@ -169,8 +172,8 @@ export default function CloudflareDomainsPanel() {
       await createEntity("domains", { hostname });
       await refreshEntityCache(qc, "domains");
       load.mutate();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to import domain");
+    } catch {
+      setError({ kind: "import" });
     } finally {
       setImportingHost(null);
     }
@@ -190,7 +193,7 @@ export default function CloudflareDomainsPanel() {
         </div>
         <Button
           type="button"
-          size="xs"
+          size="sm"
           disabled={load.isPending}
           onClick={() => load.mutate()}
           data-testid="cf-domains-fetch"
@@ -199,9 +202,29 @@ export default function CloudflareDomainsPanel() {
         </Button>
       </div>
       {error && (
-        <p role="alert" className="mt-2 text-xs text-[var(--tc-neg)]">
-          {error}
-        </p>
+        <EmptyOrErrorState
+          kind="error"
+          className="mt-2"
+          testId="cf-domains-error"
+          title={
+            error.kind === "load"
+              ? t("domains.cloudflare.loadErrorTitle", {
+                  defaultValue: "Could not load Cloudflare account domains",
+                })
+              : t("domains.cloudflare.importErrorTitle", { defaultValue: "Could not import the domain" })
+          }
+          description={
+            error.kind === "load"
+              ? t("domains.cloudflare.loadErrorDescription", {
+                  defaultValue: "The Cloudflare account inventory could not be loaded. Try again in a moment.",
+                })
+              : t("domains.cloudflare.importErrorDescription", {
+                  defaultValue: "The domain could not be imported. Check the hostname and try again.",
+                })
+          }
+          actionLabel={error.kind === "load" ? t("common.retry", { defaultValue: "Retry" }) : undefined}
+          onAction={error.kind === "load" ? () => load.mutate() : undefined}
+        />
       )}
       {data && <InventoryColumns data={data} importingHost={importingHost} onImport={(h) => void importHost(h)} />}
     </section>

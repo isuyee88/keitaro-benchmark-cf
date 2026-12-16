@@ -16,6 +16,7 @@ import {
 } from "../lib/report";
 import { Icon } from "./icons";
 import ConfirmDialog from "./ConfirmDialog";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 function PresetList({
@@ -92,8 +93,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "Save failed" })),
+    onError: () => setErrorMsg(t("common.saveFailed", { defaultValue: "Save failed" })),
   });
   const deleteM = useMutation({
     mutationFn: (id: string) => deleteReportPreset(id),
@@ -101,10 +101,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) =>
-      setErrorMsg(
-        err instanceof Error ? err.message : t("report.saved.deleteFailed", { defaultValue: "Delete failed" }),
-      ),
+    onError: () => setErrorMsg(t("report.saved.deleteFailed", { defaultValue: "Delete failed" })),
   });
   return { listQ, saveM, deleteM, errorMsg };
 }
@@ -161,19 +158,21 @@ function SavedReportsDropdownContent({
         </Button>
       </Group>
       {errorMsg && (
-        <Text size="xs" c="red">
+        <Text size="xs" c="red" role="alert" data-testid="saved-reports-mutation-error">
           {errorMsg}
         </Text>
       )}
       {listQ.isError ? (
-        <Group justify="space-between" gap="xs">
-          <Text size="xs" c="red">
-            {(listQ.error as Error).message}
-          </Text>
-          <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </Group>
+        <EmptyOrErrorState
+          kind="error"
+          testId="saved-reports-error"
+          title={t("report.saved.listErrorTitle", { defaultValue: "Could not load saved reports" })}
+          description={t("report.saved.listErrorDescription", {
+            defaultValue: "Saved reports are temporarily unavailable. Retry without closing this panel.",
+          })}
+          actionLabel={t("common.retry", { defaultValue: "Retry" })}
+          onAction={() => void listQ.refetch()}
+        />
       ) : (
         <PresetList
           presets={listQ.data ?? []}
@@ -236,7 +235,7 @@ function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: 
         aria-expanded={opened}
         onClick={onToggle}
       >
-        <Icon name="columns" width={18} height={18} className="mx-auto" />
+        <Icon name="bookmark" width={18} height={18} className="mx-auto" />
       </ActionIcon>
     </Popover.Target>
   );
