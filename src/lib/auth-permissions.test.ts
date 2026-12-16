@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { signJwt } from "../lib/jwt";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
@@ -12,12 +12,13 @@ describe("#70 requireAdmin object/action permissions", () => {
   });
   afterEach(() => DB.close());
 
-  const call = async (path: string, method: string, token?: string) => {
+  const call = async (path: string, method: string, token?: string, extraEnv: Record<string, unknown> = {}) => {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (token) headers.authorization = `Bearer ${token}`;
     return app.request(path, { method, headers, body: method === "GET" ? undefined : "{}" }, {
       DB,
       ADMIN_JWT_SECRET: SECRET,
+      ...extraEnv,
     } as never);
   };
 
@@ -52,5 +53,29 @@ describe("#70 requireAdmin object/action permissions", () => {
     const { token } = await signJwt("admin-x", SECRET, Date.now(), { role: "administrator" });
     const res = await call("/api/admin/offers", "POST", token);
     expect(res.status).not.toBe(403);
+  });
+
+  it("#1607 write-surface rate limit: GET bypasses bucket, unsafe methods return 429 + Retry-After, errors fail-open", async () => {
+    const { token } = await signJwt("admin-x", SECRET, Date.now(), { role: "administrator" });
+    const limit = vi.fn().mockResolvedValue({ success: false });
+
+    const getRes = await call("/api/admin/offers", "GET", token, { ADMIN_WRITE_RATE_LIMITER: { limit } });
+    expect(getRes.status).toBe(200);
+    expect(limit).not.toHaveBeenCalled();
+
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const writeRes = await call("/api/admin/offers", method, token, { ADMIN_WRITE_RATE_LIMITER: { limit } });
+      expect(writeRes.status).toBe(429);
+      expect(writeRes.headers.get("Retry-After")).toBe("60");
+      expect(await writeRes.json()).toEqual({ ok: false, status: 429, error: "rate limited" });
+    }
+    expect(limit).toHaveBeenCalledWith({ key: "admin-write:admin-x" });
+
+    // binding 抛异常时 fail-open
+    const throwingLimit = vi.fn().mockRejectedValue(new Error("limiter unavailable"));
+    const failOpenRes = await call("/api/admin/offers", "POST", token, {
+      ADMIN_WRITE_RATE_LIMITER: { limit: throwingLimit },
+    });
+    expect(failOpenRes.status).not.toBe(429);
   });
 });

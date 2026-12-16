@@ -170,7 +170,8 @@ export interface Env {
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
-  RUM_RATE_LIMITER: RateLimit; // #1195 /api/rum 低流量限流（宽松阈值）
+  RUM_RATE_LIMITER?: RateLimit; // #1195 /api/rum 低流量限流（宽松阈值）
+  ADMIN_WRITE_RATE_LIMITER?: RateLimit; // #1607 /api/admin/* 写面限流（POST/PUT/PATCH/DELETE）
   // 管理侧鉴权（secrets：本地 .dev.vars / 生产 wrangler secret）
   ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;
