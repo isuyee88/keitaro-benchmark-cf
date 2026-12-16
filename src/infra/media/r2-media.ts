@@ -3,13 +3,7 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 
 export const MAX_LANDING_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MiB
 
-export const ALLOWED_MEDIA_MIME = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/avif",
-]);
+export const ALLOWED_MEDIA_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
 
 export interface MediaUploadResult {
   key: string;
@@ -124,11 +118,7 @@ export async function uploadLandingMedia(
   };
 }
 
-export async function listLandingMedia(
-  bucket: R2Bucket,
-  prefix = "landings/",
-  limit = 50,
-): Promise<MediaListItem[]> {
+export async function listLandingMedia(bucket: R2Bucket, prefix = "landings/", limit = 50): Promise<MediaListItem[]> {
   const listed = await bucket.list({ prefix, limit: Math.min(Math.max(limit, 1), 100) });
   return listed.objects.map((obj) => ({
     key: obj.key,

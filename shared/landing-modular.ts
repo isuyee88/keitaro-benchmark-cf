@@ -118,11 +118,7 @@ function isAllowedUrlAttr(attrName: string, trimmed: string): boolean {
   return SAFE_URL_PROTOCOLS.test(trimmed);
 }
 
-function sanitizeSingleAttr(
-  tagSpecific: Set<string> | undefined,
-  attrName: string,
-  attrVal: string,
-): string | null {
+function sanitizeSingleAttr(tagSpecific: Set<string> | undefined, attrName: string, attrVal: string): string | null {
   if (!attrName || attrName.startsWith("on") || attrName === "style" || attrName === "srcdoc") {
     return null;
   }

@@ -12,9 +12,16 @@ import {
 import { createLandingMediaPublicRouter } from "../../modules/landings/media-public-routes";
 
 function makeMockR2(): R2Bucket {
-  const store = new Map<string, { body: Uint8Array; httpMetadata?: { contentType?: string; cacheControl?: string }; etag: string }>();
+  const store = new Map<
+    string,
+    { body: Uint8Array; httpMetadata?: { contentType?: string; cacheControl?: string }; etag: string }
+  >();
   return {
-    put: async (key: string, value: ArrayBuffer | ArrayBufferView | string, opts?: { httpMetadata?: { contentType?: string; cacheControl?: string } }) => {
+    put: async (
+      key: string,
+      value: ArrayBuffer | ArrayBufferView | string,
+      opts?: { httpMetadata?: { contentType?: string; cacheControl?: string } },
+    ) => {
       const bytes =
         typeof value === "string"
           ? new TextEncoder().encode(value)
@@ -66,7 +73,11 @@ describe("PR-2: R2 着陆页富媒体存储与安全分发", () => {
 
   it("uploadLandingMedia / listLandingMedia / deleteLandingMedia 完整生命周期", async () => {
     const bucket = makeMockR2();
-    const bad = await uploadLandingMedia(bucket, new TextEncoder().encode("<svg><script>1</script></svg>"), "image/svg+xml");
+    const bad = await uploadLandingMedia(
+      bucket,
+      new TextEncoder().encode("<svg><script>1</script></svg>"),
+      "image/svg+xml",
+    );
     expect(bad.ok).toBe(false);
 
     const ok = await uploadLandingMedia(bucket, PNG_HEADER, "image/png");
