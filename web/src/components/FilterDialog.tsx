@@ -1,5 +1,5 @@
-import { ActionIcon, Button, MultiSelect, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
-import { useContext, useEffect, useState } from "react";
+import { ActionIcon, Button, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
+import { useEffect, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,10 +15,10 @@ import { listEntitiesPage } from "../lib/entities";
 import { RANGES, rangeLabel } from "../lib/report";
 import { L } from "../lib/ui-label";
 import { formatCustomRange } from "../lib/calendar";
-import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { defaultRangeForScope } from "../lib/log-query";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import Modal from "./Modal";
+import StackedMultiSelect from "./StackedMultiSelect";
 
 const UNARY = new Set<FilterOperator>(["IS_SET", "IS_NOT_SET"]);
 const MULTIPLE = new Set<FilterOperator>(["IN_LIST", "NOT_IN_LIST"]);
@@ -68,7 +68,6 @@ function EntityValue({
   onChange: (values: string[]) => void;
 }) {
   const { t } = useTranslation();
-  const depth = useContext(DialogDepth);
   const fieldLabel = L(field.label);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -108,14 +107,13 @@ function EntityValue({
         onChange={(event) => setSearch(event.target.value)}
       />
       {multiple ? (
-        <MultiSelect
+        <StackedMultiSelect
           aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
           className="w-full"
           placeholder={t("filter.selectField", { label: fieldLabel, defaultValue: `Select ${fieldLabel}` })}
           value={rule.values}
           onChange={(values) => onChange(values.filter(Boolean))}
           data={selectOptions}
-          comboboxProps={{ zIndex: popupZIndex(depth) }}
         />
       ) : (
         <NativeSelect
@@ -220,7 +218,6 @@ export default function FilterDialog({
   allowedKeys?: readonly string[];
 }) {
   const { t } = useTranslation();
-  const depth = useContext(DialogDepth);
   const [rows, setRows] = useState(() =>
     value.map((rule, id) => ({ id, rule: { ...rule, values: [...rule.values] } })),
   );
@@ -376,7 +373,7 @@ export default function FilterDialog({
                     />
                   ) : field.options ? (
                     multiple ? (
-                      <MultiSelect
+                      <StackedMultiSelect
                         aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
                         className="w-full"
                         placeholder={t("filter.selectField", {
@@ -386,7 +383,6 @@ export default function FilterDialog({
                         value={rule.values}
                         onChange={(values) => update(id, { ...rule, values: values.filter(Boolean) })}
                         data={field.options.map((option) => ({ value: option.value, label: L(option.label) }))}
-                        comboboxProps={{ zIndex: popupZIndex(depth) }}
                       />
                     ) : (
                       <NativeSelect
