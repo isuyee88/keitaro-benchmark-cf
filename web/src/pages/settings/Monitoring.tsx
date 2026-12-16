@@ -1,6 +1,7 @@
-// Monitoring.tsx —— #1195 D9 F3 RUM 概览面板（只读消费面）。
-// 读 GET /api/admin/rum/summary（requireAdmin 保护），展示各 CWV metric 的 p75/p90/p95 与达标率。
-// 纯展示、无写操作；窗口可在 24h / 7d 间切换（服务端默认窗口由 env RUM_SUMMARY_WINDOW_HOURS 决定）。
+/**
+ * @module web/src/pages/settings/Monitoring
+ * Read-only RUM / Core Web Vitals overview page (GET /api/admin/rum/summary) with 24h/7d window toggle.
+ */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
@@ -68,18 +69,15 @@ function WindowToggle({ hours, onChange }: { hours: number; onChange: (h: number
   return (
     <div className="flex gap-1 rounded-md border border-[var(--tc-border)] p-0.5">
       {WINDOWS.map((w) => (
-        <button
+        <Button
           key={w.hours}
           type="button"
+          size="xs"
+          variant={hours === w.hours ? "light" : "subtle"}
           onClick={() => onChange(w.hours)}
-          className={`rounded px-3 py-1 text-sm ${
-            hours === w.hours
-              ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
-              : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
-          }`}
         >
           {t(`settings.monitoring.window${w.key}`, { defaultValue: w.key })}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -162,6 +160,9 @@ function TopPaths({ list }: { list: RumPathStat[] }) {
   );
 }
 
+/**
+ * Settings Monitoring page displaying Core Web Vitals percentiles and top LCP paths.
+ */
 export default function Monitoring() {
   const { t } = useTranslation();
   const [hours, setHours] = useState<number>(24);

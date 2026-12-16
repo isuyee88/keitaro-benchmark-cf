@@ -1,6 +1,11 @@
+/**
+ * @module web/src/pages/Login
+ * Admin authentication page with username/password login and session expiry recording.
+ */
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
+import { Button, PasswordInput, TextInput } from "@mantine/core";
 
 import { isAuthenticated, login, LoginError, type LoginFailure, type LoginResponse } from "../lib/auth";
 import { assetSrc, useBranding } from "../lib/branding";
@@ -12,6 +17,7 @@ function recordExpiry(res: LoginResponse): void {
   if (res.expires_in > 0) recordSessionExpiry(res.expires_in);
 }
 
+/** Admin login page. */
 export default function Login() {
   const { t } = useTranslation();
   const branding = useBranding();
@@ -62,62 +68,46 @@ export default function Login() {
         aria-busy={busy}
         className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
       >
-        <div className="space-y-1 text-sm">
-          <label htmlFor="login-username" className="block font-medium text-[var(--tc-text)]">
-            {t("login.username", { defaultValue: "Username" })}
-          </label>
-          <input
-            id="login-username"
-            name="username"
-            aria-label={t("login.username", { defaultValue: "Username" })}
-            aria-invalid={fieldError || undefined}
-            aria-describedby={error ? "login-error" : undefined}
-            autoComplete="username"
-            className="tc-input w-full"
-            value={username}
-            onChange={(e) => {
-              setUsername(e.target.value);
-              if (error) setError(null);
-            }}
-            disabled={busy}
-            required
-          />
-        </div>
-        <div className="space-y-1 text-sm">
-          <label htmlFor="login-password" className="block font-medium text-[var(--tc-text)]">
-            {t("login.password", { defaultValue: "Password" })}
-          </label>
-          <div className="relative">
-            <input
-              id="login-password"
-              name="password"
-              aria-label={t("login.password", { defaultValue: "Password" })}
-              aria-invalid={fieldError || undefined}
-              aria-describedby={error ? "login-error" : undefined}
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              className="tc-input w-full pr-28"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError(null);
-              }}
-              disabled={busy}
-              required
-            />
-            <button
-              type="button"
-              aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
-              aria-pressed={showPassword}
-              aria-controls="login-password"
-              onClick={() => setShowPassword((visible) => !visible)}
-              disabled={busy}
-              className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-[var(--tc-link)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {showPassword ? t("login.hidePassword") : t("login.showPassword")}
-            </button>
-          </div>
-        </div>
+        <TextInput
+          id="login-username"
+          name="username"
+          label={t("login.username", { defaultValue: "Username" })}
+          aria-label={t("login.username", { defaultValue: "Username" })}
+          error={fieldError}
+          aria-describedby={error ? "login-error" : undefined}
+          autoComplete="username"
+          value={username}
+          onChange={(e) => {
+            setUsername(e.currentTarget.value);
+            if (error) setError(null);
+          }}
+          disabled={busy}
+          required
+        />
+        <PasswordInput
+          id="login-password"
+          name="password"
+          label={t("login.password", { defaultValue: "Password" })}
+          aria-label={t("login.password", { defaultValue: "Password" })}
+          error={fieldError}
+          aria-describedby={error ? "login-error" : undefined}
+          autoComplete="current-password"
+          visible={showPassword}
+          onVisibilityChange={setShowPassword}
+          visibilityToggleButtonProps={{
+            "aria-label": showPassword ? t("login.hidePassword") : t("login.showPassword"),
+            "aria-pressed": showPassword,
+            "aria-controls": "login-password",
+            disabled: busy,
+          }}
+          value={password}
+          onChange={(e) => {
+            setPassword(e.currentTarget.value);
+            if (error) setError(null);
+          }}
+          disabled={busy}
+          required
+        />
         {error && (
           <p
             id="login-error"
@@ -127,9 +117,9 @@ export default function Login() {
             {t(`login.error.${error}`)}
           </p>
         )}
-        <button type="submit" disabled={busy} className="tc-btn tc-btn-primary w-full font-medium disabled:opacity-50">
+        <Button type="submit" disabled={busy} fullWidth>
           {busy ? t("login.submitting", { defaultValue: "Signing in…" }) : t("login.submit", { defaultValue: "Login" })}
-        </button>
+        </Button>
       </form>
       {/* 未登录时 `/` 会被路由守卫送回登录页，属于死链；仅已有会话时展示返回入口。 */}
       {authenticated && (

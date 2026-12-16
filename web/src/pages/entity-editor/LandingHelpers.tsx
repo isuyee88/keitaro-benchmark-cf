@@ -3,7 +3,7 @@
  * Landing-specific helper panels for ZIP archive upload/preview and external redirect Offer links.
  */
 import { useState } from "react";
-import { Button } from "@mantine/core";
+import { Button, FileInput } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getLandingZip, uploadLandingZip } from "../../lib/entities";
 import { externalLandingOfferExample } from "../../lib/landing-delivery-form";
@@ -45,13 +45,14 @@ export function LandingZipPanel({ id, html }: LandingZipPanelProps) {
       <p className="text-xs text-[var(--tc-muted)]">
         Upload a .zip package (max 5 MiB). The archive is stored as-is and is not extracted.
       </p>
-      <input
-        type="file"
+      <FileInput
         accept=".zip,application/zip"
         aria-label="Landing ZIP"
+        placeholder="Choose .zip archive"
         disabled={upload.isPending}
-        onChange={(e) => pick(e.target.files?.[0])}
-        className="text-sm"
+        onChange={(file) => pick(file ?? undefined)}
+        size="sm"
+        className="max-w-xs"
       />
       {(clientError || upload.error) && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">

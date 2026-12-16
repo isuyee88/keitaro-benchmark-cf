@@ -1,15 +1,18 @@
-// HelpTip.tsx —— 字段旁的 "?" toggletip（自绘 SVG，无第三方依赖）。
-// 交互：悬停/聚焦打开，点击固定或关闭，Esc 与点击外部关闭；触屏可点开（不依赖 hover）。
-// 文本同时通过 aria-describedby 暴露给读屏，关闭时也可被读到。
-// #1545：Esc 注册进 dialog-layer 栈（只关最上层提示、不静默关掉所在 Modal/离开编辑器），
-// 并按实际内容高度/触发点位置在视口内翻转 + 限宽限高（375/390 与短视口不裁剪）。
+/**
+ * @module web/src/components/HelpTip
+ * Accessible "?" toggletip with hover/focus/pin behavior, viewport-aware positioning, and Escape-layer integration.
+ */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { ActionIcon } from "@mantine/core";
 
 import { Icon } from "./icons";
 import { useEscapeLayer } from "../lib/dialog-layer";
 
 type Placement = { left: number; top: number; width: number };
 
+/**
+ * Field-level "?" toggletip button and popover region.
+ */
 export default function HelpTip({ text, label }: { text: string; label: string }) {
   const id = useId();
   const [hover, setHover] = useState(false);
@@ -102,16 +105,19 @@ export default function HelpTip({ text, label }: { text: string; label: string }
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <button
+      <ActionIcon
         ref={triggerRef}
         type="button"
+        variant="subtle"
+        size={24}
+        radius="xl"
         data-testid="help-tip"
         aria-label={label}
         aria-expanded={open}
         aria-controls={id}
         aria-describedby={id}
         data-mantine-stop-propagation={open ? "true" : undefined}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--tc-muted)] hover:text-[var(--tc-text)] focus-visible:text-[var(--tc-text)] focus-visible:outline focus-visible:outline-2"
+        className="text-[var(--tc-muted)] hover:text-[var(--tc-text)] focus-visible:text-[var(--tc-text)]"
         onFocus={() => {
           if (suppressFocusOpen.current) {
             suppressFocusOpen.current = false;
@@ -127,7 +133,7 @@ export default function HelpTip({ text, label }: { text: string; label: string }
         }}
       >
         <Icon name="help" width={15} height={15} aria-hidden="true" />
-      </button>
+      </ActionIcon>
       <span
         id={id}
         ref={contentRef}

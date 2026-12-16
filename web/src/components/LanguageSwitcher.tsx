@@ -1,5 +1,13 @@
+/**
+ * @module web/src/components/LanguageSwitcher
+ * Locale toggle button switching between English (en-US) and Simplified Chinese (zh-CN).
+ */
+import { ActionIcon } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
+/**
+ * Icon button that toggles the active i18n language between en-US and zh-CN.
+ */
 export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | "surface" }) {
   const { i18n } = useTranslation();
 
@@ -11,11 +19,13 @@ export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | 
       : "text-[var(--tc-topbar-text)] hover:bg-white/10";
 
   return (
-    <button
+    <ActionIcon
       type="button"
+      variant="subtle"
+      size={40}
       onClick={() => void i18n.changeLanguage(next)}
       data-testid="language-switcher"
-      className={`grid h-10 w-10 place-items-center rounded transition-colors ${tone}`}
+      className={`transition-colors ${tone}`}
       aria-label={label}
       title={label}
       lang={next}
@@ -37,6 +47,6 @@ export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | 
         <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
         <path d="M2 12h20" />
       </svg>
-    </button>
+    </ActionIcon>
   );
 }

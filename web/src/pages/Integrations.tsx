@@ -1,13 +1,13 @@
-// Integrations.tsx —— 一级导航 Integrations（参考为 6 张卡片 + Suggest integration）。
-// #542：Facebook 转化（Meta CAPI）与 TikTok（TikTok Events API）卡片由静态说明转为
-// 真实配置/出站回传：读取 /api/admin/integrations/capi 状态，内联保存/测试事件/同步。
-// 第三方品牌只以文字出现，不使用其 logo/商标素材。密钥只能走 env secret，页面只显示
-// “已配置/未配置”，不显示、不提交任何令牌值。
+/**
+ * @module web/src/pages/Integrations
+ * 一级导航 Integrations：展示第三方广告/域名集成卡片与 Google/Meta/TikTok CAPI 内联配置同步面板。
+ * 密钥只能走 env secret，页面只显示“已配置/未配置”，不显示、不提交任何令牌值。
+ */
 import { useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, Checkbox, TextInput, UnstyledButton } from "@mantine/core";
 
 import PageHeader from "../components/PageHeader";
 import { queryKeys } from "../lib/query-keys";
@@ -103,6 +103,9 @@ const CARDS: Card[] = [
   },
 ];
 
+/**
+ * Integrations 一级页面：管理 CAPI 转化回传配置并展示第三方集成入口卡片。
+ */
 export default function Integrations() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -231,15 +234,14 @@ export default function Integrations() {
       {loadError && (
         <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-[var(--tc-neg)]">
           <span>{loadError}</span>
-          <button
-            type="button"
+          <UnstyledButton
             className="tc-link font-medium disabled:opacity-50"
             onClick={() => void statusQuery.refetch()}
             disabled={statusQuery.isFetching}
             data-testid="integrations-retry"
           >
             {t("integrations.capi.retry")}
-          </button>
+          </UnstyledButton>
         </div>
       )}
 
@@ -375,49 +377,40 @@ function CapiCardShell({
         {t("integrations.capi.details")}
       </Link>
 
-      <label className="flex items-center gap-2 text-sm text-[var(--tc-text)]">
-        <input
-          type="checkbox"
-          checked={config.enabled}
-          disabled={disabled || busy !== undefined}
-          onChange={(e) => onPatch({ enabled: e.target.checked })}
-        />
-        {t("integrations.capi.enabled")}
-      </label>
+      <Checkbox
+        label={t("integrations.capi.enabled")}
+        checked={config.enabled}
+        disabled={disabled || busy !== undefined}
+        onChange={(e) => onPatch({ enabled: e.currentTarget.checked })}
+      />
 
-      <label className="block text-sm">
-        <span className="text-[var(--tc-text)]">{t("integrations.capi.sourceId")}</span>
-        <input
-          className="tc-input mt-1 w-full"
-          value={config.sourceId}
-          disabled={disabled || busy !== undefined}
-          onChange={(e) => onPatch({ sourceId: e.target.value })}
-          data-testid={`capi-${card.platform}-source`}
-        />
-      </label>
+      <TextInput
+        label={t("integrations.capi.sourceId")}
+        size="sm"
+        value={config.sourceId}
+        disabled={disabled || busy !== undefined}
+        onChange={(e) => onPatch({ sourceId: e.currentTarget.value })}
+        data-testid={`capi-${card.platform}-source`}
+      />
 
-      <label className="block text-sm">
-        <span className="text-[var(--tc-text)]">{t("integrations.capi.eventName")}</span>
-        <input
-          className="tc-input mt-1 w-full"
-          value={config.eventName}
-          disabled={disabled || busy !== undefined}
-          onChange={(e) => onPatch({ eventName: e.target.value })}
-          data-testid={`capi-${card.platform}-event`}
-        />
-      </label>
+      <TextInput
+        label={t("integrations.capi.eventName")}
+        size="sm"
+        value={config.eventName}
+        disabled={disabled || busy !== undefined}
+        onChange={(e) => onPatch({ eventName: e.currentTarget.value })}
+        data-testid={`capi-${card.platform}-event`}
+      />
 
       {card.platform === "facebook" && (
-        <label className="block text-sm">
-          <span className="text-[var(--tc-text)]">{t("integrations.capi.testEventCode")}</span>
-          <input
-            className="tc-input mt-1 w-full"
-            value={config.testEventCode}
-            disabled={disabled || busy !== undefined}
-            onChange={(e) => onPatch({ testEventCode: e.target.value })}
-            data-testid={`capi-${card.platform}-testcode`}
-          />
-        </label>
+        <TextInput
+          label={t("integrations.capi.testEventCode")}
+          size="sm"
+          value={config.testEventCode}
+          disabled={disabled || busy !== undefined}
+          onChange={(e) => onPatch({ testEventCode: e.currentTarget.value })}
+          data-testid={`capi-${card.platform}-testcode`}
+        />
       )}
 
       <p

@@ -1,10 +1,17 @@
+/**
+ * @module web/src/components/QueryErrorNotice
+ * Safe read-query error alert banner with retry action that never leaks upstream error details.
+ */
 import { useState } from "react";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../lib/api";
 
 type QueryScope = "list" | "metrics" | "flows" | "report" | "log";
 
-/** Read failures never expose upstream text or discard the current query to recover. */
+/**
+ * Read failures never expose upstream text or discard the current query to recover.
+ */
 export default function QueryErrorNotice({
   scope,
   error,
@@ -35,9 +42,11 @@ export default function QueryErrorNotice({
         <p>{t(`queryError.${reason}`)}</p>
       </div>
       {status !== 401 && (
-        <button
+        <Button
           type="button"
-          className="tc-btn shrink-0"
+          variant="default"
+          size="sm"
+          className="shrink-0"
           disabled={retrying}
           onClick={async () => {
             setRetryError(activeError);
@@ -51,7 +60,7 @@ export default function QueryErrorNotice({
           }}
         >
           {t(retrying ? "queryError.retrying" : "queryError.retry")}
-        </button>
+        </Button>
       )}
     </section>
   );

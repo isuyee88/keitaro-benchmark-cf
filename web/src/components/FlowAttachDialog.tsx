@@ -1,6 +1,10 @@
+/**
+ * @module web/src/components/FlowAttachDialog
+ * Modal picker for attaching existing shared Flows to a Campaign.
+ */
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, Checkbox, TextInput } from "@mantine/core";
 
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
@@ -150,28 +154,26 @@ export default function FlowAttachDialog({
             setSelected([]);
           }}
         >
-          <label className="flex-1 space-y-1 text-sm">
-            <span className="block">Search Flows</span>
-            <input
-              className="tc-input w-full"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Name or Offer"
-              disabled={attach.isPending}
-            />
-          </label>
-          <label className="flex items-center gap-2 pb-2 text-sm">
-            <input
-              type="checkbox"
-              checked={favouritesOnly}
-              onChange={(event) => {
-                setFavouritesOnly(event.target.checked);
-                setSelected([]);
-              }}
-              disabled={attach.isPending}
-            />
-            Favourites only
-          </label>
+          <TextInput
+            label="Search Flows"
+            size="xs"
+            className="flex-1"
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            placeholder="Name or Offer"
+            disabled={attach.isPending}
+          />
+          <Checkbox
+            label="Favourites only"
+            size="sm"
+            className="pb-1.5"
+            checked={favouritesOnly}
+            onChange={(event) => {
+              setFavouritesOnly(event.currentTarget.checked);
+              setSelected([]);
+            }}
+            disabled={attach.isPending}
+          />
           <Button type="submit" variant="default" disabled={attach.isPending}>
             Search
           </Button>
@@ -208,8 +210,8 @@ export default function FlowAttachDialog({
                   const id = String(row.id);
                   const isAttached = attached.has(id);
                   return (
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      size="sm"
                       aria-label={`Select ${String(row.name ?? id)}`}
                       data-testid={`flow-attach-select-${id}`}
                       checked={selected.includes(id)}

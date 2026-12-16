@@ -1,9 +1,11 @@
-// BrandingSettings.tsx —— Settings → Branding：Logo/Favicon 上传、预览、清除（F7 #6）。
-// 资产存 KV（见 src/lib/branding.ts 选型说明）；服务端按魔数校验，前端只做提前提示。
-// #1549：全量 i18n；更新时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
+/**
+ * @module web/src/pages/settings/BrandingSettings
+ * Settings → Branding：Logo/Favicon 上传、预览与清除页面（F7 #6）。
+ * 资产存 KV，服务端按魔数校验，前端只做提前提示；更新时间按展示时区统一格式化。
+ */
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, FileButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { assetSrc, type BrandingKind } from "../../lib/branding";
@@ -24,13 +26,14 @@ const ACCEPT: Record<BrandingKind, string> = {
   favicon: ".png,.svg,.ico,image/png,image/svg+xml,image/x-icon",
 };
 
+/** 品牌资产（Logo / Favicon）上传、预览与移除设置页。 */
 export default function BrandingSettings() {
   const { t } = useTranslation();
   useDisplayTimezone();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["branding-admin"], queryFn: fetchBrandingAdmin, retry: false });
-  const logoInput = useRef<HTMLInputElement>(null);
-  const faviconInput = useRef<HTMLInputElement>(null);
+  const logoResetRef = useRef<() => void>(null);
+  const faviconResetRef = useRef<() => void>(null);
   const [error, setError] = useState<{ kind: BrandingKind; message: string } | null>(null);
   const [confirmKind, setConfirmKind] = useState<BrandingKind | null>(null);
   const kindText = (kind: BrandingKind) =>
@@ -86,38 +89,42 @@ export default function BrandingSettings() {
     const asset = assets?.[kind] ?? null;
     const busy = upload.isPending && upload.variables?.kind === kind;
     const removing = remove.isPending && remove.variables === kind;
-    const input = kind === "logo" ? logoInput : faviconInput;
+    const resetRef = kind === "logo" ? logoResetRef : faviconResetRef;
     const kindLabel = kindText(kind);
     return (
       <SettingsRow label={label}>
         <div className="space-y-2">
-          <input
-            ref={input}
-            type="file"
-            accept={ACCEPT[kind]}
-            data-testid={`branding-${kind}-input`}
-            className="sr-only"
-            onChange={(e) => {
-              onPick(kind, e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="default"
-              data-testid={`branding-${kind}`}
+            <FileButton
+              resetRef={resetRef}
+              accept={ACCEPT[kind]}
               disabled={pending || q.isLoading}
-              onClick={() => input.current?.click()}
+              inputProps={{ "data-testid": `branding-${kind}-input` } as Record<string, string>}
+              onChange={(file) => {
+                onPick(kind, file ?? undefined);
+                resetRef.current?.();
+              }}
             >
-              {busy
-                ? t("settings.branding.uploading", { defaultValue: "Uploading…" })
-                : t("settings.branding.chooseFile", { defaultValue: "Choose file" })}
-            </Button>
+              {(props) => (
+                <Button
+                  {...props}
+                  type="button"
+                  variant="default"
+                  data-testid={`branding-${kind}`}
+                  disabled={pending || q.isLoading}
+                >
+                  {busy
+                    ? t("settings.branding.uploading", { defaultValue: "Uploading…" })
+                    : t("settings.branding.chooseFile", { defaultValue: "Choose file" })}
+                </Button>
+              )}
+            </FileButton>
             {asset && (
-              <button
+              <Button
                 type="button"
-                className="text-sm text-[var(--tc-danger)]"
+                variant="subtle"
+                color="red"
+                size="xs"
                 data-testid={`branding-${kind}-remove`}
                 disabled={pending}
                 onClick={() => setConfirmKind(kind)}
@@ -125,7 +132,7 @@ export default function BrandingSettings() {
                 {removing
                   ? t("settings.branding.removing", { defaultValue: "Removing…" })
                   : t("settings.branding.remove", { defaultValue: "Remove" })}
-              </button>
+              </Button>
             )}
           </div>
           {asset ? (

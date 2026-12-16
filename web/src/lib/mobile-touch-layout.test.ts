@@ -140,8 +140,10 @@ describe("#1541 日志/导出工具栏：清理层叠冲突并把 1280 单行、
   });
 
   it("导出报表页 30px 控件移除，行内下载/删除提供移动触控高度", () => {
-    expect(exported).toContain(`${INPUT.slice(1)} w-full sm:w-56`);
-    expect(exported).toContain(`className="${BTN.slice(1)}"`);
+    expect(exported).toContain("w-full sm:w-56");
+    expect(exported).toContain("<TextInput");
+    expect(exported).toContain("<Button");
+    expect(exported).not.toContain("h-[30px]");
     expect(exported).toContain("tc-row-link");
     expect(mobile).toMatch(/\.tc-row-link\s*\{[^}]*min-height:\s*44px/s);
   });

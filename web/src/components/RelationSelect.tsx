@@ -1,5 +1,9 @@
+/**
+ * @module web/src/components/RelationSelect
+ * 关联实体异步搜索选择器（Combobox + 分页加载 + 内联新建弹窗）。
+ */
 import { useContext, useEffect, useId, useRef, useState } from "react";
-import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { Button, Combobox, ScrollArea, TextInput, UnstyledButton, useCombobox } from "@mantine/core";
 import { Link } from "react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -23,6 +27,7 @@ const creatable = new Set<EntityName>(["groups", "sources", "domains"]);
 const rowLabel = (entity: EntityName, row: EntityRow) =>
   String((entity === "domains" ? row.hostname : row.name) ?? row.id);
 
+/** 关联实体异步搜索选择器。 */
 export default function RelationSelect({
   entity,
   label,
@@ -197,7 +202,7 @@ export default function RelationSelect({
         onOptionSubmit={(val) => choose(val === "__clear__" ? "" : val)}
       >
         <Combobox.Target>
-          <input
+          <TextInput
             ref={input}
             aria-label={label}
             role="combobox"
@@ -206,7 +211,6 @@ export default function RelationSelect({
             aria-activedescendant={open && active >= 0 && items[active] ? `${id}-option-${active}` : undefined}
             aria-autocomplete="list"
             aria-describedby={detail.isError ? `${id}-detail-error` : undefined}
-            className="tc-input w-full"
             autoComplete="off"
             data-testid={testId}
             disabled={disabled}
@@ -223,7 +227,7 @@ export default function RelationSelect({
             }}
             onClick={() => setOpen(true)}
             onChange={(event) => {
-              setQuery(event.target.value);
+              setQuery(event.currentTarget.value);
               setActive(-1);
               setOpen(true);
             }}
@@ -282,35 +286,33 @@ export default function RelationSelect({
                   <p role="alert" className="text-[var(--tc-neg)]">
                     {(pages.error as Error).message}
                   </p>
-                  <button
-                    type="button"
-                    className="tc-link"
+                  <Button
+                    variant="subtle"
+                    size="compact-xs"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch())}
                   >
                     Retry
-                  </button>
+                  </Button>
                 </div>
               )}
               {!searching && pages.hasNextPage && !pages.isFetchNextPageError && (
                 // 分页动作必须在 listbox 内（与 Retry 同处一条下拉列表）：#874 迁移把下拉拆成
                 // Combobox.Options + 兄弟节点后，「Load more」掉出了 role=listbox 容器，
                 // 验收契约（#292）要求下拉内的分页/重试控件仍在同一个列表容器里可得。
-                <button
-                  type="button"
+                <UnstyledButton
                   className="tc-link w-full px-3 py-2 text-left text-sm"
                   disabled={pages.isFetchingNextPage}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => void pages.fetchNextPage()}
                 >
                   {pages.isFetchingNextPage ? "Loading…" : "Load more"}
-                </button>
+                </UnstyledButton>
               )}
             </Combobox.Options>
           </ScrollArea.Autosize>
           {allowCreate && creatable.has(entity) && (
-            <button
-              type="button"
+            <UnstyledButton
               className="tc-link w-full border-t border-[var(--tc-border)] px-3 py-2 text-left text-sm"
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
@@ -323,7 +325,7 @@ export default function RelationSelect({
               }}
             >
               Create {singular}
-            </button>
+            </UnstyledButton>
           )}
         </Combobox.Dropdown>
       </Combobox>
@@ -364,9 +366,9 @@ export default function RelationSelect({
       {value && detail.isError && (
         <p id={`${id}-detail-error`} role="alert" className="mt-1 text-xs text-[var(--tc-neg)]">
           {singular} unavailable ({value}): {(detail.error as Error).message}{" "}
-          <button type="button" className="tc-link" onClick={() => void detail.refetch()}>
+          <Button variant="subtle" size="compact-xs" onClick={() => void detail.refetch()}>
             Retry selected {singular.toLowerCase()}
-          </button>
+          </Button>
         </p>
       )}
       {createOpen && (
@@ -378,17 +380,12 @@ export default function RelationSelect({
             closeDisabled={create.isPending}
             footer={
               <div className="flex justify-end gap-2">
-                <button type="button" className="tc-btn" disabled={create.isPending} onClick={dismissCreate}>
+                <Button variant="default" size="sm" disabled={create.isPending} onClick={dismissCreate}>
                   Cancel
-                </button>
-                <button
-                  type="submit"
-                  form={createFormId}
-                  className="tc-btn-primary"
-                  disabled={!draft.trim() || create.isPending}
-                >
+                </Button>
+                <Button type="submit" form={createFormId} size="sm" disabled={!draft.trim() || create.isPending}>
                   {create.isPending ? "Creating…" : "Create"}
-                </button>
+                </Button>
               </div>
             }
           >
@@ -400,18 +397,15 @@ export default function RelationSelect({
                 if (draft.trim() && !create.isPending) create.mutate();
               }}
             >
-              <label className="block space-y-2 text-sm">
-                <span>{entity === "domains" ? "Domain" : "Name"}</span>
-                <input
-                  autoFocus
-                  required
-                  aria-label={entity === "domains" ? "Domain" : "Name"}
-                  className="tc-input w-full"
-                  value={draft}
-                  disabled={create.isPending}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-              </label>
+              <TextInput
+                autoFocus
+                required
+                label={entity === "domains" ? "Domain" : "Name"}
+                aria-label={entity === "domains" ? "Domain" : "Name"}
+                value={draft}
+                disabled={create.isPending}
+                onChange={(event) => setDraft(event.currentTarget.value)}
+              />
               {create.isError && (
                 <p role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
                   {(create.error as Error).message}

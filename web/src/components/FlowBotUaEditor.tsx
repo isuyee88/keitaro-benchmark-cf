@@ -1,10 +1,11 @@
 /**
+ * @module web/src/components/FlowBotUaEditor
  * Flow 级自定义 Bot UA 模式编辑器（#440）
  *
  * 独立表格，添加、编辑、删除和启停 Flow 级 UA 字面规则。
  */
 import { useId, useState, useEffect } from "react";
-import { Button, Textarea } from "@mantine/core";
+import { Button, Checkbox, Textarea, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { parseBotUaPatterns, type BotUaPattern } from "../lib/entity-editor-json";
@@ -15,6 +16,7 @@ interface FlowBotUaEditorProps {
   active: boolean; // 当前 tab 是否激活
 }
 
+/** Flow 级自定义 Bot UA 规则列表编辑器。 */
 export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEditorProps) {
   const { t } = useTranslation();
   const parsed = parseBotUaPatterns(value);
@@ -27,7 +29,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
   // 属于"从外部系统同步状态到 React"的正当场景（React 文档允许的模式之一）。
   useEffect(() => {
     const result = parseBotUaPatterns(value);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync server JSON prop into local editable patterns state
     setPatterns(result.ok ? result.patterns : []);
   }, [value]); // 依赖 value 字符串，不是解析后的数组
 
@@ -93,43 +95,43 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
             className="flex flex-col gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:flex-row sm:items-start"
           >
             <div className="flex items-center pt-1">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={pat.enabled}
-                onChange={(e) => updatePattern(idx, "enabled", e.target.checked)}
-                className="h-4 w-4"
+                onChange={(e) => updatePattern(idx, "enabled", e.currentTarget.checked)}
                 data-testid={`bot-ua-enabled-${idx}`}
                 aria-label={t("flowBotUa.enableAria", { n: idx + 1 })}
               />
             </div>
             <div className="flex-1 space-y-2">
-              <input
-                type="text"
+              <TextInput
+                size="xs"
                 value={pat.pattern}
-                onChange={(e) => updatePattern(idx, "pattern", e.target.value)}
+                onChange={(e) => updatePattern(idx, "pattern", e.currentTarget.value)}
                 placeholder={t("flowBotUa.patternPlaceholder")}
-                className="tc-input w-full font-mono text-sm"
+                styles={{ input: { fontFamily: "monospace", fontSize: "0.875rem" } }}
                 data-testid={`bot-ua-pattern-${idx}`}
                 aria-label={t("flowBotUa.patternAria", { n: idx + 1 })}
               />
-              <input
-                type="text"
+              <TextInput
+                size="xs"
                 value={pat.comment}
-                onChange={(e) => updatePattern(idx, "comment", e.target.value)}
+                onChange={(e) => updatePattern(idx, "comment", e.currentTarget.value)}
                 placeholder={t("flowBotUa.commentPlaceholder")}
-                className="tc-input w-full text-sm"
                 data-testid={`bot-ua-comment-${idx}`}
                 aria-label={t("flowBotUa.commentAria", { n: idx + 1 })}
               />
             </div>
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="light"
+              color="red"
               onClick={() => removePattern(idx)}
-              className="tc-btn tc-btn-danger shrink-0 self-start"
+              className="shrink-0 self-start"
               aria-label={t("flowBotUa.removeAria", { n: idx + 1 })}
             >
               {t("common.remove")}
-            </button>
+            </Button>
           </div>
         ))}
       </div>
