@@ -24,6 +24,13 @@ function arrProp<T>(props: Record<string, unknown>, key: string): T[] {
   return Array.isArray(props[key]) ? (props[key] as T[]) : [];
 }
 
+function splitLines(val: string): string[] {
+  return val
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function TrustHeaderEditor({
   props,
   onChange,
@@ -123,17 +130,15 @@ function HeroBlockEditor({
   );
 }
 
-function OfferBoxEditor({
+function OfferBoxPriceFields({
   props,
   onChange,
 }: {
   props: Record<string, unknown>;
   onChange: (p: Record<string, unknown>) => void;
 }) {
-  const prosText = arrProp<string>(props, "pros").join("\n");
-  const consText = arrProp<string>(props, "cons").join("\n");
   return (
-    <Stack gap="xs">
+    <>
       <div className="grid gap-2 sm:grid-cols-3">
         <TextInput
           size="sm"
@@ -174,6 +179,20 @@ function OfferBoxEditor({
           onChange={(e) => onChange({ ...props, couponCode: e.currentTarget.value })}
         />
       </div>
+    </>
+  );
+}
+
+function OfferBoxEditor({
+  props,
+  onChange,
+}: {
+  props: Record<string, unknown>;
+  onChange: (p: Record<string, unknown>) => void;
+}) {
+  return (
+    <Stack gap="xs">
+      <OfferBoxPriceFields props={props} onChange={onChange} />
       <Textarea
         size="sm"
         minRows={2}
@@ -188,32 +207,16 @@ function OfferBoxEditor({
           minRows={2}
           autosize
           label="Pros (one per line)"
-          value={prosText}
-          onChange={(e) =>
-            onChange({
-              ...props,
-              pros: e.currentTarget.value
-                .split("\n")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            })
-          }
+          value={arrProp<string>(props, "pros").join("\n")}
+          onChange={(e) => onChange({ ...props, pros: splitLines(e.currentTarget.value) })}
         />
         <Textarea
           size="sm"
           minRows={2}
           autosize
           label="Cons (one per line)"
-          value={consText}
-          onChange={(e) =>
-            onChange({
-              ...props,
-              cons: e.currentTarget.value
-                .split("\n")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            })
-          }
+          value={arrProp<string>(props, "cons").join("\n")}
+          onChange={(e) => onChange({ ...props, cons: splitLines(e.currentTarget.value) })}
         />
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -241,7 +244,6 @@ function QuizBlockEditor({
   props: Record<string, unknown>;
   onChange: (p: Record<string, unknown>) => void;
 }) {
-  const optsText = arrProp<string>(props, "options").join("\n");
   return (
     <Stack gap="xs">
       <TextInput
@@ -261,16 +263,8 @@ function QuizBlockEditor({
         minRows={3}
         autosize
         label="Options (one per line)"
-        value={optsText}
-        onChange={(e) =>
-          onChange({
-            ...props,
-            options: e.currentTarget.value
-              .split("\n")
-              .map((s) => s.trim())
-              .filter(Boolean),
-          })
-        }
+        value={arrProp<string>(props, "options").join("\n")}
+        onChange={(e) => onChange({ ...props, options: splitLines(e.currentTarget.value) })}
       />
       <div className="grid gap-2 sm:grid-cols-2">
         <TextInput

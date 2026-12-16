@@ -13,6 +13,37 @@ export interface SavedTemplateRecord {
   modular_content_json: string;
 }
 
+function StickyBarInputs({ floating, onChange }: { floating: FloatingConfig; onChange: (n: FloatingConfig) => void }) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-4">
+      <TextInput
+        size="xs"
+        label="Bar Copy"
+        value={floating.stickyBarText}
+        onChange={(e) => onChange({ ...floating, stickyBarText: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        label="Price Tag"
+        value={floating.stickyBarPrice}
+        onChange={(e) => onChange({ ...floating, stickyBarPrice: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        label="Button Text"
+        value={floating.stickyBarCtaText}
+        onChange={(e) => onChange({ ...floating, stickyBarCtaText: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        label="CTA URL ({target})"
+        value={floating.stickyBarCtaUrl}
+        onChange={(e) => onChange({ ...floating, stickyBarCtaUrl: e.currentTarget.value })}
+      />
+    </div>
+  );
+}
+
 export function FloatingSettingsSection({
   floating,
   onChange,
@@ -34,34 +65,7 @@ export function FloatingSettingsSection({
           onChange={(e) => onChange({ ...floating, showAfterScroll: e.currentTarget.checked })}
         />
       </Group>
-      {floating.stickyBarEnabled ? (
-        <div className="grid gap-2 sm:grid-cols-4">
-          <TextInput
-            size="xs"
-            label="Bar Copy"
-            value={floating.stickyBarText}
-            onChange={(e) => onChange({ ...floating, stickyBarText: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            label="Price Tag"
-            value={floating.stickyBarPrice}
-            onChange={(e) => onChange({ ...floating, stickyBarPrice: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            label="Button Text"
-            value={floating.stickyBarCtaText}
-            onChange={(e) => onChange({ ...floating, stickyBarCtaText: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            label="CTA URL ({target})"
-            value={floating.stickyBarCtaUrl}
-            onChange={(e) => onChange({ ...floating, stickyBarCtaUrl: e.currentTarget.value })}
-          />
-        </div>
-      ) : null}
+      {floating.stickyBarEnabled ? <StickyBarInputs floating={floating} onChange={onChange} /> : null}
       <Group justify="space-between">
         <Switch
           label="Top Countdown Bar"
@@ -162,6 +166,25 @@ export function TrackingSettingsSection({
   );
 }
 
+async function postTemplateSave(payload: {
+  name: string;
+  channel: TrafficChannelId;
+  description: string;
+  theme: LandingThemeId;
+  template_url: string | null;
+  modular_content_json: string;
+}): Promise<SavedTemplateRecord> {
+  const token = getToken();
+  const res = await fetch("/api/admin/landings/templates", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(payload),
+  });
+  const json = (await res.json()) as { ok?: boolean; template?: SavedTemplateRecord; error?: string };
+  if (!res.ok || !json.ok || !json.template) throw new Error(json.error || "Save failed");
+  return json.template;
+}
+
 export function SaveTemplateModal({
   opened,
   onClose,
@@ -188,22 +211,15 @@ export function SaveTemplateModal({
     setSaving(true);
     setErr(null);
     try {
-      const token = getToken();
-      const res = await fetch("/api/admin/landings/templates", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({
-          name: name.trim(),
-          channel,
-          description: description.trim(),
-          theme,
-          template_url: templateUrl.trim() || null,
-          modular_content_json: modularContentJson,
-        }),
+      const tpl = await postTemplateSave({
+        name: name.trim(),
+        channel,
+        description: description.trim(),
+        theme,
+        template_url: templateUrl.trim() || null,
+        modular_content_json: modularContentJson,
       });
-      const json = (await res.json()) as { ok?: boolean; template?: SavedTemplateRecord; error?: string };
-      if (!res.ok || !json.ok || !json.template) throw new Error(json.error || "Save failed");
-      onSaved(json.template);
+      onSaved(tpl);
       setName("");
       setDescription("");
       onClose();

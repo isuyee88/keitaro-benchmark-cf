@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button, Group, Paper, Stack, Tabs, Textarea, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { sanitizeRichHtml } from "../../../shared/landing-modular";
@@ -64,8 +64,76 @@ function RichEditorToolbar({
   );
 }
 
-export default function RichMediaEditor({ value, onChange }: { value: string; onChange: (nextHtml: string) => void }) {
+function RichEditorTabs({
+  tab,
+  onTabChange,
+  value,
+  onChange,
+  visualRef,
+  sourceRef,
+  onSyncVisual,
+}: {
+  tab: string | null;
+  onTabChange: (v: string | null) => void;
+  value: string;
+  onChange: (nextHtml: string) => void;
+  visualRef: RefObject<HTMLDivElement | null>;
+  sourceRef: RefObject<HTMLTextAreaElement | null>;
+  onSyncVisual: () => void;
+}) {
   const { t } = useTranslation();
+  return (
+    <Tabs value={tab} onChange={onTabChange}>
+      <Tabs.List>
+        <Tabs.Tab value="visual">{t("landingModular.tabVisual", { defaultValue: "Visual WYSIWYG" })}</Tabs.Tab>
+        <Tabs.Tab value="source">{t("landingModular.tabHtml", { defaultValue: "HTML Source" })}</Tabs.Tab>
+        <Tabs.Tab value="preview">{t("landingModular.tabPreview", { defaultValue: "Sanitized Preview" })}</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="visual" pt="xs">
+        <Paper withBorder p="sm" radius="sm">
+          <div
+            ref={visualRef}
+            contentEditable
+            suppressContentEditableWarning
+            onInput={onSyncVisual}
+            onBlur={onSyncVisual}
+            className="min-h-[140px] outline-none [&_a]:underline [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded [&_ul]:list-disc [&_ul]:pl-5"
+            data-testid="rich-visual-canvas"
+          />
+        </Paper>
+      </Tabs.Panel>
+      <Tabs.Panel value="source" pt="xs">
+        <Textarea
+          ref={sourceRef}
+          minRows={6}
+          autosize
+          classNames={{ input: "font-mono text-xs" }}
+          value={value}
+          placeholder="<p>Write editorial story, comparison details, or insert R2 images...</p>"
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      </Tabs.Panel>
+      <Tabs.Panel value="preview" pt="xs">
+        <Paper withBorder p="sm" radius="sm" className="min-h-[120px]">
+          <div
+            className="max-w-none [&_a]:underline [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded [&_ul]:list-disc [&_ul]:pl-5"
+            dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }}
+          />
+        </Paper>
+      </Tabs.Panel>
+    </Tabs>
+  );
+}
+
+function buildSourceSnippet(cmd: string, val?: string): string | null {
+  if (cmd === "bold") return "<strong>Bold text</strong>";
+  if (cmd === "italic") return "<em>Italic text</em>";
+  if (cmd === "formatBlock") return `<${(val ?? "h2").toLowerCase()}>Heading</${(val ?? "h2").toLowerCase()}>`;
+  if (cmd === "insertUnorderedList") return "<ul><li>Item 1</li><li>Item 2</li></ul>";
+  return null;
+}
+
+export default function RichMediaEditor({ value, onChange }: { value: string; onChange: (nextHtml: string) => void }) {
   const [tab, setTab] = useState<string | null>("visual");
   const [mediaOpen, setMediaOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("{target}");
@@ -80,16 +148,12 @@ export default function RichMediaEditor({ value, onChange }: { value: string; on
   }, [value, tab]);
 
   const syncFromVisual = () => {
-    if (!visualRef.current) return;
-    onChange(sanitizeRichHtml(visualRef.current.innerHTML));
+    if (visualRef.current) onChange(sanitizeRichHtml(visualRef.current.innerHTML));
   };
 
   const insertAtSourceCursor = (snippet: string) => {
     const ta = sourceRef.current;
-    if (!ta) {
-      onChange(value ? `${value}\n${snippet}` : snippet);
-      return;
-    }
+    if (!ta) return onChange(value ? `${value}\n${snippet}` : snippet);
     const start = ta.selectionStart ?? value.length;
     const end = ta.selectionEnd ?? value.length;
     onChange(`${value.slice(0, start)}${snippet}${value.slice(end)}`);
@@ -99,25 +163,17 @@ export default function RichMediaEditor({ value, onChange }: { value: string; on
     if (tab === "visual" && visualRef.current) {
       visualRef.current.focus();
       document.execCommand(cmd, false, val);
-      syncFromVisual();
-      return;
+      return syncFromVisual();
     }
-    if (cmd === "bold") insertAtSourceCursor("<strong>Bold text</strong>");
-    else if (cmd === "italic") insertAtSourceCursor("<em>Italic text</em>");
-    else if (cmd === "formatBlock") {
-      const tag = (val ?? "h2").toLowerCase();
-      insertAtSourceCursor(`<${tag}>Heading</${tag}>`);
-    } else if (cmd === "insertUnorderedList") {
-      insertAtSourceCursor("<ul><li>Item 1</li><li>Item 2</li></ul>");
-    }
+    const snippet = buildSourceSnippet(cmd, val);
+    if (snippet) insertAtSourceCursor(snippet);
   };
 
   const handleInsertHtml = (snippet: string) => {
     if (tab === "visual" && visualRef.current) {
       visualRef.current.focus();
       document.execCommand("insertHTML", false, snippet);
-      syncFromVisual();
-      return;
+      return syncFromVisual();
     }
     insertAtSourceCursor(snippet);
   };
@@ -132,45 +188,15 @@ export default function RichMediaEditor({ value, onChange }: { value: string; on
           onInsertHtml={handleInsertHtml}
           onOpenMedia={() => setMediaOpen(true)}
         />
-        <Tabs value={tab} onChange={setTab}>
-          <Tabs.List>
-            <Tabs.Tab value="visual">{t("landingModular.tabVisual", { defaultValue: "Visual WYSIWYG" })}</Tabs.Tab>
-            <Tabs.Tab value="source">{t("landingModular.tabHtml", { defaultValue: "HTML Source" })}</Tabs.Tab>
-            <Tabs.Tab value="preview">{t("landingModular.tabPreview", { defaultValue: "Sanitized Preview" })}</Tabs.Tab>
-          </Tabs.List>
-          <Tabs.Panel value="visual" pt="xs">
-            <Paper withBorder p="sm" radius="sm">
-              <div
-                ref={visualRef}
-                contentEditable
-                suppressContentEditableWarning
-                onInput={syncFromVisual}
-                onBlur={syncFromVisual}
-                className="min-h-[140px] outline-none [&_a]:underline [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded [&_ul]:list-disc [&_ul]:pl-5"
-                data-testid="rich-visual-canvas"
-              />
-            </Paper>
-          </Tabs.Panel>
-          <Tabs.Panel value="source" pt="xs">
-            <Textarea
-              ref={sourceRef}
-              minRows={6}
-              autosize
-              classNames={{ input: "font-mono text-xs" }}
-              value={value}
-              placeholder="<p>Write editorial story, comparison details, or insert R2 images...</p>"
-              onChange={(e) => onChange(e.currentTarget.value)}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="preview" pt="xs">
-            <Paper withBorder p="sm" radius="sm" className="min-h-[120px]">
-              <div
-                className="max-w-none [&_a]:underline [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded [&_ul]:list-disc [&_ul]:pl-5"
-                dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }}
-              />
-            </Paper>
-          </Tabs.Panel>
-        </Tabs>
+        <RichEditorTabs
+          tab={tab}
+          onTabChange={setTab}
+          value={value}
+          onChange={onChange}
+          visualRef={visualRef}
+          sourceRef={sourceRef}
+          onSyncVisual={syncFromVisual}
+        />
       </Stack>
       <R2MediaPickerModal
         opened={mediaOpen}

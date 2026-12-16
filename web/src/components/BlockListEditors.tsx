@@ -9,6 +9,79 @@ function arrProp<T>(props: Record<string, unknown>, key: string): T[] {
   return Array.isArray(props[key]) ? (props[key] as T[]) : [];
 }
 
+function TopListItemCard({
+  item,
+  onUpdate,
+  onRemove,
+}: {
+  item: ModularListItem;
+  onUpdate: (next: ModularListItem) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Paper withBorder p="xs" radius="sm">
+      <Stack gap="xs">
+        <Group gap="xs">
+          <NumberInput
+            size="xs"
+            w={68}
+            min={1}
+            max={100}
+            value={item.rank}
+            onChange={(v) => onUpdate({ ...item, rank: Number(v) || 1 })}
+          />
+          <TextInput
+            size="xs"
+            className="flex-1"
+            placeholder="Title"
+            value={item.title}
+            onChange={(e) => onUpdate({ ...item, title: e.currentTarget.value })}
+          />
+          <TextInput
+            size="xs"
+            w={110}
+            placeholder="Badge"
+            value={item.badge}
+            onChange={(e) => onUpdate({ ...item, badge: e.currentTarget.value })}
+          />
+          <TextInput
+            size="xs"
+            w={70}
+            placeholder="9.8"
+            value={item.rating}
+            onChange={(e) => onUpdate({ ...item, rating: e.currentTarget.value })}
+          />
+          <Button type="button" size="xs" variant="subtle" color="red" onClick={onRemove}>
+            Remove
+          </Button>
+        </Group>
+        <Textarea
+          size="xs"
+          minRows={2}
+          autosize
+          placeholder="Summary"
+          value={item.summary}
+          onChange={(e) => onUpdate({ ...item, summary: e.currentTarget.value })}
+        />
+        <div className="grid gap-2 sm:grid-cols-2">
+          <TextInput
+            size="xs"
+            placeholder="CTA Text"
+            value={item.ctaText}
+            onChange={(e) => onUpdate({ ...item, ctaText: e.currentTarget.value })}
+          />
+          <TextInput
+            size="xs"
+            placeholder="{target}"
+            value={item.ctaUrl}
+            onChange={(e) => onUpdate({ ...item, ctaUrl: e.currentTarget.value })}
+          />
+        </div>
+      </Stack>
+    </Paper>
+  );
+}
+
 export function TopListEditor({
   props,
   onChange,
@@ -22,6 +95,28 @@ export function TopListEditor({
     next[idx] = nextItem;
     onChange({ ...props, items: next });
   };
+  const addItem = () =>
+    onChange({
+      ...props,
+      items: [
+        ...items,
+        {
+          rank: items.length + 1,
+          title: `Option #${items.length + 1}`,
+          badge: "",
+          rating: "9.5",
+          image: "",
+          summary: "",
+          pros: [],
+          cons: [],
+          price: "",
+          couponCode: "",
+          ctaText: "Visit Site",
+          ctaUrl: "{target}",
+        },
+      ],
+    });
+
   return (
     <Stack gap="xs">
       <Group justify="space-between" align="flex-end">
@@ -32,105 +127,71 @@ export function TopListEditor({
           value={strProp(props, "heading")}
           onChange={(e) => onChange({ ...props, heading: e.currentTarget.value })}
         />
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          onClick={() =>
-            onChange({
-              ...props,
-              items: [
-                ...items,
-                {
-                  rank: items.length + 1,
-                  title: `Option #${items.length + 1}`,
-                  badge: "",
-                  rating: "9.5",
-                  image: "",
-                  summary: "",
-                  pros: [],
-                  cons: [],
-                  price: "",
-                  couponCode: "",
-                  ctaText: "Visit Site",
-                  ctaUrl: "{target}",
-                },
-              ],
-            })
-          }
-        >
+        <Button type="button" size="sm" variant="default" onClick={addItem}>
           + Add Item
         </Button>
       </Group>
       {items.map((item, idx) => (
-        <Paper key={idx} withBorder p="xs" radius="sm">
-          <Stack gap="xs">
-            <Group gap="xs">
-              <NumberInput
-                size="xs"
-                w={68}
-                min={1}
-                max={100}
-                value={item.rank}
-                onChange={(v) => updateAt(idx, { ...item, rank: Number(v) || 1 })}
-              />
-              <TextInput
-                size="xs"
-                className="flex-1"
-                placeholder="Title"
-                value={item.title}
-                onChange={(e) => updateAt(idx, { ...item, title: e.currentTarget.value })}
-              />
-              <TextInput
-                size="xs"
-                w={110}
-                placeholder="Badge"
-                value={item.badge}
-                onChange={(e) => updateAt(idx, { ...item, badge: e.currentTarget.value })}
-              />
-              <TextInput
-                size="xs"
-                w={70}
-                placeholder="9.8"
-                value={item.rating}
-                onChange={(e) => updateAt(idx, { ...item, rating: e.currentTarget.value })}
-              />
-              <Button
-                type="button"
-                size="xs"
-                variant="subtle"
-                color="red"
-                onClick={() => onChange({ ...props, items: items.filter((_, i) => i !== idx) })}
-              >
-                Remove
-              </Button>
-            </Group>
-            <Textarea
-              size="xs"
-              minRows={2}
-              autosize
-              placeholder="Summary"
-              value={item.summary}
-              onChange={(e) => updateAt(idx, { ...item, summary: e.currentTarget.value })}
-            />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <TextInput
-                size="xs"
-                placeholder="CTA Text"
-                value={item.ctaText}
-                onChange={(e) => updateAt(idx, { ...item, ctaText: e.currentTarget.value })}
-              />
-              <TextInput
-                size="xs"
-                placeholder="{target}"
-                value={item.ctaUrl}
-                onChange={(e) => updateAt(idx, { ...item, ctaUrl: e.currentTarget.value })}
-              />
-            </div>
-          </Stack>
-        </Paper>
+        <TopListItemCard
+          key={idx}
+          item={item}
+          onUpdate={(nextItem) => updateAt(idx, nextItem)}
+          onRemove={() => onChange({ ...props, items: items.filter((_, i) => i !== idx) })}
+        />
       ))}
     </Stack>
+  );
+}
+
+function ComparisonRowFields({
+  row,
+  onUpdate,
+  onRemove,
+}: {
+  row: Record<string, string>;
+  onUpdate: (patch: Record<string, string>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Group gap="xs" wrap="wrap">
+      <TextInput
+        size="xs"
+        placeholder="Product"
+        value={row.name ?? ""}
+        onChange={(e) => onUpdate({ name: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        w={80}
+        placeholder="Rating"
+        value={row.rating ?? ""}
+        onChange={(e) => onUpdate({ rating: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        className="flex-1"
+        placeholder="Key Benefit"
+        value={row.highlight ?? ""}
+        onChange={(e) => onUpdate({ highlight: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        w={85}
+        placeholder="Price"
+        value={row.price ?? ""}
+        onChange={(e) => onUpdate({ price: e.currentTarget.value })}
+      />
+      <TextInput
+        size="xs"
+        w={100}
+        placeholder="{target}"
+        value={row.ctaUrl ?? "{target}"}
+        onChange={(e) => onUpdate({ ctaUrl: e.currentTarget.value })}
+      />
+      <Button type="button" size="xs" variant="subtle" color="red" onClick={onRemove}>
+        ×
+      </Button>
+    </Group>
   );
 }
 
@@ -147,6 +208,22 @@ export function ComparisonTableEditor({
     next[idx] = { ...next[idx], ...patch };
     onChange({ ...props, rows: next });
   };
+  const addRow = () =>
+    onChange({
+      ...props,
+      rows: [
+        ...rows,
+        {
+          name: "New Product",
+          rating: "9.5/10",
+          highlight: "Fast Setup",
+          price: "$49",
+          ctaText: "Visit",
+          ctaUrl: "{target}",
+        },
+      ],
+    });
+
   return (
     <Stack gap="xs">
       <Group justify="space-between" align="flex-end">
@@ -157,76 +234,17 @@ export function ComparisonTableEditor({
           value={strProp(props, "heading")}
           onChange={(e) => onChange({ ...props, heading: e.currentTarget.value })}
         />
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          onClick={() =>
-            onChange({
-              ...props,
-              rows: [
-                ...rows,
-                {
-                  name: "New Product",
-                  rating: "9.5/10",
-                  highlight: "Fast Setup",
-                  price: "$49",
-                  ctaText: "Visit",
-                  ctaUrl: "{target}",
-                },
-              ],
-            })
-          }
-        >
+        <Button type="button" size="sm" variant="default" onClick={addRow}>
           + Add Row
         </Button>
       </Group>
       {rows.map((r, idx) => (
-        <Group key={idx} gap="xs" wrap="wrap">
-          <TextInput
-            size="xs"
-            placeholder="Product"
-            value={r.name ?? ""}
-            onChange={(e) => updateRow(idx, { name: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            w={80}
-            placeholder="Rating"
-            value={r.rating ?? ""}
-            onChange={(e) => updateRow(idx, { rating: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            className="flex-1"
-            placeholder="Key Benefit"
-            value={r.highlight ?? ""}
-            onChange={(e) => updateRow(idx, { highlight: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            w={85}
-            placeholder="Price"
-            value={r.price ?? ""}
-            onChange={(e) => updateRow(idx, { price: e.currentTarget.value })}
-          />
-          <TextInput
-            size="xs"
-            w={100}
-            placeholder="{target}"
-            value={r.ctaUrl ?? "{target}"}
-            onChange={(e) => updateRow(idx, { ctaUrl: e.currentTarget.value })}
-          />
-          <Button
-            type="button"
-            size="xs"
-            variant="subtle"
-            color="red"
-            onClick={() => onChange({ ...props, rows: rows.filter((_, i) => i !== idx) })}
-          >
-            ×
-          </Button>
-        </Group>
+        <ComparisonRowFields
+          key={idx}
+          row={r}
+          onUpdate={(patch) => updateRow(idx, patch)}
+          onRemove={() => onChange({ ...props, rows: rows.filter((_, i) => i !== idx) })}
+        />
       ))}
     </Stack>
   );
