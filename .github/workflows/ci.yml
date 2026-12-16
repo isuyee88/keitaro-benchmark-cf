@@ -84,38 +84,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    # 2026-12-04：发布门禁自测此前**没有任何 runner 执行**（仅被 BOOTSTRAP_PATHS 哈希追踪）。
-    # 13 个文件 / 590 项测试覆盖 do-lifecycle、local-deploy、stage-verify、manual-release、
-    # prod-smoke/prod-verify、Landing QA 全链路与 local-upload-confirmation。
+    # D10 F4（#1196）：`npm run test:ops` 由 `ops/scripts/ci/ops-test-runner.mjs` 接管，改为
+    # glob `ops/scripts/**/*.test.mjs` 全量发现 + 显式排除清单（排除项必须有原因，否则 fail-closed）。
+    # 截至 2026-12-16：100 个测试文件 / 1331 项用例（数量以 runner 与 node --test 实际输出为准）。
     # 全部纯本地、不触网、确定性，故设为阻塞门禁。
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-workspace
-      - name: Run ops release-gate self-tests
-        run: npm run test:ops
-
-  # D10 F4（#1196）：扩展 ops 守卫的信息性执行。全量 glob 会纳入需真实发布/完整 git blob/已装
-  # classifier 的深度证据测试（local-reader-floor-* / *asn*evidence* / fixture-stage real-stage），
-  # 在 CI 环境敏感；故作为**独立非阻塞** job（continue-on-error + 不入 ci-summary）执行，结果留痕但不阻塞
-  # 合并/部署。阻塞门禁仍由上方 ops-gate 的白名单稳定集担任。
-  ops-guard-extra:
-    name: ops guard extra (non-blocking)
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
+    # 必须 fetch-depth: 0：fixture-stage / local-reader-floor-asn-evidence 等守卫用
+    # `git show 3eaad254…:` 绑定已批准安装版本，浅克隆会让它们误红（报错形如“文件不存在”）。
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-workspace
-      - name: Run extended ops guards (informational)
-        run: node --test "ops/**/*.test.mjs"
-      - name: Note failures (non-blocking)
-        if: failure()
-        run: echo "::warning::扩展 ops 守卫有失败（含需真实环境/完整 git blob 的深测）——不影响合并，详见 job 日志。"
+      - name: Run ops release-gate self-tests
+        run: npm run test:ops
 
   unit:
     name: unit (vitest)
@@ -287,7 +269,7 @@ jobs:
           | `changes` (docs_only=${{ needs.changes.outputs.docs_only }}) | Routing | `${{ needs.changes.result }}` |
           | `quality` (lint + typecheck) | **Blocking** | `${{ needs.quality.result }}` |
           | `unit` (vitest) | **Blocking** | `${{ needs.unit.result }}` |
-          | `ops-gate` (release-gate self-tests, 590) | **Blocking** | `${{ needs.ops-gate.result }}` |
+          | `ops-gate` (full ops self-tests, glob + exclusions) | **Blocking** | `${{ needs.ops-gate.result }}` |
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
           | `perf-gate` (302 P95 + cache-hit, hermetic) | Non-blocking（#1187 绩效目标，不做部署/合并阻塞） | `${{ needs.perf-gate.result }}` |

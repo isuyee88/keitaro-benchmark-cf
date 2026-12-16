@@ -149,6 +149,19 @@ PR 描述应列出关联 Issue、环境、命令、退出码、独立审查与�
   `origin/main` > `main`）；解析不到 base 时 fail-open 跳过，不误伤 lint。
 - 独立回归测试：`node --test ops/scripts/dev/check-ux-gates.test.mjs`（已并入 `test:ops`）。
 
+### 4.2 ops 自测全量接线（`test:ops`，#1196 D10 F4）
+
+`npm run test:ops` 不再维护手工文件白名单，而是执行 `node ops/scripts/ci/ops-test-runner.mjs`：
+
+- 用 `ops/scripts/**/*.test.mjs` glob 全量发现；文件数由 runner 输出的 `matched` 行为准。
+- 减去 `OPS_TEST_EXCLUSIONS` 中的显式排除项（精确文件路径 + 非空原因；每项都会打印原因）。当前排除清单为**空**：全部 ops 自测均为本地、确定性执行，不依赖生产凭据或外网。
+- fail-closed：排除项无原因、重复、未命中 glob（文件重命名/路径写错）、发现 0 个测试或全部被排除时，执行器直接 exit 1，不静默跳过。
+- 并发上限 4，与 `pre-push-fast.mjs` / `preflight-push.mjs` 的 hermetic ops 一致（#562）。
+
+`fixture-stage` / `local-reader-floor-asn-evidence` 等守卫会用 `git show 3eaad254…:` 绑定已批准安装版本，因此 CI 的 `ops-gate` 必须使用 `actions/checkout` 的 `fetch-depth: 0`。浅克隆会让这些守卫误红，报错形如 `path '…' exists on disk, but not in '3eaad254…'`，看起来像缺文件，实际是缺 Git 对象。
+
+新增排除时必须同时更新执行器的 `OPS_TEST_EXCLUSIONS` 注释与本节，写明为何不能进无凭据 CI。本执行器的排除清单只作用于 `npm run test:ops`；`pre-push-fast.mjs` / `preflight-push.mjs` 仍独立发现全部 ops 自测并排除 5 个显式 live smoke 文件，行为不变。
+
 ## 5. 唯一生产发布入口
 
 发布前设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`，不在命令行或日志回显值。默认 `deployment-smoke` 复用本次生命周期/version/health 实证，不要求管理认证和 Campaign/Flow/Offer 点击 fixture。
