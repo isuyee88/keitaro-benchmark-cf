@@ -43,11 +43,7 @@ function retryCellClassName(r: LogRow): string {
   return `text-xs [overflow-wrap:anywhere] whitespace-normal ${tone}`;
 }
 
-function renderMessageCell(
-  r: LogRow,
-  t: TFunction,
-  onSelectDetail: (detail: SystemAdminLog | null) => void,
-) {
+function renderMessageCell(r: LogRow, t: TFunction, onSelectDetail: (detail: SystemAdminLog | null) => void) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span>{r.message}</span>

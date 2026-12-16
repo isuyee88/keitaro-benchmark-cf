@@ -20,10 +20,7 @@ export default function Logs() {
   const state = useLogsState();
   const { t, tab, rows, summary, showSummary, active, isFetching, error, loading } = state;
 
-  const columns = useMemo(
-    () => buildLogsColumns(t, state.setSelectedDetail),
-    [t, state.setSelectedDetail],
-  );
+  const columns = useMemo(() => buildLogsColumns(t, state.setSelectedDetail), [t, state.setSelectedDetail]);
 
   return (
     <section data-testid="maintenance-logs">

@@ -16,13 +16,7 @@ interface SystemFiltersProps {
   onUpdateUrl: (patch: Partial<LogsUrlState>, options?: { replace?: boolean }) => void;
 }
 
-function SystemFilters({
-  category,
-  action,
-  level,
-  availableCategories,
-  onUpdateUrl,
-}: SystemFiltersProps) {
+function SystemFilters({ category, action, level, availableCategories, onUpdateUrl }: SystemFiltersProps) {
   const { t } = useTranslation();
 
   return (
@@ -132,14 +126,7 @@ export function LogsToolbar({
       <Button variant="default" size="sm" className="ml-auto" onClick={onReload} disabled={!hasActiveQuery}>
         {t("maintenance.logs.reload", { defaultValue: "Reload" })}
       </Button>
-      <Button
-        color="red"
-        variant="outline"
-        size="sm"
-        disabled={!canClean}
-        title={cleanTitle}
-        onClick={onOpenClean}
-      >
+      <Button color="red" variant="outline" size="sm" disabled={!canClean} title={cleanTitle} onClick={onOpenClean}>
         {t("maintenance.logs.clean", { defaultValue: "Clean log" })}
       </Button>
     </div>

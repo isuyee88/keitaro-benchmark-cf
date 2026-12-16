@@ -1,5 +1,17 @@
 import { useContext, useState } from "react";
-import { Badge, Button, Group, NumberInput, Paper, Select, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import {
+  Badge,
+  Button,
+  Group,
+  NumberInput,
+  Paper,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+} from "@mantine/core";
 import {
   parseOfferMetadata,
   parseOfferProbeStatus,

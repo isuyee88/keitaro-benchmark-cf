@@ -101,9 +101,7 @@ function LogDetailFields({ detail, logLabel }: { detail: SystemAdminLog; logLabe
       <DetailField label={t("maintenance.logs.detailTime", { defaultValue: "Time" })}>
         {formatDateTime(detail.createdAt)}
       </DetailField>
-      <DetailField label={t("maintenance.logs.detailAction", { defaultValue: "Action" })}>
-        {detail.action}
-      </DetailField>
+      <DetailField label={t("maintenance.logs.detailAction", { defaultValue: "Action" })}>{detail.action}</DetailField>
       <DetailField label={t("maintenance.logs.detailMethodStatus", { defaultValue: "Method / Status" })}>
         {detail.method ?? "—"} / {detail.status ?? "—"}
       </DetailField>

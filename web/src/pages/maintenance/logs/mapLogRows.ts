@@ -30,9 +30,7 @@ function mapRollupRows(rollupRuns: RollupRun[] | undefined, t: TFunction): LogRo
     message: t("maintenance.logs.rollupMessage", {
       hour: r.hour,
       rows: r.rows,
-      error: r.error
-        ? t("maintenance.logs.rollupErrorSuffix", { error: r.error, defaultValue: ` · ${r.error}` })
-        : "",
+      error: r.error ? t("maintenance.logs.rollupErrorSuffix", { error: r.error, defaultValue: ` · ${r.error}` }) : "",
       defaultValue: `${r.hour} · ${r.rows} rows${r.error ? ` · ${r.error}` : ""}`,
     }),
     reason: null,
@@ -63,11 +61,7 @@ function mapSystemAdminRows(logs: SystemAdminLog[] | undefined, logLabel: LogLab
   });
 }
 
-function mapReceivedRows(
-  conversions: ConversionRow[] | undefined,
-  t: TFunction,
-  logLabel: LogLabelResolver,
-): LogRow[] {
+function mapReceivedRows(conversions: ConversionRow[] | undefined, t: TFunction, logLabel: LogLabelResolver): LogRow[] {
   return (conversions ?? []).map((r) => ({
     ts: r.createdAt,
     level: r.status === "rejected" ? "REJECTED" : "APPROVED",

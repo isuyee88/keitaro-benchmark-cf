@@ -197,38 +197,38 @@ function OfferPoolDrawer({
       data-testid="campaign-offer-pool-drawer"
     >
       <DialogDepth.Provider value={depth}>
-      <div className="space-y-4">
-        <MultiSelect
-          label="选择关联 Offers"
-          placeholder="搜索或选择 Offer"
-          searchable
-          clearable
-          comboboxProps={{ zIndex: popupZIndex(depth) }}
-          data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
-          value={draft.map((d) => d.offerId)}
-          onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}
-        />
-        <OfferPoolDraftList draft={draft} offersById={offersById} setDraft={setDraft} />
-        {Boolean(error) && (
-          <p role="alert" className="text-xs text-[var(--tc-neg)]">
-            {(error as Error).message}
-          </p>
-        )}
-        <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
-          <Button type="button" variant="default" onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="action-primary"
-            loading={saving}
-            data-testid="save-offer-pool-btn"
-            onClick={onSave}
-          >
-            保存 Offer 池
-          </Button>
+        <div className="space-y-4">
+          <MultiSelect
+            label="选择关联 Offers"
+            placeholder="搜索或选择 Offer"
+            searchable
+            clearable
+            comboboxProps={{ zIndex: popupZIndex(depth) }}
+            data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
+            value={draft.map((d) => d.offerId)}
+            onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}
+          />
+          <OfferPoolDraftList draft={draft} offersById={offersById} setDraft={setDraft} />
+          {Boolean(error) && (
+            <p role="alert" className="text-xs text-[var(--tc-neg)]">
+              {(error as Error).message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
+            <Button type="button" variant="default" onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="action-primary"
+              loading={saving}
+              data-testid="save-offer-pool-btn"
+              onClick={onSave}
+            >
+              保存 Offer 池
+            </Button>
+          </div>
         </div>
-      </div>
       </DialogDepth.Provider>
     </Drawer>
   );

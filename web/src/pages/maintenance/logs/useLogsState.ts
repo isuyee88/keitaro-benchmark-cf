@@ -263,8 +263,19 @@ export function useLogsState() {
     () => (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
     [t],
   );
-  const { tab, q: search, level, category, action, query, window, setWindow, updateLogsUrl, switchTab, onTabKeyDown } =
-    useLogsUrlSync();
+  const {
+    tab,
+    q: search,
+    level,
+    category,
+    action,
+    query,
+    window,
+    setWindow,
+    updateLogsUrl,
+    switchTab,
+    onTabKeyDown,
+  } = useLogsUrlSync();
   const [selectedDetail, setSelectedDetail] = useState<SystemAdminLog | null>(null);
 
   const cursor = window.cursors[window.page];
@@ -304,7 +315,17 @@ export function useLogsState() {
         t,
         logLabel,
       }),
-    [tab, q.rollupEnabled, q.systemAdminEnabled, q.rollup.data, q.systemAdminLogs.data, q.conversions.data, q.clicks.data, t, logLabel],
+    [
+      tab,
+      q.rollupEnabled,
+      q.systemAdminEnabled,
+      q.rollup.data,
+      q.systemAdminLogs.data,
+      q.conversions.data,
+      q.clicks.data,
+      t,
+      logLabel,
+    ],
   );
 
   const summary = useMemo<LogSummary>(() => {
@@ -338,8 +359,31 @@ export function useLogsState() {
   };
 
   return {
-    t, logLabel, tab, search, level, category, action, selectedDetail, setSelectedDetail,
-    window, pageSize, sinceIso, untilIso, availableCategories, rows, summary, showSummary,
-    ...activeState, ...useLogsClean(tab, t), updateLogsUrl, switchTab, onTabKeyDown, reload, next, prevPage, retryActive,
+    t,
+    logLabel,
+    tab,
+    search,
+    level,
+    category,
+    action,
+    selectedDetail,
+    setSelectedDetail,
+    window,
+    pageSize,
+    sinceIso,
+    untilIso,
+    availableCategories,
+    rows,
+    summary,
+    showSummary,
+    ...activeState,
+    ...useLogsClean(tab, t),
+    updateLogsUrl,
+    switchTab,
+    onTabKeyDown,
+    reload,
+    next,
+    prevPage,
+    retryActive,
   };
 }

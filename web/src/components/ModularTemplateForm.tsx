@@ -187,36 +187,36 @@ function ModularSettingsDrawer({
       data-testid="modular-settings-drawer"
     >
       <DialogDepth.Provider value={depth}>
-      <Tabs value={tab} onChange={onTabChange}>
-        <Tabs.List mb="sm">
-          <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
-          <Tabs.Tab value="floating">浮动转化块</Tabs.Tab>
-          <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="templates">
-          <TemplatesTabPanel
-            presetOptions={presetOptions}
-            theme={parsed.theme}
-            templateUrl={templateUrl}
-            onApplyPreset={onApplyPreset}
-            onChangeTheme={onChangeTheme}
-            onChangeTemplateUrl={onChangeTemplateUrl}
-            onOpenSaveModal={onOpenSaveModal}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="floating">
-          <FloatingSettingsSection
-            floating={floatingConfigSchema.parse(parsed.floating ?? {})}
-            onChange={(floating) => onCommit({ ...parsed, floating })}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="tracking">
-          <TrackingSettingsSection
-            tracking={trackingConfigSchema.parse(parsed.tracking ?? {})}
-            onChange={(tracking) => onCommit({ ...parsed, tracking })}
-          />
-        </Tabs.Panel>
-      </Tabs>
+        <Tabs value={tab} onChange={onTabChange}>
+          <Tabs.List mb="sm">
+            <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
+            <Tabs.Tab value="floating">浮动转化块</Tabs.Tab>
+            <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="templates">
+            <TemplatesTabPanel
+              presetOptions={presetOptions}
+              theme={parsed.theme}
+              templateUrl={templateUrl}
+              onApplyPreset={onApplyPreset}
+              onChangeTheme={onChangeTheme}
+              onChangeTemplateUrl={onChangeTemplateUrl}
+              onOpenSaveModal={onOpenSaveModal}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="floating">
+            <FloatingSettingsSection
+              floating={floatingConfigSchema.parse(parsed.floating ?? {})}
+              onChange={(floating) => onCommit({ ...parsed, floating })}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="tracking">
+            <TrackingSettingsSection
+              tracking={trackingConfigSchema.parse(parsed.tracking ?? {})}
+              onChange={(tracking) => onCommit({ ...parsed, tracking })}
+            />
+          </Tabs.Panel>
+        </Tabs>
       </DialogDepth.Provider>
     </Drawer>
   );

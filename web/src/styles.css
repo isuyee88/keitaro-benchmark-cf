@@ -599,7 +599,7 @@ textarea {
   --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
   --mantine-datatable-pagination-active-background-color: var(--tc-accent);
   /* #1148：激活页文字取 --tc-text-invert（:root 恒为白，四档均无覆盖 → 渲染值与原字面量逐字相等）。 */
-  --mantine-datatable-pagination-active-text-color: var(--tc-text-invert);
+  --mantine-datatable-pagination-active-text-color: var(--tc-on-success);
   border-radius: 4px;
 }
 

@@ -294,25 +294,25 @@ export function SaveTemplateModal({
   return (
     <Modal opened={opened} onClose={onClose} zIndex={layerZIndex(depth)} title="另存为可复用模板 (Save as Template)">
       <DialogDepth.Provider value={depth}>
-      <Stack gap="sm">
-        <SaveTemplateFields
-          name={name}
-          channel={channel}
-          description={description}
-          err={err}
-          onName={setName}
-          onChannel={setChannel}
-          onDescription={setDescription}
-        />
-        <Group justify="flex-end">
-          <Button type="button" size="sm" variant="default" onClick={onClose}>
-            取消
-          </Button>
-          <Button type="button" size="sm" loading={saving} disabled={!name.trim()} onClick={handleSave}>
-            保存模板
-          </Button>
-        </Group>
-      </Stack>
+        <Stack gap="sm">
+          <SaveTemplateFields
+            name={name}
+            channel={channel}
+            description={description}
+            err={err}
+            onName={setName}
+            onChannel={setChannel}
+            onDescription={setDescription}
+          />
+          <Group justify="flex-end">
+            <Button type="button" size="sm" variant="default" onClick={onClose}>
+              取消
+            </Button>
+            <Button type="button" size="sm" loading={saving} disabled={!name.trim()} onClick={handleSave}>
+              保存模板
+            </Button>
+          </Group>
+        </Stack>
       </DialogDepth.Provider>
     </Modal>
   );
