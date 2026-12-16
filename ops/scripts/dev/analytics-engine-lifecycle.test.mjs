@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
@@ -267,6 +268,13 @@ test("native Miniflare forwards an immediate empty 302 to a loopback collector",
   assert.ok(match, "review the retained proxy extraction after plugin changes");
   const events = [0, 1, 2].map((i) => ({ indexes: ["loopback-only"], blobs: [String(i)], doubles: [i] }));
   const proxy = JSON.parse(match[1]);
+  // Miniflare/workerd 会在 os.tmpdir() 下自建内部状态目录；受限 Windows 沙箱（如本机运行环境）
+  // 只允许写仓库内路径，系统临时目录会以 `CreateDirectory … 拒绝访问` 失败。把本次运行的
+  // 临时根放到 checkout 内（`.tmp-*` 已被 .gitignore 忽略），测完恢复环境并清理，保持确定性且不放宽断言。
+  const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  const tempRoot = mkdtempSync(join(repoRoot, ".tmp-ae-lifecycle-"));
+  const previousTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+  process.env.TMPDIR = process.env.TMP = process.env.TEMP = tempRoot;
   let collector, writer;
   try {
     collector = new Miniflare({
@@ -345,5 +353,10 @@ export default {fetch(request,env){env.EVENTS.writeDataPoint(events[i++]);return
   } finally {
     await writer?.dispose();
     await collector?.dispose();
+    for (const [key, value] of Object.entries(previousTmp)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(tempRoot, { recursive: true, force: true });
   }
 });
