@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ActionIcon, Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import PageHeader from "../components/PageHeader";
@@ -573,14 +574,15 @@ export default function Trends() {
                 </div>
               );
             })()}
-            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
+            <Button type="button" variant="default" onClick={() => setFiltersOpen(true)}>
               {t("trends.filters", { defaultValue: "Filters" })}
               {Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
-            </button>
-            <button
+            </Button>
+            <ActionIcon
               type="button"
+              variant="default"
+              size="input-sm"
               aria-label={t("trends.refresh", { defaultValue: "Refresh" })}
-              className="tc-btn tc-icon-btn"
               onClick={() => void refetch()}
             >
               <Icon
@@ -589,7 +591,7 @@ export default function Trends() {
                 height={18}
                 className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
               />
-            </button>
+            </ActionIcon>
             <ColumnPicker
               columns={METRICS.map((m) => ({
                 key: m.key,

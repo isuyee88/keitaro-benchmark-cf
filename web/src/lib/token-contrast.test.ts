@@ -218,12 +218,59 @@ describe("#1543 Mantine filled 按钮映射到 AA 语义色（token 来自 style
     }
   }
 
+  /** 复刻 `color-mix(in srgb, a P%, b)`：sRGB 通道按权重线性混合（与浏览器一致）。 */
+  function mixHex(a: string, b: string, weightA: number): string {
+    const channels = (hex: string) => {
+      const body = hex.replace("#", "");
+      const full = body.length === 3 ? body.replace(/(.)/g, "$1$1") : body;
+      return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+    };
+    const ca = channels(a);
+    const cb = channels(b);
+    return `#${ca
+      .map((v, i) =>
+        Math.round(v * weightA + cb[i] * (1 - weightA))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+  }
+
+  it("FE-P1b danger 柔和按钮 hover 文本 ≥4.5（90/10 混合）且 secondary hover ≥4.5（四主题）", () => {
+    for (const theme of THEMES) {
+      const soft = tcButtonVars({ variant: "light", color: "red" }).root;
+      expect(soft["--button-hover"]).toBe("color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))");
+      const bg = resolveToken(theme, "blue", soft["--button-bg"], "danger soft hover bg");
+      const danger = resolveToken(theme, "blue", "var(--tc-danger)", "danger token");
+      const fg = resolveToken(theme, "blue", soft["--button-color"], "danger soft hover fg");
+      const hoverBg = mixHex(bg, danger, 0.9);
+      expect(
+        contrastRatio(fg, hoverBg),
+        `${theme} danger soft hover fg=${fg} hoverBg=${hoverBg}`,
+      ).toBeGreaterThanOrEqual(4.5);
+      // 负例守卫：85/15 在 light/soft 会跌破 4.5（dark/dark-hc 贴线或达标），防止回调旧配比。
+      if (theme === "light" || theme === "soft") {
+        expect(
+          contrastRatio(fg, mixHex(bg, danger, 0.85)),
+          `${theme} 85/15 should be recorded as regression`,
+        ).toBeLessThan(4.5);
+      }
+
+      const secondary = tcButtonVars({ variant: "default" }).root;
+      const secFg = resolveToken(theme, "blue", secondary["--button-color"], "secondary fg");
+      const secHover = resolveToken(theme, "blue", "var(--tc-active)", "secondary hover bg");
+      expect(contrastRatio(secFg, secHover), `${theme} secondary hover`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("非 filled 与显式色系按钮不被覆盖（不改变无关设计）", () => {
+    // FE-P1b：`variant="default"`（secondary）与 `light+red`（danger soft）已收口到 tc 令牌，
+    // 映射断言见 action-intents.test.ts；这里只守卫其余 variant/color 不被覆盖。
     for (const props of [
-      { variant: "default" },
       { variant: "outline" },
       { variant: "light" },
       { variant: "subtle" },
+      { variant: "default", color: "blue" },
       { color: "blue" },
       { variant: "filled", color: "blue" },
     ]) {

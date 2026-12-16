@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
 import { setDisplayCurrency, setDisplayMoneyDecimals } from "../../lib/display-currency";
@@ -98,9 +99,9 @@ export default function SettingsPage() {
           {formatSettingsError(q.error)}
         </p>
         <div className="mt-3 flex items-center gap-3">
-          <button type="button" className="tc-btn" onClick={() => void q.refetch()} disabled={q.isFetching}>
+          <Button type="button" variant="default" onClick={() => void q.refetch()} disabled={q.isFetching}>
             {t("settings.page.retry", { defaultValue: "Retry" })}
-          </button>
+          </Button>
           {q.isFetching && (
             <span className="text-sm text-[var(--tc-muted)]">
               {t("settings.page.retrying", { defaultValue: "Retrying…" })}

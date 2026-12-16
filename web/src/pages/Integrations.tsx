@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import PageHeader from "../components/PageHeader";
 import { queryKeys } from "../lib/query-keys";
@@ -432,33 +433,32 @@ function CapiCardShell({
       )}
 
       <div className="mt-auto flex flex-wrap items-center gap-2">
-        <button
+        <Button
           type="button"
-          className="tc-btn tc-btn-primary"
           onClick={onSave}
           disabled={disabled || busy !== undefined || !dirty || (config.enabled && !config.sourceId.trim())}
           data-testid={`capi-${card.platform}-save`}
         >
           {t("integrations.capi.save")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           onClick={onTest}
           disabled={disabled || !savedReady || dirty || busy !== undefined}
           data-testid={`capi-${card.platform}-test`}
         >
           {t("integrations.capi.test")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           onClick={onSync}
           disabled={disabled || !savedReady || dirty || busy !== undefined}
           data-testid={`capi-${card.platform}-dispatch`}
         >
           {t("integrations.capi.dispatch")}
-        </button>
+        </Button>
       </div>
 
       {notice && (
