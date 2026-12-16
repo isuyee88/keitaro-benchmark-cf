@@ -2,6 +2,41 @@ import { z } from "zod";
 
 export const MODULAR_LANDING_MAX_BYTES = 262_144; // 256 KB
 
+export const LANDING_THEMES = [
+  "rehub-green",
+  "repick-corner",
+  "versus-battle",
+  "coupon-hub",
+  "editorial-presell",
+  "dark-fintech",
+  "minimal-bridge",
+  "mobile-app",
+] as const;
+
+export type LandingThemeId = (typeof LANDING_THEMES)[number];
+
+export const TRAFFIC_CHANNELS = ["cps", "native", "search", "push", "custom"] as const;
+export type TrafficChannelId = (typeof TRAFFIC_CHANNELS)[number];
+
+export const BLOCK_TYPES = [
+  "trust_header",
+  "hero",
+  "offer_box",
+  "top_list",
+  "comparison_table",
+  "versus_box",
+  "rich_media",
+  "quiz",
+  "social_proof",
+  "compliance_footer",
+] as const;
+
+export type ModularBlockType = (typeof BLOCK_TYPES)[number];
+
+export const landingThemeSchema = z.enum(LANDING_THEMES).default("rehub-green");
+export const trafficChannelSchema = z.enum(TRAFFIC_CHANNELS).default("cps");
+export const modularBlockTypeSchema = z.enum(BLOCK_TYPES);
+
 export const modularListItemSchema = z.object({
   rank: z.number().int().min(1).max(100).default(1),
   title: z.string().trim().min(1).max(200),
@@ -10,11 +45,46 @@ export const modularListItemSchema = z.object({
   image: z.string().trim().max(1000).optional().default(""),
   summary: z.string().trim().max(2000).optional().default(""),
   pros: z.array(z.string().trim().max(240)).max(12).optional().default([]),
+  cons: z.array(z.string().trim().max(240)).max(8).optional().default([]),
+  price: z.string().trim().max(64).optional().default(""),
+  couponCode: z.string().trim().max(64).optional().default(""),
   ctaText: z.string().trim().max(80).optional().default("Learn More"),
   ctaUrl: z.string().trim().max(1000).optional().default("{target}"),
 });
 
+export const modularBlockSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  type: modularBlockTypeSchema,
+  enabled: z.boolean().default(true),
+  label: z.string().trim().max(80).optional().default(""),
+  props: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const floatingConfigSchema = z.object({
+  stickyBarEnabled: z.boolean().default(false),
+  stickyBarText: z.string().trim().max(160).optional().default("Limited Time Offer"),
+  stickyBarPrice: z.string().trim().max(40).optional().default(""),
+  stickyBarCtaText: z.string().trim().max(60).optional().default("Claim Offer"),
+  stickyBarCtaUrl: z.string().trim().max(1000).optional().default("{target}"),
+  showAfterScroll: z.boolean().default(true),
+  countdownEnabled: z.boolean().default(false),
+  countdownText: z.string().trim().max(140).optional().default("Special Offer Ends In"),
+  countdownMinutes: z.number().int().min(1).max(1440).default(15),
+  stickyTocEnabled: z.boolean().default(false),
+});
+
+export const trackingConfigSchema = z.object({
+  subIdParams: z.record(z.string().trim().min(1).max(32), z.string().trim().max(120)).default({}),
+  metaPixelId: z.string().trim().max(64).optional().default(""),
+  googleAdsId: z.string().trim().max(64).optional().default(""),
+  taboolaPixelId: z.string().trim().max(64).optional().default(""),
+  tiktokPixelId: z.string().trim().max(64).optional().default(""),
+  customHeadHtml: z.string().max(8192).optional().default(""),
+  trackCtaClicks: z.boolean().default(true),
+});
+
 export const modularContentSchema = z.object({
+  theme: landingThemeSchema.optional().default("rehub-green"),
   title: z.string().trim().max(200).optional().default(""),
   subtitle: z.string().trim().max(500).optional().default(""),
   badge: z.string().trim().max(80).optional().default(""),
@@ -24,10 +94,27 @@ export const modularContentSchema = z.object({
   disclaimer: z.string().trim().max(2000).optional().default(""),
   richBodyHtml: z.string().max(131_072).optional().default(""),
   items: z.array(modularListItemSchema).max(20).optional().default([]),
+  blocks: z.array(modularBlockSchema).max(40).optional().default([]),
+  floating: floatingConfigSchema.optional(),
+  tracking: trackingConfigSchema.optional(),
+});
+
+export const landingTemplatePayloadSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  channel: trafficChannelSchema.optional().default("custom"),
+  description: z.string().trim().max(500).optional().default(""),
+  theme: landingThemeSchema.optional().default("rehub-green"),
+  template_url: z.string().trim().max(1000).nullable().optional().default(null),
+  modular_content_json: z.union([z.string(), modularContentSchema]),
 });
 
 export type ModularListItem = z.infer<typeof modularListItemSchema>;
+export type ModularBlock = z.infer<typeof modularBlockSchema>;
+export type FloatingConfig = z.infer<typeof floatingConfigSchema>;
+export type TrackingConfig = z.infer<typeof trackingConfigSchema>;
 export type ModularContent = z.infer<typeof modularContentSchema>;
+export type ModularContentInput = z.input<typeof modularContentSchema>;
+export type LandingTemplatePayload = z.infer<typeof landingTemplatePayloadSchema>;
 
 export function parseModularContent(raw: unknown): ModularContent | null {
   if (raw == null || raw === "") return null;
@@ -115,6 +202,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
 function isAllowedUrlAttr(attrName: string, trimmed: string): boolean {
   if (attrName === "src" && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
   if (trimmed === "{target}" || trimmed.startsWith("{target}")) return true;
+  if (/^\{(click_id|subid|campaign_id)\}/i.test(trimmed)) return true;
   return SAFE_URL_PROTOCOLS.test(trimmed);
 }
 
