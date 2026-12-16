@@ -34,6 +34,8 @@ import { safeIndependentOfferUrl } from "./independent-offer-url";
 import { rewriteLandingCta } from "./landing-cta";
 import { fetchPreloadLandingHtml, injectBaseHref, type PreloadFetch } from "./landing-preload";
 import { writeProgressionEvent } from "./progression-ae";
+import { buildGateHandoffResponse } from "./landing-gate-handoff";
+import { isGateEnabled } from "./landing-hmac-gate";
 import { mainSettingsSchema, privacySettingsSchema } from "./settings";
 import { loadRuntimeSettings } from "./runtime-settings";
 import type { VisitorPairedRow } from "./visitor-binding";
@@ -528,19 +530,41 @@ function referenceFor(version: FlowDeliveryVersion, landingId: string): LandingR
   const pair = version.pairs.find((row) => row.weight > 0 && row.landingId === landingId);
   return pair?.landingVersionId ? { landingId, landingVersionId: pair.landingVersionId } : undefined;
 }
-async function landingFor(db: D1Database, reference: LandingReference): Promise<LandingDeliveryVersion | null> {
+interface LandingGateMeta {
+  gate_enabled?: number | null;
+  gate_mode?: string | null;
+  gate_ttl_seconds?: number | null;
+}
+
+async function landingFor(
+  db: D1Database,
+  reference: LandingReference,
+): Promise<{ landing: LandingDeliveryVersion; gate: LandingGateMeta } | null> {
   const landing = await storage(() =>
     loadLandingDeliveryVersion(primary(db), reference.landingId, reference.landingVersionId),
   );
   if (!landing) return null;
   const current = await storage(() =>
-    queryOne<{ type: string }>(
+    queryOne<{
+      type: string;
+      gate_enabled?: number | null;
+      gate_mode?: string | null;
+      gate_ttl_seconds?: number | null;
+    }>(
       primary(db),
-      "SELECT type FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
+      "SELECT type, gate_enabled, gate_mode, gate_ttl_seconds FROM landings WHERE id=? AND state='active' AND archived_at IS NULL",
       [reference.landingId],
     ),
   );
-  return current?.type === landing.delivery.kind ? landing : null;
+  if (current?.type !== landing.delivery.kind) return null;
+  return {
+    landing,
+    gate: {
+      gate_enabled: current.gate_enabled,
+      gate_mode: current.gate_mode,
+      gate_ttl_seconds: current.gate_ttl_seconds,
+    },
+  };
 }
 function observeLanding(
   env: Env,
@@ -671,8 +695,9 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
       );
     const reference = referenceFor(version, landingId);
     if (!reference) return unavailable();
-    const landing = await landingFor(env.DB, reference);
-    if (!landing) return unavailable();
+    const landingResolved = await landingFor(env.DB, reference);
+    if (!landingResolved) return unavailable();
+    const { landing, gate } = landingResolved;
     const before = version.offerSelection === "before_click";
     // #perf 与主 302 同一把容量缓存：CTA 交付同样不该逐击付跨区 D1 往返。
     // cacheBase 传真实请求 origin —— Cache API 只接受本 zone 内 URL，否则 L1 静默失效。
@@ -756,27 +781,47 @@ export async function prepareDeliveryEntry(env: Env, input: DeliveryEntryInput):
     } else {
       const token = await encryptExternalCtaToken(payload, env.CLICK_TOKEN_SECRET);
       url = buildLandingRedirectUrl(landing.delivery.url, token, input.audience, macros);
-      let middlewareTemplate = "";
-      if (landing.delivery.redirectType === "middleware") {
-        // 仅 middleware 类型才按需读 runtimeSettings，保持普通点击零额外 KV 读。
-        const rt = await loadRuntimeSettings(env).catch(() => null);
-        middlewareTemplate = rt?.main?.redirectionMiddlewareUrl ?? "";
+      const gateEnabled = isGateEnabled({
+        landingId,
+        gate_enabled: gate.gate_enabled,
+        gate_mode: gate.gate_mode,
+      });
+      const handoff = gateEnabled
+        ? await buildGateHandoffResponse(env, {
+            sourceUrl: input.audience,
+            targetUrl: url,
+            landingId,
+            campaignId: version.campaignId,
+            clickId: input.root.clickId,
+            ttlSec: gate.gate_ttl_seconds ?? undefined,
+          })
+        : null;
+      if (handoff) {
+        response = handoff;
+        responseKind = response.status === 302 ? "http302" : "js";
+      } else {
+        let middlewareTemplate = "";
+        if (landing.delivery.redirectType === "middleware") {
+          // 仅 middleware 类型才按需读 runtimeSettings，保持普通点击零额外 KV 读。
+          const rt = await loadRuntimeSettings(env).catch(() => null);
+          middlewareTemplate = rt?.main?.redirectionMiddlewareUrl ?? "";
+        }
+        response = createLandingRedirectResponse(
+          url,
+          landing.delivery.redirectType,
+          input.audience,
+          token,
+          "entry",
+          middlewareTemplate,
+        );
+        responseKind =
+          landing.delivery.redirectType === "302" ||
+          (landing.delivery.redirectType === "middleware" && response.status === 302)
+            ? "http302"
+            : landing.delivery.redirectType === "js"
+              ? "js"
+              : "meta";
       }
-      response = createLandingRedirectResponse(
-        url,
-        landing.delivery.redirectType,
-        input.audience,
-        token,
-        "entry",
-        middlewareTemplate,
-      );
-      responseKind =
-        landing.delivery.redirectType === "302" ||
-        (landing.delivery.redirectType === "middleware" && response.status === 302)
-          ? "http302"
-          : landing.delivery.redirectType === "js"
-            ? "js"
-            : "meta";
     }
     if (!suppressObserve) {
       observeLanding(env, input, version, input.root, landingId, responseKind, flags.observe, nowMs);
@@ -818,7 +863,7 @@ export async function prepareDeliveryContinuation(
     const current = await loadCurrentFlowCached(env, version);
     const reference = referenceFor(version, p.landingId);
     if (!current || !reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
-    const landing = await landingFor(env.DB, reference);
+    const landing = (await landingFor(env.DB, reference))?.landing ?? null;
     const expectedTransport =
       landing?.delivery.kind === "local" || landing?.delivery.kind === "preload" ? "internal" : "external";
     if (!landing || input.transport !== expectedTransport) return unavailable();
@@ -908,7 +953,7 @@ export async function prepareLandingBridge(env: Env, input: LandingBridgeInput):
     if (!(await loadCurrentFlowCached(env, version))) return unavailable();
     const reference = referenceFor(version, p.landingId);
     if (!reference || reference.landingVersionId !== p.landingVersionId) return unavailable();
-    const landing = await landingFor(env.DB, reference);
+    const landing = (await landingFor(env.DB, reference))?.landing ?? null;
     if (!landing || landing.delivery.kind !== "redirect" || landing.delivery.redirectType !== "double_meta")
       return unavailable();
     const url = buildLandingRedirectUrl(

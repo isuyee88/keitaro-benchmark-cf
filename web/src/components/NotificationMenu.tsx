@@ -73,7 +73,7 @@ export default function NotificationMenu() {
           <span
             aria-hidden="true"
             data-testid="notifications-badge"
-            className="absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[var(--tc-danger)] px-0.5 text-[10px] font-semibold leading-none text-[var(--tc-text-invert)] ring-2 ring-[var(--tc-topbar)]"
+            className="absolute right-0.5 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--tc-danger-filled)] px-1 text-xs font-semibold leading-none text-[var(--tc-on-danger)] ring-2 ring-[var(--tc-topbar)]"
           >
             {unread > 9 ? "9+" : unread}
           </span>

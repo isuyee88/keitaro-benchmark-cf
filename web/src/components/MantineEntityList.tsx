@@ -2691,7 +2691,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                         {position >= 0 && (
                           <>
                             <ActionIcon
-                              size="xs"
+                              size="md"
                               variant="subtle"
                               color="gray"
                               className="tc-entity-column-grip"

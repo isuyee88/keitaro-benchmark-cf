@@ -1,15 +1,33 @@
+/**
+ * @module shared/flow-schema
+ * Flow schema modes, action types, campaign transfer validation, and target resolution.
+ */
 /** Schema mode is derived from targets, not the historical schema_type delivery field. */
 export type FlowSchemaMode = "landings" | "direct" | "action";
+/** Supported non-redirect flow action identifiers. */
 export const FLOW_ACTION_TYPES = ["show_text", "show_html", "show_404", "do_nothing", "send_to_campaign"] as const;
+/** Union of supported flow action type strings. */
 export type FlowActionType = (typeof FLOW_ACTION_TYPES)[number];
+/** How landings and offers are paired within a flow. */
 export type LandingOfferMode = "paired" | "independent";
 
+/**
+ * Extracts a trimmed target campaign ID from a flow action payload, or `null` if absent.
+ * @param value - Raw target campaign ID value.
+ * @returns Normalized target campaign ID or `null`.
+ */
 export function campaignTransferTargetId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const target = value.trim();
   return /^[1-9]\d{0,18}$/.test(target) ? target : null;
 }
 
+/**
+ * Validates a `send_to_campaign` target ID against missing or self-referential values.
+ * @param value - Candidate target campaign ID.
+ * @param sourceCampaignId - Owning campaign ID to prevent self-transfer loops.
+ * @returns Validation error message, or `null` if valid.
+ */
 export function campaignTransferTargetError(value: unknown, sourceCampaignId?: string | null): string | null {
   const target = campaignTransferTargetId(value);
   if (!target) return "Choose a valid target Campaign.";
@@ -17,6 +35,7 @@ export function campaignTransferTargetError(value: unknown, sourceCampaignId?: s
   return null;
 }
 
+/** Normalized flow schema configuration read by both UI and click router. */
 export interface FlowSchemaInput {
   directUrl?: string | null;
   actionType?: string | null;
@@ -28,6 +47,11 @@ export interface FlowSchemaInput {
   offerPool?: readonly unknown[] | null;
 }
 
+/**
+ * Determines the effective flow schema mode and detects mutually exclusive field conflicts.
+ * @param input - Flow schema input.
+ * @returns Resolved mode and conflict flag.
+ */
 export function inspectFlowSchema(input: FlowSchemaInput): { mode: FlowSchemaMode; conflicts: boolean } {
   const direct = Boolean(input.directUrl?.trim());
   const action = Boolean(input.actionType?.trim());
@@ -48,6 +72,12 @@ export function flowModeUnavailable(mode: unknown): boolean {
   return mode !== undefined && mode !== "paired" && mode !== "independent";
 }
 
+/**
+ * Validates a direct redirect URL (supports relative paths, HTTP(S) URLs, and `{macro}` placeholders).
+ * @param value - Raw URL string.
+ * @param requestUrl - Optional base request URL for relative resolution.
+ * @returns `true` if valid.
+ */
 export function validFlowDirectUrl(value: string, requestUrl?: string): boolean {
   try {
     const target = new URL(value);
@@ -63,6 +93,7 @@ export function validFlowDirectUrl(value: string, requestUrl?: string): boolean 
   }
 }
 
+/** Resolved runtime target produced by `resolveFlowTarget`. */
 export type FlowTarget =
   { mode: "direct"; directUrl: string } | { mode: "action"; actionType: FlowActionType } | { mode: "landings" };
 

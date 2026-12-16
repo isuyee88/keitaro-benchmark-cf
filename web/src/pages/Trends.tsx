@@ -582,6 +582,7 @@ export default function Trends() {
               type="button"
               variant="default"
               size="input-sm"
+              disabled={isFetching}
               aria-label={t("trends.refresh", { defaultValue: "Refresh" })}
               onClick={() => void refetch()}
             >
@@ -843,7 +844,7 @@ export default function Trends() {
         page={safePage + 1}
         onPage={(next) => changePage(next - 1)}
         onExport={exportCsv}
-        exportDisabled={data.length === 0}
+        exportDisabled={data.length === 0 || isFetching || Boolean(error)}
       />
 
       {/* #546：AE 采样加权与 14 KiB 超限丢弃披露（估算口径）。 */}

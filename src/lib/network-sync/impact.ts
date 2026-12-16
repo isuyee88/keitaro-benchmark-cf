@@ -51,6 +51,15 @@ function mapImpactItem(item: ImpactCampaignItem): ExternalOfferRecord | null {
   };
 }
 
+function resolveNextImpactPageUrl(nextUri: string | null | undefined, base: string, baseOrigin: string): string | null {
+  if (!nextUri) return null;
+  const resolved = new URL(nextUri, base);
+  if (resolved.origin !== baseOrigin) {
+    throw new Error("Impact pagination URL origin mismatch");
+  }
+  return resolved.toString();
+}
+
 function buildImpactAuthHeader(apiKey: string): string {
   const trimmed = apiKey.trim();
   if (trimmed.includes(":")) return `Basic ${btoa(trimmed)}`;
@@ -63,6 +72,7 @@ export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promi
   const out: ExternalOfferRecord[] = [];
   const base = opts.apiUrl.trim();
   if (!base || !opts.apiKey.trim()) throw new Error("Impact apiUrl and apiKey required");
+  const baseOrigin = new URL(base).origin;
 
   let nextUrl: string | null = base;
   for (let page = 1; page <= maxPages && nextUrl; page++) {
@@ -77,9 +87,7 @@ export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promi
       const mapped = mapImpactItem(item);
       if (mapped) out.push(mapped);
     }
-    const nextUri = body["@nextpageuri"] ?? body.NextPageUri ?? null;
-    if (!nextUri) break;
-    nextUrl = new URL(nextUri, base).toString();
+    nextUrl = resolveNextImpactPageUrl(body["@nextpageuri"] ?? body.NextPageUri, base, baseOrigin);
   }
   return out;
 }

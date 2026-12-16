@@ -154,8 +154,11 @@ export default function DateRange({
     return `${new Date(anchor + TZ_OFFSET_MS).toISOString().slice(0, 7)}-01`;
   });
   const initialSinceIso = value.kind === "custom" ? value.range.sinceIso : rangeSinceIso(value, now);
-  const initialUntilIso =
+  const rawInitialUntilIso =
     value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value, now) ?? new Date(now).toISOString());
+  const parsedInitialUntil = Date.parse(rawInitialUntilIso);
+  const initialUntilIso =
+    Number.isFinite(parsedInitialUntil) && parsedInitialUntil > now ? new Date(now).toISOString() : rawInitialUntilIso;
   const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSinceIso));
   const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntilIso));
   const [customError, setCustomError] = useState("");
@@ -341,6 +344,18 @@ export default function DateRange({
           <DatePicker
             type="range"
             allowSingleDateInRange
+            size={isNarrow ? "md" : "sm"}
+            styles={
+              isNarrow
+                ? {
+                    day: { minWidth: 44, minHeight: 44, width: 44, height: 44 },
+                    calendarHeaderControl: { minWidth: 44, minHeight: 44 },
+                    calendarHeaderLevel: { minHeight: 44 },
+                    monthsListControl: { minHeight: 44 },
+                    yearsListControl: { minHeight: 44 },
+                  }
+                : undefined
+            }
             numberOfColumns={isNarrow ? 1 : 2}
             date={cursorYmd}
             onDateChange={setCursorYmd}

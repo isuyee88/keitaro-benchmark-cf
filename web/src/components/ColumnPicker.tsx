@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ActionIcon, Button, Popover } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./icons";
@@ -74,6 +74,13 @@ export default function ColumnPicker<K extends string>({
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const applyReorder = onReorder ?? onChange;
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
+  const someSelected = filtered.some((c) => visible.includes(c.key));
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected && !allSelected;
+    }
+  }, [someSelected, allSelected]);
   return (
     <Popover
       /* #447：受控 open——非受控时父层重渲染（如窄视口关侧栏后全选列）会把面板关掉，
@@ -133,6 +140,7 @@ export default function ColumnPicker<K extends string>({
         {onChange && (
           <label className="tc-column-picker-select-all mb-2 flex items-center gap-2 border-b border-[var(--tc-border)] pb-2 text-sm">
             <input
+              ref={selectAllRef}
               type="checkbox"
               className="tc-check-hit"
               checked={allSelected}

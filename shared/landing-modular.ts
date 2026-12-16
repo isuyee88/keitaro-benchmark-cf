@@ -1,7 +1,13 @@
+/**
+ * @module shared/landing-modular
+ * Zod schemas and TypeScript contracts for modular landing page templates.
+ */
 import { z } from "zod";
 
+/** Maximum byte size (256 KiB) for serialized modular landing content. */
 export const MODULAR_LANDING_MAX_BYTES = 262_144; // 256 KB
 
+/** Supported visual theme identifiers for modular landings. */
 export const LANDING_THEMES = [
   "rehub-green",
   "repick-corner",
@@ -13,11 +19,15 @@ export const LANDING_THEMES = [
   "mobile-app",
 ] as const;
 
+/** Union of supported modular landing theme IDs. */
 export type LandingThemeId = (typeof LANDING_THEMES)[number];
 
+/** Supported traffic channel categories for modular landings. */
 export const TRAFFIC_CHANNELS = ["cps", "native", "search", "push", "custom"] as const;
+/** Union of supported traffic channel IDs. */
 export type TrafficChannelId = (typeof TRAFFIC_CHANNELS)[number];
 
+/** Supported modular landing page block types. */
 export const BLOCK_TYPES = [
   "trust_header",
   "hero",
@@ -31,12 +41,17 @@ export const BLOCK_TYPES = [
   "compliance_footer",
 ] as const;
 
+/** Union of supported modular block type strings. */
 export type ModularBlockType = (typeof BLOCK_TYPES)[number];
 
+/** Zod schema for landing theme selection with default fallback. */
 export const landingThemeSchema = z.enum(LANDING_THEMES).default("rehub-green");
+/** Zod schema for traffic channel selection with default fallback. */
 export const trafficChannelSchema = z.enum(TRAFFIC_CHANNELS).default("cps");
+/** Zod schema validating modular block type identifiers. */
 export const modularBlockTypeSchema = z.enum(BLOCK_TYPES);
 
+/** Zod schema for a single item inside list-based modular blocks. */
 export const modularListItemSchema = z.object({
   rank: z.number().int().min(1).max(100).default(1),
   title: z.string().trim().min(1).max(200),
@@ -52,6 +67,7 @@ export const modularListItemSchema = z.object({
   ctaUrl: z.string().trim().max(1000).optional().default("{target}"),
 });
 
+/** Zod schema for a modular landing block entry. */
 export const modularBlockSchema = z.object({
   id: z.string().trim().min(1).max(64),
   type: modularBlockTypeSchema,
@@ -60,6 +76,7 @@ export const modularBlockSchema = z.object({
   props: z.record(z.string(), z.unknown()).default({}),
 });
 
+/** Zod schema for floating CTA/bar configuration on modular landings. */
 export const floatingConfigSchema = z.object({
   stickyBarEnabled: z.boolean().default(false),
   stickyBarText: z.string().trim().max(160).optional().default("Limited Time Offer"),
@@ -73,6 +90,7 @@ export const floatingConfigSchema = z.object({
   stickyTocEnabled: z.boolean().default(false),
 });
 
+/** Zod schema for client-side tracking pixels and click-id propagation settings. */
 export const trackingConfigSchema = z.object({
   subIdParams: z.record(z.string().trim().min(1).max(32), z.string().trim().max(120)).default({}),
   metaPixelId: z.string().trim().max(64).optional().default(""),
@@ -83,6 +101,7 @@ export const trackingConfigSchema = z.object({
   trackCtaClicks: z.boolean().default(true),
 });
 
+/** Zod schema for the complete modular landing content payload. */
 export const modularContentSchema = z.object({
   theme: landingThemeSchema.optional().default("rehub-green"),
   title: z.string().trim().max(200).optional().default(""),
@@ -99,6 +118,7 @@ export const modularContentSchema = z.object({
   tracking: trackingConfigSchema.optional(),
 });
 
+/** Zod schema for landing template API/storage payloads. */
 export const landingTemplatePayloadSchema = z.object({
   name: z.string().trim().min(1).max(120),
   channel: trafficChannelSchema.optional().default("custom"),
@@ -108,14 +128,26 @@ export const landingTemplatePayloadSchema = z.object({
   modular_content_json: z.union([z.string(), modularContentSchema]),
 });
 
+/** Inferred type for a modular list item. */
 export type ModularListItem = z.infer<typeof modularListItemSchema>;
+/** Inferred type for a modular landing block. */
 export type ModularBlock = z.infer<typeof modularBlockSchema>;
+/** Inferred type for floating CTA/bar settings. */
 export type FloatingConfig = z.infer<typeof floatingConfigSchema>;
+/** Inferred type for modular landing tracking settings. */
 export type TrackingConfig = z.infer<typeof trackingConfigSchema>;
+/** Inferred validated modular landing content object. */
 export type ModularContent = z.infer<typeof modularContentSchema>;
+/** Inferred raw input accepted by `modularContentSchema`. */
 export type ModularContentInput = z.input<typeof modularContentSchema>;
+/** Inferred landing template payload type. */
 export type LandingTemplatePayload = z.infer<typeof landingTemplatePayloadSchema>;
 
+/**
+ * Parses raw JSON or object input into a validated `ModularContent` object, or `null` on failure.
+ * @param raw - Unknown input value.
+ * @returns Validated modular content or `null`.
+ */
 export function parseModularContent(raw: unknown): ModularContent | null {
   if (raw == null || raw === "") return null;
   let value: unknown = raw;

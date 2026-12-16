@@ -1,5 +1,7 @@
 import type { Env } from "../../types";
+import { invalidateKvKey } from "../../infra/cache";
 import { executeSql, queryAll, queryOne, type DbLike } from "../../infra/db";
+import { invalidateCompiledLandingsForOffer } from "../landing-offer-inline";
 import { decryptCredential } from "../credential-vault";
 import { sendFeishuAlarmCard, type FeishuAlarmCard } from "../feishu-alarm";
 import { fetchImpactOffers } from "./impact";
@@ -18,6 +20,11 @@ interface NetworkSyncRow {
 interface ExistingOfferRow {
   id: string | number;
   name: string;
+  url?: string | null;
+  payout?: number | null;
+  currency?: string | null;
+  status?: string | null;
+  country?: string | null;
   values_json?: string | null;
   metadata_json?: string | null;
   sync_locked_fields?: string | null;
@@ -140,15 +147,27 @@ async function recordSyncLog(
   );
 }
 
+function resolveSyncedOfferFields(existing: ExistingOfferRow, rec: ExternalOfferRecord, locked: Set<string>) {
+  return {
+    name: locked.has("name") ? existing.name : rec.name,
+    url: locked.has("url") ? (existing.url ?? rec.url) : rec.url,
+    payout: locked.has("payout") ? (existing.payout ?? rec.payout) : rec.payout,
+    currency: locked.has("currency") ? (existing.currency ?? rec.currency) : rec.currency,
+    status: locked.has("status") ? (existing.status ?? rec.status) : rec.status,
+    country: locked.has("country") ? (existing.country ?? null) : (rec.country ?? existing.country ?? null),
+    valuesJson: mergeOfferValuesJson(existing.values_json, rec, locked),
+  };
+}
+
 async function upsertSyncedOffer(
   db: DbLike,
   networkId: string,
   rec: ExternalOfferRecord,
   nowIso: string,
-): Promise<"inserted" | "updated" | "locked_partial"> {
+): Promise<{ kind: "inserted" | "updated" | "locked_partial"; offerId?: string }> {
   const existing = await queryOne<ExistingOfferRow>(
     db,
-    `SELECT id, name, values_json, metadata_json, sync_locked_fields
+    `SELECT id, name, url, payout, currency, status, country, values_json, metadata_json, sync_locked_fields
        FROM offers
       WHERE CAST(network_id AS TEXT) = ? AND external_offer_id = ? AND archived_at IS NULL
       LIMIT 1`,
@@ -174,21 +193,30 @@ async function upsertSyncedOffer(
         nowIso,
       ],
     );
-    return "inserted";
+    return { kind: "inserted" };
   }
 
   const locked = parseLockedFields(existing.sync_locked_fields);
-  const nextName = locked.has("name") ? existing.name : rec.name;
-  const nextValues = mergeOfferValuesJson(existing.values_json, rec, locked);
+  const resolved = resolveSyncedOfferFields(existing, rec, locked);
   await executeSql(
     db,
     `UPDATE offers
-        SET name = ?, url = ?, payout = ?, currency = ?, status = ?, country = COALESCE(?, country),
+        SET name = ?, url = ?, payout = ?, currency = ?, status = ?, country = ?,
             values_json = ?, updated_at = ?
       WHERE id = ?`,
-    [nextName, rec.url, rec.payout, rec.currency, rec.status, rec.country ?? null, nextValues, nowIso, existing.id],
+    [
+      resolved.name,
+      resolved.url,
+      resolved.payout,
+      resolved.currency,
+      resolved.status,
+      resolved.country,
+      resolved.valuesJson,
+      nowIso,
+      existing.id,
+    ],
   );
-  return locked.size > 0 ? "locked_partial" : "updated";
+  return { kind: locked.size > 0 ? "locked_partial" : "updated", offerId: String(existing.id) };
 }
 
 async function fetchOffersWithBreaker(
@@ -226,6 +254,7 @@ async function fetchOffersWithBreaker(
 }
 
 async function applySyncedOffersBatch(
+  env: Partial<Env>,
   db: DbLike,
   networkId: string,
   adapter: NetworkSyncAdapter,
@@ -235,13 +264,25 @@ async function applySyncedOffersBatch(
   let inserted = 0;
   let updated = 0;
   let skippedLocked = 0;
+  const updatedOfferIds: string[] = [];
   for (const rec of records) {
     const outcome = await upsertSyncedOffer(db, networkId, rec, nowIso);
-    if (outcome === "inserted") inserted++;
+    if (outcome.kind === "inserted") inserted++;
     else {
       updated++;
-      if (outcome === "locked_partial") skippedLocked++;
+      if (outcome.offerId) updatedOfferIds.push(outcome.offerId);
+      if (outcome.kind === "locked_partial") skippedLocked++;
     }
+  }
+  if (env.LANDING_PAGE_CACHE && updatedOfferIds.length > 0) {
+    await Promise.all(
+      updatedOfferIds.map((offerId) =>
+        invalidateCompiledLandingsForOffer(env.LANDING_PAGE_CACHE, db as D1Database, offerId).catch(() => undefined),
+      ),
+    );
+  }
+  if (env.DOMAIN_CONFIG_CACHE && (inserted > 0 || updated > 0)) {
+    await invalidateKvKey(env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1").catch(() => false);
   }
   const summary = `Synced ${records.length} offers (${inserted} inserted, ${updated} updated, ${skippedLocked} with locked fields preserved)`;
   await recordSyncLog(db, networkId, "ok", summary, nowIso);
@@ -288,5 +329,5 @@ export async function syncNetworkOffersFromAdapter(
 
   const fetched = await fetchOffersWithBreaker(env, db, network, adapter, apiKey, fetchImpl, nowIso);
   if (!fetched.ok) return fetched.result;
-  return applySyncedOffersBatch(db, networkId, adapter, fetched.records, nowIso);
+  return applySyncedOffersBatch(env, db, networkId, adapter, fetched.records, nowIso);
 }

@@ -1,3 +1,7 @@
+/**
+ * @module shared/bot-ua
+ * Literal-only User-Agent bot detection rules shared between editor and runtime.
+ */
 /** Literal-only UA rules shared by the editor and runtime. No remote regex executes on clicks. */
 export interface BotUaRule {
   id: string;
@@ -9,11 +13,19 @@ export interface BotUaRule {
   comment: string;
 }
 
+/** Maximum number of structured bot UA rules permitted in settings. */
 export const BOT_UA_RULE_LIMIT = 1000;
+/** Maximum UTF-8 byte size for serialized UA rule arrays. */
 export const BOT_UA_CATALOG_BYTE_LIMIT = 400_000;
 // Two complete snapshots share one audit row. Leave room for other fields and metadata.
+/** Maximum UTF-8 byte size for combined bot settings snapshots. */
 export const BOT_SETTINGS_BYTE_LIMIT = 500_000;
 
+/**
+ * Validates a list of bot UA rules for ID uniqueness, pattern bounds, and size limits.
+ * @param rules - Candidate UA rule definitions.
+ * @returns Validation error message, or `null` if valid.
+ */
 export function validateUaRules(rules: readonly BotUaRule[]): string | null {
   if (rules.length > BOT_UA_RULE_LIMIT) return `Use at most ${BOT_UA_RULE_LIMIT} UA rules.`;
   const ids = new Set<string>();
@@ -69,6 +81,12 @@ interface CompiledRules {
 // Cached by immutable config-array identity; old snapshots can be garbage-collected.
 const compiled = new WeakMap<readonly BotUaRule[], CompiledRules>();
 
+/**
+ * Matches a User-Agent string against enabled literal UA rules (exact, prefix, or contains).
+ * @param ua - Incoming User-Agent header value.
+ * @param rules - Configured bot UA rules.
+ * @returns First matching rule, or `null` if none matched.
+ */
 export function matchUaRule(ua: string, rules: readonly BotUaRule[] = []): BotUaRule | null {
   if (!ua || rules.length === 0) return null;
   let index = compiled.get(rules);

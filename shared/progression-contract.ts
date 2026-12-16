@@ -1,3 +1,7 @@
+/**
+ * @module shared/progression-contract
+ * Zod schema and TypeScript type for progression telemetry events.
+ */
 import { z } from "zod";
 import { isClickIdIdentity } from "./click-id";
 import { PROGRESSION_SCHEMA } from "./progression-constants";
@@ -21,6 +25,7 @@ const isoUtc = z.string().refine((value) => {
   return Number.isFinite(ms) && new Date(ms).toISOString() === value;
 });
 
+/** Zod schema validating an incoming progression telemetry event. */
 export const progressionEventSchema = z
   .object({
     schema: z.literal(PROGRESSION_SCHEMA),
@@ -57,4 +62,5 @@ export const progressionEventSchema = z
       : event.actualOfferId !== "" && event.responseKind !== "html" && event.fromLanding === (event.landingId !== ""),
   );
 
+/** Validated progression telemetry event payload. */
 export type ProgressionEvent = z.infer<typeof progressionEventSchema>;

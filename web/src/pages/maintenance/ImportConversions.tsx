@@ -5,6 +5,7 @@
 // 未发送，显式从第一个未知片续传。任一输入（文件/映射）变化都递增代数（generation），
 // 旧代 run 永久失效（即使指纹回退），旧请求的晚回执不能回灌。state 一律用新对象提交。
 // 启动一次新文件读取即失效旧实例，只有最近一次选择的读取结果会更新视图。
+import { Button, FileButton, NativeSelect, Textarea, UnstyledButton } from "@mantine/core";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
@@ -70,7 +71,7 @@ export default function ImportConversions() {
   // 读取新文件期间为 true（渲染用）；与 readingRef 同步，阻止读文件时导入旧文件。
   const [reading, setReading] = useState(false);
   const [pasteText, setPasteText] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
+  const resetFileRef = useRef<() => void>(null);
   const fieldLabel = (field: { key: string; label: string }) =>
     t(`maintenance.import.field.${field.key}`, { defaultValue: field.label });
   // runRef/genRef/fingerprintRef 是同步事实源（React state 为渲染快照）。
@@ -450,7 +451,7 @@ export default function ImportConversions() {
           <h2 className="text-base font-medium">
             {t("maintenance.import.pasteTitle", { defaultValue: "Paste conversion rows" })}
           </h2>
-          <button
+          <UnstyledButton
             type="button"
             className="tc-link"
             data-testid="import-sample"
@@ -460,10 +461,15 @@ export default function ImportConversions() {
             }}
           >
             {t("maintenance.import.loadSample", { defaultValue: "Load sample" })}
-          </button>
-          <button type="button" className="tc-link" data-testid="import-template-download" onClick={downloadTemplate}>
+          </UnstyledButton>
+          <UnstyledButton
+            type="button"
+            className="tc-link"
+            data-testid="import-template-download"
+            onClick={downloadTemplate}
+          >
             {t("maintenance.import.downloadSample", { defaultValue: "Download CSV sample" })}
-          </button>
+          </UnstyledButton>
         </div>
         <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-[var(--tc-muted)]">
           <li>
@@ -519,52 +525,51 @@ export default function ImportConversions() {
         >
           {IMPORT_SAMPLE_TEXT}
         </pre>
-        <label htmlFor="import-paste" className="mb-1 block text-sm font-medium">
-          {t("maintenance.import.pasteLabel", { defaultValue: "Paste conversions" })}
-        </label>
-        <textarea
+        <Textarea
           id="import-paste"
+          label={t("maintenance.import.pasteLabel", { defaultValue: "Paste conversions" })}
           data-testid="import-paste"
-          className="tc-input mb-3 min-h-[120px] w-full font-mono text-xs"
+          className="mb-3"
+          classNames={{ input: "min-h-[120px] font-mono text-xs" }}
           value={pasteText}
           onChange={(e) => setPasteText(e.target.value)}
           placeholder={IMPORT_SAMPLE_TEXT}
         />
         <div className="flex flex-wrap items-center gap-3">
-          <button
+          <Button
             type="button"
-            className="tc-btn"
+            variant="default"
             data-testid="import-paste-apply"
             disabled={reading || busyLocked}
             onClick={applyPaste}
           >
             {t("maintenance.import.usePasted", { defaultValue: "Use pasted rows" })}
-          </button>
+          </Button>
           {pasteText && (
-            <button type="button" className="tc-link" onClick={() => setPasteText("")}>
+            <UnstyledButton type="button" className="tc-link" onClick={() => setPasteText("")}>
               {t("maintenance.import.clearPasted", { defaultValue: "Clear pasted text" })}
-            </button>
+            </UnstyledButton>
           )}
         </div>
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <input
-          ref={fileRef}
-          type="file"
+        <FileButton
+          resetRef={resetFileRef}
           accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
-          className="sr-only"
-          data-testid="import-file"
-          onChange={(e) => {
+          inputProps={{ "data-testid": "import-file" } as React.InputHTMLAttributes<HTMLInputElement>}
+          onChange={(picked) => {
             // #1547：选完即清空 input value，使同一文件再次选择也能触发 change 重新读取。
-            const picked = e.target.files?.[0];
-            e.target.value = "";
-            void onFile(picked);
+            resetFileRef.current?.();
+            void onFile(picked ?? undefined);
           }}
-        />
-        <button type="button" className="tc-btn" onClick={() => fileRef.current?.click()}>
-          {t("maintenance.import.chooseFile", { defaultValue: "Choose CSV / TSV" })}
-        </button>
+        >
+          {(props) => (
+            <Button type="button" variant="default" {...props}>
+              {t("maintenance.import.chooseFile", { defaultValue: "Choose CSV / TSV" })}
+            </Button>
+          )}
+        </FileButton>
         {file && (
           <span className="text-sm text-[var(--tc-muted)]" data-testid="import-file-name">
             {t("maintenance.import.dataRows", {
@@ -575,7 +580,7 @@ export default function ImportConversions() {
           </span>
         )}
         {file && (
-          <button
+          <UnstyledButton
             type="button"
             className="tc-link ml-auto"
             onClick={() => {
@@ -593,7 +598,7 @@ export default function ImportConversions() {
             }}
           >
             {t("maintenance.import.clear", { defaultValue: "Clear" })}
-          </button>
+          </UnstyledButton>
         )}
       </div>
 
@@ -616,11 +621,11 @@ export default function ImportConversions() {
                   {fieldLabel(f)}
                   {f.required && <span className="text-[var(--tc-danger-accent)]"> *</span>}
                 </span>
-                <select
+                <NativeSelect
                   aria-label={fieldLabel(f)}
                   data-testid={`import-map-${f.key}`}
-                  className="tc-select w-full"
-                  value={mapping[f.key] ?? ""}
+                  className="w-full"
+                  value={mapping[f.key] == null ? "" : String(mapping[f.key])}
                   onChange={(e) => {
                     const v = e.target.value;
                     const nextMapping = { ...mapping, [f.key]: v === "" ? undefined : Number(v) };
@@ -629,14 +634,14 @@ export default function ImportConversions() {
                     // 映射变化：结束旧代 run 快照（保留已确认汇总但清 running），允许新代合法导入。
                     invalidateInput();
                   }}
-                >
-                  <option value="">{t("maintenance.import.notMapped", { defaultValue: "— not mapped —" })}</option>
-                  {file.headers.map((h, i) => (
-                    <option key={`${h}-${i}`} value={i}>
-                      {h || t("maintenance.import.columnN", { n: i + 1, defaultValue: `Column ${i + 1}` })}
-                    </option>
-                  ))}
-                </select>
+                  data={[
+                    { value: "", label: t("maintenance.import.notMapped", { defaultValue: "— not mapped —" }) },
+                    ...file.headers.map((h, i) => ({
+                      value: String(i),
+                      label: h || t("maintenance.import.columnN", { n: i + 1, defaultValue: `Column ${i + 1}` }),
+                    })),
+                  ]}
+                />
               </label>
             ))}
           </div>
@@ -670,9 +675,9 @@ export default function ImportConversions() {
           </div>
 
           <div className="mb-4 flex items-center gap-3">
-            <button
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               data-testid="import-validate"
               disabled={!mappedRequired || busyLocked}
               onClick={() => void runValidate()}
@@ -680,10 +685,9 @@ export default function ImportConversions() {
               {busy === "validate"
                 ? t("maintenance.import.validating", { defaultValue: "Validating…" })
                 : t("maintenance.import.validate", { defaultValue: "Validate" })}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="tc-btn tc-btn-primary"
               data-testid="import-run"
               disabled={!mappedRequired || busyLocked || run?.running === true}
               onClick={() => void runImport("auto")}
@@ -691,11 +695,11 @@ export default function ImportConversions() {
               {busy === "import"
                 ? t("maintenance.import.importing", { defaultValue: "Importing…" })
                 : t("maintenance.import.import", { defaultValue: "Import" })}
-            </button>
+            </Button>
             {resumeActive && (
-              <button
+              <Button
                 type="button"
-                className="tc-btn"
+                variant="default"
                 data-testid="import-continue"
                 disabled={busyLocked || run?.running === true}
                 onClick={() => void runImport("resume")}
@@ -703,10 +707,10 @@ export default function ImportConversions() {
                 {busy === "import"
                   ? t("maintenance.import.importing", { defaultValue: "Importing…" })
                   : t("maintenance.import.continueChunk", { defaultValue: "Continue from next chunk" })}
-              </button>
+              </Button>
             )}
             {run?.running === true && (
-              <button
+              <UnstyledButton
                 type="button"
                 className="tc-link"
                 data-testid="import-cancel"
@@ -714,7 +718,7 @@ export default function ImportConversions() {
                 onClick={cancelImport}
               >
                 {t("common.cancel", { defaultValue: "Cancel" })}
-              </button>
+              </UnstyledButton>
             )}
             {progress && (
               <span role="status" data-testid="import-progress" className="text-sm text-[var(--tc-muted)]">
@@ -861,14 +865,14 @@ export default function ImportConversions() {
                     ? t("maintenance.import.failedRows", { defaultValue: "Failed rows" })
                     : t("maintenance.import.validationIssues", { defaultValue: "Validation issues" })}
                 </h2>
-                <button
+                <UnstyledButton
                   type="button"
                   className="tc-link ml-auto"
                   data-testid="import-download-errors"
                   onClick={() => downloadErrors(shownErrors)}
                 >
                   {t("maintenance.import.downloadReport", { defaultValue: "Download error report" })}
-                </button>
+                </UnstyledButton>
               </div>
               <TcDataTable<LocalIssue & { __i: number }>
                 rows={shownErrors.slice(0, 50).map((e, i) => ({ ...e, __i: i }))}

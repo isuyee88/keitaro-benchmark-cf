@@ -64,7 +64,7 @@ function PresetList({
             </Text>
           </Button>
           <ActionIcon
-            size="sm"
+            size="md"
             variant="subtle"
             color="red"
             aria-label={t("report.saved.deleteAria", { name: preset.name, defaultValue: `Delete ${preset.name}` })}

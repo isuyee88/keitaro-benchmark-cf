@@ -413,7 +413,7 @@ export default function AppShell() {
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 768px)");
+    const mq = window.matchMedia("(min-width: 48em)");
     const onChange = (e: MediaQueryListEvent) => {
       setIsDesktop(e.matches);
       setSidebarOpen(e.matches);
@@ -445,7 +445,7 @@ export default function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]" onClickCapture={handleShellClickCapture}>
+    <div className="min-h-screen overflow-x-clip bg-[var(--tc-surface)] text-[var(--tc-text)]" onClickCapture={handleShellClickCapture}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
@@ -670,7 +670,7 @@ export default function AppShell() {
         tabIndex={-1}
         inert={mobileOpen}
         className={[
-          "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
+          "min-h-screen min-w-0 bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >
