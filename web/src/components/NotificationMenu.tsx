@@ -1,6 +1,11 @@
+/**
+ * @module web/src/components/NotificationMenu
+ * 顶栏通知下拉菜单，展示未读计数、分类跳转与单条静音。
+ */
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { ActionIcon, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { HeaderMenu } from "./HeaderMenu";
 import { fmtDateTime } from "../lib/report";
@@ -22,6 +27,7 @@ const NOTIFICATION_KIND_TITLES: Record<NotificationKind, string> = {
   alarm: "shell.notifications.kind.alarm",
 };
 
+/** 顶栏通知菜单按钮与弹出列表。 */
 export default function NotificationMenu() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -99,7 +105,7 @@ export default function NotificationMenu() {
           <div ref={listRef} role="none" data-testid="notifications-list" className="max-h-80 overflow-y-auto py-1">
             {items.map((item, index) => (
               <div key={item.id} className="flex items-start gap-1 px-2 py-1 hover:bg-[var(--tc-active)]">
-                <button
+                <UnstyledButton
                   type="button"
                   role="menuitem"
                   data-testid={`notification-${item.kind}`}
@@ -124,10 +130,13 @@ export default function NotificationMenu() {
                     </span>
                     <span className="block truncate text-xs text-[var(--tc-text-muted)]">{item.detail}</span>
                   </span>
-                </button>
-                <button
+                </UnstyledButton>
+                <ActionIcon
                   type="button"
                   role="menuitem"
+                  variant="subtle"
+                  color="gray"
+                  size="xs"
                   aria-label={t("shell.notifications.mute", {
                     id: item.id,
                     defaultValue: `Mute ${item.id}`,
@@ -144,10 +153,10 @@ export default function NotificationMenu() {
                       else trigger.current?.focus();
                     });
                   }}
-                  className="mt-1 shrink-0 rounded px-1.5 py-0.5 text-xs text-[var(--tc-muted)] hover:bg-[var(--tc-surface-muted)] hover:text-[var(--tc-text)]"
+                  className="mt-1 shrink-0"
                 >
                   ×
-                </button>
+                </ActionIcon>
               </div>
             ))}
           </div>

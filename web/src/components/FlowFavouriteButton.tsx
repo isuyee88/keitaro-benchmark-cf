@@ -1,8 +1,14 @@
+/**
+ * @module web/src/components/FlowFavouriteButton
+ * Flow 收藏星标切换按钮组件。
+ */
+import { ActionIcon } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { refreshEntityCache } from "../lib/entity-cache";
 
+/** 切换指定 Flow 的收藏状态并同步实体缓存。 */
 export default function FlowFavouriteButton({
   flowId,
   flowName,
@@ -34,9 +40,11 @@ export default function FlowFavouriteButton({
     : tr("flowFavourite.addAria", "Add favourite {{name}}", { name });
   return (
     <span className="inline-flex items-center gap-1">
-      <button
+      <ActionIcon
         type="button"
-        className="tc-icon-btn inline-flex items-center justify-center rounded hover:bg-[var(--tc-active)]"
+        variant="subtle"
+        color={isFavourite ? "yellow" : "gray"}
+        size="sm"
         aria-label={ariaLabel}
         aria-pressed={isFavourite}
         title={action}
@@ -47,7 +55,7 @@ export default function FlowFavouriteButton({
         <span aria-hidden="true" className={isFavourite ? "text-amber-500" : "text-[var(--tc-muted)]"}>
           {isFavourite ? "★" : "☆"}
         </span>
-      </button>
+      </ActionIcon>
       {mutation.isError && (
         <span role="alert" className="text-xs text-[var(--tc-neg)]">
           {mutation.error instanceof Error

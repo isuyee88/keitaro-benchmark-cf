@@ -1,11 +1,18 @@
+/**
+ * @module web/src/components/FlowMonitoringDrafts
+ * Flow 创建/编辑流程中的监控任务草稿列表组件。
+ */
+import { Button } from "@mantine/core";
 import MonitoringTaskFields from "./MonitoringTaskFields";
 import { EMPTY_TASK_FORM, monitoringTaskFormError, type MonitoringTaskForm } from "../lib/monitoring-task-form";
 
+/** 单条未提交的监控任务草稿。 */
 export interface MonitoringDraft {
   key: string;
   form: MonitoringTaskForm;
 }
 
+/** 渲染 Flow 监控任务草稿编辑器，支持增删与校验提示。 */
 export default function FlowMonitoringDrafts({
   tasks,
   onChange,
@@ -17,14 +24,15 @@ export default function FlowMonitoringDrafts({
 }) {
   return (
     <div className="space-y-4" data-testid="flow-monitoring-drafts">
-      <button
+      <Button
         type="button"
-        className="tc-btn"
+        size="xs"
+        variant="default"
         disabled={tasks.length >= 50}
         onClick={() => onChange([...tasks, { key: crypto.randomUUID(), form: { ...EMPTY_TASK_FORM } }])}
       >
         Add task
-      </button>
+      </Button>
       {tasks.length === 0 && <p className="text-sm text-[var(--tc-muted)]">No monitoring tasks added yet.</p>}
       {tasks.map((task, index) => {
         const error = validate ? monitoringTaskFormError(task.form) : "";
@@ -51,14 +59,16 @@ export default function FlowMonitoringDrafts({
               </p>
             )}
             <div className="flex justify-end">
-              <button
+              <Button
                 type="button"
-                className="tc-btn tc-btn-danger"
+                size="xs"
+                variant="light"
+                color="red"
                 aria-label={`Remove task ${index + 1}`}
                 onClick={() => onChange(tasks.filter((current) => current.key !== task.key))}
               >
                 Remove task
-              </button>
+              </Button>
             </div>
           </fieldset>
         );
