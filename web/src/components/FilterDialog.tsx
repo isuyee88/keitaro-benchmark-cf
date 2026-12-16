@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ActionIcon, Button, MultiSelect, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
+import { useContext, useEffect, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -14,6 +15,7 @@ import { listEntitiesPage } from "../lib/entities";
 import { RANGES, rangeLabel } from "../lib/report";
 import { L } from "../lib/ui-label";
 import { formatCustomRange } from "../lib/calendar";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { defaultRangeForScope } from "../lib/log-query";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import Modal from "./Modal";
@@ -66,6 +68,7 @@ function EntityValue({
   onChange: (values: string[]) => void;
 }) {
   const { t } = useTranslation();
+  const depth = useContext(DialogDepth);
   const fieldLabel = L(field.label);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -89,52 +92,51 @@ function EntityValue({
     ...new Map((query.data?.pages.flatMap((page) => page.rows) ?? []).map((row) => [row.id, row])).values(),
   ];
   const multiple = MULTIPLE.has(rule.operator);
+  const selectOptions = [
+    ...rule.values
+      .filter((value) => !options.some((row) => row.id === value))
+      .map((value) => ({ value, label: value })),
+    ...options.map((row) => ({ value: row.id, label: `${String(row.name ?? row.id)} (${row.id})` })),
+  ];
   return (
     <div className="min-w-0 space-y-2">
-      <input
+      <TextInput
         aria-label={t("filter.searchField", { label: fieldLabel, defaultValue: `Search ${fieldLabel}` })}
         placeholder={t("filter.searchField", { label: fieldLabel, defaultValue: `Search ${fieldLabel}` })}
-        className="tc-input w-full"
+        className="w-full"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
-      <select
-        aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
-        className="tc-select w-full"
-        multiple={multiple}
-        size={multiple ? 4 : undefined}
-        style={multiple ? { height: "auto", minHeight: 100 } : undefined}
-        value={multiple ? rule.values : (rule.values[0] ?? "")}
-        onChange={(event) =>
-          onChange(Array.from(event.target.selectedOptions, (option) => option.value).filter(Boolean))
-        }
-      >
-        {!multiple && (
-          <option value="">
-            {t("filter.selectField", { label: fieldLabel, defaultValue: `Select ${fieldLabel}` })}
-          </option>
-        )}
-        {rule.values
-          .filter((value) => !options.some((row) => row.id === value))
-          .map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        {options.map((row) => (
-          <option key={row.id} value={row.id}>
-            {String(row.name ?? row.id)} ({row.id})
-          </option>
-        ))}
-      </select>
-      <input
+      {multiple ? (
+        <MultiSelect
+          aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
+          className="w-full"
+          placeholder={t("filter.selectField", { label: fieldLabel, defaultValue: `Select ${fieldLabel}` })}
+          value={rule.values}
+          onChange={(values) => onChange(values.filter(Boolean))}
+          data={selectOptions}
+          comboboxProps={{ zIndex: popupZIndex(depth) }}
+        />
+      ) : (
+        <NativeSelect
+          aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
+          className="w-full"
+          value={rule.values[0] ?? ""}
+          onChange={(event) => onChange(event.target.value ? [event.target.value] : [])}
+          data={[
+            { value: "", label: t("filter.selectField", { label: fieldLabel, defaultValue: `Select ${fieldLabel}` }) },
+            ...selectOptions,
+          ]}
+        />
+      )}
+      <TextInput
         aria-label={t("filter.enterId", { label: fieldLabel, defaultValue: `Enter ${fieldLabel} ID` })}
         placeholder={
           multiple
             ? t("filter.orEnterIds", { defaultValue: "Or enter IDs separated by commas" })
             : t("filter.orEnterId", { defaultValue: "Or enter ID (including archived objects)" })
         }
-        className="tc-input w-full"
+        className="w-full"
         value={rule.values.join(multiple ? "," : "")}
         onChange={(event) =>
           onChange(multiple ? event.target.value.split(",").map((s) => s.trim()) : [event.target.value])
@@ -148,11 +150,12 @@ function EntityValue({
           {options.slice(0, 12).map((row) => {
             const active = rule.values.includes(row.id);
             return (
-              <button
+              <Button
                 key={row.id}
                 type="button"
+                size="xs"
+                variant={active ? "filled" : "default"}
                 aria-pressed={active}
-                className={`tc-btn min-h-[36px] px-2.5 text-xs ${active ? "bg-[var(--tc-active)] font-medium border-[var(--tc-border-strong)]" : ""}`}
                 onClick={() => {
                   const next = active
                     ? rule.values.filter((v) => v !== row.id)
@@ -161,7 +164,7 @@ function EntityValue({
                 }}
               >
                 {String(row.name ?? row.id)}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -174,20 +177,20 @@ function EntityValue({
       {query.error && (
         <p className="text-xs text-[var(--tc-neg)]" role="alert">
           {t("filter.loadOptionsError", { defaultValue: "Could not load options." })}
-          <button type="button" className="ml-2 underline" onClick={() => void query.refetch()}>
+          <UnstyledButton type="button" className="ml-2 underline" onClick={() => void query.refetch()}>
             {t("filter.retry", { defaultValue: "Retry" })}
-          </button>
+          </UnstyledButton>
         </p>
       )}
       {query.hasNextPage && (
-        <button
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           disabled={query.isFetchingNextPage}
           onClick={() => void query.fetchNextPage()}
         >
           {t("filter.loadMore", { defaultValue: "Load more options" })}
-        </button>
+        </Button>
       )}
       {multiple && (
         <p className="text-xs text-[var(--tc-muted)]">
@@ -217,6 +220,7 @@ export default function FilterDialog({
   allowedKeys?: readonly string[];
 }) {
   const { t } = useTranslation();
+  const depth = useContext(DialogDepth);
   const [rows, setRows] = useState(() =>
     value.map((rule, id) => ({ id, rule: { ...rule, values: [...rule.values] } })),
   );
@@ -255,7 +259,7 @@ export default function FilterDialog({
       onClose={onClose}
       footer={
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <UnstyledButton
             type="button"
             className="mr-auto min-h-[44px] px-1 text-sm text-[var(--tc-link)] sm:min-h-0"
             onClick={() => {
@@ -266,13 +270,12 @@ export default function FilterDialog({
             }}
           >
             {t("filter.reset", { defaultValue: "Reset filters" })}
-          </button>
-          <button type="button" className="tc-btn" onClick={onClose}>
+          </UnstyledButton>
+          <Button type="button" variant="default" onClick={onClose}>
             {t("common.cancel", { defaultValue: "Cancel" })}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="tc-btn tc-btn-primary"
             disabled={Boolean(error)}
             onClick={() => {
               onApply(validated, dateDraft);
@@ -280,16 +283,16 @@ export default function FilterDialog({
             }}
           >
             {t("common.apply", { defaultValue: "Apply" })}
-          </button>
+          </Button>
         </div>
       }
     >
       {dateDraft && (
         <div className="relative mb-6">
-          <button
+          <Button
             type="button"
-            className="tc-select min-w-52 max-w-full whitespace-normal px-3 py-2 text-left"
-            style={{ height: "auto", minHeight: 32 }}
+            variant="default"
+            className="min-w-52 max-w-full whitespace-normal text-left font-normal"
             aria-label={t("common.dateRange", { defaultValue: "Date range" })}
             aria-expanded={dateOpen}
             onClick={() => setDateOpen((open) => !open)}
@@ -301,7 +304,7 @@ export default function FilterDialog({
                   t("dateRange.customSuffix", { defaultValue: "(UTC+8; end exclusive)" }),
                 )
               : rangeLabel(dateDraft.key, RANGES.find((range) => range.key === dateDraft.key)?.label ?? "")}
-          </button>
+          </Button>
           {dateOpen && (
             <DateRange
               ariaLabel={t("common.dateRange", { defaultValue: "Date range" })}
@@ -325,44 +328,41 @@ export default function FilterDialog({
               data-testid="filter-row"
               className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,1.2fr)_auto]"
             >
-              <select
+              <NativeSelect
                 aria-label={t("filter.field", { n: index + 1, defaultValue: `Filter field ${index + 1}` })}
-                className="tc-select w-full"
+                className="w-full"
                 value={rule.field}
                 onChange={(event) => {
                   const next = fields.find((candidate) => candidate.key === event.target.value);
                   update(id, { field: next?.key ?? "", operator: next?.operators[0] ?? "EQUALS", values: [] });
                 }}
-              >
-                <option value="">{t("filter.name", { defaultValue: "Name" })}</option>
-                {fields.map((candidate) => (
-                  <option
-                    key={candidate.key}
-                    value={candidate.key}
-                    disabled={
-                      scope === "report" && rows.some((row) => row.id !== id && row.rule.field === candidate.key)
-                    }
-                  >
-                    {L(candidate.label)}
-                  </option>
-                ))}
-              </select>
-              <select
+                data={[
+                  { value: "", label: t("filter.name", { defaultValue: "Name" }) },
+                  ...fields.map((candidate) => ({
+                    value: candidate.key,
+                    label: L(candidate.label),
+                    disabled:
+                      scope === "report" && rows.some((row) => row.id !== id && row.rule.field === candidate.key),
+                  })),
+                ]}
+              />
+              <NativeSelect
                 aria-label={t("filter.operatorN", { n: index + 1, defaultValue: `Filter operator ${index + 1}` })}
-                className="tc-select w-full"
+                className="w-full"
                 disabled={!field}
                 value={rule.operator}
                 onChange={(event) =>
                   update(id, { ...rule, operator: event.target.value as FilterOperator, values: [] })
                 }
-              >
-                {!field && <option value="EQUALS">{t("filter.operator", { defaultValue: "Operator" })}</option>}
-                {field?.operators.map((operator) => (
-                  <option key={operator} value={operator}>
-                    {t(`filter.operator.${operator}`, { defaultValue: OPERATOR_LABELS[operator] })}
-                  </option>
-                ))}
-              </select>
+                data={
+                  !field
+                    ? [{ value: "EQUALS", label: t("filter.operator", { defaultValue: "Operator" }) }]
+                    : field.operators.map((operator) => ({
+                        value: operator,
+                        label: t(`filter.operator.${operator}`, { defaultValue: OPERATOR_LABELS[operator] }),
+                      }))
+                }
+              />
               <div className="min-w-0">
                 {field &&
                   !UNARY.has(rule.operator) &&
@@ -375,36 +375,47 @@ export default function FilterDialog({
                       onChange={(values) => update(id, { ...rule, values })}
                     />
                   ) : field.options ? (
-                    <select
-                      aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
-                      className="tc-select w-full"
-                      multiple={multiple}
-                      size={multiple ? 4 : undefined}
-                      style={multiple ? { height: "auto", minHeight: 100 } : undefined}
-                      value={multiple ? rule.values : (rule.values[0] ?? "")}
-                      onChange={(event) =>
-                        update(id, {
-                          ...rule,
-                          values: Array.from(event.target.selectedOptions, (option) => option.value).filter(Boolean),
-                        })
-                      }
-                    >
-                      {!multiple && (
-                        <option value="">
-                          {t("filter.selectField", { label: L(field.label), defaultValue: `Select ${L(field.label)}` })}
-                        </option>
-                      )}
-                      {field.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {L(option.label)}
-                        </option>
-                      ))}
-                    </select>
+                    multiple ? (
+                      <MultiSelect
+                        aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
+                        className="w-full"
+                        placeholder={t("filter.selectField", {
+                          label: L(field.label),
+                          defaultValue: `Select ${L(field.label)}`,
+                        })}
+                        value={rule.values}
+                        onChange={(values) => update(id, { ...rule, values: values.filter(Boolean) })}
+                        data={field.options.map((option) => ({ value: option.value, label: L(option.label) }))}
+                        comboboxProps={{ zIndex: popupZIndex(depth) }}
+                      />
+                    ) : (
+                      <NativeSelect
+                        aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
+                        className="w-full"
+                        value={rule.values[0] ?? ""}
+                        onChange={(event) =>
+                          update(id, {
+                            ...rule,
+                            values: event.target.value ? [event.target.value] : [],
+                          })
+                        }
+                        data={[
+                          {
+                            value: "",
+                            label: t("filter.selectField", {
+                              label: L(field.label),
+                              defaultValue: `Select ${L(field.label)}`,
+                            }),
+                          },
+                          ...field.options.map((option) => ({ value: option.value, label: L(option.label) })),
+                        ]}
+                      />
+                    )
                   ) : (
                     <>
-                      <input
+                      <TextInput
                         aria-label={t("filter.value", { n: index + 1, defaultValue: `Filter value ${index + 1}` })}
-                        className="tc-input w-full"
+                        className="w-full"
                         type={field.type === "number" && !multiple ? "number" : "text"}
                         step={field.type === "number" ? "any" : undefined}
                         placeholder={
@@ -428,21 +439,23 @@ export default function FilterDialog({
                     </>
                   ))}
               </div>
-              <button
-                type="button"
+              <ActionIcon
+                variant="default"
+                size="lg"
                 aria-label={t("filter.remove", { n: index + 1, defaultValue: `Remove filter ${index + 1}` })}
-                className="tc-btn tc-icon-btn text-[var(--tc-link)]"
+                className="text-[var(--tc-link)]"
                 onClick={() => setRows((current) => current.filter((row) => row.id !== id))}
               >
                 −
-              </button>
+              </ActionIcon>
             </div>
           );
         })}
       </div>
-      <button
+      <Button
         type="button"
-        className="tc-btn mt-5"
+        variant="default"
+        className="mt-5"
         disabled={rows.length >= (scope === "report" ? fields.length : MAX_FILTER_RULES)}
         onClick={() => {
           setRows((current) => [...current, { id: nextId, rule: { field: "", operator: "EQUALS", values: [] } }]);
@@ -450,7 +463,7 @@ export default function FilterDialog({
         }}
       >
         {t("filter.add", { defaultValue: "Add filter" })}
-      </button>
+      </Button>
       {error && (
         <p role="status" className="mt-3 text-sm text-[var(--tc-muted)]">
           {error}
