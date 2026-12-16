@@ -11,6 +11,18 @@ import { IP_CLASS_FILTER_VALUES } from "./ip-reputation";
 
 export const FLOW_FILTER_VERSION = 2 as const;
 export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as const;
+
+export type FlowFilterResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function filterMessage(
+  t: FlowFilterResolver | undefined,
+  key: string,
+  fallback: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`flowFilters.error.${key}`, fallback, values) : fallback;
+}
+
 /** per_hour means the preceding 60 minutes, rather than the current clock hour. */
 export type LimitClicksWindow = (typeof LIMIT_CLICKS_WINDOWS)[number];
 export type FilterRelation = "AND" | "OR";
@@ -267,10 +279,12 @@ function readQuantifierEnd(pattern: string, start: number): number {
  * backreferences (`\1`..`\9`, `\k<...>`), lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`),
  * and invalid regex syntax.
  */
-export function flowFilterRegexError(pattern: string): string | null {
-  if (!pattern) return "regex pattern must not be empty";
+export function flowFilterRegexError(pattern: string, t?: FlowFilterResolver): string | null {
+  if (!pattern) return filterMessage(t, "regexEmpty", "regex pattern must not be empty");
   if (pattern.length > FLOW_REGEX_MAX_PATTERN_LENGTH) {
-    return `regex pattern exceeds ${FLOW_REGEX_MAX_PATTERN_LENGTH} characters`;
+    return filterMessage(t, "regexTooLong", `regex pattern exceeds ${FLOW_REGEX_MAX_PATTERN_LENGTH} characters`, {
+      max: FLOW_REGEX_MAX_PATTERN_LENGTH,
+    });
   }
   const groupStack: Array<{ hasQuantifierInside: boolean }> = [];
   let inCharClass = false;
@@ -280,10 +294,10 @@ export function flowFilterRegexError(pattern: string): string | null {
   for (let i = 0; i < pattern.length;) {
     const ch = pattern[i];
     if (ch === "\\") {
-      if (i + 1 >= pattern.length) return "invalid regex pattern";
+      if (i + 1 >= pattern.length) return filterMessage(t, "regexInvalid", "invalid regex pattern");
       const next = pattern[i + 1];
       if (!inCharClass && ((next >= "1" && next <= "9") || next === "k")) {
-        return "regex backreferences are not allowed";
+        return filterMessage(t, "regexBackref", "regex backreferences are not allowed");
       }
       lastAtomWasGroup = false;
       lastGroupHadQuantifier = false;
@@ -307,7 +321,7 @@ export function flowFilterRegexError(pattern: string): string | null {
         const two = pattern.slice(i, i + 3);
         const three = pattern.slice(i, i + 4);
         if (two === "(?=" || two === "(?!" || three === "(?<=" || three === "(?<!") {
-          return "regex lookarounds are not allowed";
+          return filterMessage(t, "regexLookaround", "regex lookarounds are not allowed");
         }
       }
       groupStack.push({ hasQuantifierInside: false });
@@ -318,7 +332,7 @@ export function flowFilterRegexError(pattern: string): string | null {
     }
     if (ch === ")") {
       const popped = groupStack.pop();
-      if (!popped) return "invalid regex pattern";
+      if (!popped) return filterMessage(t, "regexInvalid", "invalid regex pattern");
       lastAtomWasGroup = true;
       lastGroupHadQuantifier = popped.hasQuantifierInside;
       if (groupStack.length > 0 && popped.hasQuantifierInside) {
@@ -330,7 +344,7 @@ export function flowFilterRegexError(pattern: string): string | null {
     const qEnd = readQuantifierEnd(pattern, i);
     if (qEnd !== -1) {
       if (lastAtomWasGroup && lastGroupHadQuantifier) {
-        return "regex nested quantifiers are not allowed";
+        return filterMessage(t, "regexNestedQuantifier", "regex nested quantifiers are not allowed");
       }
       if (groupStack.length > 0) {
         groupStack[groupStack.length - 1].hasQuantifierInside = true;
@@ -348,7 +362,7 @@ export function flowFilterRegexError(pattern: string): string | null {
   try {
     new RegExp(pattern, "i");
   } catch {
-    return "invalid regex pattern";
+    return filterMessage(t, "regexInvalid", "invalid regex pattern");
   }
   return null;
 }
@@ -369,42 +383,55 @@ const rowSchema = z
   })
   .strict();
 
-export function flowFilterRowError(row: FlowFilterRow): string | null {
+export function flowFilterRowError(row: FlowFilterRow, t?: FlowFilterResolver): string | null {
   const definition = flowFilterDefinition(row.type);
-  if (!definition) return "unknown filter type";
-  if (row.type === "parameter" && !row.parameter) return "parameter name is required";
-  if (row.parameter && row.type !== "parameter") return "parameter is only valid for the Parameter filter";
-  if (row.window && row.type !== "limit_clicks") return "window is only valid for Limit clicks";
+  if (!definition) return filterMessage(t, "unknownFilterType", "unknown filter type");
+  if (row.type === "parameter" && !row.parameter)
+    return filterMessage(t, "parameterRequired", "parameter name is required");
+  if (row.parameter && row.type !== "parameter")
+    return filterMessage(t, "parameterOnlyForParameter", "parameter is only valid for the Parameter filter");
+  if (row.window && row.type !== "limit_clicks")
+    return filterMessage(t, "windowOnlyForLimitClicks", "window is only valid for Limit clicks");
   if (row.timezone && !["date", "day_of_week", "time_of_day"].includes(row.type))
-    return "timezone requires a date/time filter";
-  if (row.timezone && !validFilterTimezone(row.timezone)) return "invalid IANA timezone";
-  if (row.values.some(unsupportedFilterPattern)) return "regular expressions require a compatible bounded engine";
+    return filterMessage(t, "timezoneRequiresDateTime", "timezone requires a date/time filter");
+  if (row.timezone && !validFilterTimezone(row.timezone))
+    return filterMessage(t, "invalidTimezone", "invalid IANA timezone");
+  if (row.values.some(unsupportedFilterPattern))
+    return filterMessage(t, "regexUnsupported", "regular expressions require a compatible bounded engine");
   if (!row.values.length) return null;
   if (definition.control === "number") {
-    if (!NUMERIC_FILTER_MATCHES.includes(row.match)) return "numeric filters support =, ≠, >, ≥, < and ≤";
+    if (!NUMERIC_FILTER_MATCHES.includes(row.match))
+      return filterMessage(t, "numericMatch", "numeric filters support =, ≠, >, ≥, < and ≤");
     if (row.values.some((value) => !Number.isFinite(Number(value))))
-      return "numeric filter values must be finite numbers";
+      return filterMessage(t, "numericValues", "numeric filter values must be finite numbers");
   } else if (definition.control === "text" || definition.control === "parameter") {
-    if (!TEXT_FILTER_MATCHES.includes(row.match)) return "matching method is not supported by this filter";
+    if (!TEXT_FILTER_MATCHES.includes(row.match))
+      return filterMessage(t, "matchUnsupported", "matching method is not supported by this filter");
     if (row.match === "regex") {
       for (const value of row.values) {
-        const regexError = flowFilterRegexError(value);
+        const regexError = flowFilterRegexError(value, t);
         if (regexError) return regexError;
       }
     }
   } else if (row.match !== "exact") {
-    return "matching method is not supported by this filter";
+    return filterMessage(t, "matchUnsupported", "matching method is not supported by this filter");
   }
   if (definition.control === "boolean" && row.values.some((v) => v !== "true" && v !== "false"))
-    return "boolean values must be true or false";
+    return filterMessage(t, "booleanValues", "boolean values must be true or false");
   if (row.type === "country" && row.values.some((v) => v !== "@empty" && !/^[A-Za-z]{2}$/.test(v)))
-    return "country must be a two-letter code";
+    return filterMessage(t, "countryCode", "country must be a two-letter code");
   if (row.type === "ip_class" && row.values.some((v) => !(IP_CLASS_FILTER_VALUES as readonly string[]).includes(v)))
-    return `IP class must be one of ${IP_CLASS_FILTER_VALUES.join(", ")}`;
+    return filterMessage(t, "ipClass", `IP class must be one of ${IP_CLASS_FILTER_VALUES.join(", ")}`, {
+      values: IP_CLASS_FILTER_VALUES.join(", "),
+    });
   if (row.type === "visitor_revisited" && row.values.some((v) => !parseVisitorRevisitedSpec(v)))
-    return "visitor_revisited values use campaign:<id>:<minutes> or offer:<id>:<minutes>";
+    return filterMessage(
+      t,
+      "visitorRevisited",
+      "visitor_revisited values use campaign:<id>:<minutes> or offer:<id>:<minutes>",
+    );
   if (row.type === "ip" && row.values.some((v) => !validFilterIpRule(v)))
-    return "IP values must be addresses, CIDR or ordered full-address intervals";
+    return filterMessage(t, "ipValues", "IP values must be addresses, CIDR or ordered full-address intervals");
   if (
     row.type === "date" &&
     row.values.some((v) => {
@@ -412,19 +439,19 @@ export function flowFilterRowError(row: FlowFilterRow): string | null {
       return parts.length > 2 || parts.some((p) => !validDate(p)) || (parts.length === 2 && parts[0] > parts[1]);
     })
   )
-    return "date values must be YYYY-MM-DD or inclusive YYYY-MM-DD..YYYY-MM-DD";
+    return filterMessage(t, "dateValues", "date values must be YYYY-MM-DD or inclusive YYYY-MM-DD..YYYY-MM-DD");
   if (row.type === "day_of_week" && row.values.some((v) => !/^[1-7]$/.test(v)))
-    return "weekday uses ISO Monday=1 through Sunday=7";
+    return filterMessage(t, "weekday", "weekday uses ISO Monday=1 through Sunday=7");
   if (
     row.type === "time_of_day" &&
     row.values.some((v) => !/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/.test(v))
   )
-    return "time range must be HH:mm-HH:mm";
+    return filterMessage(t, "timeRange", "time range must be HH:mm-HH:mm");
   if (
     row.type === "limit_clicks" &&
     (row.values.length !== 1 || !/^[1-9]\d{0,15}$/.test(row.values[0]) || !Number.isSafeInteger(Number(row.values[0])))
   )
-    return "Limit clicks requires one positive safe integer";
+    return filterMessage(t, "limitClicks", "Limit clicks requires one positive safe integer");
   return null;
 }
 
@@ -440,7 +467,9 @@ function normalizedRow(raw: z.infer<typeof rowSchema>, legacy: boolean): FlowFil
   };
 }
 
-export function parseFlowFilters(input: unknown): FlowFilterParseResult {
+export function parseFlowFilters(input: unknown, t?: FlowFilterResolver): FlowFilterParseResult {
+  const err = (key: string, fallback: string, values?: Record<string, unknown>): string =>
+    filterMessage(t, key, fallback, values);
   const fail = (path: string, message: string): FlowFilterParseResult => ({
     ok: false,
     reason: "invalid_configuration",
@@ -455,19 +484,20 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
   if (input == null || (typeof input === "string" && !input.trim())) return empty();
   let value: unknown = input;
   if (typeof value === "string") {
-    if (value.length > 32768) return fail("", "filter configuration exceeds 32768 characters");
+    if (value.length > 32768) return fail("", err("configTooLong", "filter configuration exceeds 32768 characters"));
     try {
       value = JSON.parse(value);
     } catch {
-      return fail("", "invalid filter JSON");
+      return fail("", err("invalidJson", "invalid filter JSON"));
     }
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    return fail("", "filter configuration must be an object");
+    return fail("", err("configNotObject", "filter configuration must be an object"));
   try {
-    if (JSON.stringify(value).length > 32768) return fail("", "filter configuration exceeds 32768 characters");
+    if (JSON.stringify(value).length > 32768)
+      return fail("", err("configTooLong", "filter configuration exceeds 32768 characters"));
   } catch {
-    return fail("", "filter configuration must be JSON serializable");
+    return fail("", err("configNotSerializable", "filter configuration must be JSON serializable"));
   }
   const object = value as Record<string, unknown>;
   if (Object.prototype.hasOwnProperty.call(object, "version")) {
@@ -486,21 +516,21 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
       .filter((row) => !isRemovedSubIdKey(canonicalFilterType(row.type)))
       .map((row) => normalizedRow(row, false));
     for (let i = 0; i < rows.length; i++) {
-      const error = flowFilterRowError(rows[i]);
+      const error = flowFilterRowError(rows[i], t);
       if (error) return fail(`rows.${i}`, error);
     }
     return { ok: true, source: "v2", config: { version: 2, mode: parsed.data.mode, rows }, warnings: [] };
   }
-  if (Object.keys(object).length > 52) return fail("", "too many legacy filters");
+  if (Object.keys(object).length > 52) return fail("", err("tooManyLegacy", "too many legacy filters"));
   if (object.__mode !== undefined && object.__mode !== "AND" && object.__mode !== "OR")
-    return fail("__mode", "invalid filter relation");
+    return fail("__mode", err("invalidRelation", "invalid filter relation"));
   if (
     object.__negate !== undefined &&
     (!Array.isArray(object.__negate) ||
       object.__negate.length > 50 ||
       !object.__negate.every((v) => typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(v)))
   )
-    return fail("__negate", "invalid negated filter names");
+    return fail("__negate", err("invalidNegations", "invalid negated filter names"));
   const negates = new Set(((object.__negate as string[] | undefined) ?? []).map(canonicalFilterType));
   const rows: FlowFilterRow[] = [];
   const warnings: string[] = [];
@@ -513,7 +543,7 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
       values.length > 50 ||
       !values.every((v) => typeof v === "string" && v.length <= 2048)
     )
-      return fail(key, "legacy filters require bounded string arrays");
+      return fail(key, err("legacyShape", "legacy filters require bounded string arrays"));
     const type = canonicalFilterType(key);
     if (isRemovedSubIdKey(type)) continue;
     if (seen.has(type)) continue;
@@ -530,7 +560,7 @@ export function parseFlowFilters(input: unknown): FlowFilterParseResult {
     );
     rows.push(row);
     if (!flowFilterDefinition(type)) warnings.push(`unknown_filter:${type}`);
-    else if (flowFilterRowError(row)) warnings.push(`invalid_legacy_filter:${type}`);
+    else if (flowFilterRowError(row, t)) warnings.push(`invalid_legacy_filter:${type}`);
   }
   return {
     ok: true,

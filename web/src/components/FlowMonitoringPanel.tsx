@@ -57,6 +57,8 @@ export default function FlowMonitoringPanel({
   onReloadFlow: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const flowLabel = (key: string, defaultValue: string, values?: Record<string, unknown>): string =>
+    t(key, defaultValue, values ?? {});
   const client = useQueryClient();
   const [taskForm, setTaskForm] = useState<TaskForm | null>(null);
   const [editing, setEditing] = useState<{ id: number; revision?: string } | null>(null);
@@ -226,9 +228,10 @@ export default function FlowMonitoringPanel({
                     : t("flowMonitoring.offerTarget", { id: task.target_value })}
                 </span>
                 <span className="text-[var(--tc-muted)]">
-                  {monitoringConditionLabel(task.condition_type)}
-                  {task.condition_value ? ` "${task.condition_value}"` : ""} → {monitoringActionLabel(task.action_type)}{" "}
-                  · {t("flowMonitoring.every", { minutes: task.interval_minutes })}
+                  {monitoringConditionLabel(task.condition_type, flowLabel)}
+                  {task.condition_value ? ` "${task.condition_value}"` : ""} →{" "}
+                  {monitoringActionLabel(task.action_type, flowLabel)} ·{" "}
+                  {t("flowMonitoring.every", { minutes: task.interval_minutes })}
                 </span>
                 {task.state === "paused" && (
                   <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">
@@ -450,10 +453,10 @@ export default function FlowMonitoringPanel({
                   pendingRun.target_type === "url"
                     ? pendingRun.target_value
                     : t("flowMonitoring.offerTarget", { id: pendingRun.target_value }),
-                condition: `${monitoringConditionLabel(pendingRun.condition_type)}${
+                condition: `${monitoringConditionLabel(pendingRun.condition_type, flowLabel)}${
                   pendingRun.condition_value ? ` "${pendingRun.condition_value}"` : ""
                 }`,
-                action: monitoringActionLabel(pendingRun.action_type),
+                action: monitoringActionLabel(pendingRun.action_type, flowLabel),
               })
             : ""
         }

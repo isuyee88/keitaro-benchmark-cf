@@ -3,6 +3,7 @@
 import { useContext, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button, Modal } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { DialogDepth, closeIntent, layerZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
@@ -16,29 +17,33 @@ interface SimResult {
 }
 
 function SimResultCard({ result }: { result: SimResult }) {
+  const { t } = useTranslation();
+  const tr = (key: string, defaultValue: string): string => t(key, defaultValue);
   return (
     <div
       data-testid="landing-simulate-result"
       className="space-y-1.5 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-xs"
     >
       <div>
-        <span className="text-[var(--tc-muted)]">Matched Rule: </span>
-        <strong className="text-[var(--tc-text-strong)]">{result.matchedRuleName ?? "(Default fallback)"}</strong>
+        <span className="text-[var(--tc-muted)]">{tr("landingSimulator.matchedRule", "Matched Rule: ")}</span>
+        <strong className="text-[var(--tc-text-strong)]">
+          {result.matchedRuleName ?? tr("landingSimulator.defaultFallback", "(Default fallback)")}
+        </strong>
       </div>
       <div>
-        <span className="text-[var(--tc-muted)]">Selected Variant: </span>
+        <span className="text-[var(--tc-muted)]">{tr("landingSimulator.selectedVariant", "Selected Variant: ")}</span>
         <strong className="text-[var(--tc-text-strong)]">{result.variantName}</strong>
         <span className="ml-2 text-[var(--tc-muted)]">({result.deliveryType})</span>
       </div>
       {result.targetUrl && (
         <div>
-          <span className="text-[var(--tc-muted)]">Target URL: </span>
+          <span className="text-[var(--tc-muted)]">{tr("landingSimulator.targetUrl", "Target URL: ")}</span>
           <code className="break-all">{result.targetUrl}</code>
         </div>
       )}
       {result.actionType && (
         <div>
-          <span className="text-[var(--tc-muted)]">Action: </span>
+          <span className="text-[var(--tc-muted)]">{tr("landingSimulator.action", "Action: ")}</span>
           <code>{result.actionType}</code>
         </div>
       )}
@@ -52,6 +57,8 @@ function SimResultCard({ result }: { result: SimResult }) {
 }
 
 export default function LandingSimulatorDrawer({ landingId }: { landingId: string }) {
+  const { t } = useTranslation();
+  const tr = (key: string, defaultValue: string): string => t(key, defaultValue);
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState("PH");
   const [ua, setUa] = useState("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile");
@@ -77,12 +84,12 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
   return (
     <>
       <button type="button" className="tc-btn" data-testid="landing-simulate-open" onClick={() => setOpen(true)}>
-        Simulate
+        {tr("landingSimulator.open", "Simulate")}
       </button>
       <Modal
         opened={open}
         onClose={close}
-        title="Traffic Simulator (Dry Run)"
+        title={tr("landingSimulator.title", "Traffic Simulator (Dry Run)")}
         centered
         size={560}
         zIndex={layerZIndex(depth)}
@@ -92,16 +99,20 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
         <div className="space-y-3 text-sm">
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="space-y-1">
-              <span className="text-xs text-[var(--tc-muted)]">Country (ISO-2)</span>
+              <span className="text-xs text-[var(--tc-muted)]">
+                {tr("landingSimulator.country", "Country (ISO-2)")}
+              </span>
               <input className="tc-input w-full" value={country} onChange={(e) => setCountry(e.target.value)} />
             </label>
             <label className="space-y-1">
-              <span className="text-xs text-[var(--tc-muted)]">Zone ID (sub_id_1)</span>
+              <span className="text-xs text-[var(--tc-muted)]">
+                {tr("landingSimulator.zoneId", "Zone ID (sub_id_1)")}
+              </span>
               <input className="tc-input w-full" value={subId1} onChange={(e) => setSubId1(e.target.value)} />
             </label>
           </div>
           <label className="block space-y-1">
-            <span className="text-xs text-[var(--tc-muted)]">User-Agent</span>
+            <span className="text-xs text-[var(--tc-muted)]">{tr("landingSimulator.userAgent", "User-Agent")}</span>
             <input className="tc-input w-full font-mono text-xs" value={ua} onChange={(e) => setUa(e.target.value)} />
           </label>
           <div className="flex justify-end gap-2">
@@ -112,14 +123,16 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
               onClick={() => sim.mutate()}
               data-testid="landing-simulate-run"
             >
-              {sim.isPending ? "Simulating…" : "Run Simulation"}
+              {sim.isPending
+                ? tr("landingSimulator.running", "Simulating…")
+                : tr("landingSimulator.run", "Run Simulation")}
             </button>
           </div>
           {sim.isError && (
             <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-neg)]">
               <span>{sim.error.message}</span>
               <Button size="xs" variant="default" onClick={() => sim.mutate()} loading={sim.isPending}>
-                Retry
+                {t("common.retry", { defaultValue: "Retry" })}
               </Button>
             </div>
           )}

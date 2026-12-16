@@ -45,22 +45,36 @@ export function normalizeCountryValues(values: readonly string[]): string[] {
 }
 
 /** Geo groups can be larger than a Flow row; insertion must be atomic rather than truncated. */
+export type GeoProfileLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
 export function countryProfileInsertion(
   current: readonly string[],
   countries: readonly string[],
+  t?: GeoProfileLabelResolver,
 ): { ok: true; values: string[] } | { ok: false; error: string } {
   const normalized = normalizeCountryValues(countries);
   const unknown = normalized.filter((value) => countryCode(value) === null);
   if (unknown.length)
     return {
       ok: false,
-      error: `Unknown country in Geo profile: ${unknown.join(", ")}. Edit the profile before inserting it.`,
+      error: t
+        ? t(
+            "flowFilters.error.geoUnknownCountries",
+            `Unknown country in Geo profile: ${unknown.join(", ")}. Edit the profile before inserting it.`,
+            { countries: unknown.join(", ") },
+          )
+        : `Unknown country in Geo profile: ${unknown.join(", ")}. Edit the profile before inserting it.`,
     };
   const values = [...new Set([...current, ...normalized])];
   if (values.length > 50)
     return {
       ok: false,
-      error: "This Geo profile would exceed the Flow condition limit of 50 country values. Use a smaller profile.",
+      error: t
+        ? t(
+            "flowFilters.error.geoTooMany",
+            "This Geo profile would exceed the Flow condition limit of 50 country values. Use a smaller profile.",
+          )
+        : "This Geo profile would exceed the Flow condition limit of 50 country values. Use a smaller profile.",
     };
   return { ok: true, values };
 }

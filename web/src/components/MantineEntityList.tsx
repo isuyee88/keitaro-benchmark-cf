@@ -114,6 +114,9 @@ import {
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 type BulkAction = "assign" | "state" | "clone" | "delete";
+/** 列表内联文案（错误/残留 aria/tooltip）走语义 key；缺词条回落英文源文案。 */
+const entityTr = (key: string, defaultValue: string, values?: Record<string, unknown>): string =>
+  i18n.t(key, { defaultValue, ...(values ?? {}) }) as string;
 const AUDIT_SORT_COLUMNS = ["id", "created_at", "updated_at"] as const;
 const METRIC_SORT_COLUMNS = new Set([
   "sales",
@@ -962,7 +965,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       assertOfferWriteSession();
       await qc.invalidateQueries({ queryKey: ["entities", name] });
     } catch (error) {
-      setDuplicateError((error as Error).message || "duplicate failed");
+      setDuplicateError((error as Error).message || entityTr("entityList.duplicateFailed", "duplicate failed"));
     } finally {
       setDuplicateBusyId(null);
     }
@@ -1761,7 +1764,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         { onNotice: notify },
       );
     } catch (error) {
-      notify(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+      notify(
+        entityTr("entityList.exportFailed", "Export failed: {{message}}. No file was downloaded.", {
+          message: (error as Error).message,
+        }),
+      );
     } finally {
       setExportBusy(false);
     }
@@ -1851,7 +1858,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       const result = await statsQ.refetch({ cancelRefetch: false });
       statsSuccess = result.isSuccess;
       if (!statsSuccess) {
-        throw new Error(`metrics are unavailable (${result.error?.message ?? "request failed"}); export was cancelled`);
+        throw new Error(
+          entityTr("entityList.metricsUnavailable", "metrics are unavailable ({{message}}); export was cancelled", {
+            message: result.error?.message ?? entityTr("entityList.requestFailed", "request failed"),
+          }),
+        );
       }
       gap = nextGap();
     }
@@ -1860,7 +1871,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       lpSuccess = result.isSuccess;
       if (!lpSuccess) {
         throw new Error(
-          `landing metrics are unavailable (${result.error?.message ?? "request failed"}); export was cancelled`,
+          entityTr(
+            "entityList.landingMetricsUnavailable",
+            "landing metrics are unavailable ({{message}}); export was cancelled",
+            { message: result.error?.message ?? entityTr("entityList.requestFailed", "request failed") },
+          ),
         );
       }
     }
@@ -1877,37 +1892,38 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
     if (column.kind === "id") return String(row.id);
     switch (column.key) {
       case "capacity":
-        return offerCapacityText(row.capacity);
+        return offerCapacityText(row.capacity, entityTr);
       case "features": {
         const features = [
-          Number(row.crawlers) === 1 ? "Crawlers" : null,
-          Number(row.admin_dashboard) === 1 ? "Admin" : null,
-          Number(row.https_only) === 1 ? "HTTPS" : null,
+          Number(row.crawlers) === 1 ? entityTr("entityList.featureCrawlers", "Crawlers") : null,
+          Number(row.admin_dashboard) === 1 ? entityTr("entityList.featureAdmin", "Admin") : null,
+          Number(row.https_only) === 1 ? entityTr("entityList.featureHttps", "HTTPS") : null,
         ].filter(Boolean);
         return features.length > 0 ? features.join(", ") : "—";
       }
       case "index":
         return row.index_page == null ? "—" : String(row.index_page);
       case "check_status":
-        if (row.check_status === "unverified") return "DNS resolved; HTTP/TLS unverified";
-        if (row.check_status === "fail") return "DNS check failed";
+        if (row.check_status === "unverified")
+          return entityTr("entityList.checkUnverified", "DNS resolved; HTTP/TLS unverified");
+        if (row.check_status === "fail") return entityTr("entityList.checkFailed", "DNS check failed");
         return i18n.t("object.notProbed");
       case "cf_status":
         switch (row.cf_status) {
           case "attached":
-            return "Attached";
+            return entityTr("entityList.cfAttached", "Attached");
           case "attaching":
           case "detaching":
             return "…";
           case "detached":
-            return "Detached";
+            return entityTr("entityList.cfDetached", "Detached");
           case "error":
-            return "Error";
+            return entityTr("entityList.cfError", "Error");
           case "external":
           case "":
           case null:
           case undefined:
-            return "External";
+            return entityTr("entityList.cfExternal", "External");
           default:
             return String(row.cf_status);
         }
@@ -1955,7 +1971,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       await apiFetch(`/api/admin/domains/${row.id}/${action}`, { method: "POST" });
       await qc.invalidateQueries({ queryKey: ["entities", "domains"] });
     } catch (error) {
-      setCfError((error as Error).message || "cloudflare operation failed");
+      setCfError((error as Error).message || entityTr("entityList.cfOperationFailed", "cloudflare operation failed"));
     } finally {
       setCfBusyId(null);
     }
@@ -2000,7 +2016,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       if (error instanceof ApiError && error.status === 409) {
         setRecheckError(L("Domain changed during recheck"));
       } else {
-        setRecheckError((error as Error).message || "domain check failed");
+        setRecheckError((error as Error).message || entityTr("entityList.domainCheckFailed", "domain check failed"));
       }
     } finally {
       recheckInFlight.current.delete(id);
@@ -2044,7 +2060,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       await qc.invalidateQueries({ queryKey: ["entities", "groups"] });
     } catch (error) {
       // 后端对仍被引用的组返回 409 及 references；展示其 error 文案（含影响面），不冒充成功。
-      setGroupDeleteError((error as Error).message || "delete failed");
+      setGroupDeleteError((error as Error).message || entityTr("entityList.deleteFailed", "delete failed"));
     } finally {
       setGroupDeleteBusyId(null);
     }
@@ -2074,7 +2090,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         { onNotice: setExportError },
       );
     } catch (error) {
-      setExportError(`Export failed: ${(error as Error).message}. No file was downloaded.`);
+      setExportError(
+        entityTr("entityList.exportFailed", "Export failed: {{message}}. No file was downloaded.", {
+          message: (error as Error).message,
+        }),
+      );
     } finally {
       setExportBusy(false);
     }
@@ -2087,7 +2107,11 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       <span
         data-testid={`${name}-col-header-${column.key}`}
         data-col-key={column.key}
-        title={column.hint ? L(column.hint) : `${L(column.label)} — drag to reorder`}
+        title={
+          column.hint
+            ? L(column.hint)
+            : entityTr("entityList.colHeaderTooltip", "{{label}} — drag to reorder", { label: L(column.label) })
+        }
         {...reorder.headerProps(column.key)}
         className={`tc-col-drag ${reorder.over === column.key ? "tc-col-drag-over" : ""}`}
       >
@@ -2136,7 +2160,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             aria-label={i18n.t("ui.column.resizeWithWidth", {
               label: L(column.label),
               width: String(columnWidth(column.key)),
-              defaultValue: `调整列宽 ${L(column.label)}，当前 ${columnWidth(column.key)} 像素，←/→ 每次 ±16`,
+              defaultValue: `Resize ${L(column.label)}, current ${columnWidth(column.key)} px, ←/→ ±16 each`,
             })}
             aria-valuenow={columnWidth(column.key)}
             aria-valuemin={60}
@@ -2376,7 +2400,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
               size={narrow ? "md" : "sm"}
               variant="subtle"
               color="red"
-              aria-label={`删除 ${row.id}`}
+              aria-label={entityTr("entityList.deleteAria", "Delete {{id}}", { id: row.id })}
               data-testid={`row-delete-${row.id}`}
               loading={groupDeleteBusyId === String(row.id)}
               disabled={groupDeleteBusyId !== null}
@@ -2389,7 +2413,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
             size={narrow ? "md" : "sm"}
             variant="subtle"
             color="gray"
-            aria-label={`导出 ${row.id}`}
+            aria-label={entityTr("entityList.exportAria", "Export {{id}}", { id: row.id })}
             data-testid={`row-export-${row.id}`}
             onClick={() => void exportRow(row)}
           >
@@ -2673,7 +2697,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                               className="tc-entity-column-grip"
                               aria-label={i18n.t("ui.column.reorder", {
                                 label: L(column.label),
-                                defaultValue: `调整列序 ${L(column.label)}`,
+                                defaultValue: `Reorder ${L(column.label)}`,
                               })}
                               title={L("Drag to reorder; Alt+↑ / Alt+↓")}
                               data-testid={`${name}-column-grip-${column.key}`}
@@ -3171,7 +3195,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       )}
       {replacePreview && (
         <Alert color={replacePreview.skipped.length ? "yellow" : "green"} data-testid={`${name}-replace-domain-result`}>
-          Replaced {replacePreview.applied}; skipped {replacePreview.skipped.length}
+          {entityTr("entityList.replacedSkipped", "Replaced {{applied}}; skipped {{skipped}}", {
+            applied: replacePreview.applied,
+            skipped: replacePreview.skipped.length,
+          })}
         </Alert>
       )}
       {replaceProgress && (
@@ -3201,7 +3228,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
       )}
       {exportError && (
         <Alert
-          color={exportError.includes("failed") ? "red" : "blue"}
+          color={exportError.includes("failed") || exportError.includes("失败") ? "red" : "blue"}
           data-testid={`${name}-export-error`}
           withCloseButton
           onClose={() => setExportError(null)}
@@ -3256,8 +3283,10 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
 
       {name === "networks" && (
         <Text size="xs" c="dimmed" data-testid="network-metrics-note">
-          Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers
-          includes archived offers.
+          {entityTr(
+            "entityList.networkMetricsNote",
+            "Metrics group offers by their current network. Moving an offer reassigns its historical totals. Offers includes archived offers.",
+          )}
         </Text>
       )}
 
@@ -3476,7 +3505,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           onClick={clearSelection}
           data-testid={`${name}-mantine-clear-selection`}
         >
-          Clear selection
+          {entityTr("entityList.clearSelection", "Clear selection")}
         </Button>
       </Group>
     </Stack>

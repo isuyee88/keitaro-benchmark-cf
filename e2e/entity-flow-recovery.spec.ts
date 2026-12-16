@@ -123,12 +123,12 @@ async function openCreation(page: Page): Promise<Locator> {
   await editor.getByRole("button", { name: "Add task", exact: true }).click();
   const card = editor.getByTestId("monitoring-draft-0");
   await expect(card).toBeVisible();
-  await card.getByLabel("Target type", { exact: true }).selectOption("url");
-  await card.getByLabel("Target", { exact: true }).fill(PROBE);
-  await card.getByLabel("Condition", { exact: true }).selectOption("always");
-  await card.getByLabel("Action", { exact: true }).selectOption("do_nothing");
-  await card.getByLabel("Interval minutes", { exact: true }).fill("7");
-  await card.getByLabel("Task state", { exact: true }).selectOption("paused");
+  await card.getByLabel("目标类型", { exact: true }).selectOption("url");
+  await card.getByLabel("目标", { exact: true }).fill(PROBE);
+  await card.getByLabel("条件", { exact: true }).selectOption("always");
+  await card.getByLabel("动作", { exact: true }).selectOption("do_nothing");
+  await card.getByLabel("间隔分钟数", { exact: true }).fill("7");
+  await card.getByLabel("任务状态", { exact: true }).selectOption("paused");
   return editor;
 }
 
