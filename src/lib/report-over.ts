@@ -1,4 +1,5 @@
-import { hasConversionMetrics } from "../../shared/report-capabilities";
+import { hasConversionMetrics, RUM_SHARED_DIMENSIONS } from "../../shared/report-capabilities";
+import type { RumVitalsMetrics } from "../../shared/rum-contract";
 import type { Env } from "../types";
 import { clickAeDataset } from "./ae-dataset";
 import { readThroughEdgeJson, type EdgeJsonCache } from "./edge-cache";
@@ -13,6 +14,7 @@ import {
   timeSeriesReportQuery,
   type Bucket,
   type Dim,
+  type GroupedRow,
   type MetricConversionType,
   type ReportFilters,
   type ReportRow,
@@ -24,10 +26,87 @@ import {
   queryConversionBuckets,
   queryConversionCurrencies,
   queryConversionDimension,
+  withDerivedMetrics,
   type ConversionTimeBasis,
 } from "./report-metrics";
 import { overlayCosts, queryAllDimensionClicks } from "./report-object";
+import { loadRumVitalsByBucket, loadRumVitalsGrouped, type RumGroupedRow } from "./rum-vitals-query";
 import { loadRuntimeSettings } from "./runtime-settings";
+
+function emptyReportRow(): ReportRow {
+  return {
+    campaignId: "",
+    offerId: "",
+    flowId: null,
+    landingId: null,
+    sourceId: null,
+    subId: null,
+    country: null,
+    device: null,
+    os: null,
+    browser: null,
+    clicks: 0,
+    uniques: 0,
+  };
+}
+
+function mergeRumIntoBucketRows(rows: ReportRow[], rumByBucket: Map<string, RumVitalsMetrics>): ReportRow[] {
+  if (rumByBucket.size === 0) return rows;
+  const present = new Set<string>();
+  const out = rows.map((row) => {
+    const key = String(row.bucket ?? "");
+    present.add(key);
+    const rum = rumByBucket.get(key);
+    return rum ? { ...row, ...rum } : row;
+  });
+  for (const [bucket, rum] of rumByBucket) {
+    if (!present.has(bucket)) {
+      out.push(withDerivedMetrics({ ...emptyReportRow(), bucket, conversions: 0, revenue: 0, payout: 0, ...rum }));
+    }
+  }
+  return out.sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)));
+}
+
+function mergeRumIntoDimensionRows(rows: ReportRow[], rumRows: RumGroupedRow[], dim: Dim): ReportRow[] {
+  if (rumRows.length === 0) return rows;
+  const byKey = new Map(rumRows.map((r) => [r.key[dim] ?? "", r.metrics]));
+  const present = new Set<string>();
+  const out = rows.map((row) => {
+    const val = row[dim] == null ? "" : String(row[dim]);
+    present.add(val);
+    const rum = byKey.get(val);
+    return rum ? { ...row, ...rum } : row;
+  });
+  for (const r of rumRows) {
+    const val = r.key[dim] ?? "";
+    if (!present.has(val)) {
+      out.push(
+        withDerivedMetrics({ ...emptyReportRow(), [dim]: val, conversions: 0, revenue: 0, payout: 0, ...r.metrics }),
+      );
+    }
+  }
+  return out;
+}
+
+export function mergeRumIntoGroupedRows(rows: GroupedRow[], rumRows: RumGroupedRow[], dims: string[]): GroupedRow[] {
+  if (rumRows.length === 0) return rows;
+  const byKey = new Map(rumRows.map((r) => [JSON.stringify(dims.map((d) => r.key[d] ?? "")), r.metrics]));
+  const present = new Set<string>();
+  const out = rows.map((row) => {
+    const mapKey = JSON.stringify(row.values);
+    present.add(mapKey);
+    const rum = byKey.get(mapKey);
+    return rum ? { ...row, ...rum } : row;
+  });
+  for (const r of rumRows) {
+    const values = dims.map((d) => r.key[d] ?? "");
+    const mapKey = JSON.stringify(values);
+    if (!present.has(mapKey)) {
+      out.push({ values, clicks: 0, uniques: 0, cost: 0, bots: 0, ...r.metrics });
+    }
+  }
+  return out;
+}
 
 export function aeCoverage(sinceIso: string, nowMs = Date.now()) {
   const retentionSince = new Date(nowMs - AE_RETENTION_DAYS * 86_400_000).toISOString();
@@ -134,11 +213,18 @@ export async function loadTimeSeriesOverReport(
       const convTypes =
         options.conversionTypes ??
         (env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(env)).conversionTypes : undefined);
-      const [conv, curList] = await Promise.all([
+      const [conv, curList, rumByBucket] = await Promise.all([
         queryConversionBuckets(env.DB, bucket, since, until, filters, convTypes, timeBasis, reportTimezone),
         readReportCurrencies(env.DB, since, until, filters.campaignId, convTypes, timeBasis),
+        loadRumVitalsByBucket(env.DB, {
+          since: coverage.requestedSince,
+          until,
+          bucket,
+          filters,
+          reportTimezone,
+        }),
       ]);
-      return { rows: mergeBucketMetrics(ae, conv), currencies: curList };
+      return { rows: mergeRumIntoBucketRows(mergeBucketMetrics(ae, conv), rumByBucket), currencies: curList };
     },
   );
   return {
@@ -203,12 +289,22 @@ async function loadDimensionRangeOverReport(
       const ae = await loadDimensionClicks(env, params, querySince, dataset);
       if (!metrics || !env.DB) return { rows: ae, currencies: [] };
       const convTypes = await resolveConvTypes(env, options.conversionTypes);
-      const [conv, curList] = await Promise.all([
+      const rumFilter = campaignId ? { campaignId } : undefined;
+      const [conv, curList, rumRows] = await Promise.all([
         queryConversionDimension(env.DB, dim, since, until, campaignId, convTypes, timeBasis),
         readReportCurrencies(env.DB, since, until, campaignId, convTypes, timeBasis),
+        RUM_SHARED_DIMENSIONS.has(dim)
+          ? loadRumVitalsGrouped(env.DB, {
+              since: coverage.requestedSince,
+              until,
+              dimensions: [dim],
+              filters: rumFilter,
+            })
+          : Promise.resolve([]),
       ]);
+      const merged = mergeDimensionMetrics(await overlayCosts(ae, dim, env.DB, since, until), conv, dim);
       return {
-        rows: mergeDimensionMetrics(await overlayCosts(ae, dim, env.DB, since, until), conv, dim),
+        rows: mergeRumIntoDimensionRows(merged, rumRows, dim),
         currencies: curList,
       };
     },
@@ -248,8 +344,22 @@ async function loadDimensionOpenOverReport(
       const ae = await loadDimensionClicks(env, params, querySince, dataset);
       if (!metrics || !env.DB) return ae;
       const convTypes = await resolveConvTypes(env, options.conversionTypes);
-      const conv = await queryConversionDimension(env.DB, dim, since, undefined, campaignId, convTypes);
-      return mergeDimensionMetrics(await overlayCosts(ae, dim, env.DB, since), conv, dim);
+      const rumFilter = campaignId ? { campaignId } : undefined;
+      const [conv, rumRows] = await Promise.all([
+        queryConversionDimension(env.DB, dim, since, undefined, campaignId, convTypes),
+        RUM_SHARED_DIMENSIONS.has(dim)
+          ? loadRumVitalsGrouped(env.DB, {
+              since: coverage.requestedSince,
+              dimensions: [dim],
+              filters: rumFilter,
+            })
+          : Promise.resolve([]),
+      ]);
+      return mergeRumIntoDimensionRows(
+        mergeDimensionMetrics(await overlayCosts(ae, dim, env.DB, since), conv, dim),
+        rumRows,
+        dim,
+      );
     },
   );
   return { ok: true, dim, since, coverage, metrics, rows: mapRows(rows) };

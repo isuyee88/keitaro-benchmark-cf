@@ -9,7 +9,12 @@ import { Hono } from "hono";
 import { ENTITY_DIM_TABLES, type EntityLabelTable } from "../lib/entity-labels";
 import { loadEntityLabelsCached } from "../lib/entity-labels-cache";
 import { safeQueryError } from "../lib/query-error";
-import { hasConversionMetrics } from "../../shared/report-capabilities";
+import {
+  hasConversionMetrics,
+  isRumOnlyQuery,
+  RUM_ONLY_DIMENSIONS,
+  RUM_SHARED_DIMENSIONS,
+} from "../../shared/report-capabilities";
 import type { Env } from "../types";
 import { rangeHistoricalCacheTtlSeconds, rangeLiveCacheTtlSeconds } from "../lib/env-tuning";
 import { requireAdmin } from "../lib/auth";
@@ -52,9 +57,11 @@ import {
   filterCacheKey,
   loadDimensionOverReport,
   loadTimeSeriesOverReport,
+  mergeRumIntoGroupedRows,
   readReportCurrencies,
   reportTtlForWindow,
 } from "../lib/report-over";
+import { loadRumVitalsGrouped } from "../lib/rum-vitals-query";
 import {
   edgeCache,
   observeEdgeCache,
@@ -115,7 +122,51 @@ const reportCache = (c: Parameters<typeof serverTimingRecorder>[0]) =>
   observeEdgeCache(edgeCache(), serverTimingRecorder(c));
 
 const MAX_CAMPAIGN_ID = 128;
-const GROUPING_DIMS_JOIN = [...DIMS, ...TIME_DIMS].join(",");
+const GROUPING_DIMS_JOIN = [...DIMS, ...TIME_DIMS, "rumHost", "rumPath"].join(",");
+const RUM_FILTER_DIMS = new Set([...RUM_SHARED_DIMENSIONS, ...RUM_ONLY_DIMENSIONS]);
+const RUM_COMPATIBLE_GROUP_DIMS = new Set([...RUM_FILTER_DIMS, ...TIME_DIMS]);
+
+function canQueryRumForGroup(dims: string[], filters: Record<string, string | undefined>): boolean {
+  return (
+    dims.every((d) => RUM_COMPATIBLE_GROUP_DIMS.has(d)) &&
+    Object.entries(filters).every(([k, v]) => !v || RUM_FILTER_DIMS.has(k))
+  );
+}
+
+async function loadRumOnlyGroupPage(
+  db: D1Database | undefined,
+  params: {
+    since: string;
+    until?: string;
+    dims: string[];
+    filters: Record<string, string>;
+    reportTz: string;
+    limit: number;
+    offset: number;
+  },
+): Promise<{ page: GroupedRow[]; hasMore: boolean; currencies: string[] }> {
+  if (!db) return { page: [], hasMore: false, currencies: [] };
+  const rumRows = await loadRumVitalsGrouped(db, {
+    since: params.since,
+    until: params.until,
+    dimensions: params.dims,
+    filters: params.filters,
+    reportTimezone: params.reportTz,
+    limit: params.limit + 1,
+    offset: params.offset,
+  });
+  const hasMore = rumRows.length > params.limit;
+  const slice = hasMore ? rumRows.slice(0, params.limit) : rumRows;
+  const page: GroupedRow[] = slice.map((r) => ({
+    values: params.dims.map((d) => r.key[d] ?? ""),
+    clicks: 0,
+    uniques: 0,
+    cost: 0,
+    bots: 0,
+    ...r.metrics,
+  }));
+  return { page, hasMore, currencies: [] };
+}
 
 function parseTimeBasis(raw: string | undefined): ConversionTimeBasis | null {
   if (raw === undefined || raw === "") return "conversion";
@@ -380,10 +431,12 @@ report.get("/over", async (c) => {
   }
 });
 
-/** 解析 filter_<dim>=value（只接受 DIMS 白名单，长度 ≤128）。 */
-function parseFilters(c: { req: { query: (k: string) => string | undefined } }): ReportFilters | null {
-  const out: ReportFilters = {};
-  for (const dim of DIMS) {
+/** 解析 filter_<dim>=value（接受 DIMS + RUM_ONLY_DIMENSIONS 白名单，长度 ≤128）。 */
+function parseFilters(c: {
+  req: { query: (k: string) => string | undefined };
+}): (ReportFilters & Record<string, string>) | null {
+  const out: ReportFilters & Record<string, string> = {};
+  for (const dim of [...DIMS, ...RUM_ONLY_DIMENSIONS]) {
     const v = c.req.query(`filter_${dim}`);
     if (!v) continue;
     if (v.length > 128) return null;
@@ -409,7 +462,7 @@ report.get("/group", async (c) => {
   if (dims.length === 0 || dims.length > 5) {
     return c.json({ ok: false, error: "need ?dims= 1..5 comma-separated dimensions" }, 400);
   }
-  if (dims.some((d) => !isGroupingDim(d))) {
+  if (dims.some((d) => !isGroupingDim(d) && !RUM_ONLY_DIMENSIONS.has(d))) {
     return c.json({ ok: false, error: `bad ?dims=, one of ${GROUPING_DIMS_JOIN}` }, 400);
   }
   const rawSince = c.req.query("since_iso");
@@ -431,6 +484,22 @@ report.get("/group", async (c) => {
   const metrics = c.req.query("metrics") === "1";
   const filters = parseFilters(c);
   if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+  const rumOnly = isRumOnlyQuery(dims, filters);
+  if (rumOnly) {
+    const badDims = dims.filter((d) => !RUM_COMPATIBLE_GROUP_DIMS.has(d));
+    const badFilters = Object.entries(filters)
+      .filter(([k, v]) => Boolean(v) && !RUM_FILTER_DIMS.has(k))
+      .map(([k]) => k);
+    if (badDims.length > 0 || badFilters.length > 0) {
+      return c.json(
+        {
+          ok: false,
+          error: `rumHost/rumPath cannot be combined with click/conversion-only dimensions or filters: ${[...badDims, ...badFilters].join(",")}`,
+        },
+        400,
+      );
+    }
+  }
   // #36：分页参数（AE SQL 要求 LIMIT/OFFSET 为字面量，故路由严格校验后内插）。
   const rawLimit = c.req.query("limit");
   const limit = rawLimit ? Number(rawLimit) : 500;
@@ -464,6 +533,17 @@ report.get("/group", async (c) => {
       hasMore: boolean;
       currencies: string[];
     }>(reportCache(c), key, reportTtlForWindow(until, metrics, c.env), async () => {
+      if (rumOnly) {
+        return loadRumOnlyGroupPage(c.env.DB, {
+          since: coverage.requestedSince,
+          until,
+          dims,
+          filters,
+          reportTz,
+          limit,
+          offset,
+        });
+      }
       const convTypes =
         metrics && c.env.DB && c.env.DOMAIN_CONFIG_CACHE
           ? (await loadRuntimeSettings(c.env)).conversionTypes
@@ -486,16 +566,27 @@ report.get("/group", async (c) => {
           ? await readReportCurrencies(c.env.DB, since, until, filters.campaignId, convTypes, timeBasis)
           : [];
       if (conv) {
-        const clicks = await queryAllClickGroups(
-          c.env.ANALYTICS_SQL,
-          dims as GroupingDim[],
-          querySince,
-          filters,
-          until,
-          dataset,
-          reportTz,
-        );
-        const merged = mergeGroupedMetrics(clicks, conv).sort(
+        const [clicks, rumRows] = await Promise.all([
+          queryAllClickGroups(
+            c.env.ANALYTICS_SQL,
+            dims as GroupingDim[],
+            querySince,
+            filters,
+            until,
+            dataset,
+            reportTz,
+          ),
+          c.env.DB && canQueryRumForGroup(dims, filters)
+            ? loadRumVitalsGrouped(c.env.DB, {
+                since: coverage.requestedSince,
+                until,
+                dimensions: dims,
+                filters,
+                reportTimezone: reportTz,
+              })
+            : Promise.resolve([]),
+        ]);
+        const merged = mergeRumIntoGroupedRows(mergeGroupedMetrics(clicks, conv), rumRows, dims).sort(
           (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
         );
         return {

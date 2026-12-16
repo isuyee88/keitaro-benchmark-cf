@@ -122,3 +122,15 @@ export const isDevice = (v: unknown): v is string => isDimensionValue(DEVICE_TYP
 export const isOs = (v: unknown): v is string => isDimensionValue(OS_TYPES, v);
 export const isBrowser = (v: unknown): v is string => isDimensionValue(BROWSER_TYPES, v);
 export const isIpClassValue = (v: unknown): v is string => isDimensionValue(IP_CLASS_OPTIONS, v);
+
+/** RUM-only dimensions backed by D1 `rum_vitals_hourly` (not stored in CLICK_AE). */
+export const RUM_ONLY_DIMENSIONS: readonly string[] = Object.freeze(["rumHost", "rumPath"]);
+/** Shared dimensions supported by both CLICK_AE and D1 `rum_vitals_hourly`. */
+export const RUM_SHARED_DIMENSIONS: readonly string[] = Object.freeze([
+  "campaignId",
+  "landingId",
+  "country",
+  "device",
+  "browser",
+]);
+export const isRumOnlyDimension = (v: unknown): v is "rumHost" | "rumPath" => isDimensionValue(RUM_ONLY_DIMENSIONS, v);
