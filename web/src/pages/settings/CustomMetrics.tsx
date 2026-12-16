@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
-import { Button } from "@mantine/core";
+import { ActionIcon, Button, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -106,9 +106,9 @@ export default function CustomMetrics({
                 accessor: "name",
                 title: t("settings.customMetrics.colName", { defaultValue: "Name" }),
                 render: (item) => (
-                  <button type="button" className="tc-link" onClick={() => openEdit(item)}>
+                  <UnstyledButton type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
-                  </button>
+                  </UnstyledButton>
                 ),
               },
               { accessor: "formula", title: t("settings.customMetrics.colFormula", { defaultValue: "Formula" }) },
@@ -145,7 +145,7 @@ export default function CustomMetrics({
                 title: "",
                 width: 60,
                 render: (item) => (
-                  <button
+                  <UnstyledButton
                     type="button"
                     className="tc-link"
                     onClick={() => remove(item)}
@@ -155,7 +155,7 @@ export default function CustomMetrics({
                     })}
                   >
                     {t("common.delete", { defaultValue: "Delete" })}
-                  </button>
+                  </UnstyledButton>
                 ),
               },
             ] satisfies DataTableColumn<CustomMetric>[]
@@ -170,12 +170,12 @@ export default function CustomMetrics({
           onClose={() => setEditing(null)}
         >
           <div className="space-y-4">
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("settings.customMetrics.name", { defaultValue: "Name" })}</span>
-              <input
-                className="tc-input w-full"
+            <div>
+              <TextInput
+                label={t("settings.customMetrics.name", { defaultValue: "Name" })}
                 aria-label={t("settings.customMetrics.name", { defaultValue: "Name" })}
                 aria-invalid={Boolean(showNameError)}
+                error={Boolean(showNameError)}
                 value={draft.name}
                 onChange={(e) => {
                   setTouched((t) => ({ ...t, name: true }));
@@ -191,16 +191,16 @@ export default function CustomMetrics({
                   {showNameError}
                 </span>
               )}
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("settings.customMetrics.formula", { defaultValue: "Formula" })}</span>
-              <input
-                className="tc-input w-full"
+            </div>
+            <div>
+              <TextInput
+                label={t("settings.customMetrics.formula", { defaultValue: "Formula" })}
                 aria-label={t("settings.customMetrics.formula", { defaultValue: "Formula" })}
                 placeholder={t("settings.customMetrics.formulaPlaceholder", { defaultValue: "revenue / clicks" })}
                 value={draft.formula}
                 maxLength={CUSTOM_METRIC_MAX_LENGTH}
                 aria-invalid={Boolean(showFormulaError)}
+                error={Boolean(showFormulaError)}
                 onChange={(e) => {
                   setTouched((t) => ({ ...t, formula: true }));
                   setDraft({ ...draft, formula: e.target.value });
@@ -222,32 +222,28 @@ export default function CustomMetrics({
                   })}
                 </span>
               )}
-            </label>
+            </div>
             <div className="grid grid-cols-2 gap-4">
-              <label className="block text-sm">
-                <span className="mb-1 block">{t("settings.customMetrics.format", { defaultValue: "Format" })}</span>
-                <select
-                  className="tc-select w-full"
-                  aria-label={t("settings.customMetrics.format", { defaultValue: "Format" })}
-                  value={draft.format}
-                  onChange={(e) => setDraft({ ...draft, format: e.target.value as CustomMetric["format"] })}
-                >
-                  <option value="number">{t("settings.customMetrics.formatNumber", { defaultValue: "Number" })}</option>
-                  <option value="money">{t("settings.customMetrics.formatMoney", { defaultValue: "Money" })}</option>
-                  <option value="percent">
-                    {t("settings.customMetrics.formatPercent", { defaultValue: "Percent" })}
-                  </option>
-                </select>
-              </label>
-              <label className="block text-sm">
-                <span className="mb-1 block">{t("settings.customMetrics.decimals", { defaultValue: "Decimals" })}</span>
-                <input
+              <NativeSelect
+                label={t("settings.customMetrics.format", { defaultValue: "Format" })}
+                aria-label={t("settings.customMetrics.format", { defaultValue: "Format" })}
+                value={draft.format}
+                onChange={(e) => setDraft({ ...draft, format: e.target.value as CustomMetric["format"] })}
+                data={[
+                  { value: "number", label: t("settings.customMetrics.formatNumber", { defaultValue: "Number" }) },
+                  { value: "money", label: t("settings.customMetrics.formatMoney", { defaultValue: "Money" }) },
+                  { value: "percent", label: t("settings.customMetrics.formatPercent", { defaultValue: "Percent" }) },
+                ]}
+              />
+              <div>
+                <TextInput
                   type="number"
                   min={0}
                   max={6}
-                  className="tc-input w-full"
+                  label={t("settings.customMetrics.decimals", { defaultValue: "Decimals" })}
                   aria-label={t("settings.customMetrics.decimals", { defaultValue: "Decimals" })}
                   aria-invalid={Boolean(showDecimalsError)}
+                  error={Boolean(showDecimalsError)}
                   value={draft.decimals}
                   onChange={(e) => {
                     setTouched((t) => ({ ...t, decimals: true }));
@@ -263,7 +259,7 @@ export default function CustomMetrics({
                     {showDecimalsError}
                   </span>
                 )}
-              </label>
+              </div>
             </div>
             {/* #48 Highlighting：≤2 条规则（操作符+阈值+色调），叠加 ▲▼ 符号不以色为唯一通道。 */}
             <fieldset className="space-y-2">
@@ -272,8 +268,8 @@ export default function CustomMetrics({
               </legend>
               {draft.highlighting.map((rule, i) => (
                 <div key={i} className="flex items-center gap-2" data-testid={`highlight-rule-${i}`}>
-                  <select
-                    className="tc-select w-[70px]"
+                  <NativeSelect
+                    className="w-[70px]"
                     aria-label={t("settings.customMetrics.ruleOperatorAria", {
                       n: i + 1,
                       defaultValue: `Rule ${i + 1} operator`,
@@ -287,15 +283,11 @@ export default function CustomMetrics({
                         ),
                       })
                     }
-                  >
-                    <option value="<">&lt;</option>
-                    <option value="<=">&lt;=</option>
-                    <option value=">">&gt;</option>
-                    <option value=">=">&gt;=</option>
-                  </select>
-                  <input
+                    data={["<", "<=", ">", ">="]}
+                  />
+                  <TextInput
                     type="number"
-                    className="tc-input w-[110px]"
+                    className="w-[110px]"
                     aria-label={t("settings.customMetrics.ruleThresholdAria", {
                       n: i + 1,
                       defaultValue: `Rule ${i + 1} threshold`,
@@ -310,8 +302,8 @@ export default function CustomMetrics({
                       })
                     }
                   />
-                  <select
-                    className="tc-select w-[90px]"
+                  <NativeSelect
+                    className="w-[90px]"
                     aria-label={t("settings.customMetrics.ruleToneAria", {
                       n: i + 1,
                       defaultValue: `Rule ${i + 1} tone`,
@@ -325,13 +317,15 @@ export default function CustomMetrics({
                         ),
                       })
                     }
-                  >
-                    <option value="neg">{t("settings.customMetrics.red", { defaultValue: "Red" })}</option>
-                    <option value="pos">{t("settings.customMetrics.green", { defaultValue: "Green" })}</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="tc-link"
+                    data={[
+                      { value: "neg", label: t("settings.customMetrics.red", { defaultValue: "Red" }) },
+                      { value: "pos", label: t("settings.customMetrics.green", { defaultValue: "Green" }) },
+                    ]}
+                  />
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="lg"
                     aria-label={t("settings.customMetrics.ruleRemoveAria", {
                       n: i + 1,
                       defaultValue: `Remove rule ${i + 1}`,
@@ -341,7 +335,7 @@ export default function CustomMetrics({
                     }
                   >
                     ✕
-                  </button>
+                  </ActionIcon>
                 </div>
               ))}
               {draft.highlighting.length < 2 && (
