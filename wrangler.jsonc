@@ -232,6 +232,9 @@
     { "tag": "v3-click-context", "new_sqlite_classes": ["ClickContextShard"] },
     { "tag": "v4-global-unique", "new_sqlite_classes": ["GlobalUniqueShard"] },
   ],
+  "r2_buckets": [
+    { "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media" },
+  ],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
@@ -309,6 +312,9 @@
         "database_name": "keitaro-benchmark-preview-db",
         "database_id": "c3ce21fc-e04f-4e53-aac8-dd9246593b8b",
       },
+    ],
+    "r2_buckets": [
+      { "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media-preview" },
     ],
     "kv_namespaces": [
       { "binding": "DOMAIN_CONFIG_CACHE", "id": "972ab29ad0e2450d9c5ce83b7758a02e" },

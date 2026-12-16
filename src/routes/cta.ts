@@ -21,7 +21,9 @@ import {
 import { normalizeClickInput } from "../lib/click-input";
 import { computeVisitorCode } from "../lib/click-flow-select";
 import type { MiddlewareRoutingRule } from "../../shared/middleware-routing";
-import { queryAll } from "../infra/db";
+import { assembleModularLandingHtml, fetchTemplateSkeleton } from "../lib/landing-template-assembler";
+import { validateMiddlewareTarget } from "../lib/redirection-middleware";
+import { queryAll, queryOne } from "../infra/db";
 import { readThroughKvJson } from "../infra/cache";
 
 type Capability = CtaTokenPayload | CtaDeliveryTokenPayload;
@@ -252,6 +254,44 @@ async function resolveMiddlewareMatchedVariant(
   return matched;
 }
 
+interface CachedLandingTemplate {
+  html: string | null;
+  template_url: string | null;
+  modular_content_json: string | null;
+}
+
+async function resolveMiddlewareLandingHtml(
+  env: Env,
+  landingId: string,
+  checkedTargetUrl: string,
+): Promise<string | null> {
+  const load = async (): Promise<CachedLandingTemplate | null> => {
+    if (!env.DB) return null;
+    return queryOne<CachedLandingTemplate>(
+      env.DB,
+      "SELECT html, template_url, modular_content_json FROM landings WHERE id = ? AND archived_at IS NULL",
+      [landingId],
+    );
+  };
+  const row = env.LANDING_PAGE_CACHE
+    ? await readThroughKvJson<CachedLandingTemplate | null>(
+        env.LANDING_PAGE_CACHE,
+        `middleware:landing:${landingId}:v1`,
+        300,
+        load,
+      ).catch(load)
+    : await load();
+  if (!row) return null;
+
+  if (row.template_url) {
+    const skeleton = await fetchTemplateSkeleton(row.template_url);
+    if (skeleton) {
+      return assembleModularLandingHtml(skeleton, row.modular_content_json, checkedTargetUrl);
+    }
+  }
+  return row.html ?? null;
+}
+
 export function createHostedMiddlewareRouter() {
   const route = protectedRouter();
   route.get("/", async (c) => {
@@ -260,7 +300,14 @@ export function createHostedMiddlewareRouter() {
     if (rules.length > 0) {
       const matched = await resolveMiddlewareMatchedVariant(c, rules);
       if (matched) {
-        return renderMiddlewareVariantResponse(matched.variant, target, allowedHosts);
+        let resolvedLandingHtml: string | null = null;
+        if (matched.variant.mode === "landing_page" && !matched.variant.html && matched.variant.landingId) {
+          const checked = validateMiddlewareTarget(target, allowedHosts);
+          if (checked.ok) {
+            resolvedLandingHtml = await resolveMiddlewareLandingHtml(c.env, matched.variant.landingId, checked.url);
+          }
+        }
+        return renderMiddlewareVariantResponse(matched.variant, target, allowedHosts, resolvedLandingHtml);
       }
     }
     return renderHostedMiddlewareResponse(target, allowedHosts);

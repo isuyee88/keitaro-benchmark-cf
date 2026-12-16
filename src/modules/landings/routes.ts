@@ -10,6 +10,7 @@ import { replaceLandingSite } from "../../lib/landing-site/store";
 import type { Env } from "../../types";
 import { readKvText, writeKvText } from "../../infra/cache";
 import { queryOne } from "../../infra/db";
+import { deleteLandingMedia, listLandingMedia, uploadLandingMedia } from "../../infra/media/r2-media";
 
 const MAX_ZIP_BYTES = 5 * 1024 * 1024; // F7 #20：KV 值上限 25 MiB，取 5 MiB 控制上传与后续读取成本。
 
@@ -105,5 +106,49 @@ export function registerLandingZipRoutes(r: Hono<{ Bindings: Env }>): void {
     await replaceLandingSite(c.env, id, unpacked.files);
     await writeKvText(c.env.LANDING_PAGE_CACHE, zipKey(id), JSON.stringify(envelope));
     return c.json({ ok: true, zip: { name: envelope.name, size: envelope.size, uploadedAt: envelope.uploadedAt } });
+  });
+}
+
+/**
+ * 登记 landings 域 R2 富媒体管理子路由（/api/admin/landings/media*）。
+ */
+export function registerLandingMediaRoutes(r: Hono<{ Bindings: Env }>): void {
+  r.get("/media", async (c) => {
+    const bucket = c.env.LANDING_MEDIA;
+    if (!bucket) return c.json({ ok: true, items: [], configured: false });
+    const limit = Number(c.req.query("limit") ?? "50");
+    const items = await listLandingMedia(bucket, "landings/", Number.isFinite(limit) ? limit : 50);
+    return c.json({ ok: true, items, configured: true });
+  });
+
+  r.post("/media", async (c) => {
+    const bucket = c.env.LANDING_MEDIA;
+    if (!bucket) return c.json({ ok: false, status: 503, error: "LANDING_MEDIA R2 bucket not configured" }, 503);
+
+    let form: Record<string, unknown>;
+    try {
+      form = await c.req.parseBody();
+    } catch {
+      return c.json({ ok: false, status: 400, error: "multipart/form-data required" }, 400);
+    }
+    const file = form.file;
+    if (!(file instanceof File)) {
+      return c.json({ ok: false, status: 400, error: "file field is required" }, 400);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = await uploadLandingMedia(bucket, bytes, file.type);
+    if (!result.ok) {
+      return c.json({ ok: false, status: result.status, error: result.error }, result.status);
+    }
+    return c.json({ ok: true, media: result.media }, 201);
+  });
+
+  r.delete("/media/:key{.+}", async (c) => {
+    const bucket = c.env.LANDING_MEDIA;
+    if (!bucket) return c.json({ ok: false, status: 503, error: "LANDING_MEDIA R2 bucket not configured" }, 503);
+    const key = c.req.param("key");
+    const deleted = await deleteLandingMedia(bucket, key);
+    if (!deleted) return c.json({ ok: false, status: 400, error: "invalid media key" }, 400);
+    return c.json({ ok: true, deleted: key });
   });
 }
