@@ -50,3 +50,33 @@ export async function refreshEntityCache(client: QueryClient, name?: EntityName,
     ...(flowCountProjection ? [client.invalidateQueries({ queryKey: ["entities", "campaigns"] })] : []),
   ]);
 }
+
+/** Read an entity detail through the same identity-aware key the editor uses. */
+export function readEntityDetail<T>(
+  client: QueryClient,
+  name: EntityName,
+  id: string,
+  identity?: string,
+): T | undefined {
+  if (name === "offers" && !identity) {
+    throw new Error("offers detail cache requires a session identity");
+  }
+  return client.getQueryData<T>(queryKeys.entities.detail(name, id, identity));
+}
+
+/**
+ * Write one entity detail into the cache after a confirmed create/update.
+ * Offers are permission-gated per session: an identity-less write would leak a
+ * snapshot across accounts, so the caller must pass the current session identity.
+ */
+export function writeEntityDetail<T extends { id: string | number }>(
+  client: QueryClient,
+  name: EntityName,
+  row: T,
+  identity?: string,
+): void {
+  if (name === "offers" && !identity) {
+    throw new Error("offers detail cache requires a session identity");
+  }
+  client.setQueryData(queryKeys.entities.detail(name, String(row.id), identity), row);
+}

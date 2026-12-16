@@ -101,7 +101,7 @@ import {
   type FlowFilterDraftCount,
 } from "../lib/flow-display";
 import { useFlowMonitoringTasks } from "../lib/flow-monitoring";
-import { refreshEntityCache } from "../lib/entity-cache";
+import { readEntityDetail, refreshEntityCache } from "../lib/entity-cache";
 import { canRead, canWrite, sessionIdentity, useMe } from "../lib/use-me";
 import { queryKeys } from "../lib/query-keys";
 import { readSourcePostbackScope } from "../../../shared/postback-statuses";
@@ -1518,8 +1518,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     if (name === "campaigns" && !String(out.name ?? "").trim()) {
       const srcId = String(form.default_source_id ?? "").trim();
       const offId = String(form.default_offer_id ?? "").trim();
-      const srcRow = srcId ? qc.getQueryData<Record<string, unknown>>(["entity", "sources", srcId]) : undefined;
-      const offRow = offId ? qc.getQueryData<Record<string, unknown>>(["entity", "offers", offId]) : undefined;
+      const srcRow = srcId ? readEntityDetail<Record<string, unknown>>(qc, "sources", srcId) : undefined;
+      const offRow = offId
+        ? readEntityDetail<Record<string, unknown>>(qc, "offers", offId, sessionIdentity())
+        : undefined;
       const autoName = buildAutoCampaignName({
         sourceName: typeof srcRow?.name === "string" ? srcRow.name : undefined,
         offerName: typeof offRow?.name === "string" ? offRow.name : undefined,
@@ -1552,11 +1554,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
       if (name === "flows") flowPayloadCleanRef.current = submittedPayloadSnapshot.current;
       void refreshEntityCache(qc, name, isNew ? [] : [id!]);
       if (name === "campaigns" && !isNew && id) {
-        // 保存 Campaign（尤其是切换流量源/同步别名/换域名/启停）后，立即重拉顶部与 Tracking Tab 的跟踪链接，
-        // 避免展示旧版 URL。
-        void qc.invalidateQueries({ queryKey: ["campaign", id, "tracking-link-base"] });
+        // 保存 Campaign（尤其是切换流量源/同步别名/换域名/启停）后：refreshEntityCache 已失效
+        // ["campaign"] 前缀（含 Tracking Tab 的 tracking-link-base），此处只需回读被复用 Source 的详情。
         if (form.default_source_id) {
-          void qc.invalidateQueries({ queryKey: ["entity", "sources", String(form.default_source_id)] });
+          void refreshEntityCache(qc, "sources", [String(form.default_source_id)]);
         }
         if (tracking.data) tracking.mutate();
       }
@@ -1618,7 +1619,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     onSuccess: async () => {
       setFlowActionError("");
       // Invalidate both Favourite variants; the inactive one otherwise stays fresh for 60s.
-      await qc.invalidateQueries({ queryKey: ["entities", "flows", "campaign", id] });
+      await refreshEntityCache(qc, "flows");
       flowStatsQ.refetch();
     },
     // 409 = 该 Campaign 已有别的 Default/Forced Flow；原地报错，绝不做乐观更新。
@@ -2009,7 +2010,12 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <NetworkPostbackKey
                 networkId={id}
                 prefix={typeof q.data?.postback_key_prefix === "string" ? q.data.postback_key_prefix : null}
-                onChanged={() => void qc.invalidateQueries({ queryKey: ["entity", "networks", id] })}
+                // refreshEntityCache 刻意只退役 inactive 详情（见其注释）；当前网络编辑器仍挂载，
+                // 退役后需显式回读已挂载详情，才能立即显示新的 postback key。
+                onChanged={async () => {
+                  await refreshEntityCache(qc, "networks", [id]);
+                  await qc.refetchQueries({ queryKey: ["entity", "networks", id], exact: true, type: "active" });
+                }}
               />
               <NetworkConnectorPanel networkId={id} />
             </div>
@@ -2894,11 +2900,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 onClick={() => {
                   const srcId = String(form.default_source_id ?? "").trim();
                   const offId = String(form.default_offer_id ?? "").trim();
-                  const srcRow = srcId
-                    ? qc.getQueryData<Record<string, unknown>>(["entity", "sources", srcId])
-                    : undefined;
+                  const srcRow = srcId ? readEntityDetail<Record<string, unknown>>(qc, "sources", srcId) : undefined;
                   const offRow = offId
-                    ? qc.getQueryData<Record<string, unknown>>(["entity", "offers", offId])
+                    ? readEntityDetail<Record<string, unknown>>(qc, "offers", offId, sessionIdentity())
                     : undefined;
                   const suggested = buildAutoCampaignName({
                     sourceName: typeof srcRow?.name === "string" ? srcRow.name : undefined,
