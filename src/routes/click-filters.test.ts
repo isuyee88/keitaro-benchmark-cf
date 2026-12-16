@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { campaignSchema, flowSchema, sourceSchema } from "../lib/entities";
+import { FLOW_CAP_TELEMETRY_INDEX, resetFlowCapTelemetryForTest } from "../lib/flow-cap-telemetry";
 import { rollupFlowClickHour } from "../lib/flow-click-ledger";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 
@@ -137,6 +138,7 @@ async function hit(
 }
 
 beforeEach(() => vi.restoreAllMocks());
+beforeEach(() => resetFlowCapTelemetryForTest());
 
 describe("full Flow filters at the real click boundary", () => {
   it("uses trusted GEO, browser and edge IP inputs with v2 rows", async () => {
@@ -328,6 +330,30 @@ describe("full Flow filters at the real click boundary", () => {
       expect(reserve).not.toHaveBeenCalled();
     });
 
+    it("writes reserve_unavailable AE telemetry when DO reserveFlowClick throws without changing the AE decision", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const writeAe = vi.fn();
+      const sql = vi.fn().mockResolvedValue({ data: [{ ...live, per_hour: 0 }] });
+      const filters = config([row("limit_clicks", ["4"], { window: "per_hour" })]);
+      const reserve = vi.fn().mockRejectedValue(new Error("DO down"));
+      const result = await hit(filters, {
+        sql,
+        db: DB,
+        reserve,
+        envOverrides: { CACHE_AE: { writeDataPoint: writeAe } },
+      });
+      // Fallback unchanged: AE counters are available and under the cap, so the click still admits Flow 1.
+      expect(result.host).toBe("matched.example");
+      expect(reserve).toHaveBeenCalledOnce();
+      const capPoints = writeAe.mock.calls
+        .map(([point]) => point)
+        .filter((point) => point?.indexes?.[0] === FLOW_CAP_TELEMETRY_INDEX);
+      expect(capPoints).toHaveLength(1);
+      expect(capPoints[0].indexes).toEqual([FLOW_CAP_TELEMETRY_INDEX, "reserve_unavailable"]);
+      expect(capPoints[0].blobs).toEqual(["1", "1"]);
+      expect(capPoints[0].doubles).toEqual([expect.any(Number)]);
+    });
+
     it.each(["IS", "IS_NOT"])("keeps lifetime unavailable with a missing zero-hour receipt under %s", async (mode) => {
       await publishHistory(firstHour + 3_600_000);
       const sql = vi.fn().mockResolvedValue({ data: [live] });
@@ -387,6 +413,30 @@ describe("full Flow filters at the real click boundary", () => {
     const reserve = vi.fn().mockRejectedValue(new Error("DO down"));
     expect((await hit(filters, { sql: vi.fn().mockResolvedValue(undefined), reserve })).host).toBe("fallback.example");
     expect(reserve).toHaveBeenCalledOnce();
+  });
+
+  it("writes reserve_unavailable AE telemetry when the degraded reserve failure falls back to the default Flow", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const writeAe = vi.fn();
+    const filters = config([row("limit_clicks", ["10"], { mode: "IS", window: "per_hour" })]);
+    const reserve = vi.fn().mockRejectedValue(new Error("DO down"));
+    const result = await hit(filters, {
+      sql: vi.fn().mockResolvedValue(undefined),
+      reserve,
+      envOverrides: { CACHE_AE: { writeDataPoint: writeAe } },
+    });
+    // Fallback unchanged: degraded counters + reserve failure keep the flow capped (fall back to default flow).
+    expect(result.host).toBe("fallback.example");
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "flow_cap_unavailable", flowId: "1", error: "Error: DO down" }),
+    );
+    const capPoints = writeAe.mock.calls
+      .map(([point]) => point)
+      .filter((point) => point?.indexes?.[0] === FLOW_CAP_TELEMETRY_INDEX);
+    expect(capPoints).toHaveLength(1);
+    expect(capPoints[0].indexes).toEqual([FLOW_CAP_TELEMETRY_INDEX, "reserve_unavailable"]);
+    expect(capPoints[0].blobs).toEqual(["1", "1"]);
   });
 });
 

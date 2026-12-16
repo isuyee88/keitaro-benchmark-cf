@@ -122,6 +122,7 @@ import { stableNetworkSignals } from "../lib/click-id-signals";
 import { normalizeClickInput, type NormalizedClickInput } from "../lib/click-input";
 import { requestFilterValues } from "../lib/request-filter-values";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../lib/flow-click-counts";
+import { emitFlowCapUnavailablePoint } from "../lib/flow-cap-telemetry";
 import {
   flowRuntimeUnavailable,
   loadCampaignConfig,
@@ -1500,6 +1501,14 @@ export async function executeClick(
       };
     } catch (error) {
       console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
+      // #1187 D1 F2：DO 预留失败不再只有日志——受限频地写一条 CACHE_AE 遥测（非阻塞、绝不抛出），
+      // 供探针/看板发现「限流 Flow 静默断流」；fallback 语义不变（沿用降级计数决定 reached）。
+      emitFlowCapUnavailablePoint(env.CACHE_AE, {
+        campaignId,
+        flowId: flow.flowId,
+        reason: "reserve_unavailable",
+        at: Date.now(),
+      });
       return { reached: usedDegradedCounts, reservationId: null };
     }
   };
@@ -1519,6 +1528,13 @@ export async function executeClick(
       await stub.releaseFlowClick({ flowId, reservationId });
     } catch (error) {
       console.warn({ event: "flow_cap_release_unavailable", flowId, error: String(error) });
+      // #1187 D1 F2：退还失败同样提升为 AE 遥测；仍只告警+吞错，不让退还异常反噬点击响应。
+      emitFlowCapUnavailablePoint(env.CACHE_AE, {
+        campaignId,
+        flowId,
+        reason: "release_unavailable",
+        at: Date.now(),
+      });
     }
   };
   // visitor_revisited：从签名判重 Cookie 的最近访问历史（campaign/offer → 最近访问秒）构造过滤输入；
