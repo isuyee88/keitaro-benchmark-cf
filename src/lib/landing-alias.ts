@@ -32,6 +32,7 @@ import { normalizeClickInput } from "./click-input";
 import { resolveCampaignDefaultOfferId, resolveLandingDirectTarget } from "./landing-site/direct-target";
 import { loadAliasRuntimeSettings, recordAliasClickAe } from "./landing-alias-ae";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
+import { evaluateLandingGate } from "./landing-hmac-gate";
 
 export interface LandingAliasRow {
   id: number | string;
@@ -46,6 +47,12 @@ export interface LandingAliasRow {
   domain_id: string | null;
   alias: string | null;
   routing_rules?: string | null;
+  gate_enabled?: number | null;
+  gate_mode?: string | null;
+  gate_block_action?: string | null;
+  gate_fallback_url?: string | null;
+  gate_safe_html?: string | null;
+  gate_ttl_seconds?: number | null;
   state: string;
 }
 
@@ -66,7 +73,7 @@ export async function resolveLandingByAlias(
   if (cleanHost) {
     const domainBound = await queryOne<LandingAliasRow>(
       db,
-      `SELECT l.id, l.campaign_id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.state
+      `SELECT l.id, l.campaign_id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.gate_enabled, l.gate_mode, l.gate_block_action, l.gate_fallback_url, l.gate_safe_html, l.gate_ttl_seconds, l.state
          FROM landings l
          JOIN domains d ON CAST(d.id AS TEXT) = CAST(l.domain_id AS TEXT)
         WHERE l.alias = ? AND l.state = 'active' AND l.archived_at IS NULL
@@ -78,7 +85,7 @@ export async function resolveLandingByAlias(
   }
   return queryOne<LandingAliasRow>(
     db,
-    `SELECT id, campaign_id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, state
+    `SELECT id, campaign_id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, gate_enabled, gate_mode, gate_block_action, gate_fallback_url, gate_safe_html, gate_ttl_seconds, state
        FROM landings
       WHERE alias = ? AND (domain_id IS NULL OR domain_id = '')
         AND state = 'active' AND archived_at IS NULL
@@ -327,6 +334,17 @@ function buildRenderHookOptions(
   };
 }
 
+function shouldRecordAliasClick(effective: LandingAliasRow): boolean {
+  return (
+    effective.type !== "action" || (effective.action_type !== "show_404" && effective.action_type !== "do_nothing")
+  );
+}
+
+async function loadEffectiveHtml(effective: LandingAliasRow): Promise<string | null> {
+  if (effective.type === "preload" && effective.url) return fetchPreloadHtml(effective.url);
+  return effective.html ?? "";
+}
+
 export async function deliverLandingByAlias(
   env: Env,
   row: LandingAliasRow,
@@ -334,18 +352,29 @@ export async function deliverLandingByAlias(
   rand?: number,
 ): Promise<Response> {
   // 1. [Phase 3 Gate Hook Point]
+  const gate = await evaluateLandingGate(
+    env,
+    {
+      landingId: String(row.id),
+      gate_enabled: row.gate_enabled,
+      gate_mode: row.gate_mode,
+      gate_block_action: row.gate_block_action,
+      gate_fallback_url: row.gate_fallback_url,
+      gate_safe_html: row.gate_safe_html,
+      gate_ttl_seconds: row.gate_ttl_seconds,
+    },
+    request,
+  );
+  if (!gate.allow) return gate.response;
   // 2. [Routing Rules: FNV-1a A/B, single-hop Preload maxDepth=1, Offer override]
   const { effective, variantName, offerIdOverride, hideRefererOverride } = resolveVariantOverride(row, request, rand);
-  const shouldRecord =
-    effective.type !== "action" || (effective.action_type !== "show_404" && effective.action_type !== "do_nothing");
-  if (shouldRecord) {
+  if (shouldRecordAliasClick(effective)) {
     await recordAliasClickAe(env, row, variantName, request, loadAliasRuntimeSettings(env));
   }
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
 
-  const rawHtml =
-    effective.type === "preload" && effective.url ? await fetchPreloadHtml(effective.url) : (effective.html ?? "");
+  const rawHtml = await loadEffectiveHtml(effective);
   if (rawHtml === null) {
     return new Response("Preload upstream unavailable", { status: 502, headers: NO_STORE_HEADERS });
   }
@@ -354,7 +383,7 @@ export async function deliverLandingByAlias(
   const { target, offerMap, effectiveOffer } = await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
 
   // 4. [Phase 1 injectLandingRenderHooks() — preconnect 始终指向最终生效的 Offer]
-  return renderLandingForDirectVisit(rawHtml, {
+  const res = renderLandingForDirectVisit(rawHtml, {
     campaignId: target?.campaignId ?? null,
     search: request ? new URL(request.url).search : "",
     offer: target?.offer ?? null,
@@ -364,4 +393,6 @@ export async function deliverLandingByAlias(
         buildRenderHookOptions(effectiveOffer, target?.campaignId, String(row.id), hideRefererOverride),
       ),
   });
+  if (gate.setCookie) res.headers.append("Set-Cookie", gate.setCookie);
+  return res;
 }
