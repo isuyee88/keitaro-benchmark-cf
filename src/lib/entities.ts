@@ -622,7 +622,7 @@ export const landingSchema = z
       .nullable()
       .default(null),
     type: z.enum(["local", "redirect", "preload", "action"]).default("local"),
-    // 0029 #144：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
+    // 0029 对齐 epic（#144）：state 三态对齐 offers（active/paused/archived）——维护期临时下线。
     // 点击链消费（paused/archived 被 flow 选中时跳过+权重归一）挂 #144 运行时。
     state: z.enum(["active", "paused", "archived"]).default("active"),
     // F7 #20：Group / Folder（ZIP 内容存 KV，不在此表）。
