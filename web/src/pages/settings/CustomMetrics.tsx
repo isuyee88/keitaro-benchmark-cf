@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
+import { Button } from "@mantine/core";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -86,9 +87,9 @@ export default function CustomMetrics({
       error={error}
       wide
     >
-      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="custom-metric-add">
+      <Button type="button" onClick={openNew} data-testid="custom-metric-add">
         {t("settings.customMetrics.addNew", { defaultValue: "Add new" })}
-      </button>
+      </Button>
 
       <div className="mt-3" data-testid="custom-metrics-table">
         <TcDataTable<CustomMetric>
@@ -344,9 +345,9 @@ export default function CustomMetrics({
                 </div>
               ))}
               {draft.highlighting.length < 2 && (
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   data-testid="highlight-rule-add"
                   onClick={() =>
                     setDraft({
@@ -356,7 +357,7 @@ export default function CustomMetrics({
                   }
                 >
                   {t("settings.customMetrics.addRule", { defaultValue: "Add rule" })}
-                </button>
+                </Button>
               )}
               {validation.highlightingError && (
                 <span
@@ -384,17 +385,12 @@ export default function CustomMetrics({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+              <Button type="button" variant="default" onClick={() => setEditing(null)}>
                 {t("common.cancel", { defaultValue: "Cancel" })}
-              </button>
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary"
-                onClick={() => void commit()}
-                disabled={saving || !validation.canSave}
-              >
+              </Button>
+              <Button type="button" onClick={() => void commit()} disabled={saving || !validation.canSave}>
                 {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
-              </button>
+              </Button>
             </div>
           </div>
         </Modal>
