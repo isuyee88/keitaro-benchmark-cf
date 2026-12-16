@@ -2565,7 +2565,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
           <Tooltip label={L("Refresh")}>
             <ActionIcon
               variant="default"
-              size={30}
+              size="input-sm"
               aria-label={L("Refresh")}
               data-testid={`${name}-refresh`}
               loading={listQ.isFetching || (scopedTotals && statsQ.isFetching)}
@@ -2603,7 +2603,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 <Popover.Target>
                   <ActionIcon
                     variant="default"
-                    size={30}
+                    size="input-sm"
                     aria-label={L("Columns")}
                     data-testid={`${name}-columns`}
                     onClick={() => setColumnsOpen((open) => !open)}
@@ -2624,7 +2624,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">{L("Columns")}</span>
                   <Button
-                    size="xs"
                     variant="subtle"
                     aria-label={L("Reset")}
                     data-testid={`${name}-columns-reset`}
@@ -2635,7 +2634,6 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                 </div>
                 <TextInput
                   type="search"
-                  size="xs"
                   aria-label={i18n.t("columnPicker.searchLabel", { defaultValue: "Search columns" })}
                   placeholder={i18n.t("columnPicker.searchPlaceholder", { defaultValue: "Search..." })}
                   data-testid={`${name}-column-search`}
@@ -2691,7 +2689,7 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
                         {position >= 0 && (
                           <>
                             <ActionIcon
-                              size="xs"
+                              size="md"
                               variant="subtle"
                               color="gray"
                               className="tc-entity-column-grip"
