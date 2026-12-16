@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { createCtaRouter } from "./cta";
+import { createCtaRouter, createHostedMiddlewareRouter } from "./cta";
+import { deleteKvKey, resetKvCacheL0 } from "../infra/cache";
 import { signCtaToken } from "../lib/cta-token";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
@@ -15,6 +16,7 @@ let fixture: Awaited<ReturnType<typeof independentFixture>> | undefined;
 afterEach(() => {
   fixture?.DB.close();
   fixture = undefined;
+  resetKvCacheL0();
 });
 async function setup(stage: "before_click" | "after_click" = "after_click") {
   fixture = await independentFixture(stage);
@@ -110,5 +112,55 @@ describe("GET /cta/:capability", () => {
     const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter());
     expect((await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env)).status).toBe(302);
     expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+});
+
+describe("F-07: middleware cache keys & deleteKvKey invalidation", () => {
+  it("writes middleware:target-hosts:v1 & middleware:landing:<id>:v1 and invalidates via deleteKvKey", async () => {
+    const { f } = await setup();
+    const domainStore = new Map<string, string>();
+    const landingStore = new Map<string, string>();
+    const makeKv = (store: Map<string, string>) =>
+      ({
+        get: async (k: string) => store.get(k) ?? null,
+        put: async (k: string, v: string) => {
+          store.set(k, v);
+        },
+        delete: async (k: string) => {
+          store.delete(k);
+        },
+      }) as unknown as KVNamespace;
+
+    f.env.DOMAIN_CONFIG_CACHE = makeKv(domainStore);
+    f.env.LANDING_PAGE_CACHE = makeKv(landingStore);
+    await f.env.DOMAIN_CONFIG_CACHE.put(
+      "app:settings:v1",
+      JSON.stringify({
+        middlewareRoutingRules: [
+          {
+            id: "r1",
+            enabled: true,
+            priority: 1,
+            conditions: {},
+            variant: { id: "v1", mode: "landing_page", landingId: "3" },
+          },
+        ],
+      }),
+    );
+
+    const mwApp = new Hono<{ Bindings: Env }>().route("/lp-go", createHostedMiddlewareRouter());
+    const res = await mwApp.request(
+      `${runtimeOrigin}/lp-go?url=${encodeURIComponent("https://offer.example/path?keep=1")}`,
+      {},
+      f.env,
+    );
+    expect(res.status).toBe(200);
+    expect(domainStore.has("middleware:target-hosts:v1")).toBe(true);
+    expect(landingStore.has("middleware:landing:3:v1")).toBe(true);
+
+    await deleteKvKey(f.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
+    await deleteKvKey(f.env.LANDING_PAGE_CACHE, "middleware:landing:3:v1");
+    expect(domainStore.has("middleware:target-hosts:v1")).toBe(false);
+    expect(landingStore.has("middleware:landing:3:v1")).toBe(false);
   });
 });
