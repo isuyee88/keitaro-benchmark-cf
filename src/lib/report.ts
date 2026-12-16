@@ -248,7 +248,8 @@ export function summaryClicksQuery(
 SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}`;
   return { sql, params };
@@ -333,7 +334,8 @@ SELECT
   ${shiftedBucketExpr(bucket, reportTimezone)} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket

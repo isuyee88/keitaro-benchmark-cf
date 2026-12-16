@@ -22,11 +22,13 @@ import {
   d1ShiftedBucketExpr,
   mergeDimensionMetrics,
   mergeGroupedMetrics,
+  mergeRumIntoDimensionRows,
   queryConversionDimension,
   withDerivedMetrics,
   type ConversionMetricRow,
   type MetricQuery,
 } from "./report-metrics";
+import { loadRumVitalsGrouped, type RumGroupedRow } from "./rum-vitals-query";
 import { BLOCKED_INDEX_EXCLUSION, clickAeTable } from "./ae-dataset";
 import { loadLedgerOverlay } from "./cost-ledger";
 import {
@@ -371,6 +373,18 @@ const WORKBENCH_DIM: Record<Exclude<WorkbenchEntityName, "networks">, Dim> = {
   landings: "landingId",
 };
 
+function mergeWorkbenchRum(rumRows: RumGroupedRow[], dim: Dim, members: Map<string, string>): RumGroupedRow[] {
+  const merged = new Map<string, RumGroupedRow>();
+  for (const row of rumRows) {
+    const id = members.get(row.key[dim] ?? "");
+    if (!id) continue;
+    if (!merged.has(id)) {
+      merged.set(id, { key: { [dim]: id }, metrics: row.metrics });
+    }
+  }
+  return [...merged.values()];
+}
+
 export function readWorkbenchMetrics(
   env: Env,
   db: D1Database,
@@ -414,11 +428,21 @@ export async function readWorkbenchMetrics(
     return networkReport(db, ai, since, until, dataset, types, { ids, clicks });
   }
   const dim = WORKBENCH_DIM[name];
-  const [clicks, conversions] = await Promise.all([
+  const hasRumScope =
+    (name === "campaigns" || name === "landings") && typeof (db as Partial<D1Database>)?.prepare === "function";
+  const [clicks, conversions, rumRows] = await Promise.all([
     cachedWorkbenchClicks(env, name, window, campaignId, fresh, () =>
       queryAllDimensionClicks(ai, dim, since, until, campaignId, dataset),
     ),
     queryConversionDimension(db, dim, since, until, campaignId, types),
+    hasRumScope
+      ? loadRumVitalsGrouped(db, {
+          since,
+          until,
+          dimensions: [dim],
+          filters: campaignId ? { campaignId } : undefined,
+        })
+      : Promise.resolve([] as RumGroupedRow[]),
   ]);
   if (membershipFilter) {
     // 只对“有点击或转化”的候选做成员核实：AE 分组保护仍在 queryAllDimensionClicks 内，
@@ -431,10 +455,19 @@ export async function readWorkbenchMetrics(
     for (const row of conversions) {
       if (row.value) candidateIds.add(String(row.value));
     }
+    for (const row of rumRows) {
+      const value = row.key[dim];
+      if (value) candidateIds.add(value);
+    }
     const members = await readWorkbenchMembers(db, name, membershipFilter, [...candidateIds]);
     const scopedClicks = mergeWorkbenchClicks(clicks, dim, members);
     const scopedConversions = mergeWorkbenchConversions(conversions, members);
-    return mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim);
+    const scopedRum = mergeWorkbenchRum(rumRows, dim, members);
+    return mergeRumIntoDimensionRows(
+      mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim),
+      scopedRum,
+      dim,
+    );
   }
   const visible = new Set(ids);
   const scopedClicks = clicks.filter((row) => {
@@ -442,7 +475,12 @@ export async function readWorkbenchMetrics(
     return value !== null && value !== undefined && visible.has(String(value));
   });
   const scopedConversions = conversions.filter((row) => visible.has(row.value));
-  return mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim);
+  const scopedRum = rumRows.filter((row) => visible.has(row.key[dim] ?? ""));
+  return mergeRumIntoDimensionRows(
+    mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim),
+    scopedRum,
+    dim,
+  );
 }
 
 // ============================================================================

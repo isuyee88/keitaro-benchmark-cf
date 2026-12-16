@@ -4,6 +4,7 @@
 //   - 区间完全在今天之内 → 只读 AE（KV 缓存 5 分钟）；
 //   - 跨今天 → D1 [from, 今天起点) + AE [今天起点, to) 按维度键合并求和。
 // 「今天」= Asia/Shanghai 的 00:00（UTC+8）。D1 侧只覆盖已汇总的完整小时，coverage 字段如实暴露缺口。
+import type { RumVitalsMetrics } from "../../shared/rum-contract";
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import {
@@ -15,11 +16,12 @@ import {
   type Dim,
   type ReportRow,
 } from "./report";
+import { loadRumVitalsGrouped } from "./rum-vitals-query";
 import { startOfReportDay } from "./time";
 import { clickAeDataset } from "./ae-dataset";
 import { AE_RETENTION_DAYS } from "./reconciliation";
 
-export interface RangeTotals {
+export interface RangeTotals extends RumVitalsMetrics {
   value: string;
   clicks: number;
   uniques: number;
@@ -267,6 +269,28 @@ async function readCrossDayRange(
   return { rows: merged.slice(offset, offset + limit), source: "d1+ae", coverage, hasMore };
 }
 
+async function mergeRumIntoRangeTotals(
+  db: D1Database | undefined,
+  dim: Dim,
+  fromISO: string,
+  toISO: string,
+  rows: RangeTotals[],
+): Promise<RangeTotals[]> {
+  if (!db || typeof (db as Partial<D1Database>).prepare !== "function") return rows;
+  if ((dim !== "campaignId" && dim !== "landingId") || rows.length === 0) return rows;
+  const rumRows = await loadRumVitalsGrouped(db, {
+    since: fromISO,
+    until: toISO,
+    dimensions: [dim],
+  });
+  if (rumRows.length === 0) return rows;
+  const byId = new Map(rumRows.map((r) => [r.key[dim] ?? "", r.metrics]));
+  return rows.map((row) => {
+    const rum = byId.get(row.value);
+    return rum ? { ...row, ...rum } : row;
+  });
+}
+
 export async function dimensionRange(
   env: Pick<Env, "DB" | "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
   dim: Dim,
@@ -290,12 +314,15 @@ export async function dimensionRange(
   const dayStart = startOfReportDay(nowMs, reportTimezone);
   const dayStartMs = Date.parse(dayStart);
 
-  // 完全在今天之前：D1 only（永久历史）
-  if (to <= dayStartMs) return readD1OnlyRange(env, dim, fromISO, toISO, limit, offset);
+  const result =
+    to <= dayStartMs
+      ? await readD1OnlyRange(env, dim, fromISO, toISO, limit, offset)
+      : from >= dayStartMs
+        ? await readAeTodayRange(env, dim, fromISO, toISO, limit, offset)
+        : await readCrossDayRange(env, dim, fromISO, toISO, dayStart, limit, offset);
 
-  // 完全在今天之内：AE only（实时，外层 KV 5 分钟缓存）
-  if (from >= dayStartMs) return readAeTodayRange(env, dim, fromISO, toISO, limit, offset);
-
-  // 跨今天：D1 历史段 + AE 今天段
-  return readCrossDayRange(env, dim, fromISO, toISO, dayStart, limit, offset);
+  return {
+    ...result,
+    rows: await mergeRumIntoRangeTotals(env.DB, dim, fromISO, toISO, result.rows),
+  };
 }

@@ -23,6 +23,7 @@ import { reportCacheKey, stableJsonHash } from "./report-cache-key";
 import {
   mergeBucketMetrics,
   mergeDimensionMetrics,
+  mergeRumIntoDimensionRows,
   queryConversionBuckets,
   queryConversionCurrencies,
   queryConversionDimension,
@@ -65,27 +66,6 @@ function mergeRumIntoBucketRows(rows: ReportRow[], rumByBucket: Map<string, RumV
     }
   }
   return out.sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)));
-}
-
-function mergeRumIntoDimensionRows(rows: ReportRow[], rumRows: RumGroupedRow[], dim: Dim): ReportRow[] {
-  if (rumRows.length === 0) return rows;
-  const byKey = new Map(rumRows.map((r) => [r.key[dim] ?? "", r.metrics]));
-  const present = new Set<string>();
-  const out = rows.map((row) => {
-    const val = row[dim] == null ? "" : String(row[dim]);
-    present.add(val);
-    const rum = byKey.get(val);
-    return rum ? { ...row, ...rum } : row;
-  });
-  for (const r of rumRows) {
-    const val = r.key[dim] ?? "";
-    if (!present.has(val)) {
-      out.push(
-        withDerivedMetrics({ ...emptyReportRow(), [dim]: val, conversions: 0, revenue: 0, payout: 0, ...r.metrics }),
-      );
-    }
-  }
-  return out;
 }
 
 export function mergeRumIntoGroupedRows(rows: GroupedRow[], rumRows: RumGroupedRow[], dims: string[]): GroupedRow[] {
