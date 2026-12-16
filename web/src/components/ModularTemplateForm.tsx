@@ -87,6 +87,55 @@ function ModularToolbar({
   );
 }
 
+function TemplatesTabPanel({
+  presetOptions,
+  theme,
+  templateUrl,
+  onApplyPreset,
+  onChangeTheme,
+  onChangeTemplateUrl,
+  onOpenSaveModal,
+}: {
+  presetOptions: Array<{ value: string; label: string }>;
+  theme: LandingThemeId;
+  templateUrl: string;
+  onApplyPreset: (id: string | null) => void;
+  onChangeTheme: (theme: LandingThemeId) => void;
+  onChangeTemplateUrl: (url: string) => void;
+  onOpenSaveModal: () => void;
+}) {
+  return (
+    <Stack gap="sm">
+      <Select
+        size="sm"
+        label="一键套用预设 / 已存模板"
+        placeholder="选择渠道模板预设..."
+        data={presetOptions}
+        onChange={onApplyPreset}
+        searchable
+        clearable
+      />
+      <Select
+        size="sm"
+        label="视觉风格皮肤 (Theme Skin)"
+        value={theme}
+        data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
+        onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
+      />
+      <TextInput
+        size="sm"
+        label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
+        placeholder="https://templates.pages.dev/skeleton.html"
+        value={templateUrl}
+        onChange={(e) => onChangeTemplateUrl(e.currentTarget.value)}
+      />
+      <Button type="button" size="xs" variant="light" onClick={onOpenSaveModal}>
+        另存为新模板
+      </Button>
+    </Stack>
+  );
+}
+
 function ModularSettingsDrawer({
   opened,
   tab,
@@ -130,34 +179,15 @@ function ModularSettingsDrawer({
           <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="templates">
-          <Stack gap="sm">
-            <Select
-              size="sm"
-              label="一键套用预设 / 已存模板"
-              placeholder="选择渠道模板预设..."
-              data={presetOptions}
-              onChange={onApplyPreset}
-              searchable
-              clearable
-            />
-            <Select
-              size="sm"
-              label="视觉风格皮肤 (Theme Skin)"
-              value={parsed.theme}
-              data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
-              onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
-            />
-            <TextInput
-              size="sm"
-              label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
-              placeholder="https://templates.pages.dev/skeleton.html"
-              value={templateUrl}
-              onChange={(e) => onChangeTemplateUrl(e.currentTarget.value)}
-            />
-            <Button type="button" size="xs" variant="light" onClick={onOpenSaveModal}>
-              另存为新模板
-            </Button>
-          </Stack>
+          <TemplatesTabPanel
+            presetOptions={presetOptions}
+            theme={parsed.theme}
+            templateUrl={templateUrl}
+            onApplyPreset={onApplyPreset}
+            onChangeTheme={onChangeTheme}
+            onChangeTemplateUrl={onChangeTemplateUrl}
+            onOpenSaveModal={onOpenSaveModal}
+          />
         </Tabs.Panel>
         <Tabs.Panel value="floating">
           <FloatingSettingsSection
@@ -176,27 +206,16 @@ function ModularSettingsDrawer({
   );
 }
 
-export default function ModularTemplateForm({
-  templateUrl,
-  modularContentJson,
-  onChangeTemplateUrl,
-  onChangeModularContentJson,
-}: {
-  templateUrl: string;
-  modularContentJson: string;
-  onChangeTemplateUrl: (next: string) => void;
-  onChangeModularContentJson: (next: string) => void;
-}) {
+function useModularTemplateState(
+  modularContentJson: string,
+  onChangeTemplateUrl: (next: string) => void,
+  onChangeModularContentJson: (next: string) => void,
+) {
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplateRecord[]>([]);
-  const [saveModalOpen, setSaveModalOpen] = useState(false);
-  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<string | null>("templates");
   const [puckKey, setPuckKey] = useState(0);
   const [mediaCallback, setMediaCallback] = useState<((url: string) => void) | null>(null);
-
   const parsed = useMemo(() => parseModularContent(modularContentJson) ?? emptyContent(), [modularContentJson]);
   const puckData = useMemo(() => modularContentToPuckData(parsed), [parsed]);
-  const activeThemeMeta = THEME_CATALOG.find((th) => th.id === parsed.theme);
 
   useEffect(() => {
     const token = getToken();
@@ -238,14 +257,46 @@ export default function ModularTemplateForm({
     ...BUILTIN_LANDING_PRESETS.map((p) => ({ value: p.id, label: `[内置预设] ${p.name}` })),
   ];
 
+  return {
+    savedTemplates,
+    setSavedTemplates,
+    puckKey,
+    mediaCallback,
+    setMediaCallback,
+    parsed,
+    puckData,
+    commit,
+    applyPresetOrSaved,
+    handleToolbarInsertImage,
+    presetOptions,
+  };
+}
+
+export default function ModularTemplateForm({
+  templateUrl,
+  modularContentJson,
+  onChangeTemplateUrl,
+  onChangeModularContentJson,
+}: {
+  templateUrl: string;
+  modularContentJson: string;
+  onChangeTemplateUrl: (next: string) => void;
+  onChangeModularContentJson: (next: string) => void;
+}) {
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string | null>("templates");
+  const st = useModularTemplateState(modularContentJson, onChangeTemplateUrl, onChangeModularContentJson);
+  const activeThemeMeta = THEME_CATALOG.find((th) => th.id === st.parsed.theme);
+
   return (
     <Paper withBorder p="sm" radius="md" data-testid="modular-template-form">
       <Stack gap="xs">
         <ModularToolbar
-          themeName={activeThemeMeta?.name ?? parsed.theme}
+          themeName={activeThemeMeta?.name ?? st.parsed.theme}
           accentColor={activeThemeMeta?.accentColor}
-          blockCount={parsed.blocks?.length ?? 0}
-          onInsertImage={handleToolbarInsertImage}
+          blockCount={st.parsed.blocks?.length ?? 0}
+          onInsertImage={st.handleToolbarInsertImage}
           onOpenSettings={(tab) => {
             setSettingsTab(tab);
             setSettingsDrawerOpen(true);
@@ -262,11 +313,11 @@ export default function ModularTemplateForm({
           }
         >
           <LazyPuckModularEditor
-            puckKey={puckKey}
-            data={puckData}
-            theme={parsed.theme}
-            onChangeData={(nextData: Data) => commit(puckDataToModularContent(nextData, parsed))}
-            onPickImage={(cb) => setMediaCallback(() => cb)}
+            puckKey={st.puckKey}
+            data={st.puckData}
+            theme={st.parsed.theme}
+            onChangeData={(nextData: Data) => st.commit(puckDataToModularContent(nextData, st.parsed))}
+            onPickImage={(cb) => st.setMediaCallback(() => cb)}
           />
         </Suspense>
       </Stack>
@@ -275,29 +326,29 @@ export default function ModularTemplateForm({
         tab={settingsTab}
         onClose={() => setSettingsDrawerOpen(false)}
         onTabChange={setSettingsTab}
-        presetOptions={presetOptions}
-        parsed={parsed}
+        presetOptions={st.presetOptions}
+        parsed={st.parsed}
         templateUrl={templateUrl}
-        onApplyPreset={applyPresetOrSaved}
-        onChangeTheme={(theme) => commit({ ...parsed, theme }, true)}
+        onApplyPreset={st.applyPresetOrSaved}
+        onChangeTheme={(theme) => st.commit({ ...st.parsed, theme }, true)}
         onChangeTemplateUrl={onChangeTemplateUrl}
-        onCommit={(next) => commit(next)}
+        onCommit={(next) => st.commit(next)}
         onOpenSaveModal={() => setSaveModalOpen(true)}
       />
       <SaveTemplateModal
         opened={saveModalOpen}
         onClose={() => setSaveModalOpen(false)}
-        theme={parsed.theme}
+        theme={st.parsed.theme}
         templateUrl={templateUrl}
-        modularContentJson={JSON.stringify(parsed)}
-        onSaved={(tpl) => setSavedTemplates((prev) => [tpl, ...prev])}
+        modularContentJson={JSON.stringify(st.parsed)}
+        onSaved={(tpl) => st.setSavedTemplates((prev) => [tpl, ...prev])}
       />
       <R2MediaPickerModal
-        opened={mediaCallback !== null}
-        onClose={() => setMediaCallback(null)}
+        opened={st.mediaCallback !== null}
+        onClose={() => st.setMediaCallback(null)}
         onSelect={(url) => {
-          mediaCallback?.(url);
-          setMediaCallback(null);
+          st.mediaCallback?.(url);
+          st.setMediaCallback(null);
         }}
       />
     </Paper>

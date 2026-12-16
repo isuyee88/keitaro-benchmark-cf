@@ -86,6 +86,69 @@ export function buildHeroBlock(
   };
 }
 
+function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
+  const { enabled, badge, title, rating, price, oldPrice, couponCode, summary, ctaText } = props;
+  return (
+    <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
+      <Group justify="space-between" wrap="wrap">
+        <Group gap="xs">
+          {Boolean(badge) && (
+            <Badge size="xs" color="teal">
+              {String(badge)}
+            </Badge>
+          )}
+          <Text fw={700} size="md">
+            {String(title ?? "")}
+          </Text>
+        </Group>
+        <Group gap="xs">
+          {Boolean(rating) && (
+            <Badge color="red" variant="filled">
+              {String(rating)}
+            </Badge>
+          )}
+          {Boolean(oldPrice) && (
+            <Text size="xs" c="dimmed" td="line-through">
+              {String(oldPrice)}
+            </Text>
+          )}
+          {Boolean(price) && (
+            <Text fw={700} size="sm">
+              {String(price)}
+            </Text>
+          )}
+        </Group>
+      </Group>
+      {Boolean(summary) && (
+        <Text size="xs" c="dimmed" mt={6}>
+          {String(summary)}
+        </Text>
+      )}
+      <Group justify="space-between" mt={10}>
+        {couponCode ? (
+          <Badge variant="outline" color="orange">
+            Code: {String(couponCode)}
+          </Badge>
+        ) : (
+          <span />
+        )}
+        <span
+          style={{
+            backgroundColor: accent,
+            color: "#fff",
+            padding: "6px 14px",
+            borderRadius: 6,
+            fontSize: 12,
+            fontWeight: 600,
+          }}
+        >
+          {String(ctaText ?? "Claim Offer")}
+        </span>
+      </Group>
+    </BlockShell>
+  );
+}
+
 export function buildOfferBoxBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -107,75 +170,7 @@ export function buildOfferBoxBlock(
       ctaText: { type: "text", label: "CTA 文案" },
       ctaUrl: { type: "text", label: "CTA 链接 ({target})" },
     },
-    render: ({
-      enabled,
-      badge,
-      title,
-      rating,
-      price,
-      oldPrice,
-      couponCode,
-      summary,
-      ctaText,
-    }: Record<string, unknown>) => (
-      <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
-        <Group justify="space-between" wrap="wrap">
-          <Group gap="xs">
-            {Boolean(badge) && (
-              <Badge size="xs" color="teal">
-                {String(badge)}
-              </Badge>
-            )}
-            <Text fw={700} size="md">
-              {String(title ?? "")}
-            </Text>
-          </Group>
-          <Group gap="xs">
-            {Boolean(rating) && (
-              <Badge color="red" variant="filled">
-                {String(rating)}
-              </Badge>
-            )}
-            {Boolean(oldPrice) && (
-              <Text size="xs" c="dimmed" td="line-through">
-                {String(oldPrice)}
-              </Text>
-            )}
-            {Boolean(price) && (
-              <Text fw={700} size="sm">
-                {String(price)}
-              </Text>
-            )}
-          </Group>
-        </Group>
-        {Boolean(summary) && (
-          <Text size="xs" c="dimmed" mt={6}>
-            {String(summary)}
-          </Text>
-        )}
-        <Group justify="space-between" mt={10}>
-          {couponCode ? (
-            <Badge variant="outline" color="orange">
-              Code: {String(couponCode)}
-            </Badge>
-          ) : (
-            <span />
-          )}
-          <span
-            style={{
-              backgroundColor: accent,
-              color: "#fff",
-              padding: "6px 14px",
-              borderRadius: 6,
-              fontSize: 12,
-              fontWeight: 600,
-            }}
-          >
-            {String(ctaText ?? "Claim Offer")}
-          </span>
-        </Group>
-      </BlockShell>
-    ),
+    render: (props: Record<string, unknown>) => <OfferBoxPreview props={props} accent={accent} />,
   };
 }
 
