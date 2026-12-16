@@ -27,6 +27,155 @@ function emptyContent(): ModularContent {
   return modularContentSchema.parse({});
 }
 
+function ModularToolbar({
+  themeName,
+  accentColor,
+  blockCount,
+  onInsertImage,
+  onOpenSettings,
+  onOpenSaveModal,
+}: {
+  themeName: string;
+  accentColor?: string;
+  blockCount: number;
+  onInsertImage: () => void;
+  onOpenSettings: (tab: string) => void;
+  onOpenSaveModal: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Group justify="space-between" wrap="wrap" gap="xs">
+      <Group gap="xs" wrap="wrap">
+        <Text fw={600} size="sm">
+          {t("landingModular.sectionTitle", { defaultValue: "可视化积木着陆页工作台 (Puck)" })}
+        </Text>
+        <Badge size="sm" variant="light" style={accentColor ? { borderLeft: `3px solid ${accentColor}` } : undefined}>
+          {themeName}
+        </Badge>
+        <Badge size="sm" variant="outline" color="gray">
+          积木: {blockCount}
+        </Badge>
+      </Group>
+      <Group gap="xs" wrap="wrap">
+        <Button type="button" size="xs" variant="default" onClick={onInsertImage}>
+          + R2 Image
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="light"
+          data-testid="modular-settings-drawer-btn"
+          onClick={() => onOpenSettings("templates")}
+        >
+          模板与皮肤
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="light"
+          color="teal"
+          data-testid="modular-advanced-drawer-btn"
+          onClick={() => onOpenSettings("floating")}
+        >
+          浮动块与追踪
+        </Button>
+        <Button type="button" size="xs" variant="subtle" onClick={onOpenSaveModal}>
+          另存为模板
+        </Button>
+      </Group>
+    </Group>
+  );
+}
+
+function ModularSettingsDrawer({
+  opened,
+  tab,
+  onClose,
+  onTabChange,
+  presetOptions,
+  parsed,
+  templateUrl,
+  onApplyPreset,
+  onChangeTheme,
+  onChangeTemplateUrl,
+  onCommit,
+  onOpenSaveModal,
+}: {
+  opened: boolean;
+  tab: string | null;
+  onClose: () => void;
+  onTabChange: (tab: string | null) => void;
+  presetOptions: Array<{ value: string; label: string }>;
+  parsed: ModularContent;
+  templateUrl: string;
+  onApplyPreset: (id: string | null) => void;
+  onChangeTheme: (theme: LandingThemeId) => void;
+  onChangeTemplateUrl: (url: string) => void;
+  onCommit: (next: ModularContent) => void;
+  onOpenSaveModal: () => void;
+}) {
+  return (
+    <Drawer
+      opened={opened}
+      onClose={onClose}
+      position="right"
+      size="lg"
+      title="模板预设 · 皮肤 · 浮动块与追踪"
+      data-testid="modular-settings-drawer"
+    >
+      <Tabs value={tab} onChange={onTabChange}>
+        <Tabs.List mb="sm">
+          <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
+          <Tabs.Tab value="floating">浮动转化块</Tabs.Tab>
+          <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="templates">
+          <Stack gap="sm">
+            <Select
+              size="sm"
+              label="一键套用预设 / 已存模板"
+              placeholder="选择渠道模板预设..."
+              data={presetOptions}
+              onChange={onApplyPreset}
+              searchable
+              clearable
+            />
+            <Select
+              size="sm"
+              label="视觉风格皮肤 (Theme Skin)"
+              value={parsed.theme}
+              data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
+              onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
+            />
+            <TextInput
+              size="sm"
+              label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
+              placeholder="https://templates.pages.dev/skeleton.html"
+              value={templateUrl}
+              onChange={(e) => onChangeTemplateUrl(e.currentTarget.value)}
+            />
+            <Button type="button" size="xs" variant="light" onClick={onOpenSaveModal}>
+              另存为新模板
+            </Button>
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="floating">
+          <FloatingSettingsSection
+            floating={floatingConfigSchema.parse(parsed.floating ?? {})}
+            onChange={(floating) => onCommit({ ...parsed, floating })}
+          />
+        </Tabs.Panel>
+        <Tabs.Panel value="tracking">
+          <TrackingSettingsSection
+            tracking={trackingConfigSchema.parse(parsed.tracking ?? {})}
+            onChange={(tracking) => onCommit({ ...parsed, tracking })}
+          />
+        </Tabs.Panel>
+      </Tabs>
+    </Drawer>
+  );
+}
+
 export default function ModularTemplateForm({
   templateUrl,
   modularContentJson,
@@ -38,7 +187,6 @@ export default function ModularTemplateForm({
   onChangeTemplateUrl: (next: string) => void;
   onChangeModularContentJson: (next: string) => void;
 }) {
-  const { t } = useTranslation();
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplateRecord[]>([]);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
@@ -71,13 +219,10 @@ export default function ModularTemplateForm({
     if (saved) {
       onChangeTemplateUrl(saved.template_url ?? "");
       onChangeModularContentJson(saved.modular_content_json);
-      setPuckKey((k) => k + 1);
-      return;
+      return setPuckKey((k) => k + 1);
     }
     const preset = BUILTIN_LANDING_PRESETS.find((p) => p.id === selectedId);
-    if (preset) {
-      commit(modularContentSchema.parse(preset.content), true);
-    }
+    if (preset) commit(modularContentSchema.parse(preset.content), true);
   };
 
   const handleToolbarInsertImage = () => {
@@ -96,57 +241,17 @@ export default function ModularTemplateForm({
   return (
     <Paper withBorder p="sm" radius="md" data-testid="modular-template-form">
       <Stack gap="xs">
-        <Group justify="space-between" wrap="wrap" gap="xs">
-          <Group gap="xs" wrap="wrap">
-            <Text fw={600} size="sm">
-              {t("landingModular.sectionTitle", { defaultValue: "可视化积木着陆页工作台 (Puck)" })}
-            </Text>
-            <Badge
-              size="sm"
-              variant="light"
-              style={activeThemeMeta ? { borderLeft: `3px solid ${activeThemeMeta.accentColor}` } : undefined}
-            >
-              {activeThemeMeta?.name ?? parsed.theme}
-            </Badge>
-            <Badge size="sm" variant="outline" color="gray">
-              积木: {parsed.blocks?.length ?? 0}
-            </Badge>
-          </Group>
-          <Group gap="xs" wrap="wrap">
-            <Button type="button" size="xs" variant="default" onClick={handleToolbarInsertImage}>
-              + R2 Image
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="light"
-              data-testid="modular-settings-drawer-btn"
-              onClick={() => {
-                setSettingsTab("templates");
-                setSettingsDrawerOpen(true);
-              }}
-            >
-              模板与皮肤
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="light"
-              color="teal"
-              data-testid="modular-advanced-drawer-btn"
-              onClick={() => {
-                setSettingsTab("floating");
-                setSettingsDrawerOpen(true);
-              }}
-            >
-              浮动块与追踪
-            </Button>
-            <Button type="button" size="xs" variant="subtle" onClick={() => setSaveModalOpen(true)}>
-              另存为模板
-            </Button>
-          </Group>
-        </Group>
-
+        <ModularToolbar
+          themeName={activeThemeMeta?.name ?? parsed.theme}
+          accentColor={activeThemeMeta?.accentColor}
+          blockCount={parsed.blocks?.length ?? 0}
+          onInsertImage={handleToolbarInsertImage}
+          onOpenSettings={(tab) => {
+            setSettingsTab(tab);
+            setSettingsDrawerOpen(true);
+          }}
+          onOpenSaveModal={() => setSaveModalOpen(true)}
+        />
         <Suspense
           fallback={
             <Paper withBorder p="xl" radius="sm">
@@ -160,76 +265,25 @@ export default function ModularTemplateForm({
             puckKey={puckKey}
             data={puckData}
             theme={parsed.theme}
-            onChangeData={(nextData: Data) => {
-              commit(puckDataToModularContent(nextData, parsed));
-            }}
+            onChangeData={(nextData: Data) => commit(puckDataToModularContent(nextData, parsed))}
             onPickImage={(cb) => setMediaCallback(() => cb)}
           />
         </Suspense>
       </Stack>
-
-      <Drawer
+      <ModularSettingsDrawer
         opened={settingsDrawerOpen}
+        tab={settingsTab}
         onClose={() => setSettingsDrawerOpen(false)}
-        position="right"
-        size="lg"
-        title="模板预设 · 皮肤 · 浮动块与追踪"
-        data-testid="modular-settings-drawer"
-      >
-        <Tabs value={settingsTab} onChange={setSettingsTab}>
-          <Tabs.List mb="sm">
-            <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
-            <Tabs.Tab value="floating">浮动转化块</Tabs.Tab>
-            <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
-          </Tabs.List>
-
-          <Tabs.Panel value="templates">
-            <Stack gap="sm">
-              <Select
-                size="sm"
-                label="一键套用预设 / 已存模板"
-                placeholder="选择渠道模板预设..."
-                data={presetOptions}
-                onChange={applyPresetOrSaved}
-                searchable
-                clearable
-              />
-              <Select
-                size="sm"
-                label="视觉风格皮肤 (Theme Skin)"
-                value={parsed.theme}
-                data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
-                onChange={(val) => val && commit({ ...parsed, theme: val as LandingThemeId }, true)}
-              />
-              <TextInput
-                size="sm"
-                label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
-                placeholder="https://templates.pages.dev/skeleton.html"
-                value={templateUrl}
-                onChange={(e) => onChangeTemplateUrl(e.currentTarget.value)}
-              />
-              <Button type="button" size="xs" variant="light" onClick={() => setSaveModalOpen(true)}>
-                另存为新模板
-              </Button>
-            </Stack>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="floating">
-            <FloatingSettingsSection
-              floating={floatingConfigSchema.parse(parsed.floating ?? {})}
-              onChange={(floating) => commit({ ...parsed, floating })}
-            />
-          </Tabs.Panel>
-
-          <Tabs.Panel value="tracking">
-            <TrackingSettingsSection
-              tracking={trackingConfigSchema.parse(parsed.tracking ?? {})}
-              onChange={(tracking) => commit({ ...parsed, tracking })}
-            />
-          </Tabs.Panel>
-        </Tabs>
-      </Drawer>
-
+        onTabChange={setSettingsTab}
+        presetOptions={presetOptions}
+        parsed={parsed}
+        templateUrl={templateUrl}
+        onApplyPreset={applyPresetOrSaved}
+        onChangeTheme={(theme) => commit({ ...parsed, theme }, true)}
+        onChangeTemplateUrl={onChangeTemplateUrl}
+        onCommit={(next) => commit(next)}
+        onOpenSaveModal={() => setSaveModalOpen(true)}
+      />
       <SaveTemplateModal
         opened={saveModalOpen}
         onClose={() => setSaveModalOpen(false)}
@@ -238,7 +292,6 @@ export default function ModularTemplateForm({
         modularContentJson={JSON.stringify(parsed)}
         onSaved={(tpl) => setSavedTemplates((prev) => [tpl, ...prev])}
       />
-
       <R2MediaPickerModal
         opened={mediaCallback !== null}
         onClose={() => setMediaCallback(null)}
