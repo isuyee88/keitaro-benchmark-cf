@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   reconcileSelectedRecordId,
   resolveDataViewStateKind,
@@ -64,8 +64,7 @@ export interface DataViewGuardProps<T extends { id: string | number }> {
   items: ReadonlyArray<T>;
   selectedId: string | number | null | undefined;
   onReconcileSelectedId?: (nextSelectedId: string | number | null) => void;
-  prevFilterKey?: string;
-  nextFilterKey?: string;
+  filterSignature?: string;
   onResetPage?: () => void;
   errorMessage?: string;
   emptyMessage?: string;
@@ -85,8 +84,7 @@ export function DataViewGuard<T extends { id: string | number }>({
   items,
   selectedId,
   onReconcileSelectedId,
-  prevFilterKey,
-  nextFilterKey,
+  filterSignature,
   onResetPage,
   errorMessage = '数据加载或链路请求失败，请稍后重试。',
   emptyMessage = '当前筛选条件下暂无匹配记录。',
@@ -94,23 +92,33 @@ export function DataViewGuard<T extends { id: string | number }>({
   onResetFilters,
   children,
 }: DataViewGuardProps<T>) {
+  const [trackedFilterSignature, setTrackedFilterSignature] = useState<string | undefined>(
+    filterSignature,
+  );
+
   React.useEffect(() => {
-    if (
-      typeof prevFilterKey === 'string' &&
-      typeof nextFilterKey === 'string' &&
-      shouldResetPageOnFilterChange(prevFilterKey, nextFilterKey)
-    ) {
+    if (typeof filterSignature !== 'string') return;
+    if (trackedFilterSignature === undefined) {
+      setTrackedFilterSignature(filterSignature);
+      return;
+    }
+    if (shouldResetPageOnFilterChange(trackedFilterSignature, filterSignature)) {
+      setTrackedFilterSignature(filterSignature);
       onResetPage?.();
     }
-  }, [prevFilterKey, nextFilterKey, onResetPage]);
+  }, [filterSignature, trackedFilterSignature, onResetPage]);
+
+  const reconciledSelectedId = useMemo(
+    () => reconcileSelectedRecordId(selectedId, items),
+    [selectedId, items],
+  );
 
   React.useEffect(() => {
     if (!onReconcileSelectedId) return;
-    const reconciled = reconcileSelectedRecordId(selectedId, items);
-    if (reconciled !== (selectedId ?? null)) {
-      onReconcileSelectedId(reconciled);
+    if (reconciledSelectedId !== (selectedId ?? null)) {
+      onReconcileSelectedId(reconciledSelectedId);
     }
-  }, [selectedId, items, onReconcileSelectedId]);
+  }, [selectedId, reconciledSelectedId, onReconcileSelectedId]);
 
   const stateKind: DataViewStateKind = resolveDataViewStateKind({
     isLoading,
