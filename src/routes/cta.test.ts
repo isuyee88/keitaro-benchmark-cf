@@ -253,10 +253,10 @@ describe("F-07: middleware cache keys & deleteKvKey invalidation", () => {
           middlewareRoutingRules: [
             {
               id: "r1",
+              name: "Rule 1",
               enabled: true,
-              priority: 1,
-              conditions: {},
-              variant: { id: "v1", mode: "landing_page", landingId: "3" },
+              filters: "",
+              variants: [{ id: "v1", name: "V1", weight: 100, mode: "landing_page", landingId: "3" }],
             },
           ],
         },
