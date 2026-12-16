@@ -1,3 +1,8 @@
+/**
+ * @module shared/conversion-capacity
+ * Maps conversion statuses to offer daily/total capacity counter effects.
+ */
+/** How a conversion status affects offer capacity usage counters. */
 export type OfferCapacityEffect = "increase" | "decrease" | "ignore";
 
 /** Effects change used conversions. Decrease removes a prior contribution; it never creates negative usage. */

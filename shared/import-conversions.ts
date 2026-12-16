@@ -1,6 +1,11 @@
+/**
+ * @module shared/import-conversions
+ * Row-level validation and deterministic conversion ID derivation for CSV/bulk conversion imports.
+ */
 // Pure import contract shared by browser preflight and server validation.
 import { normalizeCurrency, normalizeUnique, parseMoney } from "./conversion-input";
 
+/** Row-level validation error produced during conversion import. */
 export interface ImportError {
   /** 文件内数据行号（1 起，不含表头）。 */
   row: number;
@@ -9,6 +14,7 @@ export interface ImportError {
   message: string;
 }
 
+/** Optional i18n resolver for import validation error messages. */
 export type ImportLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
 
 function importMessage(
@@ -20,6 +26,7 @@ function importMessage(
   return t ? t(`importConversions.error.${key}`, fallback, values) : fallback;
 }
 
+/** Normalized and validated conversion record ready for persistence. */
 export interface ValidatedImportRecord {
   conversionId: string;
   clickId: string;

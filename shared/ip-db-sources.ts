@@ -1,3 +1,7 @@
+/**
+ * @module shared/ip-db-sources
+ * IP intelligence database source definitions, update cadences, and default settings.
+ */
 // ip-db-sources.ts —— Geo & IP DBs 固定源目录（唯一真源，Web 与服务端共用）。
 // 约束（spec §6/§13）：URL 固定白名单、HTTPS、最终落点主机必须在 allowedHosts；
 // 目录变更 = 代码变更 + 评审，不允许 UI 填 URL。
@@ -5,11 +9,15 @@
 //
 // 纯共享模块：不得 import Node / Workers 专有运行时，供 web 与 Worker 同时引用。
 
+/** Supported scheduled refresh frequencies for IP intelligence feeds. */
 export type IpDbCadence = "daily" | "weekly" | "monthly";
+/** Counting unit used for displaying IP database record totals. */
 export type IpDbCountMode =
   "lines" | "mullvad-active" | "json:prefixes" | "json:addresses" | "json:providers" | "json:oracle-cidrs";
+/** Classification of IP database feed data. */
 export type IpDbKind = "asn" | "ip" | "context";
 
+/** Catalog metadata for a supported IP/ASN intelligence feed. */
 export interface IpDbSource {
   id: string;
   name: string;
@@ -29,11 +37,13 @@ export interface IpDbSource {
   commentPrefix?: string;
 }
 
+/** Per-source runtime enablement and sync cadence configuration. */
 export interface IpDbSourceSetting {
   enabled: boolean;
   cadence: IpDbCadence;
 }
 
+/** Top-level IP database synchronization settings stored in D1. */
 export interface IpDbSettings {
   autoUpdate: boolean;
   updateHourUtc: number;
@@ -45,7 +55,9 @@ const KB = 1024;
 const MB = 1024 * KB;
 
 // 默认更新时间 03:37 UTC（避开已有 01:07 / 04:17 重负载，spec §7）。
+/** Default UTC hour for scheduled IP database refreshes. */
 export const IP_DB_DEFAULT_UPDATE_HOUR_UTC = 3;
+/** Default UTC minute for scheduled IP database refreshes. */
 export const IP_DB_DEFAULT_UPDATE_MINUTE_UTC = 37;
 
 /** §6 数据源目录：顺序与 spec 表格保持一致。默认启用核心 8 源，其余关闭。 */

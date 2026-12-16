@@ -1,3 +1,7 @@
+/**
+ * @module shared/landing-block-defaults
+ * Factory defaults for modular landing page blocks.
+ */
 import type { ModularBlock, ModularBlockType } from "./landing-modular";
 
 const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
@@ -127,6 +131,12 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   },
 };
 
+/**
+ * Creates a default `ModularBlock` configuration for the given block type.
+ * @param type - Modular block type identifier.
+ * @param id - Optional block ID override.
+ * @returns Default block instance.
+ */
 export function createDefaultBlock(type: ModularBlockType, id = `blk_${type}_1`): ModularBlock {
   return { id, type, enabled: true, label: "", props: structuredClone(BLOCK_DEFAULTS[type]) };
 }

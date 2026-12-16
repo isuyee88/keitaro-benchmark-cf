@@ -1,6 +1,11 @@
+/**
+ * @module shared/landing-presets-data
+ * Built-in modular landing page starter presets.
+ */
 import type { LandingThemeId, ModularContentInput, TrafficChannelId } from "./landing-modular";
 import { createDefaultBlock } from "./landing-block-defaults";
 
+/** Metadata and initial content for a built-in landing page preset. */
 export interface BuiltinPreset {
   id: string;
   name: string;
@@ -10,6 +15,7 @@ export interface BuiltinPreset {
   content: ModularContentInput;
 }
 
+/** Catalog of built-in starter presets for modular landing pages. */
 export const BUILTIN_LANDING_PRESETS: readonly BuiltinPreset[] = [
   {
     id: "preset-rehub-topn",

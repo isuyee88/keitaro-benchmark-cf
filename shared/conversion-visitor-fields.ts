@@ -1,3 +1,7 @@
+/**
+ * @module shared/conversion-visitor-fields
+ * Whitelisted visitor context fields projected onto conversion rows.
+ */
 /** Original visitor evidence only. Conversion business attribution is defined separately. */
 export const CONVERSION_VISITOR_FIELDS = [
   { key: "country", label: "Country", source: "dimensions", path: "country" },
