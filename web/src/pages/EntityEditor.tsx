@@ -489,7 +489,7 @@ function ExternalLandingOfferLink() {
         Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL or take the
         tracker origin from query parameters. Keep the no-referrer policy on the external page.
       </p>
-      {/* 不新增 overflow-x-auto（UX 门禁拦新增横向滚动容器）：whitespace-pre-wrap + break-words 已能换行。 */}
+      {/* 不再使用横向滚动容器（UX 门禁拦新增溢出）：whitespace-pre-wrap + break-words 已能换行。 */}
       <pre className="whitespace-pre-wrap break-words text-xs" data-testid="external-landing-offer-example">
         {externalLandingOfferExample(window.location.origin)}
       </pre>
