@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, seedLocale } from "./helpers";
 
 test("imports and edits bot UA rules through the existing settings save", async ({ page }) => {
+  // #1576：SettingsShell 的 Saved/Save 已按界面语言本地化；本用例其余断言使用英文可访问名，固定 en-US。
+  await seedLocale(page, "en-US");
   await page.route("**/api/admin/auth/me**", (route) =>
     route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
   );
