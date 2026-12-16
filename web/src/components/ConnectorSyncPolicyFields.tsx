@@ -1,15 +1,25 @@
+/**
+ * @module web/src/components/ConnectorSyncPolicyFields
+ * 网络源 / 成本源连接器面板共用的同步策略选择器、凭据字段、加载骨架、动作工具栏与状态反馈原语。
+ */
 import type { ReactNode } from "react";
-import { Button, PasswordInput, Skeleton, TextInput } from "@mantine/core";
+import { Button, NativeSelect, PasswordInput, Skeleton, TextInput, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import ConfirmDialog from "./ConfirmDialog";
 
+/**
+ * 已保存连接器凭据的只读脱敏元信息。
+ */
 export interface ConnectorCredentialMeta {
   hasStoredCredential: boolean;
   hint: string;
   updatedAt: string | null;
 }
 
+/**
+ * 已保存凭据提示徽标与清除按钮。
+ */
 export function StoredCredentialBadge({
   cred,
   busy,
@@ -24,13 +34,16 @@ export function StoredCredentialBadge({
   return (
     <span className="flex items-center gap-1 text-[var(--tc-pos)]">
       {t("connectors.stored", { hint: cred.hint })}
-      <button type="button" className="tc-link text-xs" disabled={busy} onClick={onClear}>
+      <UnstyledButton className="tc-link text-xs" disabled={busy} onClick={onClear}>
         {t("connectors.clear")}
-      </button>
+      </UnstyledButton>
     </span>
   );
 }
 
+/**
+ * 连接器同步模式、更新策略与定时间隔选择器组。
+ */
 export function SyncPolicySelectors<P extends string>({
   syncMode,
   syncIntervalMinutes,
@@ -53,46 +66,41 @@ export function SyncPolicySelectors<P extends string>({
   const { t } = useTranslation();
   return (
     <>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        {t("connectors.syncMode")}
-        <select
-          className="tc-input mt-1 w-full"
-          value={syncMode}
-          onChange={(e) => onChangeMode(e.target.value as "manual" | "scheduled")}
+      <NativeSelect
+        label={t("connectors.syncMode")}
+        size="sm"
+        value={syncMode}
+        onChange={(e) => onChangeMode(e.currentTarget.value as "manual" | "scheduled")}
+      >
+        <option value="manual">{t("connectors.mode.manual")}</option>
+        <option value="scheduled">{t("connectors.mode.scheduled")}</option>
+      </NativeSelect>
+      <NativeSelect
+        label={policyLabel}
+        size="sm"
+        value={updatePolicy}
+        onChange={(e) => onChangePolicy(e.currentTarget.value as P)}
+      >
+        {policyOptions.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </NativeSelect>
+      {syncMode === "scheduled" && (
+        <NativeSelect
+          label={t("connectors.autoInterval")}
+          size="sm"
+          className="sm:col-span-2"
+          value={syncIntervalMinutes}
+          onChange={(e) => onChangeInterval(Number(e.currentTarget.value))}
         >
-          <option value="manual">{t("connectors.mode.manual")}</option>
-          <option value="scheduled">{t("connectors.mode.scheduled")}</option>
-        </select>
-      </label>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        {policyLabel}
-        <select
-          className="tc-input mt-1 w-full"
-          value={updatePolicy}
-          onChange={(e) => onChangePolicy(e.target.value as P)}
-        >
-          {policyOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
+          {[15, 30, 60, 360, 1440].map((minutes) => (
+            <option key={minutes} value={minutes}>
+              {t(`connectors.interval.${minutes}`)}
             </option>
           ))}
-        </select>
-      </label>
-      {syncMode === "scheduled" && (
-        <label className="block text-xs text-[var(--tc-text-muted)] sm:col-span-2">
-          {t("connectors.autoInterval")}
-          <select
-            className="tc-input mt-1 w-full"
-            value={syncIntervalMinutes}
-            onChange={(e) => onChangeInterval(Number(e.target.value))}
-          >
-            {[15, 30, 60, 360, 1440].map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {t(`connectors.interval.${minutes}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+        </NativeSelect>
       )}
     </>
   );
@@ -102,6 +110,9 @@ export function SyncPolicySelectors<P extends string>({
 // 读取中只显示骨架、读取失败只读 + Retry：两类状态都不渲染可编辑空表单，避免用空默认值
 // 覆盖已存连接器；其余状态反馈统一 role=status / role=alert。
 
+/**
+ * 连接器配置读取中骨架屏与读取失败只读重试视图。
+ */
 export function ConnectorLoadState({
   pending,
   error,
@@ -139,6 +150,9 @@ export function ConnectorLoadState({
   );
 }
 
+/**
+ * 清除已保存连接器凭据的二次确认弹窗。
+ */
 export function ConnectorCredentialClearDialog({
   open,
   busy,
@@ -167,6 +181,9 @@ export function ConnectorCredentialClearDialog({
   );
 }
 
+/**
+ * 连接器操作工具栏按钮描述。
+ */
 export interface ConnectorToolbarAction {
   label: string;
   onClick: () => void;
@@ -271,6 +288,9 @@ export function ConnectorFeedback({
 // ── #1546 连接器表单字段与凭据区（Network / Source 两个面板共用）───────────────
 // 把两块面板各自重复的字段组件收敛到这里，保证 loading/error 只读约束与 Clear 确认行为同源。
 
+/**
+ * 联盟网络 API 连接器认证与同步表单状态。
+ */
 export interface NetworkConnectorAuthForm {
   kind: "generic_csv" | "generic_json";
   baseUrl: string;
@@ -284,6 +304,9 @@ export interface NetworkConnectorAuthForm {
   updatePolicy: "upsert" | "create_only" | "preview_only";
 }
 
+/**
+ * 联盟网络 API 连接器基础地址、令牌与同步策略字段组。
+ */
 export function NetworkConnectorAuthFields({
   form,
   cred,
@@ -310,7 +333,7 @@ export function NetworkConnectorAuthFields({
         type="url"
         placeholder={t("connectors.apiBaseUrlPlaceholder")}
         value={form.baseUrl}
-        onChange={(e) => onChange({ baseUrl: e.target.value })}
+        onChange={(e) => onChange({ baseUrl: e.currentTarget.value })}
         size="sm"
         className="font-mono"
       />
@@ -327,7 +350,7 @@ export function NetworkConnectorAuthFields({
               : t("connectors.bearerToken")
           }
           value={form.apiToken}
-          onChange={(e) => onChange({ apiToken: e.target.value })}
+          onChange={(e) => onChange({ apiToken: e.currentTarget.value })}
           size="sm"
           data-testid="connector-api-token"
         />
@@ -346,6 +369,9 @@ export function NetworkConnectorAuthFields({
   );
 }
 
+/**
+ * 流量源 API 凭据字段组（按数据源类型切换 Token 或用户名/密码模式）。
+ */
 export function SourceCredentialFields({
   kind,
   apiToken,
@@ -383,14 +409,14 @@ export function SourceCredentialFields({
             aria-label={t("connectors.apiUsername")}
             placeholder={cred?.hasStoredCredential ? t("connectors.keepUsername") : t("connectors.apiUsername")}
             value={username}
-            onChange={(e) => onUsernameChange(e.target.value)}
+            onChange={(e) => onUsernameChange(e.currentTarget.value)}
             size="sm"
           />
           <PasswordInput
             aria-label={t("connectors.apiPassword")}
             placeholder={cred?.hasStoredCredential ? t("connectors.keepPassword") : t("connectors.apiPassword")}
             value={password}
-            onChange={(e) => onPasswordChange(e.target.value)}
+            onChange={(e) => onPasswordChange(e.currentTarget.value)}
             size="sm"
           />
         </div>
@@ -403,7 +429,7 @@ export function SourceCredentialFields({
               : t("connectors.tokenPlaceholder")
           }
           value={apiToken}
-          onChange={(e) => onTokenChange(e.target.value)}
+          onChange={(e) => onTokenChange(e.currentTarget.value)}
           size="sm"
           classNames={{ input: "font-mono" }}
           data-testid="source-connector-api-token"

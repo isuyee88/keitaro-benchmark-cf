@@ -1,5 +1,10 @@
+/**
+ * @module web/src/components/NetworkConnectorPanel
+ * 联盟网络 API 连接器配置与同步面板：支持 JSON/CSV 拉取 Offer、预览/应用同步与查询账户余额。
+ */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NativeSelect, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import {
@@ -93,62 +98,54 @@ function ConnectorFields({ form, onChange }: { form: FormState; onChange: (patch
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          {t("networkConnector.kind")}
-          <select
-            className="tc-input mt-1 w-full"
-            value={form.kind}
-            onChange={(e) => onChange({ kind: e.target.value as FormState["kind"] })}
-            data-testid="connector-kind"
-          >
-            <option value="generic_json">{t("networkConnector.kind.json")}</option>
-            <option value="generic_csv">{t("networkConnector.kind.csv")}</option>
-          </select>
-        </label>
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          {t("networkConnector.itemsPath")}
-          <input
-            type="text"
-            className="tc-input mt-1 w-full"
-            placeholder={t("networkConnector.itemsPathPlaceholder")}
-            value={form.itemsPath}
-            onChange={(e) => onChange({ itemsPath: e.target.value })}
-            disabled={form.kind !== "generic_json"}
-          />
-        </label>
-      </div>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        {t("networkConnector.offersUrl")}
-        <input
-          type="url"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder="https://network.example/api/offers"
-          value={form.offersUrl}
-          onChange={(e) => onChange({ offersUrl: e.target.value })}
-          data-testid="connector-offers-url"
+        <NativeSelect
+          label={t("networkConnector.kind")}
+          size="sm"
+          value={form.kind}
+          onChange={(e) => onChange({ kind: e.currentTarget.value as FormState["kind"] })}
+          data-testid="connector-kind"
+        >
+          <option value="generic_json">{t("networkConnector.kind.json")}</option>
+          <option value="generic_csv">{t("networkConnector.kind.csv")}</option>
+        </NativeSelect>
+        <TextInput
+          label={t("networkConnector.itemsPath")}
+          size="sm"
+          placeholder={t("networkConnector.itemsPathPlaceholder")}
+          value={form.itemsPath}
+          onChange={(e) => onChange({ itemsPath: e.currentTarget.value })}
+          disabled={form.kind !== "generic_json"}
         />
-      </label>
+      </div>
+      <TextInput
+        label={t("networkConnector.offersUrl")}
+        type="url"
+        size="sm"
+        classNames={{ input: "font-mono text-xs" }}
+        placeholder="https://network.example/api/offers"
+        value={form.offersUrl}
+        onChange={(e) => onChange({ offersUrl: e.currentTarget.value })}
+        data-testid="connector-offers-url"
+      />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          {t("networkConnector.conversionsUrl")}
-          <input
-            type="url"
-            className="tc-input mt-1 w-full font-mono text-xs"
-            placeholder="https://network.example/api/conversions?from={from}&to={to}"
-            value={form.conversionsUrl}
-            onChange={(e) => onChange({ conversionsUrl: e.target.value })}
-          />
-        </label>
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          {t("networkConnector.balanceUrl")}
-          <input
-            type="url"
-            className="tc-input mt-1 w-full font-mono text-xs"
-            placeholder="https://network.example/api/balance"
-            value={form.balanceUrl}
-            onChange={(e) => onChange({ balanceUrl: e.target.value })}
-          />
-        </label>
+        <TextInput
+          label={t("networkConnector.conversionsUrl")}
+          type="url"
+          size="sm"
+          classNames={{ input: "font-mono text-xs" }}
+          placeholder="https://network.example/api/conversions?from={from}&to={to}"
+          value={form.conversionsUrl}
+          onChange={(e) => onChange({ conversionsUrl: e.currentTarget.value })}
+        />
+        <TextInput
+          label={t("networkConnector.balanceUrl")}
+          type="url"
+          size="sm"
+          classNames={{ input: "font-mono text-xs" }}
+          placeholder="https://network.example/api/balance"
+          value={form.balanceUrl}
+          onChange={(e) => onChange({ balanceUrl: e.currentTarget.value })}
+        />
       </div>
     </>
   );
@@ -311,6 +308,9 @@ function NetworkConnectorContent({
   );
 }
 
+/**
+ * 联盟网络 API 连接器面板组件。
+ */
 export default function NetworkConnectorPanel({ networkId }: { networkId: string }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<FormState | null>(null);

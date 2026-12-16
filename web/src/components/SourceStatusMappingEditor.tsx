@@ -1,3 +1,8 @@
+/**
+ * @module web/src/components/SourceStatusMappingEditor
+ * #981 S2S 状态映射键值对可视化下拉编辑器（键固定来自 POSTBACK_STATUSES，杜绝拼写错误）。
+ */
+import { Button, NativeSelect, Textarea, TextInput } from "@mantine/core";
 import { POSTBACK_STATUSES } from "../../../shared/postback-statuses";
 import { parseS2SStatusMapping, S2S_STATUS_MAPPING_MAX_VALUE_LENGTH } from "../../../shared/s2s-status-mapping";
 
@@ -7,15 +12,16 @@ function MappingRepair({ value, onChange }: { value: string; onChange: (next: st
       <p role="alert" className="text-xs text-[var(--tc-danger)]">
         Saved status mapping JSON is invalid. Repair below or reset.
       </p>
-      <textarea
-        className="tc-input h-auto w-full py-2 font-mono text-xs"
-        rows={3}
+      <Textarea
+        autosize
+        minRows={3}
+        styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(e.currentTarget.value)}
       />
-      <button type="button" className="tc-btn text-xs" onClick={() => onChange("")}>
+      <Button variant="default" size="xs" onClick={() => onChange("")}>
         Reset mapping
-      </button>
+      </Button>
     </div>
   );
 }
@@ -44,12 +50,13 @@ export default function SourceStatusMappingEditor({
     <div className="space-y-2" data-testid="s2s-status-mapping-editor">
       {entries.map(([statusKey, mappedValue], idx) => (
         <div key={statusKey} className="flex items-center gap-2">
-          <select
+          <NativeSelect
+            size="sm"
             aria-label={`Status mapping key ${idx + 1}`}
-            className="tc-select w-36"
+            className="w-36"
             value={statusKey}
             onChange={(e) => {
-              const nextKey = e.target.value;
+              const nextKey = e.currentTarget.value;
               commit(entries.map(([k, v], i) => (i === idx ? [nextKey, v] : [k, v])));
             }}
           >
@@ -59,34 +66,35 @@ export default function SourceStatusMappingEditor({
                 {k}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           <span className="text-xs text-[var(--tc-muted)]">→</span>
-          <input
-            type="text"
+          <TextInput
+            size="sm"
             aria-label={`Status mapping value ${idx + 1}`}
-            className="tc-input min-w-0 flex-1 font-mono text-xs"
+            className="min-w-0 flex-1"
+            classNames={{ input: "font-mono text-xs" }}
             maxLength={S2S_STATUS_MAPPING_MAX_VALUE_LENGTH}
             placeholder="e.g. converted / 1"
             value={mappedValue}
             onChange={(e) => {
-              const nextVal = e.target.value;
+              const nextVal = e.currentTarget.value;
               commit(entries.map(([k, v], i) => (i === idx ? [k, nextVal] : [k, v])));
             }}
           />
-          <button type="button" className="tc-btn text-xs" onClick={() => commit(entries.filter((_, i) => i !== idx))}>
+          <Button variant="default" size="xs" onClick={() => commit(entries.filter((_, i) => i !== idx))}>
             Remove
-          </button>
+          </Button>
         </div>
       ))}
       {availableKeys.length > 0 && (
-        <button
-          type="button"
-          className="tc-btn text-xs"
+        <Button
+          variant="default"
+          size="xs"
           data-testid="s2s-status-mapping-add"
           onClick={() => commit([...entries, [availableKeys[0], availableKeys[0]]])}
         >
           Add status mapping
-        </button>
+        </Button>
       )}
     </div>
   );

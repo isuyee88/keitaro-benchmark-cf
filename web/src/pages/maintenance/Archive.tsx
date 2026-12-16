@@ -1,10 +1,11 @@
-// Archive.tsx —— Maintenance → Archive（F7 #7）。
-// 归档 = DELETE 软删除；本页列出归档行，支持 Restore / Delete permanently / Delete all archive。
-// 保留期读取 Settings → System 的 archiveRetentionDays，服务端在每次打开时清理过期行。
-// #1549：全量 i18n；归档时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
+/**
+ * @module web/src/pages/maintenance/Archive
+ * Maintenance → Archive（F7 #7）：列出软删除归档行，支持 Restore / Delete permanently / Delete all archive。
+ * 保留期读取 Settings → System 的 archiveRetentionDays；时间列按 Settings → Main 展示时区格式化。
+ */
 import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, ScrollArea } from "@mantine/core";
+import { Button, ScrollArea, UnstyledButton } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -44,6 +45,9 @@ function when(iso: string): string {
   return formatDateTime(iso) || iso;
 }
 
+/**
+ * Maintenance → Archive 页面组件。
+ */
 export default function Archive() {
   const { t } = useTranslation();
   const help = useHelp();
@@ -102,11 +106,10 @@ export default function Archive() {
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">{t("maintenance.archive.title", { defaultValue: "Archive" })}</h1>
-        <button type="button" className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
+        <UnstyledButton className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
           {t("maintenance.archive.help", { defaultValue: "How to work with archive?" })}
-        </button>
-        <button
-          type="button"
+        </UnstyledButton>
+        <UnstyledButton
           className="tc-link ml-auto text-[var(--tc-danger-accent)]"
           data-testid="archive-delete-all"
           hidden={isUsers}
@@ -121,7 +124,7 @@ export default function Archive() {
           {purgeAll.isPending
             ? t("maintenance.archive.deleting", { defaultValue: "Deleting…" })
             : t("maintenance.archive.deleteAll", { defaultValue: "Delete all archive" })}
-        </button>
+        </UnstyledButton>
       </header>
 
       <p className="mb-4 rounded-md bg-[var(--tc-warning-bg)] px-4 py-3 text-sm text-[var(--tc-warning-text)]">
@@ -165,10 +168,9 @@ export default function Archive() {
           className="flex w-max flex-nowrap gap-4 border-b border-[var(--tc-border)] text-sm sm:w-full sm:flex-wrap sm:gap-6"
         >
           {TABS.map((item) => (
-            <button
+            <UnstyledButton
               key={item.key}
               id={`archive-tab-${item.key}`}
-              type="button"
               role="tab"
               aria-selected={tab === item.key}
               aria-controls="archive-panel"
@@ -185,7 +187,7 @@ export default function Archive() {
               {item.key !== "users" && counts?.[item.key] ? (
                 <span className="ml-1 text-xs">({counts[item.key]})</span>
               ) : null}
-            </button>
+            </UnstyledButton>
           ))}
         </div>
       </ScrollArea>
@@ -262,24 +264,22 @@ export default function Archive() {
                   textAlign: "right",
                   render: (row) => (
                     <span className="flex justify-end gap-4">
-                      <button
-                        type="button"
+                      <UnstyledButton
                         className="tc-link mr-4"
                         data-testid={`archive-restore-${row.id}`}
                         disabled={busy}
                         onClick={() => restore.mutate(row)}
                       >
                         {t("maintenance.archive.restore", { defaultValue: "Restore" })}
-                      </button>
-                      <button
-                        type="button"
+                      </UnstyledButton>
+                      <UnstyledButton
                         className="tc-link text-[var(--tc-danger-accent)]"
                         data-testid={`archive-purge-${row.id}`}
                         disabled={busy}
                         onClick={() => setConfirmState({ kind: "row", row })}
                       >
                         {t("maintenance.archive.purge", { defaultValue: "Delete permanently" })}
-                      </button>
+                      </UnstyledButton>
                     </span>
                   ),
                 },
