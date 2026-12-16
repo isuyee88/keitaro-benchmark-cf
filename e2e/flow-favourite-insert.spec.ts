@@ -121,7 +121,7 @@ test("#259 searches and pages shared favourites, inserts an inactive copy and re
   await expect(page.getByLabel("收藏的 Flow", { exact: true })).not.toBeChecked();
   await expect(page.getByTestId("campaign-flow-row-99")).toContainText("Shared template (copy)");
   await page.reload();
-  await expect(page.getByTestId("campaign-flow-row-99")).toContainText("Inactive");
+  await expect(page.getByTestId("campaign-flow-status-99")).toContainText("停用");
   await page.getByRole("button", { name: "Insert favourite", exact: true }).click();
   await expect(dialog.getByRole("radio", { name: "Select Shared template" })).not.toBeChecked();
 });

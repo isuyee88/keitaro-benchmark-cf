@@ -22,7 +22,12 @@ import { importTextNeedsHeaderError, parseImportText } from "./import-paste";
 import { toImportRows, validateRows } from "./import-conversions";
 import { entityArchivedMessage, entitySavedMessage, archiveFlowErrorText } from "./entity-feedback";
 import { offerCapacityText } from "./offer-capacity";
-import { flowFilterCatalogLabel, flowFilterGroupLabel, flowFilterUnavailableReason } from "./flow-filter-labels";
+import {
+  flowFilterCatalogLabel,
+  flowFilterGroupLabel,
+  flowFilterOptionLabel,
+  flowFilterUnavailableReason,
+} from "./flow-filter-labels";
 
 const en = enUS as Record<string, string>;
 const zh = zhCN as Record<string, string>;
@@ -128,6 +133,21 @@ describe("#1549 flow filter catalog + validation localization", () => {
   it("localizes catalog labels, groups and unavailable reasons", () => {
     expect(flowFilterCatalogLabel({ type: "country", label: "Country" }, zhT)).toBe("国家/地区");
     expect(flowFilterGroupLabel("GEO", zhT)).toBe("地理位置");
+    expect(
+      flowFilterOptionLabel({ type: "operator", label: "Mobile operator", availability: "provider_required" }, zhT),
+    ).toBe("移动运营商（需要 provider）");
+    expect(
+      flowFilterOptionLabel(
+        { type: "connection_type", label: "Connection type", availability: "provider_required" },
+        zhT,
+      ),
+    ).toBe("连接类型（需要 provider）");
+    expect(flowFilterOptionLabel({ type: "country", label: "Country", availability: "supported" }, zhT)).toBe(
+      "国家/地区",
+    );
+    expect(
+      flowFilterOptionLabel({ type: "operator", label: "Mobile operator", availability: "provider_required" }, enT),
+    ).toBe("Mobile operator (provider required)");
     expect(
       flowFilterUnavailableReason(
         {

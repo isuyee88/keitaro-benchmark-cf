@@ -73,7 +73,7 @@ test("Campaign distinguishes flow query failure from empty state and can retry",
   const catalog = await mockCatalog(page, { failFlows: true });
   await page.goto("/campaigns/c1");
   await expect(page.getByRole("alert").filter({ hasText: "Flow catalog unavailable" })).toBeVisible();
-  await expect(page.getByText("There are no flows yet.")).toHaveCount(0);
+  await expect(page.getByText("暂无 Flow。")).toHaveCount(0);
   catalog.recoverFlows();
   await page.getByRole("button", { name: "Retry flows" }).click();
   await expect(page.getByTestId("campaign-flow-row-251")).toBeVisible();

@@ -42,6 +42,6 @@ export function flowFilterOptionLabel(
 ): string {
   const label = flowFilterCatalogLabel(definition, t);
   if (definition.availability !== "provider_required") return label;
-  const fallback = `${definition.label} (provider required)`;
-  return t ? t("flowFilters.providerRequiredLabel", fallback, { label: definition.label }) : fallback;
+  const fallback = `${label} (provider required)`;
+  return t ? t("flowFilters.providerRequiredLabel", fallback, { label }) : fallback;
 }
