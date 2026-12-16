@@ -34,6 +34,7 @@ import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
 import { runCapiAutoDispatch } from "./lib/capi";
 import { syncCfRumVitals } from "./lib/cf-rum-sync";
+import { runDueNetworkOfferSyncs } from "./cron/network-offer-sync";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -528,6 +529,18 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
         error: e instanceof Error ? e.message : String(e),
       }),
     );
+  }
+
+  // Phase 4: 联盟 Offer 自动同步（PartnerBoost / Impact），带熔断与飞书告警。
+  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM networks WHERE sync_enabled = 1 AND archived_at IS NULL LIMIT 1")) {
+    try {
+      const netSync = await runWithTimeout(runDueNetworkOfferSyncs(env), cronTaskTimeoutMs(env), "network-offer-sync");
+      if (netSync.attempted > 0) {
+        console.log(JSON.stringify({ event: "network-offer-sync", cron: controller.cron, ...netSync }));
+      }
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "network-offer-sync", error: e instanceof Error ? e.message : String(e) }));
+    }
   }
 
   // Cloudflare Web Analytics (RUM) 小时同步：回看最近 N 个完整小时，隔离超时与失败。

@@ -112,6 +112,8 @@ const MIGRATIONS = [
   "0088_cost_ledger_v2.sql",
   "0089_offer_metadata_and_probe.sql",
   "0090_campaign_offer_pool.sql",
+  "0091_landing_gate_policy.sql",
+  "0092_network_sync_config.sql",
 ];
 
 interface SqliteStatement {
