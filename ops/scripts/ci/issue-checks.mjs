@@ -540,7 +540,7 @@ export const ISSUE_CHECKS = {
         cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/kpiStat.test.ts", "-t", "#1641"],
       },
       {
-        name: "Steps 2-5：UI blocks 组件、状态与交互纯函数",
+        name: "Steps 2/5：UI blocks 组件（KpiStatCard / EmptyOrErrorState）",
         kind: "unit",
         cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/ui-blocks.test.ts", "-t", "#1641"],
       },

@@ -6,6 +6,3 @@ export * from "./index";
 export * from "./kpiStat";
 export * from "./KpiStatCard";
 export * from "./EmptyOrErrorState";
-export * from "./interactionSync";
-export * from "./LogViewShell";
-export * from "./LogPageFrame";

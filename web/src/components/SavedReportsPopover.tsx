@@ -7,6 +7,7 @@ import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput } from "@man
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "../lib/api";
 import {
   deleteReportPreset,
   fetchSavedReports,
@@ -86,6 +87,21 @@ function useSavedReportsState(opened: boolean) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Mutations keep actionable server validation/limit feedback (400/409) while falling back to
+  // generic safe copy for network/5xx failures; load errors never echo upstream text.
+  const describeMutationError = (error: unknown, fallbackKey: string, fallbackDefault: string): string => {
+    if (error instanceof ApiError && error.status === 409) {
+      return t("report.saved.limitOrBudget", {
+        defaultValue: "Saved report limit or storage budget reached. Delete an unused report and retry.",
+      });
+    }
+    if (error instanceof ApiError && error.status === 400) {
+      return t("report.saved.invalidPayload", {
+        defaultValue: "The saved report could not be accepted. Check its name and configuration.",
+      });
+    }
+    return t(fallbackKey, { defaultValue: fallbackDefault });
+  };
   const listQ = useQuery({ queryKey: ["saved-reports"], queryFn: fetchSavedReports, enabled: opened });
   const saveM = useMutation({
     mutationFn: (payload: SaveReportPresetInput) => saveReportPreset(payload),
@@ -93,7 +109,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: () => setErrorMsg(t("common.saveFailed", { defaultValue: "Save failed" })),
+    onError: (error) => setErrorMsg(describeMutationError(error, "common.saveFailed", "Save failed")),
   });
   const deleteM = useMutation({
     mutationFn: (id: string) => deleteReportPreset(id),
@@ -101,7 +117,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: () => setErrorMsg(t("report.saved.deleteFailed", { defaultValue: "Delete failed" })),
+    onError: (error) => setErrorMsg(describeMutationError(error, "report.saved.deleteFailed", "Delete failed")),
   });
   return { listQ, saveM, deleteM, errorMsg };
 }

@@ -76,6 +76,12 @@ describe("Issue #1641 SavedReportsPopover icon + safe error copy", () => {
     expect(source).not.toContain("listQ.error as Error");
     expect(source).not.toContain("err.message");
     expect(source).not.toContain("(listQ.error");
+    // 400/409 mutation failures keep actionable server-guided copy (limit/budget, validation).
+    expect(source).toContain("ApiError");
+    expect(source).toContain("error.status === 409");
+    expect(source).toContain("error.status === 400");
+    expect(source).toContain("report.saved.limitOrBudget");
+    expect(source).toContain("report.saved.invalidPayload");
     // Existing empty/list testids stay intact.
     expect(source).toContain("saved-reports-empty");
     expect(source).toContain('data-testid="saved-report-name-input"');
@@ -93,11 +99,17 @@ describe("Issue #1641 CloudflareDomainsPanel safe error copy", () => {
     expect(source).toContain('t("domains.cloudflare.loadErrorDescription"');
     expect(source).toContain('t("domains.cloudflare.importErrorTitle"');
     expect(source).toContain('t("domains.cloudflare.importErrorDescription"');
-    expect(source).toContain('actionLabel={error.kind === "load" ? t("common.retry"');
+    expect(source).toContain('t("common.retry"');
     expect(source).toContain("() => load.mutate()");
     expect(source).not.toContain("e.message");
     expect(source).not.toContain("Error ? e.message");
-    expect(source).not.toContain("{error}");
+    expect(source).not.toMatch(/>\s*\{error\}\s*</);
+    // Import failures keep actionable 400/409 hints instead of only a generic error.
+    expect(source).toContain("ApiError");
+    expect(source).toContain("cause.status === 409");
+    expect(source).toContain("cause.status === 400");
+    expect(source).toContain("importDuplicateDescription");
+    expect(source).toContain("importInvalidDescription");
   });
 });
 

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { describe, expect, it } from "vitest";
 
-import { DataViewGuard, EmptyOrErrorState, KpiStatCard, LogPageFrame } from "../../components/ui-blocks/barrel";
+import { EmptyOrErrorState, KpiStatCard } from "../../components/ui-blocks/barrel";
 
 const dshGlobal = globalThis as typeof globalThis & { React?: unknown };
 if (!dshGlobal.React) dshGlobal.React = React;
@@ -98,63 +98,5 @@ describe("Issue #1641 EmptyOrErrorState", () => {
     expect(error).toContain('data-testid="ui-state-error"');
     expect(error).toContain("Retry");
     expect(error).not.toContain('data-state-kind="empty"');
-  });
-});
-
-describe("Issue #1641 DataViewGuard", () => {
-  const guard = (props: Record<string, unknown>) =>
-    render(
-      createElement(
-        DataViewGuard as never,
-        {
-          items: [],
-          selectedId: null,
-          isLoading: false,
-          error: null,
-          children: createElement("span", { "data-testid": "ready-child" }, "rows"),
-          ...props,
-        } as never,
-      ),
-    );
-
-  it("renders an error alert instead of an empty state when the request fails", () => {
-    const html = guard({ error: new Error("502"), items: [] });
-    expect(html).toContain("ui-state-error");
-    expect(html).not.toContain("ui-state-empty");
-    expect(html).not.toContain("ready-child");
-  });
-
-  it("renders the empty state only for a settled empty result", () => {
-    const html = guard({ error: null, items: [] });
-    expect(html).toContain("ui-state-empty");
-    expect(html).not.toContain("ui-state-error");
-  });
-
-  it("renders children for loading and populated results", () => {
-    expect(guard({ isLoading: true, error: new Error("stale"), items: [] })).toContain("ready-child");
-    expect(guard({ items: [{ id: "a" }] })).toContain("ready-child");
-  });
-});
-
-describe("Issue #1641 LogPageFrame", () => {
-  it("composes the shared toolbar and view guard while preserving h1.page-title", () => {
-    const html = render(
-      createElement(
-        LogPageFrame as never,
-        {
-          title: "Clicks log",
-          isLoading: false,
-          error: null,
-          items: [],
-          emptyTitle: "No clicks match the current query",
-          children: createElement("span", { "data-testid": "table-slot" }, "table"),
-        } as never,
-      ),
-    );
-    expect(html).toContain('class="page-title');
-    expect(html).toContain("Clicks log");
-    expect(html).toContain('data-toolbar-align="end"');
-    expect(html).toContain("ui-state-empty");
-    expect(html).not.toContain("table-slot");
   });
 });

@@ -6,10 +6,65 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../lib/api";
+import type { TFunction } from "i18next";
+import { ApiError, apiFetch } from "../lib/api";
 import { createEntity } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { EmptyOrErrorState } from "./ui-blocks/barrel";
+
+type ImportFailureReason = "duplicate" | "invalid";
+type CloudflarePanelError = { kind: "load" } | { kind: "import"; reason?: ImportFailureReason };
+
+function importFailureDescription(t: TFunction, reason?: ImportFailureReason): string {
+  if (reason === "duplicate") {
+    return t("domains.cloudflare.importDuplicateDescription", {
+      defaultValue: "This hostname is already registered. Remove or rename the existing domain and retry.",
+    });
+  }
+  if (reason === "invalid") {
+    return t("domains.cloudflare.importInvalidDescription", {
+      defaultValue: "The hostname is not valid for import. Check its format and retry.",
+    });
+  }
+  return t("domains.cloudflare.importErrorDescription", {
+    defaultValue: "The domain could not be imported. Check the hostname and try again.",
+  });
+}
+
+function CloudflareErrorNotice({
+  error,
+  onRetry,
+  t,
+}: {
+  error: CloudflarePanelError;
+  onRetry: () => void;
+  t: TFunction;
+}) {
+  const loading = error.kind === "load";
+  return (
+    <EmptyOrErrorState
+      kind="error"
+      className="mt-2"
+      testId="cf-domains-error"
+      title={
+        loading
+          ? t("domains.cloudflare.loadErrorTitle", {
+              defaultValue: "Could not load Cloudflare account domains",
+            })
+          : t("domains.cloudflare.importErrorTitle", { defaultValue: "Could not import the domain" })
+      }
+      description={
+        loading
+          ? t("domains.cloudflare.loadErrorDescription", {
+              defaultValue: "The Cloudflare account inventory could not be loaded. Try again in a moment.",
+            })
+          : importFailureDescription(t, error.reason)
+      }
+      actionLabel={loading ? t("common.retry", { defaultValue: "Retry" }) : undefined}
+      onAction={loading ? onRetry : undefined}
+    />
+  );
+}
 
 interface CfZoneItem {
   id: string;
@@ -153,7 +208,7 @@ export default function CloudflareDomainsPanel() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [data, setData] = useState<CfInventoryResponse | null>(null);
-  const [error, setError] = useState<{ kind: "load" } | { kind: "import" } | null>(null);
+  const [error, setError] = useState<CloudflarePanelError | null>(null);
   const [importingHost, setImportingHost] = useState<string | null>(null);
 
   const load = useMutation<CfInventoryResponse, Error, void>({
@@ -172,8 +227,14 @@ export default function CloudflareDomainsPanel() {
       await createEntity("domains", { hostname });
       await refreshEntityCache(qc, "domains");
       load.mutate();
-    } catch {
-      setError({ kind: "import" });
+    } catch (cause) {
+      const reason: ImportFailureReason | undefined =
+        cause instanceof ApiError && cause.status === 409
+          ? "duplicate"
+          : cause instanceof ApiError && cause.status === 400
+            ? "invalid"
+            : undefined;
+      setError({ kind: "import", reason });
     } finally {
       setImportingHost(null);
     }
@@ -201,31 +262,7 @@ export default function CloudflareDomainsPanel() {
           {load.isPending ? "Loading…" : data ? "Refresh Cloudflare Domains" : "Load Cloudflare Domains"}
         </Button>
       </div>
-      {error && (
-        <EmptyOrErrorState
-          kind="error"
-          className="mt-2"
-          testId="cf-domains-error"
-          title={
-            error.kind === "load"
-              ? t("domains.cloudflare.loadErrorTitle", {
-                  defaultValue: "Could not load Cloudflare account domains",
-                })
-              : t("domains.cloudflare.importErrorTitle", { defaultValue: "Could not import the domain" })
-          }
-          description={
-            error.kind === "load"
-              ? t("domains.cloudflare.loadErrorDescription", {
-                  defaultValue: "The Cloudflare account inventory could not be loaded. Try again in a moment.",
-                })
-              : t("domains.cloudflare.importErrorDescription", {
-                  defaultValue: "The domain could not be imported. Check the hostname and try again.",
-                })
-          }
-          actionLabel={error.kind === "load" ? t("common.retry", { defaultValue: "Retry" }) : undefined}
-          onAction={error.kind === "load" ? () => load.mutate() : undefined}
-        />
-      )}
+      {error && <CloudflareErrorNotice error={error} t={t} onRetry={() => load.mutate()} />}
       {data && <InventoryColumns data={data} importingHost={importingHost} onImport={(h) => void importHost(h)} />}
     </section>
   );

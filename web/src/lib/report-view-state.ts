@@ -3,7 +3,7 @@
  * Issue #1641 Steps 3–5: view-state resolution for report/trends tables.
  * Keeps request failures distinct from settled empty results and from the blank CreateReport state.
  */
-import { resolveDataViewStateKind, type DataViewStateKind } from "../components/ui-blocks/interactionSync";
+import { resolveDataViewStateKind, type DataViewStateKind } from "./view-state";
 
 /** Report table view state: blank builder (`noQuery`) plus the shared loading/error/empty/ready kinds. */
 export type ReportViewStateKind = "noQuery" | DataViewStateKind;

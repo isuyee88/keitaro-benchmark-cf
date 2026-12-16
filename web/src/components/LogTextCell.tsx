@@ -20,8 +20,13 @@ export interface LogTextCellProps {
 
 /** Renders a single-line, hover-expandable log cell. */
 export default function LogTextCell({ text, display }: LogTextCellProps) {
+  // Never surface raw/redacted values through the hover tooltip when a display value is supplied.
+  const titleText = display ?? text;
   return (
-    <span className={LOG_TEXT_CELL_CLASS} title={text.length > LOG_TEXT_CELL_TITLE_MIN_LENGTH ? text : undefined}>
+    <span
+      className={LOG_TEXT_CELL_CLASS}
+      title={titleText.length > LOG_TEXT_CELL_TITLE_MIN_LENGTH ? titleText : undefined}
+    >
       {display ?? text}
     </span>
   );

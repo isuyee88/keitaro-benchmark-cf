@@ -26,11 +26,13 @@ describe("Issue #1641 log long-text cells", () => {
     expect(html).toContain(`>${LONG_URL.replaceAll("&", "&amp;")}</span>`);
   });
 
-  it("SSR: localized display text stays visible while the raw full value stays in title", () => {
+  it("SSR: localized/redacted display text never leaks the raw value through title", () => {
     const raw = "Collection disabled (privacy) — reason retained in full";
-    const html = renderToStaticMarkup(createElement(LogTextCell, { text: raw, display: "已按隐私设置关闭采集" }));
-    expect(html).toContain(">已按隐私设置关闭采集</span>");
-    expect(html).toContain(`title="${raw}"`);
+    const display = "已按隐私设置关闭采集（完整原因仅在详情抽屉展示，列表 tooltip 不暴露原始值）";
+    const html = renderToStaticMarkup(createElement(LogTextCell, { text: raw, display }));
+    expect(html).toContain(`>${display}</span>`);
+    expect(html).toContain(`title="${display}"`);
+    expect(html).not.toContain(raw);
   });
 
   it("SSR: short values do not add a noisy title", () => {
