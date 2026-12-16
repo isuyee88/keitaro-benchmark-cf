@@ -208,7 +208,6 @@ test("TemplateCombobox: Esc closes only the portal listbox, editor stays; next E
 });
 
 test("FlowFiltersEditor MultiSelect: Esc closes dropdown only, second Esc leaves the Flow editor", async ({ page }) => {
-  await seedLocale(page);
   // #1549 follow-up：FlowFiltersEditor 控件已双语化；本用例沿用英文锚点，固定 en-US。
   await seedLocale(page, "en-US");
   const filters = {
@@ -252,7 +251,6 @@ test("FlowFiltersEditor MultiSelect: Esc closes dropdown only, second Esc leaves
 });
 
 test("LandingSimulatorDrawer: Esc closes the simulator without leaving the Landing editor", async ({ page }) => {
-  await seedLocale(page);
   // #1549 follow-up：LandingSimulatorDrawer 文案已双语化；本用例沿用英文锚点，固定 en-US。
   await seedLocale(page, "en-US");
   await mockEditorApi(page, {
