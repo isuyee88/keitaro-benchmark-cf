@@ -6,7 +6,9 @@ if (!("crypto" in globalThis)) {
 }
 import type { Env } from "../types";
 import { app } from "../app";
+import { landingSchema } from "./entities";
 import {
+  buildGateBlockResponse,
   consumeGateJti,
   evaluateLandingGate,
   isPrefetchOrHeadRequest,
@@ -201,6 +203,46 @@ describe("Phase 3: landing-hmac-gate", () => {
     // 验证 mintLandingSessionCookie 默认带有 HttpOnly
     const rawCookie = await mintLandingSessionCookie(env, { landingId: "42", ttlSec: 300 });
     expect(rawCookie).toContain("HttpOnly");
+  });
+
+  it("F-08: gate_fallback_url Zod 仅允许 http(s)://，边缘 302 前二次校验非法时降级返回 403", () => {
+    const baseLanding = { name: "Test LP", type: "local", html: "<h1>Hi</h1>" };
+
+    expect(
+      landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "https://safe.example/fallback" }).success,
+    ).toBe(true);
+    expect(landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "http://safe.example/fallback" }).success).toBe(
+      true,
+    );
+    const emptyParsed = landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "   " });
+    expect(emptyParsed.success).toBe(true);
+    if (emptyParsed.success) expect(emptyParsed.data.gate_fallback_url).toBeNull();
+
+    for (const badUrl of ["javascript:alert(1)", "data:text/html,<h1>x</h1>", "/relative/path", "not-a-url"]) {
+      expect(landingSchema.safeParse({ ...baseLanding, gate_fallback_url: badUrl }).success).toBe(false);
+    }
+
+    const okRedirect = buildGateBlockResponse({
+      landingId: "42",
+      gate_enabled: 1,
+      gate_mode: "hmac_cookie",
+      gate_block_action: "redirect",
+      gate_fallback_url: "https://safe.example/fallback",
+    });
+    expect(okRedirect.status).toBe(302);
+    expect(okRedirect.headers.get("Location")).toBe("https://safe.example/fallback");
+
+    for (const badUrl of ["javascript:alert(1)", "data:text/html,x", "/relative", ""]) {
+      const degraded = buildGateBlockResponse({
+        landingId: "42",
+        gate_enabled: 1,
+        gate_mode: "hmac_cookie",
+        gate_block_action: "redirect",
+        gate_fallback_url: badUrl,
+      });
+      expect(degraded.status).toBe(403);
+      expect(degraded.headers.get("Location")).toBeNull();
+    }
   });
 
   it("POST /lp-gate/enter 按 cf-connecting-ip 限流：超限返回 429 且不写 KV，异常时 fail-open", async () => {

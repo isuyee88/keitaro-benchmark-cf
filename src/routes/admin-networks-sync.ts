@@ -5,10 +5,24 @@ import { executeSql, queryOne } from "../infra/db";
 import { encryptCredential } from "../lib/credential-vault";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
 import { syncNetworkOffers } from "../lib/offer-config";
+import { invalidateCompiledLandingsForOffer } from "../lib/landing-offer-inline";
 
 const networkSyncPutSchema = z.object({
   syncAdapter: z.enum(["none", "partnerboost", "impact"]).default("none"),
-  apiUrl: z.string().trim().max(2048).optional().default(""),
+  apiUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((v) => {
+      if (!v) return true;
+      try {
+        return new URL(v).protocol === "https:";
+      } catch {
+        return false;
+      }
+    }, "apiUrl must be a valid https:// URL")
+    .optional()
+    .default(""),
   apiKey: z.string().trim().max(2048).optional().default(""),
   syncEnabled: z.boolean().optional().default(false),
 });
@@ -100,8 +114,17 @@ adminNetworksSync.post("/:id/sync/run", async (c) => {
   if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
   const id = c.req.param("id");
   const result = await syncNetworkOffersFromAdapter(c.env, c.env.DB, id);
-  if (result.ok && c.env.DOMAIN_CONFIG_CACHE) {
-    await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id).catch(() => {});
+  if (result.ok) {
+    await Promise.all([
+      c.env.DOMAIN_CONFIG_CACHE
+        ? syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id).catch(() => {})
+        : Promise.resolve(),
+      ...(c.env.LANDING_PAGE_CACHE && result.affectedOfferIds.length > 0
+        ? result.affectedOfferIds.map((offerId) =>
+            invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, offerId).catch(() => {}),
+          )
+        : []),
+    ]);
   }
   return c.json(result, result.ok ? 200 : result.status === "circuit_open" ? 502 : 400);
 });

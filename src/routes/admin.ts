@@ -16,6 +16,7 @@ import {
   queryAll,
   queryOne,
 } from "../infra/db";
+import { deleteKvKey } from "../infra/cache";
 import {
   ENTITIES,
   type EntityDef,
@@ -165,6 +166,7 @@ async function syncOfferCache(
     if (name === "offers") {
       await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row, c.env.DB);
       await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, String(row.id));
+      await deleteKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
@@ -177,7 +179,9 @@ async function syncOfferCache(
         typeof row.routing_rules === "string" ? row.routing_rules : null,
       );
       await syncLandingOfferRefs(c.env.DB, String(row.id), offerRefs, "html");
-      if (c.env.LANDING_PAGE_CACHE) await c.env.LANDING_PAGE_CACHE.delete(compiledLandingKey(String(row.id)));
+      await deleteKvKey(c.env.LANDING_PAGE_CACHE, compiledLandingKey(String(row.id)));
+      await deleteKvKey(c.env.LANDING_PAGE_CACHE, `middleware:landing:${String(row.id)}:v1`);
+      await deleteKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     console.warn("[runtime] snapshot publication deferred", { entity: name, id: String(row.id) });
@@ -751,6 +755,7 @@ async function archiveEntityObject(
     try {
       await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
       await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, id);
+      await deleteKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
     } catch {
       console.warn("[runtime] archive publication deferred", { entity: name, id });
     }
@@ -771,6 +776,8 @@ async function archiveEntityObject(
   } else if (name === "landings") {
     try {
       await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      await deleteKvKey(c.env.LANDING_PAGE_CACHE, `middleware:landing:${id}:v1`);
+      await deleteKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");
       // #209：归档对引用 campaign 是内容变更（landing 退出快照的 landing 集与运行时
       // 版本），必须与编辑路径（syncOfferCache 的 landings 分支）同语义重发布。
       // guard 只拦活跃引用；inactive 引用的 campaign 也需要拿到去版本化的新快照，
