@@ -101,7 +101,7 @@ test("#259 searches and pages shared favourites, inserts an inactive copy and re
 }) => {
   const control = await insertionApi(page);
   await page.goto("/campaigns/1");
-  await page.getByLabel("Favourite flows", { exact: true }).check();
+  await page.getByLabel("收藏的 Flow", { exact: true }).check();
   await expect(page.getByText("No favourite flows in this Campaign.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Insert favourite", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Insert favourite Flow" });
@@ -118,7 +118,7 @@ test("#259 searches and pages shared favourites, inserts an inactive copy and re
   await expect(dialog.getByRole("status")).toContainText("2 monitoring tasks copied and paused");
   expect(control.writes).toEqual([{ source_flow_id: "21", target_campaign_id: "1" }]);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(page.getByLabel("Favourite flows", { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel("收藏的 Flow", { exact: true })).not.toBeChecked();
   await expect(page.getByTestId("campaign-flow-row-99")).toContainText("Shared template (copy)");
   await page.reload();
   await expect(page.getByTestId("campaign-flow-row-99")).toContainText("Inactive");
@@ -168,7 +168,7 @@ test("#259 unknown write results are not retried and require checking the Campai
   const control = await insertionApi(page);
   control.unknown = true;
   await page.goto("/campaigns/1");
-  await page.getByLabel("Favourite flows", { exact: true }).check();
+  await page.getByLabel("收藏的 Flow", { exact: true }).check();
   await page.getByRole("button", { name: "Insert favourite", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Insert favourite Flow" });
   await dialog.getByRole("radio", { name: "Select Shared template" }).check();
@@ -178,7 +178,7 @@ test("#259 unknown write results are not retried and require checking the Campai
   expect(control.writes).toHaveLength(1);
   await dialog.getByRole("button", { name: "Check Campaign flows", exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await expect(page.getByLabel("Favourite flows", { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel("收藏的 Flow", { exact: true })).not.toBeChecked();
   await page.getByRole("button", { name: "Insert favourite", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Insert Flow", exact: true })).toBeDisabled();
   expect(control.writes).toHaveLength(1);

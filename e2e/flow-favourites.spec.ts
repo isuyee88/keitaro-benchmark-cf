@@ -79,15 +79,15 @@ test("#173 Flow stars persist across reload and Favourite filtering removes an u
   await first.click();
   await expect(first).toHaveAttribute("aria-pressed", "true");
   expect(control.writes).toEqual([{ is_favourite: true }]);
-  await page.getByLabel("Favourite flows", { exact: true }).check();
+  await page.getByLabel("收藏的 Flow", { exact: true }).check();
   await expect(page).toHaveURL(/[?&]favourite=1/);
   await page.reload();
-  await expect(page.getByLabel("Favourite flows", { exact: true })).toBeChecked();
+  await expect(page.getByLabel("收藏的 Flow", { exact: true })).toBeChecked();
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await first.click();
   await expect(first).toHaveCount(0);
   await expect(page.getByTestId("flow-favourite-2")).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel("Favourite flows", { exact: true }).uncheck();
+  await page.getByLabel("收藏的 Flow", { exact: true }).uncheck();
   await expect(first).toHaveAttribute("aria-pressed", "false");
   expect(control.writes).toEqual([{ is_favourite: true }, { is_favourite: false }]);
 });
@@ -122,7 +122,7 @@ test("#173 Campaign Flow panel reuses the persisted stars and Favourite filter",
   await page.goto("/campaigns/1");
   const table = page.getByTestId("campaign-flows");
   await expect(table.getByTestId("flow-favourite-1")).toHaveAttribute("aria-pressed", "false");
-  await page.getByLabel("Favourite flows", { exact: true }).check();
+  await page.getByLabel("收藏的 Flow", { exact: true }).check();
   await expect(table.getByTestId("flow-favourite-1")).toHaveCount(0);
   await expect(table.getByTestId("flow-favourite-2")).toHaveAttribute("aria-pressed", "true");
 });

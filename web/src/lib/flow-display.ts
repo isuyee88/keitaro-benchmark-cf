@@ -1,5 +1,7 @@
 import { parseFlowFilters } from "../../../shared/flow-filters";
 
+export type FlowLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
 /** Display labels for Flow delivery status; persisted enum values stay lowercase. */
 export const FLOW_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
   active: "Active",
@@ -7,8 +9,10 @@ export const FLOW_STATUS_LABELS: Readonly<Record<string, string>> = Object.freez
 });
 
 /** Readable label for a Flow delivery status; unknown historical values pass through verbatim. */
-export function flowStatusLabel(value: string): string {
-  return Object.prototype.hasOwnProperty.call(FLOW_STATUS_LABELS, value) ? FLOW_STATUS_LABELS[value] : value;
+export function flowStatusLabel(value: string, t?: FlowLabelResolver): string {
+  if (!Object.prototype.hasOwnProperty.call(FLOW_STATUS_LABELS, value)) return value;
+  const fallback = FLOW_STATUS_LABELS[value];
+  return t ? t(`flowStatus.${value}`, fallback) : fallback;
 }
 
 export type FlowCountState = { status: "known"; count: number } | { status: "loading" | "error" };
@@ -37,13 +41,38 @@ export function flowMonitoringCount(query: {
 export function flowTabCount(
   tab: "Filters" | "Monitoring",
   state: FlowCountState,
+  t?: FlowLabelResolver,
 ): { text: string; description: string } {
+  const label = (key: string, fallback: string, values?: Record<string, unknown>): string =>
+    t ? t(`flowTabs.${key}`, fallback, values) : fallback;
+  const tabLabel = label(tab === "Filters" ? "filters" : "monitoring", tab);
   const subject = tab === "Filters" ? "Filter count" : "Monitoring task count";
   if (state.status !== "known")
     return {
-      text: `${tab} (${state.status === "loading" ? "…" : "?"})`,
-      description: `${subject} ${state.status === "loading" ? "loading" : "unavailable"}`,
+      text: label(
+        state.status === "loading" ? "tabLoading" : "tabUnavailable",
+        `${tab} (${state.status === "loading" ? "…" : "?"})`,
+        { tab: tabLabel },
+      ),
+      description: label(
+        state.status === "loading"
+          ? tab === "Filters"
+            ? "filterLoading"
+            : "taskLoading"
+          : tab === "Filters"
+            ? "filterUnavailable"
+            : "taskUnavailable",
+        `${subject} ${state.status === "loading" ? "loading" : "unavailable"}`,
+      ),
     };
   const noun = tab === "Filters" ? "filter" : "monitoring task";
-  return { text: `${tab} (${state.count})`, description: `${state.count} ${noun}${state.count === 1 ? "" : "s"}` };
+  const singular = state.count === 1;
+  return {
+    text: label("tabCount", `${tab} (${state.count})`, { tab: tabLabel, count: state.count }),
+    description: label(
+      tab === "Filters" ? (singular ? "filterOne" : "filterMany") : singular ? "taskOne" : "taskMany",
+      `${state.count} ${noun}${singular ? "" : "s"}`,
+      { count: state.count },
+    ),
+  };
 }

@@ -127,7 +127,7 @@ export default function MantineLogTable<T>({
             <button
               type="button"
               className="tc-log-sort"
-              aria-label={t("ui.column.sortBy", { label: column.label, defaultValue: `按 ${column.label} 排序` })}
+              aria-label={t("ui.column.sortBy", { label: column.label, defaultValue: `Sort by ${column.label}` })}
               onClick={() => onSort?.(column.key)}
             >
               {column.label}
@@ -143,7 +143,7 @@ export default function MantineLogTable<T>({
           <button
             type="button"
             className="tc-drag-handle"
-            aria-label={t("ui.column.reorder", { label: column.label, defaultValue: `调整列序 ${column.label}` })}
+            aria-label={t("ui.column.reorder", { label: column.label, defaultValue: `Reorder ${column.label}` })}
             title={t("common.dragHeaderToReorder", { defaultValue: "Drag header to reorder; Alt+← / Alt+→" })}
             {...reorder.handleProps(column.key)}
           >
@@ -154,7 +154,7 @@ export default function MantineLogTable<T>({
               role="separator"
               tabIndex={0}
               aria-orientation="vertical"
-              aria-label={t("ui.column.resize", { label: column.label, defaultValue: `调整列宽 ${column.label}` })}
+              aria-label={t("ui.column.resize", { label: column.label, defaultValue: `Resize ${column.label}` })}
               aria-valuemin={60}
               aria-valuemax={600}
               aria-valuenow={widths[column.key] ?? column.width ?? DEFAULT_WIDTH}

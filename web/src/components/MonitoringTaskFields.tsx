@@ -1,5 +1,10 @@
+import { useTranslation } from "react-i18next";
 import type { MonitoringTaskForm } from "../lib/monitoring-task-form";
-import { MONITORING_ACTION_LABELS, MONITORING_CONDITION_LABELS } from "../../../shared/flow-display-labels";
+import {
+  monitoringActionOptions,
+  monitoringConditionOptions,
+  type FlowEnumResolver,
+} from "../../../shared/flow-display-labels";
 
 export default function MonitoringTaskFields({
   taskForm,
@@ -8,13 +13,15 @@ export default function MonitoringTaskFields({
   taskForm: MonitoringTaskForm;
   updateForm: (patch: Partial<MonitoringTaskForm>) => void;
 }) {
+  const { t } = useTranslation();
+  const tr: FlowEnumResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});
   const needsConditionValue = ["contains", "not_contains"].includes(taskForm.condition_type);
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="block space-y-1 text-sm">
-        <span>Target type</span>
+        <span>{tr("monitoringTask.targetType", "Target type")}</span>
         <select
-          aria-label="Target type"
+          aria-label={tr("monitoringTask.targetTypeAria", "Target type")}
           className="tc-select w-full"
           value={taskForm.target_type}
           onChange={(event) => updateForm({ target_type: event.target.value })}
@@ -24,24 +31,28 @@ export default function MonitoringTaskFields({
         </select>
       </label>
       <label className="block space-y-1 text-sm">
-        <span>Target</span>
+        <span>{tr("monitoringTask.target", "Target")}</span>
         <input
-          aria-label="Target"
+          aria-label={tr("monitoringTask.targetAria", "Target")}
           className="tc-input w-full"
           value={taskForm.target_value}
-          placeholder={taskForm.target_type === "url" ? "https://example.com/lp" : "Offer ID"}
+          placeholder={
+            taskForm.target_type === "url"
+              ? tr("monitoringTask.targetPlaceholderUrl", "https://example.com/lp")
+              : tr("monitoringTask.targetPlaceholderOffer", "Offer ID")
+          }
           onChange={(event) => updateForm({ target_value: event.target.value })}
         />
       </label>
       <label className="block space-y-1 text-sm">
-        <span>Condition</span>
+        <span>{tr("monitoringTask.condition", "Condition")}</span>
         <select
-          aria-label="Condition"
+          aria-label={tr("monitoringTask.conditionAria", "Condition")}
           className="tc-select w-full"
           value={taskForm.condition_type}
           onChange={(event) => updateForm({ condition_type: event.target.value })}
         >
-          {Object.entries(MONITORING_CONDITION_LABELS).map(([value, label]) => (
+          {monitoringConditionOptions(tr).map(({ value, label }) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -50,9 +61,9 @@ export default function MonitoringTaskFields({
       </label>
       {needsConditionValue && (
         <label className="block space-y-1 text-sm">
-          <span>Condition value</span>
+          <span>{tr("monitoringTask.conditionValue", "Condition value")}</span>
           <input
-            aria-label="Condition value"
+            aria-label={tr("monitoringTask.conditionValueAria", "Condition value")}
             className="tc-input w-full"
             value={taskForm.condition_value}
             onChange={(event) => updateForm({ condition_value: event.target.value })}
@@ -61,19 +72,21 @@ export default function MonitoringTaskFields({
       )}
       {taskForm.condition_type === "av_detected" && (
         <p data-testid="monitoring-av-capability" className="text-sm text-[var(--tc-muted)] sm:col-span-2">
-          A trusted antivirus provider is unavailable. Runs report unavailable (av-provider-unavailable); no antivirus
-          scan is performed.
+          {tr(
+            "monitoringTask.avNotice",
+            "A trusted antivirus provider is unavailable. Runs report unavailable (av-provider-unavailable); no antivirus scan is performed.",
+          )}
         </p>
       )}
       <label className="block space-y-1 text-sm">
-        <span>Action</span>
+        <span>{tr("monitoringTask.action", "Action")}</span>
         <select
-          aria-label="Action"
+          aria-label={tr("monitoringTask.actionAria", "Action")}
           className="tc-select w-full"
           value={taskForm.action_type}
           onChange={(event) => updateForm({ action_type: event.target.value })}
         >
-          {Object.entries(MONITORING_ACTION_LABELS).map(([value, label]) => (
+          {monitoringActionOptions(tr).map(({ value, label }) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -82,9 +95,9 @@ export default function MonitoringTaskFields({
       </label>
       {!["disable_flow", "do_nothing"].includes(taskForm.action_type) && (
         <label className="block space-y-1 text-sm">
-          <span>Action value</span>
+          <span>{tr("monitoringTask.actionValue", "Action value")}</span>
           <input
-            aria-label="Action value"
+            aria-label={tr("monitoringTask.actionValueAria", "Action value")}
             className="tc-input w-full"
             value={taskForm.action_value}
             placeholder={
@@ -99,13 +112,13 @@ export default function MonitoringTaskFields({
         </label>
       )}
       <label className="block space-y-1 text-sm sm:col-span-2">
-        <span>Alternative URLs</span>
+        <span>{tr("monitoringTask.alternatives", "Alternative URLs")}</span>
         <textarea
-          aria-label="Alternative URLs"
+          aria-label={tr("monitoringTask.alternativesAria", "Alternative URLs")}
           rows={3}
           className="tc-input h-auto w-full py-2"
           value={taskForm.alternative_urls}
-          placeholder="One replacement URL per line"
+          placeholder={tr("monitoringTask.alternativesPlaceholder", "One replacement URL per line")}
           onChange={(event) => updateForm({ alternative_urls: event.target.value })}
         />
       </label>
@@ -113,17 +126,17 @@ export default function MonitoringTaskFields({
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
-            aria-label="Scan page"
+            aria-label={tr("monitoringTask.scanPageAria", "Scan page")}
             checked={taskForm.scan_page}
             onChange={(event) => updateForm({ scan_page: event.target.checked })}
           />
-          Scan page content with the antivirus provider
+          {tr("monitoringTask.scanPageLabel", "Scan page content with the antivirus provider")}
         </label>
       )}
       <label className="block space-y-1 text-sm">
-        <span>Interval (minutes)</span>
+        <span>{tr("monitoringTask.interval", "Interval (minutes)")}</span>
         <input
-          aria-label="Interval minutes"
+          aria-label={tr("monitoringTask.intervalAria", "Interval minutes")}
           type="number"
           min={1}
           max={1440}
@@ -133,15 +146,15 @@ export default function MonitoringTaskFields({
         />
       </label>
       <label className="block space-y-1 text-sm">
-        <span>State</span>
+        <span>{tr("monitoringTask.state", "State")}</span>
         <select
-          aria-label="Task state"
+          aria-label={tr("monitoringTask.stateAria", "Task state")}
           className="tc-select w-full"
           value={taskForm.state}
           onChange={(event) => updateForm({ state: event.target.value })}
         >
-          <option value="active">Active</option>
-          <option value="paused">Paused</option>
+          <option value="active">{tr("monitoringTask.state.active", "Active")}</option>
+          <option value="paused">{tr("monitoringTask.state.paused", "Paused")}</option>
         </select>
       </label>
     </div>

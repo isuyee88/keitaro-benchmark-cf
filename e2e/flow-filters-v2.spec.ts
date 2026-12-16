@@ -1,6 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockSettingsApi } from "./helpers";
 
+// #1549 follow-up：Flow 过滤控件已双语化；本 spec 沿用英文锚点，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 async function editorApi(page: Page, entity = "flows", extra: Record<string, unknown> = {}) {
   await mockSettingsApi(page);
   const campaign = { id: "1", name: "Filter fixture campaign", state: "active", archived_at: null };

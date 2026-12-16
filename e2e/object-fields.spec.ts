@@ -506,14 +506,14 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   const editor = page.getByTestId("flow-filters-editor");
   await expect(editor).toBeVisible();
-  await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("US, DE");
+  await expect(page.getByLabel("过滤类型 1")).toHaveValue("country");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("US, DE");
 
   // Flow v2 permits repeated types; a new row uses the default country type.
   await page.getByTestId("flow-filters-add").click();
-  await expect(page.getByLabel("Filter type 2")).toHaveValue("country");
-  await page.getByLabel("Filter type 2").selectOption("keyword");
-  await page.getByLabel("Filter values 2").fill("vpn");
+  await expect(page.getByLabel("过滤类型 2")).toHaveValue("country");
+  await page.getByLabel("过滤类型 2").selectOption("keyword");
+  await page.getByLabel("过滤值 2").fill("vpn");
   // Logical relation AND/OR 切换。
   await page.getByTestId("flow-filters-mode-or").click();
   await expect(page.getByTestId("flow-filters-mode-or")).toHaveAttribute("aria-pressed", "true");
@@ -521,7 +521,7 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
 
   // Uniqueness 行：IS/IS NOT 下拉（#138 per-row mode）选 IS NOT。
   await page.getByTestId("flow-filters-add").click();
-  await page.getByLabel("Filter type 3").selectOption("uniqueness");
+  await page.getByLabel("过滤类型 3").selectOption("uniqueness");
   await page.getByLabel("Filter mode 3").selectOption("reject");
 
   // Schema tab：rotation 面板可见，#104-S1 多行编辑器读入存量行。
@@ -559,8 +559,8 @@ test("#73 Flow 编辑器：Filters 结构化行编辑 + rotation 面板 + Monito
   // 读回：结构化行与 mode 一致。
   await page.goto("/flows/f1");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Filter type 1")).toHaveValue("country");
-  await expect(page.getByLabel("Filter type 3")).toHaveValue("uniqueness");
+  await expect(page.getByLabel("过滤类型 1")).toHaveValue("country");
+  await expect(page.getByLabel("过滤类型 3")).toHaveValue("uniqueness");
   await expect(page.getByTestId("flow-filters-mode-and")).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -601,10 +601,10 @@ test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 fil
   );
   await page.goto("/flows/f2");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("FR");
   // Insert from a list → usa-canada 展开并入（FR 保留，并集去重）。
-  await page.getByLabel("Insert from a list 1").selectOption("usa-canada");
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, US, CA");
+  await page.getByLabel("从列表插入 1").selectOption("usa-canada");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("FR, US, CA");
   expect(settingsReads).toHaveLength(0);
   // #138：per-row IS NOT（非 uniqueness 维）→ v2 row mode。
   await page.getByLabel("Filter mode 1").selectOption("reject");
@@ -615,7 +615,7 @@ test("#142 Flow Country 过滤器 Insert from a list（geo profile 展开进 fil
   // 回显：重开后 IS NOT 不丢（否则再保存静默翻回 accept）。
   await page.goto("/flows/f2");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, US, CA");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("FR, US, CA");
   await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
 });
 
@@ -666,12 +666,12 @@ test("#253 Geo profile loading is explicit and leaves manual filters intact", as
   expect(control.calls).toBe(0);
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByTestId("flow-filters-editor").getByRole("status")).toContainText("Loading Geo profiles");
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR");
-  await page.getByLabel("Filter values 1").fill("FR, DE");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("FR");
+  await page.getByLabel("过滤值 1").fill("FR, DE");
   await expect.poll(() => control.held.length).toBe(1);
   await control.held[0].fulfill({ json: { ok: true, items: [] } });
   await expect(page.getByTestId("flow-filters-editor").getByRole("status")).toContainText("No Geo profiles available");
-  await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, DE");
+  await expect(page.getByLabel("过滤值 1")).toHaveValue("FR, DE");
   await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
   expect(control.settingsReads).toHaveLength(0);
 });
@@ -689,20 +689,20 @@ for (const failure of ["service", "null", "empty"] as const) {
     await page.goto("/flows/253");
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     const editor = page.getByTestId("flow-filters-editor");
-    if (failure === "empty") await expect(editor.getByRole("status")).toContainText("No Geo profiles available");
-    else await expect(editor.getByRole("alert")).toContainText("Geo profiles could not be loaded");
-    await expect(page.getByLabel("Insert from a list 1")).toHaveCount(0);
-    await page.getByLabel("Filter values 1").fill("FR, CH");
-    await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, CH");
+    if (failure === "empty") await expect(editor.getByRole("status")).toContainText("暂无可用 Geo 档案");
+    else await expect(editor.getByRole("alert")).toContainText("无法加载 Geo 档案");
+    await expect(page.getByLabel("从列表插入 1")).toHaveCount(0);
+    await page.getByLabel("过滤值 1").fill("FR, CH");
+    await expect(page.getByLabel("过滤值 1")).toHaveValue("FR, CH");
     await expect(page.getByLabel("Filter mode 1")).toHaveValue("reject");
     expect(control.calls).toBe(1);
     expect(control.settingsReads).toHaveLength(0);
     if (failure === "service") {
       control.status = 200;
       control.body = { ok: true, items: [{ id: "ch", name: "Swiss", countries: ["CH", "DE"] }] };
-      await editor.getByRole("button", { name: "Reload Geo profiles" }).click();
-      await page.getByLabel("Insert from a list 1").selectOption("ch");
-      await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, CH, DE");
+      await editor.getByRole("button", { name: "重新加载 Geo 档案" }).click();
+      await page.getByLabel("从列表插入 1").selectOption("ch");
+      await expect(page.getByLabel("过滤值 1")).toHaveValue("FR, CH, DE");
       expect(control.calls).toBe(2);
     }
   });
@@ -712,7 +712,7 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   const { control } = await mockGeoProfileFlow(page);
   await page.goto("/flows/253");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Insert from a list 1")).toContainText("USA and Canada");
+  await expect(page.getByLabel("从列表插入 1")).toContainText("USA and Canada");
   expect(control.calls).toBe(1);
   expect(control.settingsReads).toHaveLength(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -728,7 +728,7 @@ test("#253 saving Geo profiles invalidates the narrow projection within the same
   await page.goBack();
   await page.getByRole("link", { name: "Geo filter fixture", exact: true }).click();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await expect(page.getByLabel("Insert from a list 1")).toContainText("Fresh DACH");
+  await expect(page.getByLabel("从列表插入 1")).toContainText("Fresh DACH");
   expect(control.calls).toBe(2);
   expect(control.settingsReads.length).toBe(beforeReturn);
 });
@@ -757,14 +757,14 @@ test("#138 新过滤器类型保存：Traffic source / Sub ID / Limit clicks 落
   });
   await page.goto("/flows/f3");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await page.getByLabel("Filter type 1").selectOption("sourceid");
-  await page.getByLabel("Filter values 1").fill("fb");
+  await page.getByLabel("过滤类型 1").selectOption("sourceid");
+  await page.getByLabel("过滤值 1").fill("fb");
   await page.getByTestId("flow-filters-add").click();
-  await page.getByLabel("Filter type 2").selectOption("subid");
-  await page.getByLabel("Filter values 2").fill("s-1");
+  await page.getByLabel("过滤类型 2").selectOption("subid");
+  await page.getByLabel("过滤值 2").fill("s-1");
   await page.getByTestId("flow-filters-add").click();
-  await page.getByLabel("Filter type 3").selectOption("limit_clicks");
-  await page.getByLabel("Filter values 3").fill("1000");
+  await page.getByLabel("过滤类型 3").selectOption("limit_clicks");
+  await page.getByLabel("过滤值 3").fill("1000");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/flows$/);
   const saved = JSON.parse(String(store.flows[0].filters));
@@ -1014,7 +1014,7 @@ for (const context of ["standalone", "Campaign inline"] as const) {
     ).toEqual(["", "show_text", "show_html", "show_404", "do_nothing", "send_to_campaign"]);
     await filters.click();
     await dialog.getByTestId("flow-filters-add").click();
-    await expect(dialog.getByLabel("Filter values 1")).toHaveValue("");
+    await expect(dialog.getByLabel("过滤值 1")).toHaveValue("");
     await expect(filters).toHaveText("Filters (1)");
     await expect(filters).toHaveAccessibleDescription("1 filter");
     await monitoring.click();
@@ -1022,9 +1022,9 @@ for (const context of ["standalone", "Campaign inline"] as const) {
     await expect(monitoring).toHaveText("Monitoring (0)");
     await expect(monitoring).toHaveAccessibleDescription("0 monitoring tasks");
     await filters.click();
-    await expect(dialog.getByLabel("Filter values 1")).toHaveValue("");
+    await expect(dialog.getByLabel("过滤值 1")).toHaveValue("");
     await expect(filters).toHaveText("Filters (1)");
-    await dialog.getByRole("button", { name: "Remove filter 1", exact: true }).click();
+    await dialog.getByRole("button", { name: "移除过滤条件 1", exact: true }).click();
     await expect(filters).toHaveText("Filters (0)");
     await expect(filters).toHaveAccessibleDescription("0 filters");
   });
@@ -1322,10 +1322,10 @@ test("#106-S1 Flow Monitoring 任务 CRUD + 手动 Run", async ({ page }) => {
 
   // Create task：contains 条件 → 条件值输入出现。
   await page.getByTestId("monitoring-add").click();
-  await page.getByTestId("monitoring-form").getByLabel("Target type").selectOption("url");
-  await page.getByTestId("monitoring-form").getByLabel("Target", { exact: true }).fill("https://target.example/lp");
-  await page.getByTestId("monitoring-form").getByLabel("Condition", { exact: true }).selectOption("contains");
-  await page.getByTestId("monitoring-form").getByLabel("Condition value").fill("healthy");
+  await page.getByTestId("monitoring-form").getByLabel("目标类型").selectOption("url");
+  await page.getByTestId("monitoring-form").getByLabel("目标", { exact: true }).fill("https://target.example/lp");
+  await page.getByTestId("monitoring-form").getByLabel("条件", { exact: true }).selectOption("contains");
+  await page.getByTestId("monitoring-form").getByLabel("条件值").fill("healthy");
   await page.getByTestId("monitoring-save").click();
   await expect(page.getByTestId("monitoring-task-1")).toBeVisible();
   await expect(page.getByTestId("monitoring-target-1")).toContainText("https://target.example/lp");
@@ -1338,10 +1338,10 @@ test("#106-S1 Flow Monitoring 任务 CRUD + 手动 Run", async ({ page }) => {
 
   // Edit：条件回读。
   await page.getByTestId("monitoring-edit-1").click();
-  await expect(page.getByTestId("monitoring-form").getByLabel("Target", { exact: true })).toHaveValue(
+  await expect(page.getByTestId("monitoring-form").getByLabel("目标", { exact: true })).toHaveValue(
     "https://target.example/lp",
   );
-  await expect(page.getByTestId("monitoring-form").getByLabel("Condition value")).toHaveValue("healthy");
+  await expect(page.getByTestId("monitoring-form").getByLabel("条件值")).toHaveValue("healthy");
   await page.getByTestId("monitoring-form").getByRole("button", { name: "Cancel" }).click();
 
   // Delete → 行消失回空态。
