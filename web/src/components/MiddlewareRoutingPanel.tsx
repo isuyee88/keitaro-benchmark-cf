@@ -168,6 +168,45 @@ function VariantEditor({
   );
 }
 
+function RoutingRuleHeader({
+  rule,
+  totalWeight,
+  onUpdate,
+  onRemove,
+}: {
+  rule: MiddlewareRoutingRule;
+  totalWeight: number;
+  onUpdate: (next: MiddlewareRoutingRule) => void;
+  onRemove: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Group justify="space-between" wrap="wrap" gap="xs">
+      <Group gap="xs" className="flex-1">
+        <Switch
+          size="sm"
+          checked={rule.enabled}
+          aria-label={t("middlewareRouting.enableRule", { defaultValue: "Enable rule" })}
+          onChange={(e) => onUpdate({ ...rule, enabled: e.currentTarget.checked })}
+        />
+        <TextInput
+          size="sm"
+          className="min-w-[180px] flex-1"
+          value={rule.name}
+          aria-label={t("middlewareRouting.ruleName", { defaultValue: "Rule name" })}
+          onChange={(e) => onUpdate({ ...rule, name: e.currentTarget.value })}
+        />
+        <Badge size="sm" variant="light" color={totalWeight === 100 ? "teal" : "blue"}>
+          {t("middlewareRouting.totalWeight", { defaultValue: "Total weight: {{w}}", w: totalWeight })}
+        </Badge>
+      </Group>
+      <Button type="button" size="sm" variant="subtle" color="red" onClick={onRemove}>
+        {t("common.delete", { defaultValue: "Delete" })}
+      </Button>
+    </Group>
+  );
+}
+
 function RoutingRuleCard({
   rule,
   rIdx,
@@ -185,29 +224,7 @@ function RoutingRuleCard({
   return (
     <Paper withBorder p="sm" radius="sm" data-testid={`middleware-rule-${rIdx}`}>
       <Stack gap="sm">
-        <Group justify="space-between" wrap="wrap" gap="xs">
-          <Group gap="xs" className="flex-1">
-            <Switch
-              size="sm"
-              checked={rule.enabled}
-              aria-label={t("middlewareRouting.enableRule", { defaultValue: "Enable rule" })}
-              onChange={(e) => onUpdate({ ...rule, enabled: e.currentTarget.checked })}
-            />
-            <TextInput
-              size="sm"
-              className="min-w-[180px] flex-1"
-              value={rule.name}
-              aria-label={t("middlewareRouting.ruleName", { defaultValue: "Rule name" })}
-              onChange={(e) => onUpdate({ ...rule, name: e.currentTarget.value })}
-            />
-            <Badge size="sm" variant="light" color={totalWeight === 100 ? "teal" : "blue"}>
-              {t("middlewareRouting.totalWeight", { defaultValue: "Total weight: {{w}}", w: totalWeight })}
-            </Badge>
-          </Group>
-          <Button type="button" size="sm" variant="subtle" color="red" onClick={onRemove}>
-            {t("common.delete", { defaultValue: "Delete" })}
-          </Button>
-        </Group>
+        <RoutingRuleHeader rule={rule} totalWeight={totalWeight} onUpdate={onUpdate} onRemove={onRemove} />
 
         <div>
           <Text size="xs" fw={500} mb={4}>
