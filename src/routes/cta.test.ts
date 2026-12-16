@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCtaRouter, createHostedMiddlewareRouter } from "./cta";
 import { deleteKvKey, resetKvCacheL0 } from "../infra/cache";
+import { runtimeSettingsKey } from "../lib/runtime-settings";
 import { signCtaToken } from "../lib/cta-token";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
@@ -134,17 +135,19 @@ describe("F-07: middleware cache keys & deleteKvKey invalidation", () => {
     f.env.DOMAIN_CONFIG_CACHE = makeKv(domainStore);
     f.env.LANDING_PAGE_CACHE = makeKv(landingStore);
     await f.env.DOMAIN_CONFIG_CACHE.put(
-      "app:settings:v1",
+      runtimeSettingsKey(f.env),
       JSON.stringify({
-        middlewareRoutingRules: [
-          {
-            id: "r1",
-            enabled: true,
-            priority: 1,
-            conditions: {},
-            variant: { id: "v1", mode: "landing_page", landingId: "3" },
-          },
-        ],
+        main: {
+          middlewareRoutingRules: [
+            {
+              id: "r1",
+              enabled: true,
+              priority: 1,
+              conditions: {},
+              variant: { id: "v1", mode: "landing_page", landingId: "3" },
+            },
+          ],
+        },
       }),
     );
 
