@@ -1,9 +1,17 @@
+/**
+ * @module shared/rum-contract
+ * Web Performance RUM beacon payload schema and metric key definitions.
+ */
 import { z } from "zod";
 
+/** Supported RUM ingestion source kinds. */
 export const RUM_SOURCE_KINDS = ["cf_rum", "lp_beacon", "auto"] as const;
+/** Union of RUM ingestion source kind strings. */
 export type RumSourceKind = (typeof RUM_SOURCE_KINDS)[number];
 
+/** Core Web Vitals and sample count keys tracked in RUM reports. */
 export const RUM_METRIC_KEYS = ["ttfbP75", "lcpP75", "clsP75", "inpP75", "fcpP75", "rumSamples"] as const;
+/** Union of supported RUM metric key strings. */
 export type RumMetricKey = (typeof RUM_METRIC_KEYS)[number];
 
 /** Aggregated Web Performance Core Web Vitals for a row, bucket, or summary. */
@@ -51,4 +59,5 @@ export const LpRumPayloadV1Schema = z.object({
   fcpMs: nonNegativeFinite.optional(),
 });
 
+/** Inferred Version 1 landing page RUM beacon payload. */
 export type LpRumPayloadV1 = z.infer<typeof LpRumPayloadV1Schema>;

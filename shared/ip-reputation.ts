@@ -1,17 +1,26 @@
+/**
+ * @module shared/ip-reputation
+ * IP reputation classification, proxy detection types, and scoring defaults.
+ */
 // ip-reputation.ts —— IP 信誉轴（B 阶段）：分类、评分、代理判定（纯共享，无运行时依赖）。
 // 与 isBot 正交：本模块不修改 isBot；observe 模式只产出标记。
 // 分类优先级：trust > tor > vpn > abuse > hosting > clean；unclassified 表示索引不可用，不是“干净”。
 
+/** Risk categories tracked by the IP reputation engine. */
 export const IP_REPUTATION_CLASSES = ["tor", "vpn", "abuse", "hosting"] as const;
 /** Flow 的 ip_class 过滤器可配置值（unclassified 不可配；不可用由三态处理）。 */
 export const IP_CLASS_FILTER_VALUES = ["clean", "hosting", "abuse", "vpn", "tor"] as const;
+/** Specific risk class assigned to a flagged IP. */
 export type IpReputationClass = (typeof IP_REPUTATION_CLASSES)[number];
+/** Overall IP classification including clean and unclassified states. */
 export type IpClass = IpReputationClass | "clean" | "unclassified";
 
 /** 设置里可勾选“算作代理”的类别；abuse 默认不算代理，只进分类/原因。 */
 export const IP_PROXY_CLASSES = ["tor", "vpn", "hosting", "abuse"] as const;
+/** Detected proxy/anonymizer category for an IP address. */
 export type IpProxyClass = (typeof IP_PROXY_CLASSES)[number];
 
+/** Threshold and action settings for IP reputation scoring. */
 export interface IpReputationSettings {
   enabled: boolean;
   proxyClasses: IpProxyClass[];
@@ -21,6 +30,7 @@ export interface IpReputationSettings {
   observeOnly: boolean;
 }
 
+/** Default IP reputation thresholds and feature flags. */
 export const DEFAULT_IP_REPUTATION_SETTINGS: IpReputationSettings = {
   enabled: false,
   proxyClasses: ["tor", "vpn", "hosting"],
@@ -50,6 +60,7 @@ export interface IpReputationHit {
   source: string;
 }
 
+/** Evaluated IP reputation verdict attached to a click. */
 export interface IpReputation {
   ipClass: IpClass;
   proxy: boolean;
@@ -63,6 +74,10 @@ const BASE_SCORE: Record<IpReputationClass, number> = { tor: 95, vpn: 80, abuse:
 const MAX_REASONS = 8;
 const MAX_SOURCES = 4;
 
+/**
+ * Returns a neutral default `IpReputation` object when reputation lookup is skipped or unavailable.
+ * @returns Neutral IP reputation record.
+ */
 export function emptyIpReputation(): IpReputation {
   return { ipClass: "unclassified", proxy: false, score: 0, reasons: [], sources: [], trust: false };
 }

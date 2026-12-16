@@ -1,17 +1,28 @@
+/**
+ * @module shared/offer-metadata
+ * Structured offer metadata schemas, probe status contracts, and serialization helpers.
+ */
 import { z } from "zod";
 
+/** Zod schema for offer outbound delivery mode (`direct` or `redirect_302`). */
 export const offerOutboundModeSchema = z.enum(["direct", "redirect_302"]);
+/** Offer outbound delivery mode. */
 export type OfferOutboundMode = z.infer<typeof offerOutboundModeSchema>;
 
+/** Zod schema for action taken when an offer link probe fails. */
 export const offerOnDeadLinkSchema = z.enum(["pause_and_fallback", "alert_only", "ignore"]);
+/** Dead-link remediation policy for an offer. */
 export type OfferOnDeadLink = z.infer<typeof offerOnDeadLinkSchema>;
 
+/** Zod schema for a structured key-value offer specification item. */
 export const offerSpecItemSchema = z.object({
   key: z.string().trim().min(1).max(80),
   value: z.string().trim().min(1).max(500),
 });
+/** Structured offer specification key-value entry. */
 export type OfferSpecItem = z.infer<typeof offerSpecItemSchema>;
 
+/** Zod schema for structured offer metadata stored alongside offers. */
 export const offerMetadataSchema = z.object({
   productTitle: z.string().trim().max(200).optional(),
   price: z.string().trim().max(64).optional(),
@@ -22,8 +33,10 @@ export const offerMetadataSchema = z.object({
   specs: z.array(offerSpecItemSchema).max(50).default([]),
   manualLockedFields: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
 });
+/** Validated structured offer metadata object. */
 export type OfferMetadata = z.infer<typeof offerMetadataSchema>;
 
+/** Zod schema for offer link health probe results. */
 export const offerProbeStatusSchema = z.object({
   ok: z.boolean(),
   statusCode: z.number().int().min(0).max(999).nullable(),
@@ -35,12 +48,22 @@ export const offerProbeStatusSchema = z.object({
   error: z.string().trim().max(500).nullable().optional(),
   checkedAt: z.string().trim().min(1).max(64),
 });
+/** Validated offer link health probe status. */
 export type OfferProbeStatus = z.infer<typeof offerProbeStatusSchema>;
 
+/**
+ * Returns a default empty `OfferMetadata` object.
+ * @returns Default offer metadata.
+ */
 export function emptyOfferMetadata(): OfferMetadata {
   return { specs: [] };
 }
 
+/**
+ * Parses raw JSON string or object into `OfferMetadata`, falling back to defaults if invalid.
+ * @param raw - Raw metadata value.
+ * @returns Parsed `OfferMetadata`.
+ */
 export function parseOfferMetadata(raw: unknown): OfferMetadata {
   if (raw == null || raw === "") return emptyOfferMetadata();
   let value: unknown = raw;
@@ -57,6 +80,11 @@ export function parseOfferMetadata(raw: unknown): OfferMetadata {
 
 const STRING_META_KEYS = ["productTitle", "price", "oldPrice", "couponCode", "imageUrl"] as const;
 
+/**
+ * Serializes `OfferMetadata` to a JSON string, or `null` when empty/default.
+ * @param meta - Offer metadata object.
+ * @returns JSON string or `null`.
+ */
 export function serializeOfferMetadata(meta: OfferMetadata | null | undefined): string | null {
   if (!meta) return null;
   const parsed = offerMetadataSchema.safeParse(meta);
@@ -83,6 +111,11 @@ export function serializeOfferMetadata(meta: OfferMetadata | null | undefined): 
   return hasField ? JSON.stringify(cleaned) : null;
 }
 
+/**
+ * Parses raw probe status JSON or object into `OfferProbeStatus`, or `null` if invalid.
+ * @param raw - Raw probe status value.
+ * @returns Parsed `OfferProbeStatus` or `null`.
+ */
 export function parseOfferProbeStatus(raw: unknown): OfferProbeStatus | null {
   if (raw == null || raw === "") return null;
   let value: unknown = raw;

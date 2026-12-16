@@ -1,3 +1,7 @@
+/**
+ * @module shared/progression-report-contract
+ * Request and response Zod contracts for progression summary reports.
+ */
 import { z } from "zod";
 import { PROGRESSION_SCHEMA } from "./progression-contract";
 import {
@@ -15,7 +19,9 @@ export {
   PROGRESSION_SAMPLING,
 } from "./progression-report-metadata";
 
+/** Zod schema for numeric string entity IDs in progression report requests. */
 export const progressionReportId = z.string().regex(/^[1-9][0-9]{0,19}$/);
+/** Zod schema for ISO-8601 timestamp strings in progression report requests. */
 export const progressionReportTime = z.string().refine((value) => {
   const ms = Date.parse(value);
   return (
@@ -24,9 +30,11 @@ export const progressionReportTime = z.string().refine((value) => {
     new Date(ms).toISOString() === value
   );
 });
+/** Zod schema for progression report entity scope filter. */
 export const progressionScopeSchema = z
   .object({ campaignId: progressionReportId, flowId: progressionReportId })
   .strict();
+/** Zod schema for progression report start/end time range. */
 export const progressionRangeSchema = z
   .object({ since: progressionReportTime, until: progressionReportTime })
   .strict()
@@ -34,6 +42,7 @@ export const progressionRangeSchema = z
     const duration = Date.parse(range.until) - Date.parse(range.since);
     return duration > 0 && duration <= PROGRESSION_MAX_RANGE_MS;
   });
+/** Zod schema for the full progression report query request. */
 export const progressionReportRequestSchema = z
   .object({
     campaignId: progressionReportId,
@@ -43,13 +52,20 @@ export const progressionReportRequestSchema = z
   })
   .strict()
   .refine((request) => progressionRangeSchema.safeParse({ since: request.since, until: request.until }).success);
+/** Inferred progression report scope filter. */
 export type ProgressionScope = z.infer<typeof progressionScopeSchema>;
+/** Inferred progression report time range. */
 export type ProgressionRange = z.infer<typeof progressionRangeSchema>;
+/** Inferred progression report request payload. */
 export type ProgressionReportRequest = z.infer<typeof progressionReportRequestSchema>;
 
+/** Zod schema for progression availability/fallback reason codes. */
 export const progressionReasonSchema = z.enum(PROGRESSION_REASONS);
+/** Inferred progression reason code. */
 export type ProgressionReason = z.infer<typeof progressionReasonSchema>;
+/** Zod schema for progression report availability states. */
 export const progressionStateSchema = z.enum(PROGRESSION_STATES);
+/** Inferred progression report availability state. */
 export type ProgressionState = z.infer<typeof progressionStateSchema>;
 const metricSchema = z
   .object({
@@ -209,7 +225,9 @@ export const progressionSummarySchema = z
       Object.values(metrics).every((metric) => metric.reason === "coverage_incomplete")
     );
   });
+/** Inferred progression report summary payload. */
 export type ProgressionSummary = z.infer<typeof progressionSummarySchema>;
+/** Zod schema for the progression report API response envelope. */
 export const progressionResponseSchema = z.object({ ok: z.literal(true), summary: progressionSummarySchema }).strict();
 
 /** Only current trusted capability: no producer/control authority has been enabled. */

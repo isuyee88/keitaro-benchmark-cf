@@ -1,5 +1,10 @@
+/**
+ * @module shared/landing-presets
+ * Theme catalog, block catalog, and re-exported preset helpers for modular landings.
+ */
 import type { LandingThemeId, ModularBlock, ModularBlockType, TrafficChannelId } from "./landing-modular";
 
+/** Display metadata and palette preview for a modular landing theme. */
 export interface ThemeMeta {
   id: LandingThemeId;
   name: string;
@@ -8,6 +13,7 @@ export interface ThemeMeta {
   accentColor: string;
 }
 
+/** Available modular landing themes for the editor UI. */
 export const THEME_CATALOG: readonly ThemeMeta[] = [
   {
     id: "rehub-green",
@@ -67,12 +73,14 @@ export const THEME_CATALOG: readonly ThemeMeta[] = [
   },
 ];
 
+/** Palette entry metadata for a modular landing block type. */
 export interface BlockCatalogMeta {
   type: ModularBlockType;
   label: string;
   description: string;
 }
 
+/** Available modular block types shown in the block picker. */
 export const BLOCK_CATALOG: readonly BlockCatalogMeta[] = [
   { type: "trust_header", label: "Trust Header 信任头部", description: "品牌名、时效标签与顶部广告披露条" },
   { type: "hero", label: "Hero 首屏模块", description: "主副标题、角标、首图与主 CTA" },

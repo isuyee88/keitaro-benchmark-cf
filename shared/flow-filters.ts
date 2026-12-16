@@ -1,3 +1,7 @@
+/**
+ * @module shared/flow-filters
+ * Flow filter registry, validation, parsing, and serialization shared between editor and click router.
+ */
 import { INBOUND_PARAMETER_KEYS, SUB_ID_COUNT, isRemovedSubIdKey } from "./inbound-parameters";
 export {
   INBOUND_PARAMETER_KEYS,
@@ -9,9 +13,12 @@ import { z } from "zod";
 import * as ipaddr from "ipaddr.js";
 import { IP_CLASS_FILTER_VALUES } from "./ip-reputation";
 
+/** Current persisted flow filter configuration schema version. */
 export const FLOW_FILTER_VERSION = 2 as const;
+/** Supported time windows for click-limit flow filters. */
 export const LIMIT_CLICKS_WINDOWS = ["per_hour", "rolling_24h", "all_time"] as const;
 
+/** Optional i18n label resolver for flow filter errors and labels. */
 export type FlowFilterResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
 
 function filterMessage(
@@ -25,14 +32,22 @@ function filterMessage(
 
 /** per_hour means the preceding 60 minutes, rather than the current clock hour. */
 export type LimitClicksWindow = (typeof LIMIT_CLICKS_WINDOWS)[number];
+/** Logical combinator joining flow filter rows. */
 export type FilterRelation = "AND" | "OR";
+/** Inclusion/exclusion polarity for a flow filter row. */
 export type FilterMode = "IS" | "IS_NOT";
+/** Supported comparison operators for flow filter rows. */
 export type FilterMatch = "exact" | "contains" | "mask" | "regex" | "gt" | "gte" | "lt" | "lte" | "neq";
+/** Comparison operators valid for numeric flow filter fields. */
 export const NUMERIC_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "neq", "gt", "gte", "lt", "lte"]);
+/** Comparison operators valid for text flow filter fields. */
 export const TEXT_FILTER_MATCHES: readonly FilterMatch[] = Object.freeze(["exact", "contains", "mask", "regex"]);
+/** Maximum character length allowed for regex flow filter patterns. */
 export const FLOW_REGEX_MAX_PATTERN_LENGTH = 256;
+/** Maximum input string length evaluated against regex flow filters (ReDoS guard). */
 export const FLOW_REGEX_MAX_INPUT_LENGTH = 512;
 
+/** Metadata describing a single supported flow filter type. */
 export interface FlowFilterDefinition {
   readonly type: string;
   readonly label: string;
@@ -160,15 +175,26 @@ const typeAliases: Readonly<Record<string, string>> = Object.freeze({
   hour: "time_of_day",
 });
 
+/**
+ * Normalizes legacy filter type aliases to their canonical filter type key.
+ * @param type - Raw filter type name.
+ * @returns Canonical filter type key.
+ */
 export function canonicalFilterType(type: string): string {
   const key = type.toLowerCase();
   return Object.prototype.hasOwnProperty.call(typeAliases, key) ? typeAliases[key] : key;
 }
 
+/**
+ * Looks up the `FlowFilterDefinition` for a filter type (resolving aliases).
+ * @param type - Filter type key or alias.
+ * @returns Filter definition or `undefined`.
+ */
 export function flowFilterDefinition(type: string): FlowFilterDefinition | undefined {
   return catalog.get(canonicalFilterType(type));
 }
 
+/** Single rule row in a flow filter configuration. */
 export interface FlowFilterRow {
   type: string;
   values: string[];
@@ -180,16 +206,23 @@ export interface FlowFilterRow {
   timezone?: string;
 }
 
+/** Versioned flow filter configuration combining relation and rows. */
 export interface FlowFilterConfig {
   version: typeof FLOW_FILTER_VERSION;
   mode: FilterRelation;
   rows: FlowFilterRow[];
 }
 
+/** Result returned by `parseFlowFilters`. */
 export type FlowFilterParseResult =
   | { ok: true; source: "empty" | "legacy" | "v2"; config: FlowFilterConfig; warnings: string[] }
   | { ok: false; reason: "invalid_configuration"; issues: Array<{ path: string; message: string }> };
 
+/**
+ * Checks whether a string is a valid IANA timezone identifier accepted by `Intl.DateTimeFormat`.
+ * @param timezone - Candidate timezone string.
+ * @returns `true` if valid.
+ */
 export function validFilterTimezone(timezone: string): boolean {
   if (!timezone || timezone.length > 64) return false;
   try {
@@ -211,6 +244,11 @@ export interface VisitorRevisitedSpec {
   withinSec: number;
 }
 
+/**
+ * Parses a visitor-revisited lookback specification string.
+ * @param value - Raw spec string.
+ * @returns Parsed spec or `null` if invalid.
+ */
 export function parseVisitorRevisitedSpec(value: string): VisitorRevisitedSpec | null {
   const parts = value.trim().split(":");
   if (parts.length !== 3) return null;
@@ -234,6 +272,11 @@ function compareBytes(a: number[], b: number[]): number {
   return 0;
 }
 
+/**
+ * Validates an IPv4/IPv6 address, CIDR range, or IP range rule string.
+ * @param value - Candidate IP rule.
+ * @returns `true` if valid.
+ */
 export function validFilterIpRule(value: string): boolean {
   if (value.includes("%")) return false;
   try {
@@ -383,6 +426,12 @@ const rowSchema = z
   })
   .strict();
 
+/**
+ * Validates a single `FlowFilterRow` and returns a localized error message or `null`.
+ * @param row - Flow filter row.
+ * @param t - Optional i18n resolver.
+ * @returns Error string or `null` if valid.
+ */
 export function flowFilterRowError(row: FlowFilterRow, t?: FlowFilterResolver): string | null {
   const definition = flowFilterDefinition(row.type);
   if (!definition) return filterMessage(t, "unknownFilterType", "unknown filter type");
@@ -467,6 +516,12 @@ function normalizedRow(raw: z.infer<typeof rowSchema>, legacy: boolean): FlowFil
   };
 }
 
+/**
+ * Parses and validates raw flow filter JSON/object input into a `FlowFilterConfig`.
+ * @param input - Raw filter config input.
+ * @param t - Optional i18n resolver.
+ * @returns Parse result with normalized config or error.
+ */
 export function parseFlowFilters(input: unknown, t?: FlowFilterResolver): FlowFilterParseResult {
   const err = (key: string, fallback: string, values?: Record<string, unknown>): string =>
     filterMessage(t, key, fallback, values);
@@ -570,6 +625,11 @@ export function parseFlowFilters(input: unknown, t?: FlowFilterResolver): FlowFi
   };
 }
 
+/**
+ * Serializes a `FlowFilterConfig` to JSON for persistence.
+ * @param config - Validated flow filter config.
+ * @returns JSON string.
+ */
 export function serializeFlowFilters(config: FlowFilterConfig): string {
   const parsed = parseFlowFilters(config);
   if (!parsed.ok) throw new Error("invalid filter configuration");

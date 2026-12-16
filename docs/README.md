@@ -39,7 +39,7 @@
 
 ---
 
-## 评审报告（`docs/reviews/`，最新优先，26 篇）
+## 评审报告（`docs/reviews/`，最新优先，27 篇）
 
 > 2026-12-16 issue 全量分类、状态核对与优先级矩阵：[SUMMARY.md](reviews/2026-12-16-issue-triage/SUMMARY.md)
 > （配套机器可读 `matrix.json`；覆盖 49 个 open issue 的分类/影响/难度/处置）。
@@ -52,6 +52,7 @@
 > 并已建成 GitHub Issue 体系——父 [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185)，
 > 子项 #1186–#1198 通过 Sub-issues 嵌套（BRIEF + D1–D12）。
 
+- [reviews/2026-12-17-arch-monolith-comments/README.md](reviews/2026-12-17-arch-monolith-comments/README.md)
 - [reviews/2026-12-16-issue-triage/SUMMARY.md](reviews/2026-12-16-issue-triage/SUMMARY.md)
 - [reviews/2026-12-15-frontend-review/SUMMARY.md](reviews/2026-12-15-frontend-review/SUMMARY.md)
 - [reviews/2026-12-15-frontend-review/findings-dashboard-reports.md](reviews/2026-12-15-frontend-review/findings-dashboard-reports.md)
