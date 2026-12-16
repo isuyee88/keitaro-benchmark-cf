@@ -11,6 +11,19 @@ import { offerCapacityEffect } from "../../shared/conversion-capacity";
 import { conversionContextJobStatement } from "./conversion-context";
 import { offerCapacityDay } from "./offer-capacity";
 
+/** #1188 F9：postback 部分更新的字段存在标记（仅 postback upsert 消费）。
+ *  - `false` → update 分支保留 `conversions` 旧值；首次 insert 仍写入记录里的默认值。
+ *  - 缺失或 `true` → 视为本次已提供（全量写入调用方保持既有覆盖语义）。 */
+export interface ConversionFieldPresence {
+  revenue?: boolean;
+  payout?: boolean;
+  cost?: boolean;
+  currency?: boolean;
+  revenueAccount?: boolean;
+  payoutAccount?: boolean;
+  isUnique?: boolean;
+}
+
 export interface ConversionRecord {
   conversionId: string;
   clickId: string;
@@ -33,6 +46,8 @@ export interface ConversionRecord {
   statusRaw?: string; // Unmodified partner status for audit/display.
   createdAt?: string; // Optional externally reported conversion timestamp (normalized ISO-8601).
   clickDatetime?: string; // Original issuedAt from a verified click credential; never callback time.
+  /** #1188 F9：未在 postback 报文中出现的字段不在 update 分支被缺省值覆盖。 */
+  present?: ConversionFieldPresence;
 }
 
 export interface WriteResult {
@@ -104,13 +119,11 @@ function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (s
 }
 function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const conflict = attributionConflict(rec);
-  const scope = rec.networkScope ?? null;
-  // #1188 F2：若传入 networkScope，仅当同作用域存在同 conversion_id 且同 click_id 时视为命中既有一行；
-  // 跨作用域同 conversion_id 在写入阶段已通过 scope 隔离，不共享 outbound_version。
-  const rowWhere = scope
-    ? "WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)"
-    : "WHERE conversion_id = ?";
-  const rowBindings = scope ? [rec.conversionId, scope] : [rec.conversionId];
+  // #1188 F9 review：upsert 的冲突键是全局唯一 `conversion_id`（idx_conversions_cid），读回实际被更新的行
+  // 也必须只用该键；带 network_scope 过滤时，跨 scope 复用同一 conversion_id 会漏读已更新行，
+  // 使 currentStatus/outbound_version/transitionRejected 基于错误的空快照。
+  const rowWhere = "WHERE conversion_id = ?";
+  const rowBindings = [rec.conversionId];
   return prepareStmt(
     db,
     `SELECT (SELECT outbound_version FROM conversions ${rowWhere} LIMIT 1) AS outbound_version,
@@ -407,6 +420,16 @@ function postbackConversionUpsertStatement(
   const currency = (rec.currency ?? "USD").toUpperCase();
   const createdAt = rec.createdAt ?? null;
   const transition = postbackTransitionCondition(conversionTypes, rec.status ?? "");
+  // #1188 F9：未出现字段在 UPDATE 分支保留旧值；WHERE 变更检测也只比较本次出现的字段，
+  // 否则状态-only/精确重放会被缺省值误判为变化（额外 bump outbound_version 并重发 outbox）。
+  const flag = (field: keyof ConversionFieldPresence): number => (rec.present?.[field] === false ? 0 : 1);
+  const writeRevenue = flag("revenue");
+  const writePayout = flag("payout");
+  const writeCost = flag("cost");
+  const writeCurrency = flag("currency");
+  const writeRevenueAccount = flag("revenueAccount");
+  const writePayoutAccount = flag("payoutAccount");
+  const writeIsUnique = flag("isUnique");
   const statement = prepareStmt(
     db,
     `INSERT INTO conversions
@@ -427,15 +450,15 @@ function postbackConversionUpsertStatement(
          audit_source = 'postback',
          audit_write_token = excluded.audit_write_token,
          click_datetime = COALESCE(conversions.click_datetime, excluded.click_datetime),
-         revenue = excluded.revenue,
-         payout = excluded.payout,
-         cost = excluded.cost,
-         currency = excluded.currency,
+         revenue = CASE WHEN ? THEN excluded.revenue ELSE conversions.revenue END,
+         payout = CASE WHEN ? THEN excluded.payout ELSE conversions.payout END,
+         cost = CASE WHEN ? THEN excluded.cost ELSE conversions.cost END,
+         currency = CASE WHEN ? THEN excluded.currency ELSE conversions.currency END,
          account_currency = excluded.account_currency,
-         revenue_account = excluded.revenue_account,
-         payout_account = excluded.payout_account,
+         revenue_account = CASE WHEN ? THEN excluded.revenue_account ELSE conversions.revenue_account END,
+         payout_account = CASE WHEN ? THEN excluded.payout_account ELSE conversions.payout_account END,
          network_scope = COALESCE(conversions.network_scope, excluded.network_scope),
-         is_unique = excluded.is_unique,
+         is_unique = CASE WHEN ? THEN excluded.is_unique ELSE conversions.is_unique END,
          capacity_counted = CASE
            WHEN conversions.conversion_type IS excluded.conversion_type OR ? = 'ignore'
            THEN conversions.capacity_counted ELSE excluded.capacity_counted END,
@@ -450,14 +473,14 @@ function postbackConversionUpsertStatement(
           OR conversions.source_id IS NOT COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id)
           OR conversions.status IS NOT excluded.status
           OR conversions.status_raw IS NOT excluded.status_raw
-          OR conversions.revenue IS NOT excluded.revenue
-          OR conversions.payout IS NOT excluded.payout
-          OR conversions.cost IS NOT excluded.cost
-          OR conversions.currency IS NOT excluded.currency
+          OR (? = 1 AND conversions.revenue IS NOT excluded.revenue)
+          OR (? = 1 AND conversions.payout IS NOT excluded.payout)
+          OR (? = 1 AND conversions.cost IS NOT excluded.cost)
+          OR (? = 1 AND conversions.currency IS NOT excluded.currency)
           OR conversions.account_currency IS NOT excluded.account_currency
-          OR conversions.revenue_account IS NOT excluded.revenue_account
-          OR conversions.payout_account IS NOT excluded.payout_account
-          OR conversions.is_unique IS NOT excluded.is_unique
+          OR (? = 1 AND conversions.revenue_account IS NOT excluded.revenue_account)
+          OR (? = 1 AND conversions.payout_account IS NOT excluded.payout_account)
+          OR (? = 1 AND conversions.is_unique IS NOT excluded.is_unique)
           OR conversions.conversion_type IS NOT excluded.conversion_type
           OR (? IS NOT NULL AND conversions.created_at IS NOT excluded.created_at))
          AND ${transition.sql}`,
@@ -486,8 +509,22 @@ function postbackConversionUpsertStatement(
       rec.payoutAccount ?? null,
       rec.networkScope ?? null,
       ...conflict.bindings,
+      writeRevenue,
+      writePayout,
+      writeCost,
+      writeCurrency,
+      writeRevenueAccount,
+      writePayoutAccount,
+      writeIsUnique,
       capacityEffect,
       createdAt,
+      writeRevenue,
+      writePayout,
+      writeCost,
+      writeCurrency,
+      writeRevenueAccount,
+      writePayoutAccount,
+      writeIsUnique,
       createdAt,
       ...transition.bindings,
     ],
