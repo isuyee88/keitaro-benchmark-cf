@@ -1836,6 +1836,139 @@ describe("#1188 F2/F3 fx_rates 双写与 optional tid / network_scope", () => {
   });
 });
 
+describe("#1188 F9 partial update preserves unresent fields and outbox payloads", () => {
+  it("status-only update keeps preserved amounts in the new outbox payload; exact replay enqueues nothing", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      db.raw.prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)").run(
+        7,
+        "F9 campaign",
+        JSON.stringify([
+          {
+            name: "f9",
+            value: "https://partner.example/cb?rev={revenue}&pay={payout}&cost={cost}&status={status}",
+          },
+        ]),
+      );
+      db.raw
+        .prepare(
+          "INSERT INTO fx_rates (base_currency, quote_currency, rate, source) VALUES ('EUR', 'USD', 1.2, 'manual')",
+        )
+        .run();
+      const payload = { ...makePayload(), campaignId: "7" };
+      const token = await ct3.sign(payload, SECRET);
+      const env = envOver({ DB: db });
+      const outbox = () =>
+        db.raw
+          .prepare("SELECT target_index, url FROM postback_outbox WHERE conversion_id = ? ORDER BY id")
+          .all("f9-outbox") as Array<{ target_index: number; url: string }>;
+
+      const first = await postBody(
+        {
+          clickId: token,
+          conversionId: "f9-outbox",
+          status: "sale",
+          revenue: 12.5,
+          payout: 9,
+          cost: 0.25,
+          currency: "EUR",
+        },
+        env,
+      );
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ ok: true, meta: { inserted: true, changes: 1 } });
+      let rows = outbox();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].target_index).toBe(0);
+      expect(Object.fromEntries(new URL(rows[0].url).searchParams)).toMatchObject({
+        rev: "12.5",
+        pay: "9",
+        cost: "0.25",
+        status: "sale",
+      });
+
+      const statusOnly = await postBody({ clickId: token, conversionId: "f9-outbox", status: "rejected" }, env);
+      expect(statusOnly.status).toBe(200);
+      expect(await statusOnly.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+      rows = outbox();
+      expect(rows).toHaveLength(2);
+      expect(rows[1].target_index).toBe(16);
+      expect(Object.fromEntries(new URL(rows[1].url).searchParams)).toMatchObject({
+        rev: "12.5",
+        pay: "9",
+        cost: "0.25",
+        status: "rejected",
+      });
+      expect(
+        db.raw
+          .prepare(
+            "SELECT revenue,payout,cost,currency,account_currency,revenue_account,payout_account FROM conversions WHERE conversion_id = ?",
+          )
+          .get("f9-outbox"),
+      ).toEqual({
+        revenue: 12.5,
+        payout: 9,
+        cost: 0.25,
+        currency: "EUR",
+        account_currency: "USD",
+        revenue_account: 15,
+        payout_account: 10.8,
+      });
+
+      const replay = await postBody({ clickId: token, conversionId: "f9-outbox", status: "rejected" }, env);
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+      expect(outbox()).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves is_unique when omitted on update and still allows explicit changes", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const token = await ct3.sign(makePayload(), SECRET);
+      const env = envOver({ DB: db });
+      const body = {
+        clickId: token,
+        conversionId: "f9-unique",
+        status: "sale",
+        revenue: 10,
+        payout: 5,
+        cost: 1,
+        currency: "USD",
+      };
+      const read = () =>
+        db.raw.prepare("SELECT is_unique FROM conversions WHERE conversion_id = ?").get("f9-unique") as {
+          is_unique: number;
+        };
+      const first = await postBody({ ...body, isUnique: true }, env);
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ ok: true, meta: { inserted: true, changes: 1 } });
+      expect(read()).toEqual({ is_unique: 1 });
+
+      const replay = await postBody(body, env);
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+      expect(read()).toEqual({ is_unique: 1 });
+
+      const cleared = await postBody({ ...body, isUnique: false }, env);
+      expect(cleared.status).toBe(200);
+      expect(await cleared.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+      expect(read()).toEqual({ is_unique: 0 });
+
+      const restored = await postBody({ ...body, isUnique: true }, env);
+      expect(restored.status).toBe(200);
+      expect(await restored.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+      expect(read()).toEqual({ is_unique: 1 });
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("URL verification compatibility and lenient postback params", () => {
   it("returns HTTP 200 for HEAD/OPTIONS/trailing-slash URL checks even without a key", async () => {
     const env = envOver();

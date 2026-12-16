@@ -13,7 +13,12 @@ import { createCt3 } from "../lib/ct3";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { resolveClickIdLookupKey } from "../../shared/click-id";
 import { getClickAttribution } from "../lib/click-context-store";
-import { normalizeCurrency, normalizeUnique, parseMoney } from "../lib/conversion-input";
+import {
+  normalizeCurrency,
+  normalizeCurrencyOptional,
+  normalizeUnique,
+  parseMoneyOptional,
+} from "../lib/conversion-input";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../lib/offer-config";
 import {
   AttributionConflictError,
@@ -86,6 +91,17 @@ interface PostbackBody {
   sourceId?: string;
   campaignId?: string;
   createdAt?: string;
+}
+
+/** #1188 F9：update 分支保留未重传字段所需的既有金额/币种快照（预读仅用于 account 派生与出站宏）。 */
+interface ExistingConversionMoneyRow {
+  revenue: number | null;
+  payout: number | null;
+  cost: number | null;
+  currency: string | null;
+  account_currency: string | null;
+  revenue_account: number | null;
+  payout_account: number | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -410,10 +426,11 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
   }
   const createdAt = normalizeConversionDate(body.createdAt) ?? undefined;
   // 金额是核心入账事实：非法金额仍提示并不落库；其余字段尽量宽松。
-  const revenue = parseMoney(body.revenue);
-  const payout = parseMoney(body.payout);
-  const cost = parseMoney(body.cost);
-  if (revenue === null || payout === null || cost === null) {
+  // #1188 F9：显式区分「字段未出现」与「显式 0/空」——absent 在 update 分支保留旧值，首插走默认。
+  const revenueInput = parseMoneyOptional(body.revenue);
+  const payoutInput = parseMoneyOptional(body.payout);
+  const costInput = parseMoneyOptional(body.cost);
+  if (revenueInput.value === null || payoutInput.value === null || costInput.value === null) {
     return rejectWith200(
       400,
       "revenue/payout/cost must be finite numbers within ±1e12",
@@ -422,8 +439,20 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
       authEntity,
     );
   }
-  const currency = normalizeCurrency(body.currency) ?? normalizeCurrency(runtime.main.currency) ?? "USD";
-  const isUnique = normalizeUnique(body.isUnique) === true;
+  const revenue = revenueInput.value ?? 0;
+  const payout = payoutInput.value ?? 0;
+  const cost = costInput.value ?? 0;
+  const currencyInput = normalizeCurrencyOptional(body.currency);
+  const defaultCurrency = normalizeCurrency(runtime.main.currency) ?? "USD";
+  // 非法显式币种保持既有宽松回落；但 update 分支不拿它覆盖旧的有效币种（见 currencyPresent）。
+  const explicitCurrency = typeof currencyInput.value === "string" ? currencyInput.value : null;
+  const currency = explicitCurrency ?? defaultCurrency;
+  const normalizedUnique = normalizeUnique(body.isUnique);
+  const isUniqueRaw: unknown = body.isUnique;
+  const isUniqueBlank =
+    isUniqueRaw === undefined || isUniqueRaw === null || (typeof isUniqueRaw === "string" && isUniqueRaw.trim() === "");
+  const isUniquePresent = !isUniqueBlank && normalizedUnique !== null;
+  const isUnique = normalizedUnique === true;
 
   // 3) Sub ID / clickId 归因键阶梯（#UnifiedClickId，回传全格式在线）。
   // 只要 clickId 确实能解析到已记录的点击即可入账；不再用归因窗口/额外归属校验丢弃延迟转化。
@@ -598,12 +627,16 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
   };
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;
+  // #1188 F9：只要有金额/币种未在报文中出现，就读一次既有行快照，用于保留值的 account 派生与出站宏；
+  // 真正「不覆盖旧值」由写层 SQL 的 CASE 分支原子完成（避免预读-写入竞态把旧值写回）。
+  const needsExistingConversion =
+    !revenueInput.present || !payoutInput.present || !costInput.present || explicitCurrency === null;
   // #290：归因 Offer 的结算策略行（payout/payout_type/payout_auto/currency）。
   // 入账路径非点击热路径（每转化一次 D1 读，与 campaign/source 查询同批并行）；offer 缺失/归档
   // → null → 请求参数原样入账（现行为）。
   let offerPolicy: OfferPayoutPolicy | null = null;
   try {
-    const [campaignResult, sourceResult, offerResult] = await Promise.all([
+    const [campaignResult, sourceResult, offerResult, existingConversion] = await Promise.all([
       rec.campaignId
         ? queryOne<CampaignEntity>(env.DB, "SELECT id, s2s_postbacks FROM campaigns WHERE id = ?", [rec.campaignId])
         : Promise.resolve(null),
@@ -620,6 +653,14 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
             [rec.offerId],
           )
         : Promise.resolve(null),
+      needsExistingConversion
+        ? queryOne<ExistingConversionMoneyRow>(
+            env.DB,
+            `SELECT revenue, payout, cost, currency, account_currency, revenue_account, payout_account
+               FROM conversions WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)`,
+            [persistedConversionId, networkScope],
+          )
+        : Promise.resolve(null),
     ]);
     campaign = campaignResult;
     source = sourceResult;
@@ -631,6 +672,71 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
         payoutAuto: Number(offerResult.payout_auto) === 1,
       };
     }
+    // #1188 F9：未重传字段沿用既有值；首次写入仍走默认 0 / 运行时币种。
+    const fixedPolicy = offerPolicy && offerPolicy.payoutType !== null && !offerPolicy.payoutAuto ? offerPolicy : null;
+    const policyPayoutPresent = fixedPolicy !== null && fixedPolicy.payout !== null;
+    const policyCurrencyPresent = fixedPolicy !== null && fixedPolicy.currency !== null;
+    const payoutPresent = payoutInput.present || policyPayoutPresent;
+    const currencyPresent = explicitCurrency !== null || policyCurrencyPresent;
+    // #290：结算策略消费——payout/currency 默认值按 Offer 配置裁决（Keitaro creating-offer 口径，
+    // 见 resolveConversionPayout）；落库与出站 S2S（buildPostbackRequests 的 {payout}/{currency} 宏）
+    // 共用同一裁决值，保证内外一致。fixed 策略视为「已提供」来源（不受 F9 保留旧值影响）。
+    const settled = resolveConversionPayout(offerPolicy, { payout, currency });
+    const existingRevenue = existingConversion ? Number(existingConversion.revenue ?? 0) : null;
+    const existingPayout = existingConversion ? Number(existingConversion.payout ?? 0) : null;
+    const existingCost = existingConversion ? Number(existingConversion.cost ?? 0) : null;
+    const existingCurrency =
+      existingConversion && typeof existingConversion.currency === "string" && existingConversion.currency
+        ? existingConversion.currency
+        : null;
+    const effectiveRevenue = revenueInput.present ? revenue : (existingRevenue ?? 0);
+    const effectivePayout = payoutPresent ? settled.payout : (existingPayout ?? 0);
+    const effectiveCost = costInput.present ? cost : (existingCost ?? 0);
+    const effectiveCurrency = currencyPresent ? (settled.currency ?? currency) : (existingCurrency ?? defaultCurrency);
+    rec.revenue = effectiveRevenue;
+    rec.payout = effectivePayout;
+    rec.cost = effectiveCost;
+    rec.currency = effectiveCurrency;
+
+    // #1188 F3：双写原币与账户币种换算值（当汇率存在时写入 revenue_account / payout_account；
+    // 缺失汇率保持 null，不静默混算，保持负值扣回兼容）。
+    // #1188 F9：account 列是金额/币种的派生值——仅本次出现金额/币种或账户币种变化时重算，
+    // 状态-only 重发保留旧 account 值（不因汇率漂移改写，也不额外 bump outbound_version）。
+    const accountCurrency = (runtime.main.currency || "USD").toUpperCase();
+    rec.accountCurrency = accountCurrency;
+    const sourceCurrency = (effectiveCurrency || "USD").toUpperCase();
+    const existingAccountCurrency =
+      existingConversion && typeof existingConversion.account_currency === "string"
+        ? existingConversion.account_currency.toUpperCase()
+        : null;
+    const accountCurrencyChanged = existingAccountCurrency !== accountCurrency;
+    const revenueAccountPresent = revenueInput.present || currencyPresent || accountCurrencyChanged;
+    const payoutAccountPresent = payoutPresent || currencyPresent || accountCurrencyChanged;
+    let revenueAccount: number | null = existingConversion?.revenue_account ?? null;
+    let payoutAccount: number | null = existingConversion?.payout_account ?? null;
+    if (revenueAccountPresent || payoutAccountPresent) {
+      if (sourceCurrency === accountCurrency) {
+        revenueAccount = effectiveRevenue;
+        payoutAccount = effectivePayout;
+      } else {
+        const { rates } = await loadFxRates(env);
+        const revConv = convertAmount(effectiveRevenue, sourceCurrency, accountCurrency, rates);
+        const payConv = convertAmount(effectivePayout, sourceCurrency, accountCurrency, rates);
+        revenueAccount = revConv.ok ? revConv.amount : null;
+        payoutAccount = payConv.ok ? payConv.amount : null;
+      }
+    }
+    rec.revenueAccount = revenueAccount;
+    rec.payoutAccount = payoutAccount;
+    rec.present = {
+      revenue: revenueInput.present,
+      payout: payoutPresent,
+      cost: costInput.present,
+      currency: currencyPresent,
+      revenueAccount: revenueAccountPresent,
+      payoutAccount: payoutAccountPresent,
+      isUnique: isUniquePresent,
+    };
   } catch {
     return failServer(
       503,
@@ -638,28 +744,6 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
       { click_id: clickPayload.clickId, conversion_id: body.conversionId },
       campaignEntity,
     );
-  }
-  // #290：结算策略消费——payout/currency 默认值按 Offer 配置裁决（Keitaro creating-offer 口径，
-  // 见 resolveConversionPayout）；落库与出站 S2S（buildPostbackRequests 的 {payout}/{currency} 宏）
-  // 共用同一裁决值，保证内外一致。
-  const settled = resolveConversionPayout(offerPolicy, { payout, currency });
-  rec.payout = settled.payout;
-  rec.currency = settled.currency ?? currency;
-
-  // #1188 F3：双写原币与账户币种换算值（当汇率存在时写入 revenue_account / payout_account；
-  // 缺失汇率保持 null，不静默混算，保持负值扣回兼容）。
-  const accountCurrency = (runtime.main.currency || "USD").toUpperCase();
-  rec.accountCurrency = accountCurrency;
-  const sourceCurrency = (rec.currency || "USD").toUpperCase();
-  if (sourceCurrency === accountCurrency) {
-    rec.revenueAccount = rec.revenue ?? 0;
-    rec.payoutAccount = rec.payout ?? 0;
-  } else {
-    const { rates } = await loadFxRates(env);
-    const revConv = convertAmount(rec.revenue ?? 0, sourceCurrency, accountCurrency, rates);
-    const payConv = convertAmount(rec.payout ?? 0, sourceCurrency, accountCurrency, rates);
-    rec.revenueAccount = revConv.ok ? revConv.amount : null;
-    rec.payoutAccount = payConv.ok ? payConv.amount : null;
   }
   const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
   const destinationUrls = requests.map((request) => sanitizeLoggedUrl(request.url));
