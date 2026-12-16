@@ -1,2 +1,10 @@
 // Shared by postback handling, server import and browser preflight.
-export { normalizeCurrency, normalizeUnique, parseMoney } from "../../shared/conversion-input";
+export {
+  normalizeCurrency,
+  normalizeCurrencyOptional,
+  normalizeUnique,
+  parseMoney,
+  parseMoneyOptional,
+  type ParsedOptionalCurrency,
+  type ParsedOptionalMoney,
+} from "../../shared/conversion-input";
