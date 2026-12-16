@@ -2,7 +2,7 @@
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
 import { useId, useState } from "react";
-import { Select, Textarea } from "@mantine/core";
+import { Select, Textarea, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { useTranslation } from "react-i18next";
@@ -62,11 +62,11 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
   }
   if (variant.type === "preload") {
     return (
-      <input
-        className="tc-input w-full"
+      <TextInput
+        size="xs"
         placeholder="https://example.com/landing (单跳 Preload 源站 URL)"
         value={variant.url ?? ""}
-        onChange={(e) => onChange({ ...variant, url: e.target.value })}
+        onChange={(e) => onChange({ ...variant, url: e.currentTarget.value })}
       />
     );
   }
