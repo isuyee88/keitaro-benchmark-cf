@@ -58,7 +58,7 @@ function main() {
       const fullPath = join(fullRoot, relFile);
       const matches = scanFile(fullPath);
       if (matches.length > 0) {
-        results.push({ file: join(rootDir, relFile), matches });
+        results.push({ file: join(rootDir, relFile).replace(/\\/g, "/"), matches });
       }
     }
   }
