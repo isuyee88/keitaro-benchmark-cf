@@ -152,7 +152,7 @@ export default function Archive() {
         role="tablist"
         aria-label={t("maintenance.archive.tablist", { defaultValue: "Archive object types" })}
         onKeyDown={onTabKeyDown}
-        className="mb-4 flex flex-nowrap gap-4 overflow-x-auto border-b border-[var(--tc-border)] text-sm sm:flex-wrap sm:gap-6"
+        className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm"
       >
         {TABS.map((item) => (
           <button
