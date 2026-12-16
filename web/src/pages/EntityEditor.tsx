@@ -2924,9 +2924,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={() => requestSave()}>
                 {save.isPending ? "Saving…" : isNew ? "Create" : "Save"}
               </Button>
-              <ActionIcon variant="default" disabled title="Short link is not available yet" aria-label="Short link">
-                <Icon name="external" width={16} height={16} />
-              </ActionIcon>
               <Button
                 type="button"
                 variant="default"
@@ -3228,9 +3225,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   onShowAllFlows={() => setFavouriteFlowsOnly(false)}
                 />
                 <div className="ml-auto flex items-center gap-2">
-                  <ActionIcon variant="default" aria-label="收起" disabled>
-                    <Icon name="chevron" width={14} height={14} className="-rotate-90" />
-                  </ActionIcon>
                   <NativeSelect
                     aria-label="Flows 时间范围"
                     style={{ width: 170 }}
