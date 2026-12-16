@@ -235,3 +235,45 @@ jobs:
               echo "部署前置步骤失败。查看 CI 门禁、目标 SHA、凭据和 setup-workspace 的日志。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Cloudflare CI Origin Router
+        if: always()
+        env:
+          WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
+          WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          JOB_STATUS: ${{ job.status }}
+          TARGET_SHA: ${{ steps.target.outputs.sha || github.sha }}
+        run: |
+          node -e '
+            const crypto = require("node:crypto");
+            const secret = (process.env.WEBHOOK_SECRET || "").trim();
+            if (!secret) { console.log("CI_ORIGIN_WEBHOOK_SECRET not set; skipping."); process.exit(0); }
+            const payload = JSON.stringify({
+              action: "completed",
+              repository: { full_name: process.env.GITHUB_REPOSITORY },
+              workflow_run: {
+                id: Number(process.env.GITHUB_RUN_ID || Date.now()),
+                run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1),
+                name: process.env.GITHUB_WORKFLOW || "Deploy",
+                conclusion: process.env.JOB_STATUS === "success" ? "success" : "failure",
+                head_branch: "main",
+                head_sha: process.env.TARGET_SHA,
+                html_url: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+                pull_requests: [],
+              },
+            });
+            const sig = "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
+            fetch(process.env.WEBHOOK_URL, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-GitHub-Event": "workflow_run",
+                "X-Hub-Signature-256": sig,
+              },
+              body: payload,
+            }).then(async (r) => {
+              console.log("ci-origin-router status:", r.status, await r.text());
+            }).catch((e) => {
+              console.warn("ci-origin-router notify failed:", e.message);
+            });
+          '

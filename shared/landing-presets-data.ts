@@ -1,5 +1,5 @@
 import type { LandingThemeId, ModularContentInput, TrafficChannelId } from "./landing-modular";
-import { createDefaultBlock } from "./landing-presets";
+import { createDefaultBlock } from "./landing-block-defaults";
 
 export interface BuiltinPreset {
   id: string;

@@ -152,16 +152,7 @@ function R2MediaModalActions({
   );
 }
 
-export function R2MediaPickerModal({
-  opened,
-  onClose,
-  onSelect,
-}: {
-  opened: boolean;
-  onClose: () => void;
-  onSelect: (url: string) => void;
-}) {
-  const { t } = useTranslation();
+function useR2MediaLibrary(opened: boolean) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -181,7 +172,24 @@ export function R2MediaPickerModal({
   };
 
   useEffect(() => {
-    if (opened) void load();
+    if (!opened) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const list = await fetchR2MediaList();
+        if (active) setItems(list);
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : "Failed to load media");
+      } finally {
+        if (active) setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [opened]);
 
   const handleUpload = async (file: File | null) => {
@@ -210,6 +218,22 @@ export function R2MediaPickerModal({
       setDeletingKey(null);
     }
   };
+
+  return { items, loading, uploading, deletingKey, error, load, handleUpload, handleDelete };
+}
+
+export function R2MediaPickerModal({
+  opened,
+  onClose,
+  onSelect,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  onSelect: (url: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { items, loading, uploading, deletingKey, error, load, handleUpload, handleDelete } =
+    useR2MediaLibrary(opened);
 
   return (
     <Modal
