@@ -83,6 +83,23 @@ describe("queryKeys single source", () => {
     expect(queryKeys.session.me("id-1")).toEqual(["session", "me", "id-1"]);
   });
 
+  it("builds dashboard standalone keys from the same factory", () => {
+    expect(queryKeys.dashboard.all()).toEqual(["dash"]);
+    expect(queryKeys.dashboard.campaigns()).toEqual(["dash", "campaigns"]);
+    expect(queryKeys.dashboard.summary("s", "u", "c")).toEqual(["dash", "summary", "s", "u", "c"]);
+    expect(queryKeys.dashboard.series("hour", "s", "u", "c")).toEqual(["dash", "series", "hour", "s", "u", "c"]);
+    expect(queryKeys.dashboard.compareSeries("hour", "cs", "s", "c")).toEqual([
+      "dash",
+      "compare-series",
+      "hour",
+      "cs",
+      "s",
+      "c",
+    ]);
+    expect(queryKeys.dashboard.recent("s", "u", "c")).toEqual(["dash", "recent", "s", "u", "c"]);
+    expect(queryKeys.dashboard.panel("country", "s", "u", "c")).toEqual(["dash", "panel", "country", "s", "u", "c"]);
+  });
+
   it("builds the integrations CAPI status key", () => {
     expect(queryKeys.integrations.capiStatus()).toEqual(["integrations", "capi"]);
   });
