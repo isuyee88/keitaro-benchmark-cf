@@ -131,7 +131,9 @@ async function executeChunkedImport(args: UseImportRunActionsArgs, mode: "auto" 
  */
 export function useImportRunActions(args: UseImportRunActionsArgs) {
   const canStartNow = () =>
-    Boolean(args.file && args.mappedRequired && args.rows.length > 0 && !args.busyRef.current && !args.readingRef.current);
+    Boolean(
+      args.file && args.mappedRequired && args.rows.length > 0 && !args.busyRef.current && !args.readingRef.current,
+    );
   return {
     runValidate: async () => {
       if (canStartNow()) await executeValidation(args);
