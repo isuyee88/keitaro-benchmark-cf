@@ -1,5 +1,6 @@
 // SourceConnectorFields.tsx —— 成本自动同步连接器的平台/凭据/同步策略字段。
 // #1549：从 SourceCostConnectorPanel 拆出字段区，文案全部走 i18n，避免面板文件超出 max-lines。
+import { NativeSelect, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { SourceCredentialFields, SyncPolicySelectors, type ConnectorCredentialMeta } from "./ConnectorSyncPolicyFields";
@@ -80,42 +81,37 @@ export function ConnectorInputs({
   const { t } = useTranslation();
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        {t("sourceConnector.platform")}
-        <select
-          className="tc-input mt-1 w-full"
-          value={form.kind}
-          onChange={(e) => {
-            const nextKind = e.target.value as SourceConnectorKind;
-            onChange({ kind: nextKind, ...DEFAULT_REFS[nextKind] });
-          }}
-          data-testid="source-connector-kind"
-        >
-          <option value="trillion">Trillion Direct</option>
-          <option value="activerevenue">ActiveRevenue (XmlClickReports)</option>
-          <option value="propellerads">PropellerAds (SSP v5)</option>
-        </select>
-      </label>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        {t("sourceConnector.currency")}
-        <input
-          type="text"
-          className="tc-input mt-1 w-full uppercase"
-          maxLength={3}
-          value={form.currency}
-          onChange={(e) => onChange({ currency: e.target.value })}
-        />
-      </label>
-      <label className="block text-xs text-[var(--tc-text-muted)] sm:col-span-2">
-        {t("sourceConnector.baseUrl")}
-        <input
-          type="url"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder={DEFAULT_REFS[form.kind].baseUrl}
-          value={form.baseUrl}
-          onChange={(e) => onChange({ baseUrl: e.target.value })}
-        />
-      </label>
+      <NativeSelect
+        label={t("sourceConnector.platform")}
+        value={form.kind}
+        onChange={(e) => {
+          const nextKind = e.currentTarget.value as SourceConnectorKind;
+          onChange({ kind: nextKind, ...DEFAULT_REFS[nextKind] });
+        }}
+        data={[
+          { value: "trillion", label: "Trillion Direct" },
+          { value: "activerevenue", label: "ActiveRevenue (XmlClickReports)" },
+          { value: "propellerads", label: "PropellerAds (SSP v5)" },
+        ]}
+        data-testid="source-connector-kind"
+      />
+      <TextInput
+        label={t("sourceConnector.currency")}
+        type="text"
+        classNames={{ input: "uppercase" }}
+        maxLength={3}
+        value={form.currency}
+        onChange={(e) => onChange({ currency: e.target.value })}
+      />
+      <TextInput
+        label={t("sourceConnector.baseUrl")}
+        type="url"
+        className="sm:col-span-2"
+        classNames={{ input: "font-mono text-xs" }}
+        placeholder={DEFAULT_REFS[form.kind].baseUrl}
+        value={form.baseUrl}
+        onChange={(e) => onChange({ baseUrl: e.target.value })}
+      />
       <SourceCredentialFields
         kind={form.kind}
         apiToken={form.apiToken}
