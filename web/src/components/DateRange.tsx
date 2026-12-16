@@ -381,7 +381,7 @@ export default function DateRange({
             </Text>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <TextInput
-                size="xs"
+                size="sm"
                 type="datetime-local"
                 label={t("common.startTimeUtc8", { defaultValue: "Start (UTC+8)" })}
                 aria-label={t("common.customStartTime", { defaultValue: "Custom start time" })}
@@ -393,7 +393,7 @@ export default function DateRange({
                 }}
               />
               <TextInput
-                size="xs"
+                size="sm"
                 type="datetime-local"
                 label={t("common.endTimeUtc8", { defaultValue: "End (UTC+8)" })}
                 aria-label={t("common.customEndTime", { defaultValue: "Custom end time" })}
@@ -406,7 +406,7 @@ export default function DateRange({
               />
             </SimpleGrid>
             <Group justify="flex-end">
-              <Button size="xs" variant="default" onClick={applyCustom}>
+              <Button size="sm" variant="default" onClick={applyCustom}>
                 {t("common.applyCustomRange", { defaultValue: "Apply custom range" })}
               </Button>
             </Group>
@@ -425,7 +425,7 @@ export default function DateRange({
                   : t("dateRange.rangeSelected", { defaultValue: "Range selected" })
                 : t("dateRange.pickDates", { defaultValue: "Pick dates for a custom range" })}
             </Text>
-            <Button size="xs" variant="default" onClick={onClose}>
+            <Button size="sm" variant="default" onClick={onClose}>
               {t("common.cancel", { defaultValue: "Cancel" })}
             </Button>
           </Group>
