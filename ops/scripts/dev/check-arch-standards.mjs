@@ -18,13 +18,6 @@ export const WATCH_LINE_LIMIT = 500;
 export const MONOLITH_BASELINE = new Set([
   "web/src/pages/EntityEditor.tsx",
   "web/src/components/MantineEntityList.tsx",
-  "src/routes/click.ts",
-  "src/routes/admin.ts",
-  "src/lib/live-config-cache.ts",
-  "src/lib/entities.ts",
-  "web/src/pages/CreateReport.tsx",
-  "web/src/lib/report.ts",
-  "src/lib/report-object.ts",
 ]);
 
 /**
@@ -36,7 +29,6 @@ export const SUPPRESSION_BASELINE = new Set([
   "web/src/components/FlowBotUaEditor.tsx:30",
   "web/src/components/SearchObjectHits.tsx:27",
   "web/src/lib/bulk-group.ts:118",
-  "web/src/pages/CreateReport.tsx:469",
 ]);
 
 /**
@@ -54,8 +46,8 @@ export const ALLOWED_UI_WRAPPERS = new Set([
  * Ratchet ceiling for raw HTML `<button>`, `<select>`, `<input>`, `<table>` occurrences
  * in `web/src/` outside `ALLOWED_UI_WRAPPERS` (after Wave 1 Logs.tsx migration).
  */
-export const RAW_HTML_TOTAL_BASELINE = 352;
-export const RAW_HTML_FILES_BASELINE = 80;
+export const RAW_HTML_TOTAL_BASELINE = 282;
+export const RAW_HTML_FILES_BASELINE = 75;
 
 const SKIP_DIRS = new Set([
   "node_modules",

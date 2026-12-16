@@ -103,7 +103,7 @@ function useUrlDraftSync(
     if (syncedRef.current === urlSignature) return;
     syncedRef.current = urlSignature;
     setFilters(urlState.filters);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: sync URL-derived state only when urlSignature/appliedDateKey change
   }, [urlSignature, appliedDateKey]);
 }
 
