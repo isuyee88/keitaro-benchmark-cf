@@ -102,7 +102,9 @@ function renderOfferBoxBlock(
   const discount = str(props, "discountTag");
   const corner = discount ? `<span class="mod-offer-corner">${escapeHtmlText(discount)}</span>` : "";
   const rating = str(props, "rating") ? `<span class="mod-score">${escapeHtmlText(str(props, "rating"))}</span>` : "";
-  const oldP = str(props, "oldPrice") ? `<span class="mod-price-old">${escapeHtmlText(str(props, "oldPrice"))}</span>` : "";
+  const oldP = str(props, "oldPrice")
+    ? `<span class="mod-price-old">${escapeHtmlText(str(props, "oldPrice"))}</span>`
+    : "";
   const nowP = str(props, "price") ? `<span class="mod-price-now">${escapeHtmlText(str(props, "price"))}</span>` : "";
   const coupon = str(props, "couponCode");
   const couponBtn = coupon
@@ -266,7 +268,9 @@ export function renderFloatingParts(
 
   let bottomHtml = "";
   if (floating.stickyBarEnabled) {
-    const href = escapeHtmlText(resolveTrackingUrl(floating.stickyBarCtaUrl, checkedTargetUrl, subIdParams, "sticky_bar"));
+    const href = escapeHtmlText(
+      resolveTrackingUrl(floating.stickyBarCtaUrl, checkedTargetUrl, subIdParams, "sticky_bar"),
+    );
     const price = floating.stickyBarPrice ? ` <strong>${escapeHtmlText(floating.stickyBarPrice)}</strong>` : "";
     const hiddenAttr = floating.showAfterScroll ? ' data-scroll-hidden="1"' : "";
     bottomHtml = `<div class="mod-sticky-bar"${hiddenAttr}><span>${escapeHtmlText(floating.stickyBarText || "")}${price}</span><a class="mod-cta" data-lp-cta="sticky_bar" href="${href}" rel="noreferrer noopener">${escapeHtmlText(floating.stickyBarCtaText || "Claim Offer")}</a></div>`;
@@ -304,7 +308,9 @@ export function renderTrackingPixelsHtml(tracking: TrackingConfig | undefined): 
   }
   if (tracking.tiktokPixelId && SAFE_PIXEL_ID.test(tracking.tiktokPixelId)) {
     const id = tracking.tiktokPixelId;
-    snippets.push(`<script>window.ttq=window.ttq||[];window.ttq.load&&window.ttq.load(${JSON.stringify(id)});</script>`);
+    snippets.push(
+      `<script>window.ttq=window.ttq||[];window.ttq.load&&window.ttq.load(${JSON.stringify(id)});</script>`,
+    );
   }
   return snippets.join("");
 }

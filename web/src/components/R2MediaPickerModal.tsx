@@ -232,8 +232,7 @@ export function R2MediaPickerModal({
   onSelect: (url: string) => void;
 }) {
   const { t } = useTranslation();
-  const { items, loading, uploading, deletingKey, error, load, handleUpload, handleDelete } =
-    useR2MediaLibrary(opened);
+  const { items, loading, uploading, deletingKey, error, load, handleUpload, handleDelete } = useR2MediaLibrary(opened);
 
   return (
     <Modal
