@@ -74,6 +74,8 @@ export default function ColumnPicker<K extends string>({
   const reorder = useColumnReorder(visible, (keys) => (onReorder ?? onChange)?.(keys));
   const applyReorder = onReorder ?? onChange;
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
+  const someSelected = filtered.some((c) => visible.includes(c.key));
+  const indeterminate = someSelected && !allSelected;
   return (
     <Popover
       /* #447：受控 open——非受控时父层重渲染（如窄视口关侧栏后全选列）会把面板关掉，
@@ -133,9 +135,13 @@ export default function ColumnPicker<K extends string>({
         {onChange && (
           <label className="tc-column-picker-select-all mb-2 flex items-center gap-2 border-b border-[var(--tc-border)] pb-2 text-sm">
             <input
+              ref={(el) => {
+                if (el) el.indeterminate = indeterminate;
+              }}
               type="checkbox"
               className="tc-check-hit"
               checked={allSelected}
+              aria-checked={indeterminate ? "mixed" : allSelected}
               disabled={filtered.length === 0}
               onChange={() => {
                 const keys = new Set(filtered.map((c) => c.key));

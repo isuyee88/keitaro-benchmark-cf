@@ -14,18 +14,15 @@ import type { HelpTopic } from "../../lib/help";
 
 function HelpLink({ help, onOpen }: { help: string; onOpen: () => void }) {
   return (
-    <a
+    <button
+      type="button"
       className="tc-link inline-flex items-center gap-1"
-      href="#"
-      onClick={(e) => {
-        e.preventDefault();
-        onOpen();
-      }}
+      onClick={onOpen}
       data-testid="settings-help"
     >
       <Icon name="external" width={14} height={14} />
       {help}
-    </a>
+    </button>
   );
 }
 
