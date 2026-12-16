@@ -663,7 +663,10 @@ test("Postback URL dialog: footer actions outside the scroll body; unsaved alias
   await mockSettingsApi(page);
   await page.goto("/settings/main");
   await expect(page.getByTestId("settings-save")).toBeDisabled();
-  await page.getByTestId("app-nav-settings").click();
+  // /settings/main 下 Settings 分组默认已展开；已展开时再点会折叠导致动作项不可见。
+  const settingsGroup = page.getByTestId("app-nav-settings");
+  if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
+  await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
   await page.getByTestId("app-nav-action-postback").click();
   const dialog = page.getByRole("dialog", { name: "Postback URL", exact: true });
   await expect(dialog).toBeVisible();
@@ -673,7 +676,8 @@ test("Postback URL dialog: footer actions outside the scroll body; unsaved alias
   await expect(footer.getByTestId("postback-save")).toBeVisible();
   await expect(footer.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
 
-  // 未保存别名草稿（已输入、尚未 Enter 提交）：Esc 先弹丢弃确认；取消后草稿仍在、弹层不关闭。
+  // 未保存别名草稿（已输入、尚未 Enter 提交）：Esc 先弹丢弃确认。
+  // 取消后焦点回到输入框；离焦触发 AliasTags onBlur=add，草稿作为别名保留、弹层不关闭。
   const aliasInput = dialog.getByLabel("Add subid alias");
   await aliasInput.fill("click_id");
   await page.keyboard.press("Escape");
@@ -682,11 +686,9 @@ test("Postback URL dialog: footer actions outside the scroll body; unsaved alias
   await confirm.getByTestId("confirm-cancel").click();
   await expect(confirm).toHaveCount(0);
   await expect(dialog).toBeVisible();
-  await expect(aliasInput).toHaveValue("click_id");
-
-  // 提交别名后再次 Esc：仍先确认；取消后别名保留。
-  await aliasInput.press("Enter");
   await expect(dialog.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
+
+  // 已提交别名再按 Esc：仍先确认；取消后别名保留、弹层不关闭。
   await page.keyboard.press("Escape");
   await expect(confirm).toBeVisible();
   await confirm.getByTestId("confirm-cancel").click();
