@@ -688,6 +688,12 @@ export const landingSchema = z
           return false;
         }
       }, "Invalid modular_content_json"),
+    gate_enabled: bool01,
+    gate_mode: z.enum(["off", "hmac_cookie"]).default("off"),
+    gate_block_action: z.enum(["403", "safe_html", "redirect"]).default("403"),
+    gate_fallback_url: z.string().trim().max(2000).nullable().default(null),
+    gate_safe_html: z.string().max(65_536).nullable().default(null),
+    gate_ttl_seconds: z.coerce.number().int().min(60).max(86_400).default(900),
   })
   .superRefine((value, ctx) => {
     if (value.type === "redirect" || value.type === "preload") {
@@ -929,6 +935,12 @@ export const ENTITIES = {
       "routing_rules",
       "template_url",
       "modular_content_json",
+      "gate_enabled",
+      "gate_mode",
+      "gate_block_action",
+      "gate_fallback_url",
+      "gate_safe_html",
+      "gate_ttl_seconds",
     ],
   },
   sources: {
