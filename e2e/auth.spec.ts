@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockDashboardApi, mockEntityApi } from "./helpers";
 
 // FE4 鉴权：未登录守卫、登录成功换取 token、失败提示、退出清 token。
 // 本文件显式清空全局注入的 storageState，从「无会话」开始。
@@ -103,11 +103,13 @@ test("密码可见性切换：aria-label 与 aria-pressed 同步", async ({ page
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await expect(password).toHaveAttribute("type", "text");
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect(toggle).toHaveAccessibleName("隐藏密码");
-  await toggle.click();
+  // 可见性切换后按钮可访问名同步变为「隐藏密码」，不能继续用旧名称定位。
+  const hideToggle = page.getByRole("button", { name: "隐藏密码", exact: true });
+  await expect(hideToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(hideToggle).toHaveAccessibleName("隐藏密码");
+  await hideToggle.click();
   await expect(password).toHaveAttribute("type", "password");
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "显示密码", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("提交中禁用整组输入，完成后回到 next 页", async ({ page }) => {
@@ -140,20 +142,10 @@ test("提交中禁用整组输入，完成后回到 next 页", async ({ page }) 
 
 test("退出登录 → 清 token 并回 /login", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("admin.token", "e2e-token"));
-  await page.route("**/api/report/over**", (r) =>
-    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
-  );
-  // Dashboard 首屏还会拉 campaigns 与 recent clicks；不桩掉会 401 清 token 并跳登录，
-  // 与“点击账户菜单”竞争导航，导致点击超时。
-  await page.route("**/api/admin/clicks**", (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, since: "", limit: 10, rows: [], next_before: null }),
-    }),
-  );
+  // Dashboard 首屏的 `/api/dashboard/bootstrap`、统计、通知与 auth/me 任一未桩都会 401 清 token
+  // 并跳登录，与“点击账户菜单”竞争导航。统一用 Dashboard 公共桩覆盖首屏请求。
+  await mockDashboardApi(page);
   await mockEntityApi(page);
-  await mockStats(page);
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();

@@ -17,17 +17,24 @@ export async function pinReportTimezone(page: Page, timezone: string): Promise<v
     if (route.request().resourceType() !== "document") return route.fallback();
     const response = await route.fetch();
     const html = await response.text();
-    const patched = html.replace(
-      /(<script type="application\/json" id="__TC_BOOTSTRAP__">)([\s\S]*?)(<\/script>)/,
-      (_match, open: string, json: string, close: string) => {
-        try {
-          const parsed = JSON.parse(json) as Record<string, unknown>;
-          return open + JSON.stringify({ ...parsed, timezone }) + close;
-        } catch {
-          return open + json + close; // 内联内容异常时保持原样，让断言暴露而非静默改写
-        }
-      },
-    );
+    const patchJson = (open: string, json: string, close: string) => {
+      try {
+        const parsed = JSON.parse(json) as Record<string, unknown>;
+        return open + JSON.stringify({ ...parsed, timezone }) + close;
+      } catch {
+        return open + json + close; // 内联内容异常时保持原样，让断言暴露而非静默改写
+      }
+    };
+    const patched = html
+      .replace(
+        /(<script type="application\/json" id="__TC_BOOTSTRAP__">)([\s\S]*?)(<\/script>)/,
+        (_match, open: string, json: string, close: string) => patchJson(open, json, close),
+      )
+      // #881 Phase 3 起前端优先读取 window.__DSH_INITIAL__（同为内联时区来源），两处都要同步改写。
+      .replace(
+        /(window\.__DSH_INITIAL__ = )(\{[\s\S]*?\})(;<\/script>)/,
+        (_match, open: string, json: string, close: string) => patchJson(open, json, close),
+      );
     await route.fulfill({ response, body: patched });
   });
 }
