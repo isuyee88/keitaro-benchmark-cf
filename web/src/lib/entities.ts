@@ -352,6 +352,30 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         ],
         defaultValue: "active",
       },
+      { key: "gate_enabled", label: "HMAC 门禁保护", type: "checkbox" },
+      {
+        key: "gate_mode",
+        label: "门禁模式",
+        type: "select",
+        options: [
+          { value: "off", label: "关闭" },
+          { value: "hmac_cookie", label: "HMAC 一次性令牌 + HttpOnly Cookie" },
+        ],
+        defaultValue: "off",
+      },
+      {
+        key: "gate_block_action",
+        label: "拦截动作",
+        type: "select",
+        options: [
+          { value: "403", label: "403 Forbidden" },
+          { value: "safe_html", label: "返回安全页 HTML" },
+          { value: "redirect", label: "重定向到兜底 URL" },
+        ],
+        defaultValue: "403",
+      },
+      { key: "gate_fallback_url", label: "门禁兜底跳转 URL", type: "text", placeholder: "https://..." },
+      { key: "gate_ttl_seconds", label: "门禁会话 TTL (秒)", type: "number", defaultValue: 900 },
       { key: "html", label: "HTML", type: "textarea" },
       { key: "url", label: "Landing URL", type: "text", placeholder: "https://landing.example/page?keyword={keyword}" },
       {
