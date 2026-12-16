@@ -219,21 +219,17 @@ describe("PR-1: 中间件 Flow 条件过滤与 A/B 多形态分发", () => {
     expect(body).toContain('href="https://offer.example.com/go?a=1&amp;b=%222%22"');
     expect(body).toContain('var x="{target}";');
 
-    const redirectRes = renderMiddlewareVariantResponse(
-      baseRule.variants[1]!,
-      "https://offer.example.com/go?a=1",
-      ["offer.example.com"],
-    );
+    const redirectRes = renderMiddlewareVariantResponse(baseRule.variants[1]!, "https://offer.example.com/go?a=1", [
+      "offer.example.com",
+    ]);
     expect(redirectRes.status).toBe(302);
     expect(redirectRes.headers.get("location")).toBe("https://offer.example.com/go?a=1");
   });
 
   it("先验安全：即使命中 redirect_302 或 landing_page，非法目标与非白名单域名仍被 400 拦截", () => {
-    const blockedHost = renderMiddlewareVariantResponse(
-      baseRule.variants[1]!,
-      "https://evil.example.com/",
-      ["offer.example.com"],
-    );
+    const blockedHost = renderMiddlewareVariantResponse(baseRule.variants[1]!, "https://evil.example.com/", [
+      "offer.example.com",
+    ]);
     expect(blockedHost.status).toBe(400);
     const blockedProto = renderMiddlewareVariantResponse(baseRule.variants[0]!, "javascript:alert(1)");
     expect(blockedProto.status).toBe(400);
