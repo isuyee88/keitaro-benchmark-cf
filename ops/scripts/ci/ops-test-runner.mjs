@@ -19,7 +19,11 @@
 // 默认并发等于 CPU 核数，多 worktree 同时跑会 oversubscribe，workerd/探针类测试偶发墙钟超时误报。
 
 import { spawnSync } from "node:child_process";
-import { globSync, realpathSync } from "node:fs";
+import * as fs from "node:fs";
+import { realpathSync } from "node:fs";
+import { globSync as fallbackGlobSync } from "glob";
+
+const globSync = typeof fs.globSync === "function" ? fs.globSync : fallbackGlobSync;
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
