@@ -3,6 +3,13 @@ import { MODULAR_LANDING_MAX_BYTES, modularContentSchema } from "../../shared/la
 // 字段名 API/DB 统一 snake_case（与 /api/admin/clicks 的 query 参数风格一致）。
 // 标识符（表名/列名）只来自本文件的静态注册表，永不拼接用户输入；值一律走 `?` 绑定。
 import { z } from "zod";
+import {
+  offerOnDeadLinkSchema,
+  offerOutboundModeSchema,
+  parseOfferMetadata,
+  parseOfferProbeStatus,
+  serializeOfferMetadata,
+} from "../../shared/offer-metadata";
 import { campaignTransferTargetError, FLOW_ACTION_TYPES, validFlowDirectUrl } from "../../shared/flow-schema";
 import { landingRoutingRulesSchema } from "../../shared/landing-routing";
 import { flowFilterRowError, parseFlowFilters, parseInboundAliases } from "../../shared/flow-filters";
@@ -220,6 +227,26 @@ export const offerSchema = z.object({
       }
     }, "conversion_timezone must be an IANA zone name"),
   alternative_offer_id: idRef,
+  metadata_json: z
+    .union([z.string().max(50_000), z.record(z.string(), z.unknown())])
+    .nullable()
+    .default(null)
+    .transform((v) => {
+      if (v == null || v === "") return null;
+      return serializeOfferMetadata(parseOfferMetadata(v));
+    }),
+  outbound_mode: offerOutboundModeSchema.default("direct"),
+  hide_referer: bool01,
+  probe_status_json: z
+    .union([z.string().max(10_000), z.record(z.string(), z.unknown())])
+    .nullable()
+    .default(null)
+    .transform((v) => {
+      if (v == null || v === "") return null;
+      const parsed = parseOfferProbeStatus(v);
+      return parsed ? JSON.stringify(parsed) : null;
+    }),
+  on_dead_link: offerOnDeadLinkSchema.default("pause_and_fallback"),
   notes,
 });
 
@@ -810,6 +837,11 @@ export const ENTITIES = {
       "total_cap",
       "conversion_timezone",
       "alternative_offer_id",
+      "metadata_json",
+      "outbound_mode",
+      "hide_referer",
+      "probe_status_json",
+      "on_dead_link",
       "notes",
     ],
   },
