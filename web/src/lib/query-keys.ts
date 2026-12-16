@@ -38,6 +38,14 @@ export interface ConversionLogKeyParams extends ClickLogKeyParams {
   contextSnapshotIso: string;
 }
 
+/** Relation selector list params; offers carry the session identity for permission-gated reads. */
+export interface RelationListKeyParams {
+  search: string;
+  campaignId?: string;
+  state?: string;
+  identity?: string;
+}
+
 /**
  * 前端 TanStack Query 键工厂（已收口范围：dashboard.*、entities.list/detail、
  * logs clicks/conversions/s2s/maintenance、session.me、integrations.capiStatus）。
@@ -69,6 +77,7 @@ export const queryKeys = {
   },
   entities: {
     list: (name: EntityName, params: EntityListKeyParams) => ["entities", name, "mantine", params] as const,
+    relationList: (name: EntityName, params: RelationListKeyParams) => ["entities", name, "relation", params] as const,
     detail: (name: EntityName, id: string, identity?: string) =>
       identity ? (["entity", name, id, identity] as const) : (["entity", name, id] as const),
   },

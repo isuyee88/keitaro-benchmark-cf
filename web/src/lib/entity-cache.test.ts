@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { refreshEntityCache } from "./entity-cache";
+import { readEntityDetail, refreshEntityCache, writeEntityDetail } from "./entity-cache";
 
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, gcTime: Infinity } } });
 afterEach(() => client.clear());
@@ -167,5 +167,34 @@ describe("entity mutation cache contract", () => {
     client.setQueryData(["entity", "offers", "2"], {});
     await refreshEntityCache(client);
     expect(client.getQueriesData({ queryKey: ["entity"] })).toEqual([]);
+  });
+
+  it("requires an offers session identity and never writes an identity-less offers detail", () => {
+    const row = { id: "o1", name: "Offer" };
+    expect(() => writeEntityDetail(client, "offers", row)).toThrow(/session identity/);
+    writeEntityDetail(client, "offers", row, "session-a");
+    expect(client.getQueryData(["entity", "offers", "o1", "session-a"])).toEqual(row);
+    expect(client.getQueryData(["entity", "offers", "o1"])).toBeUndefined();
+    expect(readEntityDetail(client, "offers", "o1", "session-b")).toBeUndefined();
+    expect(readEntityDetail(client, "offers", "o1", "session-a")).toEqual(row);
+  });
+
+  it("reads and writes non-offers detail without an identity suffix", () => {
+    const row = { id: "s1", name: "Source" };
+    writeEntityDetail(client, "sources", row);
+    expect(client.getQueryData(["entity", "sources", "s1"])).toEqual(row);
+    expect(readEntityDetail(client, "sources", "s1")).toEqual(row);
+  });
+
+  it("Campaign refresh invalidates tracking-link-base reads without a direct key literal", async () => {
+    client.setQueryData(["campaign", "c1", "tracking-link-base"], { url: "old" });
+    await refreshEntityCache(client, "campaigns", ["c1"]);
+    expect(client.getQueryState(["campaign", "c1", "tracking-link-base"])?.isInvalidated).toBe(true);
+  });
+
+  it("Source refresh retires the edited source detail so a reopen refetches", async () => {
+    client.setQueryData(["entity", "sources", "s1"], { id: "s1", name: "old" });
+    await refreshEntityCache(client, "sources", ["s1"]);
+    expect(client.getQueryData(["entity", "sources", "s1"])).toBeUndefined();
   });
 });

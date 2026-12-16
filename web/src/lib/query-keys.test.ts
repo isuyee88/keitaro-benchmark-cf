@@ -103,4 +103,15 @@ describe("queryKeys single source", () => {
   it("builds the integrations CAPI status key", () => {
     expect(queryKeys.integrations.capiStatus()).toEqual(["integrations", "capi"]);
   });
+
+  it("builds relation list keys with identity only for session-scoped entities", () => {
+    const params = { search: "q", campaignId: "c1", state: "active" };
+    expect(queryKeys.entities.relationList("flows", params)).toEqual(["entities", "flows", "relation", params]);
+    expect(queryKeys.entities.relationList("offers", { ...params, identity: "session-a" })).toEqual([
+      "entities",
+      "offers",
+      "relation",
+      { ...params, identity: "session-a" },
+    ]);
+  });
 });

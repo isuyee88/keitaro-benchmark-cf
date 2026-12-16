@@ -40,7 +40,11 @@ async function setup(page: Page, me: Record<string, unknown>, mode: "mantine" | 
   );
   const writes: Array<{ method: string; url: string }> = [];
   page.on("request", (request) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
+    // RUM 是浏览器性能遥测（POST /api/rum），不属于实体写请求。
+    if (
+      ["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) &&
+      new URL(request.url()).pathname !== "/api/rum"
+    ) {
       writes.push({ method: request.method(), url: request.url() });
     }
   });
@@ -149,7 +153,10 @@ async function editorSetup(page: Page, me: Record<string, unknown>) {
   );
   const writes: Array<{ method: string; url: string }> = [];
   page.on("request", (request) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
+    if (
+      ["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) &&
+      new URL(request.url()).pathname !== "/api/rum"
+    ) {
       writes.push({ method: request.method(), url: request.url() });
     }
   });

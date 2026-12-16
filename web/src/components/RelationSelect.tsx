@@ -12,8 +12,10 @@ import {
   type EntityRow,
 } from "../lib/entities";
 import { DialogDepth, closeIntent, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
-import { refreshEntityCache } from "../lib/entity-cache";
+import { refreshEntityCache, writeEntityDetail } from "../lib/entity-cache";
 import { canSelectEntityReference } from "../lib/entity-reference";
+import { queryKeys } from "../lib/query-keys";
+import { sessionIdentity } from "../lib/use-me";
 import Modal from "./Modal";
 
 const PAGE_SIZE = 50;
@@ -66,6 +68,7 @@ export default function RelationSelect({
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const singular = ENTITY_CONFIGS[entity].singular;
+  const identity = entity === "offers" ? sessionIdentity() : undefined;
   useEffect(() => {
     if (createOpen) {
       hadCreateOpen.current = true;
@@ -82,10 +85,16 @@ export default function RelationSelect({
   }, [query]);
 
   const pages = useInfiniteQuery({
-    queryKey: ["entities", entity, "relation", { search, campaignId, state }],
+    queryKey: queryKeys.entities.relationList(entity, {
+      search,
+      campaignId,
+      state,
+      ...(identity ? { identity } : {}),
+    }),
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      listEntitiesPage(entity, {
+    queryFn: ({ pageParam, signal }) => {
+      if (entity === "offers" && identity !== sessionIdentity()) throw new Error("offers read permission required");
+      return listEntitiesPage(entity, {
         search,
         campaignId,
         state,
@@ -94,7 +103,8 @@ export default function RelationSelect({
         sort: "id",
         order: "asc",
         signal,
-      }),
+      });
+    },
     getNextPageParam: (last, _pages, offset) => {
       const next = offset + last.rows.length;
       return last.rows.length > 0 && next < last.total && next <= 100_000 ? next : undefined;
@@ -104,8 +114,11 @@ export default function RelationSelect({
     staleTime: 30_000,
   });
   const detail = useQuery({
-    queryKey: ["entity", entity, value],
-    queryFn: ({ signal }) => getEntity(entity, value, signal),
+    queryKey: queryKeys.entities.detail(entity, value, identity),
+    queryFn: ({ signal }) => {
+      if (entity === "offers" && identity !== sessionIdentity()) throw new Error("offers read permission required");
+      return getEntity(entity, value, signal);
+    },
     enabled: Boolean(value) && valueKey === "id",
     retry: false,
   });
@@ -162,7 +175,7 @@ export default function RelationSelect({
       ),
     onSuccess: async (row) => {
       await refreshEntityCache(client, entity);
-      client.setQueryData(["entity", entity, row.id], row);
+      writeEntityDetail(client, entity, row);
       choose(String(row[valueKey] ?? ""));
       setCreateOpen(false);
       setDraft("");
