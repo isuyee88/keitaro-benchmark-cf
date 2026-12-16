@@ -23,6 +23,14 @@ import { R2MediaPickerModal } from "./R2MediaPickerModal";
 
 const LazyPuckModularEditor = lazy(() => import("./PuckModularEditor"));
 
+const PUCK_LOADING_FALLBACK = (
+  <Paper withBorder p="xl" radius="sm">
+    <Text size="sm" c="dimmed">
+      Loading visual block editor…
+    </Text>
+  </Paper>
+);
+
 function emptyContent(): ModularContent {
   return modularContentSchema.parse({});
 }
@@ -303,15 +311,7 @@ export default function ModularTemplateForm({
           }}
           onOpenSaveModal={() => setSaveModalOpen(true)}
         />
-        <Suspense
-          fallback={
-            <Paper withBorder p="xl" radius="sm">
-              <Text size="sm" c="dimmed">
-                Loading visual block editor…
-              </Text>
-            </Paper>
-          }
-        >
+        <Suspense fallback={PUCK_LOADING_FALLBACK}>
           <LazyPuckModularEditor
             puckKey={st.puckKey}
             data={st.puckData}
