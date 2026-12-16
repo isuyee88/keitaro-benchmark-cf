@@ -2,7 +2,7 @@
 // 仓库单测运行在 node（无 DOM）：可 SSR 的用 renderToStaticMarkup 断言初始无障碍契约；
 // 交互面（Esc 只关最上层、Portal 不被裁剪、焦点归还、拖拽取消）由
 // e2e/overlay-contract.spec.ts、column-picker-responsive.spec.ts、settings-responsive.spec.ts 覆盖。
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -302,7 +302,14 @@ describe("#1545 残余：共享 StackedSelect 统一 Mantine Select 浮层", () 
   });
 
   it("MantineEntityList / MantinePager / AlarmRulesSection：Select 浮层统一走 StackedSelect", () => {
-    const entityList = read("../components/MantineEntityList.tsx");
+    const entityListDir = fileURLToPath(new URL("../components/entity-list", import.meta.url));
+    const entityListFiles = readdirSync(entityListDir)
+      .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+      .sort();
+    const entityList = [
+      read("../components/MantineEntityList.tsx"),
+      ...entityListFiles.map((f) => read(`../components/entity-list/${f}`)),
+    ].join("\n");
     expect(entityList).toContain("StackedSelect");
     expect((entityList.match(/<StackedSelect/g) ?? []).length).toBe(3);
     expect(entityList).not.toMatch(/zIndex:\s*(?:350|1000)/);
