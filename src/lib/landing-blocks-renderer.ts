@@ -86,7 +86,8 @@ function renderHeroBlock(props: Record<string, unknown>, target: string, subIds:
   const title = escapeHtmlText(str(props, "title"));
   const subtitle = str(props, "subtitle") ? `<p>${escapeHtmlText(str(props, "subtitle"))}</p>` : "";
   const imgUrl = str(props, "image");
-  const img = imgUrl && isSafeDisplayUrl(imgUrl) ? `<img src="${escapeHtmlText(imgUrl)}" alt="${title}" loading="lazy" />` : "";
+  const img =
+    imgUrl && isSafeDisplayUrl(imgUrl) ? `<img src="${escapeHtmlText(imgUrl)}" alt="${title}" loading="lazy" />` : "";
   const ctaHref = escapeHtmlText(resolveTrackingUrl(str(props, "ctaUrl", "{target}"), target, subIds, "hero"));
   const ctaText = escapeHtmlText(str(props, "ctaText", "Continue"));
   return `<section class="mod-block mod-hero">${badge}<h1>${title}</h1>${subtitle}${img}<a class="mod-cta" data-lp-cta="hero" href="${ctaHref}" rel="noreferrer noopener">${ctaText}</a></section>`;
@@ -112,8 +113,12 @@ function renderOfferBoxBlock(
     : "";
   const pros = strList(props, "pros");
   const cons = strList(props, "cons");
-  const prosHtml = pros.length ? `<ul class="mod-pros">${pros.map((x) => `<li>${escapeHtmlText(x)}</li>`).join("")}</ul>` : "";
-  const consHtml = cons.length ? `<ul class="mod-cons">${cons.map((x) => `<li>${escapeHtmlText(x)}</li>`).join("")}</ul>` : "";
+  const prosHtml = pros.length
+    ? `<ul class="mod-pros">${pros.map((x) => `<li>${escapeHtmlText(x)}</li>`).join("")}</ul>`
+    : "";
+  const consHtml = cons.length
+    ? `<ul class="mod-cons">${cons.map((x) => `<li>${escapeHtmlText(x)}</li>`).join("")}</ul>`
+    : "";
   const prosCons = prosHtml || consHtml ? `<div class="mod-pros-cons">${prosHtml}${consHtml}</div>` : "";
   const summary = str(props, "summary") ? `<p>${escapeHtmlText(str(props, "summary"))}</p>` : "";
   const href = escapeHtmlText(resolveTrackingUrl(str(props, "ctaUrl", "{target}"), target, subIds, `offer_${idx}`));
@@ -153,11 +158,17 @@ function renderTopListBlock(props: Record<string, unknown>, target: string, subI
   return `<section class="mod-block" id="top-list">${heading}${renderTopListItems(rawItems, target, subIds)}</section>`;
 }
 
-function renderComparisonTableBlock(props: Record<string, unknown>, target: string, subIds: Record<string, string>): string {
+function renderComparisonTableBlock(
+  props: Record<string, unknown>,
+  target: string,
+  subIds: Record<string, string>,
+): string {
   const heading = str(props, "heading") ? `<h2>${escapeHtmlText(str(props, "heading"))}</h2>` : "";
   const cols = strList(props, "columns");
   const rows = Array.isArray(props.rows) ? (props.rows as Array<Record<string, unknown>>) : [];
-  const headHtml = cols.length ? `<thead><tr>${cols.map((c) => `<th>${escapeHtmlText(c)}</th>`).join("")}</tr></thead>` : "";
+  const headHtml = cols.length
+    ? `<thead><tr>${cols.map((c) => `<th>${escapeHtmlText(c)}</th>`).join("")}</tr></thead>`
+    : "";
   const bodyHtml = rows
     .map((r, i) => {
       const href = escapeHtmlText(resolveTrackingUrl(str(r, "ctaUrl", "{target}"), target, subIds, `table_${i}`));
