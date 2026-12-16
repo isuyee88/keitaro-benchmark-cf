@@ -4,7 +4,7 @@
 // #1549：全量 i18n；归档时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, ScrollArea } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -148,36 +148,47 @@ export default function Archive() {
         )}
       </p>
 
-      <div
-        role="tablist"
-        aria-label={t("maintenance.archive.tablist", { defaultValue: "Archive object types" })}
-        onKeyDown={onTabKeyDown}
-        className="mb-4 flex flex-wrap gap-6 border-b border-[var(--tc-border)] text-sm"
+      {/* #1582：移动端单行横滑由 Mantine ScrollArea 承担（不额外写显式横向溢出类），
+          桌面 sm+ 仍可换行；键盘导航作用域保持在 tablist 自身。 */}
+      <ScrollArea
+        data-testid="archive-tabs-scroll"
+        type="auto"
+        scrollbars="x"
+        scrollbarSize={6}
+        offsetScrollbars="present"
+        className="mb-4"
       >
-        {TABS.map((item) => (
-          <button
-            key={item.key}
-            id={`archive-tab-${item.key}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.key}
-            aria-controls="archive-panel"
-            tabIndex={tab === item.key ? 0 : -1}
-            data-testid={`archive-tab-${item.key}`}
-            onClick={() => setTab(item.key)}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 ${
-              tab === item.key
-                ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
-                : "border-transparent text-[var(--tc-muted)]"
-            }`}
-          >
-            {tabText(item)}
-            {item.key !== "users" && counts?.[item.key] ? (
-              <span className="ml-1 text-xs">({counts[item.key]})</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+        <div
+          role="tablist"
+          aria-label={t("maintenance.archive.tablist", { defaultValue: "Archive object types" })}
+          onKeyDown={onTabKeyDown}
+          className="flex w-max flex-nowrap gap-4 border-b border-[var(--tc-border)] text-sm sm:w-full sm:flex-wrap sm:gap-6"
+        >
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              id={`archive-tab-${item.key}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.key}
+              aria-controls="archive-panel"
+              tabIndex={tab === item.key ? 0 : -1}
+              data-testid={`archive-tab-${item.key}`}
+              onClick={() => setTab(item.key)}
+              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 ${
+                tab === item.key
+                  ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
+                  : "border-transparent text-[var(--tc-muted)]"
+              }`}
+            >
+              {tabText(item)}
+              {item.key !== "users" && counts?.[item.key] ? (
+                <span className="ml-1 text-xs">({counts[item.key]})</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </ScrollArea>
 
       <div role="tabpanel" id="archive-panel" aria-labelledby={`archive-tab-${tab}`}>
         {tab === "users" ? (
