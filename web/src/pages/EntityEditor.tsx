@@ -3,7 +3,12 @@
 // offers/landings/flows 各自走 editor==="fullpage" / "landing" 分支提前 return。
 // 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ActionIcon, Button, NativeSelect, TextInput, Textarea } from "@mantine/core";
+import { ActionIcon, Button, Drawer, NativeSelect, SegmentedControl, TextInput, Textarea } from "@mantine/core";
+import {
+  countRoutingRules,
+  detectInitialLandingContentMode,
+  type LandingContentMode,
+} from "../lib/puck-landing-adapter";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DialogDepth, useDialogLayer } from "../lib/dialog-layer";
@@ -1086,6 +1091,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const [copied, setCopied] = useState(false);
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
+  const [landingRulesOpen, setLandingRulesOpen] = useState(false);
+  const [landingModeOverride, setLandingModeOverride] = useState<LandingContentMode | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
   // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
   const [attachOpen, setAttachOpen] = useState(false);
@@ -2761,8 +2768,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     );
   }
 
-  // —— Landing Page：整页双栏编辑器（左：基础与默认内容；右：Flow 过滤规则 + A/B Test 变体池） ——
+  // —— Landing Page：全宽模块化编辑器（顶部互斥三模式 + 右侧可收缩规则抽屉） ——
   if (ui.editor === "landing") {
+    const effectiveLandingMode =
+      landingModeOverride ??
+      detectInitialLandingContentMode(String(form.modular_content_json ?? ""), String(form.html ?? ""));
+    const routingRuleCount = countRoutingRules(String(form.routing_rules ?? ""));
+    const metaTabKeys = tabKeys.filter((k) => k !== "html");
+
     return (
       <>
         {!embedded && <SingleLeaveBlocker />}
@@ -2777,6 +2790,14 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               </h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant={landingRulesOpen ? "light" : "default"}
+                data-testid="landing-rules-drawer-btn"
+                onClick={() => setLandingRulesOpen((v) => !v)}
+              >
+                {routingRuleCount > 0 ? `规则与分流 (${routingRuleCount})` : "规则与分流"}
+              </Button>
               {!isNew && id && <LandingSimulatorDrawer landingId={id} />}
               {!isNew && entityClicksLogUrl(name, id) && (
                 <Button
@@ -2824,30 +2845,27 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           {!isNew && !q.isError && seenQData === null ? (
             <p className="py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
           ) : q.isError ? (
-            // #1540/F-EDITOR-01：详情查询失败不渲染可提交的空表单——显示错误 + Retry；重试成功后由
-            // seenQData===null 的渲染期 hydrate 回填原对象数据。
             detailError
           ) : (
-            <div className="grid gap-5 lg:grid-cols-[minmax(360px,460px)_1fr]">
-              <div className="space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
-                <h2 className="border-b border-[var(--tc-border)] pb-2 text-sm font-medium text-[var(--tc-text)]">
-                  基础配置与默认着陆页
-                </h2>
-                {formBody(tabKeys)}
-                {form.type === "local" && (
-                  <Suspense fallback={<p className="text-xs text-[var(--tc-muted)]">Loading modular editor…</p>}>
-                    <ModularTemplateForm
-                      templateUrl={String(form.template_url ?? "")}
-                      modularContentJson={String(form.modular_content_json ?? "")}
-                      onChangeTemplateUrl={(next: string) => setForm((s) => ({ ...s, template_url: next }))}
-                      onChangeModularContentJson={(next: string) =>
-                        setForm((s) => ({ ...s, modular_content_json: next }))
-                      }
+            <div className="space-y-4">
+              <div className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] pb-2">
+                  <h2 className="text-sm font-medium text-[var(--tc-text)]">基础配置</h2>
+                  {form.type === "local" && (
+                    <SegmentedControl
+                      size="xs"
+                      data-testid="landing-content-mode"
+                      value={effectiveLandingMode}
+                      onChange={(val) => setLandingModeOverride(val as LandingContentMode)}
+                      data={[
+                        { value: "rich", label: "富媒体积木 (Puck)" },
+                        { value: "html", label: "HTML 源码" },
+                        { value: "zip", label: "压缩包上传" },
+                      ]}
                     />
-                  </Suspense>
-                )}
-                {form.type === "local" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
-                {form.type === "redirect" && <ExternalLandingOfferLink />}
+                  )}
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{formBody(metaTabKeys)}</div>
                 {!isNew && landingRefsQ.data && landingRefsQ.data.references.length > 0 && (
                   <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
                     <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
@@ -2869,15 +2887,59 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 )}
               </div>
 
-              <div className="min-w-0 space-y-4">
-                <LandingRoutingPanel
-                  value={String(form.routing_rules ?? "")}
-                  onChange={(next) => setForm((s) => ({ ...s, routing_rules: next ?? "" }))}
-                />
-              </div>
+              {form.type === "local" && effectiveLandingMode === "rich" && (
+                <Suspense fallback={<p className="text-xs text-[var(--tc-muted)]">Loading modular editor…</p>}>
+                  <ModularTemplateForm
+                    templateUrl={String(form.template_url ?? "")}
+                    modularContentJson={String(form.modular_content_json ?? "")}
+                    onChangeTemplateUrl={(next: string) => setForm((s) => ({ ...s, template_url: next }))}
+                    onChangeModularContentJson={(next: string) =>
+                      setForm((s) => ({ ...s, modular_content_json: next }))
+                    }
+                  />
+                </Suspense>
+              )}
+
+              {form.type === "local" && effectiveLandingMode === "html" && (
+                <div
+                  data-testid="landing-html-mode-panel"
+                  className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
+                >
+                  {formBody(["html"])}
+                </div>
+              )}
+
+              {form.type === "local" && effectiveLandingMode === "zip" && (
+                <div
+                  data-testid="landing-zip-mode-panel"
+                  className="rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
+                >
+                  {!isNew ? (
+                    <LandingZipPanel id={id!} html={String(form.html ?? "")} />
+                  ) : (
+                    <p className="text-xs text-[var(--tc-muted)]">请先创建并保存着陆页，随后即可上传 .zip 压缩包。</p>
+                  )}
+                </div>
+              )}
+
+              {form.type === "redirect" && <ExternalLandingOfferLink />}
             </div>
           )}
         </section>
+
+        <Drawer
+          opened={landingRulesOpen}
+          onClose={() => setLandingRulesOpen(false)}
+          position="right"
+          size="xl"
+          title="规则与分流（Flow 过滤 + A/B 变体池）"
+          data-testid="landing-rules-drawer"
+        >
+          <LandingRoutingPanel
+            value={String(form.routing_rules ?? "")}
+            onChange={(next) => setForm((s) => ({ ...s, routing_rules: next ?? "" }))}
+          />
+        </Drawer>
       </>
     );
   }

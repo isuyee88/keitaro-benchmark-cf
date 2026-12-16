@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
@@ -118,12 +119,11 @@ export default function FlowAttachDialog({
       footer={
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-auto text-sm text-[var(--tc-muted)]">{chosen.length} selected</span>
-          <button type="button" className="tc-btn" onClick={requestClose} disabled={attach.isPending}>
+          <Button type="button" variant="default" onClick={requestClose} disabled={attach.isPending}>
             {result ? "Done" : "Cancel"}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="tc-btn tc-btn-primary"
             data-testid="flow-attach-submit"
             disabled={chosen.length === 0 || attach.isPending}
             onClick={() => {
@@ -133,7 +133,7 @@ export default function FlowAttachDialog({
             }}
           >
             {attach.isPending ? "Attaching…" : "Attach selected"}
-          </button>
+          </Button>
         </div>
       }
     >
@@ -172,9 +172,9 @@ export default function FlowAttachDialog({
             />
             Favourites only
           </label>
-          <button type="submit" className="tc-btn" disabled={attach.isPending}>
+          <Button type="submit" variant="default" disabled={attach.isPending}>
             Search
-          </button>
+          </Button>
         </form>
 
         {flowsQ.isPending ? (
@@ -184,9 +184,9 @@ export default function FlowAttachDialog({
         ) : flowsQ.isError ? (
           <div role="alert" className="text-sm text-[var(--tc-danger)]">
             <p>{flowsQ.error.message}</p>
-            <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+            <Button type="button" variant="default" className="mt-2" onClick={() => void flowsQ.refetch()}>
               Retry Flows
-            </button>
+            </Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="text-sm text-[var(--tc-muted)]">

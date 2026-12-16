@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
@@ -146,9 +147,9 @@ export default function FlowMonitoringPanel({
           className="space-y-2 rounded border border-[var(--tc-border)] p-3 text-sm"
         >
           <p>{t("flowMonitoring.changed")}</p>
-          <button type="button" className="tc-btn" disabled={reloadFlow.isPending} onClick={() => reloadFlow.mutate()}>
+          <Button type="button" variant="default" disabled={reloadFlow.isPending} onClick={() => reloadFlow.mutate()}>
             {reloadFlow.isPending ? t("flowMonitoring.reloading") : t("flowMonitoring.reloadLatest")}
-          </button>
+          </Button>
         </div>
       )}
       {(runTask.isPending || feedback) && (
@@ -180,9 +181,9 @@ export default function FlowMonitoringPanel({
       )}
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium">{t("flowMonitoring.tasks")}</span>
-        <button
+        <Button
           type="button"
-          className="tc-btn"
+          variant="default"
           data-testid="monitoring-add"
           disabled={saveTask.isPending}
           onClick={() => {
@@ -192,7 +193,7 @@ export default function FlowMonitoringPanel({
           }}
         >
           {t("flowMonitoring.addTask")}
-        </button>
+        </Button>
       </div>
       {tasks.isPending ? (
         <p role="status" className="text-sm">
@@ -203,9 +204,9 @@ export default function FlowMonitoringPanel({
           <p role="alert" className="text-[var(--tc-danger)]">
             {message(tasks.error)}
           </p>
-          <button type="button" className="tc-btn" onClick={() => void tasks.refetch()}>
+          <Button type="button" variant="default" onClick={() => void tasks.refetch()}>
             {t("flowMonitoring.retryTasks")}
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -242,9 +243,9 @@ export default function FlowMonitoringPanel({
                     ? `${task.last_result ?? ""} · ${formatTime(task.last_run_at)}`
                     : t("flowMonitoring.neverRun")}
                 </span>
-                <button
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   data-testid={`monitoring-run-${task.id}`}
                   disabled={runTask.isPending || deleteTask.isPending}
                   onClick={() => {
@@ -253,10 +254,10 @@ export default function FlowMonitoringPanel({
                   }}
                 >
                   {t("flowMonitoring.runNow")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
                   data-testid={`monitoring-edit-${task.id}`}
                   disabled={saveTask.isPending}
                   onClick={() => {
@@ -266,16 +267,17 @@ export default function FlowMonitoringPanel({
                   }}
                 >
                   {t("common.edit")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="tc-btn tc-btn-danger"
+                  variant="light"
+                  color="red"
                   data-testid={`monitoring-delete-${task.id}`}
                   disabled={deleteTask.isPending || runTask.isPending}
                   onClick={() => setPendingDeleteId(task.id)}
                 >
                   {t("common.delete")}
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -286,9 +288,9 @@ export default function FlowMonitoringPanel({
         <div data-testid="monitoring-form" className="space-y-3 rounded border border-[var(--tc-border)] p-3">
           <MonitoringTaskFields taskForm={taskForm} updateForm={updateForm} />
           <div className="flex justify-end gap-2">
-            <button
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               disabled={saveTask.isPending}
               onClick={() => {
                 setTaskForm(null);
@@ -296,10 +298,10 @@ export default function FlowMonitoringPanel({
               }}
             >
               {t("common.cancel")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               data-testid="monitoring-save"
               disabled={saveTask.isPending}
               onClick={() =>
@@ -328,7 +330,7 @@ export default function FlowMonitoringPanel({
                 : editing
                   ? t("flowMonitoring.saveTask")
                   : t("flowMonitoring.createTask")}
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -347,9 +349,9 @@ export default function FlowMonitoringPanel({
             <p role="alert" className="text-[var(--tc-danger)]">
               {message(history.error)}
             </p>
-            <button type="button" className="tc-btn" onClick={() => void history.refetch()}>
+            <Button type="button" variant="default" onClick={() => void history.refetch()}>
               {t("flowMonitoring.retryHistory")}
-            </button>
+            </Button>
           </div>
         ) : events.length === 0 ? (
           <p className="text-sm text-[var(--tc-muted)]">{t("flowMonitoring.noRuns")}</p>
@@ -398,15 +400,15 @@ export default function FlowMonitoringPanel({
           />
         )}
         <div className="flex items-center justify-between gap-2 text-xs">
-          <button
+          <Button
             type="button"
-            className="tc-btn"
+            variant="default"
             aria-label={t("flowMonitoring.prevAria")}
             disabled={offset === 0 || history.isFetching}
             onClick={() => setOffset((current) => Math.max(0, current - HISTORY_LIMIT))}
           >
             {t("flowMonitoring.prev")}
-          </button>
+          </Button>
           <span>
             {t("flowMonitoring.pageInfo", {
               page: Math.floor(offset / HISTORY_LIMIT) + 1,
@@ -414,15 +416,15 @@ export default function FlowMonitoringPanel({
               perPage: HISTORY_LIMIT,
             })}
           </span>
-          <button
+          <Button
             type="button"
-            className="tc-btn"
+            variant="default"
             aria-label={t("flowMonitoring.nextAria")}
             disabled={history.isFetching || history.isError || offset + HISTORY_LIMIT >= total}
             onClick={() => setOffset((current) => current + HISTORY_LIMIT)}
           >
             {t("flowMonitoring.next")}
-          </button>
+          </Button>
         </div>
       </section>
       <ConfirmDialog

@@ -1,0 +1,74 @@
+import { useMemo } from "react";
+import { Puck, type Config, type Data } from "@puckeditor/core";
+import "@puckeditor/core/no-external.css";
+import type { LandingThemeId } from "../../../shared/landing-modular";
+import { THEME_CATALOG } from "../../../shared/landing-presets";
+import {
+  buildComparisonTableBlock,
+  buildHeroBlock,
+  buildOfferBoxBlock,
+  buildTopListBlock,
+  buildTrustHeaderBlock,
+} from "./puck-block-sections-a";
+import {
+  buildComplianceFooterBlock,
+  buildQuizBlock,
+  buildRichMediaBlock,
+  buildSocialProofBlock,
+  buildVersusBoxBlock,
+} from "./puck-block-sections-b";
+
+interface PuckEditorProps {
+  puckKey: number;
+  data: Data;
+  theme: LandingThemeId;
+  onChangeData: (nextData: Data) => void;
+  onPickImage: (applyUrl: (url: string) => void) => void;
+}
+
+function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) => void) => void): Config {
+  return {
+    categories: {
+      首屏与信任: { components: ["trust_header", "hero", "offer_box"] },
+      榜单与对比: { components: ["top_list", "comparison_table", "versus_box"] },
+      内容与互动: { components: ["rich_media", "quiz", "social_proof"] },
+      合规与页脚: { components: ["compliance_footer"] },
+    },
+    components: {
+      trust_header: buildTrustHeaderBlock(accent),
+      hero: buildHeroBlock(accent, onPickImage),
+      offer_box: buildOfferBoxBlock(accent, onPickImage),
+      top_list: buildTopListBlock(accent),
+      comparison_table: buildComparisonTableBlock(accent),
+      versus_box: buildVersusBoxBlock(accent),
+      rich_media: buildRichMediaBlock(accent),
+      quiz: buildQuizBlock(accent),
+      social_proof: buildSocialProofBlock(accent),
+      compliance_footer: buildComplianceFooterBlock(accent),
+    },
+  };
+}
+
+export default function PuckModularEditor({ puckKey, data, theme, onChangeData, onPickImage }: PuckEditorProps) {
+  const accent = THEME_CATALOG.find((t) => t.id === theme)?.accentColor ?? "#009755";
+  const config = useMemo(() => createPuckConfig(accent, onPickImage), [accent, onPickImage]);
+
+  return (
+    <div
+      data-testid="puck-editor-shell"
+      className="overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)]"
+    >
+      <Puck
+        key={puckKey}
+        config={config}
+        data={data}
+        height="680px"
+        iframe={{ enabled: false }}
+        onChange={onChangeData}
+        overrides={{
+          header: () => <></>,
+        }}
+      />
+    </div>
+  );
+}
