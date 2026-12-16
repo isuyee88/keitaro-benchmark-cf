@@ -19,6 +19,7 @@ import {
   type S2SView,
 } from "../../../../shared/postback-log";
 import CursorPager from "../../components/CursorPager";
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 import { formatDateTime } from "../../lib/display-format";
@@ -253,17 +254,12 @@ export default function S2SLogs() {
         </Button>
       </form>
       {validation && <p role="alert">{validation}</p>}
-      {query.isError && (
-        <div role="alert" className="mb-4">
-          {t("maintenance.s2s.loadFailed", {
-            message: query.error.message,
-            defaultValue: `Load failed: ${query.error.message}`,
-          })}{" "}
-          <Button size="xs" variant="outline" type="button" onClick={() => void query.refetch()}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </div>
-      )}
+      <QueryErrorNotice
+        scope="log"
+        error={query.error}
+        fetching={query.isFetching}
+        onRetry={() => query.refetch()}
+      />
       {query.isFetching && <p role="status">{t("common.loading", { defaultValue: "Loading…" })}</p>}
       {data && (
         <>
