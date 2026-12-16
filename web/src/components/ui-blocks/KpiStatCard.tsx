@@ -45,6 +45,8 @@ export interface KpiStatCardProps {
   deltaTone?: KpiTone;
   /** Optional tone for the main value (e.g. CWV grade colour). */
   valueTone?: KpiTone;
+  /** Optional text-colour class override for the value (e.g. `rumGradeClass(grade)`). */
+  valueClassName?: string;
   badge?: KpiStatBadge | null;
   hint?: string;
   title?: string;
@@ -113,7 +115,7 @@ function CompactBody({
 
 function CardHeader({ label, badge }: { label: string; badge?: KpiStatBadge | null }) {
   return (
-    <Group justify="space-between" align="flex-start" gap="xs" wrap="nowrap" className="min-w-0">
+    <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap" className="min-w-0">
       <Text component="span" size="sm" className="min-w-0 text-[var(--tc-muted)] [overflow-wrap:anywhere]">
         {label}
       </Text>
@@ -137,6 +139,7 @@ function CardValue({
   shownDelta,
   tone,
   valueTone,
+  valueClassName,
   valueTestId,
   deltaTestId,
 }: {
@@ -144,10 +147,11 @@ function CardValue({
   shownDelta: string | null;
   tone: KpiTone;
   valueTone?: KpiTone;
+  valueClassName?: string;
   valueTestId?: string;
   deltaTestId?: string;
 }) {
-  const valueClass = valueTone ? TONE_TEXT_CLASS[valueTone] : "text-[var(--tc-text)]";
+  const valueClass = valueClassName ?? (valueTone ? TONE_TEXT_CLASS[valueTone] : "text-[var(--tc-text)]");
   return (
     <Group align="baseline" gap="xs" wrap="wrap" className="min-w-0">
       <Text
@@ -173,6 +177,7 @@ function CardBody({
   shownDelta,
   tone,
   valueTone,
+  valueClassName,
   badge,
   hint,
   progress,
@@ -185,6 +190,7 @@ function CardBody({
   shownDelta: string | null;
   tone: KpiTone;
   valueTone?: KpiTone;
+  valueClassName?: string;
   badge?: KpiStatBadge | null;
   hint?: string;
   progress?: { value: number; label?: string } | null;
@@ -200,6 +206,7 @@ function CardBody({
         shownDelta={shownDelta}
         tone={tone}
         valueTone={valueTone}
+        valueClassName={valueClassName}
         valueTestId={valueTestId}
         deltaTestId={deltaTestId}
       />
@@ -236,6 +243,7 @@ export function KpiStatCard({
   polarity = "higher-better",
   deltaTone,
   valueTone,
+  valueClassName,
   badge,
   hint,
   title,
@@ -281,6 +289,7 @@ export function KpiStatCard({
           shownDelta={shownDelta}
           tone={tone}
           valueTone={valueTone}
+          valueClassName={valueClassName}
           badge={badge}
           hint={hint}
           progress={progress}

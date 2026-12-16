@@ -3,8 +3,9 @@
  * Core Web Vitals and worker latency summary strip rendered below Dashboard KPI cards.
  */
 import { useTranslation } from "react-i18next";
-import { fmtInt } from "../../lib/report";
-import { gradeCwvMetric, rumGradeClass } from "../../lib/rum-grade";
+import { KpiStatCard } from "../../components/ui-blocks/barrel";
+import { buildWebPerfCards, cwvGradeTone } from "../../lib/kpi-webperf";
+import { rumGradeClass, rumGradeLabel } from "../../lib/rum-grade";
 import type { Summary } from "../../lib/stats";
 
 /**
@@ -12,58 +13,49 @@ import type { Summary } from "../../lib/stats";
  */
 export interface DashboardWebPerfStripProps {
   summary: Summary;
+  /** Compare-range summary; when absent (comparison off/loading/error) tiles omit deltas. */
+  compareSummary?: Summary;
 }
 
 /**
- * Displays Worker avg, TTFB P75, LCP P75, and CLS P75 metrics with CWV grading.
+ * Displays Worker avg, TTFB P75, LCP P75, and CLS P75 as KpiStatCards with CWV text grade badges,
+ * null/NaN-safe `—` values, lower-better delta polarity, and no delta when compare data is missing.
  */
-export function DashboardWebPerfStrip({ summary }: DashboardWebPerfStripProps) {
+export function DashboardWebPerfStrip({ summary, compareSummary }: DashboardWebPerfStripProps) {
   const { t } = useTranslation();
+  const cards = buildWebPerfCards(summary, compareSummary);
+  const title = t("dashboard.webPerf.title", { defaultValue: "Web Performance" });
+  const lowerIsBetter = t("dashboard.webPerf.lowerIsBetter", { defaultValue: "Lower is better" });
 
   return (
-    <div
-      data-testid="dashboard-web-perf-strip"
-      className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 py-2 text-xs"
-    >
-      <span className="font-medium text-[var(--tc-muted)]">
-        {t("dashboard.webPerf.title", { defaultValue: "Web Performance" })}
-      </span>
-      <span className="inline-flex items-center gap-1.5" data-testid="web-perf-ttbAvg">
-        <span className="text-[var(--tc-muted)]">{t("dashboard.webPerf.ttbAvg", { defaultValue: "TTB Avg" })}</span>
-        <span className="font-medium tabular-nums">
-          {summary.ttbAvg == null ? "—" : `${fmtInt(summary.ttbAvg)} ms`}
-        </span>
-      </span>
-      <span className="inline-flex items-center gap-1.5" data-testid="web-perf-ttfbP75">
-        <span className="text-[var(--tc-muted)]">{t("dashboard.webPerf.ttfbP75", { defaultValue: "TTFB P75" })}</span>
-        <span
-          className={`font-medium tabular-nums ${
-            summary.ttfbP75 == null ? "" : rumGradeClass(gradeCwvMetric("ttfbP75", summary.ttfbP75))
-          }`}
-        >
-          {summary.ttfbP75 == null ? "—" : `${fmtInt(summary.ttfbP75)} ms`}
-        </span>
-      </span>
-      <span className="inline-flex items-center gap-1.5" data-testid="web-perf-lcpP75">
-        <span className="text-[var(--tc-muted)]">{t("dashboard.webPerf.lcpP75", { defaultValue: "LCP P75" })}</span>
-        <span
-          className={`font-medium tabular-nums ${
-            summary.lcpP75 == null ? "" : rumGradeClass(gradeCwvMetric("lcpP75", summary.lcpP75))
-          }`}
-        >
-          {summary.lcpP75 == null ? "—" : `${fmtInt(summary.lcpP75)} ms`}
-        </span>
-      </span>
-      <span className="inline-flex items-center gap-1.5" data-testid="web-perf-clsP75">
-        <span className="text-[var(--tc-muted)]">{t("dashboard.webPerf.clsP75", { defaultValue: "CLS P75" })}</span>
-        <span
-          className={`font-medium tabular-nums ${
-            summary.clsP75 == null ? "" : rumGradeClass(gradeCwvMetric("clsP75", summary.clsP75))
-          }`}
-        >
-          {summary.clsP75 == null ? "—" : summary.clsP75.toFixed(3)}
-        </span>
-      </span>
-    </div>
+    <section data-testid="dashboard-web-perf-strip" aria-label={title} className="mt-2.5">
+      <h2 className="mb-1.5 text-[13px] font-medium text-[var(--tc-muted)]">{title}</h2>
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {cards.map((card) => {
+          const grade = card.grade && card.grade !== "unknown" ? card.grade : null;
+          const badge = grade
+            ? {
+                label: t(`dashboard.webPerf.grade.${grade}`, { defaultValue: rumGradeLabel(grade) }),
+                tone: cwvGradeTone(grade),
+              }
+            : null;
+          return (
+            <KpiStatCard
+              key={card.key}
+              testId={`web-perf-${card.key}`}
+              valueTestId={`web-perf-${card.key}-value`}
+              deltaTestId={`web-perf-${card.key}-delta`}
+              label={t(`dashboard.webPerf.${card.key}`, { defaultValue: card.fallbackLabel })}
+              value={card.value}
+              valueClassName={grade ? rumGradeClass(grade) : undefined}
+              badge={badge}
+              hint={lowerIsBetter}
+              deltaPercent={card.deltaPercent}
+              polarity="lower-better"
+            />
+          );
+        })}
+      </div>
+    </section>
   );
 }
