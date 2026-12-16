@@ -530,6 +530,12 @@ export default function CreateReport() {
 
   const dims = useMemo(() => groups.filter((g): g is GroupingDim => Boolean(g)), [groups]);
   const draftRumOnly = isRumOnlyQuery(dims, filters);
+  const hasAeOnlyDraft =
+    !draftRumOnly &&
+    (dims.some((d) => !isRumCompatibleDim(d)) ||
+      Object.entries(filters).some(
+        ([k, v]) => Boolean(v) && !isRumCompatibleFilterDim(k as Parameters<typeof isRumCompatibleFilterDim>[0]),
+      ));
   const activeRumOnly = isRumOnlyQuery(activeApplied?.dims, activeApplied?.filters);
 
   // #36：分组数可超服务端单页上限——循环取页直到取完（安全上限 20k 组）。
@@ -818,7 +824,10 @@ export default function CreateReport() {
 
       <div ref={chipContainerRef} className="flex flex-wrap items-center gap-2">
         {CHIPS.map((chip) =>
-          chip.disabled || !chip.dim || (draftRumOnly && !isRumCompatibleFilterDim(chip.dim)) ? (
+          chip.disabled ||
+          !chip.dim ||
+          (draftRumOnly && !isRumCompatibleFilterDim(chip.dim)) ||
+          (hasAeOnlyDraft && (chip.dim === "rumHost" || chip.dim === "rumPath")) ? (
             <button
               key={chip.i18nKey}
               type="button"
@@ -995,7 +1004,14 @@ export default function CreateReport() {
               >
                 <option value="">{t("report.create.grouping")}</option>
                 {GROUPING_DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
-                  <option key={d} value={d} disabled={draftRumOnly && d !== g && !isRumCompatibleDim(d)}>
+                  <option
+                    key={d}
+                    value={d}
+                    disabled={
+                      (draftRumOnly && d !== g && !isRumCompatibleDim(d)) ||
+                      (hasAeOnlyDraft && d !== g && (d === "rumHost" || d === "rumPath"))
+                    }
+                  >
                     {dimLabel(d, t)}
                   </option>
                 ))}
@@ -1024,6 +1040,10 @@ export default function CreateReport() {
       {filtersOpen && (
         <FilterDialog
           scope="report"
+          allowedKeys={
+            draftRumOnly ? ["campaignId", "landingId", "country", "device", "browser", "rumHost", "rumPath"] : undefined
+          }
+          excludeKeys={hasAeOnlyDraft ? ["rumHost", "rumPath"] : undefined}
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {

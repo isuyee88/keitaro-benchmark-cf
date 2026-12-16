@@ -536,7 +536,7 @@ export async function fetchRangeReport(
     ok: true;
     dim: Dim;
     source: "d1" | "ae" | "d1+ae";
-    rows: Array<{ value: string; clicks: number; uniques: number }>;
+    rows: Array<Record<string, unknown> & { value: string; clicks: number; uniques: number }>;
     hasMore?: boolean;
     coverage?: { hours?: number; rolled?: number; complete?: boolean };
     retention?: { truncated?: boolean; retentionDays?: number };
@@ -559,6 +559,7 @@ export async function fetchRangeReport(
     cr: 0,
     epc: 0,
     roi: 0,
+    ...pickRumFields(r),
   }));
   return {
     source: data.source,

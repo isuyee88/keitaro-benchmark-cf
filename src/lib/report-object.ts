@@ -1,3 +1,6 @@
+import { RUM_SHARED_DIMENSIONS } from "../../shared/report-capabilities";
+import type { RumVitalsMetrics } from "../../shared/rum-contract";
+import { AE_RETENTION_DAYS } from "./reconciliation";
 import type { Bucket, GroupingDim, MetricConversionType, ReportQuery } from "./report";
 import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import { CACHE_TTL } from "./cache";
@@ -373,16 +376,53 @@ const WORKBENCH_DIM: Record<Exclude<WorkbenchEntityName, "networks">, Dim> = {
   landings: "landingId",
 };
 
-function mergeWorkbenchRum(rumRows: RumGroupedRow[], dim: Dim, members: Map<string, string>): RumGroupedRow[] {
-  const merged = new Map<string, RumGroupedRow>();
+const RUM_METRIC_ROUNDERS: ReadonlyArray<
+  readonly [Exclude<keyof RumVitalsMetrics, "rumSamples">, (v: number) => number]
+> = [
+  ["ttfbP50", Math.round],
+  ["ttfbP75", Math.round],
+  ["lcpP75", Math.round],
+  ["clsP75", (v) => Math.round(v * 1000) / 1000],
+  ["inpP75", Math.round],
+  ["fcpP75", Math.round],
+];
+
+function aggregateRumMetrics(list: RumVitalsMetrics[]): RumVitalsMetrics {
+  if (list.length === 1) return list[0];
+  const out: RumVitalsMetrics = {};
+  let totalSamples = 0;
+  for (const m of list) {
+    if (m.rumSamples && m.rumSamples > 0) totalSamples += m.rumSamples;
+  }
+  for (const [field, roundFn] of RUM_METRIC_ROUNDERS) {
+    let num = 0;
+    let den = 0;
+    for (const m of list) {
+      const v = m[field];
+      if (v === undefined) continue;
+      const w = m.rumSamples && m.rumSamples > 0 ? m.rumSamples : 1;
+      num += v * w;
+      den += w;
+    }
+    if (den > 0) out[field] = roundFn(num / den);
+  }
+  if (totalSamples > 0) out.rumSamples = Math.round(totalSamples);
+  return out;
+}
+
+export function mergeWorkbenchRum(rumRows: RumGroupedRow[], dim: Dim, members: Map<string, string>): RumGroupedRow[] {
+  const grouped = new Map<string, RumVitalsMetrics[]>();
   for (const row of rumRows) {
     const id = members.get(row.key[dim] ?? "");
     if (!id) continue;
-    if (!merged.has(id)) {
-      merged.set(id, { key: { [dim]: id }, metrics: row.metrics });
-    }
+    const list = grouped.get(id);
+    if (list) list.push(row.metrics);
+    else grouped.set(id, [row.metrics]);
   }
-  return [...merged.values()];
+  return [...grouped.entries()].map(([id, list]) => ({
+    key: { [dim]: id },
+    metrics: aggregateRumMetrics(list),
+  }));
 }
 
 export function readWorkbenchMetrics(
@@ -664,7 +704,8 @@ SELECT
   ${shiftedBucketExpr(bucket, reportTimezone)} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY ${col}, bucket
@@ -752,7 +793,7 @@ export async function queryTrendDimensionConversions(
   }));
 }
 
-export interface TrendDimensionRow {
+export interface TrendDimensionRow extends RumVitalsMetrics {
   dimValue: string;
   bucket: string;
   clicks: number;
@@ -769,9 +810,10 @@ export interface TrendDimensionRow {
   cr: number;
   epc: number;
   roi: number;
+  ttbAvg?: number;
 }
 
-type TrendClicks = { dimValue: string; bucket: string; clicks: number; uniques: number; cost: number };
+type TrendClicks = { dimValue: string; bucket: string; clicks: number; uniques: number; cost: number; ttbAvg?: number };
 type TrendConversions = {
   dimValue: string;
   bucket: string;
@@ -783,42 +825,55 @@ type TrendConversions = {
   payout: number;
 };
 
-/** 合并 AE 点击行与 D1 转化行（只保留 order 内的维度值；同值同桶有转化无点击也成行），
+/** 合并 AE 点击行、D1 转化行与 D1 RUM 行（只保留 order 内的维度值；同值同桶有转化或 RUM 无点击也成行），
  * 推导派生指标，按 order 维度值序再桶序输出。 */
 export function mergeTrendDimensionRows(
   clicks: TrendClicks[],
   conversions: TrendConversions[] | null,
   order: string[],
+  rumByKey?: Map<string, RumVitalsMetrics>,
 ): TrendDimensionRow[] {
   const orderSet = new Set(order);
-  const byKey = new Map<string, TrendConversions>();
+  const convMap = new Map<string, TrendConversions>();
+  const bucketsByValue = new Map<string, Set<string>>();
+  const addBucket = (dimValue: string, bucket: string) => {
+    let set = bucketsByValue.get(dimValue);
+    if (!set) {
+      set = new Set();
+      bucketsByValue.set(dimValue, set);
+    }
+    set.add(bucket);
+  };
   for (const row of conversions ?? []) {
     if (!orderSet.has(row.dimValue)) continue;
-    byKey.set(`${row.dimValue}\u0000${row.bucket}`, row);
+    convMap.set(`${row.dimValue}\u0000${row.bucket}`, row);
+    addBucket(row.dimValue, row.bucket);
   }
-  const byBucket = new Map<string, Map<string, TrendClicks>>();
+  const clickMap = new Map<string, TrendClicks>();
   for (const row of clicks) {
     if (!orderSet.has(row.dimValue)) continue;
-    let perValue = byBucket.get(row.dimValue);
-    if (!perValue) {
-      perValue = new Map();
-      byBucket.set(row.dimValue, perValue);
+    clickMap.set(`${row.dimValue}\u0000${row.bucket}`, row);
+    addBucket(row.dimValue, row.bucket);
+  }
+  if (rumByKey) {
+    for (const key of rumByKey.keys()) {
+      const sep = key.indexOf("\u0000");
+      if (sep < 0) continue;
+      const dimValue = key.slice(0, sep);
+      const bucket = key.slice(sep + 1);
+      if (!orderSet.has(dimValue)) continue;
+      addBucket(dimValue, bucket);
     }
-    perValue.set(row.bucket, row);
   }
   const orderIndex = new Map(order.map((value, index) => [value, index]));
   const rows: TrendDimensionRow[] = [];
-  for (const [dimValue, buckets] of byBucket) {
-    for (const [bucket, click] of buckets) {
-      const conv = byKey.get(`${dimValue}\u0000${bucket}`);
-      rows.push(mapTrendDimensionRow(dimValue, bucket, click, conv));
-    }
-    // 该维度值有转化但某桶无点击 → 补零点击行（与 mergeBucketMetrics 同界）。
-    for (const [key, conv] of byKey) {
-      const [value, bucket] = key.split("\u0000");
-      if (value === dimValue && !buckets.has(bucket)) {
-        rows.push(mapTrendDimensionRow(dimValue, bucket, { dimValue, bucket, clicks: 0, uniques: 0, cost: 0 }, conv));
-      }
+  for (const [dimValue, buckets] of bucketsByValue) {
+    for (const bucket of buckets) {
+      const composite = `${dimValue}\u0000${bucket}`;
+      const click = clickMap.get(composite) ?? { dimValue, bucket, clicks: 0, uniques: 0, cost: 0 };
+      const conv = convMap.get(composite);
+      const rum = rumByKey?.get(composite);
+      rows.push(mapTrendDimensionRow(dimValue, bucket, click, conv, rum));
     }
   }
   rows.sort(
@@ -832,6 +887,7 @@ function mapTrendDimensionRow(
   bucket: string,
   click: TrendClicks,
   conv: TrendConversions | undefined,
+  rum?: RumVitalsMetrics,
 ): TrendDimensionRow {
   const base = {
     dimValue,
@@ -864,10 +920,12 @@ function mapTrendDimensionRow(
     cr: derived.cr,
     epc: derived.epc,
     roi: derived.roi,
+    ...(click.ttbAvg !== undefined ? { ttbAvg: click.ttbAvg } : {}),
+    ...(rum ?? {}),
   };
 }
 
-/** #498：一趟维度时序聚合（Top-N 值 + 系列 + D1 转化合并）。 */
+/** #498：一趟维度时序聚合（Top-N 值 + 系列 + D1 转化 + D1 RUM 合并）。 */
 export async function queryTrendDimensionPage(
   ai: AnalyticsSQLBinding,
   db: D1Database | undefined,
@@ -883,26 +941,66 @@ export async function queryTrendDimensionPage(
   reportTimezone?: string,
 ): Promise<{ rows: TrendDimensionRow[]; values: string[] }> {
   const col = TREND_DIM_COL[dim];
-  const top = await queryReport<Record<string, unknown>>(
-    ai,
-    trendDimensionTopQuery(dim, since, until, filters, limit, dataset),
-  );
-  const values = top.map((row) => String(row[col] ?? row.dim_value ?? "")).filter((value) => value !== "");
-  if (values.length === 0) return { rows: [], values };
-  const raw = await queryReport<Record<string, unknown>>(
-    ai,
-    trendDimensionSeriesQuery(dim, bucket, since, until, filters, values, dataset, reportTimezone),
-  );
-  const clicks = raw.map((row) => ({
-    dimValue: String(row[col] ?? row.dim_value ?? ""),
-    bucket: String(row.bucket ?? ""),
-    clicks: +(row.clicks as number) || 0,
-    uniques: +(row.uniques as number) || 0,
-    cost: +(row.cost as number) || 0,
-  }));
-  const conversions =
+  const retentionSince = new Date(Date.now() - AE_RETENTION_DAYS * 86_400_000).toISOString();
+  const aeSince = Date.parse(since) < Date.parse(retentionSince) ? retentionSince : since;
+  const hasD1 = Boolean(db && typeof (db as Partial<D1Database>).prepare === "function");
+  const queryRum = metrics && hasD1 && RUM_SHARED_DIMENSIONS.has(dim);
+
+  const [top, rumRows, conversions] = await Promise.all([
+    queryReport<Record<string, unknown>>(ai, trendDimensionTopQuery(dim, aeSince, until, filters, limit, dataset)),
+    queryRum
+      ? loadRumVitalsGrouped(db!, {
+          since,
+          until,
+          dimensions: [dim, bucket],
+          filters,
+          reportTimezone,
+        })
+      : Promise.resolve([] as RumGroupedRow[]),
     metrics && db && TREND_CONV_DIM_COL[dim]
-      ? await queryTrendDimensionConversions(db, dim, bucket, since, until, filters, types, reportTimezone)
-      : null;
-  return { rows: mergeTrendDimensionRows(clicks, conversions, values), values };
+      ? queryTrendDimensionConversions(db, dim, bucket, since, until, filters, types, reportTimezone)
+      : Promise.resolve(null),
+  ]);
+
+  const aeValues = top.map((row) => String(row[col] ?? row.dim_value ?? "")).filter((value) => value !== "");
+  const values = [...aeValues];
+  if (values.length < limit && rumRows.length > 0) {
+    const present = new Set(values);
+    const rumSamplesByValue = new Map<string, number>();
+    for (const r of rumRows) {
+      const val = r.key[dim] ?? "";
+      if (!val || present.has(val)) continue;
+      rumSamplesByValue.set(val, (rumSamplesByValue.get(val) ?? 0) + (r.metrics.rumSamples ?? 0));
+    }
+    const extra = [...rumSamplesByValue.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, limit - values.length)
+      .map(([val]) => val);
+    values.push(...extra);
+  }
+  if (values.length === 0) return { rows: [], values };
+
+  const raw =
+    aeValues.length > 0
+      ? await queryReport<Record<string, unknown>>(
+          ai,
+          trendDimensionSeriesQuery(dim, bucket, aeSince, until, filters, aeValues, dataset, reportTimezone),
+        )
+      : [];
+  const clicks: TrendClicks[] = raw.map((row) => {
+    const ttbRaw = row.ttbAvg == null ? undefined : Number(row.ttbAvg);
+    return {
+      dimValue: String(row[col] ?? row.dim_value ?? ""),
+      bucket: String(row.bucket ?? ""),
+      clicks: +(row.clicks as number) || 0,
+      uniques: +(row.uniques as number) || 0,
+      cost: +(row.cost as number) || 0,
+      ...(ttbRaw !== undefined && Number.isFinite(ttbRaw) ? { ttbAvg: Math.round(ttbRaw) } : {}),
+    };
+  });
+  const rumByKey = new Map<string, RumVitalsMetrics>();
+  for (const r of rumRows) {
+    rumByKey.set(`${r.key[dim] ?? ""}\u0000${r.key[bucket] ?? ""}`, r.metrics);
+  }
+  return { rows: mergeTrendDimensionRows(clicks, conversions, values, rumByKey), values };
 }

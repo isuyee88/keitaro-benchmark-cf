@@ -298,6 +298,15 @@ SELECT
 FROM rum_vitals_hourly
 WHERE ${built.whereSql}
 GROUP BY ${groupBy}
+HAVING SUM(CASE WHEN samples > 0 THEN samples ELSE 0 END) > 0
+   AND (
+     SUM(CASE WHEN ttfb_p50_ms IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+     OR SUM(CASE WHEN ttfb_p75_ms IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+     OR SUM(CASE WHEN lcp_p75_ms IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+     OR SUM(CASE WHEN cls_p75 IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+     OR SUM(CASE WHEN inp_p75_ms IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+     OR SUM(CASE WHEN fcp_p75_ms IS NOT NULL AND samples > 0 THEN samples ELSE 0 END) > 0
+   )
 ORDER BY rum_samples DESC, ${dimAliases.join(", ")}${limitClause}`;
   const rows = await queryAll<Record<string, unknown>>(db, sql, built.params);
 

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_REPORT_METRIC_KEYS, metricTotalValue, REPORT_METRICS, reportMetricByKey } from "./report-catalog";
-import { GROUPING_DIMS, groupingDimLabel, type GroupedRow } from "./report";
+import { fetchRangeReport, GROUPING_DIMS, groupingDimLabel, type GroupedRow } from "./report";
 import { displayReportMetric, isRumOnlyQuery } from "../../../shared/report-capabilities";
 
 const ROW: GroupedRow = {
@@ -102,5 +102,51 @@ describe("#492/#494 report metric catalog (single source)", () => {
     expect(displayReportMetric("clicks", false, () => "100", null, { rumOnly })).toBe("—");
     expect(displayReportMetric("ttbAvg", false, () => "18", null, { rumOnly })).toBe("—");
     expect(displayReportMetric("conversions", false, () => "4", null, { rumOnly })).toBe("—");
+  });
+
+  it("fetchRangeReport preserves RUM fields on GroupedRow", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            dim: "country",
+            source: "d1",
+            rows: [
+              {
+                value: "US",
+                clicks: 50,
+                uniques: 40,
+                ttfbP75: 145,
+                lcpP75: 1120,
+                clsP75: 0.04,
+                inpP75: 85,
+                fcpP75: 690,
+                rumSamples: 30,
+              },
+            ],
+            hasMore: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    ) as unknown as typeof fetch;
+    try {
+      const page = await fetchRangeReport("country", "2026-01-01T00:00:00.000Z");
+      expect(page.rows).toHaveLength(1);
+      expect(page.rows[0]).toMatchObject({
+        values: ["US"],
+        clicks: 50,
+        uniques: 40,
+        ttfbP75: 145,
+        lcpP75: 1120,
+        clsP75: 0.04,
+        inpP75: 85,
+        fcpP75: 690,
+        rumSamples: 30,
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { mergeWorkbenchRum } from "../lib/report-object";
 import { dimensionRange } from "../lib/stats-range";
 import { adminRequest } from "../lib/testing/admin-request";
 import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
@@ -353,5 +354,88 @@ describe("Dashboard & Entity Stats RUM integration", () => {
       fcpP75: 780,
       rumSamples: 80,
     });
+  });
+
+  it("dimensionRange merges RUM vitals for country, device, and browser", async () => {
+    const nowMs = Date.parse("2026-11-04T06:00:00.000Z");
+    const dayStart = startOfReportDay(nowMs, "Asia/Shanghai");
+    const fromHist = new Date(Date.parse(dayStart) - 2 * 3600_000).toISOString();
+    const toHist = new Date(Date.parse(dayStart) - 3600_000).toISOString();
+
+    await db
+      .prepare(
+        `INSERT INTO click_stats_hourly
+         (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at)
+         VALUES (?, 'camp-1', 'offer-1', '', 'lp-1', '', '', 'US', 'desktop', 'windows', 'chrome', 15, 10, ?)`,
+      )
+      .bind(fromHist, fromHist)
+      .run();
+
+    seedRumRows(db, [
+      {
+        hourUtc: fromHist,
+        country: "US",
+        samples: 45,
+        ttfbP75: 135,
+        lcpP75: 1020,
+      },
+    ]);
+
+    for (const [dim, val] of [
+      ["country", "US"],
+      ["device", "desktop"],
+      ["browser", "chrome"],
+    ] as const) {
+      const out = await dimensionRange(
+        { DB: db, ANALYTICS_SQL: { query: vi.fn() } as any },
+        dim,
+        fromHist,
+        toHist,
+        nowMs,
+      );
+      expect(out.rows).toEqual([
+        {
+          value: val,
+          clicks: 15,
+          uniques: 10,
+          ttfbP75: 135,
+          lcpP75: 1020,
+          rumSamples: 45,
+        },
+      ]);
+    }
+  });
+
+  it("mergeWorkbenchRum aggregates colliding legacy and canonical IDs via samples-weighted average", () => {
+    const members = new Map<string, string>([
+      ["10", "10"],
+      ["legacy-camp-10", "10"],
+    ]);
+    const merged = mergeWorkbenchRum(
+      [
+        {
+          key: { campaignId: "10" },
+          metrics: { ttfbP75: 100, lcpP75: 1000, clsP75: 0.02, rumSamples: 100 },
+        },
+        {
+          key: { campaignId: "legacy-camp-10" },
+          metrics: { ttfbP75: 300, lcpP75: 1400, clsP75: 0.06, inpP75: 90, rumSamples: 300 },
+        },
+      ],
+      "campaignId",
+      members,
+    );
+    expect(merged).toEqual([
+      {
+        key: { campaignId: "10" },
+        metrics: {
+          ttfbP75: 250,
+          lcpP75: 1300,
+          clsP75: 0.05,
+          inpP75: 90,
+          rumSamples: 400,
+        },
+      },
+    ]);
   });
 });

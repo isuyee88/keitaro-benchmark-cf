@@ -205,12 +205,16 @@ export default function FilterDialog({
   onApply,
   onClose,
   dateRange,
+  excludeKeys,
+  allowedKeys,
 }: {
   scope: FilterScope;
   value: FilterRule[];
   onApply: (rules: FilterRule[], dateRange?: DateRangeValue) => void;
   onClose: () => void;
   dateRange?: DateRangeValue;
+  excludeKeys?: readonly string[];
+  allowedKeys?: readonly string[];
 }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState(() =>
@@ -222,12 +226,18 @@ export default function FilterDialog({
     () => dateRange ?? (scope === "report" ? undefined : defaultRangeForScope(scope)),
   );
   const [dateOpen, setDateOpen] = useState(false);
-  const fields = FILTER_FIELDS[scope];
+  const excludeSet = excludeKeys ? new Set(excludeKeys) : undefined;
+  const allowSet = allowedKeys ? new Set(allowedKeys) : undefined;
+  const fields = FILTER_FIELDS[scope].filter(
+    (candidate) => (!excludeSet || !excludeSet.has(candidate.key)) && (!allowSet || allowSet.has(candidate.key)),
+  );
   let error = "";
   let validated: FilterRule[] = [];
   try {
     validated = parseFilterRules(JSON.stringify(rows.map((row) => row.rule)), scope);
-    if (scope === "report" && new Set(validated.map((rule) => rule.field)).size !== validated.length) {
+    if (validated.some((rule) => !fields.some((candidate) => candidate.key === rule.field))) {
+      error = t("filter.error.unsupportedField", { defaultValue: "Unsupported filter field" });
+    } else if (scope === "report" && new Set(validated.map((rule) => rule.field)).size !== validated.length) {
       error = t("filter.eachFieldOnce", { defaultValue: "Choose each report field only once." });
     }
   } catch (cause) {

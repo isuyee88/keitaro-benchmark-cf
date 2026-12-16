@@ -82,7 +82,22 @@ export function mergeRumIntoGroupedRows(rows: GroupedRow[], rumRows: RumGroupedR
     const values = dims.map((d) => r.key[d] ?? "");
     const mapKey = JSON.stringify(values);
     if (!present.has(mapKey)) {
-      out.push({ values, clicks: 0, uniques: 0, cost: 0, bots: 0, ...r.metrics });
+      out.push(
+        withDerivedMetrics({
+          values,
+          clicks: 0,
+          uniques: 0,
+          cost: 0,
+          bots: 0,
+          conversions: 0,
+          sales: 0,
+          leads: 0,
+          rejected: 0,
+          revenue: 0,
+          payout: 0,
+          ...r.metrics,
+        }),
+      );
     }
   }
   return out;

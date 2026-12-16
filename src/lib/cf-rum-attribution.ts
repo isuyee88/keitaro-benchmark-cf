@@ -98,7 +98,10 @@ function indexCampaignRows(
     const alias = typeof row.alias === "string" ? row.alias.trim() : "";
     if (!alias) continue;
     const domainId = strOrNull(row.domain_id);
-    if (domainId) campaignByDomainAlias.set(key2(domainId, alias), id);
+    if (domainId) {
+      const dk = key2(domainId, alias);
+      if (!campaignByDomainAlias.has(dk) || row.state === "active") campaignByDomainAlias.set(dk, id);
+    }
     if (!campaignByAlias.has(alias) || row.state === "active") campaignByAlias.set(alias, id);
   }
   return { campaignIds, campaignByAlias, campaignByDomainAlias };
@@ -190,6 +193,7 @@ function indexLandingRows(
 }
 
 function ingestFlowLinks(
+  landingIds: Set<string>,
   flowLinks: Array<{ campaign_id: unknown; landing_id?: unknown; is_default?: unknown; state?: string | null }>,
   campaignsPerLanding: Map<string, Set<string>>,
   landingsPerCampaign: Map<string, Set<string>>,
@@ -200,7 +204,7 @@ function ingestFlowLinks(
     if (row.state !== "active") continue;
     const cid = strOrNull(row.campaign_id);
     const lid = strOrNull(row.landing_id);
-    if (!cid || !lid) continue;
+    if (!cid || !lid || !landingIds.has(lid)) continue;
     addSetEntry(campaignsPerLanding, lid, cid);
     addSetEntry(landingsPerCampaign, cid, lid);
     const def = Number(row.is_default ?? 0);
@@ -212,16 +216,17 @@ function ingestFlowLinks(
 
 function buildPrimaryLandings(
   campaignIds: Set<string>,
+  landingIds: Set<string>,
   flowLinks: Array<{ campaign_id: unknown; landing_id?: unknown; is_default?: unknown; state?: string | null }>,
   poolLinks: Array<{ landing_id: unknown; campaign_id: unknown }>,
   campaignsPerLanding: Map<string, Set<string>>,
   landingsPerCampaign: Map<string, Set<string>>,
 ) {
-  const { forced, defaults } = ingestFlowLinks(flowLinks, campaignsPerLanding, landingsPerCampaign);
+  const { forced, defaults } = ingestFlowLinks(landingIds, flowLinks, campaignsPerLanding, landingsPerCampaign);
   for (const row of poolLinks) {
     const cid = strOrNull(row.campaign_id);
     const lid = strOrNull(row.landing_id);
-    if (!cid || !lid) continue;
+    if (!cid || !lid || !landingIds.has(lid)) continue;
     addSetEntry(campaignsPerLanding, lid, cid);
     addSetEntry(landingsPerCampaign, cid, lid);
   }
@@ -282,6 +287,7 @@ export async function loadAttributionContext(db: DbLike): Promise<AttributionCon
   const landings = indexLandingRows(landingsRaw);
   const links = buildPrimaryLandings(
     campaigns.campaignIds,
+    landings.landingIds,
     flowLinksRaw,
     poolLinksRaw,
     landings.campaignsPerLanding,

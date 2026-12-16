@@ -50,7 +50,12 @@ import {
   TIME_DIMS,
   BUCKETS,
 } from "../lib/report";
-import { mergeGroupedMetrics, queryGroupedConversions, type ConversionTimeBasis } from "../lib/report-metrics";
+import {
+  mergeGroupedMetrics,
+  queryGroupedConversions,
+  withDerivedMetrics,
+  type ConversionTimeBasis,
+} from "../lib/report-metrics";
 import { clickAeDataset } from "../lib/ae-dataset";
 import {
   aeCoverage,
@@ -157,14 +162,22 @@ async function loadRumOnlyGroupPage(
   });
   const hasMore = rumRows.length > params.limit;
   const slice = hasMore ? rumRows.slice(0, params.limit) : rumRows;
-  const page: GroupedRow[] = slice.map((r) => ({
-    values: params.dims.map((d) => r.key[d] ?? ""),
-    clicks: 0,
-    uniques: 0,
-    cost: 0,
-    bots: 0,
-    ...r.metrics,
-  }));
+  const page: GroupedRow[] = slice.map((r) =>
+    withDerivedMetrics({
+      values: params.dims.map((d) => r.key[d] ?? ""),
+      clicks: 0,
+      uniques: 0,
+      cost: 0,
+      bots: 0,
+      conversions: 0,
+      sales: 0,
+      leads: 0,
+      rejected: 0,
+      revenue: 0,
+      payout: 0,
+      ...r.metrics,
+    }),
+  );
   return { page, hasMore, currencies: [] };
 }
 
@@ -247,6 +260,9 @@ report.get("/over", async (c) => {
     }
     const filters = parseFilters(c);
     if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+    if (filters.rumHost || filters.rumPath) {
+      return c.json({ ok: false, error: "rumHost/rumPath filters are only supported in Create Report" }, 400);
+    }
     const campaignId = c.req.query("campaign_id");
     if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
       return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);
@@ -278,7 +294,7 @@ report.get("/over", async (c) => {
             c.env.DB,
             groupDim,
             bucket,
-            querySince,
+            since,
             until,
             metrics,
             selectedFilters,
@@ -317,6 +333,9 @@ report.get("/over", async (c) => {
   if (bucket) {
     const filters = parseFilters(c);
     if (!filters) return c.json({ ok: false, error: "filter too long (max 128)" }, 400);
+    if (filters.rumHost || filters.rumPath) {
+      return c.json({ ok: false, error: "rumHost/rumPath filters are only supported in Create Report" }, 400);
+    }
     const campaignId = c.req.query("campaign_id");
     if (campaignId && campaignId.length > MAX_CAMPAIGN_ID) {
       return c.json({ ok: false, error: `campaign_id too long (max ${MAX_CAMPAIGN_ID})` }, 400);

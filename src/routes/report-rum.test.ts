@@ -217,6 +217,17 @@ describe("report RUM integration (/over & /group)", () => {
       uniques: 0,
       cost: 0,
       bots: 0,
+      conversions: 0,
+      sales: 0,
+      leads: 0,
+      rejected: 0,
+      revenue: 0,
+      payout: 0,
+      profit: 0,
+      cr: 0,
+      epc: 0,
+      roi: 0,
+      cpc: 0,
       ttfbP50: 70,
       ttfbP75: 130,
       lcpP75: 1050,
@@ -302,9 +313,93 @@ describe("report RUM integration (/over & /group)", () => {
     expect(deRow).toMatchObject({
       values: ["DE", "mobile"],
       clicks: 0,
+      uniques: 0,
+      cost: 0,
+      bots: 0,
+      conversions: 0,
+      sales: 0,
+      leads: 0,
+      rejected: 0,
+      revenue: 0,
+      payout: 0,
+      profit: 0,
+      cr: 0,
+      epc: 0,
+      roi: 0,
+      cpc: 0,
       ttfbP75: 160,
       lcpP75: 1250,
       rumSamples: 25,
     });
+  });
+
+  it("/over?bucket=day&dim=country&metrics=1 merges ttbAvg and >90d RUM vitals", async () => {
+    const now = Date.now();
+    const oldMs = now - 120 * 86_400_000;
+    const recentMs = now - 2 * 86_400_000;
+    const oldDate = new Date(oldMs).toISOString();
+    const recentDate = new Date(recentMs).toISOString();
+    const sinceIso = new Date(oldMs - 86_400_000).toISOString();
+    const oldBucket = `${new Date(oldMs + 8 * 3600_000).toISOString().slice(0, 10)} 00:00:00`;
+    const recentBucket = `${new Date(recentMs + 8 * 3600_000).toISOString().slice(0, 10)} 00:00:00`;
+
+    seedRumRows(db, [
+      { hourUtc: oldDate, country: "US", samples: 40, ttfbP75: 190, lcpP75: 1450 },
+      { hourUtc: recentDate, country: "US", samples: 60, ttfbP75: 110, lcpP75: 920 },
+    ]);
+
+    const mockQuery = vi.fn().mockImplementation(async (stmt: { query: string }) => {
+      if (stmt.query.includes("ORDER BY clicks DESC")) {
+        return { data: [{ blob6: "US", clicks: "25" }] };
+      }
+      return {
+        data: [{ blob6: "US", bucket: recentBucket, clicks: "25", uniques: "20", cost: "4", ttbAvg: 17.6 }],
+      };
+    });
+
+    const res = await adminRequest(
+      `/api/report/over?bucket=day&dim=country&since_iso=${encodeURIComponent(sinceIso)}&metrics=1`,
+      {},
+      { ANALYTICS_SQL: { query: mockQuery }, DB: db, ...withEdgeCache({}) },
+    );
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.rows).toHaveLength(2);
+    expect(body.rows[0]).toMatchObject({
+      dimValue: "US",
+      bucket: oldBucket,
+      clicks: 0,
+      ttfbP75: 190,
+      lcpP75: 1450,
+      rumSamples: 40,
+    });
+    expect(body.rows[1]).toMatchObject({
+      dimValue: "US",
+      bucket: recentBucket,
+      clicks: 25,
+      ttbAvg: 18,
+      ttfbP75: 110,
+      lcpP75: 920,
+      rumSamples: 60,
+    });
+  });
+
+  it("/over rejects rumHost/rumPath filters in both time-series and dimension-series modes with 400", async () => {
+    const sinceIso = "2026-12-01T00:00:00.000Z";
+    const env = { ANALYTICS_SQL: { query: vi.fn() }, DB: db, ...withEdgeCache({}) };
+
+    const tsRes = await adminRequest(
+      `/api/report/over?bucket=day&since_iso=${encodeURIComponent(sinceIso)}&filter_rumHost=lp1.example.com`,
+      {},
+      env,
+    );
+    expect(tsRes.status).toBe(400);
+
+    const dimRes = await adminRequest(
+      `/api/report/over?bucket=day&dim=country&since_iso=${encodeURIComponent(sinceIso)}&filter_rumPath=/a`,
+      {},
+      env,
+    );
+    expect(dimRes.status).toBe(400);
   });
 });

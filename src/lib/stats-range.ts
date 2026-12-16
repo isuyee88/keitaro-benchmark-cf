@@ -4,6 +4,7 @@
 //   - 区间完全在今天之内 → 只读 AE（KV 缓存 5 分钟）；
 //   - 跨今天 → D1 [from, 今天起点) + AE [今天起点, to) 按维度键合并求和。
 // 「今天」= Asia/Shanghai 的 00:00（UTC+8）。D1 侧只覆盖已汇总的完整小时，coverage 字段如实暴露缺口。
+import { RUM_SHARED_DIMENSIONS } from "../../shared/report-capabilities";
 import type { RumVitalsMetrics } from "../../shared/rum-contract";
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
@@ -277,7 +278,7 @@ async function mergeRumIntoRangeTotals(
   rows: RangeTotals[],
 ): Promise<RangeTotals[]> {
   if (!db || typeof (db as Partial<D1Database>).prepare !== "function") return rows;
-  if ((dim !== "campaignId" && dim !== "landingId") || rows.length === 0) return rows;
+  if (!RUM_SHARED_DIMENSIONS.has(dim) || rows.length === 0) return rows;
   const rumRows = await loadRumVitalsGrouped(db, {
     since: fromISO,
     until: toISO,

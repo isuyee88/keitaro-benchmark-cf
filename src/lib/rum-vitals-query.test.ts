@@ -598,5 +598,41 @@ describe("rum-vitals-query", () => {
         },
       ]);
     });
+
+    it("excludes zero-sample and all-NULL groups before LIMIT", async () => {
+      seedRumRows(db, [
+        {
+          hourUtc: "2026-12-16T01:00:00.000Z",
+          sourceKind: "cf_rum",
+          requestHost: "null.example",
+          campaignId: "null-group",
+          samples: 500,
+          ttfbP50: null,
+          ttfbP75: null,
+          lcpP75: null,
+          clsP75: null,
+          inpP75: null,
+          fcpP75: null,
+        },
+        {
+          hourUtc: "2026-12-16T01:00:00.000Z",
+          sourceKind: "cf_rum",
+          requestHost: "zero.example",
+          campaignId: "zero-group",
+          samples: 0,
+          ttfbP75: 100,
+        },
+      ]);
+
+      const page = await loadRumVitalsGrouped(db, {
+        since: "2026-12-16T00:00:00.000Z",
+        until: "2026-12-16T05:00:00.000Z",
+        dimensions: ["campaignId"],
+        limit: 1,
+        offset: 0,
+      });
+      expect(page).toHaveLength(1);
+      expect(page[0].key.campaignId).toBe("10");
+    });
   });
 });

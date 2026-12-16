@@ -723,6 +723,7 @@ export default function Trends() {
       {filtersOpen && (
         <FilterDialog
           scope="report"
+          excludeKeys={["rumHost", "rumPath"]}
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {

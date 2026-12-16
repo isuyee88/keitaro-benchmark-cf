@@ -565,4 +565,62 @@ describe("syncCfRumVitals", () => {
     const rows = db.raw.prepare("SELECT campaign_id, landing_id, samples, ttfb_p75_ms FROM rum_vitals_hourly").all();
     expect(rows).toEqual([{ campaign_id: "88", landing_id: "188", samples: 25, ttfb_p75_ms: 250 }]);
   });
+
+  it("prefers active campaign for domain+alias collision and ignores archived landings in active flows/pools", async () => {
+    db.raw.exec(`
+      INSERT INTO domains(id, hostname) VALUES (1, 'trk.example');
+      INSERT INTO campaigns(id, name, alias, domain_id, state) VALUES
+        (10, 'Inactive Camp', 'promo', 1, 'inactive'),
+        (11, 'Active Camp', 'promo', 1, 'active'),
+        (20, 'Flow Camp', 'flow-camp', 1, 'active');
+      INSERT INTO landings(id, campaign_id, name, type, state) VALUES
+        (201, '20', 'Archived LP', 'local', 'active');
+      INSERT INTO flows(id, campaign_id, name, landing_id, is_default, state) VALUES
+        (301, '20', 'Flow With Archived LP', '201', 1, 'active');
+      INSERT INTO campaign_flows(campaign_id, flow_id, is_default, state) VALUES ('20', '301', 1, 'active');
+      INSERT INTO flow_landing_pool(flow_id, landing_id) VALUES ('301', '201');
+      UPDATE landings SET archived_at = '2026-12-15T00:00:00Z' WHERE id = 201;
+    `);
+
+    const env = { DB: db, CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct" } as unknown as Env;
+    const fetchFn = vi.fn(async () =>
+      makeGraphQlResponse([
+        {
+          count: 15,
+          dimensions: {
+            datetimeHour: HOUR,
+            requestHost: "trk.example",
+            requestPath: "/c/promo",
+            countryName: "US",
+            deviceType: "desktop",
+            userAgentBrowser: "Chrome",
+          },
+          quantiles: { timeToFirstByteP75: 150_000 },
+        },
+        {
+          count: 20,
+          dimensions: {
+            datetimeHour: HOUR,
+            requestHost: "trk.example",
+            requestPath: "/c/flow-camp",
+            countryName: "US",
+            deviceType: "desktop",
+            userAgentBrowser: "Chrome",
+          },
+          quantiles: { timeToFirstByteP75: 180_000 },
+        },
+      ]),
+    );
+
+    const res = await syncCfRumVitals(env, [HOUR], { fetchFn });
+    expect(res).toEqual({ attempted: true, fetchedRows: 2, upsertedRows: 2 });
+
+    const rows = db.raw
+      .prepare("SELECT request_path, campaign_id, landing_id FROM rum_vitals_hourly ORDER BY request_path")
+      .all();
+    expect(rows).toEqual([
+      { request_path: "/c/flow-camp", campaign_id: "20", landing_id: "" },
+      { request_path: "/c/promo", campaign_id: "11", landing_id: "" },
+    ]);
+  });
 });
