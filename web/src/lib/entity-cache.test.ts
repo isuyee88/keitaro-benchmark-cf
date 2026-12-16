@@ -172,6 +172,7 @@ describe("entity mutation cache contract", () => {
   it("requires an offers session identity and never writes an identity-less offers detail", () => {
     const row = { id: "o1", name: "Offer" };
     expect(() => writeEntityDetail(client, "offers", row)).toThrow(/session identity/);
+    expect(() => readEntityDetail(client, "offers", "o1")).toThrow(/session identity/);
     writeEntityDetail(client, "offers", row, "session-a");
     expect(client.getQueryData(["entity", "offers", "o1", "session-a"])).toEqual(row);
     expect(client.getQueryData(["entity", "offers", "o1"])).toBeUndefined();
@@ -187,9 +188,10 @@ describe("entity mutation cache contract", () => {
   });
 
   it("Campaign refresh invalidates tracking-link-base reads without a direct key literal", async () => {
-    client.setQueryData(["campaign", "c1", "tracking-link-base"], { url: "old" });
+    // 生产键为 5 元素（CampaignTrackingLink 带 source/domain），按 ["campaign"] 前缀失效覆盖。
+    client.setQueryData(["campaign", "c1", "tracking-link-base", "s1", "d1"], { url: "old" });
     await refreshEntityCache(client, "campaigns", ["c1"]);
-    expect(client.getQueryState(["campaign", "c1", "tracking-link-base"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["campaign", "c1", "tracking-link-base", "s1", "d1"])?.isInvalidated).toBe(true);
   });
 
   it("Source refresh retires the edited source detail so a reopen refetches", async () => {

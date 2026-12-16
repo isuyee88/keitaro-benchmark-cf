@@ -58,6 +58,9 @@ export function readEntityDetail<T>(
   id: string,
   identity?: string,
 ): T | undefined {
+  if (name === "offers" && !identity) {
+    throw new Error("offers detail cache requires a session identity");
+  }
   return client.getQueryData<T>(queryKeys.entities.detail(name, id, identity));
 }
 
