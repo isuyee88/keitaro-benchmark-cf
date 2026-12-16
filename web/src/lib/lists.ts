@@ -94,28 +94,43 @@ export function parseRules(raw: unknown): ListRule[] {
 
 export type ListRulesParseResult = { ok: true; rules: ListRule[] } | { ok: false; raw: string; reason: string };
 
+export type ListRepairResolver = (key: string, defaultValue: string) => string;
+
+function repairReason(t: ListRepairResolver | undefined, key: string, fallback: string): string {
+  return t ? t(`campaignLists.repair.${key}`, fallback) : fallback;
+}
+
 /**
  * #1540/F-FORM-03：结构化读取「区分合法空值与无法还原的存量」。
  * parseRules 的宽松语义保留给 campaignListsInvalid/运行时兼容；编辑器用本函数进入 repair 态，
  * 原样保留文本而不是把未知/损坏规则静默丢掉。
  */
-export function parseRulesResult(raw: unknown): ListRulesParseResult {
+export function parseRulesResult(raw: unknown, t?: ListRepairResolver): ListRulesParseResult {
   const text = typeof raw === "string" ? raw : "";
   if (!text.trim()) return { ok: true, rules: [] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, raw: text, reason: "Saved list JSON is invalid." };
+    return { ok: false, raw: text, reason: repairReason(t, "invalidJson", "Saved list JSON is invalid.") };
   }
-  if (!Array.isArray(parsed)) return { ok: false, raw: text, reason: "Saved list JSON must be an array." };
+  if (!Array.isArray(parsed))
+    return { ok: false, raw: text, reason: repairReason(t, "notArray", "Saved list JSON must be an array.") };
   const rules: ListRule[] = [];
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry))
-      return { ok: false, raw: text, reason: "Saved list JSON contains entries this editor cannot read." };
+      return {
+        ok: false,
+        raw: text,
+        reason: repairReason(t, "unreadable", "Saved list JSON contains entries this editor cannot read."),
+      };
     const candidate = entry as Record<string, unknown>;
     if (!LIST_RULE_TYPES.includes(candidate.type as ListRuleType) || typeof candidate.value !== "string")
-      return { ok: false, raw: text, reason: "Saved list JSON contains unknown rule types or values." };
+      return {
+        ok: false,
+        raw: text,
+        reason: repairReason(t, "unknownTypes", "Saved list JSON contains unknown rule types or values."),
+      };
     rules.push({ type: candidate.type as ListRuleType, value: candidate.value });
   }
   return { ok: true, rules };

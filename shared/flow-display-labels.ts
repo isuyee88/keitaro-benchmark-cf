@@ -1,4 +1,6 @@
 /** Display labels do not alter the persisted Action or Monitoring enum values. */
+export type FlowEnumResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
 export const FLOW_ACTION_LABELS = Object.freeze({
   show_text: "Show as text",
   show_html: "Show as HTML",
@@ -24,11 +26,36 @@ export const MONITORING_ACTION_LABELS = Object.freeze({
   webhook: "Webhook",
 });
 
-function enumLabel(labels: Readonly<Record<string, string>>, value: string): string {
-  if (!value) return "Not selected";
-  return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : `${value} (unknown)`;
+function enumLabel(
+  labels: Readonly<Record<string, string>>,
+  value: string,
+  t: FlowEnumResolver | undefined,
+  keyPrefix: string,
+): string {
+  if (!value) return t ? t("flowEnum.notSelected", "Not selected") : "Not selected";
+  if (Object.prototype.hasOwnProperty.call(labels, value)) {
+    const fallback = labels[value];
+    return t ? t(`${keyPrefix}.${value}`, fallback) : fallback;
+  }
+  const unknown = `${value} (unknown)`;
+  return t ? t("flowEnum.unknown", unknown, { value }) : unknown;
 }
 
-export const schemaActionLabel = (value: string): string => enumLabel(FLOW_ACTION_LABELS, value);
-export const monitoringConditionLabel = (value: string): string => enumLabel(MONITORING_CONDITION_LABELS, value);
-export const monitoringActionLabel = (value: string): string => enumLabel(MONITORING_ACTION_LABELS, value);
+export const schemaActionLabel = (value: string, t?: FlowEnumResolver): string =>
+  enumLabel(FLOW_ACTION_LABELS, value, t, "flowAction");
+export const monitoringConditionLabel = (value: string, t?: FlowEnumResolver): string =>
+  enumLabel(MONITORING_CONDITION_LABELS, value, t, "monitoringCondition");
+export const monitoringActionLabel = (value: string, t?: FlowEnumResolver): string =>
+  enumLabel(MONITORING_ACTION_LABELS, value, t, "monitoringAction");
+
+/** Select options keep the persisted enum values and localize only their labels. */
+export function monitoringConditionOptions(t?: FlowEnumResolver): Array<{ value: string; label: string }> {
+  return Object.keys(MONITORING_CONDITION_LABELS).map((value) => ({
+    value,
+    label: monitoringConditionLabel(value, t),
+  }));
+}
+
+export function monitoringActionOptions(t?: FlowEnumResolver): Array<{ value: string; label: string }> {
+  return Object.keys(MONITORING_ACTION_LABELS).map((value) => ({ value, label: monitoringActionLabel(value, t) }));
+}

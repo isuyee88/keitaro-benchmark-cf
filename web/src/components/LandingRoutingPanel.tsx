@@ -90,7 +90,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
       >
         {FLOW_ACTION_TYPES.map((a) => (
           <option key={a} value={a}>
-            {schemaActionLabel(a)}
+            {schemaActionLabel(a, (key, defaultValue, values) => t(key, defaultValue, values ?? {}))}
           </option>
         ))}
       </select>

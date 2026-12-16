@@ -152,12 +152,12 @@ async function beginTask(editor: Locator) {
 }
 
 async function fillTask(card: Locator, target = PROBE) {
-  await card.getByLabel("Target type", { exact: true }).selectOption("url");
-  await card.getByLabel("Target", { exact: true }).fill(target);
-  await card.getByLabel("Condition", { exact: true }).selectOption("always");
-  await card.getByLabel("Action", { exact: true }).selectOption("do_nothing");
-  await card.getByLabel("Interval minutes", { exact: true }).fill("7");
-  await card.getByLabel("Task state", { exact: true }).selectOption("paused");
+  await card.getByLabel("目标类型", { exact: true }).selectOption("url");
+  await card.getByLabel("目标", { exact: true }).fill(target);
+  await card.getByLabel("条件", { exact: true }).selectOption("always");
+  await card.getByLabel("动作", { exact: true }).selectOption("do_nothing");
+  await card.getByLabel("间隔分钟数", { exact: true }).fill("7");
+  await card.getByLabel("任务状态", { exact: true }).selectOption("paused");
 }
 
 async function startSubmittedDraft(page: Page, entry: Entry) {
@@ -193,8 +193,8 @@ for (const entry of ["standalone", "inline"] as const) {
     if (entry === "standalone") await editor.getByLabel("Weight", { exact: true }).fill("37");
     await filters.click();
     await editor.getByTestId("flow-filters-add").click();
-    await editor.getByLabel("Filter type 1").selectOption("parameter");
-    await editor.getByLabel("Filter values 1").fill("draft, ");
+    await editor.getByLabel("过滤类型 1").selectOption("parameter");
+    await editor.getByLabel("过滤值 1").fill("draft, ");
     await expect(apply).toBeDisabled();
     await editor.getByRole("button", { name: "Main", exact: true }).click();
     await editor.getByRole("radio", { name: "Default", exact: true }).check();
@@ -217,9 +217,9 @@ for (const entry of ["standalone", "inline"] as const) {
     await expect(editor.getByRole("radio", { name: "Forced", exact: true })).not.toBeChecked();
     await expect(filters).toHaveText("Filters (1)");
     await filters.click();
-    await expect(editor.getByLabel("Filter configuration JSON")).toHaveCount(0);
-    await expect(editor.getByLabel("Filter values 1")).toHaveValue("draft, ");
-    await expect(editor.getByLabel("Filter parameter 1")).toHaveValue("");
+    await expect(editor.getByLabel("过滤配置 JSON")).toHaveCount(0);
+    await expect(editor.getByLabel("过滤值 1")).toHaveValue("draft, ");
+    await expect(editor.getByLabel("过滤参数 1")).toHaveValue("");
     await expect(apply).toBeDisabled();
     await editor.getByRole("button", { name: "Main", exact: true }).click();
     await editor.getByRole("radio", { name: "Default", exact: true }).check();
@@ -273,21 +273,21 @@ for (const entry of ["standalone", "inline"] as const) {
     await expect(tab).toHaveText("Monitoring (2)");
     const second = editor.getByTestId("monitoring-draft-1");
     await fillTask(second, "https://example.org/removed-monitoring-probe");
-    await second.getByLabel("Interval minutes", { exact: true }).fill("11");
-    await expect(first.getByLabel("Target", { exact: true })).toHaveValue(PROBE);
-    await expect(first.getByLabel("Interval minutes", { exact: true })).toHaveValue("7");
+    await second.getByLabel("间隔分钟数", { exact: true }).fill("11");
+    await expect(first.getByLabel("目标", { exact: true })).toHaveValue(PROBE);
+    await expect(first.getByLabel("间隔分钟数", { exact: true })).toHaveValue("7");
     await editor.getByRole("button", { name: "Notes", exact: true }).click();
     await editor.getByLabel("Notes", { exact: true }).fill("Created with a monitoring draft");
     await tab.click();
-    await expect(first.getByLabel("Target", { exact: true })).toHaveValue(PROBE);
-    await expect(first.getByLabel("Condition", { exact: true })).toHaveValue("always");
-    await expect(first.getByLabel("Action", { exact: true })).toHaveValue("do_nothing");
-    await expect(first.getByLabel("Interval minutes", { exact: true })).toHaveValue("7");
-    await expect(first.getByLabel("Task state", { exact: true })).toHaveValue("paused");
-    await expect(second.getByLabel("Target", { exact: true })).toHaveValue(
+    await expect(first.getByLabel("目标", { exact: true })).toHaveValue(PROBE);
+    await expect(first.getByLabel("条件", { exact: true })).toHaveValue("always");
+    await expect(first.getByLabel("动作", { exact: true })).toHaveValue("do_nothing");
+    await expect(first.getByLabel("间隔分钟数", { exact: true })).toHaveValue("7");
+    await expect(first.getByLabel("任务状态", { exact: true })).toHaveValue("paused");
+    await expect(second.getByLabel("目标", { exact: true })).toHaveValue(
       "https://example.org/removed-monitoring-probe",
     );
-    await expect(second.getByLabel("Interval minutes", { exact: true })).toHaveValue("11");
+    await expect(second.getByLabel("间隔分钟数", { exact: true })).toHaveValue("11");
     await second.getByRole("button", { name: "Remove task 2", exact: true }).click();
     await expect(second).toHaveCount(0);
     await expect(tab).toHaveText("Monitoring (1)");
@@ -358,7 +358,7 @@ for (const entry of ["standalone", "inline"] as const) {
     await editor.getByRole("button", { name: "添加任务", exact: true }).click();
     await fillTask(first);
     await expect(tab).toHaveText("Monitoring (1)");
-    await first.getByLabel("Target", { exact: true }).fill("https://example.org/unsaved-edit");
+    await first.getByLabel("目标", { exact: true }).fill("https://example.org/unsaved-edit");
     // #612：独立新建（standalone）取消已编辑草稿会异步弹「放弃未保存」确认，确认后退出；
     // Campaign 内嵌新建的 Cancel 直接关闭并清草稿（两种入口都不得产生写请求，也不得给 inline 强行加确认）。
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -396,10 +396,10 @@ for (const entry of ["standalone", "inline"] as const) {
     await expect(tab).toHaveText("Monitoring (2)");
     await editor.getByRole("button", { name: "Notes", exact: true }).click();
     await editor.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(invalid.getByLabel("Target", { exact: true })).toBeVisible();
-    await expect(invalid.getByLabel("Target", { exact: true })).toHaveValue("not-a-url");
+    await expect(invalid.getByLabel("目标", { exact: true })).toBeVisible();
+    await expect(invalid.getByLabel("目标", { exact: true })).toHaveValue("not-a-url");
     await expect(invalid.getByRole("alert")).toContainText(/target URL/i);
-    await expect(valid.getByLabel("Target", { exact: true })).toHaveValue(PROBE);
+    await expect(valid.getByLabel("目标", { exact: true })).toHaveValue(PROBE);
     await expect(tab).toHaveText("Monitoring (2)");
     expect(control.apiWrites).toEqual([]);
     expect(control.taskRequests).toEqual([]);
@@ -432,7 +432,7 @@ for (const entry of ["standalone", "inline"] as const) {
     await restored.getByRole("button", { name: "Schema", exact: true }).click();
     await expect(restored.getByRole("textbox", { name: "Direct URL", exact: true })).toHaveValue(DESTINATION);
     await restored.getByRole("button", { name: "Monitoring", exact: true }).click();
-    await expect(restored.getByTestId("monitoring-draft-0").getByLabel("Target", { exact: true })).toHaveValue(PROBE);
+    await expect(restored.getByTestId("monitoring-draft-0").getByLabel("目标", { exact: true })).toHaveValue(PROBE);
     await restored.getByRole("button", { name: "Retry original creation", exact: true }).click();
     await expect(restored).toBeHidden();
     expect(control.creates).toHaveLength(2);
@@ -498,7 +498,7 @@ for (const entry of ["standalone", "inline"] as const) {
     await editor.getByRole("button", { name: "Monitoring", exact: true }).click();
     await editor
       .getByTestId("monitoring-draft-0")
-      .getByLabel("Target", { exact: true })
+      .getByLabel("目标", { exact: true })
       .fill("https://example.org/corrected-probe");
     await editor.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(editor).toBeHidden();

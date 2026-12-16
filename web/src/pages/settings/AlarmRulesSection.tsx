@@ -98,7 +98,10 @@ function RuleCreateForm({
   const [threshold, setThreshold] = useState("0");
   const [cooldownMin, setCooldownMin] = useState("60");
   // #1547：与后端告警规则 schema 同源；校验不通过时 Save 禁用并就地显示原因。
-  const validation = validateAlarmRuleDraft({ id, metric, channel, threshold, cooldownMin });
+  const validation = validateAlarmRuleDraft(
+    { id, metric, channel, threshold, cooldownMin },
+    (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
+  );
 
   const handleMetricChange = (next: AlarmRuleDto["metric"]) => {
     setMetric(next);

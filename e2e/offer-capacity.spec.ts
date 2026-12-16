@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockEntityApi, mockSettingsApi } from "./helpers";
 
+// #1549 follow-up：Offer capacity 文案已双语化；本 spec 沿用英文锚点，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 const capacity = {
   offerId: "1",
   enabled: true,

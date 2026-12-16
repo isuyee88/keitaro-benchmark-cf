@@ -5,7 +5,7 @@
 // 未发送，显式从第一个未知片续传。任一输入（文件/映射）变化都递增代数（generation），
 // 旧代 run 永久失效（即使指纹回退），旧请求的晚回执不能回灌。state 一律用新对象提交。
 // 启动一次新文件读取即失效旧实例，只有最近一次选择的读取结果会更新视图。
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
 
@@ -51,6 +51,10 @@ const MAX_DATA_ROWS = 50_000;
 
 export default function ImportConversions() {
   const { t } = useTranslation();
+  const importLabel = useCallback(
+    (key: string, defaultValue: string, values?: Record<string, unknown>): string => t(key, defaultValue, values ?? {}),
+    [t],
+  );
   const help = useHelp();
   const [file, setFile] = useState<CsvFile | null>(null);
   const [mapping, setMapping] = useState<ImportMapping>({});
@@ -81,7 +85,7 @@ export default function ImportConversions() {
   const readingRef = useRef(false);
 
   const rows = useMemo(() => (file ? toImportRows(file.data, mapping) : []), [file, mapping]);
-  const localIssues = useMemo(() => validateRows(rows), [rows]);
+  const localIssues = useMemo(() => validateRows(rows, importLabel), [rows, importLabel]);
   const mappedRequired = mapping.revenue != null && mapping.clickId != null;
 
   const currentFingerprint = file ? importFingerprint(file, mapping) : "";
@@ -178,7 +182,7 @@ export default function ImportConversions() {
       }
       const text = await f.text();
       if (seq !== selectSeqRef.current) return; // 只接受最近一次选择
-      const parsed = parseImportText(text);
+      const parsed = parseImportText(text, importLabel);
       if (parsed.data.length === 0) {
         reject(
           t("maintenance.import.csvNeedsRows", {
@@ -228,14 +232,18 @@ export default function ImportConversions() {
     setProgress("");
     const gen = genRef.current;
     try {
-      const res = await importAll(rows, true, (done, total) =>
-        setProgress(
-          t("maintenance.import.progress", {
-            done,
-            total,
-            defaultValue: `Processed ${done} / ${total} rows`,
-          }),
-        ),
+      const res = await importAll(
+        rows,
+        true,
+        (done, total) =>
+          setProgress(
+            t("maintenance.import.progress", {
+              done,
+              total,
+              defaultValue: `Processed ${done} / ${total} rows`,
+            }),
+          ),
+        importLabel,
       );
       if (genRef.current === gen) setDry(res); // 输入已变则丢弃旧预检结果
     } catch (e: any) {
@@ -269,7 +277,14 @@ export default function ImportConversions() {
     if (!current || current.fingerprint !== fingerprint || current.running) {
       // 新实例：递增代数，令任何旧代在途 run 即刻失效。
       bumpGeneration();
-      current = createImportRun({ rows, dryRun: false, fileName: file.name, fingerprint, generation: genRef.current });
+      current = createImportRun({
+        rows,
+        dryRun: false,
+        fileName: file.name,
+        fingerprint,
+        generation: genRef.current,
+        t: importLabel,
+      });
     }
     const runGeneration = current.generation;
     runRef.current = current;
@@ -293,6 +308,7 @@ export default function ImportConversions() {
         send: (chunkRows, sig) => importChunk(chunkRows, false, sig),
         signal,
         isStale: () => !isActive(),
+        t: importLabel,
         onAdvance: commitRun,
         onProgress: (done, total) => {
           if (isActive())
@@ -345,8 +361,8 @@ export default function ImportConversions() {
 
   const applyPaste = () => {
     try {
-      const parsed = parseImportText(pasteText);
-      const problem = importTextNeedsHeaderError(parsed);
+      const parsed = parseImportText(pasteText, importLabel);
+      const problem = importTextNeedsHeaderError(parsed, importLabel);
       if (problem) {
         setError(problem);
         return;

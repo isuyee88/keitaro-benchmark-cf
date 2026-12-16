@@ -6,6 +6,7 @@
 // Escape 只收起下拉，不关闭所在整页编辑器/Modal。筛选行为（query 过滤、清空项、键盘上下/Enter）保持不变。
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { filterTemplateOptions, type TemplateOption } from "../lib/template-options";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
@@ -25,6 +26,9 @@ export default function TemplateCombobox({
   onChange: (id: string) => void;
   testId?: string;
 }) {
+  const { t } = useTranslation();
+  const tr = (key: string, defaultValue: string, values?: Record<string, unknown>): string =>
+    t(key, defaultValue, values ?? {});
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -85,7 +89,11 @@ export default function TemplateCombobox({
           autoComplete="off"
           className="tc-input w-full"
           data-testid={testId}
-          placeholder={options.length ? `Search ${options.length} templates…` : "No templates in library"}
+          placeholder={
+            options.length
+              ? tr("templateCombobox.search", "Search {{count}} templates…", { count: options.length })
+              : tr("templateCombobox.empty", "No templates in library")
+          }
           value={visible ? query : (current?.label ?? value)}
           onFocus={() => {
             setQuery("");
@@ -122,8 +130,13 @@ export default function TemplateCombobox({
       </Combobox.Target>
       <Combobox.Dropdown p={0}>
         <ScrollArea.Autosize mah={256} type="scroll">
-          <Combobox.Options id={listboxId} aria-label={`${label} options`}>
-            {items.length === 0 && <Combobox.Empty>No matching template</Combobox.Empty>}
+          <Combobox.Options
+            id={listboxId}
+            aria-label={tr("templateCombobox.optionsAria", "{{label}} options", { label })}
+          >
+            {items.length === 0 && (
+              <Combobox.Empty>{tr("templateCombobox.noMatch", "No matching template")}</Combobox.Empty>
+            )}
             {items.map((o, idx) => (
               <Combobox.Option
                 key={o.id || "__clear"}

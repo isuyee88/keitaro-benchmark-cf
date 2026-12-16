@@ -2,6 +2,12 @@
 import { detectCsvDelimiter, parseCsv, type CsvDelimiter } from "./csv";
 import { autoMap, type ImportMapping } from "./import-conversions";
 
+export type ImportPasteResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function pasteMessage(t: ImportPasteResolver | undefined, key: string, fallback: string): string {
+  return t ? t(`importPaste.${key}`, fallback) : fallback;
+}
+
 /** 无表头粘贴的默认列顺序（必填 Sub ID/Click ID 与收入在前，其余可选）。 */
 export const PASTE_DEFAULT_HEADERS = ["click_id", "revenue", "status", "payout", "currency"] as const;
 
@@ -30,12 +36,12 @@ export interface ParsedImportText {
  * - 首行包含已知列名（如 Click ID / Sub ID、Revenue）时视为表头；
  * - 否则按默认列顺序（click_id, revenue, status, payout, currency）当作数据行。
  */
-export function parseImportText(text: string): ParsedImportText {
+export function parseImportText(text: string, t?: ImportPasteResolver): ParsedImportText {
   const source = text.replace(/^\uFEFF/, "");
-  if (!source.trim()) throw new Error("Paste at least one row, or choose a CSV file.");
+  if (!source.trim()) throw new Error(pasteMessage(t, "empty", "Paste at least one row, or choose a CSV file."));
   const delimiter = detectCsvDelimiter(source);
   const rows = parseCsv(source, delimiter);
-  if (rows.length === 0) throw new Error("No rows found in pasted text.");
+  if (rows.length === 0) throw new Error(pasteMessage(t, "noRows", "No rows found in pasted text."));
   const firstMapping = autoMap(rows[0]);
   const hasHeader = Object.keys(firstMapping).length > 0;
   if (hasHeader) {
@@ -57,10 +63,15 @@ export function parseImportText(text: string): ParsedImportText {
   };
 }
 
-export function importTextNeedsHeaderError(parsed: ParsedImportText): string | null {
-  if (parsed.data.length === 0) return "CSV needs a header row and at least one data row.";
+export function importTextNeedsHeaderError(parsed: ParsedImportText, t?: ImportPasteResolver): string | null {
+  if (parsed.data.length === 0)
+    return pasteMessage(t, "needsDataRow", "CSV needs a header row and at least one data row.");
   if (parsed.mapping.clickId == null || parsed.mapping.revenue == null) {
-    return "Could not find Click ID (Sub ID) and Revenue columns. Use the header names from the sample.";
+    return pasteMessage(
+      t,
+      "missingColumns",
+      "Could not find Click ID (Sub ID) and Revenue columns. Use the header names from the sample.",
+    );
   }
   return null;
 }

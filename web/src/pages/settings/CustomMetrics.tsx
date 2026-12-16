@@ -39,12 +39,15 @@ export default function CustomMetrics({
   }
 
   // #14/#1547：与服务端 PUT 校验同源（shared/custom-metrics.ts + 字段边界）；提示与 Save 禁用一致。
-  const validation = validateCustomMetricDraft({
-    name: draft.name,
-    formula: draft.formula,
-    decimals: draft.decimals,
-    highlighting: draft.highlighting,
-  });
+  const validation = validateCustomMetricDraft(
+    {
+      name: draft.name,
+      formula: draft.formula,
+      decimals: draft.decimals,
+      highlighting: draft.highlighting,
+    },
+    (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
+  );
   const showNameError = (touched.name || touched.formula || touched.decimals) && validation.nameError;
   const showFormulaError = Boolean(validation.formulaError) && (touched.formula || draft.formula.trim().length > 0);
   const showDecimalsError = touched.decimals && validation.decimalsError;
