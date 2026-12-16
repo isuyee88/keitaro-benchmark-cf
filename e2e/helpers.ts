@@ -252,6 +252,27 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
   );
 }
 
+/** Offer 全页编辑器 Main tab 读取实时容量状态；缺桩会打真实 Worker 401 清 token 跳登录。
+ *  Specs that assert live capacity register their own route afterwards (later routes win). */
+export async function mockOfferCapacityApi(page: Page): Promise<void> {
+  await page.route("**/api/admin/offers/*/capacity", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4] ?? "";
+    return route.fulfill({
+      json: {
+        ok: true,
+        capacity: {
+          offerId: id,
+          enabled: false,
+          exhausted: false,
+          timezone: "UTC",
+          day: { localDate: "", since: "", until: "", used: 0, limit: null, remaining: null },
+          total: { used: 0, limit: null, remaining: null },
+        },
+      },
+    });
+  });
+}
+
 export async function mockEntityApi(page: Page): Promise<void> {
   await mockNotificationsApi(page);
   await page.route("**/api/admin/auth/me**", (r) =>
@@ -262,6 +283,7 @@ export async function mockEntityApi(page: Page): Promise<void> {
     }),
   );
   await mockCampaignClickApiMetadata(page);
+  await mockOfferCapacityApi(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );

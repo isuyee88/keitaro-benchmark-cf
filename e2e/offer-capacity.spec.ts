@@ -59,7 +59,9 @@ test("Offer list and editor show live remaining capacity and preserve a saved to
   await expect(page.getByRole("status", { name: "Offer capacity" })).toContainText("Exhausted");
   await page.getByLabel("Total cap", { exact: true }).fill("4");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  expect(current().total_cap).toBe(4);
+  await expect.poll(() => current().total_cap).toBe(4);
+  // #1148 E3 起编辑保存后停留在编辑器；回列表再重开验证已保存的 total cap 回显。
+  await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await page.getByRole("link", { name: "Capacity Offer", exact: true }).click();
   await expect(page.getByLabel("Total cap", { exact: true })).toHaveValue("4");
 });
