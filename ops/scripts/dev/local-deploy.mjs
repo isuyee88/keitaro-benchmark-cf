@@ -32,6 +32,7 @@ import {
 } from "../ci/progression-capture-release.mjs";
 import { parseSmokeFixture } from "./prod-smoke.mjs";
 import { guardedMigration } from "./manual-release.mjs";
+import { validBypassProof } from "./local-release-evidence.mjs";
 import { createAcceptedReaderFloor } from "./local-reader-floor.mjs";
 import { verifyFixtureReleaseArchive } from "./fixture-stage-evidence.mjs";
 import { isSnapshotCommand, readonlyCommand, snapshotCommandError } from "./cloudflare-readonly.mjs";
@@ -127,8 +128,11 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       mode: "local",
       status: "success",
       evidenceMode: io.bypass === true ? "bypass" : "strict",
-      ...(proof?.stage?.mode ? { stageMode: proof.stage.mode } : {}),
-      ...(io.bypass === true ? { bypassReasons: identity.bypassReasons ?? [] } : {}),
+      ...(io.bypass === true
+        ? { bypassReasons: identity.bypassReasons ?? [], stage: null, floorEvidenceSha256: null }
+        : proof?.stage?.mode
+          ? { stageMode: proof.stage.mode }
+          : {}),
       sha: identity.sha,
       tree: identity.tree,
       prNumber: identity.prNumber,
@@ -164,6 +168,7 @@ export async function executeLocalDeploy({ identity, proof }, io) {
     await io.writeRecord({
       mode: "local",
       status: "failure",
+      ...(io.bypass === true ? { evidenceMode: "bypass", bypassReasons: identity.bypassReasons ?? [] } : {}),
       sha: identity.sha,
       tree: identity.tree,
       prNumber: identity.prNumber,
@@ -263,6 +268,21 @@ export function createLocalDeployIo({
   };
   const assert = (condition, message) => {
     if (!condition) throw new Error(message);
+  };
+  /** Bypass evidence must stay honest while binding the exact release identity and real build hash. */
+  const artifactSha256 = () => {
+    if (bypass) {
+      if (!validBypassProof(proof))
+        throw new Error("Bypass deployment requires honest skipped-stage evidence and a verified build artifact");
+      assert(
+        proof.mainSha === identity.sha && proof.trees.merge === identity.tree && proof.number === identity.prNumber,
+        "Bypass evidence does not bind the release identity",
+      );
+      return proof.build.artifactSha256;
+    }
+    const value = proof?.stage?.build?.artifactSha256;
+    if (!value) throw new Error("Verified build artifact required");
+    return value;
   };
   const sourceProtocol = (sha) => {
     const source = (path) => run("git", ["show", `${sha}:${path}`], { trim: false });
@@ -377,11 +397,7 @@ export function createLocalDeployIo({
       ...compatibility,
       source,
       previousSource,
-      floorEvidenceSha256: legacy
-        ? null
-        : bypass
-          ? digest("user-approved-gate-bypass")
-          : acceptedReaderFloor(plan, remote, previousSource),
+      floorEvidenceSha256: legacy || bypass ? null : acceptedReaderFloor(plan, remote, previousSource),
     };
     await verifyFloor(plan, protocolPlan, remote);
     writeJson(file("delivery-protocol-plan.json"), protocolPlan);
@@ -499,8 +515,8 @@ export function createLocalDeployIo({
           throw new Error("Strict production authentication prerequisites missing");
         parseSmokeFixture(readJson(env.SMOKE_CLICK_FIXTURE_FILE));
       }
-      if (!proof?.stage?.build?.artifactSha256) throw new Error("Verified build artifact required");
-      if (proof.stage.mode === "local-fixture+remote-contract") {
+      artifactSha256();
+      if (proof.stage?.mode === "local-fixture+remote-contract") {
         const receipt = join(common, "local-release-evidence", proof.pr.headRefOid);
         const archive = {
           business: readFileSync(join(receipt, "business.json"), "utf8"),
@@ -509,7 +525,7 @@ export function createLocalDeployIo({
         verifyFixtureReleaseArchive(proof.stage, archive, (args) => git(args, false));
         writeJson(file("fixture-stage-archive.json"), archive);
       }
-      if (proof.stage.mode === BOT_PREVIEW_MODE) {
+      if (proof.stage?.mode === BOT_PREVIEW_MODE) {
         const receiptRoot = join(common, "local-release-evidence");
         const receipt = join(receiptRoot, proof.pr.headRefOid);
         const archive = {
@@ -519,7 +535,7 @@ export function createLocalDeployIo({
         verifyPreviewReleaseArchive(proof.stage, archive, receiptRoot, (args) => git(args, false));
         writeJson(file(BOT_PREVIEW_ARCHIVE), archive);
       }
-      if (profile === "deployment-smoke" || proof.stage.mode === BOT_PREVIEW_MODE)
+      if (profile === "deployment-smoke" || proof.stage?.mode === BOT_PREVIEW_MODE)
         writeJson(file("local-source-evidence.json"), proof);
     },
     assertMain: async () => {
@@ -604,8 +620,12 @@ export function createLocalDeployIo({
     },
     assertArtifact: async () => {
       const actual = artifactManifest(readJson(file("do-lifecycle-plan.json")), root);
-      if (actual.artifactSha256 !== proof.stage.build.artifactSha256)
-        throw new Error("Built artifact changed since local stage verification");
+      if (actual.artifactSha256 !== artifactSha256())
+        throw new Error(
+          bypass
+            ? "Built artifact changed after bypass build verification"
+            : "Built artifact changed since local stage verification",
+        );
     },
     revoke: async () => revokeCaptureRelease(target, wranglerJson),
     upload: async () => {
@@ -675,8 +695,10 @@ export function createLocalDeployIo({
             sha: identity.sha,
             tree: identity.tree,
             stageHead: proof.pr.headRefOid,
-            stageScriptSha256: proof.stage.check.sha256,
-            artifactSha256: proof.stage.build.artifactSha256,
+            ...(bypass
+              ? { stageScriptSha256: null, stageSkipped: true, evidenceMode: "bypass" }
+              : { stageScriptSha256: proof.stage.check.sha256 }),
+            artifactSha256: bypass ? artifactSha256() : proof.stage.build.artifactSha256,
             configSha256: digest(configText),
           },
           configText,

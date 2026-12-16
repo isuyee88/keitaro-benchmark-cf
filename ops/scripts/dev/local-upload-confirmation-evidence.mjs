@@ -236,6 +236,7 @@ export function validateOriginalUpload({
   assert.ok(
     release.mode === "local" &&
       release.status === "failure" &&
+      release.evidenceMode !== "bypass" &&
       release.uploadAttempted === true &&
       // 三种可续验边界：lifecycle-after-upload（上传确认中断）、capture-register（capture INSERT
       // 前后结果不明）、upload（wrangler 抛错但可能已切流，归档缺 upload-result.json）。
