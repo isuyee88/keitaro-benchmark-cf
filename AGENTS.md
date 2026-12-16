@@ -55,10 +55,7 @@
    - 运维脚本（`ops/`）建议 `<= 400` 行；单测文件（`*.test.*`）按行为域拆分，避免超过 `800` 行。
 2. **单一事实真相源（SSOT，禁散布）**：跨端契约/枚举/过滤器只放 `shared/`，外部输入用 Zod 单点定义并经 `z.infer` 推导类型；CF 绑定以 `wrangler.jsonc` 为源经 `cf:typegen` 生成；配置常量、阈值与 CI 门禁定义禁止跨文件复制粘贴。
 3. **模块化与归一化**：严格单向分层（薄路由 → 纯领域/热路径核 → `src/infra/` 门面）；同类连接器、参数解析、校验与错误处理必须复用统一归一化器，禁止各模块重复实现。
-4. **语法、变量、常量与注释合规**：
-   - TS 开启 `strict: true`；新代码禁新增 `any`（边界用 `unknown` + Zod 校验），禁无说明的 `@ts-ignore` / `eslint-disable`（豁免须单行写明原因与 Issue）。
-   - 默认 `const`、禁 `var`；业务阈值/枚举/键名提取为具名常量（`UPPER_SNAKE_CASE` 或 `as const`），消除魔法数字/字符串；严禁硬编码密钥、生产 URL 或环境分支。
-   - 注释只解释 **Why**（设计动机、不变量、并发/时序假设、豁免原因），不复述 **What**；公共门面与导出契约提供简洁 JSDoc；禁止提交注释掉的死代码。
+4. **行业规范基线**：遵循 **TypeScript Strict**、**Clean Code（SOLID / DRY / KISS）**、**Google TS Style** 与 **OWASP** 安全基线；新代码禁新增 `any`（边界用 `unknown` + Zod）与无原因的 `@ts-expect-error` / `eslint-disable`（豁免须单行写明原因与 Issue），禁硬编码密钥、生产 URL 或环境分支。
 
 ### 3.2 架构与领域红线
 1. **基础设施单一入口**：D1 只走 `src/infra/db/`（禁裸 `.prepare/.batch/.withSession`）；KV 与边缘缓存只走 `src/infra/cache/`（禁直调 KV binding）。
