@@ -2,8 +2,8 @@
 // 全部对象实体均为整页编辑器（保留左侧导航）；campaigns 为整页分栏（左 tabs 表单 400px + 右 Flows 面板）。
 // offers/landings/flows 各自走 editor==="fullpage" / "landing" 分支提前 return。
 // 历史 800px 居中弹层（MantineModal + data-testid="entity-modal"）仅作回退路径保留（data-testid 契约），无实体再走该分支。
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ActionIcon, Button, Drawer, NativeSelect, SegmentedControl, TextInput, Textarea } from "@mantine/core";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ActionIcon, Button, Drawer, NativeSelect, TextInput, Textarea } from "@mantine/core";
 import {
   countRoutingRules,
   detectInitialLandingContentMode,
@@ -116,8 +116,8 @@ import { useHelp } from "../components/HelpPanel";
 import HelpTip from "../components/HelpTip";
 import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
-import LandingRoutingPanel from "../components/LandingRoutingPanel";
-const ModularTemplateForm = lazy(() => import("../components/ModularTemplateForm"));
+import LandingEditorWorkspace, { type LandingWorkspaceTab } from "../components/LandingEditorWorkspace";
+import CampaignOfferPoolCard from "../components/CampaignOfferPoolCard";
 import LandingSimulatorDrawer from "../components/LandingSimulatorDrawer";
 import CampaignMabDialog from "../components/CampaignMabDialog";
 import i18n from "../lib/i18n";
@@ -1093,8 +1093,8 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const [copied, setCopied] = useState(false);
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
-  const [landingRulesOpen, setLandingRulesOpen] = useState(false);
-  const [landingModeOverride, setLandingModeOverride] = useState<LandingContentMode | null>(null);
+  const [landingMetaCollapsed, setLandingMetaCollapsed] = useState(false);
+  const [landingTabOverride, setLandingTabOverride] = useState<LandingWorkspaceTab | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
   // Attach 选择器（共享 Flow 关联到当前 Campaign）与逐行关联编辑的进行中标记。
   const [attachOpen, setAttachOpen] = useState(false);
@@ -1571,6 +1571,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
         }
         if (tracking.data) tracking.mutate();
       }
+      if (name === "landings" && !isNew) setLandingMetaCollapsed(true);
       feedback.saved(isNew);
       // #1148 E3：整页编辑器编辑保存后停留（与 offers/landings/campaigns 一致），仅新建返回列表。
       if (isNew) navigate(leaveTo);
@@ -2798,13 +2799,18 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
     );
   }
 
-  // —— Landing Page：全宽模块化编辑器（顶部互斥三模式 + 右侧可收缩规则抽屉） ——
+  // —— Landing Page：顶部可收缩基础配置栏 + 下方四 Tab 全宽工作区 ——
   if (ui.editor === "landing") {
-    const effectiveLandingMode =
-      landingModeOverride ??
-      detectInitialLandingContentMode(String(form.modular_content_json ?? ""), String(form.html ?? ""));
+    const initialMode: LandingContentMode = detectInitialLandingContentMode(
+      String(form.modular_content_json ?? ""),
+      String(form.html ?? ""),
+    );
+    const defaultTab: LandingWorkspaceTab =
+      form.type !== "local" ? "rules" : initialMode === "zip" ? "template" : initialMode;
+    const activeLandingTab = landingTabOverride ?? defaultTab;
     const routingRuleCount = countRoutingRules(String(form.routing_rules ?? ""));
-    const metaTabKeys = tabKeys.filter((k) => k !== "html");
+    const metaTabKeys = tabKeys.filter((k) => k !== "html" && k !== "template_url");
+    const templateTabKeys = tabKeys.filter((k) => k === "template_url");
 
     return (
       <>
@@ -2820,14 +2826,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               </h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant={landingRulesOpen ? "light" : "default"}
-                data-testid="landing-rules-drawer-btn"
-                onClick={() => setLandingRulesOpen((v) => !v)}
-              >
-                {routingRuleCount > 0 ? `规则与分流 (${routingRuleCount})` : "规则与分流"}
-              </Button>
               {!isNew && id && <LandingSimulatorDrawer landingId={id} />}
               {!isNew && entityClicksLogUrl(name, id) && (
                 <Button
