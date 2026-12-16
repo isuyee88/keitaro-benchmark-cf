@@ -88,6 +88,7 @@ export function OfferBindingControl({
   const current: OfferBindingValue =
     value && typeof value === "object" ? (value as OfferBindingValue) : { mode: "dynamic" };
   const mode: OfferBindingMode = current.mode === "snapshot" ? "snapshot" : "dynamic";
+  const depth = useContext(DialogDepth);
   const [selectedMeta, setSelectedMeta] = useState<OfferMetadata | undefined>(undefined);
 
   const offersQ = useQuery({
@@ -126,7 +127,7 @@ export function OfferBindingControl({
         searchable
         clearable
         placeholder="选择要绑定的 Offer"
-        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)), width: 320 }}
+        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)), width: "min(320px, calc(100vw - 24px))" }}
         data={offers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
         value={current.offerId ?? null}
         onChange={(id) => applyOffer(id, mode)}

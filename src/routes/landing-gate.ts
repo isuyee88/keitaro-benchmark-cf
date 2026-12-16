@@ -46,23 +46,19 @@ async function readGateBody(request: Request): Promise<{ token: string; next: st
 
 export const landingGate = new Hono<{ Bindings: Env }>();
 
-async function isGateEnterAllowed(env: Env, ip: string | undefined): Promise<boolean> {
-  if (!env.RUM_RATE_LIMITER || typeof env.RUM_RATE_LIMITER.limit !== "function") return true;
-  try {
-    const key = `lp-gate:${ip?.trim() || "anon"}`.slice(0, 128);
-    const outcome = await env.RUM_RATE_LIMITER.limit({ key });
-    return outcome.success === true;
-  } catch {
-    return true;
-  }
-}
-
 landingGate.post("/enter", async (c) => {
-  if (!(await isGateEnterAllowed(c.env, c.req.header("cf-connecting-ip")))) {
-    return c.json({ ok: false, status: 429, error: "rate_limited" }, 429);
-  }
   if (isPrefetchOrHeadRequest(c.req.raw)) {
     return c.text("Prefetch not allowed", 403);
+  }
+  const ip = c.req.header("cf-connecting-ip")?.trim() || "anon";
+  try {
+    const rl = await c.env.RUM_RATE_LIMITER?.limit({ key: `lp-gate:${ip}`.slice(0, 128) });
+    if (rl && rl.success !== true) {
+      c.header("Retry-After", "60");
+      return c.text("Too Many Requests", 429);
+    }
+  } catch {
+    // 限流器不可用时 fail-open，避免阻断正常访客跳转
   }
   const { token, next } = await readGateBody(c.req.raw);
   const safeNext = sanitizeSameOriginNext(next, c.req.url);

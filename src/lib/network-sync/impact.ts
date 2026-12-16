@@ -51,19 +51,20 @@ function mapImpactItem(item: ImpactCampaignItem): ExternalOfferRecord | null {
   };
 }
 
-function resolveNextImpactPageUrl(nextUri: string | null | undefined, base: string, baseOrigin: string): string | null {
-  if (!nextUri) return null;
-  const resolved = new URL(nextUri, base);
-  if (resolved.origin !== baseOrigin) {
-    throw new Error("Impact pagination URL origin mismatch");
-  }
-  return resolved.toString();
-}
-
 function buildImpactAuthHeader(apiKey: string): string {
   const trimmed = apiKey.trim();
   if (trimmed.includes(":")) return `Basic ${btoa(trimmed)}`;
   return `Bearer ${trimmed}`;
+}
+
+function resolveImpactNextPageUrl(body: ImpactPageResponse, base: string, baseOrigin: string): string | null {
+  const nextUri = body["@nextpageuri"] ?? body.NextPageUri ?? null;
+  if (!nextUri) return null;
+  const resolved = new URL(nextUri, base);
+  if (resolved.origin !== baseOrigin) {
+    throw new Error(`Impact pagination cross-origin rejected: ${resolved.origin}`);
+  }
+  return resolved.toString();
 }
 
 export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promise<ExternalOfferRecord[]> {
@@ -87,7 +88,7 @@ export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promi
       const mapped = mapImpactItem(item);
       if (mapped) out.push(mapped);
     }
-    nextUrl = resolveNextImpactPageUrl(body["@nextpageuri"] ?? body.NextPageUri, base, baseOrigin);
+    nextUrl = resolveImpactNextPageUrl(body, base, baseOrigin);
   }
   return out;
 }

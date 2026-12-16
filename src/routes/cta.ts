@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { handleCtaBeacon } from "../lib/cta-beacon";
 import type { Env } from "../types";
 import {
   verifyCtaToken,
@@ -57,53 +58,6 @@ async function authenticate(token: string, env: Env, audience: string): Promise<
         ? decryptExternalCtaToken
         : null;
   return verify ? verify(token, env.CLICK_TOKEN_SECRET, env.CLICK_TOKEN_SECRET_PREVIOUS, { audience }) : null;
-}
-
-async function handleCtaBeacon(c: {
-  req: { text: () => Promise<string> };
-  env: Env;
-  executionCtx: { waitUntil: (p: Promise<unknown>) => void };
-  header: (name: string, value: string) => void;
-  body: (data: null, status: 204) => Response;
-}) {
-  try {
-    const raw = await c.req.text();
-    if (raw && raw.length <= 2048) {
-      const parsed = JSON.parse(raw) as {
-        click_id?: unknown;
-        offer_id?: unknown;
-        campaign_id?: unknown;
-        landing_id?: unknown;
-        ts?: unknown;
-      };
-      const clickId = typeof parsed.click_id === "string" ? parsed.click_id.trim() : "";
-      if (clickId.length > 0 && clickId.length <= 128) {
-        c.header("X-Beacon-Accepted", "1");
-        const offerId = typeof parsed.offer_id === "string" ? parsed.offer_id.trim().slice(0, 128) : "";
-        const campaignId = typeof parsed.campaign_id === "string" ? parsed.campaign_id.trim().slice(0, 128) : "";
-        const landingId = typeof parsed.landing_id === "string" ? parsed.landing_id.trim().slice(0, 128) : "";
-        const ts = typeof parsed.ts === "number" && Number.isFinite(parsed.ts) ? parsed.ts : Date.now();
-        const clickAe = c.env.CLICK_AE;
-        if (clickAe && typeof clickAe.writeDataPoint === "function") {
-          const writePromise = Promise.resolve().then(() => {
-            clickAe.writeDataPoint({
-              blobs: ["cta_beacon", clickId, campaignId, offerId, landingId],
-              doubles: [ts, 1],
-              indexes: [campaignId || clickId],
-            });
-          });
-          try {
-            c.executionCtx.waitUntil(writePromise);
-          } catch {
-            /* app.request tests have no execution context; writePromise still runs */
-          }
-        }
-      }
-    }
-  } catch {
-    /* sendBeacon 容错：畸形载荷不阻塞、不报错 */
-  }
-  return c.body(null, 204);
 }
 
 export function createCtaRouter(options: CtaRouterOptions = {}) {

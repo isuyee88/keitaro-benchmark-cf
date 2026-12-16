@@ -35,7 +35,13 @@ export default function ConfirmDialog({
         {message}
       </Text>
       <Group justify="flex-end" gap="xs" mt="lg">
-        <Button variant="default" disabled={busy} onClick={onCancel} data-testid="confirm-cancel">
+        <Button
+          variant="default"
+          disabled={busy}
+          onClick={onCancel}
+          data-autofocus={tone === "danger" ? true : undefined}
+          data-testid="confirm-cancel"
+        >
           {cancelLabel ?? t("common.cancel", { defaultValue: "Cancel" })}
         </Button>
         <Button

@@ -25,8 +25,8 @@ export function rumRateLimitKey(c: { req: { header(name: string): string | undef
 /** 低流量限流：宽松阈值；限流不可用/异常时不阻断（telemetry best-effort）。 */
 async function throttled(env: Env, key: string): Promise<boolean> {
   try {
-    const outcome = await env.RUM_RATE_LIMITER.limit({ key });
-    return outcome.success === true;
+    const outcome = await env.RUM_RATE_LIMITER?.limit({ key });
+    return outcome ? outcome.success === true : true;
   } catch {
     return true; // 限流器不可用 → 放行（避免把遥测变成故障源）
   }

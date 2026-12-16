@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import type { Env } from "../../types";
 import { encryptCredential } from "../credential-vault";
-import { fetchImpactOffers } from "./impact";
 import { syncNetworkOffersFromAdapter } from "./sync-engine";
+import { fetchImpactOffers } from "./impact";
 import { adminNetworksSync } from "../../routes/admin-networks-sync";
+import { runDueNetworkOfferSyncs } from "../../cron/network-offer-sync";
+import { compiledLandingKey } from "../landing-offer-inline";
 
 if (!("crypto" in globalThis)) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto });
@@ -44,9 +46,23 @@ function createMockNetworkDb() {
           return all[0] ?? null;
         },
         async all() {
+          if (sql.includes("FROM networks") && sql.includes("sync_enabled = 1")) {
+            return {
+              results: networks.filter(
+                (n) =>
+                  n.sync_enabled === 1 &&
+                  (n.sync_adapter === "partnerboost" || n.sync_adapter === "impact") &&
+                  n.archived_at == null,
+              ),
+            };
+          }
           if (sql.includes("FROM networks")) {
             const nid = String(params[0]);
             return { results: networks.filter((n) => String(n.id) === nid && n.archived_at == null) };
+          }
+          if (sql.includes("FROM landing_offer_refs")) {
+            const oid = String(params[0]);
+            return { results: oid === "100" ? [{ landing_id: "55" }] : [] };
           }
           if (sql.includes("FROM offers") && sql.includes("external_offer_id")) {
             const [nid, extId] = params.map(String);
@@ -91,8 +107,9 @@ function createMockNetworkDb() {
           }
           if (sql.startsWith("INSERT INTO offers")) {
             const [name, url, payout, currency, status, country, networkId, valuesJson, externalId] = params;
+            const id = nextOfferId++;
             offers.push({
-              id: nextOfferId++,
+              id,
               name,
               url,
               payout,
@@ -105,7 +122,7 @@ function createMockNetworkDb() {
               sync_locked_fields: null,
               archived_at: null,
             });
-            return { success: true, meta: { changes: 1 } };
+            return { success: true, meta: { changes: 1, last_row_id: id } };
           }
           if (sql.startsWith("UPDATE offers")) {
             const [name, url, payout, currency, status, country, valuesJson, _upd, id] = params;
@@ -266,109 +283,139 @@ describe("Phase 4: network-sync engine & admin route", () => {
     expect(rawText).toContain("••••9876");
   });
 
-  it("sync_locked_fields 保护 url/payout/currency/status/country 不被同步覆盖并失效 LANDING_PAGE_CACHE", async () => {
+  it("F-06: 锁定 url/payout/currency/status/country 5 列时保留人工精修与暂停状态", async () => {
     const { db, networks, offers } = createMockNetworkDb();
     const { ciphertext } = await encryptCredential(VAULT_ENV, { apiToken: "pb-secret-9988" });
     networks[0].api_key_encrypted = ciphertext;
     offers.push({
-      id: 105,
-      name: "Locked Offer",
-      url: "https://locked.example/go",
-      payout: 99,
+      id: 100,
+      name: "Manual Offer",
+      url: "https://manual.example/offer",
+      payout: 99.5,
       currency: "EUR",
       status: "paused",
       country: "DE",
       network_id: 7,
+      external_offer_id: "PB-LOCKED",
       values_json: "{}",
-      external_offer_id: "PB-LOCK",
       sync_locked_fields: JSON.stringify(["url", "payout", "currency", "status", "country"]),
       archived_at: null,
     });
 
-    const deletedLandingKeys: string[] = [];
-    const deletedConfigKeys: string[] = [];
-    const landingKv = {
-      delete: async (k: string) => {
-        deletedLandingKeys.push(k);
-      },
-    } as unknown as KVNamespace;
-    const configKv = {
-      delete: async (k: string) => {
-        deletedConfigKeys.push(k);
-      },
-    } as unknown as KVNamespace;
+    const fetchMock = (async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              offer_id: "PB-LOCKED",
+              name: "Synced Name",
+              url: "https://upstream.example/new",
+              payout: 12,
+              currency: "USD",
+              status: "active",
+              country: "US",
+            },
+          ],
+          has_more: false,
+        }),
+        { status: 200 },
+      )) as typeof fetch;
 
-    // Extend mock db for landing_offer_refs lookup
-    const origPrepare = db.prepare.bind(db);
-    (db as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
-      if (sql.includes("FROM landing_offer_refs")) {
-        return {
-          bind: () => ({
-            all: async () => ({ results: [{ landing_id: 55 }] }),
-          }),
-        };
-      }
-      return origPrepare(sql);
-    };
-
-    const res = await syncNetworkOffersFromAdapter(
-      { ...VAULT_ENV, LANDING_PAGE_CACHE: landingKv, DOMAIN_CONFIG_CACHE: configKv },
-      db,
-      "7",
-      {
-        fetchImpl: (async () =>
-          new Response(
-            JSON.stringify({
-              items: [
-                {
-                  offer_id: "PB-LOCK",
-                  name: "Updated Name",
-                  url: "https://remote.example/new",
-                  payout: 5,
-                  currency: "USD",
-                  status: "active",
-                  country: "US",
-                },
-              ],
-              has_more: false,
-            }),
-            { status: 200 },
-          )) as typeof fetch,
-      },
-    );
-
+    const res = await syncNetworkOffersFromAdapter(VAULT_ENV, db, "7", { fetchImpl: fetchMock });
     expect(res.ok).toBe(true);
-    expect(res.skippedLocked).toBe(1);
-    expect(offers[0].name).toBe("Updated Name");
-    expect(offers[0].url).toBe("https://locked.example/go");
-    expect(offers[0].payout).toBe(99);
+    expect(res.affectedOfferIds).toEqual(["100"]);
+    expect(offers[0].name).toBe("Synced Name");
+    expect(offers[0].url).toBe("https://manual.example/offer");
+    expect(offers[0].payout).toBe(99.5);
     expect(offers[0].currency).toBe("EUR");
     expect(offers[0].status).toBe("paused");
     expect(offers[0].country).toBe("DE");
-    expect(deletedLandingKeys).toContain("landing:compiled:55:v1");
-    expect(deletedConfigKeys).toContain("middleware:target-hosts:v1");
   });
 
-  it("Impact @nextpageuri 仅允许同源分页 URL，拒绝跨域 SSRF/凭据泄露", async () => {
-    const calledUrls: string[] = [];
-    const fetchMock = (async (input: RequestInfo | URL) => {
-      calledUrls.push(String(input));
-      return new Response(
-        JSON.stringify({
-          Campaigns: [{ CampaignId: "IMP-1", CampaignName: "Cam", TrackingLink: "https://trk.example/1" }],
-          "@nextpageuri": "https://evil.attacker.example/steal-auth",
+  it("F-05: PUT /sync 拒绝非 https apiUrl，Impact 翻页拒绝跨源 NextPageUri", async () => {
+    const { db } = createMockNetworkDb();
+    const app = new Hono<{ Bindings: Env }>();
+    app.route("/api/admin/networks", adminNetworksSync);
+    const env = { ...VAULT_ENV, DB: db } as Env;
+
+    const badPut = await app.request(
+      "https://admin.example/api/admin/networks/7/sync",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          syncAdapter: "impact",
+          apiUrl: "http://insecure.example/offers",
+          apiKey: "sid:token9876",
+          syncEnabled: true,
         }),
-        { status: 200 },
-      );
-    }) as typeof fetch;
+      },
+      env,
+    );
+    expect(badPut.status).toBe(400);
 
     await expect(
       fetchImpactOffers({
         apiUrl: "https://api.impact.com/Mediapartners/123/Campaigns",
-        apiKey: "sid:secret",
-        fetchImpl: fetchMock,
+        apiKey: "sid:token9876",
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              Campaigns: [{ CampaignId: "1", Name: "Ok", TrackingLink: "https://trk.example/1" }],
+              "@nextpageuri": "https://evil.example/steal-auth",
+            }),
+            { status: 200 },
+          )) as typeof fetch,
       }),
-    ).rejects.toThrow("Impact pagination URL origin mismatch");
-    expect(calledUrls).toEqual(["https://api.impact.com/Mediapartners/123/Campaigns"]);
+    ).rejects.toThrow(/cross-origin/i);
+  });
+
+  it("F-04: 同步返回 affectedOfferIds 并在手动与 Cron 同步后失效关联编译落地页缓存", async () => {
+    const { db, networks } = createMockNetworkDb();
+    const { ciphertext } = await encryptCredential(VAULT_ENV, { apiToken: "pb-secret-9988" });
+    networks[0].api_key_encrypted = ciphertext;
+
+    const deletedKeys: string[] = [];
+    const landingKv = {
+      get: async () => null,
+      put: async () => {},
+      delete: async (key: string) => {
+        deletedKeys.push(key);
+      },
+    } as unknown as KVNamespace;
+    const domainKv = {
+      get: async () => null,
+      put: async () => {},
+      delete: async () => {},
+    } as unknown as KVNamespace;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          items: [{ offer_id: "PB-1", name: "Offer 1", url: "https://pb.go/1", payout: 10 }],
+          has_more: false,
+        }),
+        { status: 200 },
+      )) as typeof fetch;
+
+    try {
+      const app = new Hono<{ Bindings: Env }>();
+      app.route("/api/admin/networks", adminNetworksSync);
+      const env = { ...VAULT_ENV, DB: db, LANDING_PAGE_CACHE: landingKv, DOMAIN_CONFIG_CACHE: domainKv } as Env;
+
+      const runRes = await app.request("https://admin.example/api/admin/networks/7/sync/run", { method: "POST" }, env);
+      expect(runRes.status).toBe(200);
+      const runJson = (await runRes.json()) as { affectedOfferIds: string[] };
+      expect(runJson.affectedOfferIds).toEqual(["100"]);
+      expect(deletedKeys).toContain(compiledLandingKey("55"));
+
+      deletedKeys.length = 0;
+      const cronRes = await runDueNetworkOfferSyncs(env);
+      expect(cronRes.succeeded).toBe(1);
+      expect(deletedKeys).toContain(compiledLandingKey("55"));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
