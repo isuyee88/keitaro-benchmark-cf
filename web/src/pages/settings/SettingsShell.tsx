@@ -1,8 +1,9 @@
-// SettingsShell.tsx —— M6.4 设置页统一头：28px 标题 + 帮助链接 + 右上绿色 Save。
-// 参考几何：标题 x=256，Save 贴右；表单区宽 588（标签列 211 + 控件列 374）。
-// #1546：统一接入页面级未保存离开保护（切换设置子页 = 路由导航时确认；刷新/关标签触发 beforeunload）。
+/**
+ * @module web/src/pages/settings/SettingsShell
+ * Shared Settings page shell (header, help link, save bar, unsaved-changes guard) and form layout primitives.
+ */
 import type { ReactNode } from "react";
-import { Button, Checkbox, NumberInput, Radio } from "@mantine/core";
+import { Button, Checkbox, NumberInput, Radio, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../../components/icons";
@@ -14,15 +15,15 @@ import type { HelpTopic } from "../../lib/help";
 
 function HelpLink({ help, onOpen }: { help: string; onOpen: () => void }) {
   return (
-    <button
+    <UnstyledButton
       type="button"
-      className="tc-link inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0"
+      className="tc-link inline-flex cursor-pointer items-center gap-1"
       onClick={onOpen}
       data-testid="settings-help"
     >
       <Icon name="external" width={14} height={14} />
       {help}
-    </button>
+    </UnstyledButton>
   );
 }
 
@@ -65,6 +66,9 @@ function ShellActions({
   );
 }
 
+/**
+ * Unified Settings page shell with header, contextual help trigger, save button, and unsaved-changes guard.
+ */
 export function SettingsShell({
   title,
   pageId,
@@ -136,7 +140,9 @@ export function SettingsShell({
   );
 }
 
-/** 参考表单行：左标签 211px，右控件 374px。 */
+/**
+ * 参考表单行：左标签 211px，右控件 374px。
+ */
 export function SettingsRow({
   label,
   htmlFor,
@@ -170,7 +176,9 @@ export function SettingsRow({
   );
 }
 
-/** 分组卡片：采用清晰表面对比，避免勾选文字与底色融为一体。 */
+/**
+ * 分组卡片：采用清晰表面对比，避免勾选文字与底色融为一体。
+ */
 export function CheckCard({ children }: { children: ReactNode }) {
   return (
     <div className="mb-6 space-y-1.5 rounded-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3">
@@ -179,6 +187,9 @@ export function CheckCard({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Checkbox row inside a {@link CheckCard} with active border highlight and optional hint text.
+ */
 export function CheckLine({
   checked,
   onChange,
@@ -210,6 +221,9 @@ export function CheckLine({
   );
 }
 
+/**
+ * Numeric input with a fixed unit suffix (e.g., seconds, MB, days).
+ */
 export function UnitInput({
   value,
   onChange,
@@ -241,6 +255,9 @@ export function UnitInput({
   );
 }
 
+/**
+ * Inline radio option backed by Mantine Radio.
+ */
 export function RadioLine({
   name,
   value,

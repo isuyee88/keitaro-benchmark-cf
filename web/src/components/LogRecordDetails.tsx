@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/LogRecordDetails
+ * Modal detail drawer/dialog for click and conversion log records with grouped fields and one-click copy.
+ */
 import { useId, useState, type ReactNode } from "react";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import Modal from "./Modal";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
@@ -44,16 +49,17 @@ function Fields({
           <dt className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--tc-text)]">
             <span>{field.label}</span>
             {field.state === "available" && COPY_KEYS.has(field.key) && (
-              <button
+              <Button
                 type="button"
+                variant="default"
+                size="compact-xs"
                 aria-label={t("logs.detail.copyField", { label: field.label, defaultValue: `Copy ${field.label}` })}
                 onClick={() => void onCopy(field)}
-                className="rounded border border-[var(--tc-border)] px-2 py-1 text-xs text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
               >
                 {copiedKey === field.key
                   ? t("common.copied", { defaultValue: "Copied" })
                   : t("common.copy", { defaultValue: "Copy" })}
-              </button>
+              </Button>
             )}
           </dt>
           <dd className="mt-1 whitespace-pre-wrap text-[var(--tc-text)] [overflow-wrap:anywhere]">
@@ -119,6 +125,9 @@ function MissingFields({
   );
 }
 
+/**
+ * Displays a modal with grouped log record details, timezone context, and copyable identifiers.
+ */
 export default function LogRecordDetails({
   title,
   fields,

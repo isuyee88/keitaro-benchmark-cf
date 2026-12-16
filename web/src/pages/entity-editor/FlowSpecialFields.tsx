@@ -3,7 +3,7 @@
  * Specialized field renderers for the Flows entity editor (Flow type, Schema rotation panel, Import/Export).
  */
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { Button, Radio } from "@mantine/core";
+import { Button, FileButton, Radio } from "@mantine/core";
 import type { FlowSchemaMode } from "../../../../shared/flow-schema";
 import { flowPoolPayload, type FlowPoolEntry } from "../../lib/flow-pools";
 import { flowSchemaFormMode as resolveFlowSchemaMode } from "../../lib/flow-schema-form";
@@ -160,20 +160,18 @@ function FlowRotationPanel(params: Omit<FlowSpecialFieldParams, "key">) {
         >
           Export
         </Button>
-        <Button component="label" variant="default" className="cursor-pointer">
-          Import
-          <input
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            aria-label="Import flow JSON"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) handleFlowImportFile(file, params);
-            }}
-          />
-        </Button>
+        <FileButton
+          accept="application/json,.json"
+          onChange={(file) => {
+            if (file) handleFlowImportFile(file, params);
+          }}
+        >
+          {(props) => (
+            <Button {...props} type="button" variant="default" aria-label="Import flow JSON">
+              Import
+            </Button>
+          )}
+        </FileButton>
       </div>
       {(schemaTransferError || schemaLoadError) && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">

@@ -1,7 +1,9 @@
-// HelpPanel.tsx —— 站内帮助弹层（#52：上下文帮助从占位链接接到真实内容）。
-// 所有帮助入口（对象列表、设置头、维护页、顶部 帮助 菜单）经 useHelp 打开本弹层，
-// 内容来自 lib/help.ts 的 HELP_TOPICS，落点始终在站内。
+/**
+ * @module web/src/components/HelpPanel
+ * In-app contextual help modal, context provider, and topbar help menu items.
+ */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { HELP_MENU, HELP_TOPICS, type HelpTopic } from "../lib/help";
@@ -42,12 +44,18 @@ interface HelpApi {
 
 const HelpCtx = createContext<HelpApi | null>(null);
 
+/**
+ * Returns the in-app help modal controller from {@link HelpProvider}.
+ */
 export function useHelp(): HelpApi {
   const ctx = useContext(HelpCtx);
   if (!ctx) throw new Error("useHelp must be used within <HelpProvider>");
   return ctx;
 }
 
+/**
+ * Context provider that mounts the active {@link HelpPanel} modal on demand.
+ */
 export function HelpProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ topic: HelpTopic; returnFocus: HTMLElement | null } | null>(null);
   const close = useCallback(() => setState(null), []);
@@ -109,7 +117,7 @@ export function HelpMenu({
   return (
     <div className="py-1">
       {HELP_MENU.map(({ topic, label }) => (
-        <button
+        <UnstyledButton
           key={topic}
           type="button"
           role="menuitem"
@@ -120,7 +128,7 @@ export function HelpMenu({
           }}
         >
           {t(HELP_TOPIC_LABEL_KEYS[topic], { defaultValue: label })}
-        </button>
+        </UnstyledButton>
       ))}
     </div>
   );
