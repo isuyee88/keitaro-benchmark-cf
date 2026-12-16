@@ -165,19 +165,46 @@ describe("FE-P1c flow action convergence", () => {
         'data-testid="monitoring-add"',
         "data-testid={`monitoring-run-${task.id}`}",
         "data-testid={`monitoring-delete-${task.id}`}",
+        "data-testid={`monitoring-edit-${task.id}`}",
         'data-testid="monitoring-save"',
+        "disabled={deleteTask.isPending || runTask.isPending}",
+        "disabled={runTask.isPending || deleteTask.isPending}",
+        "disabled={saveTask.isPending}",
+        "disabled={offset === 0 || history.isFetching}",
+        "disabled={history.isFetching || history.isError || offset + HISTORY_LIMIT >= total}",
         'variant="light"',
         'color="red"',
+        'aria-label={t("flowMonitoring.prevAria")}',
         'aria-label={t("flowMonitoring.nextAria")}',
       ],
     ],
     [
       "web/src/components/FlowFavouriteInsert.tsx",
-      ["component={Link}", "to={`/flows/${insert.data.row.id}`}", "Insert favourite", 'type="submit"', '"Insert Flow"'],
+      [
+        "component={Link}",
+        "to={`/flows/${insert.data.row.id}`}",
+        "Insert favourite",
+        'type="submit"',
+        '"Insert Flow"',
+        'aria-label="Previous page"',
+        'aria-label="Next page"',
+        "disabled={page <= 1 || catalogue.isFetching || insert.isPending}",
+        "disabled={page * pageSize >= total || catalogue.isFetching || insert.isPending}",
+        'className="mt-2"',
+        "!selectedVisible ||",
+        "failure?.unknown === true",
+      ],
     ],
     [
       "web/src/components/FlowAttachDialog.tsx",
-      ['data-testid="flow-attach-submit"', "footer=", 'type="submit"', "flowsQ.refetch()"],
+      [
+        'data-testid="flow-attach-submit"',
+        "footer=",
+        'type="submit"',
+        "disabled={chosen.length === 0 || attach.isPending}",
+        'className="mt-2"',
+        "flowsQ.refetch()",
+      ],
     ],
   ];
   for (const [file, markers] of files) {
@@ -186,6 +213,8 @@ describe("FE-P1c flow action convergence", () => {
       expect(source).toContain('from "@mantine/core"');
       expect(source).not.toContain(LEGACY_BTN);
       expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      // 整文件不得残留原生 button 标签（防止控件被换回裸按钮仍过守卫）。
+      expect(source).not.toMatch(/<\/?button[\s>]/);
       for (const marker of markers) expect(source, `${file} marker ${marker}`).toContain(marker);
     });
   }
