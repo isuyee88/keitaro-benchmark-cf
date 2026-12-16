@@ -35,6 +35,7 @@ import {
   workbenchEntityRows,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/offer-config";
+import { handleOfferProbeOutcome, probeOfferLink } from "../lib/offer-link-probe";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
@@ -240,6 +241,30 @@ async function createEntityObject(
     await invalidateConfigForEntity(c.env, name, String(newId), "admin");
   // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
   if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
+  if (name === "offers" && serialized && c.env.ENVIRONMENT !== "test") {
+    try {
+      c.executionCtx.waitUntil(
+        probeOfferLink(String(serialized.url)).then((probe) =>
+          handleOfferProbeOutcome(
+            c.env.DB,
+            c.env.DOMAIN_CONFIG_CACHE,
+            { FEISHU_WEBHOOK_URL: c.env.FEISHU_WEBHOOK_URL },
+            {
+              id: String(serialized.id),
+              name: String(serialized.name),
+              url: String(serialized.url),
+              on_dead_link: typeof serialized.on_dead_link === "string" ? serialized.on_dead_link : null,
+              alternative_offer_id:
+                serialized.alternative_offer_id != null ? String(serialized.alternative_offer_id) : null,
+            },
+            probe,
+          ),
+        ),
+      );
+    } catch {
+      /* no executionCtx in unit tests */
+    }
+  }
   const nextBookmark = d1BookmarkOf(writeDb);
   if (nextBookmark) c.header("x-d1-bookmark", nextBookmark);
   return c.json({ ok: true, row: serialized }, 201);
@@ -1324,6 +1349,31 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       } catch {
         return c.json({ ok: false, status: 503, error: "Offer capacity unavailable" }, 503);
       }
+    });
+
+    r.post("/:id/probe", async (c) => {
+      const id = c.req.param("id");
+      const row = await queryOne<Record<string, unknown>>(
+        c.env.DB,
+        "SELECT id, name, url, on_dead_link, alternative_offer_id FROM offers WHERE id = ? AND archived_at IS NULL",
+        [id],
+      );
+      if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+      const probe = await probeOfferLink(String(row.url));
+      const outcome = await handleOfferProbeOutcome(
+        c.env.DB,
+        c.env.DOMAIN_CONFIG_CACHE,
+        { FEISHU_WEBHOOK_URL: c.env.FEISHU_WEBHOOK_URL },
+        {
+          id: String(row.id),
+          name: String(row.name),
+          url: String(row.url),
+          on_dead_link: typeof row.on_dead_link === "string" ? row.on_dead_link : null,
+          alternative_offer_id: row.alternative_offer_id != null ? String(row.alternative_offer_id) : null,
+        },
+        probe,
+      );
+      return c.json({ ok: true, probe, outcome });
     });
 
     // #544 (K4)：Offer CSV 批量导入（update-or-create / 单一端点）。

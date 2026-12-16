@@ -148,9 +148,7 @@ export function OfferSpecsPanel({
                 { value: "ignore", label: "仅记录状态，不告警不暂停" },
               ]}
               value={onDeadLink}
-              onChange={(v) =>
-                onDeadLinkChange(v === "alert_only" || v === "ignore" ? v : "pause_and_fallback")
-              }
+              onChange={(v) => onDeadLinkChange(v === "alert_only" || v === "ignore" ? v : "pause_and_fallback")}
               allowDeselect={false}
             />
           </div>
@@ -201,8 +199,7 @@ export function OfferSpecsPanel({
               </div>
               {probe.domains.length > 2 && (
                 <div>
-                  中间跳域名 (dns-prefetch):{" "}
-                  <code>{probe.domains.slice(1, probe.domains.length - 1).join(", ")}</code>
+                  中间跳域名 (dns-prefetch): <code>{probe.domains.slice(1, probe.domains.length - 1).join(", ")}</code>
                 </div>
               )}
               {probe.finalUrl && (
@@ -288,13 +285,7 @@ export function OfferSpecsPanel({
               <Button type="button" size="xs" variant="subtle" onClick={() => setBulkOpen((v) => !v)}>
                 {bulkOpen ? "收起批量粘贴" : "批量粘贴解析"}
               </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="light"
-                onClick={addSpecRow}
-                disabled={meta.specs.length >= 50}
-              >
+              <Button type="button" size="xs" variant="light" onClick={addSpecRow} disabled={meta.specs.length >= 50}>
                 + 新增规格行
               </Button>
             </Group>

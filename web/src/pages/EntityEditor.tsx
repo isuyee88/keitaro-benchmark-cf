@@ -40,6 +40,7 @@ import { CURRENCIES, ianaTimeZoneIds } from "../../../shared/option-registry";
 import CountryJsonField from "../components/CountryJsonField";
 import OfferSettingsEditor from "../components/OfferSettingsEditor";
 import OfferValuesEditor from "../components/OfferValuesEditor";
+import { OfferSpecsPanel } from "../components/OfferSpecsPanel";
 import RowsEditor from "../components/RowFieldEditor";
 import FlowPoolEditor from "../components/FlowPoolEditor";
 import FlowMonitoringPanel from "../components/FlowMonitoringPanel";
@@ -176,6 +177,7 @@ const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     ],
     Settings: ["group_name", "network_id", "offer_type", "redirect_type", "settings", "country"],
     Values: ["values_json"],
+    "Product & Probe": ["metadata_json", "outbound_mode", "hide_referer", "probe_status_json", "on_dead_link"],
     Notes: ["notes"],
   },
   flows: {
@@ -2098,6 +2100,34 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
               onChange={(next) => setForm((current) => ({ ...current, [key]: next }))}
             />
           );
+        }
+        if (name === "offers" && key === "metadata_json") {
+          return (
+            <OfferSpecsPanel
+              key={key}
+              offerId={isNew ? undefined : id}
+              metadataJson={String(form.metadata_json ?? "")}
+              onMetadataChange={(next) => setForm((current) => ({ ...current, metadata_json: next }))}
+              outboundMode={form.outbound_mode === "redirect_302" ? "redirect_302" : "direct"}
+              onOutboundModeChange={(next) => setForm((current) => ({ ...current, outbound_mode: next }))}
+              hideReferer={Number(form.hide_referer) === 1}
+              onHideRefererChange={(next) => setForm((current) => ({ ...current, hide_referer: next ? 1 : 0 }))}
+              onDeadLink={
+                form.on_dead_link === "alert_only" || form.on_dead_link === "ignore"
+                  ? form.on_dead_link
+                  : "pause_and_fallback"
+              }
+              onDeadLinkChange={(next) => setForm((current) => ({ ...current, on_dead_link: next }))}
+              probeStatusJson={String(form.probe_status_json ?? "")}
+              onProbeUpdated={(nextProbe) => setForm((current) => ({ ...current, probe_status_json: nextProbe }))}
+            />
+          );
+        }
+        if (
+          name === "offers" &&
+          (key === "outbound_mode" || key === "hide_referer" || key === "probe_status_json" || key === "on_dead_link")
+        ) {
+          return null;
         }
         if (name === "sources" && key === "s2s_statuses") {
           return (

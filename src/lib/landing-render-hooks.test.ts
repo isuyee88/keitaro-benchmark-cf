@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildDirectOutboundUrl,
-  buildPreconnectLinksHtml,
-  injectLandingRenderHooks,
-} from "./landing-render-hooks";
+import { buildDirectOutboundUrl, buildPreconnectLinksHtml, injectLandingRenderHooks } from "./landing-render-hooks";
 
 describe("src/lib/landing-render-hooks", () => {
   it("builds preconnect for first/last hop and dns-prefetch for intermediate hops without prefetching", () => {
@@ -40,7 +36,8 @@ describe("src/lib/landing-render-hooks", () => {
   });
 
   it("injects preconnect, no-referrer meta, and sendBeacon script into landing HTML", () => {
-    const doc = "<html><head><title>Test</title></head><body><a data-tc-direct=\"1\" href=\"https://go.pb.com/?sub={click_id}\">Buy</a></body></html>";
+    const doc =
+      '<html><head><title>Test</title></head><body><a data-tc-direct="1" href="https://go.pb.com/?sub={click_id}">Buy</a></body></html>';
     const out = injectLandingRenderHooks(doc, {
       probe: { firstHopDomain: "go.pb.com", lastHopDomain: "brand.com" },
       hideReferer: true,

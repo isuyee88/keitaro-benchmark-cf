@@ -205,11 +205,10 @@ export async function handleOfferProbeOutcome(
 
     let actionTaken = "仅记录异常状态";
     if (policy === "pause_and_fallback") {
-      await executeSql(
-        db,
-        "UPDATE offers SET status = 'paused', updated_at = ? WHERE id = ? AND status = 'active'",
-        [nowIso, offer.id],
-      );
+      await executeSql(db, "UPDATE offers SET status = 'paused', updated_at = ? WHERE id = ? AND status = 'active'", [
+        nowIso,
+        offer.id,
+      ]);
       paused = true;
       if (offer.alternative_offer_id != null && String(offer.alternative_offer_id).trim() !== "") {
         const alt = await queryOne<{ id: string | number; status: string }>(
