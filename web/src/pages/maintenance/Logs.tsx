@@ -526,16 +526,13 @@ export default function Logs() {
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="page-title !mb-0">{t("maintenance.logs.title", { defaultValue: "Logs" })}</h1>
-        <a
+        <button
+          type="button"
           className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open("logs");
-          }}
+          onClick={() => help.open("logs")}
         >
           {t("maintenance.logs.help", { defaultValue: "How to work with logs?" })}
-        </a>
+        </button>
       </header>
 
       <div
@@ -554,7 +551,7 @@ export default function Logs() {
             aria-controls="logs-panel"
             tabIndex={tab === tabValue ? 0 : -1}
             onClick={() => switchTab(tabValue)}
-            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 pb-2 ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 py-2.5 ${
               tab === tabValue
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"
