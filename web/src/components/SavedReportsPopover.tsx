@@ -1,7 +1,7 @@
 /**
  * SavedReportsPopover.tsx —— #492 Create Report 报表保存 / 加载 / 删除面板（Mantine 9 Popover）。
  */
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import {
 } from "../lib/report";
 import { Icon } from "./icons";
 import ConfirmDialog from "./ConfirmDialog";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 function PresetList({
   presets,
@@ -219,6 +220,25 @@ function DeletePresetDialog({
   );
 }
 
+function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Popover.Target>
+      <button
+        type="button"
+        className="tc-btn tc-icon-btn"
+        data-testid="saved-reports-trigger"
+        title={t("report.create.savedReportsOnPanel")}
+        aria-label={t("report.create.savedReportsOnPanel")}
+        aria-expanded={opened}
+        onClick={onToggle}
+      >
+        <Icon name="columns" width={18} height={18} className="mx-auto" />
+      </button>
+    </Popover.Target>
+  );
+}
+
 export default function SavedReportsPopover({
   currentConfig,
   canSave,
@@ -232,6 +252,9 @@ export default function SavedReportsPopover({
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SavedReportPreset | null>(null);
+  const depth = useContext(DialogDepth);
+  // #1545：面板展开时作为 dialog 栈顶浮层独占 Escape（只收起面板，不惊动下层页面）。
+  useEscapeLayer(() => setOpened(false), opened);
   const { listQ, saveM, deleteM, errorMsg } = useSavedReportsState(opened);
 
   const handleSave = () => {
@@ -248,23 +271,15 @@ export default function SavedReportsPopover({
         position="bottom-start"
         width={320}
         withinPortal
+        returnFocus
+        // Esc 统一由 useEscapeLayer（dialog 栈顶）处理，关闭 Mantine 自带 Escape 监听避免重复关闭。
+        closeOnEscape={false}
+        zIndex={popupZIndex(depth)}
         middlewares={{ flip: true, shift: { padding: 12 } }}
         withArrow
         shadow="md"
       >
-        <Popover.Target>
-          <button
-            type="button"
-            className="tc-btn tc-icon-btn"
-            data-testid="saved-reports-trigger"
-            title={t("report.create.savedReportsOnPanel")}
-            aria-label={t("report.create.savedReportsOnPanel")}
-            aria-expanded={opened}
-            onClick={() => setOpened((v) => !v)}
-          >
-            <Icon name="columns" width={18} height={18} className="mx-auto" />
-          </button>
-        </Popover.Target>
+        <SavedReportsTrigger opened={opened} onToggle={() => setOpened((v) => !v)} />
         <Popover.Dropdown style={{ maxWidth: "calc(100vw - 24px)" }}>
           <SavedReportsDropdownContent
             name={name}

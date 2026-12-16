@@ -58,7 +58,8 @@ export default function Modal({
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
-  width?: 500 | 800;
+  /** 500 / 800 为既有预设；也允许显式像素宽度（如 MAB 720），保持各调用方既有视觉宽度。 */
+  width?: number;
   /** mutation/save 进行中：忽略 Esc / X / 遮罩 / 外部点击，避免隐藏进行中的结果。 */
   closeDisabled?: boolean;
 }) {

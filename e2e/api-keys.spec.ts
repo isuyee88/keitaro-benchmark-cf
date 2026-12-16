@@ -24,9 +24,10 @@ interface KeysFixtureState {
   revokes: number[];
   failCreate: boolean;
   failRevoke: boolean;
+  failList: boolean;
 }
 
-async function openApiKeys(page: Page, clipboard: "ok" | "fail" = "ok") {
+async function openApiKeys(page: Page, clipboard: "ok" | "fail" = "ok", options: { failList?: boolean } = {}) {
   await page.addInitScript((mode: string) => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -64,6 +65,7 @@ async function openApiKeys(page: Page, clipboard: "ok" | "fail" = "ok") {
     revokes: [],
     failCreate: false,
     failRevoke: false,
+    failList: options.failList ?? false,
   };
   await page.route("**/api/admin/users", (route) =>
     route.fulfill({
@@ -73,7 +75,11 @@ async function openApiKeys(page: Page, clipboard: "ok" | "fail" = "ok") {
   await page.route("**/api/admin/users/1/api-keys**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (request.method() === "GET") return route.fulfill({ json: { ok: true, apiKeys: state.keys } });
+    if (request.method() === "GET") {
+      if (state.failList)
+        return route.fulfill({ status: 503, json: { ok: false, error: "API keys temporarily unavailable" } });
+      return route.fulfill({ json: { ok: true, apiKeys: state.keys } });
+    }
     if (request.method() === "POST" && path.endsWith("/api-keys")) {
       const body = request.postDataJSON() as { name: string };
       state.creates.push(body);
@@ -264,4 +270,20 @@ test("#1546 撤销 API key：错误 role=alert、成功后清旧错误并刷新�
   await expect.poll(() => state.revokes.length).toBe(2);
   await expect(page.getByTestId("api-key-status-1")).toHaveText("revoked");
   await expect(page.getByTestId("api-keys-error")).toHaveCount(0);
+});
+
+// #1545 残余：ApiKeysModal 关闭入口移入 Modal footer；列表加载失败提供 Retry。
+test("#1545 API key 列表加载失败可重试；关闭入口在 footer", async ({ page }) => {
+  const state = await openApiKeys(page, "ok", { failList: true });
+  await expect(page.getByTestId("api-keys-retry")).toBeVisible();
+  await expect(page.getByTestId("api-key-list")).toContainText("API keys temporarily unavailable");
+  const close = page.getByTestId("modal-footer").getByTestId("api-keys-close");
+  await expect(close).toBeVisible();
+
+  state.failList = false;
+  await page.getByTestId("api-keys-retry").click();
+  await expect(page.getByTestId("api-key-list")).toContainText("Existing key");
+  await expect(page.getByTestId("api-keys-retry")).toHaveCount(0);
+  await close.click();
+  await expect(page.getByTestId("api-keys-modal")).toHaveCount(0);
 });

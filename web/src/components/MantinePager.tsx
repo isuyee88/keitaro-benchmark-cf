@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { ActionIcon, Button, Group, Pagination, Select, Text } from "@mantine/core";
+import { ActionIcon, Button, Group, Pagination, Text } from "@mantine/core";
 
 import { Icon } from "./icons";
+import StackedSelect from "./StackedSelect";
 import { createPrefetchHandlers } from "../lib/prefetch";
 import { useTranslation } from "react-i18next";
 
@@ -139,7 +140,7 @@ export default function MantinePager({
           }
         />
       )}
-      <Select
+      <StackedSelect
         aria-label={sizeLabel}
         data={pageSizeOptions.map((n) => String(n))}
         value={String(pageSize)}

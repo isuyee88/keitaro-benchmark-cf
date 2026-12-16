@@ -2094,6 +2094,8 @@
   "postback.getTemplate": "GET request template",
   "postback.postTemplate": "JSON POST request template",
   "postback.clipboardUnavailable": "Clipboard unavailable; select and copy manually.",
+  "postback.discardTitle": "Discard unsaved changes?",
+  "postback.discardMessage": "You have unsaved postback alias changes. Discard them and close?",
   "rowField.repair": "{{label}} rows could not be read as JSON. Repair the original text below; it has not been cleared.",
   "rowField.repairAria": "{{label}} rows JSON (repair)",
   "rowField.nameAria": "{{label}} name {{n}}",

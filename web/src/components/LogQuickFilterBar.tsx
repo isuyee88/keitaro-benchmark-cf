@@ -1,16 +1,15 @@
 // 日志页工具栏快捷过滤区（DateRange Presets/日历直出 + 桌面端 Mantine 9 Select 3 维快捷筛选），与 FilterDialog 共享 filters / dateRange 状态。
 // #1148：Campaign/Offer 改为远程搜索（服务端 q=），替换 listAllEntities 全量目录拉取。
 // #1549：工具栏文案/aria 全部走 i18n；自定义区间标签按 UTC+8 日界显示（与 DateRange 输入口径一致）。
-import { useContext, useState } from "react";
-import { Select, type SelectProps } from "@mantine/core";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FilterRule } from "../../../shared/table-filters";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
 import { isoToDateTimeLocal } from "../lib/calendar";
 import { rangeLabel } from "../lib/report";
-import { DialogDepth, dropdownZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import { Icon } from "./icons";
+import StackedSelect from "./StackedSelect";
 
 const QUICK_COUNTRIES = ["US", "GB", "CA", "DE", "FR", "AU", "BR", "IN", "JP", "SG", "NL", "ID", "TH", "VN"] as const;
 
@@ -42,22 +41,6 @@ function thirdQuickData(scope: "clicks" | "conversions", t: ReturnType<typeof us
       ];
 }
 
-/** #1545：受控 dropdown 入栈的 Mantine Select；展开时由栈顶独占 Escape，只收起下拉。 */
-function StackedSelect({ depth, ...props }: SelectProps & { depth: number }) {
-  const [open, setOpen] = useState(false);
-  useEscapeLayer(() => setOpen(false), open);
-  return (
-    <Select
-      {...props}
-      size="sm"
-      dropdownOpened={open}
-      onDropdownOpen={() => setOpen(true)}
-      onDropdownClose={() => setOpen(false)}
-      comboboxProps={{ zIndex: dropdownZIndex(depth) }}
-    />
-  );
-}
-
 function DesktopQuickSelects({
   scope,
   filters,
@@ -70,7 +53,6 @@ function DesktopQuickSelects({
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
 }) {
   const { t } = useTranslation();
-  const depth = useContext(DialogDepth);
   const campaigns = useRemoteEntityOptions("campaigns", currentEqualsValue(filters, "campaignId"));
   const offers = useRemoteEntityOptions("offers", currentEqualsValue(filters, "offerId"));
 
@@ -80,7 +62,7 @@ function DesktopQuickSelects({
   return (
     <div className="hidden min-w-0 flex-1 items-center gap-2 lg:flex">
       <StackedSelect
-        depth={depth}
+        size="sm"
         className="tc-quick-select"
         clearable
         searchable
@@ -96,7 +78,7 @@ function DesktopQuickSelects({
         onChange={(val) => onApply(upsertEqualsFilter(filters, "campaignId", val), dateRange)}
       />
       <StackedSelect
-        depth={depth}
+        size="sm"
         className="tc-quick-select"
         clearable
         searchable
@@ -112,7 +94,7 @@ function DesktopQuickSelects({
         onChange={(val) => onApply(upsertEqualsFilter(filters, "offerId", val), dateRange)}
       />
       <StackedSelect
-        depth={depth}
+        size="sm"
         className="tc-quick-select tc-quick-select-sm"
         clearable
         searchable={scope === "clicks"}
