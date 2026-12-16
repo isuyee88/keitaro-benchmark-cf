@@ -21,12 +21,7 @@ export const MONOLITH_BASELINE = new Set([]);
  * Pre-existing bare suppression directives without inline/preceding justification comments.
  * Any NEW unjustified `@ts-ignore`, `@ts-expect-error`, or `eslint-disable` fails the gate.
  */
-export const SUPPRESSION_BASELINE = new Set([
-  "web/src/components/DateRange.tsx:224",
-  "web/src/components/FlowBotUaEditor.tsx:30",
-  "web/src/components/SearchObjectHits.tsx:27",
-  "web/src/lib/bulk-group.ts:118",
-]);
+export const SUPPRESSION_BASELINE = new Set([]);
 
 /**
  * Shared UI primitive wrappers allowed to render raw HTML controls/tables internally.
@@ -43,8 +38,8 @@ export const ALLOWED_UI_WRAPPERS = new Set([
  * Ratchet ceiling for raw HTML `<button>`, `<select>`, `<input>`, `<table>` occurrences
  * in `web/src/` outside `ALLOWED_UI_WRAPPERS` (after Wave 1 Logs.tsx migration).
  */
-export const RAW_HTML_TOTAL_BASELINE = 264;
-export const RAW_HTML_FILES_BASELINE = 75;
+export const RAW_HTML_TOTAL_BASELINE = 0;
+export const RAW_HTML_FILES_BASELINE = 0;
 
 const SKIP_DIRS = new Set([
   "node_modules",
