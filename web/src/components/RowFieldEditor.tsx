@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type FocusEvent } from "react";
 import { Textarea } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { parseRowEntries, type RowEntry } from "../lib/entity-editor-json";
 
@@ -30,6 +31,7 @@ export function RowsEditor({
   /** 常用宏标记（如 {click_id}）：下方一键追加到“最近编辑”行的 value；无行时新建一行。 */
   macros?: string[];
 }) {
+  const { t } = useTranslation();
   const parsed = parseRowEntries(value);
   const repairErrorId = useId();
   // 本地保留空行，避免“点 Add 后尚未命名就被序列化过滤掉”。
@@ -71,10 +73,10 @@ export function RowsEditor({
     return (
       <div className="space-y-2" data-testid={`rows-${label.toLowerCase().replace(/\s+/g, "-")}-repair`}>
         <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
-          {label} rows could not be read as JSON. Repair the original text below; it has not been cleared.
+          {t("rowField.repair", { label })}
         </p>
         <Textarea
-          aria-label={`${label} rows JSON (repair)`}
+          aria-label={t("rowField.repairAria", { label })}
           aria-invalid
           aria-describedby={repairErrorId}
           autosize
@@ -95,50 +97,50 @@ export function RowsEditor({
       {rows.map((row, idx) => (
         <div key={idx} className="flex items-center gap-2">
           <input
-            aria-label={`${label} name ${idx + 1}`}
+            aria-label={t("rowField.nameAria", { label, n: idx + 1 })}
             className="tc-input w-[40%]"
-            placeholder="name"
+            placeholder={t("rowField.placeholderName")}
             value={row.name}
             onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
           />
           <input
-            aria-label={`${label} value ${idx + 1}`}
+            aria-label={t("rowField.valueAria", { label, n: idx + 1 })}
             className="tc-input min-w-0 flex-1"
-            placeholder={urlValues ? "https://…" : "value"}
+            placeholder={urlValues ? "https://…" : t("rowField.placeholderValue")}
             value={row.value}
             onFocus={() => setActiveIdx(idx)}
             onChange={(e) => commit(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
           />
           <button
             type="button"
-            aria-label={`Remove ${label} ${idx + 1}`}
+            aria-label={t("rowField.removeAria", { label, n: idx + 1 })}
             className="tc-btn"
             onClick={() => commit(rows.filter((_, i) => i !== idx))}
           >
-            Remove
+            {t("common.remove")}
           </button>
         </div>
       ))}
       <button
         type="button"
         className="tc-btn"
-        aria-label={`Add ${label}`}
+        aria-label={t("rowField.addAria", { label })}
         onClick={() => setRows([...rows, { name: "", value: "" }])}
       >
-        Add row
+        {t("rowField.addRow")}
       </button>
       {macros && macros.length > 0 && (
         <div
           className="flex flex-wrap items-center gap-1.5"
           data-testid={`macros-${label.toLowerCase().replace(/\s+/g, "-")}`}
         >
-          <span className="text-xs text-[var(--tc-muted)]">Macros:</span>
+          <span className="text-xs text-[var(--tc-muted)]">{t("rowField.macros")}</span>
           {macros.map((token) => (
             <button
               key={token}
               type="button"
               className="rounded border border-[var(--tc-border)] px-1.5 py-0.5 font-mono text-xs text-[var(--tc-text)] hover:bg-[var(--tc-hover)]"
-              aria-label={`Append macro ${token}`}
+              aria-label={t("rowField.appendMacro", { token })}
               onClick={() => appendMacro(token)}
             >
               {token}

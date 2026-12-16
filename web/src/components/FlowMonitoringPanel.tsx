@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
+import { formatDateTime } from "../lib/display-format";
 import MonitoringTaskFields from "./MonitoringTaskFields";
 import ConfirmDialog from "./ConfirmDialog";
 import TcDataTable from "./TcDataTable";
@@ -31,7 +33,7 @@ interface MonitoringEvent {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const formatTime = (value: string) => value.slice(0, 19).replace("T", " ") + " UTC";
+const formatTime = (value: string) => formatDateTime(value, { zone: "UTC" }) || value;
 const HISTORY_LIMIT = 20;
 // #1546：只有纯只读检查（do_nothing）可以「Run now」直接执行；其余 action 都会改变外部状态
 // （disable_flow / replace_direct_url / grab_from_page / webhook 等），必须先确认目标与动作。
@@ -53,6 +55,7 @@ export default function FlowMonitoringPanel({
   onFlowChanged: () => void;
   onReloadFlow: () => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const [taskForm, setTaskForm] = useState<TaskForm | null>(null);
   const [editing, setEditing] = useState<{ id: number; revision?: string } | null>(null);
@@ -140,12 +143,9 @@ export default function FlowMonitoringPanel({
           data-testid="monitoring-flow-changed"
           className="space-y-2 rounded border border-[var(--tc-border)] p-3 text-sm"
         >
-          <p>
-            Monitoring changed this Flow. Your unsaved draft has been kept. Reload the latest Flow before saving;
-            reloading replaces the draft.
-          </p>
+          <p>{t("flowMonitoring.changed")}</p>
           <button type="button" className="tc-btn" disabled={reloadFlow.isPending} onClick={() => reloadFlow.mutate()}>
-            {reloadFlow.isPending ? "Reloading Flow…" : "Reload latest Flow"}
+            {reloadFlow.isPending ? t("flowMonitoring.reloading") : t("flowMonitoring.reloadLatest")}
           </button>
         </div>
       )}
@@ -156,28 +156,28 @@ export default function FlowMonitoringPanel({
           className="space-y-1 rounded border border-[var(--tc-border)] p-3 text-sm"
         >
           {runTask.isPending ? (
-            <p>Running monitoring task…</p>
+            <p>{t("flowMonitoring.running")}</p>
           ) : (
             feedback && (
               <>
                 <p>
-                  Condition: {feedback.outcome}
+                  {t("flowMonitoring.conditionPrefix")}
+                  {feedback.outcome}
                   {feedback.cause ? ` · ${feedback.cause}` : ""}
                 </p>
                 <p>
-                  Action: {actionState}
+                  {t("flowMonitoring.actionPrefix")}
+                  {actionState}
                   {feedback.actionReason ? ` · ${feedback.actionReason}` : ""}
                 </p>
-                {feedback.recordingState === "unavailable" && (
-                  <p>History recording is unavailable. The action result above still applies.</p>
-                )}
+                {feedback.recordingState === "unavailable" && <p>{t("flowMonitoring.historyUnavailable")}</p>}
               </>
             )
           )}
         </div>
       )}
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">Tasks</span>
+        <span className="text-sm font-medium">{t("flowMonitoring.tasks")}</span>
         <button
           type="button"
           className="tc-btn"
@@ -189,12 +189,12 @@ export default function FlowMonitoringPanel({
             setError("");
           }}
         >
-          Add task
+          {t("flowMonitoring.addTask")}
         </button>
       </div>
       {tasks.isPending ? (
         <p role="status" className="text-sm">
-          Loading monitoring tasks…
+          {t("flowMonitoring.loadingTasks")}
         </p>
       ) : tasks.isError ? (
         <div className="space-y-2 text-sm">
@@ -202,14 +202,14 @@ export default function FlowMonitoringPanel({
             {message(tasks.error)}
           </p>
           <button type="button" className="tc-btn" onClick={() => void tasks.refetch()}>
-            Retry tasks
+            {t("flowMonitoring.retryTasks")}
           </button>
         </div>
       ) : (
         <>
           {(tasks.data?.tasks ?? []).length === 0 && !taskForm && (
             <p className="text-sm text-[var(--tc-muted)]" data-testid="flow-monitoring-empty">
-              There are no tasks for monitoring yet.
+              {t("flowMonitoring.emptyTasks")}
             </p>
           )}
           <div className="space-y-2">
@@ -220,18 +220,24 @@ export default function FlowMonitoringPanel({
                 className="flex flex-wrap items-center gap-2 rounded border border-[var(--tc-border)] px-3 py-2 text-sm"
               >
                 <span className="min-w-0 max-w-[16rem] truncate" data-testid={`monitoring-target-${task.id}`}>
-                  {task.target_type === "url" ? task.target_value : `Offer #${task.target_value}`}
+                  {task.target_type === "url"
+                    ? task.target_value
+                    : t("flowMonitoring.offerTarget", { id: task.target_value })}
                 </span>
                 <span className="text-[var(--tc-muted)]">
                   {monitoringConditionLabel(task.condition_type)}
                   {task.condition_value ? ` "${task.condition_value}"` : ""} → {monitoringActionLabel(task.action_type)}{" "}
-                  · every {task.interval_minutes}m
+                  · {t("flowMonitoring.every", { minutes: task.interval_minutes })}
                 </span>
                 {task.state === "paused" && (
-                  <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">Paused</span>
+                  <span className="rounded bg-[var(--tc-border)] px-1.5 py-0.5 text-xs">
+                    {t("flowMonitoring.paused")}
+                  </span>
                 )}
                 <span className="ml-auto text-[var(--tc-muted)]" data-testid={`monitoring-result-${task.id}`}>
-                  {task.last_run_at ? `${task.last_result ?? ""} · ${formatTime(task.last_run_at)}` : "never run"}
+                  {task.last_run_at
+                    ? `${task.last_result ?? ""} · ${formatTime(task.last_run_at)}`
+                    : t("flowMonitoring.neverRun")}
                 </span>
                 <button
                   type="button"
@@ -243,7 +249,7 @@ export default function FlowMonitoringPanel({
                     else runTask.mutate(task);
                   }}
                 >
-                  Run now
+                  {t("flowMonitoring.runNow")}
                 </button>
                 <button
                   type="button"
@@ -256,7 +262,7 @@ export default function FlowMonitoringPanel({
                     setError("");
                   }}
                 >
-                  Edit
+                  {t("common.edit")}
                 </button>
                 <button
                   type="button"
@@ -265,7 +271,7 @@ export default function FlowMonitoringPanel({
                   disabled={deleteTask.isPending || runTask.isPending}
                   onClick={() => setPendingDeleteId(task.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </button>
               </div>
             ))}
@@ -286,7 +292,7 @@ export default function FlowMonitoringPanel({
                 setEditing(null);
               }}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -314,20 +320,24 @@ export default function FlowMonitoringPanel({
                 })
               }
             >
-              {saveTask.isPending ? "Saving task…" : editing ? "Save task" : "Create task"}
+              {saveTask.isPending
+                ? t("flowMonitoring.savingTask")
+                : editing
+                  ? t("flowMonitoring.saveTask")
+                  : t("flowMonitoring.createTask")}
             </button>
           </div>
         </div>
       )}
       <section
         data-testid="monitoring-history"
-        aria-label="Run history"
+        aria-label={t("flowMonitoring.historyAria")}
         className="space-y-3 border-t border-[var(--tc-border)] pt-3"
       >
-        <h3 className="text-sm font-medium">Run history</h3>
+        <h3 className="text-sm font-medium">{t("flowMonitoring.historyAria")}</h3>
         {history.isFetching ? (
           <p role="status" className="text-sm">
-            Loading monitoring history…
+            {t("flowMonitoring.loadingHistory")}
           </p>
         ) : history.isError ? (
           <div className="space-y-2 text-sm">
@@ -335,35 +345,35 @@ export default function FlowMonitoringPanel({
               {message(history.error)}
             </p>
             <button type="button" className="tc-btn" onClick={() => void history.refetch()}>
-              Retry history
+              {t("flowMonitoring.retryHistory")}
             </button>
           </div>
         ) : events.length === 0 ? (
-          <p className="text-sm text-[var(--tc-muted)]">No monitoring runs yet.</p>
+          <p className="text-sm text-[var(--tc-muted)]">{t("flowMonitoring.noRuns")}</p>
         ) : (
           <TcDataTable
             rows={events}
             getKey={(event) => event.id}
-            emptyText="No monitoring runs yet."
+            emptyText={t("flowMonitoring.noRuns")}
             columns={[
               {
                 accessor: "started_at",
-                title: "Time (UTC)",
+                title: t("flowMonitoring.colTime"),
                 render: (event) => (
                   <>
                     {formatTime(event.started_at)}
-                    {!event.completed_at && <div>In progress</div>}
+                    {!event.completed_at && <div>{t("flowMonitoring.inProgress")}</div>}
                   </>
                 ),
               },
               {
                 accessor: "task_id",
-                title: "Task / source",
+                title: t("flowMonitoring.colTaskSource"),
                 render: (event) => `#${event.task_id} · ${event.source}`,
               },
               {
                 accessor: "condition_outcome",
-                title: "Condition",
+                title: t("flowMonitoring.colCondition"),
                 render: (event) => (
                   <>
                     {event.condition_outcome}
@@ -373,7 +383,7 @@ export default function FlowMonitoringPanel({
               },
               {
                 accessor: "action_state",
-                title: "Action",
+                title: t("flowMonitoring.colAction"),
                 render: (event) => (
                   <>
                     {event.action_state}
@@ -388,31 +398,35 @@ export default function FlowMonitoringPanel({
           <button
             type="button"
             className="tc-btn"
-            aria-label="Previous history page"
+            aria-label={t("flowMonitoring.prevAria")}
             disabled={offset === 0 || history.isFetching}
             onClick={() => setOffset((current) => Math.max(0, current - HISTORY_LIMIT))}
           >
-            Previous
+            {t("flowMonitoring.prev")}
           </button>
           <span>
-            Page {Math.floor(offset / HISTORY_LIMIT) + 1} · {total} runs · {HISTORY_LIMIT} per page
+            {t("flowMonitoring.pageInfo", {
+              page: Math.floor(offset / HISTORY_LIMIT) + 1,
+              total,
+              perPage: HISTORY_LIMIT,
+            })}
           </span>
           <button
             type="button"
             className="tc-btn"
-            aria-label="Next history page"
+            aria-label={t("flowMonitoring.nextAria")}
             disabled={history.isFetching || history.isError || offset + HISTORY_LIMIT >= total}
             onClick={() => setOffset((current) => current + HISTORY_LIMIT)}
           >
-            Next
+            {t("flowMonitoring.next")}
           </button>
         </div>
       </section>
       <ConfirmDialog
         open={pendingDeleteId !== null}
-        title="Delete monitoring task"
-        message={pendingDeleteId !== null ? `Delete monitoring task #${pendingDeleteId}?` : ""}
-        confirmLabel="Delete"
+        title={t("flowMonitoring.deleteTitle")}
+        message={pendingDeleteId !== null ? t("flowMonitoring.deleteConfirm", { id: pendingDeleteId }) : ""}
+        confirmLabel={t("common.delete")}
         tone="danger"
         busy={deleteTask.isPending}
         onCancel={() => setPendingDeleteId(null)}
@@ -425,17 +439,23 @@ export default function FlowMonitoringPanel({
       />
       <ConfirmDialog
         open={pendingRun !== null}
-        title="Run monitoring task now"
+        title={t("flowMonitoring.runTitle")}
         message={
           pendingRun
-            ? `Run task #${pendingRun.id} now? Target: ${
-                pendingRun.target_type === "url" ? pendingRun.target_value : `Offer #${pendingRun.target_value}`
-              } · Condition: ${monitoringConditionLabel(pendingRun.condition_type)}${
-                pendingRun.condition_value ? ` "${pendingRun.condition_value}"` : ""
-              } → Action: ${monitoringActionLabel(pendingRun.action_type)}. This applies the action immediately and can change live traffic.`
+            ? t("flowMonitoring.runConfirm", {
+                id: pendingRun.id,
+                target:
+                  pendingRun.target_type === "url"
+                    ? pendingRun.target_value
+                    : t("flowMonitoring.offerTarget", { id: pendingRun.target_value }),
+                condition: `${monitoringConditionLabel(pendingRun.condition_type)}${
+                  pendingRun.condition_value ? ` "${pendingRun.condition_value}"` : ""
+                }`,
+                action: monitoringActionLabel(pendingRun.action_type),
+              })
             : ""
         }
-        confirmLabel="Run now"
+        confirmLabel={t("flowMonitoring.runNow")}
         tone="danger"
         busy={runTask.isPending}
         onCancel={() => setPendingRun(null)}

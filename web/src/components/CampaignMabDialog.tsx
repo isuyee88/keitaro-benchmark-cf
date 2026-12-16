@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Modal } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { useEscapeLayer } from "../lib/dialog-layer";
 import ConfirmDialog from "./ConfirmDialog";
@@ -26,20 +27,22 @@ interface MabResponse {
 }
 
 function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
+  const { t } = useTranslation();
+  const flowName = flow.flowName || t("mab.unnamed");
   return (
     <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-2.5">
       <div className="mb-1.5 text-xs font-medium text-[var(--tc-text-strong)]">
-        Flow #{flow.flowId} · {flow.flowName || "(unnamed)"}
+        {t("mab.flowHeading", { id: flow.flowId, name: flowName })}
       </div>
       <table className="w-full border-collapse text-xs">
         <thead>
           <tr className="text-left text-[var(--tc-muted)]">
-            <th className="py-1 pr-2 font-normal">Offer</th>
-            <th className="py-1 pr-2 text-right font-normal">Clicks</th>
-            <th className="py-1 pr-2 text-right font-normal">Conv</th>
-            <th className="py-1 pr-2 text-right font-normal">Rev</th>
-            <th className="py-1 pr-2 text-right font-normal">当前%</th>
-            <th className="py-1 text-right font-normal">推荐%</th>
+            <th className="py-1 pr-2 font-normal">{t("mab.colOffer")}</th>
+            <th className="py-1 pr-2 text-right font-normal">{t("mab.colClicks")}</th>
+            <th className="py-1 pr-2 text-right font-normal">{t("mab.colConv")}</th>
+            <th className="py-1 pr-2 text-right font-normal">{t("mab.colRev")}</th>
+            <th className="py-1 pr-2 text-right font-normal">{t("mab.colCurrent")}</th>
+            <th className="py-1 text-right font-normal">{t("mab.colRecommended")}</th>
           </tr>
         </thead>
         <tbody>
@@ -72,23 +75,21 @@ function MabDialogBody({
   onClose: () => void;
   onApply: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-xs text-[var(--tc-text-muted)]">
-        按近 7 天各 Offer 的贝叶斯平滑 EPC（点击收入/点击数）自动分配流量权重，高产出 Offer 自动吃到大头， 同时保留 10%
-        探索下限探测其他 Offer 是否恢复。
-      </p>
-      {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">加载点击/转化统计…</p>}
+      <p className="text-xs text-[var(--tc-text-muted)]">{t("mab.description")}</p>
+      {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">{t("mab.loading")}</p>}
       {preview.isError && <p className="text-xs text-[var(--tc-neg)]">{preview.error.message}</p>}
       {preview.data && preview.data.byFlow.length === 0 && (
-        <p className="text-xs text-[var(--tc-muted)]">该 Campaign 暂无关联的 active Flow offer 池。</p>
+        <p className="text-xs text-[var(--tc-muted)]">{t("mab.empty")}</p>
       )}
       {preview.data?.byFlow.map((flow) => (
         <MabFlowCard key={flow.flowId} flow={flow} />
       ))}
       <div className="flex justify-end gap-2">
         <button type="button" className="tc-btn" onClick={onClose}>
-          取消
+          {t("common.cancel")}
         </button>
         <button
           type="button"
@@ -97,7 +98,7 @@ function MabDialogBody({
           onClick={onApply}
           data-testid="campaign-mab-apply"
         >
-          {applying ? "Applying…" : "一键应用推荐权重"}
+          {applying ? t("mab.applying") : t("mab.applyRecommended")}
         </button>
       </div>
     </div>
@@ -116,6 +117,7 @@ function useMabOpenState(onOpenChange?: (open: boolean) => void) {
 }
 
 function useMabApply(campaignId: string | undefined) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   return useMutation<MabResponse, Error, void>({
     mutationFn: () =>
@@ -125,13 +127,17 @@ function useMabApply(campaignId: string | undefined) {
     onSuccess: (data) => {
       void qc.invalidateQueries({ queryKey: ["entity", "campaigns"] });
       notifications.show({
-        title: "MAB 权重已应用",
-        message: `已更新 ${data.applied == null ? data.offers : data.applied}/${data.offers} 处 offer 权重（${data.flows} 个 Flow）`,
+        title: t("mab.appliedTitle"),
+        message: t("mab.appliedMessage", {
+          applied: data.applied == null ? data.offers : data.applied,
+          offers: data.offers,
+          flows: data.flows,
+        }),
         color: "teal",
       });
     },
     onError: (e) => {
-      notifications.show({ title: "应用失败", message: e.message, color: "red" });
+      notifications.show({ title: t("mab.applyFailedTitle"), message: e.message, color: "red" });
     },
   });
 }
@@ -144,6 +150,7 @@ export default function CampaignMabDialog({
   /** 打开态同步给父级 Campaign 编辑器，使其 Escape 兜底不抢走弹窗（F-MODAL-02）。 */
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const { open, changeOpen } = useMabOpenState(onOpenChange);
   // #1546：一键应用会立即改写 Flow offer 池权重（影响线上流量分配）——先确认并展示影响面。
   const [pendingApply, setPendingApply] = useState(false);
@@ -162,18 +169,18 @@ export default function CampaignMabDialog({
         type="button"
         className="tc-btn text-xs"
         disabled={!campaignId}
-        title="多 Offer 智能调权：按近 7 天 EPC 分配流量权重"
+        title={t("mab.openTitle")}
         onClick={() => changeOpen(true)}
         data-testid="campaign-mab-open"
       >
-        MAB 调权
+        {t("mab.open")}
       </button>
       <Modal
         opened={open}
         onClose={() => changeOpen(false)}
         // Esc 由 dialog-layer 栈顶独占，关闭 Mantine 内置 capture 监听，避免双重关闭/事件继续冒泡。
         closeOnEscape={false}
-        title={`MAB 智能调权 · Campaign #${campaignId ?? ""}`}
+        title={t("mab.dialogTitle", { id: campaignId ?? "" })}
         centered
         size={720}
         transitionProps={{ transition: "pop", duration: 180 }}
@@ -187,13 +194,13 @@ export default function CampaignMabDialog({
       </Modal>
       <ConfirmDialog
         open={pendingApply}
-        title="一键应用 MAB 推荐权重"
+        title={t("mab.confirmTitle")}
         message={
           preview.data
-            ? `把推荐权重应用到 ${preview.data.flows} 个 Flow 的 ${preview.data.offers} 个 Offer？此操作会立即改写线上流量分配。`
-            : "把推荐权重应用到该 Campaign 关联的 Flow offer 池？此操作会立即改写线上流量分配。"
+            ? t("mab.confirmMessage", { flows: preview.data.flows, offers: preview.data.offers })
+            : t("mab.confirmMessageFallback")
         }
-        confirmLabel="应用权重"
+        confirmLabel={t("mab.confirmLabel")}
         tone="danger"
         busy={apply.isPending}
         onCancel={() => setPendingApply(false)}

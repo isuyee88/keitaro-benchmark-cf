@@ -224,7 +224,7 @@ describe("常用宏一键追加（RowsEditor macros）", () => {
     expect(rowEditor).toContain('const first = [{ name: "", value: token }];');
     expect(rowEditor).toContain("setActiveIdx(0);");
     expect(rowEditor).toContain('data-testid={`macros-${label.toLowerCase().replace(/\\s+/g, "-")}`}');
-    expect(rowEditor).toContain("aria-label={`Append macro ${token}`}");
+    expect(rowEditor).toContain('aria-label={t("rowField.appendMacro", { token })}');
     // blur-before-click 时序：焦点离开整个编辑器才重置目标行（宏条在容器内，点击不丢聚焦行）。
     expect(rowEditor).toContain("const keepRowFocus = (e: FocusEvent<HTMLDivElement>) => {");
     expect(rowEditor).toContain("containerRef.current?.contains(e.relatedTarget");
@@ -307,14 +307,19 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
 
   it("F-FORM-03：非法历史 JSON 保留原文并进入 repair 态，不在首次编辑时静默清空", () => {
     expect(rowEditor).toContain("parseRowEntries");
-    expect(rowEditor).toContain("rows could not be read as JSON");
-    expect(rowEditor).toContain("it has not been cleared");
+    // #1549 follow-up：repair 文案迁入语义 key，英文回归值保留在 locale。
+    expect(rowEditor).toContain('t("rowField.repair", { label })');
+    expect(enLocale["rowField.repair"]).toContain("rows could not be read as JSON");
+    expect(enLocale["rowField.repair"]).toContain("it has not been cleared");
     expect(s2sEditor).toContain("parseS2sEntries");
-    expect(s2sEditor).toContain("S2S postbacks could not be read as JSON");
+    expect(s2sEditor).toContain('t("s2sEditor.repair")');
+    expect(enLocale["s2sEditor.repair"]).toContain("S2S postbacks could not be read as JSON");
     expect(botUaEditor).toContain("parseBotUaPatterns");
-    expect(botUaEditor).toContain("Saved Bot UA patterns could not be read as JSON");
+    expect(botUaEditor).toContain('t("flowBotUa.repair")');
+    expect(enLocale["flowBotUa.repair"]).toContain("Saved Bot UA patterns could not be read as JSON");
     expect(landingRouting).toContain("parseLandingRoutingResult");
-    expect(landingRouting).toContain("Saved routing JSON could not be read");
+    expect(landingRouting).toContain('t("landingRouting.repair")');
+    expect(enLocale["landingRouting.repair"]).toContain("Saved routing JSON could not be read");
     // Campaign Lists 的 repair 在 EntityEditor 内完成（CampaignLists.tsx 由 #1539 并行修改，避免冲突）。
     expect(editor).toContain("parseRulesResult");
     expect(editor).toContain("campaign-lists-repair");

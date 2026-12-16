@@ -1,6 +1,7 @@
 // CustomMetrics.tsx —— Settings → Custom metrics（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
+import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -23,6 +24,7 @@ export default function CustomMetrics({
   saving: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation();
   const [items, setItems] = useState(initial);
   const [editing, setEditing] = useState<CustomMetric | null>(null);
   const [pendingDelete, setPendingDelete] = useState<CustomMetric | null>(null);
@@ -75,42 +77,50 @@ export default function CustomMetrics({
 
   return (
     <SettingsShell
-      title="Custom metrics"
-      help="How to work with custom metrics?"
+      title={t("settings.customMetrics.title", { defaultValue: "Custom metrics" })}
+      help={t("settings.customMetrics.help", { defaultValue: "How to work with custom metrics?" })}
       helpTopic="custom-metrics"
       error={error}
       wide
     >
       <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="custom-metric-add">
-        Add new
+        {t("settings.customMetrics.addNew", { defaultValue: "Add new" })}
       </button>
 
       <div className="mt-3" data-testid="custom-metrics-table">
         <TcDataTable<CustomMetric>
           rows={items}
           getKey={(item) => item.id}
-          emptyText="No data"
+          emptyText={t("common.noData", { defaultValue: "No data" })}
           resizableColumns
           storeColumnsKey="custom-metrics.columns.v1"
           columnToggleKey="custom-metrics.columns-visible.v1"
           columns={
             [
-              { accessor: "id", title: "ID", width: 80 },
+              { accessor: "id", title: t("settings.customMetrics.colId", { defaultValue: "ID" }), width: 80 },
               {
                 accessor: "name",
-                title: "Name",
+                title: t("settings.customMetrics.colName", { defaultValue: "Name" }),
                 render: (item) => (
                   <button type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
                   </button>
                 ),
               },
-              { accessor: "formula", title: "Formula" },
-              { accessor: "format", title: "Format", width: 120 },
-              { accessor: "decimals", title: "Decimals", width: 100 },
+              { accessor: "formula", title: t("settings.customMetrics.colFormula", { defaultValue: "Formula" }) },
+              {
+                accessor: "format",
+                title: t("settings.customMetrics.colFormat", { defaultValue: "Format" }),
+                width: 120,
+              },
+              {
+                accessor: "decimals",
+                title: t("settings.customMetrics.colDecimals", { defaultValue: "Decimals" }),
+                width: 100,
+              },
               {
                 accessor: "highlighting",
-                title: "Highlighting",
+                title: t("settings.customMetrics.colHighlighting", { defaultValue: "Highlighting" }),
                 width: 130,
                 // #48：规则摘要（neg=红/pos=绿）；空 = 无高亮。
                 render: (item) => (
@@ -118,7 +128,10 @@ export default function CustomMetrics({
                     {item.highlighting.length === 0
                       ? "—"
                       : item.highlighting
-                          .map((r) => `${r.tone === "neg" ? "red" : "green"} ${r.op} ${r.threshold}`)
+                          .map(
+                            (r) =>
+                              `${r.tone === "neg" ? t("settings.customMetrics.red", { defaultValue: "Red" }) : t("settings.customMetrics.green", { defaultValue: "Green" })} ${r.op} ${r.threshold}`,
+                          )
                           .join("; ")}
                   </span>
                 ),
@@ -132,9 +145,12 @@ export default function CustomMetrics({
                     type="button"
                     className="tc-link"
                     onClick={() => remove(item)}
-                    aria-label={`删除 ${item.name}`}
+                    aria-label={t("settings.customMetrics.deleteAria", {
+                      name: item.name,
+                      defaultValue: `Delete ${item.name}`,
+                    })}
                   >
-                    Delete
+                    {t("common.delete", { defaultValue: "Delete" })}
                   </button>
                 ),
               },
@@ -144,13 +160,17 @@ export default function CustomMetrics({
       </div>
 
       {editing && (
-        <Modal title="Custom metric" width={500} onClose={() => setEditing(null)}>
+        <Modal
+          title={t("settings.customMetrics.editTitle", { defaultValue: "Custom metric" })}
+          width={500}
+          onClose={() => setEditing(null)}
+        >
           <div className="space-y-4">
             <label className="block text-sm">
-              <span className="mb-1 block">Name</span>
+              <span className="mb-1 block">{t("settings.customMetrics.name", { defaultValue: "Name" })}</span>
               <input
                 className="tc-input w-full"
-                aria-label="Name"
+                aria-label={t("settings.customMetrics.name", { defaultValue: "Name" })}
                 aria-invalid={Boolean(showNameError)}
                 value={draft.name}
                 onChange={(e) => {
@@ -169,11 +189,11 @@ export default function CustomMetrics({
               )}
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block">Formula</span>
+              <span className="mb-1 block">{t("settings.customMetrics.formula", { defaultValue: "Formula" })}</span>
               <input
                 className="tc-input w-full"
-                aria-label="Formula"
-                placeholder="revenue / clicks"
+                aria-label={t("settings.customMetrics.formula", { defaultValue: "Formula" })}
+                placeholder={t("settings.customMetrics.formulaPlaceholder", { defaultValue: "revenue / clicks" })}
                 value={draft.formula}
                 maxLength={CUSTOM_METRIC_MAX_LENGTH}
                 aria-invalid={Boolean(showFormulaError)}
@@ -192,32 +212,37 @@ export default function CustomMetrics({
                 </span>
               ) : (
                 <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
-                  Fields: {CUSTOM_METRIC_FIELDS.join(", ")} · operators: + - * / ( )
+                  {t("settings.customMetrics.fieldsHint", {
+                    fields: CUSTOM_METRIC_FIELDS.join(", "),
+                    defaultValue: `Fields: ${CUSTOM_METRIC_FIELDS.join(", ")} · operators: + - * / ( )`,
+                  })}
                 </span>
               )}
             </label>
             <div className="grid grid-cols-2 gap-4">
               <label className="block text-sm">
-                <span className="mb-1 block">Format</span>
+                <span className="mb-1 block">{t("settings.customMetrics.format", { defaultValue: "Format" })}</span>
                 <select
                   className="tc-select w-full"
-                  aria-label="Format"
+                  aria-label={t("settings.customMetrics.format", { defaultValue: "Format" })}
                   value={draft.format}
                   onChange={(e) => setDraft({ ...draft, format: e.target.value as CustomMetric["format"] })}
                 >
-                  <option value="number">Number</option>
-                  <option value="money">Money</option>
-                  <option value="percent">Percent</option>
+                  <option value="number">{t("settings.customMetrics.formatNumber", { defaultValue: "Number" })}</option>
+                  <option value="money">{t("settings.customMetrics.formatMoney", { defaultValue: "Money" })}</option>
+                  <option value="percent">
+                    {t("settings.customMetrics.formatPercent", { defaultValue: "Percent" })}
+                  </option>
                 </select>
               </label>
               <label className="block text-sm">
-                <span className="mb-1 block">Decimals</span>
+                <span className="mb-1 block">{t("settings.customMetrics.decimals", { defaultValue: "Decimals" })}</span>
                 <input
                   type="number"
                   min={0}
                   max={6}
                   className="tc-input w-full"
-                  aria-label="Decimals"
+                  aria-label={t("settings.customMetrics.decimals", { defaultValue: "Decimals" })}
                   aria-invalid={Boolean(showDecimalsError)}
                   value={draft.decimals}
                   onChange={(e) => {
@@ -238,12 +263,17 @@ export default function CustomMetrics({
             </div>
             {/* #48 Highlighting：≤2 条规则（操作符+阈值+色调），叠加 ▲▼ 符号不以色为唯一通道。 */}
             <fieldset className="space-y-2">
-              <legend className="block text-sm">Highlighting</legend>
+              <legend className="block text-sm">
+                {t("settings.customMetrics.highlighting", { defaultValue: "Highlighting" })}
+              </legend>
               {draft.highlighting.map((rule, i) => (
                 <div key={i} className="flex items-center gap-2" data-testid={`highlight-rule-${i}`}>
                   <select
                     className="tc-select w-[70px]"
-                    aria-label={`Rule ${i + 1} operator`}
+                    aria-label={t("settings.customMetrics.ruleOperatorAria", {
+                      n: i + 1,
+                      defaultValue: `Rule ${i + 1} operator`,
+                    })}
                     value={rule.op}
                     onChange={(e) =>
                       setDraft({
@@ -262,7 +292,10 @@ export default function CustomMetrics({
                   <input
                     type="number"
                     className="tc-input w-[110px]"
-                    aria-label={`Rule ${i + 1} threshold`}
+                    aria-label={t("settings.customMetrics.ruleThresholdAria", {
+                      n: i + 1,
+                      defaultValue: `Rule ${i + 1} threshold`,
+                    })}
                     value={rule.threshold}
                     onChange={(e) =>
                       setDraft({
@@ -275,7 +308,10 @@ export default function CustomMetrics({
                   />
                   <select
                     className="tc-select w-[90px]"
-                    aria-label={`Rule ${i + 1} tone`}
+                    aria-label={t("settings.customMetrics.ruleToneAria", {
+                      n: i + 1,
+                      defaultValue: `Rule ${i + 1} tone`,
+                    })}
                     value={rule.tone}
                     onChange={(e) =>
                       setDraft({
@@ -286,13 +322,16 @@ export default function CustomMetrics({
                       })
                     }
                   >
-                    <option value="neg">Red</option>
-                    <option value="pos">Green</option>
+                    <option value="neg">{t("settings.customMetrics.red", { defaultValue: "Red" })}</option>
+                    <option value="pos">{t("settings.customMetrics.green", { defaultValue: "Green" })}</option>
                   </select>
                   <button
                     type="button"
                     className="tc-link"
-                    aria-label={`Remove rule ${i + 1}`}
+                    aria-label={t("settings.customMetrics.ruleRemoveAria", {
+                      n: i + 1,
+                      defaultValue: `Remove rule ${i + 1}`,
+                    })}
                     onClick={() =>
                       setDraft({ ...draft, highlighting: draft.highlighting.filter((_, idx) => idx !== i) })
                     }
@@ -313,7 +352,7 @@ export default function CustomMetrics({
                     })
                   }
                 >
-                  Add rule
+                  {t("settings.customMetrics.addRule", { defaultValue: "Add rule" })}
                 </button>
               )}
               {validation.highlightingError && (
@@ -327,7 +366,10 @@ export default function CustomMetrics({
               )}
             </fieldset>
             <p className="text-xs text-[var(--tc-text-muted)]">
-              Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.
+              {t("settings.customMetrics.note", {
+                defaultValue:
+                  "Columns using this formula appear in Report → column picker. Formulas are evaluated per report row.",
+              })}
             </p>
             {error && (
               <p
@@ -340,7 +382,7 @@ export default function CustomMetrics({
             )}
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
-                Cancel
+                {t("common.cancel", { defaultValue: "Cancel" })}
               </button>
               <button
                 type="button"
@@ -348,7 +390,7 @@ export default function CustomMetrics({
                 onClick={() => void commit()}
                 disabled={saving || !validation.canSave}
               >
-                {saving ? "Saving…" : "Save"}
+                {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
               </button>
             </div>
           </div>
@@ -356,9 +398,16 @@ export default function CustomMetrics({
       )}
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="Delete custom metric"
-        message={pendingDelete ? `Delete custom metric "${pendingDelete.name}"?` : ""}
-        confirmLabel="Delete"
+        title={t("settings.customMetrics.deleteTitle", { defaultValue: "Delete custom metric" })}
+        message={
+          pendingDelete
+            ? t("settings.customMetrics.deleteConfirm", {
+                name: pendingDelete.name,
+                defaultValue: `Delete custom metric "${pendingDelete.name}"?`,
+              })
+            : ""
+        }
+        confirmLabel={t("common.delete", { defaultValue: "Delete" })}
         tone="danger"
         busy={saving}
         onCancel={() => setPendingDelete(null)}

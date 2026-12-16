@@ -1,24 +1,10 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { generateNetworkPostbackKey, revokeNetworkPostbackKey } from "../lib/entities";
 import { fetchSettings, type PostbackAliases } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
 import ConfirmDialog from "./ConfirmDialog";
-
-const CONFIRM = {
-  generate: {
-    title: "Rotate postback key",
-    message: "Rotate this key? The current key stops working as soon as the new one is issued.",
-    confirmLabel: "Rotate key",
-    tone: "default" as const,
-  },
-  revoke: {
-    title: "Revoke postback key",
-    message: "Revoke this key? Postbacks using it will be rejected immediately.",
-    confirmLabel: "Revoke key",
-    tone: "danger" as const,
-  },
-};
 
 interface Props {
   networkId: string;
@@ -65,9 +51,10 @@ function buildUrl(origin: string, key: string, aliases: PostbackAliases | undefi
 }
 
 function UrlInfo({ url, copied, onCopy }: { url: string; copied: boolean; onCopy: () => void }) {
+  const { t } = useTranslation();
   return (
     <>
-      <span className="block text-sm text-[var(--tc-text)]">Give this to the affiliate Network (S2S callback)</span>
+      <span className="block text-sm text-[var(--tc-text)]">{t("networkPostback.shareTitle")}</span>
       <code
         className="block break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-2 font-mono text-xs"
         data-testid="network-s2s-url"
@@ -81,13 +68,9 @@ function UrlInfo({ url, copied, onCopy }: { url: string; copied: boolean; onCopy
         onClick={onCopy}
         data-testid="network-s2s-url-copy"
       >
-        {copied ? "Copied" : "Copy S2S URL"}
+        {copied ? t("networkPostback.copied") : t("networkPostback.copyUrl")}
       </button>
-      <p className="text-xs text-[var(--tc-muted)]">
-        Paste into the network&apos;s S2S postback settings. <code>{`{click_id}`}</code>{" "}
-        <code>{`{transaction_id}`}</code> <code>{`{status}`}</code> <code>{`{payout}`}</code> are filled by the network.
-        Use the macro palette below to add more, then copy.
-      </p>
+      <p className="text-xs text-[var(--tc-muted)]">{t("networkPostback.pasteHint")}</p>
     </>
   );
 }
@@ -101,13 +84,14 @@ function MacroPicker({
   onToggle: (a: string, b: string) => void;
   onReset: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="rounded-md border border-[var(--tc-border)] p-2">
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-xs text-[var(--tc-text-muted)]">常用宏参数（点击追加/移除）</span>
+        <span className="text-xs text-[var(--tc-text-muted)]">{t("networkPostback.macrosHint")}</span>
         {extra.length > 0 && (
           <button type="button" className="text-xs underline" onClick={onReset}>
-            复位默认
+            {t("networkPostback.resetMacros")}
           </button>
         )}
       </div>
@@ -144,14 +128,15 @@ function KeyActions({
   onGenerate: () => void;
   onRevoke: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-wrap gap-2">
       <button type="button" className="tc-btn" disabled={busy} onClick={onGenerate}>
-        {hasKey ? "Regenerate key" : "Generate key"}
+        {hasKey ? t("networkPostback.regenerate") : t("networkPostback.generate")}
       </button>
       {hasKey && (
         <button type="button" className="tc-btn" disabled={busy} onClick={onRevoke}>
-          Revoke key
+          {t("networkPostback.revoke")}
         </button>
       )}
     </div>
@@ -179,13 +164,25 @@ function Extras({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const confirm = pending ? CONFIRM[pending] : CONFIRM.generate;
+  const { t } = useTranslation();
+  const confirm =
+    pending === "revoke"
+      ? {
+          title: t("networkPostback.confirmRevokeTitle"),
+          message: t("networkPostback.confirmRevokeMessage"),
+          confirmLabel: t("networkPostback.confirmRevokeLabel"),
+          tone: "danger" as const,
+        }
+      : {
+          title: t("networkPostback.confirmGenerateTitle"),
+          message: t("networkPostback.confirmGenerateMessage"),
+          confirmLabel: t("networkPostback.confirmGenerateLabel"),
+          tone: "default" as const,
+        };
   return (
     <>
       <p className="text-xs text-[var(--tc-muted)]">
-        {prefix
-          ? "Active key auto-filled into the URL on regenerate."
-          : "No Network key issued — URL uses the shared global key."}
+        {prefix ? t("networkPostback.activeKeyNote") : t("networkPostback.globalKeyNote")}
       </p>
       {plain && (
         <div className="space-y-1" role="status">
@@ -193,7 +190,7 @@ function Extras({
             {plain}
           </code>
           <button type="button" className="tc-btn" onClick={onCopyKey} data-testid="network-postback-key-copy">
-            {copiedKey ? "Copied" : "Copy key"}
+            {copiedKey ? t("networkPostback.copied") : t("networkPostback.copyKey")}
           </button>
         </div>
       )}
@@ -209,6 +206,7 @@ function Extras({
 
 // #666 A2 + 用户 2026-12-06：给联盟一条自动拼好的 GET S2S 链接；「生成/重新生成」回填密钥；宏面板点选追加。
 export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Props) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [plain, setPlain] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -220,7 +218,8 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
   const settingsQ = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
   const aliases = settingsQ.data?.settings.postback.aliases;
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const effectiveKey = plain ?? (prefix ? "<网络密钥>" : settingsQ.data?.postback.key || "<POSTBACK_KEY>");
+  const effectiveKey =
+    plain ?? (prefix ? t("networkPostback.keyPlaceholder") : settingsQ.data?.postback.key || "<POSTBACK_KEY>");
   const url = useMemo(() => buildUrl(origin, effectiveKey, aliases, extra), [origin, effectiveKey, aliases, extra]);
 
   const toggle = (param: string, token: string) =>
@@ -246,7 +245,7 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
       }
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(e instanceof Error ? e.message : t("networkPostback.failed"));
     } finally {
       setBusy(false);
     }
@@ -260,7 +259,7 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
       await navigator.clipboard.writeText(text);
       flash(isKey ? setCopiedKey : setCopiedUrl);
     } catch {
-      setError("Clipboard unavailable; select and copy manually.");
+      setError(t("networkPostback.clipboardUnavailable"));
     }
   };
 
