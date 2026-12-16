@@ -2,7 +2,7 @@
  * @module web/src/pages/Login
  * Admin authentication page with username/password login and session expiry recording.
  */
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button, PasswordInput, TextInput } from "@mantine/core";
@@ -12,6 +12,8 @@ import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { loginReturnTarget } from "../lib/login-return";
 import { recordSessionExpiry } from "../lib/session-expiry";
+
+const TcMantineProvider = lazy(() => import("../components/TcMantineProvider"));
 
 function recordExpiry(res: LoginResponse): void {
   if (res.expires_in > 0) recordSessionExpiry(res.expires_in);
@@ -49,84 +51,90 @@ export default function Login() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
-      <div className="absolute right-4 top-4">
-        <LanguageSwitcher variant="surface" />
-      </div>
-      {branding.logo && (
-        <img
-          src={assetSrc(branding.logo)}
-          alt="Traffic Console"
-          data-testid="login-brand-logo"
-          className="max-h-12 self-start object-contain"
-        />
-      )}
-      <h1 className="page-title">{t("login.title", { defaultValue: "Admin Login" })}</h1>
-      <p className="text-sm text-[var(--tc-muted)]">{t("login.description")}</p>
-      <form
-        onSubmit={onSubmit}
-        aria-busy={busy}
-        className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
-      >
-        <TextInput
-          id="login-username"
-          name="username"
-          label={t("login.username", { defaultValue: "Username" })}
-          aria-label={t("login.username", { defaultValue: "Username" })}
-          error={fieldError}
-          aria-describedby={error ? "login-error" : undefined}
-          autoComplete="username"
-          value={username}
-          onChange={(e) => {
-            setUsername(e.currentTarget.value);
-            if (error) setError(null);
-          }}
-          disabled={busy}
-          required
-        />
-        <PasswordInput
-          id="login-password"
-          name="password"
-          label={t("login.password", { defaultValue: "Password" })}
-          aria-label={t("login.password", { defaultValue: "Password" })}
-          error={fieldError}
-          aria-describedby={error ? "login-error" : undefined}
-          autoComplete="current-password"
-          visible={showPassword}
-          onVisibilityChange={setShowPassword}
-          visibilityToggleButtonProps={{
-            "aria-label": showPassword ? t("login.hidePassword") : t("login.showPassword"),
-            "aria-pressed": showPassword,
-            "aria-controls": "login-password",
-            disabled: busy,
-          }}
-          value={password}
-          onChange={(e) => {
-            setPassword(e.currentTarget.value);
-            if (error) setError(null);
-          }}
-          disabled={busy}
-          required
-        />
-        {error && (
-          <p
-            id="login-error"
-            role="alert"
-            className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]"
+    <Suspense fallback={null}>
+      <TcMantineProvider>
+        <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
+          <div className="absolute right-4 top-4">
+            <LanguageSwitcher variant="surface" />
+          </div>
+          {branding.logo && (
+            <img
+              src={assetSrc(branding.logo)}
+              alt="Traffic Console"
+              data-testid="login-brand-logo"
+              className="max-h-12 self-start object-contain"
+            />
+          )}
+          <h1 className="page-title">{t("login.title", { defaultValue: "Admin Login" })}</h1>
+          <p className="text-sm text-[var(--tc-muted)]">{t("login.description")}</p>
+          <form
+            onSubmit={onSubmit}
+            aria-busy={busy}
+            className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
           >
-            {t(`login.error.${error}`)}
-          </p>
-        )}
-        <Button type="submit" disabled={busy} fullWidth>
-          {busy ? t("login.submitting", { defaultValue: "Signing in…" }) : t("login.submit", { defaultValue: "Login" })}
-        </Button>
-      </form>
-      {/* 未登录时 `/` 会被路由守卫送回登录页，属于死链；仅已有会话时展示返回入口。 */}
-      {authenticated && (
-        <Link className="tc-link text-sm font-medium" to="/">
-          {t("login.backToDashboard")}
-        </Link>
-      )}
-    </main>
+            <TextInput
+              id="login-username"
+              name="username"
+              label={t("login.username", { defaultValue: "Username" })}
+              aria-label={t("login.username", { defaultValue: "Username" })}
+              error={fieldError}
+              aria-describedby={error ? "login-error" : undefined}
+              autoComplete="username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.currentTarget.value);
+                if (error) setError(null);
+              }}
+              disabled={busy}
+              required
+            />
+            <PasswordInput
+              id="login-password"
+              name="password"
+              label={t("login.password", { defaultValue: "Password" })}
+              aria-label={t("login.password", { defaultValue: "Password" })}
+              error={fieldError}
+              aria-describedby={error ? "login-error" : undefined}
+              autoComplete="current-password"
+              visible={showPassword}
+              onVisibilityChange={setShowPassword}
+              visibilityToggleButtonProps={{
+                "aria-label": showPassword ? t("login.hidePassword") : t("login.showPassword"),
+                "aria-pressed": showPassword,
+                "aria-controls": "login-password",
+                disabled: busy,
+              }}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.currentTarget.value);
+                if (error) setError(null);
+              }}
+              disabled={busy}
+              required
+            />
+            {error && (
+              <p
+                id="login-error"
+                role="alert"
+                className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]"
+              >
+                {t(`login.error.${error}`)}
+              </p>
+            )}
+            <Button type="submit" disabled={busy} fullWidth>
+              {busy
+                ? t("login.submitting", { defaultValue: "Signing in…" })
+                : t("login.submit", { defaultValue: "Login" })}
+            </Button>
+          </form>
+          {/* 未登录时 `/` 会被路由守卫送回登录页，属于死链；仅已有会话时展示返回入口。 */}
+          {authenticated && (
+            <Link className="tc-link text-sm font-medium" to="/">
+              {t("login.backToDashboard")}
+            </Link>
+          )}
+        </main>
+      </TcMantineProvider>
+    </Suspense>
   );
 }

@@ -130,15 +130,16 @@ async function executeChunkedImport(args: UseImportRunActionsArgs, mode: "auto" 
  * Provides `runValidate` and `runImport` handlers guarded by synchronous single-flight locks and generation checks.
  */
 export function useImportRunActions(args: UseImportRunActionsArgs) {
-  const canStart = Boolean(
-    args.file && args.mappedRequired && args.rows.length > 0 && !args.busyRef.current && !args.readingRef.current,
-  );
+  const canStartNow = () =>
+    Boolean(
+      args.file && args.mappedRequired && args.rows.length > 0 && !args.busyRef.current && !args.readingRef.current,
+    );
   return {
     runValidate: async () => {
-      if (canStart) await executeValidation(args);
+      if (canStartNow()) await executeValidation(args);
     },
     runImport: async (mode: "auto" | "resume") => {
-      if (canStart) await executeChunkedImport(args, mode);
+      if (canStartNow()) await executeChunkedImport(args, mode);
     },
   };
 }
