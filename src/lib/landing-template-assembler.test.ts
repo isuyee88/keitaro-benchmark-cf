@@ -84,7 +84,7 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
     expect(assembled).toContain('href="https://offer.example.com/go?sub=1&amp;k=2"');
     expect(assembled).toContain("<p>Editorial <strong>summary</strong></p>");
     expect(assembled).not.toContain("<script>xss()");
-    expect(assembled).toContain('#1</span><h2 class="tc-slot-title">AlphaVPN</h2>');
+    expect(assembled).toContain("#1</span><h3>AlphaVPN</h3>");
     expect(assembled).toContain("Affiliate disclosure");
     expect(assembled).toContain('var keep="{target}";');
   });

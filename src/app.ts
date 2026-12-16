@@ -58,6 +58,7 @@ import { flowFavourites } from "./routes/flow-favourites";
 import { cost } from "./routes/cost";
 import { ipDbs } from "./routes/ip-dbs";
 import { flowCapabilities } from "./routes/flow-capabilities";
+import { createLandingTemplatesRouter } from "./modules/landings/template-routes";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
 import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
@@ -275,6 +276,7 @@ app.route("/api/admin/api-keys", apiKeys);
 app.route("/api/admin/slo", sloRouter);
 app.route("/api/admin/flow-capabilities", flowCapabilities);
 app.route("/__livecfg/serve", createLiveConfigServeRoute());
+app.route("/api/admin/landings/templates", createLandingTemplatesRouter());
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): Promise<Response> {
